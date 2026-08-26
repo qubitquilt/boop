@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 6
+const currentSchemaVersion = 7
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -166,6 +166,25 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v6: write user_version: %w", err)
 		}
 		v = 6
+	}
+	// v7 (H2) adds per-installation rate limiting. The column
+	// is operator-tunable; default 50 runs/hour caps the
+	// worst-case damage from a drive-by install without
+	// throttling a real org (50 reviews/hour means a PR every
+	// 72 seconds sustained — well above any normal cadence).
+	// The cap is enforced at the webhook handler, BEFORE
+	// claimJobSlot so a rate-limited delivery does not consume
+	// a Job-slot dedup key. idx_runs_installation_started
+	// already exists from v1 (idx_runs_installation); the
+	// new count query rides on it.
+	if v < 7 {
+		if err := migrateV7(ctx, db); err != nil {
+			return fmt.Errorf("migration v7: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 7); err != nil {
+			return fmt.Errorf("migration v7: write user_version: %w", err)
+		}
+		v = 7
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -490,6 +509,27 @@ func migrateV6(ctx context.Context, db *sql.DB) error {
 	// dashboard's "filter to BYOK only" query is a full
 	// scan.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_telemetry_is_byok ON telemetry(is_byok)`)
+	return m.migrationError()
+}
+
+// migrateV7 (H2) adds per-installation rate limiting. The
+// `runs_per_hour` column is operator-tunable (set via the
+// dashboard's existing installations-controls endpoint);
+// the default of 50 caps the worst-case damage from a
+// drive-by install (50 reviews/hour means a PR every 72
+// seconds sustained, well above any normal cadence). 0 is
+// a hard-disable sentinel that the handler treats as
+// "no cap" so an operator who explicitly opts out is not
+// surprised by the default.
+//
+// The column is added with NOT NULL DEFAULT 50, so the
+// in-place upgrade back-fills every existing row with the
+// default — an operator's pre-v7 expectation of "no cap"
+// is converted to "50/hour, please tune", which is the
+// safer assumption for a missed-upgrade install.
+func migrateV7(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v7")
+	m.addColumn("installations", "runs_per_hour", "INTEGER NOT NULL DEFAULT 50")
 	return m.migrationError()
 }
 

@@ -1600,3 +1600,149 @@ func TestListStuckRuns_FiltersByHeartbeat(t *testing.T) {
 		t.Errorf("got %d stuck, want 2 (the two running-without-recent-hb rows)", len(got))
 	}
 }
+
+// --- H2: per-installation rate limiting -------------------------------
+
+// TestCountRunsSince covers the rolling-hour query. Three
+// cases: a run inside the window (counted), a run outside
+// (ignored), a run from a different installation (ignored).
+func TestCountRunsSince(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	runs := []Run{
+		{ID: "boop-a-b-1-aaaaaaa", Owner: "a", Repo: "b", PRNumber: 1, CommitSHA: "aaaaaaa", InstallationID: 1, Status: StatusRunning, StartedAt: now.Add(-30 * time.Minute)},
+		{ID: "boop-a-b-2-bbbbbbb", Owner: "a", Repo: "b", PRNumber: 2, CommitSHA: "bbbbbbb", InstallationID: 1, Status: StatusRunning, StartedAt: now.Add(-90 * time.Minute)},
+		{ID: "boop-a-b-3-ccccccc", Owner: "a", Repo: "b", PRNumber: 3, CommitSHA: "ccccccc", InstallationID: 2, Status: StatusRunning, StartedAt: now.Add(-15 * time.Minute)},
+	}
+	for _, r := range runs {
+		if _, err := s.UpsertRun(ctx, r); err != nil {
+			t.Fatalf("upsert run %s: %v", r.ID, err)
+		}
+	}
+	n, err := s.CountRunsSince(ctx, 1, now.Add(-1*time.Hour))
+	if err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("install 1 in last hour = %d, want 1 (only the 30m-old row; the 90m-old row is outside the window)", n)
+	}
+	n, err = s.CountRunsSince(ctx, 2, now.Add(-1*time.Hour))
+	if err != nil {
+		t.Fatalf("count install 2: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("install 2 in last hour = %d, want 1", n)
+	}
+}
+
+// TestGetInstallationRateLimit covers the four read paths:
+// missing row returns the schema default, present row with
+// default returns the default, present row with operator
+// override returns the override, present row with 0
+// returns 0 (the "no cap" sentinel — distinct from the
+// default of 50).
+func TestGetInstallationRateLimit(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	// Missing row: default.
+	cap, err := s.GetInstallationRateLimit(ctx, 99)
+	if err != nil {
+		t.Fatalf("get missing: %v", err)
+	}
+	if cap != defaultRunsPerHour {
+		t.Errorf("missing install cap = %d, want default %d", cap, defaultRunsPerHour)
+	}
+
+	// UpsertInstallations seeds a row with the schema default
+	// (50) via the migration's column default.
+	if err := s.UpsertInstallations(ctx, []Installation{
+		{ID: 1, AccountLogin: "alpha", AccountType: "User", FetchedAt: time.Now().UTC()},
+	}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	cap, err = s.GetInstallationRateLimit(ctx, 1)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cap != defaultRunsPerHour {
+		t.Errorf("default cap = %d, want %d", cap, defaultRunsPerHour)
+	}
+
+	// Operator override.
+	if err := s.SetInstallationRateLimit(ctx, 1, 5); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	cap, err = s.GetInstallationRateLimit(ctx, 1)
+	if err != nil {
+		t.Fatalf("get after override: %v", err)
+	}
+	if cap != 5 {
+		t.Errorf("override cap = %d, want 5", cap)
+	}
+
+	// 0 sentinel is preserved.
+	if err := s.SetInstallationRateLimit(ctx, 1, 0); err != nil {
+		t.Fatalf("set 0: %v", err)
+	}
+	cap, err = s.GetInstallationRateLimit(ctx, 1)
+	if err != nil {
+		t.Fatalf("get 0: %v", err)
+	}
+	if cap != 0 {
+		t.Errorf("0 sentinel cap = %d, want 0", cap)
+	}
+}
+
+// TestSetInstallationRateLimit_RejectsNegative covers the
+// write boundary: a negative value never lands in the row.
+func TestSetInstallationRateLimit_RejectsNegative(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.UpsertInstallations(ctx, []Installation{
+		{ID: 1, AccountLogin: "alpha", AccountType: "User", FetchedAt: time.Now().UTC()},
+	}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if err := s.SetInstallationRateLimit(ctx, 1, -1); err == nil {
+		t.Fatal("set -1 succeeded; want error")
+	}
+	cap, err := s.GetInstallationRateLimit(ctx, 1)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cap != defaultRunsPerHour {
+		t.Errorf("cap after rejected write = %d, want default %d", cap, defaultRunsPerHour)
+	}
+}
+
+// TestUpsertInstallations_PreservesRateLimit is the v7
+// parallel to the v2 "paused survives poll" test. The
+// operator's runs_per_hour override must survive a
+// subsequent GitHub poll so a background re-fetch never
+// silently uncaps an install.
+func TestUpsertInstallations_PreservesRateLimit(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	ins := []Installation{
+		{ID: 1, AccountLogin: "alpha", AccountType: "User", FetchedAt: time.Now().UTC()},
+	}
+	if err := s.UpsertInstallations(ctx, ins); err != nil {
+		t.Fatalf("first upsert: %v", err)
+	}
+	if err := s.SetInstallationRateLimit(ctx, 1, 3); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	// GitHub poll re-fetches.
+	if err := s.UpsertInstallations(ctx, ins); err != nil {
+		t.Fatalf("re-upsert: %v", err)
+	}
+	cap, err := s.GetInstallationRateLimit(ctx, 1)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cap != 3 {
+		t.Errorf("cap cleared by GitHub poll: got %d, want 3 (operator override)", cap)
+	}
+}

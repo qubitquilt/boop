@@ -84,9 +84,16 @@ func (s *Store) UpsertInstallations(ctx context.Context, installs []Installation
 // operator (or the dashboard) can change. The poll preserves
 // these fields so a GitHub-side re-fetch never wipes the
 // operator's choice.
+//
+// runsPerHour is the H2 rate-limit cap. The default is 50
+// (set by the v7 migration's column DEFAULT); a value of 0
+// is the operator's "no cap" sentinel that the handler treats
+// as "never rate-limit". Anything < 0 is rejected at the
+// SetInstallationRateLimit write boundary.
 type installControls struct {
-	paused     int
-	lensOptRaw string
+	paused      int
+	lensOptRaw  string
+	runsPerHour int
 }
 
 // readPriorInstallationControls returns the operator-controlled
@@ -107,7 +114,7 @@ func readPriorInstallationControls(ctx context.Context, tx *sql.Tx, installs []I
 		placeholders = append(placeholders, "?")
 	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, paused, COALESCE(lens_opt_out, '[]') FROM installations WHERE id IN (`+
+		`SELECT id, paused, COALESCE(lens_opt_out, '[]'), runs_per_hour FROM installations WHERE id IN (`+
 			strings.Join(placeholders, ",")+`)`, ids...)
 	if err != nil {
 		return nil, fmt.Errorf("store: read prior controls: %w", err)
@@ -116,7 +123,7 @@ func readPriorInstallationControls(ctx context.Context, tx *sql.Tx, installs []I
 	for rows.Next() {
 		var id int64
 		var c installControls
-		if err := rows.Scan(&id, &c.paused, &c.lensOptRaw); err != nil {
+		if err := rows.Scan(&id, &c.paused, &c.lensOptRaw, &c.runsPerHour); err != nil {
 			return nil, fmt.Errorf("store: scan prior controls: %w", err)
 		}
 		prior[id] = c
@@ -143,8 +150,8 @@ func replaceInstallations(ctx context.Context, tx *sql.Tx, installs []Installati
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO installations (
 			id, account_login, account_type, repository_selection, installed_at, fetched_at,
-			paused, lens_opt_out
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			paused, lens_opt_out, runs_per_hour
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return fmt.Errorf("store: prepare install insert: %w", err)
@@ -173,14 +180,21 @@ func insertOneInstallation(ctx context.Context, stmt *sql.Stmt, ins Installation
 	if !ins.FetchedAt.IsZero() {
 		fetchedAt = ins.FetchedAt.UTC()
 	}
-	paused, lensOptRaw := 0, "[]"
-	if prior.paused != 0 || prior.lensOptRaw != "" {
+	paused, lensOptRaw, runsPerHour := 0, "[]", 50
+	if prior.paused != 0 || prior.lensOptRaw != "" || prior.runsPerHour != 0 {
 		paused = prior.paused
 		lensOptRaw = prior.lensOptRaw
+		// runs_per_hour preserved verbatim: a 0 in the prior
+		// map (newly-installed row that hasn't been tuned) means
+		// "use the schema default of 50", but an explicit prior
+		// 0 means the operator opted out — we keep it as 0.
+		if prior.runsPerHour != 0 {
+			runsPerHour = prior.runsPerHour
+		}
 	}
 	if _, err := stmt.ExecContext(ctx,
 		ins.ID, ins.AccountLogin, ins.AccountType, ins.RepositorySelection, installedAt,
-		fetchedAt.Format(time.RFC3339Nano), paused, lensOptRaw,
+		fetchedAt.Format(time.RFC3339Nano), paused, lensOptRaw, runsPerHour,
 	); err != nil {
 		return fmt.Errorf("store: insert installation %d: %w", ins.ID, err)
 	}

@@ -14,17 +14,21 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
 // recordingRoundTripper is a minimal http.RoundTripper that routes
@@ -482,3 +486,376 @@ func itoaForTest(n int) string {
 // json import is referenced via Unmarshal in some fixtures; keep the
 // import alive so the file builds when fixtures are added.
 var _ = json.Marshal
+
+// --- H1: fork-PR gate --------------------------------------------------
+//
+// The fork gate short-circuits handlePullRequest when
+// pull_request.head.repo.fork is true. The Job must NOT be
+// created. The receiver's ack is the "ignored" shape so
+// GitHub does not retry. The issue_comment path is the
+// intentional bypass — a maintainer can still trigger a
+// review on a fork PR via @BoopPr review, which exercises
+// the handleIssueComment branch (covered below).
+
+// pullRequestBodyWithFork is the variant of pullRequestBody
+// that includes pull_request.head.repo.fork = true. The
+// receiver's parsePullRequest reads it into prMeta.HeadRepoFork.
+func pullRequestBodyWithFork(t *testing.T, owner, repo string, number int, sha, baseRef, action string, fork bool) string {
+	t.Helper()
+	return fmt.Sprintf(`{
+		"action": %q,
+		"number": %d,
+		"installation": {"id": 12345},
+		"pull_request": {
+			"number": %d,
+			"head": {
+				"sha": %q,
+				"repo": {"fork": %t}
+			},
+			"base": {"ref": %q},
+			"labels": []
+		},
+		"repository": {
+			"owner": {"login": %q},
+			"name": %q
+		}
+	}`, action, number, number, sha, fork, baseRef, owner, repo)
+}
+
+func TestHandlePullRequest_ForkPR_DroppedWithoutJob(t *testing.T) {
+	const (
+		owner  = "attacker"
+		repo   = "cluster_atsh6u5m_1787480346"
+		number = 1
+		sha    = "9e895631f15f6ba1a542b5cbf68d7dc8d887de82"
+	)
+	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: owner, prRepo: repo, prNumber: number, prHeadSHA: sha, prBaseRef: "main",
+	})
+	kube := fake.NewSimpleClientset()
+	h := newHandlerWithKubeAndGH(t, kube, mgr)
+
+	body := pullRequestBodyWithFork(t, owner, repo, number, sha, "main", "opened", true)
+	w := httptest.NewRecorder()
+	h.handlePullRequest(context.Background(), w, "delivery-fork", 12345, []byte(body))
+
+	if w.Code != 202 {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "ignored") {
+		t.Errorf("ack = %q, want ignored (fork dropped without Job)", w.Body.String())
+	}
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("fork PR scheduled %d Jobs, want 0", len(jobs.Items))
+	}
+}
+
+func TestHandlePullRequest_NonForkPR_StillCreatesJob(t *testing.T) {
+	const (
+		owner  = "qubitquilt"
+		repo   = "boop"
+		number = 18
+		sha    = "8e895631f15f6ba1a542b5cbf68d7dc8d887de82"
+	)
+	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: owner, prRepo: repo, prNumber: number, prHeadSHA: sha, prBaseRef: "main",
+	})
+	kube := fake.NewSimpleClientset()
+	h := newHandlerWithKubeAndGH(t, kube, mgr)
+
+	body := pullRequestBodyWithFork(t, owner, repo, number, sha, "main", "opened", false)
+	w := httptest.NewRecorder()
+	h.handlePullRequest(context.Background(), w, "delivery-firstparty", 12345, []byte(body))
+
+	if w.Code != 202 {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Errorf("first-party PR scheduled %d Jobs, want 1", len(jobs.Items))
+	}
+}
+
+// TestParsePullRequest_HeadRepoFork covers the boundary that
+// the gate relies on: a missing or null pull_request.head.repo
+// must default to "not a fork" so a malformed payload does not
+// silently bypass the gate. The same default applies to a
+// payload that omits the fork field entirely (older GitHub
+// payloads do not carry it).
+func TestParsePullRequest_HeadRepoFork(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{
+			name: "fork true",
+			body: pullRequestBodyWithFork(t, "a", "b", 1, "0123456789abcdef0123456789abcdef01234567", "main", "opened", true),
+			want: true,
+		},
+		{
+			name: "fork false",
+			body: pullRequestBodyWithFork(t, "a", "b", 1, "0123456789abcdef0123456789abcdef01234567", "main", "opened", false),
+			want: false,
+		},
+		{
+			name: "fork field absent",
+			body: pullRequestBody(t, "a", "b", 1, "0123456789abcdef0123456789abcdef01234567", "main", "opened", nil),
+			want: false,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			meta, err := parsePullRequest([]byte(c.body))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if meta.HeadRepoFork != c.want {
+				t.Errorf("HeadRepoFork = %v, want %v", meta.HeadRepoFork, c.want)
+			}
+		})
+	}
+}
+
+// --- H2: per-installation rate cap ------------------------------------
+//
+// The handler reads runs_per_hour from the installations row
+// and counts runs in the rolling hour. The cap drops the
+// webhook before claimJobSlot. On the issue_comment path it
+// posts a friendly PR comment so the user knows why nothing
+// happened; on the pull_request path it just acks "ignored".
+
+// newTestHandlerWithStoreAndKubeGHRate mirrors
+// newTestHandlerWithStoreAndKube (in rerun_test.go) but also
+// wires the recording GitHub manager so the issue_comment
+// path can post a friendly reply. It returns the
+// *recordingRoundTripper alongside the handler so rate-limit
+// tests can snapshot the GitHub calls the manager made.
+func newTestHandlerWithStoreAndKubeGHRate(t *testing.T, opts recordingOpts) (*Handler, *recordingRoundTripper, *fake.Clientset) {
+	t.Helper()
+	rt, mgr := newRecordingHandlerForTest(t, opts)
+	path := filepath.Join(t.TempDir(), "boop.db")
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "boop-config", Namespace: "dev-tools"},
+		Data:       map[string]string{"JOB_IMAGE": "ghcr.io/qubitquilt/boop-runner@sha256:test"},
+	}
+	kube := fake.NewSimpleClientset(cm)
+	h := &Handler{
+		cfg: Config{
+			TargetNamespace:      "dev-tools",
+			JobImage:             "ghcr.io/qubitquilt/boop-runner@sha256:test",
+			BotLogin:             "booppr[bot]",
+			RunnerToken:          "test-runner-token",
+			OpenRouterSDKDefault: "1",
+			OpenRouterModel:      "test-model",
+		},
+		kube:     kube,
+		ghClient: mgr,
+		logger:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:    newDeliveryDedup(4096),
+		store:    s,
+	}
+	return h, rt, kube
+}
+
+func TestHandlePullRequest_RateLimited_NoJobNoComment(t *testing.T) {
+	const (
+		owner  = "qubitquilt"
+		repo   = "boop"
+		number = 200
+		sha    = "5e895631f15f6ba1a542b5cbf68d7dc8d887de82"
+	)
+	h, rt, kube := newTestHandlerWithStoreAndKubeGHRate(t, recordingOpts{
+		prOwner: owner, prRepo: repo, prNumber: number, prHeadSHA: sha, prBaseRef: "main",
+	})
+
+	// Seed the install with a 0/hr cap (operator opted out)
+	// then bump it down to 2 so we can saturate it cheaply.
+	ctx := context.Background()
+	if err := h.store.UpsertInstallations(ctx, []store.Installation{
+		{ID: 12345, AccountLogin: owner, AccountType: "User", FetchedAt: time.Now().UTC()},
+	}); err != nil {
+		t.Fatalf("seed install: %v", err)
+	}
+	if err := h.store.SetInstallationRateLimit(ctx, 12345, 2); err != nil {
+		t.Fatalf("set cap: %v", err)
+	}
+	// Two prior runs in the last hour — fills the cap.
+	prior := time.Now().UTC().Add(-10 * time.Minute)
+	for i, sha7 := range []string{"aaaaaaaa", "bbbbbbbb"} {
+		full := sha7 + "f15f6ba1a542b5cbf68d7dc8d887de82"
+		_, err := h.store.UpsertRun(ctx, store.Run{
+			ID: fmt.Sprintf("boop-%s-%s-%d-%s", owner, repo, i+1, sha7),
+			Owner: owner, Repo: repo, PRNumber: i + 1, CommitSHA: full, BaseRef: "main",
+			ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 12345,
+			Status: store.StatusSucceeded, StartedAt: prior,
+		})
+		if err != nil {
+			t.Fatalf("seed run %d: %v", i+1, err)
+		}
+	}
+
+	// Now hit the pull_request path. The cap is 2; two prior
+	// runs already count, so this delivery is dropped.
+	body := pullRequestBody(t, owner, repo, number, sha, "main", "opened", nil)
+	w := httptest.NewRecorder()
+	h.handlePullRequest(context.Background(), w, "delivery-rate-limited", 12345, []byte(body))
+
+	if w.Code != 202 {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "ignored") {
+		t.Errorf("ack = %q, want ignored (rate-limited)", w.Body.String())
+	}
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("rate-limited delivery scheduled %d Jobs, want 0", len(jobs.Items))
+	}
+	// The PR must NOT get a status comment on the pull_request
+	// path (QUB-99 invariant) — and a rate-limit reply is also
+	// not appropriate (the user did not ask for this review).
+	commentPosts := 0
+	for _, c := range rt.snapshot() {
+		if c.Method == "POST" && strings.Contains(c.Path, "/issues/"+itoaForTest(number)+"/comments") && !strings.Contains(c.Path, "/reactions") {
+			commentPosts++
+		}
+	}
+	if commentPosts != 0 {
+		t.Errorf("pull_request rate-limited path posted %d comments, want 0 (PR-only)", commentPosts)
+	}
+}
+
+func TestHandleIssueComment_RateLimited_PostsReply(t *testing.T) {
+	const (
+		owner  = "qubitquilt"
+		repo   = "boop"
+		number = 201
+		sha    = "6e895631f15f6ba1a542b5cbf68d7dc8d887de82"
+		by     = "alice"
+	)
+	h, rt, kube := newTestHandlerWithStoreAndKubeGHRate(t, recordingOpts{
+		prOwner: owner, prRepo: repo, prNumber: number, prHeadSHA: sha, prBaseRef: "main",
+		senderLogin: by, commentID: 5153677875,
+	})
+
+	ctx := context.Background()
+	if err := h.store.UpsertInstallations(ctx, []store.Installation{
+		{ID: 12345, AccountLogin: owner, AccountType: "User", FetchedAt: time.Now().UTC()},
+	}); err != nil {
+		t.Fatalf("seed install: %v", err)
+	}
+	if err := h.store.SetInstallationRateLimit(ctx, 12345, 1); err != nil {
+		t.Fatalf("set cap: %v", err)
+	}
+	// One prior run fills the cap of 1.
+	prior := time.Now().UTC().Add(-5 * time.Minute)
+	if _, err := h.store.UpsertRun(ctx, store.Run{
+		ID: fmt.Sprintf("boop-%s-%s-1-aaaaaaaa", owner, repo),
+		Owner: owner, Repo: repo, PRNumber: 1, CommitSHA: "aaaaaaaaf15f6ba1a542b5cbf68d7dc8d887de82",
+		BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 12345,
+		Status: store.StatusRunning, StartedAt: prior,
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	body := issueCommentBody(t, owner, repo, number, by, "@BoopPr review")
+	w := httptest.NewRecorder()
+	h.handleIssueComment(context.Background(), w, "delivery-rate-limited-issue-comment", 12345, []byte(body))
+
+	if w.Code != 202 {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "ignored") {
+		t.Errorf("ack = %q, want ignored", w.Body.String())
+	}
+	// No Job must be created.
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("rate-limited issue_comment scheduled %d Jobs, want 0", len(jobs.Items))
+	}
+	// The receiver must post the friendly rate-limit reply
+	// so the user knows why nothing happened.
+	replyPosts := 0
+	for _, c := range rt.snapshot() {
+		if c.Method == "POST" && strings.Contains(c.Path, "/issues/"+itoaForTest(number)+"/comments") && !strings.Contains(c.Path, "/reactions") {
+			replyPosts++
+		}
+	}
+	if replyPosts != 1 {
+		t.Errorf("issue_comment rate-limited path posted %d comments, want 1 (the friendly reply)", replyPosts)
+	}
+}
+
+func TestHandleIssueComment_UnderCap_StillCreatesJob(t *testing.T) {
+	const (
+		owner  = "qubitquilt"
+		repo   = "boop"
+		number = 202
+		sha    = "7e895631f15f6ba1a542b5cbf68d7dc8d887de82"
+		by     = "alice"
+	)
+	h, rt, kube := newTestHandlerWithStoreAndKubeGHRate(t, recordingOpts{
+		prOwner: owner, prRepo: repo, prNumber: number, prHeadSHA: sha, prBaseRef: "main",
+		senderLogin: by, commentID: 5153677875,
+	})
+
+	ctx := context.Background()
+	if err := h.store.UpsertInstallations(ctx, []store.Installation{
+		{ID: 12345, AccountLogin: owner, AccountType: "User", FetchedAt: time.Now().UTC()},
+	}); err != nil {
+		t.Fatalf("seed install: %v", err)
+	}
+	if err := h.store.SetInstallationRateLimit(ctx, 12345, 50); err != nil {
+		t.Fatalf("set cap: %v", err)
+	}
+
+	body := issueCommentBody(t, owner, repo, number, by, "@BoopPr review")
+	w := httptest.NewRecorder()
+	h.handleIssueComment(context.Background(), w, "delivery-under-cap", 12345, []byte(body))
+
+	if w.Code != 202 {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Errorf("under-cap issue_comment scheduled %d Jobs, want 1", len(jobs.Items))
+	}
+	// No rate-limit reply on the happy path.
+	replyPosts := 0
+	for _, c := range rt.snapshot() {
+		if c.Method == "POST" && strings.Contains(c.Path, "/issues/"+itoaForTest(number)+"/comments") && !strings.Contains(c.Path, "/reactions") {
+			replyPosts++
+		}
+	}
+	if replyPosts != 0 {
+		t.Errorf("under-cap path posted %d comments, want 0 (no rate-limit reply on happy path)", replyPosts)
+	}
+}
+
+// strconvItoa was a local int-to-string helper used by the
+// GitHub-call-path assertions. Replaced by itoaForTest (above)
+// and removed.
+//
+// (Removed; kept the comment as a tombstone so a future reader
+//  who greps for `strconvItoa` sees why it's gone.)

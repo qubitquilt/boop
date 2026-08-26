@@ -469,11 +469,39 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		writeAck(w, "ignored", "skip-review label present", delivery)
 		return
 	}
+	// H1: fork-PR gate. The pull_request path is the dominant
+	// drive-by vector: an attacker forks the repo, opens a PR,
+	// and the App's installation token gives the runner read
+	// access to a private fork it otherwise could not see. The
+	// issue_comment path is unaffected because the user has
+	// already authenticated as a maintainer by then. We treat a
+	// fork PR as `ignored` so the receiver acks the webhook
+	// without scheduling a Job. Maintainer-blessed fork reviews
+	// are still possible via `@BoopPr review` on the fork PR —
+	// the comment path is the intentional bypass.
+	if pr.HeadRepoFork {
+		h.logger.Info("ignored fork PR", "delivery", delivery, "pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number))
+		writeAck(w, "ignored", "fork PRs require @BoopPr review to trigger", delivery)
+		return
+	}
 	// QUB-108: operator-controlled pause short-circuits the
 	// webhook before any K8s / GitHub work. The ack still
 	// goes out so GitHub doesn't retry.
 	if h.isPaused(ctx, delivery, installationID) {
 		writeAck(w, "ignored", "installation paused", delivery)
+		return
+	}
+	// H2: per-installation rate cap. Runs after pause and the
+	// fork gate so a paused or fork delivery does not consume
+	// the rate budget. Runs before claimJobSlot so a
+	// rate-limited delivery does not collide with an in-flight
+	// Job's dedup key (the cap drops the delivery entirely;
+	// no Job is created). The pull_request path does not get
+	// a friendly PR comment — the rate-limit reply is only
+	// for issue_comment triggers (where the user has explicitly
+	// asked for a review and deserves a breadcrumb).
+	if limited, _, _ := h.isRateLimited(ctx, delivery, installationID); limited {
+		writeAck(w, "ignored", "installation rate limited", delivery)
 		return
 	}
 	client := h.ghClient.ClientFor(installationID)
@@ -556,6 +584,19 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	}
 
 	client := h.ghClient.ClientFor(installationID)
+	// H2: per-installation rate cap. The issue_comment path
+	// gets a friendly PR reply so the user knows why nothing
+	// happened. The reply is posted before FetchPullRequest
+	// so the rate-limit message lands even when the cap is
+	// zero on the run that pushed the install over.
+	if limited, count, cap := h.isRateLimited(ctx, delivery, installationID); limited {
+		body := rateLimitReply(count, cap)
+		if _, err := client.PostIssueComment(ctx, ic.Owner, ic.Repo, ic.IssueNumber, body); err != nil {
+			h.logger.Warn("post rate-limit reply", "delivery", delivery, "err", err)
+		}
+		writeAck(w, "ignored", "installation rate limited", delivery)
+		return
+	}
 	pr, err := client.FetchPullRequest(ctx, ic.Owner, ic.Repo, ic.IssueNumber)
 	if err != nil {
 		h.logger.Error("fetch pull request", "delivery", delivery, "pr", fmt.Sprintf("%s/%s#%d", ic.Owner, ic.Repo, ic.IssueNumber), "err", err)
@@ -733,6 +774,21 @@ func duplicateReviewReply(status, headSHA string) string {
 	default:
 		return ""
 	}
+}
+
+// rateLimitReply explains an H2 cap-hit in Boop's chrome voice.
+// `count` is the runs the install has burned in the last
+// hour; `cap` is the per-hour limit. The reply names both
+// numbers so the user has a breadcrumb to give the maintainer
+// (e.g. "bump the cap" or "wait an hour"). The voice stays
+// on-brand; the number formatting is hard "%d/%d" so a
+// non-English reader does not have to parse a localised
+// duration.
+func rateLimitReply(count, cap int) string {
+	return fmt.Sprintf(
+		"🐾 **Taking a breather.** I've already done %d reviews in the last hour (cap is %d/hour). Try again in a bit, or ask a maintainer to bump the cap.",
+		count, cap,
+	)
 }
 
 // submitJob renders and creates the K8s review Job, persists the
@@ -969,13 +1025,14 @@ type templateVars struct {
 }
 
 type prMeta struct {
-	Action  string
-	Owner   string
-	Repo    string
-	Number  int
-	HeadSHA string
-	BaseRef string
-	Labels  []string
+	Action       string
+	Owner        string
+	Repo         string
+	Number       int
+	HeadSHA      string
+	BaseRef      string
+	Labels       []string
+	HeadRepoFork bool // mirrors pull_request.head.repo.fork in the webhook payload
 }
 
 // skipReviewLabel is the GitHub label that opts a PR out of Boop
@@ -1042,6 +1099,17 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	out.Number = pr.GetNumber()
 	out.HeadSHA = *pr.PullRequest.Head.SHA
 	out.BaseRef = *pr.PullRequest.Base.Ref
+	// H1: capture pull_request.head.repo.fork so the handler can
+	// reject fork PRs on the pull_request path. The receiver-side
+	// gate keeps a fork's commits out of the runner's clone even
+	// when the repo is private (where the install token would
+	// otherwise grant read access). False is the safe default — a
+	// missing or null Head.Repo.Fork treats the PR as a first-party
+	// review, the same as go-github's IsFork accessor returning
+	// false on a nil pointer.
+	if pr.PullRequest.Head.Repo != nil && pr.PullRequest.Head.Repo.Fork != nil {
+		out.HeadRepoFork = *pr.PullRequest.Head.Repo.Fork
+	}
 	for _, l := range pr.PullRequest.Labels {
 		if l != nil && l.Name != nil {
 			out.Labels = append(out.Labels, *l.Name)
@@ -1125,6 +1193,46 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 		h.logger.Info("installation paused, dropping webhook", "delivery", delivery, "installation", installationID)
 	}
 	return paused
+}
+
+// isRateLimited is the H2 per-installation cap. Returns
+// (true, count, cap) when the install has hit its
+// runs_per_hour quota for the rolling hour; (false, _, _)
+// otherwise. The cap defaults to 50 if no row exists
+// (fresh install, before the background poller has
+// caught up) so a drive-by install is never uncapped for
+// its first hour.
+//
+// An error from the store is treated as "not rate limited"
+// (fail-open) so a transient DB hiccup doesn't mute every
+// install. The trade-off: a sustained DB outage also
+// disables rate-limiting, but the same outage also blocks
+// isPaused and UpsertRun, so the system is already
+// degraded in a known way.
+func (h *Handler) isRateLimited(ctx context.Context, delivery string, installationID int64) (bool, int, int) {
+	if h.store == nil {
+		return false, 0, 0
+	}
+	since := time.Now().Add(-store.RateLimitWindow)
+	count, err := h.store.CountRunsSince(ctx, installationID, since)
+	if err != nil {
+		h.logger.Warn("count runs since", "delivery", delivery, "installation", installationID, "err", err)
+		return false, 0, 0
+	}
+	cap, err := h.store.GetInstallationRateLimit(ctx, installationID)
+	if err != nil {
+		h.logger.Warn("get install rate limit", "delivery", delivery, "installation", installationID, "err", err)
+		return false, 0, 0
+	}
+	// 0 is the operator's "no cap" sentinel.
+	if cap == 0 {
+		return false, count, 0
+	}
+	if count >= cap {
+		h.logger.Info("installation rate limited", "delivery", delivery, "installation", installationID, "count", count, "cap", cap)
+		return true, count, cap
+	}
+	return false, count, cap
 }
 
 func verifySignature(header string, body []byte, secret string) bool {
