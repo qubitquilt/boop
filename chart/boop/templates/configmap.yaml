@@ -16,6 +16,22 @@ data:
   {{- end }}
   TARGET_NAMESPACE: {{ .Values.namespace | quote }}
   OPENROUTER_MODEL: {{ .Values.openrouterModel | quote }}
+  {{- /* App identity forwarded to every runner Job. The runner's
+     sdk.ts reads OPENROUTER_HTTP_REFERER / OPENROUTER_APP_TITLE
+     / OPENROUTER_APP_CATEGORIES via buildAppIdentity and passes
+     them to new OpenRouter({...}) so every outbound call lands
+     on OpenRouter's marketplace under "BoopPr". All three are
+     optional; the helper drops empty strings so unset values
+     do not produce blank HTTP-Referer / X-Title headers. */ -}}
+  {{- if .Values.openrouterHttpReferer }}
+  OPENROUTER_HTTP_REFERER: {{ .Values.openrouterHttpReferer | quote }}
+  {{- end }}
+  {{- if .Values.openrouterAppTitle }}
+  OPENROUTER_APP_TITLE: {{ .Values.openrouterAppTitle | quote }}
+  {{- end }}
+  {{- if .Values.openrouterAppCategories }}
+  OPENROUTER_APP_CATEGORIES: {{ .Values.openrouterAppCategories | quote }}
+  {{- end }}
   {{- /* Retention + backup knobs are flattened into the
      Deployment env below; the ConfigMap mirrors the
      upper-case env names the receiver reads. */ -}}

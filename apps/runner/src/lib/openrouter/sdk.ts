@@ -59,7 +59,22 @@ export async function callOpenRouter(
     throw new Error("callOpenRouter: OPENROUTER_API_KEY is not set");
   }
 
-  const client = injectedClient ?? new OpenRouter({ apiKey });
+  // App identity sent on every outbound OpenRouter call as the
+  // HTTP-Referer / X-Title / X-App-Categories headers (the
+  // @openrouter/sdk maps `httpReferer` / `appTitle` /
+  // `appCategories` onto those). All three are optional in
+  // SDKOptions; explicit values win over the OPENROUTER_*
+  // env-var fallbacks inside `fillGlobals`. The values come
+  // from the Job container env (forwarded by the receiver's
+  // jobbuilder from the receiver's own env, which the chart
+  // pins). Empty strings are dropped via `Object.fromEntries`
+  // so a half-configured cluster doesn't ship empty headers.
+  const client =
+    injectedClient ??
+    new OpenRouter({
+      apiKey,
+      ...buildAppIdentity(env),
+    });
   // The standalone `callModel` export from `@openrouter/agent`
   // has signature `(client, request, options)` — the OpenRouter
   // instance is the first argument and the SDK then pulls
@@ -254,3 +269,42 @@ export function extractAssistantText(response: ChatResult | null | undefined): s
 // directly today; the export keeps the surface name around for
 // backward compat with the pre-cutover tests.
 export { callModel };
+
+/**
+ * Pull the BoopPr app identity (HTTP-Referer, X-Title,
+ * X-App-Categories) out of the env the runner Job was launched
+ * with and shape it into the SDKOptions the @openrouter/sdk
+ * constructor expects.
+ *
+ * Env-var keys (matched on the SDK side by `fillGlobals`):
+ *   - OPENROUTER_HTTP_REFERER   → httpReferer
+ *   - OPENROUTER_APP_TITLE      → appTitle
+ *   - OPENROUTER_APP_CATEGORIES → appCategories
+ *
+ * Empty / unset values are dropped so a half-configured
+ * cluster (e.g. one that overrode the title but not the
+ * referer) does not ship a blank `X-Title` header — the
+ * SDK treats "" and undefined differently for these fields
+ * (`encodeSimple` will still emit an empty HTTP-Referer
+ * header, which OpenRouter flags as malformed in some
+ * paths). Tests pass an `env` fixture to exercise the
+ * forwarding behaviour without the SDK's env() memo
+ * caching leaking across runs.
+ */
+export function buildAppIdentity(env: Record<string, string | undefined>): {
+  httpReferer?: string;
+  appTitle?: string;
+  appCategories?: string;
+} {
+  const out: { httpReferer?: string; appTitle?: string; appCategories?: string } = {};
+  if (typeof env.OPENROUTER_HTTP_REFERER === "string" && env.OPENROUTER_HTTP_REFERER !== "") {
+    out.httpReferer = env.OPENROUTER_HTTP_REFERER;
+  }
+  if (typeof env.OPENROUTER_APP_TITLE === "string" && env.OPENROUTER_APP_TITLE !== "") {
+    out.appTitle = env.OPENROUTER_APP_TITLE;
+  }
+  if (typeof env.OPENROUTER_APP_CATEGORIES === "string" && env.OPENROUTER_APP_CATEGORIES !== "") {
+    out.appCategories = env.OPENROUTER_APP_CATEGORIES;
+  }
+  return out;
+}

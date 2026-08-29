@@ -122,6 +122,19 @@ func main() {
 		// fires loudly on the first review instead of
 		// silently landing a Job that always fails.
 		OpenRouterModel: os.Getenv("OPENROUTER_MODEL"),
+		// App identity forwarded to every runner Job as
+		// OPENROUTER_HTTP_REFERER / OPENROUTER_APP_TITLE /
+		// OPENROUTER_APP_CATEGORIES. The runner's sdk.ts
+		// reads them via buildAppIdentity and passes the
+		// populated subset to new OpenRouter({...}) so every
+		// outbound call carries the BoopPr HTTP-Referer /
+		// X-Title / X-App-Categories headers. Empty values
+		// are preserved (no override) so the runner's
+		// buildAppIdentity can drop them — a half-configured
+		// cluster does not ship a blank X-Title header.
+		OpenRouterHTTPReferer:   os.Getenv("OPENROUTER_HTTP_REFERER"),
+		OpenRouterAppTitle:      os.Getenv("OPENROUTER_APP_TITLE"),
+		OpenRouterAppCategories: os.Getenv("OPENROUTER_APP_CATEGORIES"),
 	}
 
 	if cfg.WebhookSecret == "" {
