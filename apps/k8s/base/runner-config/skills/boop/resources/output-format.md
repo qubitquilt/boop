@@ -2,10 +2,12 @@
 
 The runner parses the LLM's response as a single structured
 block. The block is fenced between `=== SUMMARY ===` and
-`=== END ===` markers. The runner also runs an STE linter
-on the parsed output before posting. The lint flags drift;
-the runner does not auto-fix. See `lib/ste-lint.mjs` for
-the rule set.
+`=== END ===` markers. The runner also drives an STE polish
+loop on the parsed output before posting — the mechanical
+linter (`apps/runner/src/lib/ste-lint.ts`) flags drift and the
+dedicated polisher agent rewrites the offending spans. See
+[STE polish (runner-side)](#ste-polish-runner-side) for the
+flow.
 
 This document is the contract the LLM agrees to when it
 emits a review. The seven lenses share the contract; the
@@ -111,7 +113,8 @@ posts. The runner surfaces whatever value lands.
 
 # What the runner rejects
 
-The structure sanity check (in `lib/openrouter.mjs:parseReviewOutput`)
+The structure sanity check (in
+`apps/runner/src/lib/openrouter/parser.ts:parseReviewOutput`)
 rejects four common failure shapes so the runner does
 not post garbage to the PR:
 
@@ -142,33 +145,43 @@ never sees a garbage review.
 
 ---
 
-# STE lint (runner-side)
+# STE polish (runner-side)
 
-The runner runs an STE (Simplified Technical English)
-linter on the parsed summary and the inline comment
-bodies before posting. The linter is a sanity check,
-not a full STE validator. It checks the rules the
-narrator can drift on:
+The runner drives the mechanical STE rules through two sub-stages
+of the review sub-workflow (`ste-lint-mechanical` + `ste-lint-polisher`).
+
+**`ste-lint-mechanical`** is the deterministic linter
+(`apps/runner/src/lib/ste-lint.ts`). It runs on the parsed
+summary and the inline comment bodies and records the drift count
+on `state.steDriftCount`. No LLM call. Always runs when a review
+was produced.
+
+**`ste-lint-polisher`** is the rewrite agent
+(`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`).
+It is driven in an adaptive loop until the drift count drops to
+or below `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus, or
+the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is
+exhausted. The polisher rewrites only the offending spans. The
+LLM is the source of truth; the linter surfaces drift and the
+polisher perfects it.
+
+The mechanical rules the runner enforces:
 
 - **No contractions** — `it's`, `don't`, `can't`, etc.
-  The narrator is told to write `it is`, `do not`,
-  `cannot`.
+  The narrator writes `it is`, `do not`, `cannot`.
 - **No semicolons** — two sentences instead.
 - **No marketing adjectives** — `seamless`, `robust`,
   `powerful`, `cutting-edge`, `effortless`, `world-class`,
   `next-generation`, `revolutionary`.
-- **Sentence length** — instructions under 20 words,
-  descriptive prose under 25.
-
-The linter logs warnings to the run log; it does not
-modify the output. The LLM is the source of truth; the
-linter surfaces drift so the operator can adjust the
-prompts. A failure does not block the post.
+- **Sentence length** — instructions under 22 words,
+  descriptive prose under 27. The mechanical linter is the source
+  of truth for these caps; the narrator writes prose under them
+  and the polisher loop perfects any drift.
 
 Active voice, plain verbs, and one-name-per-thing are
 not auto-checked (they need a semantic parser the runner
 does not have). The Voice Contract in `SKILL.md` is the
-authoritative source for those rules; the linter is the
+authoritative source for those rules; the polisher is the
 guard rail for the mechanical ones.
 
 ---

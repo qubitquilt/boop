@@ -21,7 +21,8 @@ boop/                                  (orchestrator)
 │   ├── review-readability.md          lens 4
 │   ├── review-solid-principles.md     lens 5
 │   ├── review-test-quality.md         lens 6
-│   └── review-deep.md                 lens 7
+│   ├── review-deep.md                 lens 7
+│   └── ste-polisher.md                dedicated agent: rewrites STE drift in the narrator's draft
 └── resources/
     ├── persona.md                     curated pool of pug flourishes
     ├── output-format.md               the exact output block the narrator emits
@@ -32,8 +33,12 @@ The orchestrator drives the multi-expert pipeline
 ([runner.md](./runner.md#prompt-construction-buildboopprompt)):
 one walkthrough call, then N parallel expert calls (one per lens,
 with the lens file as system prompt), then gather / meta-review /
-narrate. The lens files are reference material each expert reads
-individually; they are not chained calls in the same LLM thread.
+narrate / ste-lint-mechanical / ste-lint-polisher. The lens files
+are reference material each expert reads individually; they are not
+chained calls in the same LLM thread. The `ste-polisher.md` is a
+specialized agent — it sees only the draft + a violation list and
+is invoked by the runner's polisher sub-stage, not by the
+narrator.
 
 ## The orchestrator (`SKILL.md`)
 
@@ -81,7 +86,11 @@ human-in-the-loop edit. The voice contract enforces:
 - **The pug voice.** Warmth in openings, in positives, in "I think"
   instead of "this is wrong." Not in the technical content.
 - **STE-flavored prose rules.** ASD-STE100-inspired:
-  - One idea per sentence, ≤20 words. Hard cap, no exceptions.
+  - One idea per sentence, ≤22 words for instructions / ≤27 words
+    for descriptive prose. Hard caps, enforced by the mechanical
+    STE linter (`apps/runner/src/lib/ste-lint.ts`); the narrator's
+    job is to stay under the cap and the runner's polisher loop
+    perfects any drift.
   - Active voice.
   - Plain verbs: "start" (not "begin"), "use" (not "utilize"), "make
     sure" (not "ensure"), "before" (not "prior to"), "get" (not
@@ -108,13 +117,17 @@ human-in-the-loop edit. The voice contract enforces:
   where it would be noise. The emote format is `*wags tail*`
   (asterisks, not 🐾).
 
-### Self-lint before emitting
+### Polish (delegated to the runner's STE polisher)
 
-The skill mandates a 10-point self-lint pass on every comment and the
-summary before writing the SUMMARY block. Top items: long sentences
-(>20 words), semicolons, contractions, passive voice, marketing
-adjectives, repeated openers, "definitely will break", emoji in bodies,
-"this violates X" phrasing.
+The mechanical STE rules above (contractions, semicolons, marketing
+adjectives, sentence length) are enforced by the runner's dedicated
+STE polisher agent
+(`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`).
+The narrator focuses on the analytic voice; the polisher drives
+the prose to clean in an adaptive loop. The narrator does not run a
+self-lint pass before emitting — the runner's polisher loop is the
+surface that drives drift to zero (default threshold; configurable
+via `BOOP_STE_MAX_DRIFT`).
 
 ### Tier definitions
 

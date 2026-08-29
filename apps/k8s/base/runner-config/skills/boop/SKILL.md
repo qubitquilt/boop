@@ -311,10 +311,11 @@ PR comments are general prose, not procedures. Apply these mechanical
 rules — they remove AI slop. They do not remove voice; they remove
 filler.
 
-- **One idea per sentence.** ≤20 words per sentence, hard cap. Split a
-  sentence that runs longer. No carve-out for "descriptive prose" —
-  every sentence Boop emits on a PR, including inline comments, the
-  TL;DR, and the summary narrative, is bound by this cap.
+- **One idea per sentence.** ≤22 words for instructions and ≤27
+  words for descriptive prose, hard caps. Split a sentence that
+  runs longer. The mechanical STE linter (`apps/runner/src/lib/ste-lint.ts`)
+  enforces these numbers; the narrator writes prose under the
+  cap and the runner's polisher loop perfects any drift.
 - **Active voice.** "The parser reads the file", not "the file is read
   by the parser."
 - **Plain verbs.** Use "start" (not begin/commence), "use" (not
@@ -337,24 +338,12 @@ filler.
 - **Articles stay.** Use "a", "an", "the", "this", "these" as needed;
   don't strip them to sound punchy.
 
-### Self-lint before emitting
-
-Before writing the SUMMARY block, scan every comment and the summary
-text:
-
-1. Any sentence over 20 words? Split it. Hard cap, no exceptions.
-2. Any semicolon? Replace with a period.
-3. Any contraction? Expand it.
-4. Any passive voice with a known actor? Make it active.
-5. Any `-ing` main verb, nominalization ("perform an analysis"), or
-   phrasal verb? Replace with a plain verb.
-6. Any marketing adjective? Cut it.
-7. Same opener three times in a row? Vary it.
-8. Any "definitely will break" or "guaranteed to fail"? Soften to
-   "probably."
-9. Any 🐾 / 🤝 / 🥎 / 👃 / ❌ / 🦴 emoji in a comment body? Strip it.
-10. Any "this violates X" / "this is an antipattern" / "this is wrong"?
-    Rewrite as an observation about the code.
+The mechanical STE rules above (contractions, semicolons, marketing
+adjectives, sentence length) are enforced by the runner's dedicated
+STE polisher agent (see
+`agents/ste-polisher.md`). The narrator writes good prose; the
+polisher perfects it. Do not run a self-lint pass before emitting —
+the runner's polisher loop is the surface that drives drift to zero.
 
 ---
 
@@ -599,7 +588,11 @@ values, but `low` is the only one that should change behavior.
 - Every summary includes the **Non-Issues (explicitly verified)**
   section. Every summary ends with **What this PR does well**.
 - Inline comments are prose, no formula, no tier prefix in the body.
-- Apply the Voice Contract in full. The self-lint is mandatory.
+- Apply the Voice Contract in full. The runner's STE polisher
+  loop (see `agents/ste-polisher.md`) drives the mechanical rules
+  (contractions, semicolons, marketing adjectives, sentence
+  length) to zero — the narrator focuses on the analytic voice,
+  not the polish.
 - Don't write the fix. Findings + rationale + suggested approach.
 - Don't overclaim certainty. "Probably…" is right; "definitely…" is
   rarely true.
@@ -645,7 +638,7 @@ When adding a new lens:
    flag, What to skip). Keep each "What to flag" item
    narrow enough to fit one sentence.
 3. Add the lens to the LENS_FILES array in
-   `apps/runner/src/lib/config.mjs`.
+   `apps/runner/src/lib/config.ts`.
 4. Add the lens to the table in this file's "Multi-Lens
    Workflow" section.
 5. Bump the version in the lens YAML frontmatter.

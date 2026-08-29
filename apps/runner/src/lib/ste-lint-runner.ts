@@ -1,0 +1,342 @@
+// STE polisher loop runner.
+//
+// Drives the dedicated STE polisher agent in an adaptive
+// loop. The loop runs until one of three conditions:
+//
+//   1. The drift count drops to or below the threshold.
+//   2. Two consecutive iterations return the same drift count
+//      (no improvement).
+//   3. The iteration budget (steMaxIterations) is exhausted.
+//
+// The loop also stops when the polisher explicitly signals
+// "no improvement available" via the trailing marker line
+// (`# ste-polisher: no improvement available on this
+// iteration`). On every iteration the runner keeps the best
+// draft seen so far (lowest drift count) — when the budget
+// runs out the runner falls back to that, not to the last
+// draft the polisher produced.
+//
+// The polisher is single-shot (no agent tools). The loop is
+// bounded, deterministic, and emits audit telemetry
+// (iterations + final drift) the dashboard's STE polish
+// panel can graph.
+
+import {
+  callOpenRouter,
+  extractAssistantText,
+  stripOpenRouterPrefix,
+} from "./openrouter.ts";
+import { parseReviewOutput } from "./openrouter/parser.ts";
+import { lintReview, summarize } from "./ste-lint.ts";
+import { STE_POLISHER_FILE, STE_POLISHER_TIMEOUT_MS } from "./config.ts";
+import { stripFrontmatter } from "./prompt_parts.ts";
+import { readWithRetry } from "./openrouter/read.ts";
+import { buildPolisherPrompt } from "./ste-lint-agent.ts";
+import { pickModel, pickTemperature } from "./agents_config.ts";
+import type { Ctx, Deps, Review } from "../types.ts";
+
+export const POLISHER_NO_IMPROVEMENT_MARKER =
+  "# ste-polisher: no improvement available on this iteration";
+
+export type SteLintRunResult = {
+  // The best review seen across the loop. Always populated
+  // when the loop ran at least once; when the loop skipped
+  // (already under threshold) the runner passes through the
+  // input review untouched.
+  review: Review;
+  // Iteration count (0 when the loop skipped).
+  iterations: number;
+  // Drift count of the best review.
+  finalDrift: number;
+  // Iteration telemetry, one entry per call. Empty when the
+  // loop skipped.
+  telemetry: SteLintIteration[];
+};
+
+export type SteLintIteration = {
+  iteration: number;
+  driftBefore: number;
+  driftAfter: number;
+  // True when the polisher explicitly signalled no improvement.
+  noImprovement: boolean;
+  // True when the polisher's output failed parseReviewOutput;
+  // the runner keeps the prior draft and counts the iteration
+  // against the budget.
+  parseFailed: boolean;
+};
+
+// countDrift returns the total violation count across all
+// surfaces of a review. The mechanical linter's per-surface
+// reports are flattened into a single number so the loop's
+// "below threshold" check is one comparison.
+function countDrift(review: Review): number {
+  return summarize(lintReview(review)).length;
+}
+
+async function loadPolisherSystem(
+  ctx: Ctx,
+  deps: Deps,
+): Promise<string> {
+  const cfgSrc = deps.paths?.configSrc || ctx.configSrc || "/home/opencode/.config/opencode";
+  const path = `${cfgSrc}/skills/boop/${STE_POLISHER_FILE}`;
+  const rtk = deps.rtk;
+  const reader: (p: string) => Promise<string> = rtk && typeof rtk.readFile === "function"
+    ? async (p: string) => rtk.readFile(p, "utf8")
+    : async (p: string) => {
+        const data = await deps.fs.readFile(p, "utf8");
+        return typeof data === "string" ? data : data.toString("utf8");
+      };
+  const attempts = deps.retries?.lens ?? 5;
+  const body = await readWithRetry(path, reader, {
+    attempts,
+    onRetry: (n, err) =>
+      deps.log?.("ste-polisher", `system prompt read attempt ${n} failed`, {
+        err: String(err instanceof Error ? err.message : err),
+      }),
+  });
+  return stripFrontmatter(body || "").trim();
+}
+
+// renderDraft serializes a Review into the structured block
+// shape the runner parses. The polisher operates on text —
+// the system hands it text in, expects text out. The runner
+// renders text in, captures text out, then re-parses to
+// produce the next Review.
+function renderDraft(review: Review): string {
+  const lines: string[] = [];
+  lines.push("=== SUMMARY ===");
+  lines.push(review.summary || "");
+  lines.push("");
+  lines.push("=== INLINE COMMENTS ===");
+  for (const c of review.inlineComments || []) {
+    if (!c) continue;
+    lines.push(`${c.path}:${c.line}: ${c.body}`);
+  }
+  lines.push("");
+  lines.push("=== CONFIDENCE ===");
+  lines.push(review.confidence || "medium");
+  lines.push("");
+  lines.push("=== END ===");
+  return lines.join("\n");
+}
+
+// callPolisher invokes the OpenRouter SDK once with the
+// polisher prompt. The polisher is a single-shot model call
+// (no tools, no agent loop); the iteration loop is in the
+// runner, not the SDK.
+//
+// timeoutMs is passed explicitly so the polisher cannot
+// inherit the 25-min OPENCODE_TIMEOUT_MS. Worst-case
+// wall time for the loop is bounded by
+// STE_MAX_ITERATIONS * STE_POLISHER_TIMEOUT_MS, which keeps
+// the polisher inside the Job's 30-min activeDeadlineSeconds
+// even on pathological OpenRouter latency.
+async function callPolisher(
+  prompt: string,
+  system: string,
+  ctx: Ctx,
+  deps: Deps,
+): Promise<{ text: string; usage: unknown; model: string; durationMs: number }> {
+  const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
+  const model = (ctx.agentSettings ? pickModel(ctx.agentSettings, "ste_polisher", ctx) : null)
+    || stripOpenRouterPrefix(ctx.openrouterModel);
+  if (!model) {
+    throw new Error("ste-polisher: OPENROUTER_MODEL is unset or empty");
+  }
+  const polisherTemperature = ctx.agentSettings
+    ? pickTemperature(ctx.agentSettings, "ste_polisher")
+    : null;
+  const startedAt = Date.now();
+  const result = await callOpenRouterFn(prompt, {
+    ...deps,
+    model,
+    system,
+    tools: undefined,
+    stepCap: 1,
+    timeoutMs: STE_POLISHER_TIMEOUT_MS,
+    ...(typeof polisherTemperature === "number" ? { temperature: polisherTemperature } : {}),
+  });
+  return {
+    text: result.text,
+    usage: result.usage,
+    model: result.model,
+    durationMs: result.durationMs ?? Date.now() - startedAt,
+  };
+}
+
+// runSteLint drives the adaptive loop. The input review is
+// the narrator's draft. The function returns the best review
+// the loop produced plus audit telemetry.
+//
+// The runner is the single owner of the threshold and the
+// iteration budget — the polisher agent is stateless across
+// calls. State (best draft so far, drift history) lives in
+// the local closure; on retry from a sub-stage resume the
+// loop starts fresh from the latest state.review because the
+// mechanical stage's report is re-derived every time.
+//
+// When ctx.steLintEnabled is false the function returns the
+// input review unchanged with iterations=0. Tests inject
+// overrides via deps.callOpenRouter to drive the loop with
+// canned responses.
+export async function runSteLint(
+  review: Review,
+  ctx: Ctx,
+  deps: Deps,
+): Promise<SteLintRunResult> {
+  if (!ctx.steLintEnabled) {
+    const drift = countDrift(review);
+    return {
+      review,
+      iterations: 0,
+      finalDrift: drift,
+      telemetry: [],
+    };
+  }
+
+  let systemPrompt = "";
+  try {
+    systemPrompt = await loadPolisherSystem(ctx, deps);
+  } catch (err) {
+    deps.log?.("ste-polisher", "system prompt unreadable; skipping polisher", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    const drift = countDrift(review);
+    return {
+      review,
+      iterations: 0,
+      finalDrift: drift,
+      telemetry: [],
+    };
+  }
+
+  const threshold = ctx.steMaxDrift;
+  const maxIterations = Math.max(1, ctx.steMaxIterations);
+
+  let current = review;
+  let bestReview = review;
+  let bestDrift = countDrift(review);
+  let prevDrift = bestDrift;
+  let plateau = 0;
+  const iterations: SteLintIteration[] = [];
+
+  // Skip the loop entirely when the draft is already under
+  // the threshold. The mechanical stage records the report;
+  // the polisher stage is a no-op.
+  if (bestDrift <= threshold) {
+    deps.log?.("ste-polisher", "draft already under threshold; skipping loop", {
+      drift: bestDrift,
+      threshold,
+    });
+    return {
+      review: bestReview,
+      iterations: 0,
+      finalDrift: bestDrift,
+      telemetry: [],
+    };
+  }
+
+  for (let i = 1; i <= maxIterations; i++) {
+    // Use the same surface prefix the mechanical stage uses
+    // ("narrate") so a finding at "narrate.summary" stays
+    // pinned to the same label across the run log + the
+    // dashboard. The prefix is cosmetic — it does not
+    // affect the drift count or the polisher's rewrite
+    // contract — but operators grep logs by it.
+    const report = lintReview(current, "narrate");
+    const draft = renderDraft(current);
+    const prompt = buildPolisherPrompt({
+      draft,
+      report,
+      threshold,
+    });
+    const before = countDrift(current);
+    let noImprovement = false;
+    let parseFailed = false;
+    let next: Review | null = null;
+
+    try {
+      const result = await callPolisher(prompt, systemPrompt, ctx, deps);
+      const text = result.text || "";
+      const marker = text.includes(POLISHER_NO_IMPROVEMENT_MARKER);
+      if (marker) {
+        noImprovement = true;
+      }
+      // Re-parse through parseReviewOutput. A malformed
+      // response keeps the prior draft — the runner counts
+      // the iteration against the budget but does not replace
+      // bestReview with a worse or broken version.
+      const cleaned = text.split(POLISHER_NO_IMPROVEMENT_MARKER)[0] || "";
+      const parsed = parseReviewOutput(cleaned);
+      if (parsed.parseError) {
+        parseFailed = true;
+        deps.log?.("ste-polisher", "polisher output failed parse; keeping prior", {
+          iteration: i,
+          reason: parsed.parseError,
+        });
+      } else {
+        next = {
+          ...parsed,
+          // Preserve the input telemetry if any; the polisher
+          // does not stamp its own (the call-side captures it
+          // for the dashboard).
+          telemetry: current.telemetry,
+        };
+      }
+    } catch (err) {
+      parseFailed = true;
+      deps.log?.("ste-polisher", "polisher SDK call failed", {
+        iteration: i,
+        err: String(err instanceof Error ? err.message : err),
+      });
+    }
+
+    const after = next ? countDrift(next) : before;
+    iterations.push({
+      iteration: i,
+      driftBefore: before,
+      driftAfter: after,
+      noImprovement,
+      parseFailed,
+    });
+
+    if (next && after < bestDrift) {
+      bestReview = next;
+      bestDrift = after;
+    }
+    if (next && !parseFailed) {
+      current = next;
+    }
+
+    if (bestDrift <= threshold) {
+      deps.log?.("ste-polisher", "reached threshold", {
+        iteration: i,
+        drift: bestDrift,
+        threshold,
+      });
+      break;
+    }
+    if (after >= before) {
+      plateau += 1;
+    } else {
+      plateau = 0;
+    }
+    if (plateau >= 2 || noImprovement) {
+      deps.log?.("ste-polisher", "no improvement; stopping loop", {
+        iteration: i,
+        drift: bestDrift,
+        plateau,
+        noImprovement,
+      });
+      break;
+    }
+    prevDrift = before;
+  }
+
+  return {
+    review: bestReview,
+    iterations: iterations.length,
+    finalDrift: bestDrift,
+    telemetry: iterations,
+  };
+}

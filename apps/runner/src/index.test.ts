@@ -42,10 +42,24 @@ const fakeSecrets = {
   "/fake/openrouter": "sk-fake-openrouter-key",
 };
 
+// The STE polisher's system prompt lives in the same
+// ConfigMap mount as the lens files. The integration test
+// fixture's fakeFs returns a stub body so the polisher's
+// loadPolisherSystem read succeeds and the runner skips
+// the loop on its own terms (or runs the loop, depending
+// on what the test's runOpenCodeSkill override returns).
+// Tests that want to drive the polisher loop pass their
+// own runSteLint override on the test call.
+const fakePolisherSystemPrompt =
+  "---\nname: ste-polisher\n---\n\n# STE polisher (test stub)\n\nRewrite only the offending spans.";
+
 function fakeFs() {
   return {
     readFile: async (p) => {
       if (fakeSecrets[p] !== undefined) return fakeSecrets[p];
+      if (typeof p === "string" && p.endsWith("/agents/ste-polisher.md")) {
+        return fakePolisherSystemPrompt;
+      }
       throw new Error(`unexpected read: ${p}`);
     },
     rm: async () => {},

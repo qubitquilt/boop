@@ -59,6 +59,8 @@ import {
 import { cloneRepo } from "./git.ts";
 import { killFilter } from "./kill_filter.ts";
 import { runOpenCodeSkill as defaultRunOpenCodeSkill } from "./openrouter.ts";
+import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
+import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
 import {
   classifyPriorFindings,
   fetchPriorFindings,
@@ -108,7 +110,9 @@ type SubStageId =
   | "kill-filter"
   | "prior-findings"
   | "meta-review"
-  | "narrate";
+  | "narrate"
+  | "ste-lint-mechanical"
+  | "ste-lint-polisher";
 
 export const STAGES: readonly Stage<MacroStageId>[] = [
   {
@@ -282,6 +286,30 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     retryable: true,
     gate: narrateGate,
     run: narrateSubStage,
+  },
+  {
+    id: "ste-lint-mechanical",
+    statusStage: null,
+    description:
+      "Run the mechanical STE linter (apps/runner/src/lib/ste-lint.ts) against the narrator's review. Records the report + drift count on state so the polisher stage and the dashboard can read them. No LLM call; deterministic. Always runs when a review was produced.",
+    input: "state.review",
+    output: "state.steDriftReport, state.steDriftCount",
+    idempotent: true,
+    retryable: true,
+    gate: steLintMechanicalGate,
+    run: steLintMechanicalSubStage,
+  },
+  {
+    id: "ste-lint-polisher",
+    statusStage: null,
+    description:
+      "Drive the dedicated STE polisher agent (apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md) in an adaptive loop until the drift count is at or below ctx.steMaxDrift, the loop plateaus (no improvement across two iterations), or the iteration budget is exhausted. On budget exhaustion the runner keeps the best draft seen so far. Skipped entirely when steLintEnabled=false or the mechanical report is already under the threshold.",
+    input: "state.review, state.steDriftReport, ctx.steMaxDrift, ctx.steMaxIterations",
+    output: "state.review (replaced when the polisher improves it), state.stePolisherIterations, state.stePolisherFinalDrift",
+    idempotent: false,
+    retryable: true,
+    gate: steLintPolisherGate,
+    run: steLintPolisherSubStage,
   },
 ] as const satisfies readonly Stage[];
 
@@ -936,4 +964,115 @@ function computeInlineKeySet(
     set.add(inlineLocationKey(c));
   }
   return set;
+}
+
+// --- ste-lint-mechanical sub-stage --------------------------------------
+
+// ste-lint-mechanical runs the deterministic STE linter
+// (apps/runner/src/lib/ste-lint.ts) against the narrator's
+// review and records the report + drift count on state. The
+// stage is the "drift telemetry" path — the polisher stage
+// reads the count to decide whether to iterate.
+//
+// The stage is always safe to run when a review exists; it
+// never throws and never mutates state.review. A failed
+// review (parseError set) skips the stage so the dashboard
+// does not see drift counts from a broken review.
+async function steLintMechanicalGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.review) {
+    // No review = the narrate gate will reject; let the
+    // run fall through to summary so the macro stage's
+    // "summary parse failed" surface stays canonical.
+    return { ok: false, reason: "no review to lint" };
+  }
+  // A parse-failed review is still passable here — the
+  // mechanical lint produces a zero-length report and the
+  // polisher loop is short-circuited (no point polishing
+  // an empty summary). The macro summary stage remains
+  // the surface that rejects parse failures, so the
+  // dashboard reads a consistent "summary parse failed"
+  // reason across runs.
+  return { ok: true };
+}
+
+async function steLintMechanicalSubStage(
+  _ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const review = state.review;
+  if (!review) return;
+  const report = lintReview(review, "narrate");
+  const flat = summarizeLint(report);
+  state.steDriftReport = report;
+  state.steDriftCount = flat.length;
+  deps.log("ste-lint-mechanical", "drift counted", {
+    surfaces: report.length,
+    drift: flat.length,
+    sample: flat.slice(0, 5),
+  });
+}
+
+// --- ste-lint-polisher sub-stage ----------------------------------------
+
+// ste-lint-polisher drives the dedicated polisher agent
+// (apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md)
+// in an adaptive loop. The gate short-circuits when the
+// mechanical pass already cleared the threshold or the
+// operator disabled the loop (steLintEnabled=false). The
+// loop itself lives in apps/runner/src/lib/ste-lint-runner.ts.
+async function steLintPolisherGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.review) {
+    return { ok: false, reason: "no review to polish" };
+  }
+  // Parse-failed reviews fall through to the run, which
+  // short-circuits (the polisher loop is a no-op when the
+  // draft is empty / parse-failed; countDrift returns 0).
+  // The macro summary stage remains the surface that
+  // rejects parse failures, so the dashboard reads a
+  // consistent "summary parse failed" reason across runs.
+  //
+  // Disabling the polisher (`BOOP_STE_LINT_ENABLED=0`) is
+  // a no-op, not a failure: the operator is opting out of
+  // the LLM loop. The mechanical pass still records
+  // drift telemetry on state. Returning {ok: false} here
+  // would route through onGateFailure and fail the run,
+  // which is the wrong contract for "skip this stage
+  // silently." runSteLint's disabled branch is the
+  // canonical short-circuit; let it run.
+  if (typeof state.steDriftCount !== "number") {
+    return { ok: false, reason: "ste-lint-mechanical stage did not run" };
+  }
+  return { ok: true };
+}
+
+async function steLintPolisherSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const review = state.review;
+  if (!review) return;
+  const runSteLintFn =
+    typeof overrides.runSteLint === "function"
+      ? overrides.runSteLint
+      : defaultRunSteLint;
+  const result = await runSteLintFn(review, ctx, deps);
+  // Always replace state.review when the loop improved it.
+  // The runner keeps the best version seen, so even on
+  // budget exhaustion state.review may improve.
+  if (result.finalDrift < (state.steDriftCount || Infinity)) {
+    state.review = result.review;
+  }
+  state.stePolisherIterations = result.iterations;
+  state.stePolisherFinalDrift = result.finalDrift;
+  deps.log("ste-lint-polisher", "loop finished", {
+    iterations: result.iterations,
+    initialDrift: state.steDriftCount,
+    finalDrift: result.finalDrift,
+    threshold: ctx.steMaxDrift,
+    telemetry: result.telemetry,
+  });
 }

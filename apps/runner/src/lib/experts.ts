@@ -41,6 +41,10 @@ import { safeJsonParse } from "./json_shape.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import {
+  pickExpertModel,
+  pickExpertTemperature,
+} from "./agents_config.ts";
+import {
   EXPERTS,
   LENS_TO_EXPERT,
   EXPERT_TO_LENS,
@@ -185,14 +189,19 @@ async function defaultExpert(
   const EXPERT_TIMEOUT_MS = 300_000;
   const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
   const expertTools = buildAgentTools(ctx, deps);
+  const settings = ctx.agentSettings;
+  const expertModel = (settings ? pickExpertModel(settings, name, ctx) : null)
+    || stripOpenRouterPrefix(ctx.openrouterModel);
+  const expertTemperature = settings ? pickExpertTemperature(settings, name) : null;
   let callResult;
   try {
     callResult = await callOpenRouterFn(userPrompt, {
       ...deps,
-      model: stripOpenRouterPrefix(ctx.openrouterModel),
+      model: expertModel,
       timeoutMs: EXPERT_TIMEOUT_MS,
       system: lensBody,
       tools: expertTools,
+      ...(typeof expertTemperature === "number" ? { temperature: expertTemperature } : {}),
     });
   } catch (err) {
     if (err && typeof err === "object") (err as { expert?: string }).expert = name;

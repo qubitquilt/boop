@@ -35,6 +35,8 @@ import { OctokitSlot, StatusCommentSlot } from "./lib/slots.ts";
 import { assertSafeRef, assertSafeSha } from "./lib/security.ts";
 import { createCleanupRegistry, cloneRepo } from "./lib/git.ts";
 import { runStages } from "./lib/workflow.ts";
+import { runSteLint as defaultRunSteLint } from "./lib/ste-lint-runner.ts";
+import { loadAgentSettings } from "./lib/agents_config.ts";
 import {
   postStatus,
   ensureStatusComment,
@@ -138,6 +140,16 @@ export async function run(
     ...(overrides as Partial<Deps>),
     rtk: rtkAdapter,
   };
+  // Wire the default STE polisher loop into overrides so
+  // tests can inject a stub the same way they override
+  // classify / narrate / generateWalkthrough. Production
+  // relies on the default reading the polisher's system
+  // prompt from the ConfigMap mount. A test that injects
+  // `runSteLint` on the overrides arg wins — we only
+  // set the default when the caller didn't provide one.
+  if (typeof overrides.runSteLint !== "function") {
+    (overrides as RunOverrides).runSteLint = defaultRunSteLint;
+  }
 
   const rtkState = await rtkAdapter.init();
   log.log("rtk", "adapter initialised", {
@@ -146,6 +158,13 @@ export async function run(
     reason: rtkState.reason,
     disabled: ctx.rtkDisabled,
   });
+
+  // Per-agent model + temperature overrides from the
+  // runner-config ConfigMap. Missing file = no overrides,
+  // and every call site falls through to ctx.openrouterModel
+  // and the SDK's default temperature. Loaded once at boot;
+  // the call sites cache by closure, no per-call fs hit.
+  ctx.agentSettings = await loadAgentSettings(ctx, deps);
 
   const stopHeartbeat = startHeartbeat(ctx, deps);
 

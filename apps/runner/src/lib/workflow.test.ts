@@ -64,10 +64,10 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
 
 // --- sub-workflow --------------------------------------------------------
 
-test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, kill-filter, prior-findings, meta-review, narrate)", () => {
-  // Pinned by QUB-96 + multi-expert. The sub-workflow is
-  // structurally present. Today the list has eight
-  // sub-stages:
+test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
+  // Pinned by QUB-96 + multi-expert + STE polish. The
+  // sub-workflow is structurally present. Today the list has
+  // ten sub-stages:
   //   - walkthrough: independent LLM call that produces
   //     a human-readable summary of the PR; every expert
   //     consumes it as shared context.
@@ -84,6 +84,11 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //     expert findings
   //   - narrate (QUB-95): produce the cohesive summary +
   //     inline comments
+  //   - ste-lint-mechanical: deterministic lint, records
+  //     drift count for the polisher + dashboard.
+  //   - ste-lint-polisher: adaptive LLM loop that rewrites
+  //     drift until the threshold is met (or the loop
+  //     plateaus / exhausts the iteration budget).
   assert.deepEqual(
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
@@ -95,6 +100,8 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "prior-findings",
       "meta-review",
       "narrate",
+      "ste-lint-mechanical",
+      "ste-lint-polisher",
     ],
   );
 });
@@ -184,6 +191,15 @@ function recordingDeps(overrides = {}) {
       "design-pattern": defaultExpert,
       "readability": defaultExpert,
     },
+    // STE polisher default: a no-op override so existing
+    // tests don't make real SDK calls. Tests that want to
+    // drive the polisher pass their own runSteLint.
+    runSteLint: async (review) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
     ...overrides,
   };
 }
@@ -225,6 +241,15 @@ const fakeCtx = {
   openrouterKeyPath: "/fake/or",
   reviewNumber: 1,
   statusCommentId: 111,
+  // STE polisher controls. The fakeCtx mirrors loadConfig's
+  // default surface so existing tests that don't drive the
+  // polisher see a no-op (steLintEnabled=true with a low
+  // threshold + a default runSteLint override that returns
+  // the input review unchanged). Tests that want to drive
+  // the polisher pass their own ctx + runSteLint.
+  steLintEnabled: true,
+  steMaxDrift: 0,
+  steMaxIterations: 3,
 };
 
 const fakeReview = () => ({
@@ -1537,6 +1562,11 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
+  // QUB-96 + STE polish: the sub-workflow now has ten
+  // sub-stages (walkthrough, classify, dispatch, gather,
+  // kill-filter, prior-findings, meta-review, narrate,
+  // ste-lint-mechanical, ste-lint-polisher). All ten are
+  // recorded in state.sub.sniff on a clean run.
   assert.deepEqual(state.sub, {
     sniff: [
       "walkthrough",
@@ -1547,6 +1577,8 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "prior-findings",
       "meta-review",
       "narrate",
+      "ste-lint-mechanical",
+      "ste-lint-polisher",
     ],
   });
 });
@@ -1874,4 +1906,184 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
     (c) => c.stage === "narrate" && c.msg === "placeholder used (0 findings)",
   );
   assert.equal(placeholderLog, undefined);
+});
+
+// --- STE lint sub-stages (mechanical + polisher) ----------------------
+//
+// The mechanical stage runs lintReview against the narrator's
+// review and records state.steDriftReport + state.steDriftCount.
+// The polisher stage drives the dedicated agent in an adaptive
+// loop. Both stages are silent on the status thread (QUB-93)
+// and resume-safe (QUB-92 — already covered by the existing
+// onPass machinery; this section pins the stage-specific
+// behavior).
+
+test("ste-lint-mechanical sub-stage records the lint report + drift count", async () => {
+  const ctx = {
+    ...fakeCtx,
+    steLintEnabled: true,
+    steMaxDrift: 0,
+    steMaxIterations: 3,
+  };
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    review: {
+      // A review that fails the STE rules: 1 contraction,
+      // 1 semicolon (from TL;DR heading — the lint flags
+      // headings as part of the text), 1 marketing adj.
+      summary:
+        "## TL;DR\n\n" +
+        "This is a seamless fix. It's a small change.\n\n" +
+        "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n",
+      inlineComments: [{ path: "src/foo.ts", line: 1, body: "Don't do this." }],
+      confidence: "high",
+      parseError: null,
+    },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
+    classify: async () => ({ type: "unknown", confidence: "low" }),
+    narrate: async () => state.review,
+  }, state);
+  // Both new sub-stages passed in order.
+  assert.ok(state.sub.sniff.includes("ste-lint-mechanical"));
+  assert.ok(state.sub.sniff.includes("ste-lint-polisher"));
+  // The mechanical stage recorded the report + count.
+  assert.ok(Array.isArray(state.steDriftReport));
+  assert.equal(typeof state.steDriftCount, "number");
+  assert.ok(state.steDriftCount > 0, "expected drift count > 0 on the dirty review");
+});
+
+test("ste-lint-polisher sub-stage uses overrides.runSteLint when provided", async () => {
+  const ctx = {
+    ...fakeCtx,
+    steLintEnabled: true,
+    steMaxDrift: 0,
+    steMaxIterations: 3,
+  };
+  let runSteLintCalled = false;
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    review: {
+      summary:
+        "## Summary\n\nThe runner parses output and lints prose.\n\n" +
+        "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n",
+      inlineComments: [],
+      confidence: "high",
+      parseError: null,
+    },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
+    classify: async () => ({ type: "unknown", confidence: "low" }),
+    narrate: async () => state.review,
+    runSteLint: async (review) => {
+      runSteLintCalled = true;
+      return {
+        review,
+        iterations: 0,
+        finalDrift: 0,
+        telemetry: [],
+      };
+    },
+  }, state);
+  assert.equal(runSteLintCalled, true, "overrides.runSteLint must be wired into the polisher stage");
+});
+
+test("ste-lint-polisher sub-stage passes silently when ctx.steLintEnabled is false (no run failure)", async () => {
+  // Disabling the polisher with BOOP_STE_LINT_ENABLED=0 is a
+  // no-op, NOT a failure. The gate returns ok:true so the
+  // stage runs, the run function short-circuits inside
+  // runSteLint (iterations=0, drift unchanged), and the
+  // stage records as "passed" in state.sub. An earlier
+  // version of the gate returned ok:false on disabled,
+  // which routed through onGateFailure and marked the
+  // whole run as failed — the wrong contract for "skip
+  // this stage silently."
+  const ctx = {
+    ...fakeCtx,
+    steLintEnabled: false,
+    steMaxDrift: 0,
+    steMaxIterations: 3,
+  };
+  let runSteLintCalled = false;
+  let returnedIterations = -1;
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    review: {
+      summary:
+        "## Summary\n\nThe runner parses output and lints prose.\n\n" +
+        "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n",
+      inlineComments: [],
+      confidence: "high",
+      parseError: null,
+    },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
+    classify: async () => ({ type: "unknown", confidence: "low" }),
+    narrate: async () => state.review,
+    runSteLint: async (review) => {
+      runSteLintCalled = true;
+      // Simulate the production default: when disabled, the
+      // real runSteLint returns iterations=0 and leaves the
+      // review unchanged.
+      return { review, iterations: 0, finalDrift: 0, telemetry: [] };
+    },
+  }, state);
+  // The disabled path MUST call runSteLint so the stage
+  // records as "passed" and the run doesn't fail.
+  assert.equal(runSteLintCalled, true, "runSteLint must be called when polisher is disabled");
+  // The whole run must not be marked as failed. The initial
+  // state doesn't set parseFailed, so an unset value
+  // counts as "no failure" — assert either explicitly
+  // false or undefined.
+  assert.notEqual(state.parseFailed, true, "disabled polisher must not fail the run");
+  assert.equal(state.failureReason, undefined);
+  // The stage records as passed so resume (QUB-92) skips it.
+  assert.ok(
+    state.sub.sniff.includes("ste-lint-polisher"),
+    "ste-lint-polisher must record as passed even when disabled",
+  );
+});
+
+test("ste-lint-mechanical sub-stage records zero drift on a clean review", async () => {
+  const ctx = {
+    ...fakeCtx,
+    steLintEnabled: true,
+    steMaxDrift: 0,
+    steMaxIterations: 3,
+  };
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    review: {
+      summary:
+        "## Summary\n\nThe runner parses output and lints prose.\n\n" +
+        "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n",
+      inlineComments: [{ path: "src/foo.ts", line: 1, body: "A short note." }],
+      confidence: "high",
+      parseError: null,
+    },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, {
+    classify: async () => ({ type: "unknown", confidence: "low" }),
+    narrate: async () => state.review,
+  }, state);
+  assert.equal(state.steDriftCount, 0, "clean review must produce zero drift");
+  // The polisher loop was still called but returned 0
+  // iterations (drift already under threshold).
+  assert.equal(state.stePolisherIterations, 0);
 });

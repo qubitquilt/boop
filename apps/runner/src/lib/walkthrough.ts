@@ -24,6 +24,7 @@
 // to be terse, not the runner.
 
 import { buildTelemetry, stripOpenRouterPrefix } from "./openrouter.ts";
+import { pickModel, pickTemperature } from "./agents_config.ts";
 import { reviewRange } from "./security.ts";
 import type { Ctx, Deps, Telemetry } from "../types.ts";
 
@@ -90,12 +91,19 @@ export async function generateWalkthrough(
   const prompt = buildWalkthroughPrompt(ctx, deps);
   const WALKTHROUGH_TIMEOUT_MS = 60_000;
   const callOpenRouterFn = deps.callOpenRouter || ((await import("./openrouter.ts")).callOpenRouter);
+  const walkthroughModel = deps.walkthroughModel
+    || (ctx.agentSettings ? pickModel(ctx.agentSettings, "walkthrough", ctx) : null)
+    || stripOpenRouterPrefix(ctx.openrouterModel);
+  const walkthroughTemperature = ctx.agentSettings
+    ? pickTemperature(ctx.agentSettings, "walkthrough")
+    : null;
   let callResult: import("../types.ts").CallResult | undefined;
   try {
     callResult = await callOpenRouterFn(prompt, {
       ...deps,
-      model: deps.walkthroughModel || stripOpenRouterPrefix(ctx.openrouterModel),
+      model: walkthroughModel,
       timeoutMs: WALKTHROUGH_TIMEOUT_MS,
+      ...(typeof walkthroughTemperature === "number" ? { temperature: walkthroughTemperature } : {}),
     });
   } catch (err) {
     deps.log?.("walkthrough", "llm call failed; using placeholder", {

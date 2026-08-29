@@ -653,3 +653,98 @@ test("placeholderNarrate summary is locked to the documented body (QUB-130)", ()
   const placeholder = placeholderNarrate([], "", true, {}, { log: () => {} });
   assert.equal(placeholder.summary, _PLACEHOLDER_NARRATE_SUMMARY);
 });
+
+// QUB-NNN: per-expert model + temperature from ctx.agentSettings.
+// When agentSettings.experts[name] is set, the expert dispatch
+// must pass that model (and temperature when present) to the
+// SDK call instead of ctx.openrouterModel. A future refactor
+// that drops the per-expert override silently regresses the
+// tunability surface; this test pins the contract.
+test("defaultExpert honors agentSettings.experts[name].model", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const deps = {
+    callOpenRouter: async (_prompt, opts) => {
+      calls.push(opts as unknown as Record<string, unknown>);
+      return {
+        text: '{"findings": []}',
+        model: opts?.model ?? "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+    fs: {
+      readFile: async () =>
+        "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const ctx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "minimax/minimax-m3",
+    agentSettings: {
+      walkthrough: { model: null, temperature: null },
+      narrator: { model: null, temperature: null },
+      ste_polisher: { model: null, temperature: null },
+      experts: {
+        "regression-hunter": {
+          model: "anthropic/claude-3.5-sonnet",
+          temperature: 0.2,
+        },
+      },
+    },
+  };
+  await runExperts(["regression-hunter"], ctx, deps);
+  assert.equal(calls.length, 1);
+  assert.equal(
+    calls[0]?.model,
+    "anthropic/claude-3.5-sonnet",
+    "expert dispatch must use the per-expert model override",
+  );
+  assert.equal(
+    calls[0]?.temperature,
+    0.2,
+    "expert dispatch must forward the per-expert temperature",
+  );
+});
+
+test("defaultExpert falls back to ctx.openrouterModel when agentSettings.experts is unset", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const deps = {
+    callOpenRouter: async (_prompt, opts) => {
+      calls.push(opts as unknown as Record<string, unknown>);
+      return {
+        text: '{"findings": []}',
+        model: opts?.model ?? "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+    fs: {
+      readFile: async () =>
+        "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const ctx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "minimax/minimax-m3",
+    // agentSettings present but no entry for this expert
+    agentSettings: {
+      walkthrough: { model: null, temperature: null },
+      narrator: { model: null, temperature: null },
+      ste_polisher: { model: null, temperature: null },
+      experts: {},
+    },
+  };
+  await runExperts(["regression-hunter"], ctx, deps);
+  assert.equal(calls[0]?.model, "minimax/minimax-m3");
+  assert.equal(
+    calls[0]?.temperature,
+    undefined,
+    "expert dispatch must omit temperature when no override is set",
+  );
+});

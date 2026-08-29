@@ -24,10 +24,11 @@ End-to-end view of how a webhook becomes a PR review.
 │  - dedupe by SHA │                │  - gather           [in-process]     │
 │  - post 🐾       │                │  - meta-review      [1 SDK call]     │
 │  - react 👀      │                │  - narrate          [1 SDK call]     │
-│  - mint comments │                │  - ste-lint         [mechanical]     │
-│  - data layer    │                │  - post summary                      │
-│   (SQLite +      │                │  - post inlines                      │
-│    PVC)          │                │  - post final reaction (QUB-114)     │
+│  - mint comments │                │  - ste-lint-mech.   [mechanical]     │
+│  - data layer    │                │  - ste-lint-polisher [adaptive LLM]   │
+│   (SQLite +      │                │  - post summary                      │
+│    PVC)          │                │  - post inlines                      │
+│                  │                │  - post final reaction (QUB-114)     │
 └────────▲─────────┘                └───────▲──────────────────────────────┘
          │                                  │
          │     ┌────────────────────────┐   │
@@ -123,12 +124,21 @@ this PR does well" opener, or the line after the closing
 `Approving | Changes requested | Commented` token. Never in inline
 comment bodies.
 
-After parse, the runner's `lib/ste-lint.ts` runs the same
-STE-flavored checks the skill mandates (no contractions, no
-marketing adjectives, ≤20-word sentences, no emoji in bodies) on
-the LLM output before posting. The linter is mechanical and
-best-effort — drift is logged and not re-fed to the LLM; the
-LLM is the source of truth.
+After parse, the review sub-workflow's two STE stages take over:
+
+1. **`ste-lint-mechanical`** runs `lib/ste-lint.ts` (the same
+   STE-flavored checks the skill mandates — no contractions, no
+   marketing adjectives, ≤20-word sentences, no semicolons) and
+   records the drift count on state. Deterministic, no LLM call.
+2. **`ste-lint-polisher`** drives a dedicated STE polisher agent
+   (`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`)
+   in an adaptive loop until the drift count drops to or below
+   `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two
+   consecutive iterations without improvement), or the iteration
+   budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted.
+   The polisher's prompt is narrow — the draft + a surface-scoped
+   violation list. It does not see the walkthrough, findings,
+   or lens context; that's the narrator's job.
 
 See [runner.md](./runner.md).
 
@@ -168,9 +178,16 @@ ConfigMap. Contents:
 | `skill-boop-agent-solid-principles` | `…/skills/boop/agents/review-solid-principles.md` | lens 5 |
 | `skill-boop-agent-test-quality` | `…/skills/boop/agents/review-test-quality.md` | lens 6 |
 | `skill-boop-agent-deep` | `…/skills/boop/agents/review-deep.md` | lens 7 |
+| `skill-boop-agent-ste-polisher` | `…/skills/boop/agents/ste-polisher.md` | dedicated STE polisher agent (system prompt for the runner's adaptive loop) |
 | `skill-boop-resource-persona` | `…/skills/boop/resources/persona.md` | curated persona pool (QUB-114) |
-| `skill-boop-resource-lens-template` | `…/skills/boop/resources/lens-template.md` | shared lens-template format |
-| `skill-boop-resource-output-format` | `…/skills/boop/resources/output-format.md` | the exact output block the narrator must emit |
+
+The `resources/lens-template.md` and `resources/output-format.md`
+files exist on disk and are referenced by maintainers (and the
+SKILL.md), but they are NOT mounted into the runner pod — they
+do not need to be in the ConfigMap. The narrator gets the
+template / output-format contract through the `SKILL.md` body
+inlined into its prompt, and the polisher's rewrite contract is
+encoded directly in `ste-polisher.md`.
 
 The model name comes from the `OPENROUTER_MODEL` Job env var (set
 by the receiver from the cluster default). QUB-98 removed the
@@ -208,8 +225,9 @@ T+5s     classify LLM call (1 SDK call)
 T+5s     N expert LLM calls in parallel (7 today)
 T+?s       meta-review may re-pass up to N experts (bounded once)
 T+?s     narrate LLM call (1 SDK call) → structured block
-T+?s     ste-lint runs mechanically, logs drift
-T+60s..120s   runner parses the structured block
+T+?s     ste-lint-mechanical runs (no LLM call, records drift)
+T+?s     ste-lint-polisher adaptive loop (0..N LLM calls until drift ≤ threshold)
+T+60s..120s   runner parses the structured block (best version)
 T+60s..120s   runner posts summary comment + 0-8 inline comments
 T+60s..120s   runner PATCHes status → 🦴 bone delivered
 T+fail   on any error: PATCH status → ❌ lost the bone

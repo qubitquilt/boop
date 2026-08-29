@@ -21,7 +21,8 @@ GitHub App "BoopPr"
 │  - post 🐾       │                 │  - N experts in parallel       │
 │  - react 👀      │                 │  - gather / meta-review (1 LLM)│
 │  - submit Job    │                 │  - narrate     (1 LLM)         │
-│  - SQLite data   │ ◀── telemetry ──│  - ste-lint (mechanical)       │
+│  - SQLite data   │ ◀── telemetry ──│  - ste-lint-mechanical (drift count)  │
+│    layer         │     + status    │  - ste-lint-polisher (adaptive loop) │
 │    layer         │     + status    │  - parse output                │
 └──────────────────┘                 │  - post summary + inlines      │
         │                            │  - 🎉 done / 👎 failed         │
@@ -89,9 +90,11 @@ cross-component, end-to-end view.
 - **Voice contract.** The summary and inline comments are what the author
   sees. The skill enforces a hard voice contract (ASD-STE-flavored, no
   slop, no marketing adjectives, no contractions, no emoji in finding
-  bodies). The runner's `lib/ste-lint.ts` runs the same checks
-  mechanically before posting (best-effort; LLM is the source of
-  truth). See `apps/k8s/base/runner-config/skills/boop/SKILL.md`.
+  bodies). The narrator writes good prose; the runner's dedicated STE
+  polisher agent
+  (`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`)
+  drives the mechanical rules to zero in an adaptive loop. See
+  `apps/k8s/base/runner-config/skills/boop/SKILL.md`.
 - **GitHub App auth.** The App's PEM private key + installation ID mint
   short-lived installation tokens. Token cache in both Go and Node
   services (`exp > now + 5min`).

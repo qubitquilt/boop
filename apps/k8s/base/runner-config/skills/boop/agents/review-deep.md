@@ -234,16 +234,10 @@ section. For this lens, examples:
 
 ---
 
-# STE self-lint
+# STE polish (delegated)
 
-Before emitting the final review, the lens checks its own
-output for STE drift:
-
-- **No contractions** in the findings or the Non-Issues
-  example bullets.
-- **No semicolons** — split the sentence into two.
-- **No marketing adjectives** — `seamless`, `robust`,
-  `powerful`, `cutting-edge`, `effortless`, `world-class`,
-  `next-generation`, `revolutionary`.
-- **Sentence length** — instructions under 20 words,
-  descriptive prose under 25.
+The mechanical STE rules (no contractions, no semicolons, no
+marketing adjectives, sentence-length cap) are enforced by the
+runner via its dedicated polisher agent
+(`agents/ste-polisher.md`). The lens focuses on the analytic
+voice; the polisher drives the prose to clean.

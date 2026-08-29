@@ -74,6 +74,28 @@ export const LENS_FILES = [
   "agents/review-deep.md",
 ] as const;
 
+// STE polisher file. Loaded by the ste-lint-agent module and used as
+// the system prompt for the dedicated STE polisher LLM call. Not in
+// LENS_FILES because the narrator must not see it — the polisher is a
+// separate agent with a separate context.
+export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
+
+// Defaults for the STE polish loop. The runner exposes both knobs as
+// env vars so an operator can tighten or relax the polisher without a
+// code change. Tests override via the Ctx fields on Deps / loadConfig.
+export const DEFAULT_STE_MAX_DRIFT = 0;
+export const DEFAULT_STE_MAX_ITERATIONS = 5;
+
+// Per-iteration timeout for the STE polisher. The polisher is
+// single-shot (no tools, no agent loop) and writes prose, so
+// 60s is generous for a normal call. The default
+// OPENCODE_TIMEOUT_MS is 25 min — letting the polisher inherit
+// that would let 5 iterations × 25 min = 125 min blow past the
+// Job's 30-min activeDeadlineSeconds. The polisher's outer
+// loop is bounded by STE_MAX_ITERATIONS * this number, which
+// keeps the worst-case wall time inside the Job budget.
+export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
+
 // --- loadConfig ----------------------------------------------------------
 
 // `env` is the parsed process.env (or a fixture). The returned object
@@ -108,6 +130,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   parentRunId: string | null;
   openrouterModel: string | null;
   toolsEnabled: boolean;
+  steLintEnabled: boolean;
+  steMaxDrift: number;
+  steMaxIterations: number;
 } {
   const required = [
     "PR_OWNER",
@@ -217,6 +242,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // regresses or a runner host can't safely execute
     // subprocesses.
     toolsEnabled: env.BOOP_TOOLS_ENABLED !== "0",
+    // STE polisher loop controls. Default `enabled=true` so the
+    // polished prose reaches the PR; operators flip the kill
+    // switch via BOOP_STE_LINT_ENABLED=0 to bypass the polisher
+    // entirely (mechanical lint still runs as drift telemetry).
+    // BOOP_STE_MAX_DRIFT=0 is the strict default; relax it for
+    // noisy models without code change.
+    // BOOP_STE_MAX_ITERATIONS caps the adaptive loop (the loop
+    // stops earlier on no-improvement, so a high cap is safe).
+    steLintEnabled: env.BOOP_STE_LINT_ENABLED !== "0",
+    steMaxDrift: parseNonNegativeInt(env.BOOP_STE_MAX_DRIFT, DEFAULT_STE_MAX_DRIFT),
+    steMaxIterations: parsePositiveIntWithDefault(
+      env.BOOP_STE_MAX_ITERATIONS,
+      DEFAULT_STE_MAX_ITERATIONS,
+    ),
   };
 }
 
@@ -225,4 +264,22 @@ function parsePositiveInt(v: string | undefined | null): number | null {
   const n = Number(v);
   if (!Number.isInteger(n) || n < 1) return null;
   return n;
+}
+
+function parseNonNegativeInt(
+  v: string | undefined | null,
+  fallback: number,
+): number {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0) return fallback;
+  return n;
+}
+
+function parsePositiveIntWithDefault(
+  v: string | undefined | null,
+  fallback: number,
+): number {
+  const parsed = parsePositiveInt(v);
+  return parsed == null ? fallback : parsed;
 }
