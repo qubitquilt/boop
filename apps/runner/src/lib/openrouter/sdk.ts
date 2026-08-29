@@ -36,8 +36,14 @@ import { OPENCODE_TIMEOUT_MS } from "../config.ts";
 import { extractUsage } from "./usage.ts";
 import { stampErrorContext } from "./telemetry.ts";
 import { estimatePromptTokensWithMeta } from "./tokens.ts";
-import type { CallDeps, CallResult, ChatResult, ModelResult } from "../../types.ts";
+import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult } from "../../types.ts";
 
+// STEP_CAP is the default step cap when ctx doesn't carry
+// one. The agent SDK uses stepCountIs(STEP_CAP) as the
+// agent-loop bound — a model that doesn't reach a final
+// response after STEP_CAP tool turns gets the response cut
+// off. 10 is the historical default; Ctx.stepCap (sourced
+// from BOOP_STEP_CAP) wins when supplied.
 export const STEP_CAP = 10;
 
 type AnyTool = Parameters<typeof stepCountIs>[0] extends never ? never : unknown;
@@ -170,11 +176,16 @@ export async function callOpenRouter(
     // — the events were already buffered by the time `callModel`
     // resolved. We capture into an array so the caller can ship
     // it to the artifact or the run log without re-iterating.
+    // The `as unknown as ...` cast is needed because the SDK
+    // type does not yet expose `getReasoningStream()` on
+    // `ModelResult` (the runtime has it; the .d.ts lags).
     const reasoning: string[] = [];
+    const r = result as unknown as {
+      getReasoningStream?: () => AsyncIterableIterator<string>;
+    };
     try {
-      if (typeof result.getReasoningStream === "function") {
-        const stream = result.getReasoningStream();
-        for await (const delta of stream) {
+      if (typeof r.getReasoningStream === "function") {
+        for await (const delta of r.getReasoningStream()) {
           if (typeof delta === "string" && delta.length > 0) {
             reasoning.push(delta);
           }

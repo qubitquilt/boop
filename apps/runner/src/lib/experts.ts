@@ -49,6 +49,7 @@ import {
   LENS_TO_EXPERT,
   EXPERT_TO_LENS,
 } from "./experts/registry.ts";
+import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import type {
   Ctx,
   Classification,
@@ -202,7 +203,15 @@ async function defaultExpert(
   const lensBody = await readLensBody(lensPath, fs, deps);
   const walkthrough = shared.walkthrough || ctx.walkthrough || "";
   const userPrompt = buildExpertPrompt(name, ctx, deps, walkthrough);
-  const EXPERT_TIMEOUT_MS = 300_000;
+  // Per-expert timeout. Q1 2026 "let it fly": the default is
+  // 15 min so a slow model with a complex review (lots of
+  // file reads + git diffs) doesn't hit the timeout. The env
+  // override (BOOP_EXPERT_TIMEOUT_MS) wins when present;
+  // loadConfig floors it at 1_000 ms so a fat-fingered value
+  // can't silently kill the run. Expert pool runs in parallel
+  // (Promise.all in runExperts), so wall time is bounded by
+  // the slowest expert, not the sum.
+  const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
   const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
   const expertTools = buildAgentTools(ctx, deps);
   const settings = ctx.agentSettings;
@@ -585,6 +594,142 @@ export function placeholderNarrate(
     inlineComments: [],
     confidence: "high",
     parseError: null,
+    telemetry: {
+      ...emptyTelemetry(),
+      stepCount: 0,
+    },
+  };
+}
+
+// buildNarratorFailureReview is the durable-review safety
+// net for narrator-side failures (HTTP402 in-flight budget
+// exhausted, network timeout, model refusal, etc.). The
+// boop-214-v2-6 incident: the narrator returned 402 mid-call
+// after the experts already produced 4 valid findings. Pre-
+// fix, the runner threw, the summary gate rejected the empty
+// summary, the inlines stage never ran, and the author
+// saw no review. Post-fix: we synthesize a Review from the
+// findings so the inlines stage posts them and the summary
+// stage posts a body that names the failure mode.
+//
+// The summary body is a partial-failure variant: it
+// surfaces the narrator's error so the author can re-trigger
+// or pick a different model, then lists the findings that
+// did succeed. confidence is `low` (QUB-1 contract). inline
+// comments come from the findings via the same projection
+// the experts use (`path`/`line`/`body` triples).
+//
+// Findings without a path:line can't anchor an inline
+// comment on a PR diff, so they stay out of inlineComments
+// but their title/body land in the summary via the
+// `findingsAsTable` block. The reviewer still gets the
+// audit material; we just can't pin it to a specific
+// diff line.
+export function buildNarratorFailureReview(
+  findings: Finding[],
+  err: unknown,
+  _walkthroughIsPlaceholder: boolean,
+  failedExperts: Array<{ name: string; err: unknown }>,
+  walkthrough: string,
+): Review {
+  const errorMessage = String(
+    err instanceof Error ? err.message : err ?? "(unknown error)",
+  ).slice(0, 500);
+  const errorName = err instanceof Error ? err.name : "Error";
+
+  // Project findings into inline comments. Same logic the
+  // experts use to produce inline comments from a real
+  // LLM response; reused here so a narrator failure and a
+  // clean narrator response produce comparable inline
+  // sets.
+  const inlineComments = (findings || [])
+    .filter((f) => f && f.path && Number.isInteger(f.line))
+    .map((f) => ({
+      path: f.path as string,
+      line: f.line as number,
+      body: `[${f.expert}] ${f.body}`,
+    }));
+
+  // Findings that survived without an inline-anchor (no
+  // path:line) land in the summary body so the author still
+  // sees them. The table renders severity + title.
+  const orphanFindings = findings.filter(
+    (f) => !f || !f.path || !Number.isInteger(f.line),
+  );
+
+  const summaryLines: string[] = [
+    "## TL;DR",
+    "",
+    "The narrator LLM call failed after the experts produced findings. The findings below are valid; the summary prose could not be generated. This is not an approval — re-trigger once the upstream model is healthy, or pin a different narrator via `BOOP_AGENT_NARRATOR_MODEL`.",
+    "",
+    `**Narrator error**: \`${errorName}\` — ${errorMessage}`,
+    "",
+  ];
+  if (failedExperts.length > 0) {
+    summaryLines.push(
+      "**Failed experts** (also from this run):",
+      "",
+      ...failedExperts.map((f) => {
+        const reason = String(
+          f.err instanceof Error ? f.err.message : f.err ?? "(unknown)",
+        ).slice(0, 200);
+        return `- \`${f.name || "(unnamed)"}\`: ${reason}`;
+      }),
+      "",
+    );
+  }
+  summaryLines.push(
+    "## Findings",
+    "",
+    "| Severity | Location | Issue |",
+    "|----------|----------|-------|",
+    ...findings.map((f) => {
+      const id = f.id || "(no id)";
+      const sev = f.severity || "info";
+      const loc = f.path && Number.isInteger(f.line)
+        ? `\`${f.path}:${f.line}\``
+        : "(no path:line)";
+      const title = (f.title || "").replace(/\|/g, "\\|").slice(0, 120);
+      return `| ${id} | ${sev} | ${loc} | ${title} |`;
+    }),
+    "",
+  );
+  if (orphanFindings.length > 0) {
+    summaryLines.push(
+      "## Findings without an inline anchor",
+      "",
+      "These findings had no path:line so they could not be posted as inline comments. They are listed here for the audit trail:",
+      "",
+      ...orphanFindings.map((f) => {
+        const id = f.id || "(no id)";
+        const sev = f.severity || "info";
+        const title = (f.title || "").slice(0, 200);
+        return `- \`${id}\` (${sev}): ${title}`;
+      }),
+      "",
+    );
+  }
+  summaryLines.push(
+    "## Next step",
+    "",
+    "- Re-trigger with `@BoopPr review` once the upstream model is healthy, or",
+    "- Pin a different narrator via `BOOP_AGENT_NARRATOR_MODEL=<model-id>`.",
+    "",
+  );
+  if (walkthrough) {
+    summaryLines.push(
+      "## Walkthrough (audit material)",
+      "",
+      walkthrough.slice(0, 2000),
+      "",
+    );
+  }
+
+  return {
+    summary: summaryLines.join("\n"),
+    inlineComments,
+    confidence: "low",
+    parseError: `narrator-sdk-failed: ${errorName}: ${errorMessage.slice(0, 200)}`,
     telemetry: {
       ...emptyTelemetry(),
       stepCount: 0,

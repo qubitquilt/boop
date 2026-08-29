@@ -59,7 +59,12 @@ import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import type { Ctx, Deps, Telemetry } from "../types.ts";
 
 const MAX_WALKTHROUGH_CHARS = 8000;
-const WALKTHROUGH_TIMEOUT_MS_WITH_TOOLS = 180_000;
+// Q1 2026 "let it fly": bumped the tools-on walkthrough
+// timeout from 3 min to 10 min so a tool-using walkthrough
+// (read several files + run git diffs) has headroom. The
+// no-tools branch keeps its 60s single-shot ceiling — the
+// walkthrough is one-shot there so a long timeout is wasted.
+const WALKTHROUGH_TIMEOUT_MS_WITH_TOOLS = 10 * 60 * 1000;
 const WALKTHROUGH_TIMEOUT_MS_NO_TOOLS = 60_000;
 
 export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
@@ -153,7 +158,17 @@ export async function generateWalkthrough(
   const prompt = buildWalkthroughPrompt(ctx, deps);
   const toolsOn = toolsAvailable(ctx, deps);
   const walkthroughTools = toolsOn ? buildAgentTools(ctx, deps) : [];
-  const timeoutMs = toolsOn ? WALKTHROUGH_TIMEOUT_MS_WITH_TOOLS : WALKTHROUGH_TIMEOUT_MS_NO_TOOLS;
+  // Per-call timeout. Q1 2026: defaults to generous
+  // WALKTHROUGH_TIMEOUT_MS_WITH_TOOLS for tool-enabled calls
+  // (the agent may read several files + run git diffs) and
+  // the no-tools value for the single-shot calls. The env
+  // override (BOOP_WALKTHROUGH_TIMEOUT_MS) wins when present;
+  // loadConfig floors it at 1_000 ms so a fat-fingered value
+  // can't silently kill the run with a 0 ms timeout.
+  const baseTimeout = toolsOn
+    ? WALKTHROUGH_TIMEOUT_MS_WITH_TOOLS
+    : WALKTHROUGH_TIMEOUT_MS_NO_TOOLS;
+  const timeoutMs = ctx.walkthroughTimeoutMs || baseTimeout;
   const callOpenRouterFn = deps.callOpenRouter || ((await import("./openrouter.ts")).callOpenRouter);
   const walkthroughModel = deps.walkthroughModel
     || (ctx.agentSettings ? pickModel(ctx.agentSettings, "walkthrough", ctx) : null)

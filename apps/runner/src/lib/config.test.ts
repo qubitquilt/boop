@@ -226,3 +226,84 @@ test("loadConfig reads BOOP_CONFIG_SRC into configSrc", () => {
   });
   assert.equal(ctx.configSrc, "/tmp/config");
 });
+
+// --- Q1 2026 "let it fly" timeouts --------------------------------------
+
+test("loadConfig defaults opencodeTimeoutMs to the 25-min ceiling", () => {
+  // Historical default (predates the Q1 2026 "let it fly"
+  // expansion). Held for back-compat; operators who want a
+  // smaller budget set BOOP_OPENCODE_TIMEOUT_MS explicitly.
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.opencodeTimeoutMs, 25 * 60 * 1000);
+});
+
+test("loadConfig honours BOOP_OPENCODE_TIMEOUT_MS override", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_OPENCODE_TIMEOUT_MS: "120000",
+  });
+  assert.equal(ctx.opencodeTimeoutMs, 120_000);
+});
+
+test("loadConfig falls back to the default when BOOP_OPENCODE_TIMEOUT_MS is malformed", () => {
+  // loadConfig floors at 1_000 ms (parsePositiveIntWithDefault)
+  // so a fat-fingered "0" or "abc" doesn't silently kill the
+  // run with a 0 ms timeout.
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_OPENCODE_TIMEOUT_MS: "abc",
+  });
+  assert.equal(ctx.opencodeTimeoutMs, 25 * 60 * 1000);
+});
+
+test("loadConfig defaults expertTimeoutMs to 15 min (Q1 2026)", () => {
+  // The default was 5 min (300_000) pre-Q1-2026; bumped to 15
+  // min so a slow model with a complex review (many file reads
+  // + git diffs) doesn't hit the timeout. Experts run in
+  // parallel — wall time is bounded by the slowest expert,
+  // not the sum.
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.expertTimeoutMs, 15 * 60 * 1000);
+});
+
+test("loadConfig honours BOOP_EXPERT_TIMEOUT_MS override", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_EXPERT_TIMEOUT_MS: "1800000", // 30 min
+  });
+  assert.equal(ctx.expertTimeoutMs, 1_800_000);
+});
+
+test("loadConfig defaults walkthroughTimeoutMs to 10 min (Q1 2026)", () => {
+  // The default was 3 min (with tools) pre-Q1-2026; bumped
+  // to 10 min so a tool-using walkthrough (read several files
+  // + git diffs) has headroom. The no-tools branch keeps
+  // its 60s floor; the env override applies to both.
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.walkthroughTimeoutMs, 10 * 60 * 1000);
+});
+
+test("loadConfig honours BOOP_WALKTHROUGH_TIMEOUT_MS override", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_WALKTHROUGH_TIMEOUT_MS: "300000",
+  });
+  assert.equal(ctx.walkthroughTimeoutMs, 300_000);
+});
+
+test("loadConfig defaults stepCap to 25 (Q1 2026)", () => {
+  // The @openrouter/agent SDK uses stepCountIs(STEP_CAP) as
+  // the agent-loop bound. Pre-Q1-2026 was 10; agents reading
+  // 4-5 files + running 2 git commands truncated at the
+  // step-10 boundary. 25 is generous.
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.stepCap, 25);
+});
+
+test("loadConfig honours BOOP_STEP_CAP override", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_STEP_CAP: "50",
+  });
+  assert.equal(ctx.stepCap, 50);
+});

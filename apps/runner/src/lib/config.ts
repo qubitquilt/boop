@@ -38,7 +38,42 @@ export const DEFAULT_OPENROUTER_KEY_PATH = "/secrets/openrouter-api-key";
 // The constant name is preserved (it predates the SDK cutover) so
 // dashboards, dashboards-side tests, and receivers that key off the
 // 25-min budget don't have to update.
+//
+// The default is now the runner's worst-case per-call ceiling.
+// Operators who want a smaller budget (or a larger one) can
+// override via BOOP_OPENCODE_TIMEOUT_MS. The receiver-side
+// Job spec still sets activeDeadlineSeconds = 30min so the
+// absolute wall time is bounded regardless of this knob.
+//
+// Back-compat alias. The orchestrator and SDK wrapper import
+// `OPENCODE_TIMEOUT_MS` directly. Keep that name live so
+// callers don't have to update.
 export const OPENCODE_TIMEOUT_MS = 25 * 60 * 1000;
+export const DEFAULT_OPENCODE_TIMEOUT_MS = OPENCODE_TIMEOUT_MS;
+
+// Default STEP_CAP. The @openrouter/agent SDK uses
+// stepCountIs(STEP_CAP) as the agent-loop bound: a model that
+// doesn't reach a final response after STEP_CAP tool turns
+// gets the response cut off. 25 is generous — pre-fix the
+// default was 10, which truncated agents that wanted to
+// read 4-5 files + run a couple of git commands. Override
+// via BOOP_STEP_CAP if a particular model chews through
+// tool calls.
+export const DEFAULT_STEP_CAP = 25;
+
+// Per-call timeouts for the multi-expert dispatch. The expert
+// pool runs in parallel (runExperts -> Promise.all), so the
+// wall time is bounded by the slowest expert. 15 min is
+// generous — pre-fix the value was 5 min, which made complex
+// reviews with lots of file reads + git diffs hit the timeout
+// on the slow model. Override via BOOP_EXPERT_TIMEOUT_MS.
+export const DEFAULT_EXPERT_TIMEOUT_MS = 15 * 60 * 1000;
+
+// Walkthrough timeout. The walkthrough uses the agent tool set
+// when tools are enabled (run_command + read_file + git_diff).
+// Pre-fix 3 min was tight for any meaningful tool use; bumped
+// to 10 min. Override via BOOP_WALKTHROUGH_TIMEOUT_MS.
+export const DEFAULT_WALKTHROUGH_TIMEOUT_MS = 10 * 60 * 1000;
 
 // Status stages. The receiver uses the same vocabulary so the user
 // can correlate GitHub comment updates with runner log lines.
@@ -133,6 +168,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // Per-call timeout overrides (Q1 2026 "let it fly"): the
+  // defaults below are generous for production; operators
+  // can tighten via the matching BOOP_*_TIMEOUT_MS env var.
+  opencodeTimeoutMs: number;
+  expertTimeoutMs: number;
+  walkthroughTimeoutMs: number;
+  stepCap: number;
 } {
   const required = [
     "PR_OWNER",
@@ -255,6 +297,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     steMaxIterations: parsePositiveIntWithDefault(
       env.BOOP_STE_MAX_ITERATIONS,
       DEFAULT_STE_MAX_ITERATIONS,
+    ),
+    // Per-call timeouts. Defaults are generous (Q1 2026
+    // "let it fly"); operators tighten via BOOP_*_TIMEOUT_MS.
+    // The parsePositiveInt-with-default helper caps at 1
+    // floor; we floor at 1_000 ms so a fat-fingered value
+    // doesn't silently kill the run with a 0 ms timeout.
+    opencodeTimeoutMs: parsePositiveIntWithDefault(
+      env.BOOP_OPENCODE_TIMEOUT_MS,
+      OPENCODE_TIMEOUT_MS,
+    ),
+    expertTimeoutMs: parsePositiveIntWithDefault(
+      env.BOOP_EXPERT_TIMEOUT_MS,
+      DEFAULT_EXPERT_TIMEOUT_MS,
+    ),
+    walkthroughTimeoutMs: parsePositiveIntWithDefault(
+      env.BOOP_WALKTHROUGH_TIMEOUT_MS,
+      DEFAULT_WALKTHROUGH_TIMEOUT_MS,
+    ),
+    stepCap: parsePositiveIntWithDefault(
+      env.BOOP_STEP_CAP,
+      DEFAULT_STEP_CAP,
     ),
   };
 }

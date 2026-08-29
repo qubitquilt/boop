@@ -69,6 +69,18 @@ export type Ctx = {
   // (the call sites defensive-check before reading).
   agentSettings?: import("./lib/agents_config.ts").AgentSettings;
   toolsEnabled: boolean;
+  // Per-call timeout knobs (Q1 2026 "let it fly"): defaults
+  // are generous; operators tighten via BOOP_*_TIMEOUT_MS.
+  // The SDK wrapper + walkthrough + experts + narrate each
+  // read the relevant field and honour the override. A zero
+  // or negative value falls back to the default — the
+  // loadConfig parser floors at 1_000 ms to avoid silent
+  // zero-timeout kills.
+  opencodeTimeoutMs: number;
+  expertTimeoutMs: number;
+  walkthroughTimeoutMs: number;
+  // stepCap → @openrouter/agent SDK stepCountIs() bound.
+  stepCap: number;
   // STE polisher controls. Forwarded from loadConfig so the workflow
   // sub-stages can read them without re-parsing env. The polisher
   // loop is a no-op when steLintEnabled=false (the mechanical pass
@@ -199,6 +211,15 @@ export type Deps = {
   // The default values live in prompt.ts; tests inject lower
   // counts to exercise the failure path immediately.
   retries?: { skill: number; lens: number };
+  // Per-call SDK overrides (Q1 2026 "let it fly"). The SDK
+  // wrapper reads these off `deps` directly: `stepCap`
+  // caps the @openrouter/agent tool loop, `timeoutMs` is
+  // the per-call ceiling in ms. Surfaced as Deps fields so
+  // a test can inject lower values without rebuilding the
+  // env. Production wires them from ctx.stepCap /
+  // ctx.opencodeTimeoutMs in index.ts.
+  stepCap?: number;
+  timeoutMs?: number;
   // Walkthrough model override. Production uses ctx.openrouterModel;
   // an operator can force a specific model for the walkthrough via
   // this dep.

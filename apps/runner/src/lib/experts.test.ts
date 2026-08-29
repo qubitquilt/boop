@@ -939,3 +939,78 @@ test("defaultExpert falls back to ctx.openrouterModel when agentSettings.experts
     "expert dispatch must omit temperature when no override is set",
   );
 });
+
+// --- Q1 2026 "let it fly" timeout override -------------------------------
+
+test("runExperts honours ctx.expertTimeoutMs (Q1 2026)", async () => {
+  // Q1 2026 raised the expert timeout from 5 min to 15 min so
+  // complex reviews (many file reads + git diffs) don't hit
+  // the ceiling. Operators tighten via BOOP_EXPERT_TIMEOUT_MS
+  // when running a tighter batch loop or a smoke test.
+  const calls: Array<{ opts?: Record<string, unknown> }> = [];
+  const deps = {
+    callOpenRouter: async (_prompt: string, opts: Record<string, unknown>) => {
+      calls.push({ opts });
+      return {
+        text: '{"findings": []}',
+        model: "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+    fs: {
+      readFile: async () =>
+        "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const ctx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "test-model",
+    expertTimeoutMs: 60_000,
+  };
+  await runExperts(["regression-hunter"], ctx, deps, {});
+  // Every expert call received the override.
+  assert.ok(calls.length > 0);
+  for (const call of calls) {
+    assert.equal(call.opts?.timeoutMs, 60_000);
+  }
+});
+
+test("runExperts falls back to the 15-min default when ctx.expertTimeoutMs is 0", async () => {
+  // The Q1 2026 default. The test pins it so a future change
+  // is deliberate — bumping the ceiling further is fine
+  // (the env override covers that), but accidentally lowering
+  // it would silently truncate complex reviews.
+  const calls: Array<{ opts?: Record<string, unknown> }> = [];
+  const deps = {
+    callOpenRouter: async (_prompt: string, opts: Record<string, unknown>) => {
+      calls.push({ opts });
+      return {
+        text: '{"findings": []}',
+        model: "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+    fs: {
+      readFile: async () =>
+        "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const ctx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "test-model",
+    expertTimeoutMs: 0,
+  };
+  await runExperts(["regression-hunter"], ctx, deps, {});
+  assert.ok(calls.length > 0);
+  for (const call of calls) {
+    assert.equal(call.opts?.timeoutMs, 15 * 60 * 1000);
+  }
+});

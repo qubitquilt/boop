@@ -170,6 +170,15 @@ export async function run(
   const deps: Deps = {
     ...makeDeps(ctx, log, cleanup),
     ...(overrides as Partial<Deps>),
+    // Per-call timeout / step-cap overrides threaded into
+    // the SDK wrapper, walkthrough, experts, and narrator.
+    // The wrapper reads `stepCap` + `timeoutMs` off deps;
+    // walkthrough/experts read their own dedicated overrides
+    // off ctx. Centralising the env-var parsing here means
+    // an operator's BOOP_*_TIMEOUT_MS change reaches every
+    // call site without the per-call wiring chasing it.
+    stepCap: ctx.stepCap,
+    timeoutMs: ctx.opencodeTimeoutMs,
     rtk: rtkAdapter,
   };
   // Wire the default STE polisher loop into overrides so

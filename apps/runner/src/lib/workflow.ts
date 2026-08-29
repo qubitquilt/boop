@@ -54,6 +54,7 @@ import {
   mergeByExpert,
   pickExperts,
   placeholderNarrate,
+  buildNarratorFailureReview,
   runExperts,
 } from "./experts.ts";
 import { cloneRepo } from "./git.ts";
@@ -1041,13 +1042,48 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       depsForNarrate,
     );
   } else {
-    state.review = await defaultRunOpenCodeSkill(
-      state.openrouterApiKey || "",
-      narrateCtx,
-      depsForNarrate,
-    );
+    // Durable-review path. The narrator's SDK call can fail
+    // for reasons the dispatcher can't predict: HTTP402
+    // (in-flight budget exhausted — the boop-214-v2-6
+    // incident), network timeout, model refused to respond,
+    // etc. When this happens, the run's experts already
+    // produced valid findings; throwing them away on a
+    // narrator-side error wastes the entire review's token
+    // budget. Instead we wrap the call in a try/catch
+    // and on failure synthesize a Review that:
+    //   - carries inlineComments derived from the
+    //     findings (so the inlines stage posts them)
+    //   - has a partial-failure summary body that names
+    //     the failure mode (so the author reads "narrator
+    //     failed, but findings below are valid")
+    //   - confidence is `low` (consistent with QUB-1)
+    // The summary stage still fires (the summary body
+    // is non-empty), the inlines stage fires (comments
+    // are populated), and the review reaches GitHub.
+    try {
+      state.review = await defaultRunOpenCodeSkill(
+        state.openrouterApiKey || "",
+        narrateCtx,
+        depsForNarrate,
+      );
+    } catch (err) {
+      const failedExperts = state.failedExperts || [];
+      deps.errlog("narrate", "narrator failed; synthesising partial-failure review", {
+        error: String(err instanceof Error ? err.message : err),
+        errorName: err instanceof Error ? err.name : undefined,
+        findingCount: findings.length,
+        failedExperts: failedExperts.length,
+      });
+      state.review = buildNarratorFailureReview(
+        findings,
+        err,
+        walkthroughIsPlaceholder,
+        failedExperts,
+        walkthrough,
+      );
+    }
   }
-  const telemetry = state.review.telemetry ?? null;
+  const telemetry = state.review?.telemetry ?? null;
   // Reconcile the summary's findings table against the canonical
   // kill-filter output. The narrator LLM is allowed to renumber /
   // rephrase rows, but a maintainer scanning the table should not
@@ -1057,23 +1093,31 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // installations.go:191). This is a deterministic post-process;
   // it cannot promote a finding the narrator missed, only correct
   // rows whose path:line / severity disagree with the source.
+  const review = state.review;
+  if (!review) {
+    // The narrate stage always assigns state.review (placeholder,
+    // defaultRunOpenCodeSkill, or buildNarratorFailureReview). If
+    // we land here something upstream bypassed those paths — bail
+    // with a parseFailed so the runner refuses to post a half-baked
+    // summary.
+    state.parseFailed = true;
+    state.failureReason = "narrate returned no Review";
+    return;
+  }
   const reconciliation = reconcileSummary(
-    state.review.summary || "",
+    review.summary || "",
     state.findings || [],
-    state.review.inlineComments,
+    review.inlineComments,
   );
-  if (
-    state.review &&
-    reconciliation.summary !== state.review.summary
-  ) {
-    state.review = { ...state.review, summary: reconciliation.summary };
+  if (reconciliation.summary !== review.summary) {
+    state.review = { ...review, summary: reconciliation.summary };
   }
   deps.log("narrate", "narrator returned", {
-    summaryBytes: state.review.summary ? state.review.summary.length : 0,
-    inlineCount: state.review.inlineComments
+    summaryBytes: state.review?.summary ? state.review.summary.length : 0,
+    inlineCount: state.review?.inlineComments
       ? state.review.inlineComments.length
       : 0,
-    confidence: state.review.confidence,
+    confidence: state.review?.confidence,
     table_reconcile: reconciliation.report,
     ...(telemetry
       ? {

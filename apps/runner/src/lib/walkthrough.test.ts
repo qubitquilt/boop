@@ -136,6 +136,50 @@ test("generateWalkthrough returns the LLM response when the call succeeds", asyn
   assert.equal(calls.length, 1);
 });
 
+// --- Q1 2026 "let it fly" timeout override -------------------------------
+
+test("generateWalkthrough honours ctx.walkthroughTimeoutMs when set", async () => {
+  // The Q1 2026 default is generous (10 min). Operators can
+  // tighten via BOOP_WALKTHROUGH_TIMEOUT_MS. The walkthrough
+  // must thread the override into the SDK call so a
+  // fast-running batch or a tight CI loop can keep the
+  // walkthrough's wall time bounded.
+  const { calls, fn } = recordingCallOpenRouter([
+    { text: "## What the PR does\n\n- bullet" },
+  ]);
+  const deps = makeDeps(fn);
+  const ctx = {
+    ...baseCtx,
+    walkthroughTimeoutMs: 60_000,
+  };
+  await generateWalkthrough(ctx, deps);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].opts.timeoutMs, 60_000);
+});
+
+test("generateWalkthrough falls back to the with-tools default when ctx.walkthroughTimeoutMs is 0", async () => {
+  // 0 from ctx means "use the default" (loadConfig floors at
+  // 1000). The default for the tools-on branch is 10 min; the
+  // default for the tools-off branch is 60s. The Q1-2026
+  // update only bumped the tools-on default — this test pins
+  // both branches so a future refactor doesn't accidentally
+  // widen the no-tools ceiling (a bad change would let the
+  // walkthrough burn 10 min on a no-tools single-shot).
+  const { calls, fn } = recordingCallOpenRouter([
+    { text: "## What the PR does\n\n- bullet" },
+  ]);
+  // makeDeps({withTools: true}) reproduces the production-shape
+  // deps so toolsAvailable() returns true. The 10-min with-tools
+  // default applies.
+  const deps = makeDeps(fn, { withTools: true });
+  const ctx = {
+    ...baseCtx,
+    walkthroughTimeoutMs: 0,
+  };
+  await generateWalkthrough(ctx, deps);
+  assert.equal(calls[0].opts.timeoutMs, 10 * 60 * 1000);
+});
+
 test("generateWalkthrough falls back to a placeholder on LLM error", async () => {
   // A thrown LLM call must not abort the run. The
   // walkthrough is non-fatal; the experts fall back to
