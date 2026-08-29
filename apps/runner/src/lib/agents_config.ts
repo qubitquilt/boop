@@ -275,28 +275,10 @@ export function settingsFromOverrides(overrides: AgentOverrides): AgentSettings 
 // Load the agent overrides from the runner-config ConfigMap.
 // Resolves the file via the rtk adapter when present (mirrors
 // how lens bodies are loaded) and falls back to raw fs.readFile.
-// Returns the merged settings object the call sites read.
-//
-// Boot-log contract. The runner has two log channels: `deps.log`
-// (INFO) and `deps.errlog` (ERROR). The runner does not have a
-// warn level — severity is dispatched at the call site, not via
-// a `level` field in the extra payload. The function emits one
-// log line per load outcome so the boot sequence is greppable
-// on `stage="agents_config"`:
-//
-//   - file present + parseable   -> deps.log   msg="loaded"
-//   - file missing (ENOENT)      -> deps.log   msg="loaded",
-//                                              present: false
-//   - file present + read failed -> deps.errlog msg="load failed",
-//                                              reason: "read-failed"
-//   - file present + unparseable -> deps.errlog msg="load failed",
-//                                              reason: "parse-failed"
-//
-// The "loaded" line is intentionally one INFO line per boot so
-// operators can confirm the ConfigMap mount without scanning
-// stderr; failure paths go through errlog so they surface on
-// the dashboard's boot-error panel without needing the ingester
-// to inspect a nested `level` field.
+// Returns the merged settings object the call sites read. Boot-log
+// contract (missing / read-failed / parse-failed / loaded) lives
+// in the file header above — keep that one in sync if the routing
+// changes.
 export async function loadAgentSettings(
   ctx: Ctx,
   deps: Deps,
