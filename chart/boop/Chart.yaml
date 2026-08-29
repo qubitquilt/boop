@@ -1,0 +1,70 @@
+apiVersion: v2
+name: boop
+description: |
+  BoopPr — a multi-lens PR review bot.
+
+  This chart deploys the receiver (a long-lived Deployment +
+  Service) and ships a runner-on-Job Pod template that the
+  receiver submits on each webhook. Both modes (kustomize +
+  helm) coexist: the Kustomize manifests under apps/k8s/ are
+  the source of truth for the receiver's Deployment + Service +
+  ConfigMap + PVC + RBAC + NetworkPolicy, and the chart's
+  templates either render those via _kustomize or rewrite them
+  directly via Helm template syntax. Operators pick one.
+
+  Templating:
+    - Image tag + digest (image.digest accepts
+      sha256:… or short-form 7-char to match sync-image-digests)
+    - StorageClass + size + reclaim policy (data + backup PVCs)
+    - Ingress type: none (ClusterIP + port-forward), nginx
+      (stock Ingress + cert-manager), traefik (IngressRoute +
+      custom middlewares from apps/k8s/overlays/pugquilt/)
+    - Secret refs (existing Secret objects the operator
+      pre-creates; the chart never generates raw secret values)
+    - Optional runner-on-Job template (default off; enable
+      when the cluster wants a long-lived runner Pod in
+      addition to the per-Job runner)
+
+  Tested against: K8s 1.27+, Helm 3.14+, kustomize 5.x.
+
+# A chart can be both an APPLICATION and a LIBRARY chart.
+type: application
+
+# Version is bumped per release. Bump on every chart change
+# that affects rendered output.
+version: 0.1.0
+
+# Home page. GitHub URL when the chart is published to a
+# chart repo; otherwise leave blank.
+home: https://github.com/qubitquilt/boop
+
+sources:
+  - https://github.com/qubitquilt/boop
+
+keywords:
+  - pr-review
+  - github-app
+  - boop
+  - llama-index
+  - openrouter
+
+maintainers:
+  - name: qubitquilt
+    url: https://github.com/qubitquilt
+
+# Chart is "alpha" for now: the v0.1 API surface is the
+# same as apps/k8s/base + apps/k8s/overlays/pugquilt/. Operators
+# with Kustomize can keep using apps/k8s/ without depending
+# on the chart at all. Pinning alpha signals the API may
+# drift; bump to beta once the chart has been deployed on at
+# least one non-pugquilt cluster.
+icon: https://raw.githubusercontent.com/qubitquilt/boop/main/docs/assets/boop.png
+
+# Annotations surface kubeVersion, kustomize requirement,
+# recommended storage class, etc. on `helm inspect chart`.
+annotations:
+  category: DeveloperTools
+  licenses: Apache-2.0
+  artifacthub.io/changes: |
+    - kind: added
+      description: Initial chart wrapping apps/k8s/base + apps/k8s/overlays/pugquilt

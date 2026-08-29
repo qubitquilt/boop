@@ -1,0 +1,29 @@
+# Staging preset.
+#
+# helm install boop chart/boop -f chart/boop/values.staging.yaml
+#
+# Use this on dev / CI / kind clusters where:
+#   - you don't want a public ingress (port-forward / VPN only)
+#   - you want image-pull-policy Always so the latest build lands
+#     on every restart
+#   - you don't pin digests (the receiver image is :latest; the
+#     runner image is :stable)
+#   - storage uses the cluster default (kind's rancher.io/local-path
+#     shows up automatically)
+
+image:
+  pullPolicy: Always
+  receiverTag: latest
+  runnerTag: stable
+
+ingress:
+  type: none              # port-forward only
+
+storage:
+  class: ""
+  reclaimPolicy: Retain
+  size: 1Gi
+  backupSize: 1Gi
+
+networkPolicy:
+  enabled: true

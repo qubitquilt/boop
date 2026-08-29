@@ -1,0 +1,14 @@
+# Patterns to ignore when packaging the chart
+# (test files + local-only artifacts).
+
+.DS_Store
+.git/
+.gitignore
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Test fixtures
+tests/
+*.test.yaml
