@@ -327,7 +327,11 @@ type WalkStagesConfig = {
     passed: string[],
   ) => Promise<{ aborted: boolean; reason?: string }> | { aborted: boolean; reason?: string };
   onStart?: (stage: Stage) => void | Promise<void>;
-  onEnd?: (stage: Stage) => void | Promise<void>;
+  onEnd?: (
+    stage: Stage,
+    ok: boolean,
+    err?: unknown,
+  ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
 };
 
@@ -358,10 +362,16 @@ async function walkStages(
       continue;
     }
     await onStart(stage);
+    let stageOk = true;
+    let stageErr: unknown;
     try {
       await withRetry(stage, ctx, deps, overrides, state);
+    } catch (err) {
+      stageOk = false;
+      stageErr = err;
+      throw err;
     } finally {
-      await onEnd(stage);
+      await onEnd(stage, stageOk, stageErr);
     }
     if (state.parseFailed) return { parseFailed: true };
     await onPass(stage);
@@ -378,6 +388,18 @@ export async function runStages(
 ): Promise<State> {
   const onStagePassed = options.onStagePassed || (() => {});
   const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
+  // Mirror the deps.runLog accumulator onto state so the
+  // artifact writer can serialize the full call sequence
+  // even after the runner returns. runLog is a live array
+  // reference; mutations through deps.log / deps.errlog
+  // are visible here without an explicit copy.
+  state.runLog = deps.runLog;
+  // Per-stage timing record. The boop-210-5 retro: when
+  // experts hung, the operator had to correlate timestamps
+  // across log lines by hand to see which stage stalled.
+  // timing.json (materialized from this array by the
+  // artifact writer) gives a per-stage wall-time breakdown.
+  state.stageTiming = [];
   await walkStages(STAGES, ctx, deps, overrides, state, {
     skipList: async () => state.passed || [],
     onSkip: async (stage, passed) => {
@@ -392,6 +414,13 @@ export async function runStages(
       return { aborted: true, reason };
     },
     onStart: (stage) => {
+      state.stageTiming?.push({
+        stage: stage.id,
+        startedAt: new Date().toISOString(),
+        endedAt: null,
+        durationMs: null,
+        ok: null,
+      });
       // Fire-and-forget: the stage-start POST is telemetry, not
       // a correctness gate. Awaiting it would put a 5s dashboard
       // timeout * N stages on the critical path of every review;
@@ -399,8 +428,28 @@ export async function runStages(
       // dashboard helper absorbs its own errors (O2 on PR #198).
       void postStage(stage.id, ctx, deps);
     },
-    onEnd: async (stage) => {
-      await postStage(stage.id, ctx, deps, { ended: true });
+    onEnd: (stage, ok, err) => {
+      const endedAt = new Date().toISOString();
+      const last = state.stageTiming?.[state.stageTiming.length - 1];
+      if (last && last.stage === stage.id && last.endedAt === null) {
+        last.endedAt = endedAt;
+        last.durationMs =
+          new Date(endedAt).getTime() - new Date(last.startedAt).getTime();
+        last.ok = ok;
+        if (err) last.error = String(err instanceof Error ? err.message : err);
+      } else {
+        // onEnd fired without onStart (aborted before start).
+        // Record a stub row so the timing array stays consistent.
+        state.stageTiming?.push({
+          stage: stage.id,
+          startedAt: endedAt,
+          endedAt,
+          durationMs: 0,
+          ok,
+          ...(err ? { error: String(err instanceof Error ? err.message : err) } : {}),
+        });
+      }
+      void postStage(stage.id, ctx, deps, { ended: true });
     },
     onPass: async (stage) => {
       state.passed = state.passed || [];

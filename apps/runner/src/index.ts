@@ -70,21 +70,51 @@ function makeDeps(
 ): Deps {
   const octokitSlot = new OctokitSlot();
   const statusCommentSlot = new StatusCommentSlot(ctx.statusCommentId);
+  // Log accumulator for the run.jsonl artifact. Every log
+  // call appends the JSON-encoded line so an operator
+  // reading the artifact 30 minutes later sees the exact
+  // call sequence (model, promptBytes, reasoning chunks,
+  // expert failures, etc.) without correlating stdout
+  // timestamps by hand. The accumulator is shared across
+  // both the structured logger (stdout) and the artifact
+  // writer (run.jsonl).
+  const runLog: string[] = [];
+  const wrapLog = (
+    level: "INFO" | "ERROR",
+  ): ((stage: string, msg: string, extra?: Record<string, unknown>) => void) =>
+    (stage, msg, extra) => {
+      const base = {
+        level,
+        stage,
+        msg,
+        pr: `${ctx.prOwner}/${ctx.prRepo}#${ctx.prNumber}`,
+        sha: ctx.prHeadSha,
+      };
+      const line = JSON.stringify({ ...base, ...(extra || {}) });
+      runLog.push(line);
+      if (level === "INFO") log.log(stage, msg, extra);
+      else log.errlog(stage, msg, extra);
+    };
+  // Wrapped loggers — every log line is also appended to
+  // runLog so the artifact carries run.jsonl alongside
+  // stdout.
+  const logInfo = wrapLog("INFO");
+  const logErr = wrapLog("ERROR");
   const patchStatusWithCtx = (stage: string, detail?: string) =>
     postStatus(stage, detail, statusCommentSlot.applyTo(ctx), {
-      log: log.log,
-      errlog: log.errlog,
+      log: logInfo,
+      errlog: logErr,
       octokit: octokitSlot.get(),
     });
   const postStatusWrapper = async (stage: string, detail?: string) => {
     if (!octokitSlot.isReady()) {
-      log.log("status", "skip (no octokit yet)", { stage });
+      logInfo("status", "skip (no octokit yet)", { stage });
       return;
     }
     await ensureStatusComment(
       octokitSlot.get(),
       ctx,
-      { log: log.log, errlog: log.errlog },
+      { log: logInfo, errlog: logErr },
       statusCommentSlot as unknown as { value: number | null },
       ctx.triggeredBy || null,
     );
@@ -106,8 +136,9 @@ function makeDeps(
       gitconfig: GITCONFIG_PATH,
     },
     cleanup: cleanup as unknown as Deps["cleanup"],
-    log: log.log,
-    errlog: log.errlog,
+    log: logInfo,
+    errlog: logErr,
+    runLog,
     setOctokit: (octokit: OctokitLike | null) => octokitSlot.set(octokit),
     getOctokit: () => octokitSlot.get(),
     currentCtx: () => statusCommentSlot.applyTo(ctx),

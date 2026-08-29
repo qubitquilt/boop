@@ -13,6 +13,10 @@
 //   coverage.json                 — coverage gaps list
 //   telemetry.json                — orchestrator + per-lens cost rows
 //   status-thread.md              — the rendered status thread body
+//   run.jsonl                     — every JSON log line the runner emitted
+//   timing.json                   — per-stage wall-time rows
+//   expert-failures.json          — failed experts (partial-dispatch only)
+//   reasoning.md                  — model reasoning content (BOOP_DEBUG=1 only)
 //   diff/files-changed.json       — list of changed paths
 //   diff/snippets/<path>          — post-diff file content (only for files ≤ cap)
 //   prometheus-snapshot.txt       — boop_* metrics plain-text dump
@@ -62,6 +66,30 @@ export type ArtifactMeta = {
   // the model did not produce reasoning (most non-thinking
   // models today) or when BOOP_DEBUG=1 was not set.
   reasoning?: string[];
+  // Full run log (one JSON-encoded line per deps.log call).
+  // The local-run wrapper accumulates every line into a []
+  // and passes it here; production runs leave this unset —
+  // stdout is the audit trail. The artifact writer emits
+  // it to run.jsonl.
+  runLog?: string[];
+  // Per-stage wall-time rows. The runner's runStages
+  // onStart/onEnd hooks populate this; the artifact writer
+  // emits it to timing.json.
+  stageTiming?: Array<{
+    stage: string;
+    startedAt: string;
+    endedAt: string | null;
+    durationMs: number | null;
+    ok: boolean | null;
+    error?: string;
+  }>;
+  // Dispatch-stage failures (the expert was tried and
+  // threw). Surfaced as expert-failures.json so an
+  // operator chasing "why didn't the experts run?" has the
+  // exact error string on disk. The placeholder summary
+  // already surfaces these in the body; the artifact gives
+  // the same data without re-running.
+  expertFailures?: Array<{ name: string; err: unknown }>;
   // Output dir (so the manifest is self-describing)
   outDir: string;
   // Run id (randomUUID from run())
@@ -266,6 +294,59 @@ export async function writeArtifact(
   // Prior findings (re-review only)
   if (priorFindingsSummary) {
     await writeJson(path.join(outDir, "prior-findings.json"), priorFindingsSummary);
+  }
+
+  // Full run log (one JSON line per deps.log call). The
+  // runner accumulates every log call into meta.runLog; we
+  // serialize it as run.jsonl so the artifact carries the
+  // same call sequence the operator would have seen on
+  // stdout. Skipped when runLog is empty / unset (production
+  // runs do not pass runLog — stdout is the audit trail).
+  if (Array.isArray(meta.runLog) && meta.runLog.length > 0) {
+    await writeText(
+      path.join(outDir, "run.jsonl"),
+      meta.runLog.join("\n") + "\n",
+    );
+  }
+
+  // Per-stage wall-time rows. The runner's runStages
+  // onStart/onEnd hooks populate meta.stageTiming; we emit
+  // it as timing.json so an operator chasing "which stage
+  // hung?" has a wall-time breakdown without correlating
+  // stdout timestamps by hand. The boop-210-5 incident
+  // (expert dispatch hung on 5-min timeout): the artifact
+  // had no per-stage timing, so the operator had to
+  // cross-reference log timestamps by hand to see which
+  // stage stalled.
+  if (Array.isArray(meta.stageTiming) && meta.stageTiming.length > 0) {
+    await writeJson(path.join(outDir, "timing.json"), meta.stageTiming);
+  }
+
+  // Expert failures (the dispatch stage populated
+  // state.failedExperts). Materialised to expert-failures.json
+  // so a partial-failure run's on-disk artifact names every
+  // expert that failed, the model it used, and the error
+  // string the SDK returned. The placeholder summary
+  // already surfaces these in the body; the artifact gives
+  // the same data without re-running.
+  if (
+    Array.isArray(meta.expertFailures) &&
+    meta.expertFailures.length > 0
+  ) {
+    await writeJson(
+      path.join(outDir, "expert-failures.json"),
+      meta.expertFailures.map((f) => ({
+        name: f?.name || "(unnamed)",
+        // Serialize the error so the artifact is JSON-readable.
+        // Errors carry a non-enumerable message + stack; capture
+        // both into the artifact but keep the JSON shape
+        // machine-readable.
+        error:
+          f?.err instanceof Error
+            ? { message: f.err.message, name: f.err.name }
+            : String(f?.err ?? "(unknown)"),
+      })),
+    );
   }
 
   // Coverage gaps

@@ -417,6 +417,26 @@ async function main() {
   // the model's reasoning. Read it from the env directly
   // (the runner's Ctx.debug is also 1 but stays internal).
   const debug = !!env.BOOP_DEBUG;
+  // Full run log (every JSON line the runner emitted). The
+  // runner attaches a live reference to state.runLog; we
+  // snapshot the lines here so a future deps.log call
+  // (rare, but possible from background cleanup tasks)
+  // doesn't leak into a finalized artifact. Empty when
+  // the runner failed before handshake (state is null).
+  const runLog: string[] = finalState?.runLog
+    ? finalState.runLog.slice()
+    : [];
+  // Per-stage timing rows. Surfaced as timing.json by the
+  // artifact writer. Empty when the runner failed before
+  // the macro stage executor entered.
+  const stageTiming = finalState?.stageTiming || [];
+  // Expert failures (the dispatch stage populates this).
+  // Surfaced as expert-failures.json by the artifact writer.
+  // The placeholder summary already surfaces these in the
+  // body; the artifact gives the operator the same data
+  // without re-running.
+  const expertFailures: Array<{ name: string; err: unknown }> =
+    finalState?.failedExperts || [];
 
   // First pass: write the static pieces (manifest, summary,
   // status, inlines, telemetry). The dir is initialised here so
@@ -446,6 +466,15 @@ async function main() {
       outDir,
       reviewId,
       reasoning: reasoning.length > 0 ? reasoning : undefined,
+      // New: full run log + per-stage timing + expert
+      // failures. The artifact writer materializes these
+      // to run.jsonl / timing.json / expert-failures.json
+      // so an operator reading the artifact 30 minutes later
+      // sees the same call sequence they would have seen
+      // by tailing stdout.
+      runLog,
+      stageTiming,
+      expertFailures,
     },
     recorder,
     walkthrough,
@@ -545,6 +574,9 @@ async function main() {
       outDir,
       reviewId,
       reasoning: reasoning.length > 0 ? reasoning : undefined,
+      runLog,
+      stageTiming,
+      expertFailures,
     },
     recorder,
     walkthrough,

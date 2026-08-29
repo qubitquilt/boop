@@ -152,6 +152,17 @@ export type Deps = {
   // Logging
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  // Optional log accumulator. When set, every log call also
+  // appends the JSON-encoded line to this array so the local
+  // CLI can write a full run.jsonl artifact (Q1 2026 retro:
+  // the operator chasing a partial-failure placeholder had
+  // no on-disk record of which experts ran and which
+  // models they used; the artifact only had aggregate
+  // telemetry). Production runs leave this unset — the log
+  // already streams to stdout where kubectl logs picks it
+  // up. The local-run wrapper allocates a [] here so the
+  // artifact path can read finalState.runLog.
+  runLog?: string[];
 
   // Octokit slot
   setOctokit: (octokit: OctokitLike | null) => void;
@@ -302,6 +313,32 @@ export type State = {
   // Soft-fail flag (a gate or abort path set it).
   parseFailed?: boolean;
   failureReason?: string;
+
+  // Per-stage wall-time record. Populated by runStages'
+  // onStart/onEnd hooks so the artifact carries a per-stage
+  // timing.json. Pre-this field, the only timing the
+  // artifact carried was the total durationMs; an operator
+  // chasing "which stage hung?" had to correlate timestamps
+  // across log lines by hand. The field is appended on every
+  // run, including failed ones (a stage with startedAt but
+  // no endedAt is the marker for a thrown/hung stage).
+  stageTiming?: StageTimingRow[];
+
+  // Accumulated run log (one JSON-encoded line per call to
+  // deps.log/deps.errlog). The local-run CLI wires a []
+  // here so the artifact writer can serialize it as
+  // run.jsonl. Production runs leave this unset — the
+  // stdout log is the audit trail.
+  runLog?: string[];
+};
+
+export type StageTimingRow = {
+  stage: string;
+  startedAt: string;
+  endedAt: string | null;
+  durationMs: number | null;
+  ok: boolean | null;
+  error?: string;
 };
 
 // --- Overrides ----------------------------------------------------------
