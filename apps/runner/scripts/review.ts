@@ -284,6 +284,22 @@ async function main() {
   // exemption in loadConfig relaxes the throws.
   // GITHUB_APP_PRIVATE_KEY file is not staged — handshakeStage
   // skips the readSecretFile call when localMode is set.
+  //
+  // boop-210-5 retro: bun auto-loads `apps/runner/.env.local`
+  // when running from inside this directory, which leaks
+  // GITHUB_APP_ID into process.env even though we want local
+  // mode. The handshake stage computes localMode from
+  // `!ctx.githubAppId` (workflow.ts:580) — different from
+  // config.ts's `BOOP_LOCAL_REVIEW === "1"` check — so leaving
+  // GITHUB_APP_ID set routes the runner through the real mint
+  // path, which then fails on the missing private key. Strip
+  // the App credentials from the env when BOOP_LOCAL_REVIEW=1
+  // so both definitions agree and the local-mode branch fires.
+  if (env.BOOP_LOCAL_REVIEW === "1") {
+    delete env.GITHUB_APP_ID;
+    delete env.GITHUB_APP_INSTALLATION_ID;
+    delete env.BOOP_GITHUB_APP_PRIVATE_KEY_PATH;
+  }
   // Default the model so the runner log line shows it.
   if (!env.OPENROUTER_MODEL) env.OPENROUTER_MODEL = "minimax/minimax-m3";
   if (args.model) env.OPENROUTER_MODEL = args.model;
@@ -381,14 +397,16 @@ async function main() {
         })),
       }
     : null;
-  const walkthroughCoverageGaps: string[] = [];
-
-  // Walk the pre-telemetry / pre-coverage gaps by re-running
-  // the helper — for an artifact where the SQLite is unavailable
-  // and the runner logs aren't captured, this is best-effort.
-  // Future: capture via a deps hook (the runner already supports
-  // postStage / postStatus callbacks; coverage gap surfacing is
-  // a one-line addition to the narrate sub-stage).
+  // Pull coverage gaps from the runner's state. The narrate
+  // sub-stage populates `state.coverageGaps` from
+  // walkthroughCoverageGaps (rtk disabled, failed experts,
+  // etc.). The boop-210-5 retro: this used to be a hard-coded
+  // `[]` and the artifact's coverage.json always lied about
+  // what was surfaced. Read the real value when present; fall
+  // back to `[]` only when the runner failed before the
+  // narrate stage (state is null).
+  const walkthroughCoverageGaps: string[] =
+    finalState?.coverageGaps || [];
 
   // First pass: write the static pieces (manifest, summary,
   // status, inlines, telemetry). The dir is initialised here so

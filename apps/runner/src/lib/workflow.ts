@@ -58,6 +58,8 @@ import {
 } from "./experts.ts";
 import { cloneRepo } from "./git.ts";
 import { killFilter } from "./kill_filter.ts";
+import { escalateFindings } from "./rule_escalate.ts";
+import { reconcileSummary } from "./summary_reconcile.ts";
 import { runOpenCodeSkill as defaultRunOpenCodeSkill } from "./openrouter.ts";
 import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
 import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
@@ -745,15 +747,32 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
     walkthrough: state.walkthrough,
     findings: [],
   };
-  const result = (await run(names, ctx, deps, shared)) as { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] } | State["findings"] | undefined;
+  // runExperts is a partial-failure-tolerant dispatch: a single
+  // expert throwing (missing lens file, LLM 5xx, parse failure)
+  // does NOT abort the run. Successful experts contribute their
+  // findings; failed ones are surfaced via the `failed` field and
+  // the workflow continues with a (smaller) expert pool. The
+  // narrator sees zero findings when every expert failed, which
+  // its placeholder path handles cleanly.
+  const result = (await run(names, ctx, deps, shared)) as
+    | {
+        findings?: State["findings"];
+        lensTelemetry?: State["lensTelemetry"];
+        failed?: Array<{ name: string; err: unknown }>;
+      }
+    | State["findings"]
+    | undefined;
   const findings = Array.isArray(result) ? result : (result?.findings || []);
   const lensTelemetry = Array.isArray(result) ? [] : (result?.lensTelemetry || []);
+  const expertFailed = Array.isArray(result) ? [] : (result?.failed || []);
   state.findings = findings;
   state.lensTelemetry = lensTelemetry;
+  state.failedExperts = expertFailed;
   deps.log("dispatch", "experts returned", {
     count: findings.length,
     names,
     lensRows: lensTelemetry.length,
+    failed_experts: expertFailed.length,
   });
 }
 
@@ -785,10 +804,21 @@ async function killFilterSubStage(
   const result = killFilter(state.findings || []);
   state.findings = result.findings;
   state.rejectedFindings = result.rejected;
+  // Re-evaluate surviving findings against project rules
+  // (SKILL.md payload rules today; future rules live in the
+  // same module). The kill filter is the mechanical gate
+  // for noise; the escalator is the mechanical gate for
+  // project-rule violations the LLM downgraded to
+  // Optional / Follow-up. Both run before the narrator sees
+  // the findings, so the summary's triage table reflects
+  // the rule-aware severity.
+  const escalated = escalateFindings(state.findings);
+  state.findings = escalated.findings;
   deps.log("kill-filter", "applied mechanical gate", {
     emitted: (state.findings || []).length + result.rejectedCount,
     kept: result.keptCount,
     rejected: result.rejectedCount,
+    rule_escalations: escalated.report,
   });
 }
 
@@ -895,7 +925,24 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     "(walkthrough unavailable",
   );
   const priorBlock = state.priorFindingsSummary?.block || "";
-  const coverageGaps = walkthroughCoverageGaps(ctx, deps);
+  // Thread failed experts through deps so walkthroughCoverageGaps
+  // can surface them in the narrator's TL;DR ("expert api-design
+  // skipped: no lens file mapped"). The dispatch stage populates
+  // state.failedExperts from runExperts' partial-failure result;
+  // the narrator reads them as coverage gaps alongside rtk-disabled.
+  const depsForNarrate: Deps =
+    state.failedExperts && state.failedExperts.length > 0
+      ? ({ ...deps, failedExperts: state.failedExperts } as Deps)
+      : deps;
+  const coverageGaps = walkthroughCoverageGaps(ctx, depsForNarrate);
+  // Mirror the computed gaps on state so the artifact writer
+  // (and any future consumer of finalState) sees what the
+  // narrator was told. The boop-210-5 retro: the in-run
+  // narrator prompt was correct ("rtk disabled"), but the
+  // artifact's coverage.json was always empty because the
+  // local-run wrapper held a hard-coded `[]`. Pin the real
+  // value on state at the source.
+  state.coverageGaps = coverageGaps;
   // Inject the prior-findings block + walkthrough-placeholder flag
   // into a Ctx the prompt builder can read. Ctx is shared across
   // stages so we pass a copy, not a mutation. The placeholder
@@ -938,12 +985,33 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     );
   }
   const telemetry = state.review.telemetry ?? null;
+  // Reconcile the summary's findings table against the canonical
+  // kill-filter output. The narrator LLM is allowed to renumber /
+  // rephrase rows, but a maintainer scanning the table should not
+  // see severity tags that disagree with the underlying finding —
+  // that disagreement was the boop-210 incident (summary B1
+  // referenced handler.go:1213; the actual Blocking was at
+  // installations.go:191). This is a deterministic post-process;
+  // it cannot promote a finding the narrator missed, only correct
+  // rows whose path:line / severity disagree with the source.
+  const reconciliation = reconcileSummary(
+    state.review.summary || "",
+    state.findings || [],
+    state.review.inlineComments,
+  );
+  if (
+    state.review &&
+    reconciliation.summary !== state.review.summary
+  ) {
+    state.review = { ...state.review, summary: reconciliation.summary };
+  }
   deps.log("narrate", "narrator returned", {
     summaryBytes: state.review.summary ? state.review.summary.length : 0,
     inlineCount: state.review.inlineComments
       ? state.review.inlineComments.length
       : 0,
     confidence: state.review.confidence,
+    table_reconcile: reconciliation.report,
     ...(telemetry
       ? {
           cost_usd: telemetry.costUsd,

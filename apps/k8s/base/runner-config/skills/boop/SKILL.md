@@ -458,6 +458,27 @@ changes / needs discussion before merging.]
 | O1    | 🟢 Optional    | `src/baz.ts:14` | `d` → `document` for clarity     |
 | Q1    | 💬 Inquiry     | `src/qux.ts:7`  | Intent check on the catch branch |
 
+The **File : Line** column is required. Every row must point at a
+specific file:line — backticked `` `src/foo.ts:42` ``, no exceptions.
+Empty cells (`| B1 | 🔴 Blocking | | ... |`) are forbidden: the
+runner will not fall back to the expert's pin (the boop-210-5
+incident is exactly this failure mode, where the runner's
+post-review placement check stripped empty cells and shipped a
+table with blank File : Line entries to the PR). When a finding
+has no specific file:line — a process-level concern, a comment
+on a missing test, a question for the author — it still belongs
+in the table; pick the most relevant line (the function header,
+the test file under discussion) so the row is anchorable. Reserve
+the **Q** tier for questions and the **O** tier for "no specific
+fix needed" so the column never reads empty.
+
+The ID column is global across lenses: the first blocking finding
+the multi-expert dispatch emits is `B1`, the first follow-up is
+`F1`, and so on. The author can cite any of these in a commit
+message (`fix B1`, `address F2`). Renumbering (e.g., `B1` →
+`X1` mid-table) is a contract violation and will be caught by
+the reconciler.
+
 ## Inline comments
 
 [Short prose calling out the one or two most important comments by
@@ -510,14 +531,31 @@ PR review comment on GitHub. Format is strict — the runner parses this
 line by line.
 
 ```
-path/to/file.ext:LINE: <comment body>
+<finding-id>: path/to/file.ext:LINE: <comment body>
 ```
+
+The first token is the **finding ID** (the same `B1` / `F2` / `O3` label
+from the Findings table). This is mandatory — the runner uses it to
+reconcile the inline comment with the table row, so the path:line you
+write here is the path:line the table will show. Without the ID, the
+runner falls back to positional matching (which works when inlines are
+emitted in table order but fails when the narrator reorders), and
+postReview's placement check will strip the table's File : Line cell
+when no inline matches. The boop-210-5 incident (2026-08-29) is the
+canonical failure: 4 of 4 table rows had their File : Line cells
+stripped because no inline carried the ID and postReview's
+path:line-only check didn't agree with the reconciler's expert pin.
 
 Rules:
 
-- One inline comment per line, in `path:line: body` form.
+- One inline comment per line, in `id: path:line: body` form.
+- The `<finding-id>` is the table row's ID (e.g., `B1`, `F2`, `O3`).
 - `<comment body>` is plain prose, one to three sentences. No tier
   prefix. No `**B1**:` marker. No formula.
+- The `path:line` MUST match exactly what the table's File : Line
+  column says for that ID. If you change the inline's line number,
+  update the table cell too — or the runner's reconciliation will
+  pick one of the two and your reading flow breaks.
 - Line numbers refer to the line in the file *after* the diff is
   applied (right-hand side of `git diff BASE...HEAD`).
 - Only comment on lines that were added or modified by the PR. Don't

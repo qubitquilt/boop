@@ -59,7 +59,13 @@ export async function mintInstallationToken(
     throw new Error(`mint installation token: ${res.status} ${text}`);
   }
   const data = (await res.json()) as { token: string };
-  log?.("auth", "minted installation token");
+  // boop-210-5 retro: this log line was redundant with the
+  // handshake stage's "minted installation token" log
+  // (workflow.ts:612). Two identical lines per run were
+  // confusing — drop the inner one and let the handshake
+  // stage be the single point of record. The HTTP status +
+  // throw path above is still logged by the caller's
+  // `try { mintInstallationToken(...) } catch` if needed.
   return data.token;
 }
 

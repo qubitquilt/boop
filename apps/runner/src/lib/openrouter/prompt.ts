@@ -275,8 +275,8 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     "<one well-formatted Markdown summary of the review>",
     "=== INLINE COMMENTS ===",
     "<empty line, or one inline comment per line in this exact format:>",
-    "path/to/file.ext:LINE: <comment body>",
-    "path/to/other.ext:LINE: <comment body>",
+    "<ID>: path/to/file.ext:LINE: <comment body>",
+    "<ID>: path/to/other.ext:LINE: <comment body>",
     "=== CONFIDENCE ===",
     "<high|medium|low — one line, the merge signal>",
     "=== END ===",
@@ -284,6 +284,16 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     "Rules:",
     "- The SUMMARY section is what gets posted as a single PR comment.",
     "- Each line in INLINE COMMENTS becomes a line-specific review comment.",
+    "- **The `<ID>` prefix is the finding's table id (`B1`, `F2`, " +
+      "`O3`, `Q1`) and is REQUIRED.** The runner uses it to " +
+      "reconcile each inline with its table row, so the table's " +
+      "File : Line cell mirrors the inline's path:line. Without " +
+      "the prefix, the runner falls back to positional matching, " +
+      "and postReview's placement check may strip the cell when " +
+      "the inline disagrees with the expert's pin (boop-210-5).",
+    "- The inline's `path:line` MUST equal the table's File : Line " +
+      "for that ID. If you change the inline's line, update the " +
+      "table cell too — or your reading flow breaks.",
     "- Only include INLINE COMMENTS for genuinely actionable issues. " +
       "A nitpick on every line is noise; surface 3-8 of the most important " +
       "findings.",

@@ -251,9 +251,26 @@ export type State = {
   // "kill filter ratio" panel sees both.
   rejectedFindings?: Finding[];
   lensTelemetry?: LensTelemetry[];
+  // Failed experts from the dispatch stage. Populated by
+  // runExperts when one or more experts threw (missing lens
+  // file, LLM 5xx, parse failure). The dashboard's "expert
+  // reliability" panel reads this; the narrator sees zero
+  // findings when every expert failed and falls into its
+  // placeholder path.
+  failedExperts?: Array<{ name: string; err: unknown }>;
 
   // Review (summary + inlines + confidence)
   review?: Review;
+
+  // Coverage gaps surfaced during the narrate sub-stage (rtk
+  // disabled, failed experts, missing fixtures, etc.). The
+  // runner's `walkthroughCoverageGaps` helper computes these
+  // for the narrator's prompt; we mirror them on state so the
+  // artifact writer can read what was actually surfaced to
+  // the model (the boop-210-5 retro: the artifact's
+  // coverage.json was always empty because the writer held a
+  // hard-coded `[]`; the runner already had the data).
+  coverageGaps?: string[];
 
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher
@@ -405,7 +422,20 @@ export type Review = {
   _rawLlmOutput?: string;
 };
 
-export type InlineComment = { path: string; line: number; body: string };
+export type InlineComment = {
+  path: string;
+  line: number;
+  body: string;
+  // Optional finding id (`B1`, `F2`, `O3`, `Q1`) the narrator
+  // tagged this inline with. The reconciler uses it to map
+  // table-row ↔ inline without relying on positional order
+  // (boop-210-5 incident: 4 inlines matched 4 rows by position
+  // but postReview stripped the cells anyway because the
+  // reconciler's expert pin disagreed with the inline's
+  // path:line). When present, prefer id-based matching.
+  // Optional for back-compat with older narrator output.
+  findingId?: string;
+};
 
 export type Classification = { type: string; confidence: string };
 

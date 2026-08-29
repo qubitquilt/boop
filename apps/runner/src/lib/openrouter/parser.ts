@@ -232,15 +232,57 @@ function finalizeReview(
   for (const rawLine of inlineBlock.split("\n")) {
     const line = rawLine.trim();
     if (!line) continue;
-    const m = line.match(/^(\S+?):(\d+):\s+(.*)$/);
-    if (!m) continue;
-    const refPath = m[1];
-    const lineStr = m[2];
-    const body = m[3];
+    // Two accepted shapes (boop-210-5 contract):
+    //   1. `path:line: body`     — legacy form
+    //   2. `id: path:line: body` — required form going forward;
+    //      `id` is the finding ID from the Findings table
+    //      (e.g., `B1`, `F2`, `O3`). The runner uses the id to
+    //      reconcile the inline with the table row, so the
+    //      table's File : Line cell mirrors the inline's path:line
+    //      (the author sees the inline on the diff).
+    //
+    // We accept both shapes for back-compat with older models
+    // that haven't been re-prompted, but the SKILL.md mandates
+    // shape #2 — see `What goes in INLINE COMMENTS`. Future
+    // runs after a fresh model update should drop shape #1
+    // and emit only `id: path:line: body`.
+    //
+    // The regex tries shape #2 first (id-prefixed); on miss
+    // it tries shape #1. We do not carry the id onto the
+    // parsed comment (the table has it), but we keep the
+    // findingId field on each parsed row for the reconciler
+    // to consume via inlineComments.find by path:line.
+    let refPath = "";
+    let lineStr = "";
+    let body = "";
+    let findingId: string | undefined;
+    const idMatch = line.match(/^([A-Za-z]+\d+):\s+(\S+?):(\d+):\s+(.*)$/);
+    if (idMatch) {
+      findingId = idMatch[1];
+      refPath = idMatch[2] || "";
+      lineStr = idMatch[3] || "";
+      body = idMatch[4] || "";
+    } else {
+      const m = line.match(/^(\S+?):(\d+):\s+(.*)$/);
+      if (!m) continue;
+      refPath = m[1] || "";
+      lineStr = m[2] || "";
+      body = m[3] || "";
+    }
     if (!refPath || !lineStr || body == null) continue;
     const lineNum = Number(lineStr);
     if (!Number.isInteger(lineNum) || lineNum < 1) continue;
-    inlineComments.push({ path: refPath, line: lineNum, body });
+    // Attach `findingId` so the reconciler can match by id
+    // first and fall back to position. The downstream
+    // pipeline (inlinesStage, postInlineComments) reads only
+    // path/line/body, so the extra field is invisible to
+    // production but useful for the reconciler + audit.
+    inlineComments.push({
+      path: refPath,
+      line: lineNum,
+      body,
+      ...(findingId ? { findingId } : {}),
+    });
   }
 
   const confidence: Review["confidence"] = ["high", "medium", "low"].includes(
@@ -280,7 +322,16 @@ function looksLikeReviewShape(s: string): { ok: true } | { ok: false; reason: st
     /"function"\s*:\s*\{\s*"name"\s*:\s*"[a-z_][a-z0-9_]*"\s*,\s*"arguments"/i.test(s) ||
     /<tool[_-]?use[\s>]/i.test(s) ||
     /<\/?tool[_-]?call>/i.test(s) ||
-    /\[TOOL_CALL\]/i.test(s)
+    /\[TOOL_CALL\]/i.test(s) ||
+    // DeepSeek's DSML tool-call markers. The model emits these
+    // even when no tools are enabled in the SDK call (a 2026-08-29
+    // boop-210-7 incident: deepseek-v4-flash-0731 emitted
+    // `<｜DSML｜tool_calls>\n<｜DSML｜invoke name="run_command">` as
+    // its entire completion, with no structured block). Without
+    // matching these the parser accepts the body as a real
+    // summary and the runner posts nonsense to the PR. The full
+    // grapheme `｜` is U+FF5C; the regex matches it byte-wise.
+    /<[｜|]DSML[｜|]/i.test(s)
   ) {
     return { ok: false, reason: "tool-call hallucination" };
   }
