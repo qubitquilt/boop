@@ -125,5 +125,26 @@ export async function generateWalkthrough(
   };
 }
 
+// walkthroughCoverageGaps walks the diff and reports the
+// files the audit could not review. Today the only gap is
+// "rtk disabled" (the runner's file reads fall back to
+// raw fs.readFile, but the LLM may not have the diff in
+// context for files outside the changed set). Future
+// additions: language unknown, file too large, missing
+// test fixtures.
+//
+// The narrator surfaces these in the TL;DR so the author
+// knows what *was not* covered — silence on a file is
+// indistinguishable from "the audit approved it" today.
+export function walkthroughCoverageGaps(ctx: Ctx, deps: Deps): string[] {
+  const gaps: string[] = [];
+  if (ctx.rtkDisabled) {
+    gaps.push(
+      "rtk compression was disabled for this run; file-level reads fell back to raw fs and may have missed context outside the diff",
+    );
+  }
+  return gaps;
+}
+
 const PLACEHOLDER_WALKTHROUGH =
   "(walkthrough unavailable — experts are reading the diff directly)";

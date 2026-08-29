@@ -64,9 +64,9 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
 
 // --- sub-workflow --------------------------------------------------------
 
-test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, meta-review, narrate)", () => {
+test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, kill-filter, prior-findings, meta-review, narrate)", () => {
   // Pinned by QUB-96 + multi-expert. The sub-workflow is
-  // structurally present. Today the list has six
+  // structurally present. Today the list has eight
   // sub-stages:
   //   - walkthrough: independent LLM call that produces
   //     a human-readable summary of the PR; every expert
@@ -74,6 +74,12 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //   - classify (QUB-94): identify the PR type
   //   - dispatch (QUB-95): pick + run experts in parallel
   //   - gather (QUB-95): de-dupe the findings
+  //   - kill-filter (QUB-146): mechanical pre-narrate gate
+  //     that drops orphan / underweight / duplicate findings
+  //   - prior-findings: re-review deltas — classify each
+  //     prior finding as fixed / still-open / not-verifiable
+  //     against the new HEAD; the narrator consumes the
+  //     block to lead the summary with the author's fix status.
   //   - meta-review (QUB-96): bounded re-pass of stuck-out
   //     expert findings
   //   - narrate (QUB-95): produce the cohesive summary +
@@ -85,6 +91,8 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "classify",
       "dispatch",
       "gather",
+      "kill-filter",
+      "prior-findings",
       "meta-review",
       "narrate",
     ],
@@ -939,7 +947,7 @@ test("meta-review sub-stage with no re-dispatch leaves findings unchanged (QUB-9
   // overrides runExperts to return a single finding so the
   // assertion is on a known input.
   const original = [
-    { id: "a", expert: "x", severity: "info", title: "A", body: "a" },
+    { id: "a", expert: "x", severity: "info", title: "A", body: "a single test finding body", path: "a.ts", line: 1 },
   ];
   const state = {
     passed: [],
@@ -971,12 +979,12 @@ test("meta-review sub-stage with a re-dispatch replaces the re-dispatched expert
   // from the same expert, preserving findings from
   // other experts).
   const originalFindings = [
-    { id: "old-x-1", expert: "x", severity: "info", title: "OldX1", body: "old" },
-    { id: "old-x-2", expert: "x", severity: "info", title: "OldX2", body: "old" },
-    { id: "old-y-1", expert: "y", severity: "info", title: "OldY1", body: "y" },
+    { id: "old-x-1", expert: "x", severity: "info", title: "OldX1", body: "old x finding one body text", path: "a.ts", line: 1 },
+    { id: "old-x-2", expert: "x", severity: "info", title: "OldX2", body: "old x finding two body text", path: "a.ts", line: 2 },
+    { id: "old-y-1", expert: "y", severity: "info", title: "OldY1", body: "y finding one body text", path: "b.ts", line: 1 },
   ];
   const rePassFindings = [
-    { id: "new-x-1", expert: "x", severity: "warning", title: "NewX1", body: "new" },
+    { id: "new-x-1", expert: "x", severity: "warning", title: "NewX1", body: "new x finding one body text", path: "a.ts", line: 1 },
   ];
   let dispatchCalls = 0;
   const state = {
@@ -1191,9 +1199,9 @@ test("B2: empty re-pass drops the rejected expert's old findings", async () => {
   // for re-dispatched experts are dropped, even if the
   // re-pass returns empty.
   const originalFindings = [
-    { id: "old-x-1", expert: "x", severity: "info", title: "OldX1", body: "old" },
-    { id: "old-x-2", expert: "x", severity: "info", title: "OldX2", body: "old" },
-    { id: "old-y-1", expert: "y", severity: "info", title: "OldY1", body: "y" },
+    { id: "old-x-1", expert: "x", severity: "info", title: "OldX1", body: "old x finding one body text", path: "a.ts", line: 1 },
+    { id: "old-x-2", expert: "x", severity: "info", title: "OldX2", body: "old x finding two body text", path: "a.ts", line: 2 },
+    { id: "old-y-1", expert: "y", severity: "info", title: "OldY1", body: "y finding one body text", path: "b.ts", line: 1 },
   ];
   // The re-pass returns NOTHING for x (empty rejection).
   // The fix: x's old findings should still be dropped.
@@ -1232,11 +1240,11 @@ test("B2: re-pass with new findings replaces the rejected expert's old findings"
   // The standard case: the re-pass returns new findings.
   // The old ones are dropped, the new ones land.
   const originalFindings = [
-    { id: "old-x-1", expert: "x", severity: "info", title: "OldX1", body: "old" },
-    { id: "old-y-1", expert: "y", severity: "info", title: "OldY1", body: "y" },
+    { id: "old-x-1", expert: "x", severity: "info", title: "OldX1", body: "old x finding one body text", path: "a.ts", line: 1 },
+    { id: "old-y-1", expert: "y", severity: "info", title: "OldY1", body: "y finding one body text", path: "b.ts", line: 1 },
   ];
   const rePassFindings = [
-    { id: "new-x-1", expert: "x", severity: "warning", title: "NewX1", body: "new" },
+    { id: "new-x-1", expert: "x", severity: "warning", title: "NewX1", body: "new x finding one body text", path: "a.ts", line: 1 },
   ];
   const state = {
     passed: [],
@@ -1535,6 +1543,8 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "classify",
       "dispatch",
       "gather",
+      "kill-filter",
+      "prior-findings",
       "meta-review",
       "narrate",
     ],

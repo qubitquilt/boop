@@ -1,0 +1,320 @@
+package store
+
+// Per-finding telemetry.
+//
+// Schema lives in migrations.go (v7). Findings are emitted
+// by the runner at end-of-run in a single batch; the runner
+// is the source of truth for `posted` (a finding is
+// "posted" iff the runner posted it as an inline comment
+// or referenced it from the summary; a kill-filtered
+// candidate lands with posted=0 + rejected_reason).
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+)
+
+// Finding is one row of the findings table. The shape
+// mirrors the runner's Finding type (apps/runner/src/types.ts:
+// Finding) plus the columns the store owns (posted,
+// posted_comment_id, rejected_reason, recorded_at).
+//
+// PK is the synthetic INTEGER PRIMARY KEY used by other
+// tables' FKs (reactions.finding_pk, bot_findings.finding_pk).
+// The natural (run_id, id) UNIQUE key is what the runner
+// uses for replace-at-end-of-run semantics.
+type Finding struct {
+	PK              int64   `json:"pk"`
+	ID              string  `json:"id"`
+	RunID           string  `json:"run_id"`
+	Lens            string  `json:"lens"`
+	Severity        string  `json:"severity"`
+	Path            *string `json:"path,omitempty"`
+	Line            *int    `json:"line,omitempty"`
+	Headline        string  `json:"headline"`
+	Rationale       string  `json:"rationale"`
+	Posted          bool    `json:"posted"`
+	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
+	RejectedReason  *string `json:"rejected_reason,omitempty"`
+	RecordedAt      time.Time `json:"recorded_at"`
+}
+
+// ReplaceFindings atomically replaces the per-run rows in
+// the findings table. Same shape as ReplaceLensTelemetry:
+// DELETE + INSERTs in a single transaction so a partial
+// batch never lands. The runner's at-least-once re-delivery
+// is safe because (run_id, id) is unique; a re-run lands on
+// the same rows.
+//
+// An empty batch is allowed and means "this run had no
+// findings recorded" — the table is left empty for the
+// run.
+func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Finding) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin findings tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM findings WHERE run_id = ?`, runID); err != nil {
+		return fmt.Errorf("store: clear findings: %w", err)
+	}
+	if len(rows) == 0 {
+		return tx.Commit()
+	}
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO findings (
+			id, run_id, lens, severity,
+			path, line, headline, rationale,
+			posted, posted_comment_id, rejected_reason, recorded_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(run_id, id) DO UPDATE SET
+			lens = excluded.lens,
+			severity = excluded.severity,
+			path = excluded.path,
+			line = excluded.line,
+			headline = excluded.headline,
+			rationale = excluded.rationale,
+			posted = excluded.posted,
+			posted_comment_id = excluded.posted_comment_id,
+			rejected_reason = excluded.rejected_reason,
+			recorded_at = excluded.recorded_at
+	`)
+	if err != nil {
+		return fmt.Errorf("store: prepare findings: %w", err)
+	}
+	defer stmt.Close()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, r := range rows {
+		if r.ID == "" {
+			return fmt.Errorf("store: insert finding: empty id")
+		}
+		if _, err := stmt.ExecContext(ctx,
+			r.ID, runID, nullString(r.Lens), nullString(r.Severity),
+			nullStringPtr(r.Path), nullIntPtr(r.Line),
+			nullString(r.Headline), nullString(r.Rationale),
+			boolToInt(r.Posted), nullInt64Ptr(r.PostedCommentID),
+			nullStringPtr(r.RejectedReason), now,
+		); err != nil {
+			return fmt.Errorf("store: insert finding %s/%s: %w", runID, r.ID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit findings: %w", err)
+	}
+	return nil
+}
+
+// ListFindings returns the per-run findings, ordered by
+// posted desc (live findings first), then severity (blocking
+// before follow-up before optional before info), then
+// headline asc (stable).
+func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT pk, id, run_id, lens, severity,
+			path, line, headline, rationale,
+			posted, posted_comment_id, rejected_reason, recorded_at
+		FROM findings
+		WHERE run_id = ?
+		ORDER BY posted DESC,
+			CASE severity
+				WHEN 'blocking'  THEN 0
+				WHEN 'follow-up' THEN 1
+				WHEN 'optional'  THEN 2
+				WHEN 'info'      THEN 3
+				ELSE 4
+			END,
+			headline ASC
+	`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list findings: %w", err)
+	}
+	defer rows.Close()
+	var out []Finding
+	for rows.Next() {
+		var (
+			f      Finding
+			path   sql.NullString
+			line   sql.NullInt64
+			posted int
+			cmtID  sql.NullInt64
+			reason sql.NullString
+			recAt  string
+		)
+		if err := rows.Scan(
+			&f.PK, &f.ID, &f.RunID, &f.Lens, &f.Severity,
+			&path, &line, &f.Headline, &f.Rationale,
+			&posted, &cmtID, &reason, &recAt,
+		); err != nil {
+			return nil, fmt.Errorf("store: scan finding: %w", err)
+		}
+		if path.Valid {
+			f.Path = &path.String
+		}
+		if line.Valid {
+			v := int(line.Int64)
+			f.Line = &v
+		}
+		f.Posted = posted != 0
+		if cmtID.Valid {
+			f.PostedCommentID = &cmtID.Int64
+		}
+		if reason.Valid {
+			f.RejectedReason = &reason.String
+		}
+		if t, err := time.Parse(time.RFC3339Nano, recAt); err == nil {
+			f.RecordedAt = t
+		}
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: findings rows: %w", err)
+	}
+	return out, nil
+}
+
+// PriorFindingsForPR returns every posted finding from
+// prior runs on the same (owner, repo, pr_number),
+// excluding the current run. Used by the runner's
+// prior-findings sub-stage on re-review to know what the
+// prior run flagged.
+//
+// "Posted" here means findings with posted=1 — kill-filter
+// rejections from prior runs are excluded (the runner
+// classifies prior findings against the new diff and
+// wants to know what was actually flagged to the author).
+func (s *Store) PriorFindingsForPR(
+	ctx context.Context,
+	owner, repo string,
+	prNumber int,
+	excludeRunID string,
+) ([]Finding, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT f.pk, f.id, f.run_id, f.lens, f.severity,
+			f.path, f.line, f.headline, f.rationale,
+			f.posted, f.posted_comment_id, f.rejected_reason, f.recorded_at
+		FROM findings f
+		JOIN runs r ON r.id = f.run_id
+		WHERE r.owner = ? AND r.repo = ? AND r.pr_number = ?
+		  AND f.posted = 1
+		  AND r.id != ?
+		ORDER BY r.started_at DESC, f.severity ASC
+	`, owner, repo, prNumber, excludeRunID)
+	if err != nil {
+		return nil, fmt.Errorf("store: prior findings for pr: %w", err)
+	}
+	defer rows.Close()
+	var out []Finding
+	for rows.Next() {
+		var (
+			f      Finding
+			path   sql.NullString
+			line   sql.NullInt64
+			posted int
+			cmtID  sql.NullInt64
+			reason sql.NullString
+			recAt  string
+		)
+		if err := rows.Scan(
+			&f.PK, &f.ID, &f.RunID, &f.Lens, &f.Severity,
+			&path, &line, &f.Headline, &f.Rationale,
+			&posted, &cmtID, &reason, &recAt,
+		); err != nil {
+			return nil, fmt.Errorf("store: scan prior finding: %w", err)
+		}
+		if path.Valid {
+			f.Path = &path.String
+		}
+		if line.Valid {
+			v := int(line.Int64)
+			f.Line = &v
+		}
+		f.Posted = posted != 0
+		if cmtID.Valid {
+			f.PostedCommentID = &cmtID.Int64
+		}
+		if reason.Valid {
+			f.RejectedReason = &reason.String
+		}
+		if t, err := time.Parse(time.RFC3339Nano, recAt); err == nil {
+			f.RecordedAt = t
+		}
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: prior findings rows: %w", err)
+	}
+	return out, nil
+}
+
+// FindingKillFilterStats is the load-bearing signal for
+// "is the kill filter well-tuned?". emitted = total
+// findings the runner parsed out of the LLM (including
+// kill-filter rejections). posted = those the runner
+// actually posted. The ratio is the headline number.
+type FindingKillFilterStats struct {
+	Lens     string  `json:"lens"`
+	Severity string  `json:"severity"`
+	Emitted  int64   `json:"emitted"`
+	Posted   int64   `json:"posted"`
+	Ratio    float64 `json:"ratio"`
+}
+
+// KillFilterRatio returns the per-(lens, severity) kill-
+// filter ratio over the time window. Rows with emitted=0
+// are omitted; the caller is the dashboard's "By lens ×
+// severity" page.
+func (s *Store) KillFilterRatio(ctx context.Context, from, to time.Time) ([]FindingKillFilterStats, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT
+			COALESCE(NULLIF(lens, ''), '(unknown)') AS lens,
+			severity,
+			COUNT(*) AS emitted,
+			COALESCE(SUM(posted), 0) AS posted
+		FROM findings f
+		JOIN runs r ON r.id = f.run_id
+		WHERE r.started_at >= ? AND r.started_at <= ?
+		GROUP BY lens, severity
+		ORDER BY lens ASC, severity ASC
+	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, fmt.Errorf("store: kill-filter ratio: %w", err)
+	}
+	defer rows.Close()
+	var out []FindingKillFilterStats
+	for rows.Next() {
+		var s FindingKillFilterStats
+		if err := rows.Scan(&s.Lens, &s.Severity, &s.Emitted, &s.Posted); err != nil {
+			return nil, fmt.Errorf("store: scan kill-filter row: %w", err)
+		}
+		if s.Emitted > 0 {
+			s.Ratio = float64(s.Posted) / float64(s.Emitted)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: kill-filter rows: %w", err)
+	}
+	return out, nil
+}
+
+// nullStringPtr returns nil for an empty string pointer;
+// otherwise a *string with the value. SQLite stores NULL for
+// nil pointers in the database/sql Scan path; the runner's
+// optional fields (path, line, posted_comment_id,
+// rejected_reason) round-trip cleanly.
+func nullStringPtr(s *string) any {
+	if s == nil {
+		return nil
+	}
+	return *s
+}
+
+func nullIntPtr(i *int) any {
+	if i == nil {
+		return nil
+	}
+	return int64(*i)
+}

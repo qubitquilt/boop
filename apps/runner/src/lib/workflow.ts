@@ -57,7 +57,14 @@ import {
   runExperts,
 } from "./experts.ts";
 import { cloneRepo } from "./git.ts";
+import { killFilter } from "./kill_filter.ts";
 import { runOpenCodeSkill as defaultRunOpenCodeSkill } from "./openrouter.ts";
+import {
+  classifyPriorFindings,
+  fetchPriorFindings,
+  renderPriorFindingsBlock,
+} from "./prior_findings.ts";
+import { walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
   cleanupPriorReview as defaultCleanupPriorReview,
   makeOctokit,
@@ -65,6 +72,7 @@ import {
   postReview,
   postInlineComments,
 } from "./github.ts";
+import { inlineLocationKey } from "./github/markers.ts";
 import { readSecretFile } from "./security.ts";
 import {
   generateWalkthrough as defaultGenerateWalkthrough,
@@ -75,6 +83,7 @@ import type {
   Deps,
   GateResult,
   Overrides,
+  Review,
   State,
   Stage,
 } from "../types.ts";
@@ -96,6 +105,8 @@ type SubStageId =
   | "classify"
   | "dispatch"
   | "gather"
+  | "kill-filter"
+  | "prior-findings"
   | "meta-review"
   | "narrate";
 
@@ -223,6 +234,30 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     retryable: true,
     gate: gatherGate,
     run: gatherSubStage,
+  },
+  {
+    id: "kill-filter",
+    statusStage: null,
+    description:
+      "Mechanical pre-narrate gate. Drops orphan findings (no path:line), underweight bodies (< 5 words), and duplicate (path,line,lens) candidates (keeping the longer body). Survivors carry posted=true; rejections carry posted=false + rejected_reason. The runner POSTs both groups to the receiver so the dashboard's kill-filter ratio panel can compute emitted/kept per lens.",
+    input: "state.findings (post-gather)",
+    output: "state.findings (kill-filtered), state.rejectedFindings",
+    idempotent: true,
+    retryable: true,
+    gate: killFilterGate,
+    run: killFilterSubStage,
+  },
+  {
+    id: "prior-findings",
+    statusStage: null,
+    description:
+      "On a re-review (reviewNumber > 1), fetch the prior run's findings from the receiver and classify each as fixed / still-open / not-verifiable by comparing path:line against the new HEAD. The narrator prepends the result to the summary so the author sees whether their fix was acknowledged.",
+    input: "ctx (reviewNumber, previousHeadSha), state.findings",
+    output: "state.priorFindings, state.priorFindingsSummary",
+    idempotent: true,
+    retryable: true,
+    gate: priorFindingsGate,
+    run: priorFindingsSubStage,
   },
   {
     id: "meta-review",
@@ -505,21 +540,32 @@ async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateRe
 // --- macro-stage functions ----------------------------------------------
 
 async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
-  const GITHUB_APP_PRIVATE_KEY = await readSecretFile(
-    "GITHUB_APP_PRIVATE_KEY",
-    ctx.privateKeyPath,
-    deps.fs,
-  );
+  // Local-review mode: skip the App credential mint entirely.
+  // The runner is invoked from `bun run review`, the caller's
+  // makeOctokit override returns a recording fake Octokit, and
+  // the OpenRouter key comes from a file just like production.
+  // The handshake still loads the OpenRouter key (so the
+  // walker / walkthrough / expert calls have a working key) but
+  // skips mintInstallationToken because there's no App.
+  const localMode = !ctx.githubAppId;
+  let installationToken = "local";
+  if (!localMode) {
+    const GITHUB_APP_PRIVATE_KEY = await readSecretFile(
+      "GITHUB_APP_PRIVATE_KEY",
+      ctx.privateKeyPath,
+      deps.fs,
+    );
+    installationToken = await mintInstallationToken(
+      ctx.githubAppId,
+      GITHUB_APP_PRIVATE_KEY,
+      ctx.githubAppInstallationId,
+      deps,
+    );
+  }
   const OPENROUTER_API_KEY = await readSecretFile(
     "OPENROUTER_API_KEY",
     ctx.openrouterKeyPath,
     deps.fs,
-  );
-  const installationToken = await mintInstallationToken(
-    ctx.githubAppId,
-    GITHUB_APP_PRIVATE_KEY,
-    ctx.githubAppInstallationId,
-    deps,
   );
   state.installationToken = installationToken;
   state.openrouterApiKey = OPENROUTER_API_KEY;
@@ -530,7 +576,11 @@ async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state:
   if (typeof deps.setOctokit === "function") {
     deps.setOctokit(state.octokit);
   }
-  deps.log("auth", "minted installation token");
+  if (localMode) {
+    deps.log("auth", "local-review mode (no App mint)");
+  } else {
+    deps.log("auth", "minted installation token");
+  }
   await deps.postStatus("auth");
 }
 
@@ -555,6 +605,15 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   if (!state.review || !state.octokit) {
     throw new Error("summaryStage: missing review or octokit (gate should have caught this)");
   }
+  // Compute the inline keys here so postReview can enforce
+  // "summary may only reference inline findings" before
+  // the inlines stage actually posts. The keys come from
+  // the same source postInlineComments uses (the review's
+  // inlineComments), so this is a synchronous preview of
+  // what the inlines stage will land. The summary is
+  // posted before the inlines (so the author sees the
+  // summary first), but the placement check is local.
+  const inlineKeys = computeInlineKeySet(state.review.inlineComments);
   await postReview(
     state.octokit,
     state.review.summary,
@@ -562,6 +621,7 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     state.review.confidence,
     ctx,
     { log: deps.log, errlog: deps.errlog } as { log: Deps["log"]; errlog: Deps["errlog"] },
+    inlineKeys,
   );
   deps.log("done", "summary comment posted", {
     review_number: ctx.reviewNumber,
@@ -684,6 +744,75 @@ async function gatherSubStage(_ctx: Ctx, deps: Deps, overrides: Overrides, state
   });
 }
 
+async function killFilterGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function killFilterSubStage(
+  _ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const result = killFilter(state.findings || []);
+  state.findings = result.findings;
+  state.rejectedFindings = result.rejected;
+  deps.log("kill-filter", "applied mechanical gate", {
+    emitted: (state.findings || []).length + result.rejectedCount,
+    kept: result.keptCount,
+    rejected: result.rejectedCount,
+  });
+}
+
+async function priorFindingsGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function priorFindingsSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (ctx.reviewNumber <= 1) {
+    state.priorFindings = [];
+    state.priorFindingsSummary = {
+      total: 0,
+      fixed: 0,
+      stillOpen: 0,
+      notVerifiable: 0,
+      block: "",
+    };
+    deps.log("prior-findings", "skipped (first review)");
+    return;
+  }
+  const prior = await fetchPriorFindings(ctx, deps, deps.fetchImpl);
+  if (prior.length === 0) {
+    state.priorFindings = [];
+    state.priorFindingsSummary = {
+      total: 0,
+      fixed: 0,
+      stillOpen: 0,
+      notVerifiable: 0,
+      block: "",
+    };
+    deps.log("prior-findings", "no prior findings to classify");
+    return;
+  }
+  const classified = await classifyPriorFindings(prior, ctx, deps);
+  state.priorFindings = classified.findings;
+  state.priorFindingsSummary = {
+    ...classified.summary,
+    block: renderPriorFindingsBlock(classified.summary),
+  };
+  deps.log("prior-findings", "classified prior findings", {
+    total: classified.summary.total,
+    fixed: classified.summary.fixed,
+    stillOpen: classified.summary.stillOpen,
+    notVerifiable: classified.summary.notVerifiable,
+  });
+}
+
 async function metaReviewGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
@@ -737,11 +866,19 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const walkthroughIsPlaceholder = walkthrough.startsWith(
     "(walkthrough unavailable",
   );
+  const priorBlock = state.priorFindingsSummary?.block || "";
+  const coverageGaps = walkthroughCoverageGaps(ctx, deps);
+  // Inject the prior-findings block into a Ctx the prompt
+  // builder can read. Ctx is shared across stages so we
+  // pass a copy, not a mutation.
+  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0
+    ? { ...ctx, priorFindingsBlock: priorBlock, coverageGaps }
+    : ctx;
   if (typeof overrides.runOpenCodeSkill === "function") {
     const skillFn = overrides.runOpenCodeSkill;
-    state.review = await skillFn(state.openrouterApiKey || "", ctx, deps);
+    state.review = await skillFn(state.openrouterApiKey || "", narrateCtx, deps);
   } else if (typeof overrides.narrate === "function") {
-    state.review = await overrides.narrate(findings, ctx, deps);
+    state.review = await overrides.narrate(findings, narrateCtx, deps);
   } else if (findings.length === 0) {
     deps.log("narrate", "placeholder used (0 findings)", {
       walkthrough_chars: walkthrough.length,
@@ -751,11 +888,10 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       findings,
       walkthrough,
       walkthroughIsPlaceholder,
-      ctx,
+      narrateCtx,
       deps,
     );
   } else {
-    const narrateCtx = { ...ctx, walkthrough, findings };
     state.review = await defaultRunOpenCodeSkill(
       state.openrouterApiKey || "",
       narrateCtx,
@@ -778,4 +914,26 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
         }
       : {}),
   });
+}
+
+// computeInlineKeySet returns the set of (path, line)
+// placement keys for the review's inline comments. The
+// summary's path:line references are compared against
+// this set to enforce the inline-only rule (a path:line
+// in the summary with no matching inline is dropped).
+//
+// Lives here (not in comments.ts) because postReview is
+// called before postInlineComments in the stage order —
+// the runner pre-computes the keys from the same source
+// the inlines stage uses.
+function computeInlineKeySet(
+  comments: Review["inlineComments"] | undefined,
+): ReadonlySet<string> {
+  const set = new Set<string>();
+  if (!comments) return set;
+  for (const c of comments) {
+    if (!c || !c.path || !Number.isInteger(c.line)) continue;
+    set.add(inlineLocationKey(c));
+  }
+  return set;
 }

@@ -185,9 +185,22 @@ export async function postReview(
   confidence: string,
   ctx: Ctx,
   deps: { log?: Deps["log"] } = {},
+  inlineKeys?: ReadonlySet<string>,
 ): Promise<void> {
   const max = 65000;
-  const cleaned = body.replace(/\n{3,}/g, "\n\n").trim();
+  // QUB-146: enforce the inline-only rule mechanically.
+  // The summary may reference inline findings, but it
+  // must not introduce a path:line that has no matching
+  // inline comment — that finding has no place to live,
+  // can't be reacted to per-line, and won't auto-resolve
+  // when the code changes. Drop unreferenced path:line
+  // mentions from the summary; the LLM is still the
+  // source of truth for which findings are posted, but
+  // the runner is the gate for which findings survive.
+  const sanitized = inlineKeys
+    ? dropUnreferencedPathLineRefs(body, inlineKeys)
+    : body;
+  const cleaned = sanitized.replace(/\n{3,}/g, "\n\n").trim();
   const trimmed = cleaned.length > max ? cleaned.slice(0, max - 50) + "\n\n…(truncated)" : cleaned;
   const reviewTag = reviewNumber > 1 ? ` · review #${reviewNumber}` : "";
   const badge = confidenceBadgeLocal(confidence || "medium");
@@ -257,7 +270,7 @@ export async function postInlineComments(
   comments: Review["inlineComments"],
   ctx: Ctx,
   deps: { log: Deps["log"]; errlog: Deps["errlog"] },
-): Promise<void> {
+): Promise<ReadonlySet<string>> {
   const { log, errlog } = deps;
   let existingKeys = new Set<string>();
   if (comments.length > 0) {
@@ -304,6 +317,12 @@ export async function postInlineComments(
     const tail = skipped > 0 ? ` (${skipped} skipped as duplicates)` : "";
     log("done", `posted ${ok}/${comments.length} inline comments${tail}`);
   }
+  // Return the keys of comments that already existed OR
+  // were just posted. postReview uses this set to enforce
+  // "summary may only reference inline findings".
+  const allKeys = new Set<string>(existingKeys);
+  for (const { key } of enriched) allKeys.add(key);
+  return allKeys;
 }
 
 function confidenceBadgeLocal(c: string): string {
@@ -316,4 +335,109 @@ function confidenceBadgeLocal(c: string): string {
     default:
       return "🚨 **Confidence: low** — Blocking finding(s) present, not safe to merge without changes.";
   }
+}
+
+// PATH_LINE_PATTERN matches a `path/to/file.ext:LINE` token
+// in the summary body. The line is post-diff. The regex
+// is conservative: backtick-wrapped, or bare, or in
+// markdown link form. Anything that doesn't match is left
+// alone — the summary's prose should be unaffected.
+const PATH_LINE_PATTERN = /(`[^`\n]+`\s*:\d+|`[^`\n]+`\s*:?line\s*\d+|[a-zA-Z0-9_./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|rb|md|yaml|yml|json|toml|sql|sh|bash|zsh):\d+)/g;
+
+// dropUnreferencedPathLineRefs removes path:line references
+// in the summary that have no matching inline comment.
+//
+// A reference is "matching" if the path:line pair is
+// present in the inlineKeys set (or its normalised form is
+// present). The match is line-exact — a reference to
+// "src/foo.ts:42" requires an inline at src/foo.ts:42, not
+// at src/foo.ts:43. The ±5 tolerance belongs to the
+// cross-bot reconciler, not the placement check.
+//
+// The function operates line-by-line so it can drop just
+// the bad references without nuking the surrounding prose.
+// A line that contains only the bad reference (and
+// nothing else) is dropped entirely; a line that contains
+// the bad reference alongside prose has the reference
+// stripped.
+//
+// Exported for unit tests; production callers reach it
+// via postReview's inlineKeys parameter.
+export function dropUnreferencedPathLineRefs(
+  body: string,
+  inlineKeys: ReadonlySet<string>,
+): string {
+  if (!inlineKeys || inlineKeys.size === 0) {
+    // No inline keys = nothing the summary can reference.
+    // Drop every path:line token (the summary is allowed
+    // to keep prose). Lines that lose all their content
+    // collapse.
+    const lines: string[] = [];
+    for (const line of body.split("\n")) {
+      const stripped = line.replace(PATH_LINE_PATTERN, "").trim();
+      if (stripped && !/^[\s.,;:\-]*$/.test(stripped)) lines.push(stripped);
+    }
+    return lines.join("\n");
+  }
+  const out: string[] = [];
+  for (const line of body.split("\n")) {
+    const cleaned = stripUnreferencedRefs(line, inlineKeys);
+    if (cleaned !== null) out.push(cleaned);
+  }
+  return out.join("\n");
+}
+
+function stripUnreferencedRefs(
+  line: string,
+  inlineKeys: ReadonlySet<string>,
+): string | null {
+  PATH_LINE_PATTERN.lastIndex = 0;
+  const refs: Array<{ start: number; end: number; text: string; key: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = PATH_LINE_PATTERN.exec(line))) {
+    const text = m[0];
+    const key = normalisePathLine(text);
+    refs.push({ start: m.index, end: m.index + text.length, text, key });
+  }
+  if (refs.length === 0) return line;
+  let dropped = 0;
+  for (const r of refs) {
+    if (!inlineKeys.has(r.key)) dropped += 1;
+  }
+  if (dropped === 0) return line;
+  // Rebuild the line keeping only matching refs.
+  let rebuilt = "";
+  let cursor = 0;
+  for (const r of refs) {
+    if (inlineKeys.has(r.key)) {
+      rebuilt += line.slice(cursor, r.end);
+      cursor = r.end;
+    } else {
+      rebuilt += line.slice(cursor, r.start);
+      cursor = r.end;
+    }
+  }
+  rebuilt += line.slice(cursor);
+  const trimmed = rebuilt.trim();
+  // Drop the line entirely if it only contained the
+  // unmatched references (otherwise we'd leave a stray
+  // punctuation blob).
+  if (trimmed === "" || /^[\s.,;:\-]*$/.test(trimmed)) return null;
+  return rebuilt;
+}
+
+function normalisePathLine(text: string): string {
+  // Strip backticks, leading/trailing spaces, the optional
+  // "line N" form. The result is `path:line` and is the
+  // same key postInlineComments uses for its dedup hash
+  // (the inlineKeyForComment helper in markers.ts does
+  // the same hash on (path, line)).
+  const t = text.trim().replace(/^`|`$/g, "");
+  const colon = t.lastIndexOf(":");
+  if (colon < 0) return t;
+  const path = t.slice(0, colon);
+  const linePart = t.slice(colon + 1).replace(/^\s*line\s+/i, "").trim();
+  const lineNum = parseInt(linePart, 10);
+  if (!Number.isInteger(lineNum) || lineNum <= 0) return t;
+  return `${path}:${lineNum}`;
 }

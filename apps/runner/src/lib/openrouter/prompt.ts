@@ -356,6 +356,32 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
           "",
           walkthrough,
           "",
+          ctx.coverageGaps && ctx.coverageGaps.length > 0
+            ? [
+                "## Coverage gaps (audit could not cover)",
+                "",
+                ctx.coverageGaps.map((g) => `- ${g}`).join("\n"),
+                "",
+                "Lead the TL;DR with these gaps so the author knows what was *not* reviewed, not just what was. A line of " +
+                  "'Audit could not cover: rtk disabled' is more honest than silence.",
+                "",
+              ].join("\n")
+            : "",
+          ctx.priorFindingsBlock
+            ? [
+                "## Prior findings (re-review deltas)",
+                "",
+                ctx.priorFindingsBlock,
+                "",
+                "Use this block to lead the summary with what changed since the last review. " +
+                  "A 'fixed' finding is acknowledged — say so in the summary. " +
+                  "A 'still open' finding should be re-emitted as a current finding if the surrounding " +
+                  "concern still applies, with a note that the prior review flagged it. " +
+                  "A 'not verifiable' finding should be re-checked by walking the current diff; treat it " +
+                  "as if it were a new finding.",
+                "",
+              ].join("\n")
+            : "",
           "## Expert findings (source material to synthesize)",
           "",
           findings.length > 0

@@ -2,12 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  mintInstallationToken,
   postStatus,
   postFinalReaction,
   postReview,
   postInlineComments,
-  cleanupPriorReview,
+  dropUnreferencedPathLineRefs,
+} from "./github/comments.ts";
+import {
+  mintInstallationToken,
   makeOctokit,
   ensureStatusComment,
   renderInitialStatusBody,
@@ -17,6 +19,7 @@ import {
   appendInlineKeyMarker,
   parseInlineKey,
   listExistingInlineKeys,
+  cleanupPriorReview,
 } from "./github.ts";
 
 const ctx = {
@@ -441,6 +444,45 @@ test("postReview trims body to 65KB with truncation marker", async () => {
   await postReview(octokit, huge, 1, "medium", ctx);
   assert.ok(captured.body.length <= 65500);
   assert.match(captured.body, /\u2026\(truncated\)/);
+});
+
+test("dropUnreferencedPathLineRefs: drops path:line with no matching inline", () => {
+  // QUB-146: the runner enforces "summary may only
+  // reference inline findings" mechanically. A summary
+  // mentioning src/foo.ts:42 with no inline at that
+  // location has no place for the finding to live — drop
+  // the reference rather than post an orphaned
+  // path:line that the user can't react to.
+  const body =
+    "## TL;DR\n\nBug at `src/foo.ts:42`.\n\n" +
+    "Note at `src/foo.ts:42` again, and another at `src/foo.ts:43`.";
+  const keys = new Set(["src/foo.ts:42"]);
+  const out = dropUnreferencedPathLineRefs(body, keys);
+  assert.ok(out.includes("`src/foo.ts:42`"), "matching reference kept");
+  assert.ok(!out.includes(":43"), "non-matching reference dropped");
+});
+
+test("dropUnreferencedPathLineRefs: line with only a bad ref is dropped", () => {
+  const body =
+    "## TL;DR\n\n" +
+    "`src/orphan.ts:7`\n\n" +
+    "`src/kept.ts:42`";
+  const keys = new Set(["src/kept.ts:42"]);
+  const out = dropUnreferencedPathLineRefs(body, keys);
+  assert.ok(!out.includes("orphan.ts"), "orphan-only line dropped");
+  assert.ok(out.includes("src/kept.ts:42"), "kept reference intact");
+});
+
+test("dropUnreferencedPathLineRefs: empty inline keys drop everything", () => {
+  // When the review has zero inline comments, the
+  // summary must not reference any path:line. The
+  // function drops every such reference so a
+  // narrative-only review reads cleanly.
+  const body = "## TL;DR\n\nSee `src/foo.ts:42` and `src/bar.ts:7`.";
+  const out = dropUnreferencedPathLineRefs(body, new Set());
+  assert.ok(!out.includes(":42"));
+  assert.ok(!out.includes(":7"));
+  assert.ok(out.includes("## TL;DR"), "prose survives");
 });
 
 test("postReview head marker contract (matches receiver regex)", () => {

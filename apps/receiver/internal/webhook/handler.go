@@ -179,6 +179,14 @@ type Handler struct {
 	// proxy (or a future test harness) from queueing tens of
 	// thousands of webhooks against a single receiver.
 	limiter *rate.Limiter
+
+	// metrics is the Prometheus exposition backing store.
+	// Lazily initialised on first /metrics scrape; the
+	// receiver POSTs (findings, reactions, costs) populate
+	// the counters as they land. Backfill from SQLite runs
+	// once at startup so a restart doesn't reset the time
+	// series to zero.
+	metrics *metricsCounters
 }
 
 // consecutiveFallbackAlertAt is the threshold at which the

@@ -189,6 +189,12 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	// Outcome counter (succeeded / failed). The "running"
+	// outcome is too noisy to count (one per stage
+	// transition); only the terminal outcomes increment.
+	if st == store.StatusSucceeded || st == store.StatusFailed {
+		h.CounterAccess().IncRun("orchestrator", string(st))
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -438,6 +444,14 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 		h.logger.Warn("record lens telemetry", "run", id, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
+	}
+	// Counter increments for cost + run outcome. The
+	// per-lens cost row is what the dashboard's "by
+	// lens" view reads; today the outcome (succeeded /
+	// failed) is set by the next status POST, not
+	// here, so we only increment cost.
+	for _, l := range rows {
+		h.CounterAccess().AddCost(l.Lens, l.CostUSD)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

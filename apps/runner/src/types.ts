@@ -68,6 +68,17 @@ export type Ctx = {
   // without re-reading from state.
   walkthrough?: string;
   findings?: Finding[];
+  // Pre-rendered "Prior findings: N fixed, N still open,
+  // N not verifiable" block. Set by the prior-findings
+  // sub-stage on re-review; the prompt builder prepends it
+  // to the narrator's data section so the narrator sees
+  // the prior-finding classification as source material.
+  priorFindingsBlock?: string;
+  // Coverage gaps the walkthrough surfaced (rtk disabled,
+  // file too large, language unknown). The prompt
+  // builder passes them to the narrator so the TL;DR
+  // leads with what was *not* covered.
+  coverageGaps?: string[];
   // Optional: pre-computed diff range forwarded by the caller.
   diffRange?: string;
   // Optional: paths is sometimes attached by test fixtures
@@ -195,9 +206,23 @@ export type State = {
 
   // Classification
   classification?: { type: string; confidence: string };
+  classificationTelemetry?: Telemetry | null;
+
+  // Prior findings (re-review deltas). Populated by the
+  // prior-findings sub-stage after gather; the narrator
+  // reads priorFindingsSummary.block and prepends it to
+  // the summary so the author sees "fixed / still open /
+  // not verifiable" at the top of the new review.
+  priorFindings?: Array<Finding & { status: PriorFindingStatus; rationale: string }>;
+  priorFindingsSummary?: PriorFindingSummary;
 
   // Dispatch + meta-review
   findings?: Finding[];
+  // Kill-filter rejections. Populated by the kill-filter
+  // sub-stage. The runner POSTs the union of findings +
+  // rejectedFindings to the receiver so the dashboard's
+  // "kill filter ratio" panel sees both.
+  rejectedFindings?: Finding[];
   lensTelemetry?: LensTelemetry[];
 
   // Review (summary + inlines + confidence)
@@ -295,6 +320,9 @@ export type Finding = {
   body: string;
   path?: string;
   line?: number;
+  // Set by the kill filter on rejected candidates.
+  // Posted findings never carry a rejected_reason.
+  rejected_reason?: string;
 };
 
 export type Review = {
@@ -303,6 +331,19 @@ export type Review = {
   confidence: "high" | "medium" | "low";
   parseError?: string | null;
   telemetry?: Telemetry | null;
+  // Coverage gaps the narrator wants the author to see
+  // — files / areas the audit could not cover (rtk
+  // disabled, file too large, language unknown, missing
+  // fixtures). The narrator prepends these to the
+  // summary's TL;DR so the author knows what was *not*
+  // reviewed, not just what was.
+  coverageGaps?: string[];
+  // Raw LLM output the parser was handed. Surfaced when
+  // parseError is non-null so the artifact and the
+  // dashboard can show "the model emitted an empty
+  // structured block" rather than a silent failure.
+  // Optional — older runners don't populate it.
+  _rawLlmOutput?: string;
 };
 
 export type InlineComment = { path: string; line: number; body: string };
@@ -347,6 +388,19 @@ export type LensTelemetry = {
   cacheWriteTokens: number;
   costUsd: number;
   stepCount: number;
+};
+
+// Prior-finding status vocabulary. The runner's
+// classifyPriorFindings() assigns one of these per
+// prior finding on a re-review.
+export type PriorFindingStatus = "fixed" | "still-open" | "not-verifiable";
+
+export type PriorFindingSummary = {
+  total: number;
+  fixed: number;
+  stillOpen: number;
+  notVerifiable: number;
+  block: string; // pre-rendered Markdown for the narrator
 };
 
 // --- Expert / shared ----------------------------------------------------

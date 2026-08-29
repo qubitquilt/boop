@@ -121,8 +121,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       throw new Error(`missing required env var: ${name}`);
     }
   }
-  if (!env.GITHUB_APP_ID) throw new Error("missing required env var: GITHUB_APP_ID");
-  if (!env.GITHUB_APP_INSTALLATION_ID) {
+  const localMode =
+    env.BOOP_LOCAL_REVIEW === "1" ||
+    // Heuristic: when both App fields are empty, treat as local
+    // (avoids a misconfigured `bun run review` failing loud at
+    // config-load time). The handshake stage still errors if
+    // it tries to mint without a key.
+    (!env.GITHUB_APP_ID && !env.GITHUB_APP_INSTALLATION_ID);
+
+  if (!env.GITHUB_APP_ID && !localMode) {
+    throw new Error("missing required env var: GITHUB_APP_ID");
+  }
+  if (!env.GITHUB_APP_INSTALLATION_ID && !localMode) {
     throw new Error("missing required env var: GITHUB_APP_INSTALLATION_ID");
   }
 

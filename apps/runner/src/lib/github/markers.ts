@@ -143,6 +143,17 @@ export function inlineKeyForComment(c: { body?: string; path?: string; line?: nu
   return `${c?.path}:${c?.line}:${hash}`;
 }
 
+// inlineLocationKey returns the placement key (path:line)
+// without the body hash. Used by the runner's
+// postReview placement check (summary references must
+// match inline findings) and by the cross-bot
+// reconciliation downstream. Distinct from inlineKeyForComment
+// because the dedup marker wants per-body identity; the
+// placement check wants per-location identity.
+export function inlineLocationKey(c: { path?: string; line?: number } | null | undefined): string {
+  return `${c?.path}:${c?.line}`;
+}
+
 export function appendInlineKeyMarker(body: string, key: string): string {
   const sep = String(body ?? "").endsWith("\n") ? "\n" : "\n\n";
   return `${body ?? ""}${sep}${INLINE_KEY_MARKER_PREFIX} ${key} ${HTML_COMMENT_CLOSE}`;
