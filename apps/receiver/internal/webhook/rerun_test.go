@@ -45,6 +45,15 @@ func newTestHandlerWithStoreAndKube(t *testing.T) *Handler {
 			RunnerToken:          "test-runner-token",
 			OpenRouterSDKDefault: "1",
 			OpenRouterModel:      "test-model",
+			// QUB-<identity>: the app identity fields must
+			// survive the rerun path's handler.Config →
+			// templateVars copy. Pin all three populated so
+			// a future refactor that drops one of them from
+			// the copy (or from buildJob's env list) trips
+			// the buildJobForwardsAppIdentity assertion below.
+			OpenRouterHTTPReferer:   "https://qubitquilt.dev/boop",
+			OpenRouterAppTitle:      "BoopPr",
+			OpenRouterAppCategories: "Developer tools",
 		},
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		store:  s,
@@ -171,6 +180,35 @@ func TestCreateRerunJob_CreatesK8sJob(t *testing.T) {
 		t.Error("OPENROUTER_MODEL env var missing from Job")
 	} else if modelEnv.Value != "test-model" {
 		t.Errorf("OPENROUTER_MODEL = %q, want %q (QUB-126: rerun path must forward the receiver's OPENROUTER_MODEL)", modelEnv.Value, "test-model")
+	}
+
+	// QUB-<identity>: the OpenRouter app identity (HTTP-Referer,
+	// X-Title, X-App-Categories) must survive the rerun path.
+	// Without these, the runner's sdk.ts falls back to the SDK's
+	// env-fill behaviour (anonymous), which silently breaks the
+	// OpenRouter-side attribution on every dashboard requeue.
+	expected := map[string]string{
+		"OPENROUTER_HTTP_REFERER":   "https://qubitquilt.dev/boop",
+		"OPENROUTER_APP_TITLE":      "BoopPr",
+		"OPENROUTER_APP_CATEGORIES": "Developer tools",
+	}
+	for name, want := range expected {
+		var got string
+		var found bool
+		for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+			if env.Name == name {
+				got = env.Value
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s env var missing from Job", name)
+			continue
+		}
+		if got != want {
+			t.Errorf("%s = %q, want %q (rerun path must forward OpenRouter app identity)", name, got, want)
+		}
 	}
 }
 
