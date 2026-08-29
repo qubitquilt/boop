@@ -186,7 +186,7 @@ test("cloneRepo writes netrc and gitconfig in mode 0600", async () => {
   assert.deepEqual(paths, [PATHS.gitconfig, PATHS.netrc]);
 });
 
-test("cloneRepo netrc body contains the installation token and github.com machine", async () => {
+test("cloneRepo writes credential file with the installation token in git-credential URL format", async () => {
   const deps = makeDeps();
   const ctx = makeCtx({ installationToken: "tok_xyz" });
   await cloneRepo(ctx.installationToken, ctx, deps);
@@ -194,9 +194,15 @@ test("cloneRepo netrc body contains the installation token and github.com machin
     (c) => c[0] === "writeFile" && c[1][0] === PATHS.netrc,
   );
   const body = netrcWrite[1][1];
-  assert.match(body, /machine github\.com/);
-  assert.match(body, /login x-access-token/);
-  assert.match(body, /password tok_xyz/);
+  // credential.helper=store reads the git-credential URL format, NOT
+  // netrc. Writing netrc here would silently break auth because the
+  // store helper would find no matching entry and git would fall
+  // back to prompting on stdin (which the runner pod has no TTY for).
+  assert.match(body, /^https:\/\/x-access-token:tok_xyz@github\.com\n$/);
+  // Belt and suspenders: the body must not contain netrc-only keys.
+  assert.doesNotMatch(body, /^machine /m);
+  assert.doesNotMatch(body, /^login /m);
+  assert.doesNotMatch(body, /^password /m);
 });
 
 test("cloneRepo registers netrc + gitconfig + repoDir cleanup hooks", async () => {
