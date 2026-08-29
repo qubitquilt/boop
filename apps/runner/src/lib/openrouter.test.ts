@@ -1305,6 +1305,182 @@ test("parseReviewOutput preserves a Q-N ID in the inline comment body", () => {
   assert.equal(r.parseError, null);
 });
 
+// --- no-opener recovery (2026-08-28 incident) ---------------------------
+//
+// 2026-08-28 PR review for qubitquilt/boop#214: the narrator LLM
+// (minimax/minimax-m3) emitted the parser's own error string
+// ("parseError: no structured block") at the top of its completion,
+// then the review body, then "=== INLINE COMMENTS ===" /
+// "=== CONFIDENCE ===" / "=== END ===", but no "=== SUMMARY ==="
+// opener. The strict regex rejected this and the runner posted
+// nothing to the PR. The no-opener fallback below recovers the
+// review: everything before "=== INLINE COMMENTS ===" becomes the
+// summary, the leading parse-error / "---" noise is trimmed, and
+// the existing shape guard decides whether to land it.
+
+test("parseReviewOutput recovers a review that omits the SUMMARY opener (2026-08-28 incident)", () => {
+  // Faithful reproduction of the qubitquilt/boop#214 minimax/minimax-m3
+  // output: parser's own error string as a preamble, then the
+  // review body, then INLINE COMMENTS / CONFIDENCE / END markers,
+  // with no "=== SUMMARY ===" opener. The recovery path should
+  // land the review.
+  const out = [
+    "parseError: no structured block",
+    "---",
+    "",
+    "Paws-up, everyone.",
+    "",
+    "## TL;DR",
+    "",
+    "This is a focused bug fix for a real silent-auth-failure: the runner was writing a netrc-format credential file to a path consumed by `credential.helper = store`, which expects git-credential URL format. The format mismatch caused the store helper to find no matching entry, git to fall back to prompting on stdin, and the runner pod to fail with 'could not read Username' because there is no TTY. The fix writes the URL format, the test now asserts it directly with a positive regex plus three defensive negative assertions, and the doc comment walks the full failure mode. One naming inconsistency and one unrelated image digest bump to call out, but the fix is solid and mergeable.",
+    "",
+    "## Findings",
+    "",
+    "| ID    | Tier          | File : Line                                         | Summary                                                  |",
+    "|-------|---------------|-----------------------------------------------------|----------------------------------------------------------|",
+    "| F1    | 🟡 Follow-up   | `apps/runner/src/lib/git.ts:59`                     | `paths.netrc` identifier left behind after the rename    |",
+    "| O1    | 🟢 Optional    | `apps/k8s/overlays/pugquilt/kustomization.yaml:27`  | Unrelated image digest bump mixed into the credential fix |",
+    "",
+    "## Inline comments",
+    "",
+    "F1 is the only thing worth a closer look before merging.",
+    "",
+    "## Non-Issues (explicitly verified)",
+    "",
+    "- Walked the new assertions in `apps/runner/src/lib/git.test.ts:189-204`.",
+    "- Ran the bug-report scenario.",
+    "- Reviewed `writeGitconfig` in `apps/runner/src/lib/git.ts:76-91`.",
+    "",
+    "## What this PR does well",
+    "",
+    "Who's a good PR? The doc comment on `writeCredentialFile` documents the bug shape end-to-end.",
+    "Commented",
+    "*nudges with a cold nose*",
+    "",
+    "=== INLINE COMMENTS ===",
+    "apps/runner/src/lib/git.ts:59: The function renamed from `writeNetrc` to `writeCredentialFile`, but the parameter shape still uses `paths: { netrc: string }`.",
+    "apps/k8s/overlays/pugquilt/kustomization.yaml:27: The receiver image digest bump is unrelated to the credential fix in `git.ts`.",
+    "=== CONFIDENCE ===",
+    "high",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /Paws-up, everyone/);
+  assert.match(r.summary, /## TL;DR/);
+  assert.match(r.summary, /## Findings/);
+  assert.equal(r.confidence, "high");
+  assert.equal(r.inlineComments.length, 2);
+  assert.equal(r.inlineComments[0]!.path, "apps/runner/src/lib/git.ts");
+  assert.equal(r.inlineComments[0]!.line, 59);
+  assert.equal(r.inlineComments[1]!.path, "apps/k8s/overlays/pugquilt/kustomization.yaml");
+  assert.equal(r.inlineComments[1]!.line, 27);
+});
+
+test("parseReviewOutput strips the leading 'parseError: ...' preamble but still rejects non-review bodies", () => {
+  // Same preamble shape as the 2026-08-28 incident, but the body
+  // is a shell transcript with no markdown heading. The recovery
+  // path should land, the preamble should be trimmed, and the
+  // shape guard should reject the recovered body as a shell
+  // transcript. Net effect: still parseError set, still empty
+  // summary, still nothing posted.
+  const out = [
+    "parseError: no structured block",
+    "---",
+    "$ git log --oneline -20",
+    "30ecf71 test: verify ConfigMap re-read works end-to-end",
+    "5a5c82b chore(deps): update image digests (#88)",
+    "=== INLINE COMMENTS ===",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /shell transcript/);
+});
+
+test("parseReviewOutput recovers a no-opener review without a preamble", () => {
+  // The model emitted everything except "=== SUMMARY ===" and did
+  // NOT prepend a "parseError:" line. The recovery path should
+  // still land the review body verbatim.
+  const out = [
+    "## TL;DR",
+    "",
+    "Looks good overall. The diff is small, scoped, and covered by tests. No blockers, one follow-up worth addressing before the next change.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | 🟡 Follow-up | `src/x.ts:10` | nit on naming |",
+    "",
+    "## Non-Issues (explicitly verified)",
+    "- The runner image does not need a rebuild.",
+    "- The 2 new tests round-trip the structured block.",
+    "",
+    "## What this PR does well",
+    "The Q-N tier fills a real gap. The defensive assertions go beyond the minimum.",
+    "Approving",
+    "",
+    "=== INLINE COMMENTS ===",
+    "src/x.ts:10: heads up on line 10",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /## TL;DR/);
+  assert.equal(r.confidence, "medium");
+  assert.deepEqual(r.inlineComments, [
+    { path: "src/x.ts", line: 10, body: "heads up on line 10" },
+  ]);
+});
+
+test("parseReviewOutput recovers a no-opener review with an empty inline block", () => {
+  // The model emitted everything except "=== SUMMARY ===" and the
+  // inline-comments section is empty (no actionable findings).
+  // The recovery path should still land the summary body and
+  // default confidence to "medium".
+  const out = [
+    "## TL;DR",
+    "",
+    "Looks good overall. The diff is small, scoped, and covered by tests. No blockers, one follow-up worth addressing before the next change.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | 🟡 Follow-up | `src/x.ts:10` | nit on naming |",
+    "",
+    "## What this PR does well",
+    "Solid change.",
+    "Approving",
+    "",
+    "=== INLINE COMMENTS ===",
+    "",
+    "=== CONFIDENCE ===",
+    "high",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /Looks good overall/);
+  assert.equal(r.confidence, "high");
+  assert.deepEqual(r.inlineComments, []);
+});
+
+test("parseReviewOutput's no-opener fallback still rejects junk bodies (no === SUMMARY === but no review either)", () => {
+  // Output has "=== END ===" somewhere but no review body and no
+  // inline comments. The recovery path's "needs at least one
+  // post-INLINE marker" guard prevents this from matching.
+  const r = parseReviewOutput("just some prose and then === END ===");
+  assert.equal(r.summary, "");
+  assert.equal(r.parseError, "no structured block");
+});
+
 // --- buildBoopPrompt ----------------------------------------------------
 
 const baseCtx = {

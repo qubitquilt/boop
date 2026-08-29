@@ -16,31 +16,51 @@ import type { Review } from "../../types.ts";
  * The optional CONFIDENCE section is parsed as `high`, `medium`,
  * or `low`; missing or unrecognized values default to `medium` so
  * older models keep working.
+ *
+ * If the strict regex misses because the model omitted the
+ * "=== SUMMARY ===" opener (a 2026-08-28 incident: minimax/minimax-m3
+ * emitted a "parseError: no structured block" preamble and then went
+ * straight into the body followed by "=== INLINE COMMENTS ===" /
+ * "=== CONFIDENCE ===" / "=== END ==="), try the no-opener fallback
+ * that treats everything before "=== INLINE COMMENTS ===" as the
+ * summary body. The same `looksLikeReviewShape` guard still applies,
+ * so a real review lands and a junk body still gets rejected.
  */
 export function parseReviewOutput(output: string): Review {
-  const summaryMatch = output.match(
-    /===\s*SUMMARY\s*===\s*([\s\S]*?)\s*===[\s\S]*?INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*(?:CONFIDENCE\s*===\s*([\s\S]*?)\s*===\s*)?END\s*===/i,
-  );
   // _rawLlmOutput is always populated so the artifact
   // (and any future debug surface) can recover the
   // model's exact text. For successful parses this is a
   // whole-output debug breadcrumb; for failed parses it's
   // the only signal of what the model tried to emit.
   const baseFields = { _rawLlmOutput: output } as const;
-  if (!summaryMatch) {
-    return {
-      summary: "",
-      inlineComments: [],
-      confidence: "low",
-      parseError: "no structured block",
-      ...baseFields,
-    };
+
+  const strict = matchStrictBlock(output);
+  if (!strict) {
+    const recovered = matchNoOpenerBlock(output);
+    if (!recovered) {
+      return {
+        summary: "",
+        inlineComments: [],
+        confidence: "low",
+        parseError: "no structured block",
+        ...baseFields,
+      };
+    }
+    const summary = stripRecoveryPreamble(recovered.summary);
+    const shape = looksLikeReviewShape(summary);
+    if (!shape.ok) {
+      return {
+        summary: "",
+        inlineComments: [],
+        confidence: "low",
+        parseError: shape.reason,
+        ...baseFields,
+      };
+    }
+    return finalizeReview(summary, recovered.inlineBlock, recovered.confidenceRaw, baseFields);
   }
 
-  const summary = (summaryMatch[1] || "").trim();
-  const inlineBlock = (summaryMatch[2] || "").trim();
-  const confidenceRaw = (summaryMatch[3] || "").trim().toLowerCase();
-
+  const summary = (strict.summary || "").trim();
   const shape = looksLikeReviewShape(summary);
   if (!shape.ok) {
     return {
@@ -51,7 +71,95 @@ export function parseReviewOutput(output: string): Review {
       ...baseFields,
     };
   }
+  return finalizeReview(summary, strict.inlineBlock, strict.confidenceRaw, baseFields);
+}
 
+function matchStrictBlock(output: string): {
+  summary: string;
+  inlineBlock: string;
+  confidenceRaw: string;
+} | null {
+  const m = output.match(
+    /===\s*SUMMARY\s*===\s*([\s\S]*?)\s*===[\s\S]*?INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*(?:CONFIDENCE\s*===\s*([\s\S]*?)\s*===\s*)?END\s*===/i,
+  );
+  if (!m) return null;
+  return {
+    summary: m[1] || "",
+    inlineBlock: m[2] || "",
+    confidenceRaw: m[3] || "",
+  };
+}
+
+// matchNoOpenerBlock is the recovery path for the 2026-08-28 incident:
+// minimax/minimax-m3 emitted a "parseError: no structured block" line
+// at the top of its completion, then the review body, then the rest
+// of the markers ("=== INLINE COMMENTS ===" / "=== CONFIDENCE ===" /
+// "=== END ==="), but no "=== SUMMARY ===" opener. The strict regex
+// rejects this; the recovery path treats everything before
+// "=== INLINE COMMENTS ===" as the summary. The shape guard
+// (`looksLikeReviewShape`) is what actually decides whether to land
+// the recovered body, so a junk preamble still gets rejected.
+function matchNoOpenerBlock(output: string): {
+  summary: string;
+  inlineBlock: string;
+  confidenceRaw: string;
+} | null {
+  const m = output.match(
+    /([\s\S]*?)\s*===\s*INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*(?:CONFIDENCE\s*===\s*([\s\S]*?)\s*===\s*)?END\s*===/i,
+  );
+  if (!m) return null;
+  // Require at least one of the post-INLINE markers to be present,
+  // otherwise this regex matches almost any text with "=== END ==="
+  // anywhere in it.
+  const hasConfidence = (m[3] || "").trim().length > 0;
+  const hasInlineBlock = (m[2] || "").trim().length > 0;
+  if (!hasConfidence && !hasInlineBlock) return null;
+  return {
+    summary: m[1] || "",
+    inlineBlock: m[2] || "",
+    confidenceRaw: m[3] || "",
+  };
+}
+
+// stripRecoveryPreamble trims the noise that some models emit before
+// the actual review body when they forget the "=== SUMMARY ==="
+// opener. The 2026-08-28 minimax/minimax-m3 incident emitted
+// "parseError: no structured block\n---\n" at the top of its
+// completion; without this trim, that line ends up in the summary
+// posted to the PR. Drop:
+//   - leading blank lines
+//   - a leading line that exactly matches the parser's own error
+//     string ("parseError: <reason>")
+//   - a leading "---" separator line
+// The shape guard that runs after this trim is what stops a
+// non-review body from being posted; the trim only removes noise
+// we can identify unambiguously.
+function stripRecoveryPreamble(body: string): string {
+  let lines = body.split("\n");
+  while (lines.length > 0 && lines[0]!.trim() === "") {
+    lines.shift();
+  }
+  if (lines.length > 0 && /^parseError:\s+/.test(lines[0]!)) {
+    lines.shift();
+  }
+  while (lines.length > 0 && lines[0]!.trim() === "") {
+    lines.shift();
+  }
+  if (lines.length > 0 && lines[0]!.trim() === "---") {
+    lines.shift();
+  }
+  while (lines.length > 0 && lines[0]!.trim() === "") {
+    lines.shift();
+  }
+  return lines.join("\n").trim();
+}
+
+function finalizeReview(
+  summary: string,
+  inlineBlock: string,
+  confidenceRaw: string,
+  baseFields: { _rawLlmOutput: string },
+): Review {
   const inlineComments: Review["inlineComments"] = [];
   for (const rawLine of inlineBlock.split("\n")) {
     const line = rawLine.trim();
@@ -68,9 +176,9 @@ export function parseReviewOutput(output: string): Review {
   }
 
   const confidence: Review["confidence"] = ["high", "medium", "low"].includes(
-    confidenceRaw,
+    confidenceRaw.trim().toLowerCase(),
   )
-    ? (confidenceRaw as Review["confidence"])
+    ? (confidenceRaw.trim().toLowerCase() as Review["confidence"])
     : "medium";
 
   return { summary, inlineComments, confidence, parseError: null, ...baseFields };
