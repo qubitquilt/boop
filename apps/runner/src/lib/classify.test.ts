@@ -227,6 +227,123 @@ test("defaultClassify falls back to unknown/low when git diff fails (no clone / 
   assert.equal(result.confidence, "low");
 });
 
+test("defaultClassify recovers from shallow-clone 'no merge base' by deepening the base ref", async () => {
+  // PRs whose shallow-clone history does not include the merge
+  // base (deepseek-v4-flash-0731 local-run on 905245b, the
+  // 2026-08-29 qubitquilt/boop#210 incident) used to fall
+  // through to `unknown/low` and collapse the dispatcher to the
+  // two-lens default. The fix deepens the base ref on demand
+  // and retries the diff once. This test pins the recovery
+  // shape: first call to `git diff --name-only` throws with
+  // `no merge base`; the classifier then issues a
+  // `git fetch --depth <N> origin <baseRef>`; the second
+  // `git diff --name-only` call succeeds and the LLM is asked
+  // for the type.
+  const ctx = {
+    openrouterModel: "minimax/minimax-m3",
+    prBaseRef: "main",
+    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
+    previousHeadSha: null,
+    reviewNumber: 1,
+    prTitle: "fix(receiver): gate fork PRs and cap per-install run rate",
+  };
+  const calls: string[][] = [];
+  const deps = {
+    paths: { repoDir: "/work/repo" },
+    execFile: async (_bin: string, args: string[]) => {
+      calls.push(args);
+      if (args.includes("--name-only")) {
+        if (calls.filter((c) => c.includes("--name-only")).length === 1) {
+          throw new Error("fatal: main...0123456789: no merge base");
+        }
+        return {
+          stdout: "apps/receiver/internal/webhook/handler.go\napps/receiver/internal/store/rate_limit.go\n",
+          stderr: "",
+        };
+      }
+      if (args.includes("--shortstat")) {
+        return { stdout: "2 files changed, 80 insertions(+), 17 deletions(-)", stderr: "" };
+      }
+      if (args[0] === "fetch") {
+        return { stdout: "", stderr: "" };
+      }
+      throw new Error(`unexpected git call: ${args.join(" ")}`);
+    },
+    callOpenRouter: async () => ({ text: "bug-fix", model: "x", usage: {} }),
+    log: () => {},
+  };
+  const result = await defaultClassify(ctx, deps);
+  assert.equal(result.type, "bug-fix");
+  // Recovery must run before the retry: one `git fetch --depth`
+  // call between the failing diff and the succeeding retry.
+  const fetchCall = calls.find((c) => c[0] === "fetch");
+  assert.ok(fetchCall, "expected a git fetch call to deepen the base ref");
+  assert.ok(fetchCall.includes("main"), "fetch must target the PR base ref");
+  const nameOnlyCount = calls.filter((c) => c.includes("--name-only")).length;
+  assert.equal(nameOnlyCount, 2, "expected one initial + one retry diff call");
+});
+
+test("defaultClassify does NOT fetch when git diff fails for a non-merge-base reason", async () => {
+  // The recovery must be narrowly scoped to the specific
+  // `no merge base` error. A different git failure (auth,
+  // missing repo, bad range) must fall through unchanged —
+  // the dispatcher still gets the unknown/low fallback and
+  // the runner does not spend a fetch budget chasing an
+  // unrecoverable error.
+  const ctx = {
+    openrouterModel: "minimax/minimax-m3",
+    prBaseRef: "main",
+    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
+    previousHeadSha: null,
+    reviewNumber: 1,
+  };
+  let fetchCalls = 0;
+  const deps = {
+    paths: { repoDir: "/work/repo" },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args[0] === "fetch") {
+        fetchCalls++;
+        return { stdout: "", stderr: "" };
+      }
+      throw new Error("fatal: not a git repository");
+    },
+    log: () => {},
+  };
+  const result = await defaultClassify(ctx, deps);
+  assert.equal(result.type, "unknown");
+  assert.equal(result.confidence, "low");
+  assert.equal(fetchCalls, 0, "must not fetch on unrelated git errors");
+});
+
+test("defaultClassify falls back to unknown/low when the recovery fetch itself fails", async () => {
+  // The classifier must not block the run. If both the diff
+  // AND the recovery fetch fail (e.g. the remote is
+  // unreachable, the base ref was deleted), the classifier
+  // returns the same `{unknown, low}` shape the pre-fix code
+  // produced — the recovery is best-effort, not a correctness
+  // gate.
+  const ctx = {
+    openrouterModel: "minimax/minimax-m3",
+    prBaseRef: "main",
+    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
+    previousHeadSha: null,
+    reviewNumber: 1,
+  };
+  const deps = {
+    paths: { repoDir: "/work/repo" },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args[0] === "fetch") {
+        throw new Error("fatal: unable to access origin: could not resolve host");
+      }
+      throw new Error("fatal: main...0123456789: no merge base");
+    },
+    log: () => {},
+  };
+  const result = await defaultClassify(ctx, deps);
+  assert.equal(result.type, "unknown");
+  assert.equal(result.confidence, "low");
+});
+
 test("buildClassifyPrompt lists the seven PR-type words verbatim", () => {
   // The model is asked to pick one of seven types. The prompt
   // must list every type verbatim (PR_TYPES is the closed

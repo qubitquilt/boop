@@ -38,7 +38,7 @@
 // concerns. The real classifier is the fix.
 
 import type { Ctx, Deps, Classification } from "../types.ts";
-import { reviewRange } from "./security.ts";
+import { reviewRange, assertSafeRef } from "./security.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
 
 // The PR type vocabulary. The dispatch sub-stage (QUB-95)
@@ -149,6 +149,78 @@ type DiffFingerprint = {
   shortstat: string;
 };
 
+// ensureMergeBase ensures `git diff <baseRef>...<headSha>` can resolve
+// a merge base inside the local clone. The runner's clone stage
+// (apps/runner/src/lib/git.ts) fetches per-ref at depth=200 for
+// speed, which leaves the clone unable to find the merge base on
+// a branch whose shallow history does not include the common
+// ancestor with the base ref. Without a merge base, `git diff
+// <range>` fails with `fatal: <range>: no merge base` and the
+// classifier falls back to `{type: "unknown", confidence: "low"}` —
+// collapsing the dispatcher's expert pool to the two-lens default
+// on every shallow-cloned PR.
+//
+// The fix is to deepen the base ref on demand the first time the
+// classifier walks the diff. `git fetch --depth=<n> origin <ref>`
+// extends the local shallow boundary to that depth from the ref;
+// combined with the head sha already in the object store, the merge
+// base resolves. We pick a depth that comfortably covers any
+// realistic fork-off point (500 commits) so a long-lived fork branch
+// does not retrigger this fixup.
+//
+// The fetch is bounded by the same `diff` budget as the classifier
+// itself (it is best-effort: if the fetch fails — auth, 404 on a
+// deleted ref, network — we fall through to the existing `git diff`
+// attempt, which will fail in the same way it does today and the
+// classifier returns unknown). The fetch only runs when the diff
+// fails with the merge-base error, so a normal PR does not pay the
+// cost.
+const MERGE_BASE_FETCH_DEPTH = 500;
+const MERGE_BASE_FETCH_TIMEOUT_MS = 60_000;
+
+async function ensureMergeBase(
+  ctx: Ctx,
+  deps: Deps,
+  repoDir: string,
+  err: unknown,
+): Promise<boolean> {
+  // Only fetch on the specific failure shape we can fix. A
+  // `no merge base` from `git diff <base>...<head>` is the only
+  // signal we act on; other git errors (auth, missing file,
+  // bad range) are unchanged.
+  const msg = err instanceof Error ? err.message : String(err);
+  if (!/no merge base/i.test(msg)) {
+    return false;
+  }
+  if (!ctx.prBaseRef) {
+    return false;
+  }
+  // Defense in depth: assertSafeRef already vetted ctx.prBaseRef
+  // when reviewRange built the diff string. Re-asserting here
+  // costs nothing and protects against a future Ctx mutation.
+  let baseRef: string;
+  try {
+    baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
+  } catch {
+    return false;
+  }
+  try {
+    await deps.execFile!(
+      "git",
+      ["fetch", "--depth", String(MERGE_BASE_FETCH_DEPTH), "origin", baseRef],
+      { cwd: repoDir, timeout: MERGE_BASE_FETCH_TIMEOUT_MS },
+    );
+    deps.log?.("classify", "merge-base fetch succeeded", { baseRef });
+    return true;
+  } catch (fetchErr) {
+    deps.log?.("classify", "merge-base fetch failed", {
+      baseRef,
+      err: String(fetchErr instanceof Error ? fetchErr.message : fetchErr),
+    });
+    return false;
+  }
+}
+
 async function readDiffFingerprint(
   ctx: Ctx,
   deps: Deps,
@@ -173,7 +245,30 @@ async function readDiffFingerprint(
     deps.log?.("classify", "git diff --name-only failed", {
       err: String(err instanceof Error ? err.message : err),
     });
-    return null;
+    // Shallow-clone recovery: when the diff fails because the
+    // local clone's depth does not include the merge base, deepen
+    // the base ref and retry once. If the recovery fetch also
+    // fails, fall through to the unknown-type fallback (same
+    // shape as the pre-fix behavior). The recovery only fires on
+    // the specific merge-base failure so a normal run does not
+    // pay the fetch cost.
+    const recovered = await ensureMergeBase(ctx, deps, repoDir, err);
+    if (!recovered) {
+      return null;
+    }
+    try {
+      const { stdout: namesOut } = await execFile(
+        "git",
+        ["diff", "--name-only", range],
+        { cwd: repoDir, maxBuffer: 1 << 20 },
+      );
+      files = namesOut.split("\n").map((s) => s.trim()).filter(Boolean);
+    } catch (retryErr) {
+      deps.log?.("classify", "git diff --name-only retry failed", {
+        err: String(retryErr instanceof Error ? retryErr.message : retryErr),
+      });
+      return null;
+    }
   }
   try {
     const { stdout: statOut } = await execFile(
