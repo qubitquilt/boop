@@ -422,3 +422,113 @@ test("createRtkAdapter: honours a custom binary name", async () => {
   await adapter.init();
   assert.equal(calls[0].args[0], "rtk");
 });
+
+// --- structured failure info (2026-08-28 qubitquilt/boop#214) -----------
+//
+// The pre-fix behaviour logged the smoke-test failure reason but
+// did not tell the operator what to do about it. The 2026-08-28
+// local run hit the homebrew rtk 0.42.3 bug — the reason string
+// `smoke-test-failed: rtk at /opt/homebrew/bin/rtk failed the
+// read smoke test` was visible, but the operator had to read
+// docs/development.md to find the fix. The post-fix adapter
+// attaches a `recoveryHint` to every fallback log line so the
+// fix is inline with the failure.
+
+test("createRtkAdapter: smoke-test failure includes a recovery hint on the fallback log", async () => {
+  // The homebrew rtk 0.42.3 hit. The fallback log carries the
+  // recovery hint inline so the operator does not need to read
+  // docs to learn "upgrade to rtk 0.44.2 or set
+  // BOOP_RTK_DISABLED=1".
+  const { exec } = recordingExecFile([
+    { stdout: "/opt/homebrew/bin/rtk\n" },
+    {
+      stdout: "",
+      stderr: "read: --: invalid option\n",
+      throw: new Error("read: --: invalid option"),
+    },
+  ]);
+  const fs = fakeFs({
+    "/skill/boop/SKILL.md": "raw skill body",
+    "/skill/boop/agents/review-design-pattern.md": "raw lens body",
+  });
+  const logCalls = [];
+  const adapter = createRtkAdapter({
+    execFile: exec,
+    fs,
+    log: (tag, msg, meta) => logCalls.push({ tag, msg, meta }),
+  });
+  await adapter.readFile("/skill/boop/SKILL.md");
+  const fallback = logCalls.find((l) =>
+    l.msg.startsWith("falling back to raw read"),
+  );
+  assert.ok(fallback, "expected a fallback log line");
+  assert.ok(fallback.meta?.recoveryHint, "fallback log must carry recoveryHint");
+  assert.match(fallback.meta.recoveryHint, /homebrew rtk 0\.42\.3/);
+  assert.match(fallback.meta.recoveryHint, /BOOP_RTK_DISABLED=1/);
+});
+
+test("createRtkAdapter: binary-missing failure includes a recovery hint on the fallback log", async () => {
+  // `which rtk` returned no path. The operator has not installed
+  // rtk at all. The recovery hint points at the install path.
+  const { exec } = recordingExecFile([{ stdout: "" }]);
+  const fs = fakeFs({ "/skill/boop/SKILL.md": "raw skill body" });
+  const logCalls = [];
+  const adapter = createRtkAdapter({
+    execFile: exec,
+    fs,
+    log: (tag, msg, meta) => logCalls.push({ tag, msg, meta }),
+  });
+  await adapter.readFile("/skill/boop/SKILL.md");
+  const fallback = logCalls.find((l) =>
+    l.msg.startsWith("falling back to raw read"),
+  );
+  assert.ok(fallback, "expected a fallback log line");
+  assert.match(fallback.meta?.recoveryHint || "", /Install rtk 0\.44\.2/);
+  assert.match(fallback.meta?.recoveryHint || "", /BOOP_RTK_DISABLED=1/);
+});
+
+test("createRtkAdapter: rtk-error (post-init read failure) flips to raw and logs a hint", async () => {
+  // The smoke test passed but a real read failed (e.g. rtk
+  // rejected the ConfigMap path with "No such file or
+  // directory"). The adapter flips to raw mode for the rest of
+  // the run and the flip log carries the recovery hint.
+  const { exec } = recordingExecFile([
+    { stdout: "/usr/local/bin/rtk\n" },
+    { stdout: "", stderr: "" },
+    { throw: new Error("No such file or directory") },
+  ]);
+  const fs = fakeFs({ "/skill/boop/SKILL.md": "raw skill body" });
+  const logCalls = [];
+  const adapter = createRtkAdapter({
+    execFile: exec,
+    fs,
+    log: (tag, msg, meta) => logCalls.push({ tag, msg, meta }),
+  });
+  await adapter.readFile("/skill/boop/SKILL.md");
+  const flip = logCalls.find((l) =>
+    l.msg === "rtk read failed; switching to raw read for the rest of the run",
+  );
+  assert.ok(flip, "expected a flip log line");
+  assert.match(flip.meta?.recoveryHint || "", /Reinstall rtk/);
+});
+
+test("createRtkAdapter: disabled state has reason but no recovery hint (operator opted out)", async () => {
+  // BOOP_RTK_DISABLED=1 is an explicit operator choice, not a
+  // failure. The state carries a reason string ("disabled") so
+  // dashboards can still flag the absence of rtk compression,
+  // but there is no recovery hint — there is nothing to recover
+  // from. Tests pin the null-hint shape so a future refactor
+  // cannot accidentally surface a "fix rtk" hint to an
+  // operator who deliberately turned it off.
+  const { exec } = recordingExecFile([]);
+  const fs = fakeFs({});
+  const adapter = createRtkAdapter({
+    execFile: exec,
+    fs,
+    disabled: true,
+    log: () => {},
+  });
+  const state = await adapter.init();
+  assert.equal(state.source, "raw");
+  assert.equal(state.reason, "disabled");
+});

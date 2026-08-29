@@ -896,11 +896,22 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   );
   const priorBlock = state.priorFindingsSummary?.block || "";
   const coverageGaps = walkthroughCoverageGaps(ctx, deps);
-  // Inject the prior-findings block into a Ctx the prompt
-  // builder can read. Ctx is shared across stages so we
-  // pass a copy, not a mutation.
-  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0
-    ? { ...ctx, priorFindingsBlock: priorBlock, coverageGaps }
+  // Inject the prior-findings block + walkthrough-placeholder flag
+  // into a Ctx the prompt builder can read. Ctx is shared across
+  // stages so we pass a copy, not a mutation. The placeholder
+  // flag tells the prompt builder to shrink its data section —
+  // the narrator should not be asked to orient on a "(walkthrough
+  // unavailable)" line and then forced to either hallucinate or
+  // refuse. The 2026-08-28 qubitquilt/boop#214 incident is the
+  // canonical failure: narrator saw a 197-char apology, made 1–2
+  // tool calls, and exited without the structured block.
+  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0 || walkthroughIsPlaceholder
+    ? {
+        ...ctx,
+        priorFindingsBlock: priorBlock,
+        coverageGaps,
+        walkthroughIsPlaceholder,
+      }
     : ctx;
   if (typeof overrides.runOpenCodeSkill === "function") {
     const skillFn = overrides.runOpenCodeSkill;

@@ -5,6 +5,33 @@
 // shape" sanity check rejects the observed non-review shapes
 // (shell transcripts, raw error strings, tool-call hallucinations)
 // so the runner refuses to post garbage instead of polluting the PR.
+//
+// Three recovery paths handle the observed failure shapes:
+//
+//   1. Strict match: SUMMARY + INLINE + CONFIDENCE + END markers
+//      all present. Best path — lands the canonical shape.
+//
+//   2. No-opener recovery: the model forgot the "=== SUMMARY ==="
+//      opener but emitted the body + INLINE COMMENTS / CONFIDENCE /
+//      END markers. Treat everything before "=== INLINE COMMENTS ==="
+//      as the summary, strip a leading "parseError: ..." / "---"
+//      preamble, and let the shape guard decide. The 2026-08-28
+//      qubitquilt/boop#214 incident: minimax/minimax-m3 emitted a
+//      "parseError: no structured block" preamble then the review
+//      body then the rest of the markers, with no opener. Without
+//      this path the strict regex misses and the runner reports
+//      "no structured block".
+//
+//   3. Missing-END recovery: the agent SDK's stopWhen fires
+//      mid-tool-call and the model emits SUMMARY + INLINE +
+//      CONFIDENCE but never reaches `=== END ===`. The strict
+//      regex requires `=== END ===`; without this path the regex
+//      misses. Anchor on `=== CONFIDENCE ===` so we know the model
+//      got past the inline-comments section (a model that stopped
+//      before CONFIDENCE has not produced a block worth recovering).
+//
+// If all three miss, the parser reports `no structured block` and
+// the runner refuses to post anything.
 
 import type { Review } from "../../types.ts";
 
@@ -16,15 +43,6 @@ import type { Review } from "../../types.ts";
  * The optional CONFIDENCE section is parsed as `high`, `medium`,
  * or `low`; missing or unrecognized values default to `medium` so
  * older models keep working.
- *
- * If the strict regex misses because the model omitted the
- * "=== SUMMARY ===" opener (a 2026-08-28 incident: minimax/minimax-m3
- * emitted a "parseError: no structured block" preamble and then went
- * straight into the body followed by "=== INLINE COMMENTS ===" /
- * "=== CONFIDENCE ===" / "=== END ==="), try the no-opener fallback
- * that treats everything before "=== INLINE COMMENTS ===" as the
- * summary body. The same `looksLikeReviewShape` guard still applies,
- * so a real review lands and a junk body still gets rejected.
  */
 export function parseReviewOutput(output: string): Review {
   // _rawLlmOutput is always populated so the artifact
@@ -35,17 +53,28 @@ export function parseReviewOutput(output: string): Review {
   const baseFields = { _rawLlmOutput: output } as const;
 
   const strict = matchStrictBlock(output);
-  if (!strict) {
-    const recovered = matchNoOpenerBlock(output);
-    if (!recovered) {
+  if (strict) {
+    const summary = (strict.summary || "").trim();
+    const shape = looksLikeReviewShape(summary);
+    if (!shape.ok) {
       return {
         summary: "",
         inlineComments: [],
         confidence: "low",
-        parseError: "no structured block",
+        parseError: shape.reason,
         ...baseFields,
       };
     }
+    return finalizeReview(summary, strict.inlineBlock, strict.confidenceRaw, baseFields);
+  }
+
+  // Recovery 1: the model omitted the "=== SUMMARY ===" opener.
+  // Treat everything before "=== INLINE COMMENTS ===" as the
+  // summary body, strip a leading "parseError: ..." / "---"
+  // preamble (the 2026-08-28 incident), and let the shape guard
+  // decide whether to land it.
+  const recovered = matchNoOpenerBlock(output);
+  if (recovered) {
     const summary = stripRecoveryPreamble(recovered.summary);
     const shape = looksLikeReviewShape(summary);
     if (!shape.ok) {
@@ -60,18 +89,34 @@ export function parseReviewOutput(output: string): Review {
     return finalizeReview(summary, recovered.inlineBlock, recovered.confidenceRaw, baseFields);
   }
 
-  const summary = (strict.summary || "").trim();
-  const shape = looksLikeReviewShape(summary);
-  if (!shape.ok) {
-    return {
-      summary: "",
-      inlineComments: [],
-      confidence: "low",
-      parseError: shape.reason,
-      ...baseFields,
-    };
+  // Recovery 2: the agent SDK's stopWhen fires before the model
+  // emits `=== END ===`. The block is otherwise well-formed
+  // (SUMMARY + INLINE + CONFIDENCE all present). Land it. Anchor
+  // on `=== CONFIDENCE ===` so we know the model got past the
+  // inline-comments section.
+  const missingEnd = matchMissingEndBlock(output);
+  if (missingEnd) {
+    const summary = (missingEnd.summary || "").trim();
+    const shape = looksLikeReviewShape(summary);
+    if (!shape.ok) {
+      return {
+        summary: "",
+        inlineComments: [],
+        confidence: "low",
+        parseError: shape.reason,
+        ...baseFields,
+      };
+    }
+    return finalizeReview(summary, missingEnd.inlineBlock, missingEnd.confidenceRaw, baseFields);
   }
-  return finalizeReview(summary, strict.inlineBlock, strict.confidenceRaw, baseFields);
+
+  return {
+    summary: "",
+    inlineComments: [],
+    confidence: "low",
+    parseError: "no structured block",
+    ...baseFields,
+  };
 }
 
 function matchStrictBlock(output: string): {
@@ -90,15 +135,14 @@ function matchStrictBlock(output: string): {
   };
 }
 
-// matchNoOpenerBlock is the recovery path for the 2026-08-28 incident:
-// minimax/minimax-m3 emitted a "parseError: no structured block" line
-// at the top of its completion, then the review body, then the rest
-// of the markers ("=== INLINE COMMENTS ===" / "=== CONFIDENCE ===" /
-// "=== END ==="), but no "=== SUMMARY ===" opener. The strict regex
-// rejects this; the recovery path treats everything before
-// "=== INLINE COMMENTS ===" as the summary. The shape guard
-// (`looksLikeReviewShape`) is what actually decides whether to land
-// the recovered body, so a junk preamble still gets rejected.
+// matchNoOpenerBlock is the recovery path for the 2026-08-28
+// incident: a model emitted a "parseError: ..." preamble + the
+// review body + INLINE COMMENTS / CONFIDENCE / END markers with
+// no "=== SUMMARY ===" opener. The strict regex rejects this; the
+// recovery path treats everything before "=== INLINE COMMENTS ==="
+// as the summary. The shape guard (`looksLikeReviewShape`) is
+// what actually decides whether to land the recovered body, so a
+// junk preamble still gets rejected.
 function matchNoOpenerBlock(output: string): {
   summary: string;
   inlineBlock: string;
@@ -121,9 +165,33 @@ function matchNoOpenerBlock(output: string): {
   };
 }
 
+// matchMissingEndBlock is the recovery path for the agent SDK
+// hitting stopWhen mid-tool-call. The model emits SUMMARY + INLINE
+// + CONFIDENCE markers but never reaches `=== END ===` because the
+// SDK intercepts with its final-response directive. Anchor on
+// `=== CONFIDENCE ===` so we know the model got past the
+// inline-comments section (a model that stopped before CONFIDENCE
+// has not produced a block worth recovering — the SUMMARY may be a
+// half-formed sentence).
+function matchMissingEndBlock(output: string): {
+  summary: string;
+  inlineBlock: string;
+  confidenceRaw: string;
+} | null {
+  const m = output.match(
+    /===\s*SUMMARY\s*===\s*([\s\S]*?)\s*===[\s\S]*?INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*CONFIDENCE\s*===\s*([\s\S]*?)\s*={0,3}\s*$/i,
+  );
+  if (!m) return null;
+  return {
+    summary: m[1] || "",
+    inlineBlock: m[2] || "",
+    confidenceRaw: m[3] || "",
+  };
+}
+
 // stripRecoveryPreamble trims the noise that some models emit before
 // the actual review body when they forget the "=== SUMMARY ==="
-// opener. The 2026-08-28 minimax/minimax-m3 incident emitted
+// opener. The 2026-08-28 incident emitted
 // "parseError: no structured block\n---\n" at the top of its
 // completion; without this trim, that line ends up in the summary
 // posted to the PR. Drop:

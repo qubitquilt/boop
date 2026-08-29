@@ -7,10 +7,26 @@
 // experts see; the per-expert lens file is the lens-specific
 // checklist the expert walks the walkthrough through.
 //
-// The walkthrough runs as its own LLM call. The prompt is a
-// single user message: the diff range + a tight walkthrough
-// request. The response is plain Markdown the runner reads
-// verbatim into the expert prompts.
+// The walkthrough runs as its own LLM call. When tools are
+// available (the runner has the cloned repo on disk + a diff
+// range), the walkthrough call enables the same agent tool
+// set the experts and narrator use (`run_command`,
+// `read_file`, `git_diff`). The 2026-08-28 qubitquilt/boop#214
+// incident exposed the cost of a tool-less walkthrough: a
+// capable model that could not see the diff fell back to
+// writing "I can't read the diff from the provided range,
+// please paste the diff" — a 197-char apology that the
+// runner accepted as a successful walkthrough and forwarded
+// as shared context to every downstream expert and the
+// narrator. With tools, the walkthrough model can run
+// `git_diff <range>` itself and ground the walkthrough in
+// the actual diff.
+//
+// When tools are unavailable (no repo dir / no execFile),
+// the walkthrough stays single-shot. The prompt in that
+// mode asks for a brief orientation from the diff range
+// only — title-equivalent information, not a full
+// walkthrough.
 //
 // Output shape:
 //   { walkthrough: string, telemetry: TelemetryShape }
@@ -22,17 +38,34 @@
 // sentences. The output is then capped at MAX_WALKTHROUGH_CHARS
 // as a defense against an LLM that runs long; the LLM is asked
 // to be terse, not the runner.
+//
+// Refusal detection. A tool-enabled walkthrough that still
+// apologises ("I can't read the diff", "please paste the
+// diff", "the patch isn't included") is a sign the model
+// cannot reach the tools or cannot ground the walkthrough.
+// `looksLikeDiffRefusal` matches that exact shape (it is
+// intentionally narrow — a real review never starts with
+// these phrases) and the runner falls back to the
+// placeholder so the experts and narrator see the same
+// "(walkthrough unavailable — experts are reading the diff
+// directly)" cue as a thrown LLM call. Silently passing
+// through an apology would propagate the same failure
+// downstream that the no-tools path used to produce.
 
 import { buildTelemetry, stripOpenRouterPrefix } from "./openrouter.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
 import { reviewRange } from "./security.ts";
+import { buildAgentTools, toolsAvailable } from "./tools.ts";
 import type { Ctx, Deps, Telemetry } from "../types.ts";
 
 const MAX_WALKTHROUGH_CHARS = 8000;
+const WALKTHROUGH_TIMEOUT_MS_WITH_TOOLS = 180_000;
+const WALKTHROUGH_TIMEOUT_MS_NO_TOOLS = 60_000;
 
-export function buildWalkthroughPrompt(ctx: Ctx, _deps: Deps): string {
+export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
   const { diffRange, paths } = ctx;
   const range = diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const toolsOn = toolsAvailable(ctx, deps);
   return [
     "# Task",
     "",
@@ -43,6 +76,35 @@ export function buildWalkthroughPrompt(ctx: Ctx, _deps: Deps): string {
     "what changed, where, and why — in human terms, not in commit-log",
     "terms. Aim for 10–20 sentences. Use a flat bullet list, not",
     "narrative prose; the sub-agent scans it.",
+    "",
+    ...(toolsOn
+      ? [
+          "# Tools",
+          "",
+          "You have a small agent tool set available: `run_command`",
+          "(run a shell command in the PR's working directory with a",
+          "timeout + output cap), `read_file` (read a file inside the",
+          "repo), and `git_diff <range>` (run `git diff <range>` for",
+          "the whole range or a path). The tool guard rejects network",
+          "primitives (curl, wget, nc, ...) and references to the",
+          "runner secret mounts, so do not ask for those. Use",
+          "`git_diff <range>` (no path) first to see the full diff,",
+          "then `read_file` for any file you need to ground a bullet",
+          "in. Do not emit raw tool-call JSON in your final response;",
+          "your final text must be the walkthrough itself.",
+        ]
+      : [
+          "# Note",
+          "",
+          "This completion has no tools available — you cannot run",
+          "commands or read files. Produce the walkthrough from the",
+          "PR title + diff range alone, or write a one-sentence",
+          "orientation (\"this PR touches N files in <areas>\") and",
+          "let the experts + narrator read the diff directly. Do not",
+          "emit `<tool_use>`, `<​tool_call>`, `<toolcall>`,",
+          "`[TOOL_CALL]`, or `{\"name\":...,\"arguments\":...}` JSON;",
+          "the runner rejects those shapes as a hard parse failure.",
+        ]),
     "",
     "# What to include",
     "",
@@ -89,7 +151,9 @@ export async function generateWalkthrough(
   deps: Deps,
 ): Promise<{ walkthrough: string; telemetry: Telemetry | null }> {
   const prompt = buildWalkthroughPrompt(ctx, deps);
-  const WALKTHROUGH_TIMEOUT_MS = 60_000;
+  const toolsOn = toolsAvailable(ctx, deps);
+  const walkthroughTools = toolsOn ? buildAgentTools(ctx, deps) : [];
+  const timeoutMs = toolsOn ? WALKTHROUGH_TIMEOUT_MS_WITH_TOOLS : WALKTHROUGH_TIMEOUT_MS_NO_TOOLS;
   const callOpenRouterFn = deps.callOpenRouter || ((await import("./openrouter.ts")).callOpenRouter);
   const walkthroughModel = deps.walkthroughModel
     || (ctx.agentSettings ? pickModel(ctx.agentSettings, "walkthrough", ctx) : null)
@@ -102,7 +166,8 @@ export async function generateWalkthrough(
     callResult = await callOpenRouterFn(prompt, {
       ...deps,
       model: walkthroughModel,
-      timeoutMs: WALKTHROUGH_TIMEOUT_MS,
+      timeoutMs,
+      ...(walkthroughTools.length > 0 ? { tools: walkthroughTools } : {}),
       ...(typeof walkthroughTemperature === "number" ? { temperature: walkthroughTemperature } : {}),
     });
   } catch (err) {
@@ -123,6 +188,24 @@ export async function generateWalkthrough(
       telemetry: buildTelemetry(callResult),
     };
   }
+  if (looksLikeDiffRefusal(walkthrough)) {
+    // The 2026-08-28 qubitquilt/boop#214 incident: a tool-enabled
+    // model that can't ground the walkthrough writes "I can't read
+    // the diff, please paste it". Forwarding that apology as shared
+    // context to the experts + narrator is what produced the
+    // `summary parse failed: no structured block` run-level failure.
+    // Fall through to the placeholder so the downstream stages get
+    // the same `(walkthrough unavailable — experts are reading the
+    // diff directly)` cue as a thrown LLM call.
+    deps.log?.("walkthrough", "refusal detected; using placeholder", {
+      preview: walkthrough.slice(0, 160),
+      toolsEnabled: toolsOn,
+    });
+    return {
+      walkthrough: PLACEHOLDER_WALKTHROUGH,
+      telemetry: buildTelemetry(callResult),
+    };
+  }
   deps.log?.("walkthrough", "generated", {
     chars: walkthrough.length,
     truncated: text.length > MAX_WALKTHROUGH_CHARS,
@@ -131,6 +214,40 @@ export async function generateWalkthrough(
     walkthrough,
     telemetry: buildTelemetry(callResult),
   };
+}
+
+// looksLikeDiffRefusal matches the narrow set of phrases a model
+// writes when it cannot read the diff and refuses to invent a
+// walkthrough. The intent is to catch ONLY the unambiguous refusal
+// shape — a real walkthrough starts with a heading, a sentence
+// about the PR's purpose, or a bullet list. The patterns below
+// never appear in a real walkthrough, so the match is safe:
+//
+//   "I can't read the diff from the provided range: ..."
+//   "I don't have access to /work/repo. Please paste the diff"
+//   "the patch content isn't included in the conversation"
+//   "the diff isn't included in the prompt; please paste it"
+//
+// The check is on the trimmed response (text-only, no tool calls);
+// the function is intentionally not exported — it is a private
+// guard, not a public classification.
+const DIFF_REFUSAL_PATTERNS: RegExp[] = [
+  /\b(can'?t|cannot|don'?t|do\s+not)\s+(read|access|see|find|locate|view)\b[\s\S]{0,80}\bdiff\b/i,
+  /\bdiff\b[\s\S]{0,80}(isn'?t|is\s+not)\s+(included|provided|available|included|pasted|attached|present)\b/i,
+  /\b(patch|diff)\b[\s\S]{0,80}(isn'?t|is\s+not)\s+(included|provided|available|included|pasted|attached|present)\b/i,
+  /\bplease\s+(paste|provide|share|send|include)\s+(the\s+)?(diff|patch|changes|PR)\b/i,
+];
+
+export function looksLikeDiffRefusal(text: string): boolean {
+  if (!text) return false;
+  // Cap the inspection window — a refusal preamble is short. A
+  // real walkthrough longer than 800 chars is almost certainly a
+  // real walkthrough even if it incidentally contains the phrase
+  // "please paste" (e.g. quoting an issue). 800 chars is the
+  // same order of magnitude as the Placeholder line + a heading
+  // + a single bullet.
+  if (text.length > 800) return false;
+  return DIFF_REFUSAL_PATTERNS.some((re) => re.test(text));
 }
 
 // walkthroughCoverageGaps walks the diff and reports the

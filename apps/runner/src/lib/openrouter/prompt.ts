@@ -352,10 +352,25 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     "",
     multiExpertMode
       ? [
-          "## Walkthrough (human-readable summary of the PR)",
-          "",
-          walkthrough,
-          "",
+          // When the walkthrough is the placeholder (LLM call failed,
+          // empty response, or refusal detected), drop the "## Walkthrough"
+          // block from the prompt entirely. The narrator was previously
+          // asked to orient on a "(walkthrough unavailable — experts are
+          // reading the diff directly)" line, which produced a 197-char
+          // upstream apology that propagated to the narrator, which then
+          // emitted a partial reply without the structured block
+          // (2026-08-28 qubitquilt/boop#214). The findings are still
+          // the source material; the narrator just doesn't have the
+          // orientation paragraph to lean on. The synthesis instructions
+          // below still apply.
+          ...(ctx.walkthroughIsPlaceholder
+            ? []
+            : [
+                "## Walkthrough (human-readable summary of the PR)",
+                "",
+                walkthrough,
+                "",
+              ]),
           ctx.coverageGaps && ctx.coverageGaps.length > 0
             ? [
                 "## Coverage gaps (audit could not cover)",

@@ -2137,3 +2137,304 @@ test("buildBoopPrompt places 'What you are receiving' before DATA fence (QUB-130
     "the 'What you are receiving' block must precede the DATA fence",
   );
 });
+
+// --- multi-expert prompt: walkthrough-placeholder behaviour ------------
+//
+// 2026-08-28 qubitquilt/boop#214 failure: a tool-less walkthrough
+// wrote a 197-char apology ("I can't read the diff from the
+// provided range"). The runner accepted the apology as a successful
+// walkthrough, propagated it to every expert and the narrator, and
+// the narrator exited with a partial response that did not contain
+// the structured block. Two cooperating fixes:
+//
+//   1. The walkthrough call now enables the agent tool set so a
+//      capable model can `git_diff <range>` itself.
+//   2. When the walkthrough is the placeholder (LLM call failed /
+//      empty response / refusal detected), the narrator prompt
+//      drops the "## Walkthrough" section entirely so the narrator
+//      is not asked to orient on a "(walkthrough unavailable —
+//      experts are reading the diff directly)" line.
+
+test("buildBoopPrompt drops the walkthrough section when ctx.walkthroughIsPlaceholder=true", async () => {
+  // Multi-expert mode: a placeholder walkthrough + one finding.
+  // The narrator must not be shown the placeholder text inline —
+  // doing so produced the 2026-08-28 narrator-exits-partial
+  // failure. The findings block must still be present (it's the
+  // source material) and the synthesis instructions must remain.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const ctx = {
+    ...baseCtx,
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    walkthroughIsPlaceholder: true,
+    findings: [
+      {
+        id: "F-1",
+        expert: "design-pattern",
+        severity: "follow-up",
+        title: "Test finding",
+        body: "Body of the finding with enough words to anchor a real bullet in the summary.",
+        path: "src/x.ts",
+        line: 10,
+      },
+    ],
+  };
+  const prompt = await buildBoopPrompt(ctx, {
+    fs: fakeFs,
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  // The walkthrough section header must NOT appear (the model
+  // would either echo the placeholder back as a hallucinated
+  // walkthrough, or refuse).
+  assert.doesNotMatch(
+    prompt,
+    /## Walkthrough \(human-readable summary of the PR\)/,
+    "walkthrough section must be omitted when walkthroughIsPlaceholder is true",
+  );
+  // The placeholder text itself must NOT appear inline.
+  assert.doesNotMatch(
+    prompt,
+    /walkthrough unavailable — experts are reading the diff directly/,
+    "placeholder text must not be inlined in the narrator prompt",
+  );
+  // The findings section + synthesis instructions must still
+  // be present so the narrator has source material.
+  assert.match(prompt, /## Expert findings \(source material to synthesize\)/);
+  assert.match(prompt, /Test finding/);
+  assert.match(prompt, /Synthesize the findings into a coherent review/);
+});
+
+test("buildBoopPrompt still inlines a real walkthrough when ctx.walkthroughIsPlaceholder is unset", async () => {
+  // Negative control for the placeholder test: a real walkthrough
+  // must still land in the narrator prompt. Without this assertion,
+  // a future refactor could break the multi-expert mode by always
+  // dropping the walkthrough section.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const realWalkthrough =
+    "## TL;DR\n\nAdds a Q-N Inquiry tier to the boop skill; the parser is a passthrough for tier prefixes.";
+  const ctx = {
+    ...baseCtx,
+    walkthrough: realWalkthrough,
+    findings: [
+      {
+        id: "F-1",
+        expert: "design-pattern",
+        severity: "follow-up",
+        title: "Test finding",
+        body: "Body of the finding with enough words to anchor a real bullet in the summary.",
+        path: "src/x.ts",
+        line: 10,
+      },
+    ],
+  };
+  const prompt = await buildBoopPrompt(ctx, {
+    fs: fakeFs,
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  assert.match(
+    prompt,
+    /## Walkthrough \(human-readable summary of the PR\)/,
+    "real walkthrough must still be inlined when walkthroughIsPlaceholder is unset",
+  );
+  assert.match(prompt, /Q-N Inquiry tier/);
+});
+
+// --- parser recovery: no-opener + missing-END (2026-08-28 incident) --
+//
+// The 2026-08-28 qubitquilt/boop#214 narrator output (z-ai/glm-5.2)
+// missed the `=== END ===` marker because the agent SDK's stopWhen
+// fired mid-tool-call. The strict regex requires `=== END ===`;
+// without the missing-END recovery path, the parser reported
+// "no structured block" and the runner refused to post anything.
+//
+// A separate variant (the original 2026-08-28 incident): the model
+// emitted the parser's own error string as a preamble then the
+// review body then the rest of the markers, with no
+// `=== SUMMARY ===` opener. The no-opener recovery path handles
+// that shape.
+
+test("parseReviewOutput recovers a review that omits the SUMMARY opener (2026-08-28 no-opener variant)", () => {
+  // Model emits: parser's own error string as a preamble, then the
+  // review body, then INLINE COMMENTS / CONFIDENCE / END markers,
+  // with no `=== SUMMARY ===` opener. The strict regex rejects
+  // this; the no-opener recovery path lands the review.
+  const out = [
+    "parseError: no structured block",
+    "---",
+    "",
+    "## TL;DR",
+    "",
+    "This is a focused bug fix for a silent-auth-failure in the runner's credential format. The fix writes the URL format, the test now asserts it directly, and the doc comment walks the full failure mode end-to-end. One naming inconsistency worth a follow-up before merge.",
+    "",
+    "## Findings",
+    "",
+    "| ID    | Tier          | File : Line                                         | Summary                                                  |",
+    "|-------|---------------|-----------------------------------------------------|----------------------------------------------------------|",
+    "| F1    | Follow-up     | `apps/runner/src/lib/git.ts:59`                     | `paths.netrc` identifier left behind after the rename    |",
+    "",
+    "## What this PR does well",
+    "",
+    "The doc comment on `writeCredentialFile` documents the bug shape end-to-end.",
+    "",
+    "=== INLINE COMMENTS ===",
+    "apps/runner/src/lib/git.ts:59: The function renamed from `writeNetrc` to `writeCredentialFile`.",
+    "=== CONFIDENCE ===",
+    "high",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /## TL;DR/);
+  assert.match(r.summary, /## Findings/);
+  assert.equal(r.confidence, "high");
+  assert.equal(r.inlineComments.length, 1);
+  assert.equal(r.inlineComments[0]!.path, "apps/runner/src/lib/git.ts");
+  assert.equal(r.inlineComments[0]!.line, 59);
+});
+
+test("parseReviewOutput strips the leading 'parseError: ...' preamble but still rejects non-review bodies", () => {
+  // Same preamble shape as the no-opener incident, but the body is
+  // a shell transcript with no markdown heading. The recovery path
+  // should land, the preamble should be trimmed, and the shape
+  // guard should reject the recovered body as a shell transcript.
+  const out = [
+    "parseError: no structured block",
+    "---",
+    "$ git log --oneline -20",
+    "30ecf71 test: verify ConfigMap re-read works end-to-end",
+    "5a5c82b chore(deps): update image digests (#88)",
+    "=== INLINE COMMENTS ===",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /shell transcript/);
+});
+
+test("parseReviewOutput recovers a no-opener review without a preamble", () => {
+  // Model emitted everything except `=== SUMMARY ===` and did NOT
+  // prepend a "parseError:" line. The recovery path should still
+  // land the review body verbatim.
+  const out = [
+    "## TL;DR",
+    "",
+    "Looks good overall. The diff is small, scoped, and covered by tests. No blockers, one follow-up worth addressing before the next change.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | Follow-up | `src/x.ts:10` | nit on naming |",
+    "",
+    "## What this PR does well",
+    "Solid change.",
+    "",
+    "=== INLINE COMMENTS ===",
+    "src/x.ts:10: heads up on line 10",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /## TL;DR/);
+  assert.equal(r.confidence, "medium");
+  assert.deepEqual(r.inlineComments, [
+    { path: "src/x.ts", line: 10, body: "heads up on line 10" },
+  ]);
+});
+
+test("parseReviewOutput's no-opener fallback still rejects junk bodies (no === SUMMARY === but no review either)", () => {
+  // Output has "=== END ===" somewhere but no review body and no
+  // inline comments. The recovery path's "needs at least one
+  // post-INLINE marker" guard prevents this from matching.
+  const r = parseReviewOutput("just some prose and then === END ===");
+  assert.equal(r.summary, "");
+  assert.equal(r.parseError, "no structured block");
+});
+
+test("parseReviewOutput recovers a review with SUMMARY+INLINE+CONFIDENCE but no END marker (step-cap truncation)", () => {
+  // The 2026-08-28 GLM-5.2 narrator failure shape: the agent SDK's
+  // `stopWhen: stepCountIs(STEP_CAP)` fired before the model
+  // emitted `=== END ===`. The block is otherwise well-formed:
+  // SUMMARY has a heading + findings table, INLINE COMMENTS has
+  // one valid line, CONFIDENCE has a value. Without the
+  // missing-END recovery path the strict regex misses and the
+  // runner reports "no structured block".
+  const out = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "",
+    "Looks good overall. The diff is small, scoped, and covered by tests. No blockers, one follow-up worth addressing before the next change.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | Follow-up | `src/x.ts:10` | nit on naming |",
+    "",
+    "## What this PR does well",
+    "Solid change.",
+    "=== INLINE COMMENTS ===",
+    "src/x.ts:10: heads up on line 10",
+    "=== CONFIDENCE ===",
+    "medium",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /## TL;DR/);
+  assert.equal(r.confidence, "medium");
+  assert.deepEqual(r.inlineComments, [
+    { path: "src/x.ts", line: 10, body: "heads up on line 10" },
+  ]);
+});
+
+test("parseReviewOutput's missing-END recovery still rejects junk bodies", () => {
+  // Model emitted SUMMARY + INLINE + CONFIDENCE but no END, and
+  // the SUMMARY body is a shell transcript. The missing-END
+  // recovery path should land, then the shape guard should reject
+  // the body as a shell transcript.
+  const out = [
+    "=== SUMMARY ===",
+    "$ git log --oneline -20",
+    "30ecf71 test: verify ConfigMap re-read works end-to-end",
+    "5a5c82b chore(deps): update image digests (#88)",
+    "=== INLINE COMMENTS ===",
+    "=== CONFIDENCE ===",
+    "medium",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /shell transcript/);
+});
+
+test("parseReviewOutput's missing-END recovery does NOT match SUMMARY+INLINE alone (no CONFIDENCE)", () => {
+  // The recovery path anchors on `=== CONFIDENCE ===` so a model
+  // that stopped before CONFIDENCE has not produced a block worth
+  // recovering — the SUMMARY may be a half-formed sentence and
+  // the runner should refuse rather than post a partial review.
+  const out = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "Half-formed. The agent SDK hit",
+    "=== INLINE COMMENTS ===",
+    "src/x.ts:10: one comment",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  // Without END marker AND without CONFIDENCE marker, both the
+  // strict and missing-END regexes miss; the parser falls back
+  // to "no structured block". The shape guard never runs.
+  assert.equal(r.summary, "");
+  assert.equal(r.parseError, "no structured block");
+});

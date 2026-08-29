@@ -198,14 +198,25 @@ test("loadAgentSettings routes non-ENOENT read failures through errlog with reas
 test("loadAgentSettings logs the loaded line when overrides are present", async () => {
   const { log, errlog, sinks } = captureSinks();
   const deps = makeDeps(
-    async () => JSON.stringify({ walkthrough: { model: "a/b" } }),
+    // Use a real provider/model name. The "a/b" fake in earlier
+    // revisions introduced a phantom provider (`a`) that did not
+    // resolve to anything real; the post-2026-08-28 cross-provider
+    // warning would log a confusing line. Real model names keep
+    // the test focused on the loaded-line contract.
+    async () => JSON.stringify({ walkthrough: { model: "anthropic/claude-3.5-haiku" } }),
     sinks,
   );
   await loadAgentSettings(baseCtx, deps);
-  assert.equal(log.length, 1);
+  // The 'loaded' line plus the cross-provider warning (walkthrough
+  // resolves to anthropic, narrator falls through to baseCtx's
+  // openrouter/minimax/minimax-m3 = provider 'openrouter'). The
+  // warning is now a documented boot-time contract; the test
+  // exists to pin the loaded-line shape, so we filter for it.
+  const loaded = log.find((l) => l.msg === "loaded");
+  assert.ok(loaded, "expected a 'loaded' log line");
+  assert.equal(loaded.extra?.present, true);
+  assert.equal(loaded.extra?.walkthrough, "custom");
   assert.equal(errlog.length, 0);
-  assert.equal(log[0].extra?.present, true);
-  assert.equal(log[0].extra?.walkthrough, "custom");
 });
 
 test("loadAgentSettings loads JSON file and exposes it on settings", async () => {
@@ -442,4 +453,106 @@ test("env-override expert names accept dashes via underscore translation", () =>
   assert.equal(merged.experts["api-design"]?.model, "anthropic/claude-3.5-sonnet");
   assert.equal(merged.experts["error-handling"]?.model, "anthropic/claude-3.5-haiku");
   assert.equal(merged.experts["design-pattern"]?.model, "minimax/minimax-m3");
+});
+
+// --- cross-provider routing warning --------------------------------------
+//
+// 2026-08-28 qubitquilt/boop#214 incident: the operator's .env.local
+// routed the walkthrough to deepseek/deepseek-v4-flash-0731 and the
+// narrator to z-ai/glm-5.2. The walkthrough's refusal-style apology
+// was fed into the narrator, which then emitted a partial response
+// that did not contain the structured block. The cross-provider
+// seam (deepseek/* → z-ai/*) made the failure worse — the narrator
+// had to do cross-family restatement of the walkthrough.
+//
+// The runner logs a one-line warning at boot when walkthrough.model
+// and narrator.model resolve to different providers. The warning
+// is informational — operators may deliberately A/B-test cross-
+// provider routing — but observable, so an operator chasing a parse
+// failure sees the seam on the dashboard.
+
+test("loadAgentSettings logs 'cross-provider routing detected' when walkthrough + narrator differ", async () => {
+  // The 2026-08-28 incident shape: walkthrough on deepseek, narrator
+  // on z-ai. The warning fires.
+  const { log, sinks } = captureSinks();
+  const deps = makeDeps(
+    async () => {
+      const err = new Error("noent") as Error & { code: string };
+      err.code = "ENOENT";
+      throw err;
+    },
+    sinks,
+  );
+  await loadAgentSettings(baseCtx, deps, {
+    BOOP_AGENT_WALKTHROUGH_MODEL: "deepseek/deepseek-v4-flash-0731",
+    BOOP_AGENT_NARRATOR_MODEL: "z-ai/glm-5.2",
+  });
+  const warn = log.find((l) => l.msg === "cross-provider routing detected");
+  assert.ok(warn, "expected a cross-provider warning");
+  assert.equal(warn.extra?.walkthrough_provider, "deepseek");
+  assert.equal(warn.extra?.narrator_provider, "z-ai");
+  assert.equal(warn.extra?.walkthrough_model, "deepseek/deepseek-v4-flash-0731");
+  assert.equal(warn.extra?.narrator_model, "z-ai/glm-5.2");
+  assert.match(warn.extra?.hint || "", /cross-provider seam/);
+});
+
+test("loadAgentSettings does NOT warn when walkthrough + narrator resolve to the same provider", async () => {
+  // Both roles on deepseek — same instruction hierarchy, no
+  // cross-model seam. The warning must not fire on a deliberate
+  // same-provider routing.
+  const { log, sinks } = captureSinks();
+  const deps = makeDeps(
+    async () => {
+      const err = new Error("noent") as Error & { code: string };
+      err.code = "ENOENT";
+      throw err;
+    },
+    sinks,
+  );
+  await loadAgentSettings(baseCtx, deps, {
+    BOOP_AGENT_WALKTHROUGH_MODEL: "deepseek/deepseek-v4-flash-0731",
+    BOOP_AGENT_NARRATOR_MODEL: "deepseek/deepseek-v3.1",
+  });
+  const warn = log.find((l) => l.msg === "cross-provider routing detected");
+  assert.equal(warn, undefined, "no warning when both roles are on the same provider");
+});
+
+test("loadAgentSettings does NOT warn when walkthrough + narrator are unset (both fall through to OPENROUTER_MODEL)", async () => {
+  // The default case: no per-agent overrides, both roles fall
+  // through to ctx.openrouterModel which is minimax/minimax-m3.
+  // Same provider, no warning.
+  const { log, sinks } = captureSinks();
+  const deps = makeDeps(
+    async () => {
+      const err = new Error("noent") as Error & { code: string };
+      err.code = "ENOENT";
+      throw err;
+    },
+    sinks,
+  );
+  await loadAgentSettings(baseCtx, deps, {});
+  const warn = log.find((l) => l.msg === "cross-provider routing detected");
+  assert.equal(warn, undefined, "no warning when both roles fall through to OPENROUTER_MODEL");
+});
+
+test("loadAgentSettings warns when only the narrator overrides cross-provider", async () => {
+  // walkthrough unset (falls through to OPENROUTER_MODEL =
+  // minimax/minimax-m3); narrator explicitly routed to a different
+  // provider. The seam is real and the warning must fire.
+  const { log, sinks } = captureSinks();
+  const deps = makeDeps(
+    async () => {
+      const err = new Error("noent") as Error & { code: string };
+      err.code = "ENOENT";
+      throw err;
+    },
+    sinks,
+  );
+  await loadAgentSettings(baseCtx, deps, {
+    BOOP_AGENT_NARRATOR_MODEL: "z-ai/glm-5.2",
+  });
+  const warn = log.find((l) => l.msg === "cross-provider routing detected");
+  assert.ok(warn, "expected a cross-provider warning");
+  assert.equal(warn.extra?.walkthrough_provider, "minimax");
+  assert.equal(warn.extra?.narrator_provider, "z-ai");
 });

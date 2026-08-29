@@ -81,6 +81,13 @@ export type Ctx = {
   // walkthrough + findings so the LLM prompt can consume them
   // without re-reading from state.
   walkthrough?: string;
+  // Set by the narrate sub-stage when the walkthrough the runner
+  // forwarded is the placeholder (LLM call failed, empty response,
+  // or refusal detected). The narrator prompt shortens its data
+  // section in that case so the model is not asked to orient on a
+  // "(walkthrough unavailable — experts are reading the diff
+  // directly)" line and forced to either hallucinate or refuse.
+  walkthroughIsPlaceholder?: boolean;
   findings?: Finding[];
   // Pre-rendered "Prior findings: N fixed, N still open,
   // N not verifiable" block. Set by the prior-findings
@@ -95,6 +102,12 @@ export type Ctx = {
   coverageGaps?: string[];
   // Optional: pre-computed diff range forwarded by the caller.
   diffRange?: string;
+  // Optional: PR title forwarded by the receiver (jobbuilder
+  // // pulls it from the webhook payload). The classifier
+  // // prompt uses it as the primary signal; when absent the
+  // // prompt writes "(no title)" and the filename + diff
+  // // stats alone are the signal.
+  prTitle?: string;
   // Optional: paths is sometimes attached by test fixtures
   // (production wires paths through deps, not ctx). Accept the
   // shape defensively.

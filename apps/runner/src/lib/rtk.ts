@@ -46,12 +46,56 @@ const DEFAULT_RTK_BIN = "rtk";
 // to pass `--truncate-lines-at` still gets bounded output).
 const DEFAULT_TRUNCATE_LINES_AT = 4000;
 
+type RtkFailure = {
+  reason: string;
+  recoveryHint: string;
+};
+
 type RtkState = {
   source: "uninitialized" | "rtk" | "raw";
   binary: string | null;
+  // A free-form reason string for log/stdout output. NULL when the
+  // adapter is using rtk; populated when the adapter falls back to
+  // raw mode so an operator can see why. The structured
+  // `failure` field below carries the same information in a
+  // machine-readable form so the dashboard can render a recovery
+  // hint alongside the failure.
   reason: string | null;
+  // Structured failure info, only set when source === "raw" and
+  // the failure is actionable (smoke-test failed, binary missing,
+  // etc.). The "disabled" path (BOOP_RTK_DISABLED=1) leaves this
+  // null because there is no failure to recover from — the
+  // operator opted out.
+  failure: RtkFailure | null;
   logged?: boolean;
 };
+
+// Recovery hints per failure mode. The boot log surfaces the
+// hint alongside the reason so an operator chasing "why are
+// my reads not compressed?" sees the fix in the same line that
+// reports the failure. The hints are deliberately short — a
+// dashboard renderer reads them verbatim. Long-form guidance
+// lives in docs/development.md.
+const RECOVERY_HINTS: Record<string, string> = {
+  disabled: "BOOP_RTK_DISABLED=1 is set; rtk reads are bypassed on purpose.",
+  "binary-missing": "Install rtk 0.44.2+ from the official release (https://github.com/...) or set BOOP_RTK_DISABLED=1.",
+  "smoke-test-failed":
+    "rtk passed the smoke test on this machine. The homebrew rtk 0.42.3 package is known-bad on macOS; upgrade to rtk 0.44.2+ or set BOOP_RTK_DISABLED=1.",
+  "rtk-error":
+    "rtk accepted the smoke test but failed on a real read. Reinstall rtk or set BOOP_RTK_DISABLED=1.",
+};
+
+function makeFailure(reason: string): RtkFailure {
+  // Reason strings carry the mode prefix (e.g.
+  // "smoke-test-failed: rtk at ..."). The hint lookup uses the
+  // prefix only, so the reason text stays human-readable while
+  // the hint is keyed on a stable identifier.
+  const key = reason.split(":")[0] || reason;
+  return {
+    reason,
+    recoveryHint: RECOVERY_HINTS[key] || "Reinstall rtk or set BOOP_RTK_DISABLED=1.",
+  };
+}
 
 // whichRtk resolves the rtk binary path on PATH. Returns the
 // absolute path or null. The check runs once per process via the
@@ -203,12 +247,14 @@ export function createRtkAdapter({
     if (initPromise) return initPromise;
     initPromise = (async (): Promise<RtkState> => {
       if (disabled) {
-        state = { source: "raw", binary: null, reason: "disabled" };
+        const reason = "disabled";
+        state = { source: "raw", binary: null, reason, failure: makeFailure(reason) };
         return state;
       }
       const resolved = await whichRtk(binary, execFile);
       if (!resolved) {
-        state = { source: "raw", binary: null, reason: "binary-missing" };
+        const reason = "binary-missing";
+        state = { source: "raw", binary: null, reason, failure: makeFailure(reason) };
         return state;
       }
       // Smoke test: a tiny `rtk read` against `/dev/null` exercises
@@ -224,14 +270,11 @@ export function createRtkAdapter({
       // rtk 0.44.2 from the official release, which does not
       // have this bug — the smoke test is local-dev safety.
       if (!(await smokeTestRtk(resolved, execFile, env))) {
-        state = {
-          source: "raw",
-          binary: resolved,
-          reason: `smoke-test-failed: rtk at ${resolved} failed the read smoke test`,
-        };
+        const reason = `smoke-test-failed: rtk at ${resolved} failed the read smoke test`;
+        state = { source: "raw", binary: resolved, reason, failure: makeFailure(reason) };
         return state;
       }
-      state = { source: "rtk", binary: resolved, reason: null };
+      state = { source: "rtk", binary: resolved, reason: null, failure: null };
       return state;
     })();
     return initPromise;
@@ -246,11 +289,21 @@ export function createRtkAdapter({
     if (s.source !== "rtk") {
       // Single info log on first fallback so an operator can tell
       // why their reads are not compressed; subsequent calls
-      // skip the log so it doesn't drown the runner output.
+      // skip the log so it doesn't drown the runner output. The
+      // log carries the recovery hint inline so a `grep "rtk"`
+      // on the operator's terminal surfaces the fix in the
+      // same line that reports the failure (the pre-fix
+      // behaviour required reading docs/development.md to
+      // find out what to do).
       if (s.reason && !s.logged) {
-        log("rtk", `falling back to raw read (${s.reason})`, {
-          binary,
-        });
+        log(
+          "rtk",
+          `falling back to raw read (${s.reason})`,
+          {
+            binary,
+            recoveryHint: s.failure?.recoveryHint || null,
+          },
+        );
         s.logged = true;
       }
       return readRaw(fs, path);
@@ -268,12 +321,15 @@ export function createRtkAdapter({
       // lines per run; logging once and switching to raw
       // mode is the same pattern init() already uses for
       // the binary-missing case.
+      const reason = `rtk-error: ${String(err instanceof Error ? err.message : err).split("\n")[0]}`;
       s.source = "raw";
-      s.reason = `rtk-error: ${String(err instanceof Error ? err.message : err).split("\n")[0]}`;
+      s.reason = reason;
+      s.failure = makeFailure(reason);
       s.binary = null;
       log("rtk", "rtk read failed; switching to raw read for the rest of the run", {
         path,
         err: String(err instanceof Error ? err.message : err),
+        recoveryHint: s.failure.recoveryHint,
       });
       return readRaw(fs, path);
     }

@@ -331,7 +331,7 @@ export async function loadAgentSettings(
     // an operator chasing "why is my env var winning?" sees
     // both answers in one line.
     const merged = applyEnvOverrides(DEFAULT_SETTINGS, env);
-    return logLoaded(deps, path, merged, DEFAULT_SETTINGS, /* fromFile */ false, /* reason */ "missing");
+    return logLoaded(deps, path, merged, DEFAULT_SETTINGS, /* fromFile */ false, /* reason */ "missing", ctx);
   }
   const cleaned = stripFrontmatter(raw || "").trim();
   const { overrides, parseError } = parseOverrides(cleaned);
@@ -354,7 +354,7 @@ export async function loadAgentSettings(
     return applyEnvOverrides(fileSettings, env);
   }
   const merged = applyEnvOverrides(fileSettings, env);
-  return logLoaded(deps, path, merged, fileSettings, /* fromFile */ true, /* reason */ "loaded");
+  return logLoaded(deps, path, merged, fileSettings, /* fromFile */ true, /* reason */ "loaded", ctx);
 }
 
 // logLoaded emits the single boot "loaded" log line on the INFO
@@ -371,6 +371,7 @@ function logLoaded(
   fileSettings: AgentSettings,
   fromFile: boolean,
   reason: "loaded" | "missing",
+  ctx: Ctx,
 ): AgentSettings {
   const envOverrideCount = countEnvOverrides(merged, fileSettings);
   deps.log?.("agents_config", "loaded", {
@@ -383,7 +384,103 @@ function logLoaded(
     expertCount: Object.keys(merged.experts).length,
     envOverrides: envOverrideCount,
   });
+  // Cross-provider warning. The walkthrough's prose is consumed
+  // verbatim by the experts and the narrator; routing the
+  // walkthrough and the narrator to different providers
+  // introduces a cross-model seam — the narrator has to do
+  // cross-family restatement of the walkthrough, and a tool-use
+  // walkthrough that emits a refusal-style apology (the 2026-08-28
+  // qubitquilt/boop#214 failure shape) compounds the seam. The
+  // detector resolves each role's effective model against
+  // `ctx.openrouterModel` (the same fallback the call sites use),
+  // then checks whether the providers disagree. Operator intent
+  // (deliberate A/B routing) is preserved exactly — we just log
+  // once so the seam is observable on the dashboard instead of
+  // being a surprise at run-time.
+  detectCrossProviderRouting(deps, merged, ctx);
   return merged;
+}
+
+// modelProvider extracts the provider prefix from a model id
+// (`deepseek/deepseek-v4-flash-0731` → "deepseek",
+// `minimax/minimax-m3` → "minimax"). The slash is OpenRouter's
+// canonical provider/model separator; a model id without a slash
+// is treated as its own provider (e.g. `gpt-4` → "gpt-4"). The
+// function is intentionally narrow — only used for the cross-
+// provider routing warning, not for any routing decision.
+function modelProvider(model: string | null | undefined): string | null {
+  if (!model || typeof model !== "string") return null;
+  const slash = model.indexOf("/");
+  if (slash <= 0) return null;
+  return model.slice(0, slash).toLowerCase();
+}
+
+// detectCrossProviderRouting walks the merged settings and
+// logs a one-line warning when two roles that share context
+// resolve to different providers. The roles that share context
+// are walkthrough + narrator (walkthrough prose flows into the
+// narrator prompt). The detector resolves each role against
+// ctx.openrouterModel via the same fallback the call sites use
+// (`pickModel`) so the warning reflects the model the SDK
+// actually sees at run time, not the merged-settings shape.
+//
+// Expert mismatches are intentionally NOT warned — experts run
+// in parallel and produce independent findings, so the
+// cross-model seam does not apply. The ste-polisher routes
+// separately too; it polishes its own draft and never reads
+// another role's output, so it is also excluded.
+function detectCrossProviderRouting(
+  deps: Deps,
+  merged: AgentSettings,
+  ctx: Ctx,
+): void {
+  // Use the same resolution path the call sites use: pickModel
+  // walks role → settings → ctx.openrouterModel. Mirroring it
+  // here means the warning reflects the effective model at
+  // run time, not the opencoded "settings.walkthrough.model"
+  // which may be null.
+  const walkthroughModel = pickModel(merged, "walkthrough", ctx);
+  const narratorModel = pickModel(merged, "narrator", ctx);
+  // Strip the openrouter/ prefix before extracting the
+  // provider. ctx.openrouterModel is allowed to carry the
+  // `openrouter/<id>` form (the historical opencode shape, see
+  // QUB-98); without this strip, every walkthrough falls into
+  // the `openrouter` provider and the warning never fires for
+  // cross-provider routing.
+  const walkthroughProvider = modelProvider(stripProviderPrefix(walkthroughModel));
+  const narratorProvider = modelProvider(stripProviderPrefix(narratorModel));
+  if (
+    walkthroughProvider &&
+    narratorProvider &&
+    walkthroughProvider !== narratorProvider
+  ) {
+    deps.log?.("agents_config", "cross-provider routing detected", {
+      walkthrough_provider: walkthroughProvider,
+      walkthrough_model: stripProviderPrefix(walkthroughModel),
+      narrator_provider: narratorProvider,
+      narrator_model: stripProviderPrefix(narratorModel),
+      hint:
+        "walkthrough prose flows into the narrator prompt verbatim; " +
+        "a cross-provider seam (e.g. deepseek/* → z-ai/*) can produce " +
+        "tool-use failures that compound into parse failures (the " +
+        "2026-08-28 qubitquilt/boop#214 incident). Consider routing " +
+        "both roles to the same provider family. Set BOOP_AGENT_NARRATOR_MODEL " +
+        "to the walkthrough model to silence this warning.",
+    });
+  }
+}
+
+// stripProviderPrefix drops the leading `openrouter/` from a
+// model id when present (the historical opencode shape). It is
+// the detector-side equivalent of `stripOpenRouterPrefix` in
+// openrouter.ts; importing that helper would create a circular
+// dep, so the detector keeps its own copy. The set of prefixes
+// is intentionally narrow — anything beyond `openrouter/` would
+// be a real OpenRouter id and we must not strip it.
+function stripProviderPrefix(model: string | null | undefined): string | null {
+  if (!model || typeof model !== "string") return null;
+  if (model.startsWith("openrouter/")) return model.slice("openrouter/".length);
+  return model;
 }
 
 // pickModel: resolve an agent's model — explicit override wins,
