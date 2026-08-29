@@ -37,6 +37,7 @@ import { createCleanupRegistry, cloneRepo } from "./lib/git.ts";
 import { runStages } from "./lib/workflow.ts";
 import { runSteLint as defaultRunSteLint } from "./lib/ste-lint-runner.ts";
 import { loadAgentSettings } from "./lib/agents_config.ts";
+import { STE_POLISHER_TIMEOUT_MS } from "./lib/config.ts";
 import {
   postStatus,
   ensureStatusComment,
@@ -165,6 +166,22 @@ export async function run(
   // and the SDK's default temperature. Loaded once at boot;
   // the call sites cache by closure, no per-call fs hit.
   ctx.agentSettings = await loadAgentSettings(ctx, deps);
+
+  // Surface the worst-case STE polisher loop budget at boot.
+  // The loop is bounded by steMaxIterations * per-call timeout;
+  // logging the numbers (rather than the literal constants)
+  // makes the contract greppable and turns an operator's
+  // "did this fit in activeDeadlineSeconds?" check into a
+  // single dashboard query.
+  if (ctx.steLintEnabled) {
+    const worstCaseMs = ctx.steMaxIterations * STE_POLISHER_TIMEOUT_MS;
+    log.log("runner-budget", "ste polisher loop ceiling", {
+      steMaxIterations: ctx.steMaxIterations,
+      perIterationTimeoutMs: STE_POLISHER_TIMEOUT_MS,
+      worstCaseLoopMs: worstCaseMs,
+      worstCaseLoopMin: Math.ceil(worstCaseMs / 60000),
+    });
+  }
 
   const stopHeartbeat = startHeartbeat(ctx, deps);
 

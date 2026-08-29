@@ -19,13 +19,16 @@ const baseCtx = {
 
 function makeDeps(
   read: (path: string, enc?: string) => Promise<string | Buffer>,
-  log: (stage: string, msg: string, extra?: Record<string, unknown>) => void = () => {},
+  sink: {
+    log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+    errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  } = {},
 ): Deps {
   return {
     fs: { readFile: read } as unknown as Deps["fs"],
     paths: { repoDir: "/tmp/repo", configSrc: "/tmp/cfg", netrc: "", gitconfig: "" },
-    log,
-    errlog: () => {},
+    log: sink.log || (() => {}),
+    errlog: sink.errlog || (() => {}),
   } as unknown as Deps;
 }
 
@@ -101,28 +104,107 @@ test("settingsFromOverrides carries overrides through", () => {
 
 // --- loadAgentSettings -----------------------------------------------------
 
-test("loadAgentSettings returns defaults when file is missing", async () => {
-  const deps = makeDeps(async () => {
-    const err = new Error("noent") as Error & { code: string };
-    err.code = "ENOENT";
-    throw err;
-  });
+// Capture both log channels separately so each test can assert
+// which channel fired. Severity in this runner is dispatched at
+// the call site (deps.log = INFO, deps.errlog = ERROR); there is
+// no warn level. Boot-log assertions check both channels.
+type LogEntry = { stage: string; msg: string; extra?: Record<string, unknown> };
+function captureSinks() {
+  const log: LogEntry[] = [];
+  const errlog: LogEntry[] = [];
+  return {
+    log,
+    errlog,
+    sinks: {
+      log: (stage: string, msg: string, extra?: Record<string, unknown>) => {
+        log.push({ stage, msg, extra });
+      },
+      errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => {
+        errlog.push({ stage, msg, extra });
+      },
+    },
+  };
+}
+
+test("loadAgentSettings returns defaults and emits an INFO 'loaded' line when file is missing", async () => {
+  const { log, errlog, sinks } = captureSinks();
+  const deps = makeDeps(
+    async () => {
+      const err = new Error("noent") as Error & { code: string };
+      err.code = "ENOENT";
+      throw err;
+    },
+    sinks,
+  );
   const s = await loadAgentSettings(baseCtx, deps);
   assert.deepEqual(s.walkthrough, { model: null, temperature: null });
   assert.deepEqual(s.experts, {});
+  // ENOENT is a deliberate boot state, not a failure: INFO
+  // channel only, no errlog line.
+  assert.equal(log.length, 1, "missing-file path emits one INFO log line");
+  assert.equal(errlog.length, 0, "missing-file path emits no errlog line");
+  assert.equal(log[0].stage, "agents_config");
+  assert.equal(log[0].msg, "loaded");
+  assert.equal(log[0].extra?.present, false);
+  assert.equal(log[0].extra?.reason, "missing");
 });
 
-test("loadAgentSettings logs and falls through on parse failure", async () => {
-  let logged: Record<string, unknown> | null = null;
+test("loadAgentSettings routes parse failure through errlog with reason=parse-failed", async () => {
+  const { log, errlog, sinks } = captureSinks();
   const deps = makeDeps(
-    async () => "this is not: valid: yaml: at all",
-    (_stage, _msg, extra) => {
-      logged = extra || null;
-    },
+    async () => "{ broken: json, also: ",
+    sinks,
   );
   const s = await loadAgentSettings(baseCtx, deps);
   assert.deepEqual(s.experts, {});
-  assert.equal(logged, null);
+  // Parse-failed = errlog channel so it surfaces on the
+  // dashboard's boot-error panel without needing the ingester
+  // to read a nested `level` field.
+  assert.equal(log.length, 0, "parse-failed path emits no INFO log line");
+  assert.equal(errlog.length, 1, "parse-failed path emits one errlog line");
+  assert.equal(errlog[0].stage, "agents_config");
+  assert.equal(errlog[0].msg, "load failed");
+  assert.equal(errlog[0].extra?.present, true);
+  assert.equal(errlog[0].extra?.reason, "parse-failed");
+});
+
+test("loadAgentSettings routes non-ENOENT read failures through errlog with reason=read-failed", async () => {
+  const { log, errlog, sinks } = captureSinks();
+  const deps = makeDeps(
+    async () => {
+      const err = new Error("permission denied") as Error & { code: string };
+      err.code = "EACCES";
+      throw err;
+    },
+    sinks,
+  );
+  const s = await loadAgentSettings(baseCtx, deps);
+  assert.deepEqual(s.walkthrough, { model: null, temperature: null });
+  assert.deepEqual(s.experts, {});
+  // EACCES (and any non-ENOENT read failure) is a true error
+  // condition: errlog channel, no INFO line. Distinct from
+  // ENOENT (operator never wired the mount) and parse-failed
+  // (file on disk but unparseable).
+  assert.equal(log.length, 0, "read-failed path emits no INFO log line");
+  assert.equal(errlog.length, 1, "read-failed path emits one errlog line");
+  assert.equal(errlog[0].stage, "agents_config");
+  assert.equal(errlog[0].msg, "load failed");
+  assert.equal(errlog[0].extra?.present, false);
+  assert.equal(errlog[0].extra?.reason, "read-failed");
+  assert.ok(errlog[0].extra?.err, "read-failed path carries the underlying err");
+});
+
+test("loadAgentSettings logs the loaded line when overrides are present", async () => {
+  const { log, errlog, sinks } = captureSinks();
+  const deps = makeDeps(
+    async () => JSON.stringify({ walkthrough: { model: "a/b" } }),
+    sinks,
+  );
+  await loadAgentSettings(baseCtx, deps);
+  assert.equal(log.length, 1);
+  assert.equal(errlog.length, 0);
+  assert.equal(log[0].extra?.present, true);
+  assert.equal(log[0].extra?.walkthrough, "custom");
 });
 
 test("loadAgentSettings loads JSON file and exposes it on settings", async () => {

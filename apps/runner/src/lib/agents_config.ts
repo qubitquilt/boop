@@ -33,8 +33,25 @@
 // the model's own default).
 //
 // Missing file = current behavior. A misconfigured file (parse
-// error, wrong type) logs and falls through to defaults; the
-// runner never fails a review because of a config typo.
+// error, wrong type) logs through errlog and falls through to
+// defaults; the runner never fails a review because of a config
+// typo, but an operator chasing a "why did my override not take?"
+// question sees the cause on stderr at boot instead of having to
+// read the pre-review telemetry after the fact.
+//
+// "Missing" and "unparseable" / "read-failed" land on different
+// log channels so the three failure modes stay distinguishable
+// in the dashboard:
+//   - missing       = the ConfigMap mount did not land the file
+//                     (cluster drift, kustomize miss, fresh deploy)
+//                     -> deps.log msg="loaded" present: false
+//   - read-failed   = the file is unreadable (permission denied,
+//                     transient fs error). Rare but observable.
+//                     -> deps.errlog msg="load failed" reason set
+//   - parse-failed  = the file is on disk but agents.yaml's
+//                     YAML/JSON subset parser rejected it (typo,
+//                     mixed indentation, wrong shape).
+//                     -> deps.errlog msg="load failed" reason set
 
 import type { Ctx, Deps } from "../types.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
@@ -187,10 +204,18 @@ function parseScalar(value: string): unknown {
   return value;
 }
 
-function parseOverrides(raw: string | null | undefined): AgentOverrides {
-  if (!raw || !raw.trim()) return {};
+function parseOverrides(raw: string | null | undefined): {
+  overrides: AgentOverrides;
+  parseError: string | null;
+} {
+  if (!raw || !raw.trim()) return { overrides: {}, parseError: null };
   const parsed = parseRaw(raw);
-  if (!isPlainObject(parsed)) return {};
+  if (parsed === null) {
+    return { overrides: {}, parseError: "parse-failed" };
+  }
+  if (!isPlainObject(parsed)) {
+    return { overrides: {}, parseError: "parse-failed" };
+  }
   const out: AgentOverrides = {};
   for (const k of ["walkthrough", "narrator", "ste_polisher"] as const) {
     const v = parsed[k];
@@ -219,7 +244,7 @@ function parseOverrides(raw: string | null | undefined): AgentOverrides {
     }
     if (Object.keys(experts).length > 0) out.experts = experts;
   }
-  return out;
+  return { overrides: out, parseError: null };
 }
 
 export function settingsFromOverrides(overrides: AgentOverrides): AgentSettings {
@@ -251,6 +276,27 @@ export function settingsFromOverrides(overrides: AgentOverrides): AgentSettings 
 // Resolves the file via the rtk adapter when present (mirrors
 // how lens bodies are loaded) and falls back to raw fs.readFile.
 // Returns the merged settings object the call sites read.
+//
+// Boot-log contract. The runner has two log channels: `deps.log`
+// (INFO) and `deps.errlog` (ERROR). The runner does not have a
+// warn level — severity is dispatched at the call site, not via
+// a `level` field in the extra payload. The function emits one
+// log line per load outcome so the boot sequence is greppable
+// on `stage="agents_config"`:
+//
+//   - file present + parseable   -> deps.log   msg="loaded"
+//   - file missing (ENOENT)      -> deps.log   msg="loaded",
+//                                              present: false
+//   - file present + read failed -> deps.errlog msg="load failed",
+//                                              reason: "read-failed"
+//   - file present + unparseable -> deps.errlog msg="load failed",
+//                                              reason: "parse-failed"
+//
+// The "loaded" line is intentionally one INFO line per boot so
+// operators can confirm the ConfigMap mount without scanning
+// stderr; failure paths go through errlog so they surface on
+// the dashboard's boot-error panel without needing the ingester
+// to inspect a nested `level` field.
 export async function loadAgentSettings(
   ctx: Ctx,
   deps: Deps,
@@ -270,29 +316,44 @@ export async function loadAgentSettings(
   } catch (err) {
     const code = (err as { code?: string })?.code;
     if (code !== "ENOENT") {
-      deps.log?.("agents_config", "read failed; using defaults", {
+      deps.errlog?.("agents_config", "load failed", {
         path,
+        present: false,
+        reason: "read-failed",
         err: String(err instanceof Error ? err.message : err),
+      });
+    } else {
+      deps.log?.("agents_config", "loaded", {
+        path,
+        present: false,
+        reason: "missing",
       });
     }
     return DEFAULT_SETTINGS;
   }
   const cleaned = stripFrontmatter(raw || "").trim();
-  const overrides = parseOverrides(cleaned);
+  const { overrides, parseError } = parseOverrides(cleaned);
   const settings = settingsFromOverrides(overrides);
-  if (
-    settings.walkthrough.model ||
-    settings.narrator.model ||
-    settings.ste_polisher.model ||
-    Object.keys(settings.experts).length > 0
-  ) {
-    deps.log?.("agents_config", "loaded", {
+  if (parseError) {
+    deps.errlog?.("agents_config", "load failed", {
+      path,
+      present: true,
+      reason: "parse-failed",
       walkthrough: settings.walkthrough.model ? "custom" : "default",
       narrator: settings.narrator.model ? "custom" : "default",
       ste_polisher: settings.ste_polisher.model ? "custom" : "default",
       expertCount: Object.keys(settings.experts).length,
     });
+    return settings;
   }
+  deps.log?.("agents_config", "loaded", {
+    path,
+    present: true,
+    walkthrough: settings.walkthrough.model ? "custom" : "default",
+    narrator: settings.narrator.model ? "custom" : "default",
+    ste_polisher: settings.ste_polisher.model ? "custom" : "default",
+    expertCount: Object.keys(settings.experts).length,
+  });
   return settings;
 }
 

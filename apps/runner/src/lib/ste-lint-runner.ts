@@ -301,6 +301,17 @@ export async function runSteLint(
     });
 
     if (next && after < bestDrift) {
+      // Strict `<` so the FIRST iteration to reach bestDrift
+      // wins any later tie. Drift count is an integer count of
+      // mechanical violations, so equal-drift ties are common
+      // (the polisher rewrites a sentence, fixes one violation,
+      // then a later rewrite fixes zero more — drift stays put
+      // for one or more iterations before the next win). When
+      // that happens the runner keeps the earlier "best" rather
+      // than the latest rewrite, on the grounds that an earlier
+      // pass through the loop is also a closer-to-input draft
+      // and the polisher's prose does not improve by iterating
+      // on an already-clean surface.
       bestReview = next;
       bestDrift = after;
     }
