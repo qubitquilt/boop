@@ -32,6 +32,25 @@
 //
 // If all three miss, the parser reports `no structured block` and
 // the runner refuses to post anything.
+//
+//   4. Pre-matcher hallucination gate: when the model's entire
+//      completion is a tool-call wrapper (DeepSeek's DSML,
+//      Anthropic's tool_use, JSON-shaped function calls, etc.)
+//      with no `=== SUMMARY ===` opener, none of the three
+//      matchers fire and the parser falls through to "no
+//      structured block". The pre-matcher gate short-circuits
+//      the rejection with the specific hallucination reason so
+//      the run log makes the failure mode obvious. The 2026-08-29
+//      boop-214-v2-1 incident: deepseek-v4-7-flash emitted
+//      `<｜DSML｜tool_calls>...<｜DSML｜invoke name="run_command">...`
+//      as the entire completion; the strict regex found no
+//      `=== SUMMARY ===`, no-opener recovery found no
+//      `=== INLINE COMMENTS ===`, missing-end recovery found no
+//      `=== CONFIDENCE ===`, and the runner reported
+//      "no structured block" without ever surfacing "this was a
+//      tool-call wrapper". The pre-matcher gate attaches the
+//      specific reason on a rejection that previously looked
+//      identical to a genuinely empty completion.
 
 import type { Review } from "../../types.ts";
 
@@ -51,6 +70,27 @@ export function parseReviewOutput(output: string): Review {
   // whole-output debug breadcrumb; for failed parses it's
   // the only signal of what the model tried to emit.
   const baseFields = { _rawLlmOutput: output } as const;
+
+  // Pre-matcher hallucination gate. When the model's entire
+  // completion is a tool-call wrapper with no structured
+  // block, the three matchers below all miss and the runner
+  // reports a generic "no structured block". Surface the
+  // specific hallucination reason here so the run log
+  // distinguishes a tool-call wrapper from a genuinely
+  // empty / mid-thought reply. The shape guard's
+  // tool-call check covers the same patterns but only
+  // runs when a block was extracted; this gate runs
+  // before any match attempt and applies to the raw output.
+  const hallucination = detectHallucinatedToolCall(output);
+  if (hallucination) {
+    return {
+      summary: "",
+      inlineComments: [],
+      confidence: "low",
+      parseError: hallucination,
+      ...baseFields,
+    };
+  }
 
   const strict = matchStrictBlock(output);
   if (strict) {
@@ -292,6 +332,48 @@ function finalizeReview(
     : "medium";
 
   return { summary, inlineComments, confidence, parseError: null, ...baseFields };
+}
+
+// detectHallucinatedToolCall inspects the raw model output BEFORE
+// any structured-block match. When the model's entire completion
+// is a tool-call wrapper (DeepSeek's DSML, Anthropic's tool_use,
+// the [TOOL_CALL] bracket form, or a JSON-shaped function call)
+// with no `=== SUMMARY ===` opener, none of the three matchers
+// below would fire. The pre-matcher gate surfaces the specific
+// hallucination reason on a rejection that would otherwise look
+// identical to "the model produced nothing" — same as the
+// looksLikeReviewShape gate but applied to the raw output.
+//
+// Returns the parseError reason on detection, or null when the
+// output doesn't look like a tool-call wrapper. The boop-214-v2-1
+// incident: deepseek-v4-flash-0731 emitted the full DSML wrapper
+// as its completion (234 bytes); without this gate the runner
+// reported "no structured block" without ever naming the
+// hallucination pattern.
+function detectHallucinatedToolCall(output: string): string | null {
+  if (!output) return null;
+  // Same patterns the shape guard uses, applied to the raw
+  // output so a tool-call-only completion is rejected before
+  // any match attempt.
+  if (/<[｜|]DSML[｜|]/i.test(output)) {
+    return "tool-call hallucination: DeepSeek DSML wrapper";
+  }
+  if (/\[TOOL_CALL\]/i.test(output)) {
+    return "tool-call hallucination: [TOOL_CALL] wrapper";
+  }
+  if (/<tool[_-]?use[\s>]/i.test(output)) {
+    return "tool-call hallucination: <tool_use> wrapper";
+  }
+  if (/<\/?tool[_-]?call>/i.test(output)) {
+    return "tool-call hallucination: <tool_call> wrapper";
+  }
+  if (
+    /"name"\s*:\s*"[a-z_][a-z0-9_]*"\s*,\s*"arguments"\s*:/i.test(output) ||
+    /"function"\s*:\s*\{\s*"name"\s*:\s*"[a-z_][a-z0-9_]*"\s*,\s*"arguments"/i.test(output)
+  ) {
+    return "tool-call hallucination: JSON function-call wrapper";
+  }
+  return null;
 }
 
 // looksLikeReviewShape is the structure sanity check applied to the

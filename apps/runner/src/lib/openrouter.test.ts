@@ -1127,6 +1127,60 @@ test("parseReviewOutput rejects tool-call hallucination (PR #180)", () => {
   }
 });
 
+// Pre-matcher hallucination gate. The boop-214-v2-1 incident:
+// deepseek-v4-flash-0731 emitted a DSML wrapper as its entire
+// completion with no `=== SUMMARY ===` opener, so the three
+// matchers (strict / no-opener / missing-end) all missed and
+// the runner reported a generic "no structured block" without
+// naming the hallucination pattern. The pre-matcher gate
+// surfaces the specific reason on tool-call-only output.
+test("parseReviewOutput rejects DSML-only output via pre-matcher gate (boop-214-v2-1)", () => {
+  const out = [
+    "<｜DSML｜tool_calls>",
+    '<｜DSML｜invoke name="run_command">',
+    '<｜DSML｜parameter name="command" string="true">cd /tmp/repo && sed -n "1,260p" apps/runner/src/lib/agents_config.ts</｜DSML｜parameter>',
+    "</｜DSML｜invoke>",
+    "</｜DSML｜tool_calls>",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.inlineComments.length, 0);
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /DSML/);
+  assert.match(r.parseError, /tool-call hallucination/);
+});
+
+test("parseReviewOutput rejects [TOOL_CALL]-only output via pre-matcher gate", () => {
+  const out = [
+    "[TOOL_CALL]",
+    '{"name": "run_command", "arguments": {"command": "ls"}}',
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /TOOL_CALL/);
+});
+
+test("parseReviewOutput rejects <tool_use>-only output via pre-matcher gate", () => {
+  const out = [
+    "<tool_use>",
+    '{"name": "read_file", "arguments": {"path": "/etc/passwd"}}',
+    "</tool_use>",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /tool_use/);
+});
+
+test("parseReviewOutput rejects JSON function-call-only output via pre-matcher gate", () => {
+  const out = '{"name": "list_dir", "arguments": {"path": "."}}';
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /JSON function-call/);
+});
+
 test("parseReviewOutput rejects summary shorter than 200 bytes", () => {
   const out = [
     "=== SUMMARY ===",
