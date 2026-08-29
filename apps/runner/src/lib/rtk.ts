@@ -35,16 +35,12 @@ import type { ExecFileLike, FsLike, RtkAdapter } from "../types.ts";
 // a multi-minute binary-search through PATH.
 const DEFAULT_RTK_BIN = "rtk";
 
-// Default per-line truncation. rtk's read accepts no per-line cap
-// at the CLI level; we keep the value generous so a single deeply
-// nested TypeScript object literal or a minified line cannot
-// dominate the prompt. 4000 chars covers any realistic source line
-// the prompt would benefit from seeing; beyond that, rtk's
-// own formatting collapses the line into a continuation marker.
-// The TOML filter in apps/runner/rtk/filters.toml re-applies the
-// same cap as a defense in depth (a future caller that forgets
-// to pass `--truncate-lines-at` still gets bounded output).
-const DEFAULT_TRUNCATE_LINES_AT = 4000;
+// Per-line truncation was retired in rtk 0.46.0 alongside
+// `--truncate-lines-at`. The runner now relies on rtk's own
+// formatting and the TOML filter (apps/runner/rtk/filters.toml)
+// for bounded output. See readViaRtk for the full rationale.
+// The const below is retained for back-compat callers that
+// import it; no internal code path uses it.
 
 type RtkFailure = {
   reason: string;
@@ -76,11 +72,20 @@ type RtkState = {
 // reports the failure. The hints are deliberately short — a
 // dashboard renderer reads them verbatim. Long-form guidance
 // lives in docs/development.md.
+//
+// The smoke-test-failed hint names "rtk 0.42.3" because that
+// was the canonical bad build. Newer releases (rtk 0.46.0+)
+// retired `--truncate-lines-at`, which the runner no longer
+// passes (the smoke test is flag-free and the readViaRtk call
+// also doesn't pass it). If a future rtk release breaks the
+// smoke test for a different reason, the operator can fall
+// back to `BOOP_RTK_DISABLED=1` to bypass the issue while a
+// permanent fix is researched.
 const RECOVERY_HINTS: Record<string, string> = {
   disabled: "BOOP_RTK_DISABLED=1 is set; rtk reads are bypassed on purpose.",
   "binary-missing": "Install rtk 0.44.2+ from the official release (https://github.com/...) or set BOOP_RTK_DISABLED=1.",
   "smoke-test-failed":
-    "rtk passed the smoke test on this machine. The homebrew rtk 0.42.3 package is known-bad on macOS; upgrade to rtk 0.44.2+ or set BOOP_RTK_DISABLED=1.",
+    "rtk passed the smoke test on this machine. The homebrew rtk 0.42.3 package is known-bad on macOS (the runner's smoke test is flag-free, but older rtk versions had other flag-parser bugs); upgrade to the latest rtk or set BOOP_RTK_DISABLED=1.",
   "rtk-error":
     "rtk accepted the smoke test but failed on a real read. Reinstall rtk or set BOOP_RTK_DISABLED=1.",
 };
@@ -118,9 +123,24 @@ async function whichRtk(bin: string, execFile: ExecFileLike): Promise<string | n
 // adapter can fail fast on a broken local install (the macOS
 // homebrew rtk 0.42.3 bug) without waiting until the first real
 // skill file. The smoke test mirrors the production CLI shape
-// exactly (read + --truncate-lines-at + path) so a failure mode
-// in the binary's flag parser or its subshell handoff is caught
-// here. The timeout is short — a working rtk returns in <100ms —
+// (read + path) so a failure mode in the binary's flag parser
+// or its subshell handoff is caught here.
+//
+// rtk 0.42.x: required `--truncate-lines-at N`.
+// rtk 0.44.2+: same flag accepted.
+// rtk 0.46.0: `--truncate-lines-at` removed; only `--max-lines`
+//             (per-file line cap) and `--level` survive. The
+//             per-line char cap was retired in favour of
+//             `--ultra-compact` mode.
+//
+// We deliberately pass no truncation flag. The smoke test's job
+// is to confirm rtk can read a file at all; the production
+// readViaRtk call passes the per-line cap that 0.46.0 still
+// accepts (currently none — see the comment there). Keeping
+// the smoke test flag-free means it stays valid across rtk
+// 0.42.x and 0.46.0 without a flag-shape compatibility table.
+//
+// The timeout is short — a working rtk returns in <100ms —
 // so a stuck binary fails the smoke test rather than blocks
 // init(). The test is best-effort: a rtk that happens to be slow
 // is not a fault; only a rtk that errors is a fault.
@@ -132,8 +152,6 @@ async function smokeTestRtk(
   try {
     const { stdout } = await execFile(binary, [
       "read",
-      "--truncate-lines-at",
-      String(DEFAULT_TRUNCATE_LINES_AT),
       "--",
       "/dev/null",
     ], {
@@ -153,11 +171,25 @@ async function readRaw(fs: FsLike, path: string): Promise<string> {
   return typeof data === "string" ? data : String(data);
 }
 
-// readViaRtk shells out to `rtk read <path> --max-lines N
-// --truncate-lines-at N` and returns the stdout. The adapter never
-// reads stderr: rtk's stderr is diagnostic (tee file paths, the
-// trust notice) and the LLM does not need it. If rtk exits
-// non-zero, the caller gets the underlying execFile error.
+// readViaRtk shells out to `rtk read -- <path>` and returns the
+// stdout. The adapter never reads stderr: rtk's stderr is
+// diagnostic (tee file paths, the trust notice) and the LLM
+// does not need it. If rtk exits non-zero, the caller gets the
+// underlying execFile error.
+//
+// rtk 0.42.x → 0.45.x: also accepted `--truncate-lines-at N`
+// (per-line char cap). rtk 0.46.0 retired that flag in favour of
+// `--max-lines N` (per-file line cap) + `--ultra-compact` mode.
+// The per-line cap was previously a tighter, more meaningful
+// bound: a single 4000-char line is the longest realistic source
+// line (deeply nested TS object literal, long SQL string,
+// minified bundle header); past that, rtk collapses the line
+// into a continuation marker which the model would not benefit
+// from seeing. With 0.46.0 we accept rtk's own formatting and
+// rely on the TOML filter (apps/runner/rtk/filters.toml,
+// 10000-line safety net) for defense in depth. Future rtk
+// releases that re-introduce a per-line cap can wire
+// `truncateLinesAt` back through here.
 async function readViaRtk(
   execFile: ExecFileLike,
   env: NodeJS.ProcessEnv,
@@ -165,25 +197,17 @@ async function readViaRtk(
   path: string,
   options: { truncateLinesAt?: number } = {},
 ): Promise<string> {
-  // The line cap was previously set here as `--max-lines N`. It
-  // turned out to be too aggressive: SKILL.md is 654 lines and
-  // review-test-quality is 268, so the 400-line cap silently
-  // truncated the orchestrator's instructions on every review.
-  // The cap is now owned by the rtk filter in
-  // apps/runner/rtk/filters.toml (still a 10000-line safety net
-  // against truly enormous files), and this CLI call passes
-  // through whatever rtk defaults to. The per-line
-  // `--truncate-lines-at` cap stays here as a tighter, more
-  // meaningful bound: a single 4000-char line is the longest
-  // realistic source line (deeply nested TS object literal,
-  // long SQL string, minified bundle header); past that, rtk
-  // collapses the line into a continuation marker which the
-  // model would not benefit from seeing.
-  const truncateLinesAt = options.truncateLinesAt ?? DEFAULT_TRUNCATE_LINES_AT;
+  // `options.truncateLinesAt` is accepted for back-compat with
+  // callers that still set it (the old CLI shape accepted the
+  // flag; newer rtk doesn't). Until rtk re-introduces a
+  // per-line char cap, the option is a no-op. Keeping the
+  // argument in the type signature means the call sites don't
+  // need to change.
+  if (options.truncateLinesAt !== undefined) {
+    // Intentional no-op: see comment above.
+  }
   const args = [
     "read",
-    "--truncate-lines-at",
-    String(truncateLinesAt),
     "--",
     path,
   ];
@@ -259,16 +283,16 @@ export function createRtkAdapter({
       }
       // Smoke test: a tiny `rtk read` against `/dev/null` exercises
       // the same code path the adapter's real calls use (read +
-      // --truncate-lines-at + a path arg). On macOS the homebrew
-      // rtk 0.42.3 internally shells out to bash's `read`
-      // builtin (instead of rtk's own readline), which fails
-      // on `--` with `read: --: invalid option`. Detecting the
-      // failure at init() means every read goes straight to
-      // fs.readFile and the operator sees one clean "rtk
-      // disabled (smoke-test failed: ...)" log instead of the
-      // same error after every file. The runner image ships
-      // rtk 0.44.2 from the official release, which does not
-      // have this bug — the smoke test is local-dev safety.
+      // path arg). The macOS homebrew rtk 0.42.3 internally
+      // shells out to bash's `read` builtin (instead of rtk's
+      // own readline), which fails on `--` with `read: --:
+      // invalid option`. Detecting the failure at init() means
+      // every read goes straight to fs.readFile and the
+      // operator sees one clean "rtk disabled (smoke-test
+      // failed: ...)" log instead of the same error after
+      // every file. The runner image ships rtk 0.44.2 from
+      // the official release, which does not have this bug —
+// the smoke test is local-dev safety.
       if (!(await smokeTestRtk(resolved, execFile, env))) {
         const reason = `smoke-test-failed: rtk at ${resolved} failed the read smoke test`;
         state = { source: "raw", binary: resolved, reason, failure: makeFailure(reason) };

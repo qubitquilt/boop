@@ -110,31 +110,31 @@ test("createRtkAdapter: routes through rtk read with the expected flags", async 
   // 1) which rtk, 2) rtk smoke test, 3) rtk read.
   assert.equal(calls.length, 3);
   // The smoke test runs rtk read against /dev/null so the smoke
-  // test mirrors the production CLI shape (read + --truncate-lines-at
-  // + path) — a binary that fails on `--` fails the smoke test
-  // before any real read is attempted.
+  // test mirrors the production CLI shape (read + path) — a
+  // binary that fails on `--` fails the smoke test before any
+  // real read is attempted. rtk 0.42.x passed
+  // `--truncate-lines-at N`; rtk 0.46.0 removed that flag.
+  // The smoke test stays flag-free so it works across rtk
+  // versions without a compatibility table.
   const smokeCall = calls[1];
   assert.equal(smokeCall.bin, "/usr/local/bin/rtk");
   assert.deepEqual(smokeCall.args, [
     "read",
-    "--truncate-lines-at",
-    "4000",
     "--",
     "/dev/null",
   ]);
-  // The rtk read call shape — the adapter passes the file path after
-  // `--` so a future lens name that starts with `-` cannot be
-  // mistaken for a flag (defense in depth, even though the call
-  // site controls the path). The adapter does NOT pass
-  // `--max-lines` — the line cap lives in the rtk filter
-  // (apps/runner/rtk/filters.toml) so the cap is the same for
-  // every call site, not duplicated in every CLI invocation.
+  // The rtk read call shape — the adapter passes the file path
+  // after `--` so a future lens name that starts with `-`
+  // cannot be mistaken for a flag (defense in depth, even though
+  // the call site controls the path). The adapter does NOT pass
+  // `--truncate-lines-at` (retired in rtk 0.46.0) or
+  // `--max-lines` (per-file line cap lives in the rtk filter at
+  // apps/runner/rtk/filters.toml so the cap is the same for
+  // every call site, not duplicated in every CLI invocation).
   const rtkCall = calls[2];
   assert.equal(rtkCall.bin, "/usr/local/bin/rtk");
   assert.deepEqual(rtkCall.args, [
     "read",
-    "--truncate-lines-at",
-    "4000",
     "--",
     "/path/to/file.md",
   ]);
@@ -147,7 +147,13 @@ test("createRtkAdapter: routes through rtk read with the expected flags", async 
   assert.equal(state.binary, "/usr/local/bin/rtk");
 });
 
-test("createRtkAdapter: per-call truncateLinesAt overrides the default", async () => {
+test("createRtkAdapter: per-call truncateLinesAt is accepted but currently a no-op", async () => {
+  // rtk 0.46.0 retired the `--truncate-lines-at` flag, so the
+  // adapter accepts the option (callers can keep passing it for
+  // back-compat) but does not forward it to the CLI. Future
+  // rtk releases that re-introduce a per-line cap can wire the
+  // option back through. The test pins today's behavior so a
+  // future change is deliberate, not silent.
   const { calls, exec } = recordingExecFile([
     { stdout: "/usr/local/bin/rtk\n" },
     { stdout: "", stderr: "" },
@@ -166,8 +172,6 @@ test("createRtkAdapter: per-call truncateLinesAt overrides the default", async (
   const rtkCall = calls[2];
   assert.deepEqual(rtkCall.args, [
     "read",
-    "--truncate-lines-at",
-    "80",
     "--",
     "/p",
   ]);
@@ -254,13 +258,14 @@ test("createRtkAdapter: smoke-test failure disables rtk up front (no per-read er
   const rtkInvocations = calls.filter((c) => c.bin === "/opt/homebrew/bin/rtk");
   assert.equal(rtkInvocations.length, 1, "rtk should only be called once (the smoke test)");
   // The smoke test invocation matches the production CLI shape:
-  // `read --truncate-lines-at 4000 -- /dev/null`.
+  // `read -- /dev/null`. rtk 0.42.x passed
+  // `--truncate-lines-at 4000`; rtk 0.46.0 retired that flag.
+  // The smoke test stays flag-free so it works across rtk
+  // versions without a compatibility table.
   const smokeArgs = rtkInvocations[0].args;
   assert.equal(smokeArgs[0], "read");
   assert.deepEqual(smokeArgs, [
     "read",
-    "--truncate-lines-at",
-    "4000",
     "--",
     "/dev/null",
   ]);
