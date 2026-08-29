@@ -3,7 +3,7 @@
 // Wraps the @openrouter/agent SDK's `callModel` in the runner's
 // retry / abort / telemetry envelope. The contract is one
 // `callOpenRouter` invocation returns one
-// `{ text, usage, model, requestId, durationMs, stepCount }` shape.
+// `{ text, usage, model, requestId, durationMs, stepCount, reasoning? }` shape.
 //
 // Three call sites fan in through this module:
 //   - the walkthrough (walkthrough.ts) — no tools, single-shot
@@ -17,11 +17,25 @@
 // read_file, git_diff) defined in `../tools.ts`; the loop is bounded
 // by `stopWhen: stepCountIs(STEP_CAP)` so a runaway agent cannot
 // eat the Job's 30-min `activeDeadlineSeconds`.
+//
+// Reasoning capture:
+//   The OpenRouter Responses API returns a `reasoning` output
+//   item (separate from `message` items). Models with reasoning
+//   enabled (deepseek-v4-flash-0731 with reasoning_effort>0,
+//   o1/o3, claude with extended thinking, etc.) emit reasoning
+//   deltas via `getReasoningStream()`. We collect them into
+//   `CallResult.reasoning` so downstream consumers (the
+//   artifact writer) can surface them when BOOP_DEBUG=1. The
+//   stream is consumed concurrently with `getText()` so the
+//   capture does not extend wall time — the SDK already paid
+//   for the network round-trip. Models that do not produce
+//   reasoning produce an empty array.
 
 import { OpenRouter, stepCountIs, callModel } from "@openrouter/agent";
 import { OPENCODE_TIMEOUT_MS } from "../config.ts";
 import { extractUsage } from "./usage.ts";
 import { stampErrorContext } from "./telemetry.ts";
+import { estimatePromptTokensWithMeta } from "./tokens.ts";
 import type { CallDeps, CallResult, ChatResult, ModelResult } from "../../types.ts";
 
 export const STEP_CAP = 10;
@@ -105,9 +119,28 @@ export async function callOpenRouter(
   const timer = setTimeout(() => {
     controller.abort();
   }, timeoutMs);
+  // Pre-call token estimate. The model's authoritative
+  // count lands in `usage.inputTokens` after the call; this
+  // pre-flight count is approximate (o200k_base BPE for every
+  // model today, regardless of vendor) but lets an operator
+  // triage a huge prompt before paying the network round-trip.
+  // Total = prompt + system prompt (if any) — the system
+  // prompt is the largest single contributor on the
+  // narrate call, often ~30k chars of SKILL.md + lens text,
+  // and the operator wants to see that split.
+  const promptTokens = estimatePromptTokensWithMeta(prompt, model);
+  const systemTokens = system
+    ? estimatePromptTokensWithMeta(system, model)
+    : { tokens: 0, encodingName: promptTokens.encodingName, isExactMatch: promptTokens.isExactMatch };
+  const totalPromptTokens = promptTokens.tokens + systemTokens.tokens;
   log("openrouter", "sending completion", {
     model,
     promptBytes: prompt.length,
+    promptTokens,
+    systemTokens,
+    totalPromptTokens,
+    encodingName: promptTokens.encodingName,
+    tokenEstimateIsExact: promptTokens.isExactMatch,
     timeoutMs,
     toolCount: Array.isArray(tools) ? tools.length : 0,
     temperature: typeof temperature === "number" ? temperature : null,
@@ -129,6 +162,30 @@ export async function callOpenRouter(
 
   try {
     const result: ModelResult = await callModelFn(request, options);
+
+    // Drain the reasoning stream concurrently with text + response.
+    // The SDK populates `getReasoningStream()` from the same
+    // event buffer as `getText()` / `getResponse()`, so reading
+    // the stream here does not block on a separate network call
+    // — the events were already buffered by the time `callModel`
+    // resolved. We capture into an array so the caller can ship
+    // it to the artifact or the run log without re-iterating.
+    const reasoning: string[] = [];
+    try {
+      if (typeof result.getReasoningStream === "function") {
+        const stream = result.getReasoningStream();
+        for await (const delta of stream) {
+          if (typeof delta === "string" && delta.length > 0) {
+            reasoning.push(delta);
+          }
+        }
+      }
+    } catch {
+      // Reasoning capture is best-effort; a parse failure on
+      // the reasoning stream must not abort the call (the
+      // assistant text + tool calls already succeeded).
+    }
+
     let text: string;
     let response: ChatResult;
     try {
@@ -156,6 +213,19 @@ export async function callOpenRouter(
       throw new Error("OpenRouter completion returned no assistant text");
     }
 
+    // The reasoning stream drained before/during getText(); log a
+    // summary line so an operator scanning the run log sees the
+    // reasoning count without opening the artifact. The full
+    // content is captured into CallResult.reasoning and shipped
+    // to the artifact under BOOP_DEBUG=1 (the artifact writer
+    // decides whether to materialize it).
+    if (reasoning.length > 0) {
+      log("openrouter", "reasoning captured", {
+        chunks: reasoning.length,
+        chars: reasoning.reduce((n, s) => n + s.length, 0),
+      });
+    }
+
     let stepCount = 1;
     try {
       if (typeof result.getToolCalls === "function") {
@@ -174,6 +244,8 @@ export async function callOpenRouter(
       requestId: typeof response?.id === "string" ? response.id : undefined,
       durationMs: finishedAt - startedAt,
       stepCount,
+      promptTokens: totalPromptTokens,
+      ...(reasoning.length > 0 ? { reasoning } : {}),
     };
   } finally {
     clearTimeout(timer);
