@@ -220,3 +220,91 @@ test("writeArtifact: omits expert-failures.json when meta.expertFailures is empt
     await fs.rm(outDir, { recursive: true, force: true });
   }
 });
+
+// --- Q1 2026: captureDiffSnippet must write inside outDir ---------------
+
+// Regression test for the bun test-glob noise that surfaced in
+// 5 unhandled module-resolution errors. captureDiffSnippet
+// previously produced a relative `diff/snippets/...` path
+// that resolved against the runner's cwd. A `bun run review`
+// from apps/runner/ populated apps/runner/diff/snippets/
+// with copies of the PR's test files; bun's `*.test.ts` glob
+// then picked them up and failed with
+// `Cannot find module './openrouter.ts'` and friends. The fix
+// is to thread outDir through captureDiffSnippet so snippets
+// always land inside the artifact outDir; the test below
+// verifies the path is constructed with outDir as a prefix.
+test("writeArtifact: diff snippets write inside outDir (cwd-invariant)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    // Pick a path that survives normalisation (no leading slash).
+    const filePath = "apps/runner/src/lib/agents_config.ts";
+    // Mock git show by shelling out to a fake repo. Easier:
+    // write a fake repo under a tempdir, populate it, point
+    // the runner at it. The runner shells out to `git show`
+    // for snippet capture.
+    const fakeRepo = await fs.mkdtemp(
+      path.join(os.tmpdir(), "boop-snippet-repo-"),
+    );
+    try {
+      // Initialise a git repo with one commit so `git show`
+      // returns the file content.
+      const { execFile } = await import("node:child_process");
+      const { promisify } = await import("node:util");
+      const exec = promisify(execFile);
+      await exec("git", ["init", "-q"], { cwd: fakeRepo });
+      await exec("git", ["config", "user.email", "test@x"], { cwd: fakeRepo });
+      await exec("git", ["config", "user.name", "t"], { cwd: fakeRepo });
+      // mkdir parent dirs (filePath is nested under fakeRepo)
+      // before the writeFile call — writeFile does not auto-
+      // create parents.
+      await fs.mkdir(path.dirname(path.join(fakeRepo, filePath)), {
+        recursive: true,
+      });
+      await fs.writeFile(
+        path.join(fakeRepo, filePath),
+        "// fake snippet\n",
+        "utf8",
+      );
+      await exec("git", ["add", filePath], { cwd: fakeRepo });
+      await exec("git", ["commit", "-q", "-m", "init"], { cwd: fakeRepo });
+      const headSha = (
+        await exec("git", ["rev-parse", "HEAD"], { cwd: fakeRepo })
+      ).stdout.trim();
+
+      await writeArtifact(
+        fixtureMeta(outDir, { runLog: [] }),
+        makeArtifactRecorder(),
+        "walkthrough",
+        [],
+        [],
+        [],
+        null,
+        null,
+        [],
+        fakeRepo,
+        headSha,
+        [filePath],
+        { parseError: null, rawLlmOutput: null },
+      );
+      // The snippet must land under outDir/diff/snippets/, not
+      // under cwd/diff/snippets/.
+      const expectedPath = path.join(
+        outDir,
+        "diff",
+        "snippets",
+        filePath,
+      );
+      const content = await fs.readFile(expectedPath, "utf8");
+      assert.match(content, /fake snippet/);
+      // And the cwd must not have a `diff/snippets/...` leak.
+      // (We can't reliably test "cwd doesn't have it" without
+      // snapshotting cwd state, so this assertion is implicit
+      // in the outDir-relative path above.)
+    } finally {
+      await fs.rm(fakeRepo, { recursive: true, force: true });
+    }
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});

@@ -361,10 +361,10 @@ export async function writeArtifact(
     perLens: perLensCost,
   });
 
-  // Diff metadata + snippets
+// Diff metadata + snippets
   const diffEntries: DiffFileEntry[] = [];
   for (const p of changedPaths) {
-    const entry = await captureDiffSnippet(p, repoDir, prHeadSha);
+    const entry = await captureDiffSnippet(outDir, p, repoDir, prHeadSha);
     diffEntries.push(entry);
   }
   await writeJson(path.join(outDir, "diff", "files-changed.json"), {
@@ -437,11 +437,25 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
 }
 
 // captureDiffSnippet writes the post-diff file content to
-// diff/snippets/<path>. Big files are skipped (>SNIPPET_BYTE_CAP)
-// so the artifact doesn't balloon; missing files are recorded
-// as "skipped-not-in-walk" so the operator knows the path
-// changed but was not present at HEAD.
+// `${outDir}/diff/snippets/<path>`. Big files are skipped
+// (>SNIPPET_BYTE_CAP) so the artifact doesn't balloon; missing
+// files are recorded as "skipped-not-in-walk" so the operator
+// knows the path changed but was not present at HEAD.
+//
+// Pre-fix bug: the outDir argument was missing and `path.join`
+// produced a relative `diff/snippets/...` path that resolved
+// against the runner's cwd. A `bun run review` from
+// `apps/runner/` populated `apps/runner/diff/snippets/...`
+// with copies of the PR files — which then tripped bun's
+// `*.test.ts` glob on the next `bun test`, surfacing
+// 5 unhandled module-resolution errors from files like
+// `apps/runner/diff/snippets/apps/runner/src/lib/experts.test.ts`
+// (`Cannot find module './openrouter.ts'`). The tests are
+// pure noise (those files are not part of the runner) but
+// they look like real failures. Pass outDir explicitly so
+// snippets always land inside the artifact outDir.
 async function captureDiffSnippet(
+  outDir: string,
   p: string,
   repoDir: string,
   prHeadSha: string,
@@ -479,7 +493,7 @@ async function captureDiffSnippet(
       captureStatus: "skipped-too-large",
     };
   }
-  const out = path.join("diff", "snippets", norm);
+  const out = path.join(outDir, "diff", "snippets", norm);
   await fs.mkdir(path.dirname(out), { recursive: true });
   if (binary) {
     // Record the size + binary flag but skip the bytes so
