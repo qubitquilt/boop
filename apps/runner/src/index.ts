@@ -161,11 +161,13 @@ export async function run(
   });
 
   // Per-agent model + temperature overrides from the
-  // runner-config ConfigMap. Missing file = no overrides,
-  // and every call site falls through to ctx.openrouterModel
-  // and the SDK's default temperature. Loaded once at boot;
+  // runner-config ConfigMap, with env vars (.env.local on
+  // a workstation, BOOP_AGENT_* on a Job) winning over the
+  // YAML values. Missing file = no overrides, and every
+  // call site falls through to ctx.openrouterModel and
+  // the SDK's default temperature. Loaded once at boot;
   // the call sites cache by closure, no per-call fs hit.
-  ctx.agentSettings = await loadAgentSettings(ctx, deps);
+  ctx.agentSettings = await loadAgentSettings(ctx, deps, env);
 
   // Surface the worst-case STE polisher loop budget at boot.
   // The loop is bounded by steMaxIterations * per-call timeout;

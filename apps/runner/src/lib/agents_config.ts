@@ -279,9 +279,24 @@ export function settingsFromOverrides(overrides: AgentOverrides): AgentSettings 
 // contract (missing / read-failed / parse-failed / loaded) lives
 // in the file header above — keep that one in sync if the routing
 // changes.
+//
+// `env` defaults to `process.env`. Pass an explicit fixture from
+// tests so the test never reaches into the real environment.
+// Env-derived overrides win over agents.yaml values, so the
+// local-run .env.local file is the highest-precedence source
+// (it overrides both the K8s ConfigMap and `OPENROUTER_MODEL`).
+// The env keys recognised are:
+//   BOOP_AGENT_WALKTHROUGH_MODEL      BOOP_AGENT_WALKTHROUGH_TEMPERATURE
+//   BOOP_AGENT_NARRATOR_MODEL         BOOP_AGENT_NARRATOR_TEMPERATURE
+//   BOOP_AGENT_STE_POLISHER_MODEL     BOOP_AGENT_STE_POLISHER_TEMPERATURE
+//   BOOP_AGENT_EXPERT_<NAME>_MODEL    BOOP_AGENT_EXPERT_<NAME>_TEMPERATURE
+// where <NAME> is the expert name with dashes turned into
+// underscores and uppercased (e.g. `regression-hunter` →
+// `BOOP_AGENT_EXPERT_REGRESSION_HUNTER_MODEL`).
 export async function loadAgentSettings(
   ctx: Ctx,
   deps: Deps,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<AgentSettings> {
   const cfgSrc = deps.paths?.configSrc || ctx.configSrc;
   const path = `${cfgSrc}/skills/boop/${AGENTS_FILE}`;
@@ -304,39 +319,71 @@ export async function loadAgentSettings(
         reason: "read-failed",
         err: String(err instanceof Error ? err.message : err),
       });
-    } else {
-      deps.log?.("agents_config", "loaded", {
-        path,
-        present: false,
-        reason: "missing",
-      });
+      // A read failure is a true error; env overrides still
+      // apply, but the boot log line is the errlog above, not
+      // an INFO "loaded" line. The existing read-failed test
+      // pins this distinction.
+      return applyEnvOverrides(DEFAULT_SETTINGS, env);
     }
-    return DEFAULT_SETTINGS;
+    // ENOENT is a deliberate boot state — operators may not
+    // have staged the file. One INFO "loaded" line carries the
+    // env-override count alongside the missing-file signal so
+    // an operator chasing "why is my env var winning?" sees
+    // both answers in one line.
+    const merged = applyEnvOverrides(DEFAULT_SETTINGS, env);
+    return logLoaded(deps, path, merged, DEFAULT_SETTINGS, /* fromFile */ false, /* reason */ "missing");
   }
   const cleaned = stripFrontmatter(raw || "").trim();
   const { overrides, parseError } = parseOverrides(cleaned);
-  const settings = settingsFromOverrides(overrides);
+  const fileSettings = settingsFromOverrides(overrides);
   if (parseError) {
     deps.errlog?.("agents_config", "load failed", {
       path,
       present: true,
       reason: "parse-failed",
-      walkthrough: settings.walkthrough.model ? "custom" : "default",
-      narrator: settings.narrator.model ? "custom" : "default",
-      ste_polisher: settings.ste_polisher.model ? "custom" : "default",
-      expertCount: Object.keys(settings.experts).length,
+      walkthrough: fileSettings.walkthrough.model ? "custom" : "default",
+      narrator: fileSettings.narrator.model ? "custom" : "default",
+      ste_polisher: fileSettings.ste_polisher.model ? "custom" : "default",
+      expertCount: Object.keys(fileSettings.experts).length,
     });
-    return settings;
+    // Even when the file is unparseable, env overrides still
+    // take effect (a misconfigured YAML must not silently lose
+    // the operator's per-call-site env tuning). The existing
+    // parse-failed test pins that this path emits an errlog
+    // line and no INFO "loaded" line.
+    return applyEnvOverrides(fileSettings, env);
   }
+  const merged = applyEnvOverrides(fileSettings, env);
+  return logLoaded(deps, path, merged, fileSettings, /* fromFile */ true, /* reason */ "loaded");
+}
+
+// logLoaded emits the single boot "loaded" log line on the INFO
+// channel. Pulled out of `loadAgentSettings` so the env-override
+// accounting lives next to the YAML-load accounting and the two
+// paths cannot diverge on log shape. `reason` is "loaded" for
+// the success path and "missing" for the ENOENT boot state;
+// read-failed and parse-failed do not call this helper (they
+// route through errlog instead).
+function logLoaded(
+  deps: Deps,
+  path: string,
+  merged: AgentSettings,
+  fileSettings: AgentSettings,
+  fromFile: boolean,
+  reason: "loaded" | "missing",
+): AgentSettings {
+  const envOverrideCount = countEnvOverrides(merged, fileSettings);
   deps.log?.("agents_config", "loaded", {
     path,
-    present: true,
-    walkthrough: settings.walkthrough.model ? "custom" : "default",
-    narrator: settings.narrator.model ? "custom" : "default",
-    ste_polisher: settings.ste_polisher.model ? "custom" : "default",
-    expertCount: Object.keys(settings.experts).length,
+    present: fromFile,
+    reason,
+    walkthrough: merged.walkthrough.model ? "custom" : "default",
+    narrator: merged.narrator.model ? "custom" : "default",
+    ste_polisher: merged.ste_polisher.model ? "custom" : "default",
+    expertCount: Object.keys(merged.experts).length,
+    envOverrides: envOverrideCount,
   });
-  return settings;
+  return merged;
 }
 
 // pickModel: resolve an agent's model — explicit override wins,
@@ -376,4 +423,142 @@ export function pickExpertTemperature(
   return settings.experts[name]?.temperature ?? null;
 }
 
-export const _INTERNAL = { DEFAULT_SETTINGS, AGENTS_FILE };
+export const _INTERNAL = { DEFAULT_SETTINGS, AGENTS_FILE, envKeyForExpert };
+
+// --- env overrides -------------------------------------------------------
+//
+// BOOP_AGENT_<ROLE>_<FIELD> / BOOP_AGENT_EXPERT_<NAME>_<FIELD> env vars
+// override the agents.yaml values. The env wins because .env.local is
+// the operator's "I am running this locally, do not let the production
+// mount dictate what model I'm calling" escape hatch — production runs
+// in the K8s Job still see the ConfigMap values because the env vars
+// are unset there. The two layers (YAML + env) compose, so an
+// operator can keep the production routing in YAML and only override
+// the one model they are testing.
+//
+// `<FIELD>` is `MODEL` or `TEMPERATURE`. `<ROLE>` is one of
+// `WALKTHROUGH` / `NARRATOR` / `STE_POLISHER`. Expert names are
+// uppercased and dashes turned into underscores (env vars cannot
+// contain `-` on most shells).
+
+const ENV_ROLES = ["walkthrough", "narrator", "ste_polisher"] as const;
+type EnvRole = (typeof ENV_ROLES)[number];
+
+function envKeyForExpert(name: string): string {
+  return name.toUpperCase().replace(/-/g, "_");
+}
+
+function envModelKey(role: EnvRole): string {
+  return `BOOP_AGENT_${role.toUpperCase()}_MODEL`;
+}
+function envTempKey(role: EnvRole): string {
+  return `BOOP_AGENT_${role.toUpperCase()}_TEMPERATURE`;
+}
+function envExpertModelKey(name: string): string {
+  return `BOOP_AGENT_EXPERT_${envKeyForExpert(name)}_MODEL`;
+}
+function envExpertTempKey(name: string): string {
+  return `BOOP_AGENT_EXPERT_${envKeyForExpert(name)}_TEMPERATURE`;
+}
+
+export function applyEnvOverrides(
+  settings: AgentSettings,
+  env: NodeJS.ProcessEnv,
+): AgentSettings {
+  const out: AgentSettings = {
+    walkthrough: { ...settings.walkthrough },
+    narrator: { ...settings.narrator },
+    ste_polisher: { ...settings.ste_polisher },
+    experts: { ...settings.experts },
+  };
+  for (const role of ENV_ROLES) {
+    const model = readEnvString(env[envModelKey(role)]);
+    if (model != null) {
+      out[role].model = model;
+    }
+    const temp = readEnvNumber(env[envTempKey(role)]);
+    if (temp != null) {
+      out[role].temperature = temp;
+    }
+  }
+  // Walk both the YAML-supplied expert keys AND any keys present
+  // as env vars, so an operator can introduce a new expert via env
+  // without first adding it to agents.yaml.
+  const expertNames = new Set<string>([
+    ...Object.keys(out.experts),
+    ...Object.keys(env)
+      .filter((k) => k.startsWith("BOOP_AGENT_EXPERT_"))
+      .map((k) => envKeyToExpertName(k)),
+  ]);
+  for (const name of expertNames) {
+    const existing = out.experts[name] || { model: null, temperature: null };
+    const model = readEnvString(env[envExpertModelKey(name)]);
+    const temp = readEnvNumber(env[envExpertTempKey(name)]);
+    if (model != null || temp != null) {
+      out.experts[name] = {
+        model: model != null ? model : existing.model,
+        temperature: temp != null ? temp : existing.temperature,
+      };
+    }
+  }
+  return out;
+}
+
+// envKeyToExpertName reverses envKeyForExpert: takes a full env var
+// like "BOOP_AGENT_EXPERT_REGRESSION_HUNTER_MODEL" and returns
+// "regression-hunter". The split is on the underscore; the last
+// segment is the field (model/temperature) and must be stripped.
+function envKeyToExpertName(envKey: string): string {
+  const parts = envKey.split("_");
+  // Drop the trailing _MODEL / _TEMPERATURE suffix.
+  const last = parts[parts.length - 1];
+  if (last !== "MODEL" && last !== "TEMPERATURE") return "";
+  const stem = parts.slice(0, -1).join("_");
+  // Strip the BOOP_AGENT_EXPERT_ prefix.
+  const prefix = "BOOP_AGENT_EXPERT_";
+  if (!stem.startsWith(prefix)) return "";
+  return stem.slice(prefix.length).toLowerCase().replace(/_/g, "-");
+}
+
+function readEnvString(v: string | undefined): string | null {
+  if (typeof v !== "string") return null;
+  const trimmed = v.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function readEnvNumber(v: string | undefined): number | null {
+  if (typeof v !== "string") return null;
+  const trimmed = v.trim();
+  if (trimmed.length === 0) return null;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n)) return null;
+  if (n < 0 || n > 2) return null;
+  return n;
+}
+
+// countEnvOverrides is a small diff between `merged` and the file-only
+// settings — it returns the number of (role, field) pairs that the
+// env layer changed. Surfaced on the boot "loaded" log line so an
+// operator chasing "why is my local model not winning?" sees the
+// answer without reading the per-call SDK arguments.
+function countEnvOverrides(
+  merged: AgentSettings,
+  fileSettings: AgentSettings,
+): number {
+  let n = 0;
+  for (const role of ENV_ROLES) {
+    if (merged[role].model !== fileSettings[role].model) n++;
+    if (merged[role].temperature !== fileSettings[role].temperature) n++;
+  }
+  const names = new Set<string>([
+    ...Object.keys(merged.experts),
+    ...Object.keys(fileSettings.experts),
+  ]);
+  for (const name of names) {
+    const m = merged.experts[name] || { model: null, temperature: null };
+    const f = fileSettings.experts[name] || { model: null, temperature: null };
+    if (m.model !== f.model) n++;
+    if (m.temperature !== f.temperature) n++;
+  }
+  return n;
+}
