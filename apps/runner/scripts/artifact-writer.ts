@@ -47,6 +47,10 @@ export type ArtifactMeta = {
   durationMs: number;
   model: string;
   toolsEnabled: boolean;
+  // BOOP_DEBUG=1 was set on the runner. Gates the materialisation
+  // of reasoning.md from the reasoning-content array; without
+  // this flag the artifact stays at the standard 11 files.
+  debug: boolean;
   // Totals (filled in by the caller)
   inlineCount: number;
   findingPosted: number;
@@ -54,6 +58,10 @@ export type ArtifactMeta = {
   findingRejected: number;
   confidence: string | null;
   parseFailed: boolean;
+  // Reasoning content emitted by the narrator. Empty when
+  // the model did not produce reasoning (most non-thinking
+  // models today) or when BOOP_DEBUG=1 was not set.
+  reasoning?: string[];
   // Output dir (so the manifest is self-describing)
   outDir: string;
   // Run id (randomUUID from run())
@@ -200,6 +208,33 @@ export async function writeArtifact(
     );
   }
 
+  // Reasoning content. The narrator emits reasoning deltas as
+  // separate output items (deepseek-v4-flash-0731 with
+  // reasoning_effort>0, o1/o3, claude extended thinking, etc.).
+  // Local-run materialises them to `reasoning.md` so an
+  // operator can audit why the model chose the path it did;
+  // production keeps the count in manifest.json but never
+  // posts the content to the dashboard (reasoning text is
+  // operator audit material, not telemetry). Gated on
+  // BOOP_DEBUG=1 (passed via meta.debug) so a default local
+  // run doesn't ship reasoning.md unless the operator asked
+  // for it.
+  if (
+    meta.debug &&
+    Array.isArray(meta.reasoning) &&
+    meta.reasoning.length > 0
+  ) {
+    const header =
+      `# Reasoning content\n\n` +
+      `Model: \`${meta.model}\` on \`${meta.prHeadSha.slice(0, 12)}\`.\n` +
+      `Chunks: ${meta.reasoning.length}; total chars: ${meta.reasoning.reduce((n, s) => n + s.length, 0)}.\n\n` +
+      `---\n\n`;
+    await writeText(
+      path.join(outDir, "reasoning.md"),
+      header + meta.reasoning.join("\n\n"),
+    );
+  }
+
   // Status thread
   if (recorder.statusThread) {
     await writeText(
@@ -302,6 +337,19 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
       findingRejected: meta.findingRejected,
       confidence: meta.confidence,
       parseFailed: meta.parseFailed,
+      // Reasoning chunk count + total char count surface here
+      // even when the content is not materialised to a file
+      // (production, where reasoning stays in memory only).
+      // Operators glancing at manifest.json can tell whether the
+      // narrator produced reasoning without opening reasoning.md.
+      reasoningChunks:
+        Array.isArray(meta.reasoning) && meta.reasoning.length > 0
+          ? meta.reasoning.length
+          : 0,
+      reasoningChars:
+        Array.isArray(meta.reasoning) && meta.reasoning.length > 0
+          ? meta.reasoning.reduce((n, s) => n + s.length, 0)
+          : 0,
     },
     octokitCalls: recorder.calls,
   };

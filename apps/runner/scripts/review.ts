@@ -407,6 +407,16 @@ async function main() {
   // narrate stage (state is null).
   const walkthroughCoverageGaps: string[] =
     finalState?.coverageGaps || [];
+  // Reasoning content emitted by the narrator model. Empty
+  // when the model has reasoning disabled (most models
+  // today) or when BOOP_DEBUG was not set on the runner. The
+  // artifact writer only materialises `reasoning.md` when
+  // both debug=true and reasoning has content.
+  const reasoning: string[] = finalState?.review?.reasoning || [];
+  // BOOP_DEBUG=1 surfaces the operator's intent to audit
+  // the model's reasoning. Read it from the env directly
+  // (the runner's Ctx.debug is also 1 but stays internal).
+  const debug = !!env.BOOP_DEBUG;
 
   // First pass: write the static pieces (manifest, summary,
   // status, inlines, telemetry). The dir is initialised here so
@@ -426,6 +436,7 @@ async function main() {
         new Date(finishedAt).getTime() - new Date(startedAt).getTime(),
       model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
       toolsEnabled: process.env.BOOP_TOOLS_ENABLED !== "0",
+      debug,
       inlineCount: recorder.inlines.length,
       findingEmitted: findingsPosted.length + rejectedFindings.length,
       findingPosted: findingsPosted.length,
@@ -434,6 +445,7 @@ async function main() {
       parseFailed,
       outDir,
       reviewId,
+      reasoning: reasoning.length > 0 ? reasoning : undefined,
     },
     recorder,
     walkthrough,
@@ -523,6 +535,7 @@ async function main() {
         new Date(finishedAt).getTime() - new Date(startedAt).getTime(),
       model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
       toolsEnabled: process.env.BOOP_TOOLS_ENABLED !== "0",
+      debug,
       inlineCount: recorder.inlines.length,
       findingEmitted: findingsPosted.length + rejectedFindings.length,
       findingPosted: findingsPosted.length,
@@ -531,6 +544,7 @@ async function main() {
       parseFailed,
       outDir,
       reviewId,
+      reasoning: reasoning.length > 0 ? reasoning : undefined,
     },
     recorder,
     walkthrough,

@@ -34,6 +34,7 @@ function makeFakeCallModel({
   error,
   abortable = false,
   toolCalls = [],
+  reasoning = [],
 } = {}) {
   let captured = null;
   const sent = { calls: [] };
@@ -97,6 +98,20 @@ function makeFakeCallModel({
       // getToolCalls() and reports stepCount = toolCalls.length
       // + 1 (the final text response is one more turn).
       getToolCalls: async () => toolCalls,
+      // Reasoning deltas. When the fake is constructed with a
+      // `reasoning` array, getReasoningStream() yields each
+      // entry as a separate string delta (matching the SDK's
+      // per-chunk contract). Tests that want reasoning
+      // populated pass `reasoning: ["chunk1", "chunk2"]`;
+      // tests without reasoning get the SDK's no-op
+      // (undefined function, which callOpenRouter handles).
+      ...(reasoning.length > 0
+        ? {
+            getReasoningStream: async function* () {
+              for (const delta of reasoning) yield delta;
+            },
+          }
+        : {}),
     };
     return result;
   };
@@ -368,6 +383,64 @@ test("extractUsage accepts the SDK camelCase cost_details shape (QUB-105)", () =
   assert.equal(out.server_tool_calls_executed, 0);
   assert.equal(out.server_tool_calls_requested, 0);
   assert.equal(out.request_id, "chatcmpl-direct");
+});
+
+test("callOpenRouter captures reasoning content from getReasoningStream", async () => {
+  // Models with reasoning enabled (deepseek-v4-flash-0731 with
+  // reasoning_effort>0, o1/o3, claude extended thinking) emit
+  // reasoning as separate output items. The SDK surfaces them
+  // via getReasoningStream() and the runner collects each
+  // delta into CallResult.reasoning so the artifact writer
+  // can materialize them to reasoning.md (BOOP_DEBUG=1).
+  const value = makeAssistantResponse();
+  const { fn: callModel } = makeFakeCallModel({
+    response: value,
+    reasoning: [
+      "First, let me check the path:line of the inline.\n",
+      "The expert pin is at handler.go:1212 but the inline chose :1229.\n",
+      "That's a different line; the reconciler should rewrite the table.\n",
+    ],
+  });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.deepEqual(result.reasoning, [
+    "First, let me check the path:line of the inline.\n",
+    "The expert pin is at handler.go:1212 but the inline chose :1229.\n",
+    "That's a different line; the reconciler should rewrite the table.\n",
+  ]);
+});
+
+test("callOpenRouter omits reasoning field when no reasoning stream is exposed", async () => {
+  // Most models today don't produce reasoning content; the
+  // SDK may not expose getReasoningStream at all. The runner
+  // should not set CallResult.reasoning in that case so the
+  // artifact doesn't carry an empty array.
+  const value = makeAssistantResponse();
+  const { fn: callModel } = makeFakeCallModel({ response: value });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.equal(result.reasoning, undefined);
+});
+
+test("callOpenRouter tolerates getReasoningStream throwing mid-stream", async () => {
+  // A malformed reasoning stream (e.g. the SDK throwing on
+  // the second delta) must not abort the call. The runner
+  // captures whatever deltas arrived before the throw and
+  // continues with text + tool calls. The QUB-<next: future
+  // flag> contract: reasoning content is best-effort, not
+  // part of the response contract.
+  const value = makeAssistantResponse();
+  const callModel = (_request, _options) => ({
+    getText: async () => "ok",
+    getResponse: async () => value,
+    getToolCalls: async () => [],
+    getReasoningStream: async function* () {
+      yield "first chunk arrives cleanly";
+      throw new Error("stream blew up on the second delta");
+    },
+  });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.deepEqual(result.reasoning, ["first chunk arrives cleanly"]);
+  // The text + tool-call surface is unaffected.
+  assert.equal(result.text, "ok");
 });
 
 test("callOpenRouter surfaces isByok and server_tool_use_details (QUB-105)", async () => {

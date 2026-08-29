@@ -420,6 +420,20 @@ export type Review = {
   // structured block" rather than a silent failure.
   // Optional — older runners don't populate it.
   _rawLlmOutput?: string;
+  // Reasoning content the model emitted alongside its
+  // final text. Populated only when the model has
+  // reasoning enabled (deepseek-v4-flash-0731 with
+  // reasoning_effort>0, o1/o3, claude with extended
+  // thinking, etc.) and the SDK surfaces the
+  // `getReasoningStream()` deltas. Each entry is one
+  // reasoning chunk as it arrived on the stream. The
+  // artifact writer materialises this to `reasoning.md`
+  // on the local CLI; production posts the count to
+  // the dashboard (the content itself stays in the
+  // runner's memory and is not POSTed to keep the
+  // artifact size bounded). Empty / absent when the
+  // model did not produce reasoning.
+  reasoning?: string[];
 };
 
 export type InlineComment = {
@@ -592,6 +606,32 @@ export type CallResult = {
   requestId?: string;
   durationMs: number;
   stepCount: number;
+  // Pre-call prompt-token estimate (o200k_base BPE). The
+  // post-call `usage.inputTokens` is the model's
+  // authoritative count; this estimate lets the runner log
+  // a token count inline with the "sending completion"
+  // line so an operator triaging a huge prompt sees the
+  // size before the network round-trip completes. Set on
+  // every call (a one-line BPE count; the encoder is
+  // memoized across calls). For non-OpenAI models this is
+  // approximate — typically within 5-15% of the model's
+  // own tokenizer.
+  promptTokens?: number;
+  // Reasoning content emitted by the model on this call. The
+  // OpenRouter Responses API surfaces reasoning as a separate
+  // output item type ("reasoning"); deepseek-v4-flash-0731 and
+  // other thinking-enabled models populate this when reasoning
+  // effort is non-zero. Each entry is one reasoning chunk as it
+  // arrived on the stream (one chunk per reasoning item — the
+  // SDK emits them as separate deltas). Empty array when the
+  // model did not produce reasoning. Populated only when the
+  // SDK exposes reasoning content (today: all responses API
+  // models that opt in to reasoning_effort). For local runs,
+  // the BOOP_DEBUG=1 flag logs each chunk to the run log; the
+  // local-review CLI writes the array to the artifact under
+  // `reasoning.md` so an operator can audit why the model
+  // chose the path it did.
+  reasoning?: string[];
 };
 
 // --- OpenRouter orchestrator result -------------------------------------
