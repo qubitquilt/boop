@@ -2094,17 +2094,23 @@ test("runOpenCodeSkill posts status review and logs the SDK path", async () => {
   assert.equal(startLog.meta.toolCount, 0);
 });
 
-test("runOpenCodeSkill returns empty telemetry on SDK call failure", async () => {
+test("runOpenCodeSkill throws on non-Abort SDK errors (workflow's try/catch synthesises partial-failure review)", async () => {
+  // Q1 2026: pre-fix the orchestrator returned an empty Review
+  // with parseError set, which the summaryGate then rejected,
+  // killing the run before inlinesStage could post the experts'
+  // findings (the boop-214-v2-6 incident: the narrator hit
+  // HTTP402 in-flight-budget-exceeded and the 4 valid findings
+  // never reached GitHub). Post-fix: the orchestrator throws
+  // on non-Abort errors so the workflow's narrateSubStage
+  // try/catch fires and buildNarratorFailureReview posts a
+  // partial-failure body + inline comments derived from the
+  // findings.
   const deps = makeSdkDeps(null, new Error("network blip"));
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
-  // Empty summary, low confidence, telemetry zero — the dashboard
-  // still gets a row, the postReview step refuses to post.
-  assert.equal(review.summary, "");
-  assert.equal(review.confidence, "low");
-  assert.equal(review.telemetry.inputTokens, 0);
-  assert.equal(review.telemetry.outputTokens, 0);
-  assert.equal(review.telemetry.costUsd, 0);
-  assert.equal(review.telemetry.provider, "openrouter");
+  await assert.rejects(
+    () => runOpenCodeSkill("api-key", SDK_BASE_CTX, deps),
+    /network blip/,
+    "non-Abort SDK errors must propagate so the workflow can synthesise a partial-failure Review",
+  );
 });
 
 test("runOpenCodeSkill throws when the SDK call is aborted (timeout)", async () => {

@@ -105,9 +105,18 @@ export async function runOpenCodeSkill(
     if (killed) {
       throw new Error(`openrouter run exceeded ${OPENCODE_TIMEOUT_MS / 60000}-min timeout`);
     }
-    const review = parseReviewOutput("");
-    review.parseError = review.parseError || "sdk call failed";
-    return { ...review, telemetry: buildTelemetry(null, err) };
+    // Non-abort SDK errors (HTTP402 in-flight budget exhausted,
+    // network failures, model refusal, etc.) — throw so the
+    // workflow's narrateSubStage try/catch fires and the
+    // partial-failure placeholder path synthesises a Review
+    // from the experts' valid findings. Pre-fix the catch
+    // below returned an empty Review with parseError set,
+    // which the summaryGate then rejected, killing the run
+    // before inlinesStage could post the findings to GitHub
+    // (the boop-214-v2-6 incident). Throwing is the bridge
+    // between "the SDK failed" and "the experts' findings
+    // still ship to the author."
+    throw err;
   }
 
   const review = parseReviewOutput(callResult.text);
