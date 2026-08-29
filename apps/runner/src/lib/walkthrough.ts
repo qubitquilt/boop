@@ -261,12 +261,36 @@ export function looksLikeDiffRefusal(text: string): boolean {
 // The narrator surfaces these in the TL;DR so the author
 // knows what *was not* covered — silence on a file is
 // indistinguishable from "the audit approved it" today.
+//
+// The runner also injects per-expert failure reasons here
+// (a partial-dispatch outcome) so the author sees
+// "expert X skipped: <reason>" instead of a review that
+// silently dropped an expert. The boop-210-6 incident:
+// api-design was in the dispatcher's pool but had no lens
+// file mapped; the entire review aborted and no findings
+// were posted. Post-fix, the surviving experts' findings
+// are posted and the gap list tells the author which
+// lenses were skipped.
 export function walkthroughCoverageGaps(ctx: Ctx, deps: Deps): string[] {
   const gaps: string[] = [];
   if (ctx.rtkDisabled) {
     gaps.push(
       "rtk compression was disabled for this run; file-level reads fell back to raw fs and may have missed context outside the diff",
     );
+  }
+  // `failedExperts` is populated by the dispatch stage
+  // when one or more experts threw (missing lens file,
+  // LLM 5xx, parse failure). Read it off the deps so the
+  // helper stays a pure function of (ctx, deps).
+  const failed = (deps as { failedExperts?: Array<{ name: string; err: unknown }> })
+    .failedExperts;
+  if (Array.isArray(failed)) {
+    for (const f of failed.slice(0, 6)) {
+      const reason = String(
+        f.err instanceof Error ? f.err.message : f.err,
+      ).slice(0, 200);
+      gaps.push(`expert ${f.name} skipped: ${reason}`);
+    }
   }
   return gaps;
 }

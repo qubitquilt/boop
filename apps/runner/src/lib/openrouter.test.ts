@@ -1100,6 +1100,24 @@ test("parseReviewOutput rejects tool-call hallucination (PR #180)", () => {
       "medium",
       "=== END ===",
     ].join("\n"),
+    // DeepSeek DSML tool-call wrapper. The 2026-08-29 boop-210-7
+    // incident: deepseek-v4-flash-0731 emitted
+    // `<｜DSML｜tool_calls>\n<｜DSML｜invoke name="run_command">...`
+    // as its entire completion, with no structured block. The
+    // full-width `｜` (U+FF5C) is the byte the model emits.
+    [
+      "=== SUMMARY ===",
+      "<｜DSML｜tool_calls>",
+      '<｜DSML｜invoke name="run_command">',
+      '<｜DSML｜parameter name="command" string="true">',
+      "cd /tmp/repo && sed -n '1,5p' apps/x.go",
+      "</｜DSML｜parameter>",
+      "</｜DSML｜invoke>",
+      "=== INLINE COMMENTS ===",
+      "=== CONFIDENCE ===",
+      "medium",
+      "=== END ===",
+    ].join("\n"),
   ];
   for (const out of cases) {
     const r = parseReviewOutput(out);

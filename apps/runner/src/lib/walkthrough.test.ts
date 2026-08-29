@@ -444,3 +444,57 @@ test("generateWalkthrough logs a 'refusal detected' line for diagnosis", async (
   const refusal = logCalls.find((l) => l.msg === "refusal detected; using placeholder");
   assert.ok(refusal, "expected a 'refusal detected' log line");
 });
+
+// --- walkthroughCoverageGaps ------------------------------------------
+
+// The dispatch stage populates `deps.failedExperts` when one or
+// more experts threw. The narrator sees these via
+// coverageGaps in its prompt, so authors know which lenses
+// were skipped. Pre-fix the gaps list only carried "rtk
+// disabled"; a partial-dispatch outcome was silently absorbed
+// by the workflow. Post-fix, every skipped expert shows up
+// in the TL;DR.
+
+test("walkthroughCoverageGaps: empty when no gaps", async () => {
+  const { walkthroughCoverageGaps } = await import("./walkthrough.ts");
+  const gaps = walkthroughCoverageGaps({ rtkDisabled: false } as never, {});
+  assert.deepEqual(gaps, []);
+});
+
+test("walkthroughCoverageGaps: rtk-disabled gap is preserved", async () => {
+  const { walkthroughCoverageGaps } = await import("./walkthrough.ts");
+  const gaps = walkthroughCoverageGaps({ rtkDisabled: true } as never, {});
+  assert.equal(gaps.length, 1);
+  assert.match(gaps[0]!, /rtk compression was disabled/);
+});
+
+test("walkthroughCoverageGaps: failed experts surface as gaps (boop-210-6)", async () => {
+  // The boop-210-6 incident: api-design had no lens file;
+  // error-handling and test-quality succeeded. Pre-fix the
+  // entire dispatch aborted. Post-fix the surviving experts'
+  // findings are posted AND the narrator's TL;DR tells the
+  // author which experts were skipped.
+  const { walkthroughCoverageGaps } = await import("./walkthrough.ts");
+  const deps = {
+    failedExperts: [
+      { name: "api-design", err: new Error("expert api-design has no lens file mapped") },
+    ],
+  };
+  const gaps = walkthroughCoverageGaps({ rtkDisabled: false } as never, deps as never);
+  assert.equal(gaps.length, 1);
+  assert.match(gaps[0]!, /expert api-design skipped/);
+  assert.match(gaps[0]!, /no lens file mapped/);
+});
+
+test("walkthroughCoverageGaps: rtk-disabled + failed experts both surface", async () => {
+  const { walkthroughCoverageGaps } = await import("./walkthrough.ts");
+  const deps = {
+    failedExperts: [
+      { name: "regression-hunter", err: new Error("LLM 5xx") },
+    ],
+  };
+  const gaps = walkthroughCoverageGaps({ rtkDisabled: true } as never, deps as never);
+  assert.equal(gaps.length, 2);
+  assert.ok(gaps.some((g) => /rtk compression/.test(g)));
+  assert.ok(gaps.some((g) => /expert regression-hunter/.test(g)));
+});

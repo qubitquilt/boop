@@ -38,7 +38,7 @@
 // concerns. The real classifier is the fix.
 
 import type { Ctx, Deps, Classification } from "../types.ts";
-import { reviewRange, assertSafeRef } from "./security.ts";
+import { reviewRange, assertSafeRef, assertSafeSha } from "./security.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
 
 // The PR type vocabulary. The dispatch sub-stage (QUB-95)
@@ -192,29 +192,47 @@ async function ensureMergeBase(
   if (!/no merge base/i.test(msg)) {
     return false;
   }
-  if (!ctx.prBaseRef) {
+  if (!ctx.prBaseRef || !ctx.prHeadSha) {
     return false;
   }
   // Defense in depth: assertSafeRef already vetted ctx.prBaseRef
   // when reviewRange built the diff string. Re-asserting here
   // costs nothing and protects against a future Ctx mutation.
   let baseRef: string;
+  let headSha: string;
   try {
     baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
+    headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
   } catch {
     return false;
   }
   try {
+    // Deepen BOTH refs. The boop-210 incident (2026-08-29): the
+    // base-ref-only fetch extended `origin/main` to depth 500, but
+    // the head SHA's own shallow boundary (200 commits from cloneRepo)
+    // still clipped the head's history. The merge base sits at the
+    // intersection of both ref chains — fetching the base alone leaves
+    // the head half-clipped and the merge base stays unreachable.
+    // Fetching the head SHA at the same depth brings its history up
+    // to meet the base.
     await deps.execFile!(
       "git",
-      ["fetch", "--depth", String(MERGE_BASE_FETCH_DEPTH), "origin", baseRef],
+      [
+        "fetch",
+        "--depth",
+        String(MERGE_BASE_FETCH_DEPTH),
+        "origin",
+        baseRef,
+        headSha,
+      ],
       { cwd: repoDir, timeout: MERGE_BASE_FETCH_TIMEOUT_MS },
     );
-    deps.log?.("classify", "merge-base fetch succeeded", { baseRef });
+    deps.log?.("classify", "merge-base fetch succeeded", { baseRef, headSha });
     return true;
   } catch (fetchErr) {
     deps.log?.("classify", "merge-base fetch failed", {
       baseRef,
+      headSha,
       err: String(fetchErr instanceof Error ? fetchErr.message : fetchErr),
     });
     return false;

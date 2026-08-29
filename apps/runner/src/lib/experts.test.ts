@@ -127,9 +127,19 @@ test("runExperts runs the named experts in parallel", async () => {
   }
 });
 
-test("runExperts throws on an unknown expert name", async () => {
+test("runExperts throws on an unknown expert name (registry guard)", async () => {
+  // An unknown expert name is a programmer / config error
+  // (the registry, the meta-reviewer's reDispatch list, or
+  // the CLI got the spelling wrong) — not a runtime
+  // condition the partial-failure path is meant to absorb.
+  // runExperts validates names up-front against the registry
+  // and throws so the workflow's gate-and-retry machinery
+  // marks the run as failed and the operator sees the
+  // misconfiguration. The lens-file-missing case is the
+  // planned gap and is handled separately inside
+  // defaultExpert (see "missing-lens graceful skip" test).
   await assert.rejects(
-    () => runExperts(["does-not-exist"], {}, {}),
+    () => runExperts(["does-not-exist"], {}, { log: () => {}, errlog: () => {} }),
     /unknown expert/,
   );
 });
@@ -164,6 +174,65 @@ test("runExperts concatenates findings from every expert", async () => {
   const expertNames = findings.map((f) => f.expert);
   assert.ok(expertNames.includes("regression-hunter"));
   assert.ok(expertNames.includes("test-quality"));
+});
+
+test("runExperts returns partial results when one expert throws", async () => {
+  // The boop-210-6 incident: classifier dispatched
+  // [api-design, error-handling, test-quality]; api-design
+  // threw ("no lens file mapped"); the entire dispatch
+  // aborted and the other two experts' findings were lost.
+  // Post-fix: a single throw is captured in `failed` and
+  // the surviving experts' findings are returned. A partial
+  // review beats no review.
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    expertOverrides: {
+      "api-design": async () => {
+        throw new Error("expert api-design has no lens file mapped");
+      },
+      "error-handling": async () => ({
+        findings: [
+          { id: "e1", expert: "error-handling", severity: "follow-up", title: "EH", body: "eh" },
+        ],
+      }),
+      "test-quality": async () => ({
+        findings: [
+          { id: "t1", expert: "test-quality", severity: "follow-up", title: "TQ", body: "tq" },
+        ],
+      }),
+    },
+  };
+  const { findings, failed } = await runExperts(
+    ["api-design", "error-handling", "test-quality"],
+    {},
+    deps,
+  );
+  assert.equal(findings.length, 2, "successful experts contribute findings");
+  const ids = findings.map((f) => f.id);
+  assert.ok(ids.includes("e1"));
+  assert.ok(ids.includes("t1"));
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0]?.name, "api-design");
+  assert.match(String(failed[0]?.err), /no lens file mapped/);
+});
+
+test("pickExperts filters out experts that have no lens file mapped", async () => {
+  // Defense in depth: if api-design is registered with
+  // `lens: null`, pickExperts must NOT include it in the
+  // picked list. The dispatcher is also resilient (graceful
+  // skip when EXPERT_TO_LENS is missing), but filtering at
+  // pick time keeps the dispatch log honest — no "expert
+  // skipped" line for experts we already knew were missing.
+  //
+  // This test is currently a regression guard for the
+  // registry state. If a future PR removes api-design's
+  // TODO marker and gives it a real lens, the `feature`
+  // pick should grow back to three experts.
+  const picked = pickExperts({ type: "feature" });
+  assert.ok(!picked.includes("api-design"), `pickExperts(feature) must filter api-design; got: ${picked}`);
+  assert.ok(picked.includes("error-handling"));
+  assert.ok(picked.includes("test-quality"));
 });
 
 // --- gather ------------------------------------------------------------

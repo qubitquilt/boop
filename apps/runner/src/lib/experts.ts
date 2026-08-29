@@ -82,7 +82,14 @@ const PR_TYPE_EXPERTS: Record<string, string[]> = {
 
 export function pickExperts(classification: Classification | null | undefined): string[] {
   const type = (classification && classification.type) || "unknown";
-  return PR_TYPE_EXPERTS[type] ?? PR_TYPE_EXPERTS["unknown"]!;
+  const picked = PR_TYPE_EXPERTS[type] ?? PR_TYPE_EXPERTS["unknown"]!;
+  // Filter out experts that have no lens file mapped. The
+  // registry can list an expert with `lens: null` while the
+  // lens file is being written; the dispatcher now silently
+  // skips such experts. Filtering here keeps the dispatch
+  // log honest (no "expert skipped" line for experts we
+  // already knew were missing).
+  return picked.filter((name) => EXPERT_TO_LENS[name]);
 }
 
 export const EXPERT_POOL: Record<string, ExpertFn> = Object.fromEntries(
@@ -172,9 +179,18 @@ async function defaultExpert(
 ): Promise<ExpertResult> {
   const lensFile = EXPERT_TO_LENS[name];
   if (!lensFile) {
-    throw new Error(
-      `expert "${name}" has no lens file mapped; update EXPERTS in lib/experts/registry.ts`,
-    );
+    // Graceful skip rather than throw. The dispatcher (runExperts)
+    // treats a missing-lens result as zero findings and the
+    // workflow continues with whatever the other experts return.
+    // Pre-fix: this throw aborted the whole dispatch on a
+    // misconfigured registry, losing findings from experts that
+    // did succeed. The runner log records the skip so the
+    // dashboard can surface it as a routing config gap.
+    deps.log?.("expert", `${name} skipped: no lens file mapped`, {
+      expert: name,
+      registry: "EXPERTS in lib/experts/registry.ts",
+    });
+    return { findings: [], telemetry: null };
   }
   const configSrc = deps?.paths?.configSrc || "/home/opencode/.config/opencode";
   const lensPath = `${configSrc}/skills/boop/agents/${lensFile}.md`;
@@ -306,14 +322,38 @@ export async function runExperts(
   ctx: Ctx,
   deps: Deps,
   shared: ExpertShared = {},
-): Promise<{ findings: Finding[]; lensTelemetry: LensTelemetry[] }> {
+): Promise<{ findings: Finding[]; lensTelemetry: LensTelemetry[]; failed: Array<{ name: string; err: unknown }> }> {
   if (!Array.isArray(names) || names.length === 0) {
-    return { findings: [], lensTelemetry: [] };
+    return { findings: [], lensTelemetry: [], failed: [] };
+  }
+  // Validate every name up-front. An unknown expert name is a
+  // programmer / config error (the registry, the
+  // meta-reviewer's reDispatch list, or the CLI got the
+  // spelling wrong) — not a runtime condition the partial-
+  // failure path is meant to absorb. Throw so the workflow's
+  // gate-and-retry machinery marks the run as failed and the
+  // operator sees the misconfiguration. The lens-file-
+  // missing case is the planned gap and is handled
+  // separately inside defaultExpert.
+  //
+  // We validate against EXPERT_POOL (the runtime lookup)
+  // rather than EXPERTS (the registry) so test code that
+  // monkey-patches the pool for fake experts doesn't have
+  // to keep two maps in sync.
+  for (const name of names) {
+    if (!Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)) {
+      throw new Error(`unknown expert: ${name}`);
+    }
   }
   const tasks = names.map((name) => {
     const fn = deps.expertOverrides?.[name] || EXPERT_POOL[name];
     if (!fn) {
-      throw new Error(`unknown expert: ${name}`);
+      // The expert is registered (passes the up-front check)
+      // but has no function bound. Treat as a partial
+      // failure so a single misconfigured entry doesn't
+      // abort the whole dispatch.
+      deps.log?.("expert", `${name} skipped: no function in pool`, { expert: name });
+      return Promise.resolve({ name, ok: false as const, err: new Error(`unknown expert: ${name}`) });
     }
     return Promise.resolve()
       .then(() => fn(ctx, deps, shared))
@@ -321,16 +361,7 @@ export async function runExperts(
       .catch((err) => ({ name, ok: false as const, err }));
   });
   const results = await Promise.all(tasks);
-  const failed = results.filter((r) => !r.ok);
-  if (failed.length > 0) {
-    const failedNames = failed.map((f) => f.name).join(", ");
-    const first = failed[0]?.err;
-    const wrapped: Error & { failed?: Array<{ name: string; err: unknown }> } = new Error(
-      `expert dispatch failed for: ${failedNames} (first: ${String(first instanceof Error ? first.message : first)})`,
-    );
-    wrapped.failed = failed.map((f) => ({ name: f.name, err: f.err }));
-    throw wrapped;
-  }
+  const failed = results.filter((r): r is { name: string; ok: false; err: unknown } => !r.ok);
   const findings: Finding[] = [];
   const lensTelemetry: LensTelemetry[] = [];
   for (const r of results) {
@@ -360,7 +391,28 @@ export async function runExperts(
       }
     }
   }
-  return { findings, lensTelemetry };
+  // Surface failed experts as a structured field rather than
+  // throwing. The workflow's dispatch stage logs the list and
+  // continues with whatever findings the surviving experts
+  // produced — a partial review is better than no review.
+  // The dashboard's "expert reliability" panel reads
+  // state.failedExperts (mirrored from this return value).
+  if (failed.length > 0) {
+    const failedSamples = failed.slice(0, 5).map((f) => ({
+      name: f.name,
+      err: String(f.err instanceof Error ? f.err.message : f.err),
+    }));
+    deps.log?.("expert", "partial dispatch", {
+      succeeded: results.length - failed.length,
+      failed: failed.length,
+      samples: failedSamples,
+    });
+  }
+  return {
+    findings,
+    lensTelemetry,
+    failed: failed.map((f) => ({ name: f.name, err: f.err })),
+  };
 }
 
 export const defaultMetaReview: MetaReviewFn = async (

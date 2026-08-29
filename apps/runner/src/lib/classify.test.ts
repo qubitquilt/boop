@@ -227,18 +227,21 @@ test("defaultClassify falls back to unknown/low when git diff fails (no clone / 
   assert.equal(result.confidence, "low");
 });
 
-test("defaultClassify recovers from shallow-clone 'no merge base' by deepening the base ref", async () => {
+test("defaultClassify recovers from shallow-clone 'no merge base' by deepening both refs", async () => {
   // PRs whose shallow-clone history does not include the merge
   // base (deepseek-v4-flash-0731 local-run on 905245b, the
   // 2026-08-29 qubitquilt/boop#210 incident) used to fall
   // through to `unknown/low` and collapse the dispatcher to the
-  // two-lens default. The fix deepens the base ref on demand
-  // and retries the diff once. This test pins the recovery
-  // shape: first call to `git diff --name-only` throws with
-  // `no merge base`; the classifier then issues a
-  // `git fetch --depth <N> origin <baseRef>`; the second
-  // `git diff --name-only` call succeeds and the LLM is asked
-  // for the type.
+  // two-lens default. The fix deepens BOTH refs on demand (base
+  // ref + head SHA) and retries the diff once. Deepening the
+  // base ref alone is not enough — the head SHA's own shallow
+  // boundary still clips its history and the merge base sits at
+  // the intersection of both ref chains. This test pins the
+  // recovery shape: first call to `git diff --name-only` throws
+  // with `no merge base`; the classifier then issues a
+  // `git fetch --depth <N> origin <baseRef> <headSha>`; the
+  // second `git diff --name-only` call succeeds and the LLM is
+  // asked for the type.
   const ctx = {
     openrouterModel: "minimax/minimax-m3",
     prBaseRef: "main",
@@ -277,8 +280,12 @@ test("defaultClassify recovers from shallow-clone 'no merge base' by deepening t
   // Recovery must run before the retry: one `git fetch --depth`
   // call between the failing diff and the succeeding retry.
   const fetchCall = calls.find((c) => c[0] === "fetch");
-  assert.ok(fetchCall, "expected a git fetch call to deepen the base ref");
+  assert.ok(fetchCall, "expected a git fetch call to deepen the refs");
   assert.ok(fetchCall.includes("main"), "fetch must target the PR base ref");
+  assert.ok(
+    fetchCall.includes("0123456789abcdef0123456789abcdef01234567"),
+    "fetch must also target the PR head SHA — deepening the base alone leaves the head half-clipped (boop-210)",
+  );
   const nameOnlyCount = calls.filter((c) => c.includes("--name-only")).length;
   assert.equal(nameOnlyCount, 2, "expected one initial + one retry diff call");
 });
