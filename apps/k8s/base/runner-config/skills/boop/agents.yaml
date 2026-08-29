@@ -25,35 +25,56 @@
 # `temperature` is the OpenRouter sampling temperature (0-2).
 # Omit it to use the model's own default.
 #
-# Everything below is commented out on purpose: the file ships
-# with no overrides so the existing behavior (single
-# OPENROUTER_MODEL for every call) is preserved until an
-# operator intentionally tunes a role.
+# Per-role / per-expert BOOP_AGENT_* env vars on the runner Job
+# override these values; the env layer wins because .env.local on
+# a workstation is the highest-precedence source. Use the env
+# vars for one-off debugging; edit this file for fleet-wide
+# changes that ArgoCD should sync.
 
-# walkthrough:
-#   model: anthropic/claude-3.5-haiku
-#   temperature: 0.2
-#
-# narrator:
-#   model: anthropic/claude-3.5-sonnet
-#   temperature: 0.3
-#
-# ste_polisher:
-#   model: anthropic/claude-3.5-haiku
-#   temperature: 0.1
-#
-# experts:
-#   regression-hunter:
-#     model: anthropic/claude-3.5-sonnet
-#     temperature: 0.2
-#   test-quality:
-#     model: anthropic/claude-3.5-sonnet
-#   api-design:
-#     model: anthropic/claude-3.5-sonnet
-#   error-handling:
-#     model: anthropic/claude-3.5-sonnet
-#   design-pattern:
-#     model: anthropic/claude-3.5-sonnet
-#   readability:
-#     model: anthropic/claude-3.5-haiku
-#     temperature: 0.4
+walkthrough:
+  model: deepseek/deepseek-v4-flash-0731
+  temperature: 0.2
+
+narrator:
+  model: z-ai/glm-5.2
+  temperature: 0.3
+
+ste_polisher:
+  model: deepseek/deepseek-v4-flash-0731
+  temperature: 0.1
+
+experts:
+  # Deep lens = hardest expert; reasoning-on matters here.
+  # GLM-5.2 supports reasoning_effort=xhigh (the deepest in
+  # the roster) and earns the per-call cost on the bug-scenario
+  # trace work.
+  regression-hunter:
+    model: z-ai/glm-5.2
+    temperature: 0.2
+
+  # Reasoning-class but ~3x cheaper than GLM-5.2. Reads fixtures
+  # and reports against the actual scenario; structured reasoning
+  # matters more than synthesis quality here.
+  test-quality:
+    model: tencent/hy3
+    temperature: 0.2
+
+  # Same profile as test-quality: threading + race conditions
+  # + silent-fallback audit.
+  error-handling:
+    model: tencent/hy3
+    temperature: 0.2
+
+  # Mechanical lenses — naming, structure, idioms. Cheapest
+  # model is fine; reasoning burns tokens for no quality gain.
+  design-pattern:
+    model: deepseek/deepseek-v4-flash-0731
+    temperature: 0.3
+
+  api-design:
+    model: deepseek/deepseek-v4-flash-0731
+    temperature: 0.3
+
+  readability:
+    model: deepseek/deepseek-v4-flash-0731
+    temperature: 0.3
