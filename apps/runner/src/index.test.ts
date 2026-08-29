@@ -42,10 +42,24 @@ const fakeSecrets = {
   "/fake/openrouter": "sk-fake-openrouter-key",
 };
 
+// The STE polisher's system prompt lives in the same
+// ConfigMap mount as the lens files. The integration test
+// fixture's fakeFs returns a stub body so the polisher's
+// loadPolisherSystem read succeeds and the runner skips
+// the loop on its own terms (or runs the loop, depending
+// on what the test's runOpenCodeSkill override returns).
+// Tests that want to drive the polisher loop pass their
+// own runSteLint override on the test call.
+const fakePolisherSystemPrompt =
+  "---\nname: ste-polisher\n---\n\n# STE polisher (test stub)\n\nRewrite only the offending spans.";
+
 function fakeFs() {
   return {
     readFile: async (p) => {
       if (fakeSecrets[p] !== undefined) return fakeSecrets[p];
+      if (typeof p === "string" && p.endsWith("/agents/ste-polisher.md")) {
+        return fakePolisherSystemPrompt;
+      }
       throw new Error(`unexpected read: ${p}`);
     },
     rm: async () => {},
@@ -1271,19 +1285,22 @@ test("run: parseFailed without telemetry is a no-op for the telemetry POST (QUB-
   );
 });
 
-test("run: parseFailed skips lens_telemetry POST when state.lensTelemetry is empty (QUB-131)", async () => {
+test("run: parseFailed posts orchestrator lens row alongside telemetry (QUB-131)", async () => {
   // The orchestrator populates state.lensTelemetry in
   // dispatchSubStage (one row per expert that returned
   // telemetry). The lens_telemetry POST is a no-op when the
   // array is empty — same no-op contract as the telemetry
   // POST helper. A parseFailed run that never reaches
   // dispatch (or whose expert fixture returns no telemetry)
-  // skips the POST.
+  // skips the per-expert rows, but still posts a synthetic
+  // "orchestrator" lens row derived from walkthrough +
+  // classify + narrate telemetry so the dashboard's
+  // "cost by stage" view sees the orchestrator's spend.
   //
   // The lens-batch code path itself is exercised by the
   // dashboard.test.ts unit tests; here we just verify the
-  // orchestrator doesn't accidentally POST an empty payload
-  // when the lens array is missing.
+  // orchestrator posts the synthetic row alongside the
+  // aggregate telemetry POST.
   const fetch = recordingFetch();
   const overrides = standardOverrides({
     fetchImpl: fetch,
@@ -1293,11 +1310,18 @@ test("run: parseFailed skips lens_telemetry POST when state.lensTelemetry is emp
   const lensPost = fetch.calls.find((c) =>
     c.url.includes("/api/runs/boop-test-job-1/lens_telemetry"),
   );
-  assert.equal(
+  assert.ok(
     lensPost,
-    undefined,
-    "lens_telemetry POST must be skipped when state.lensTelemetry is empty",
+    "lens_telemetry POST must land (orchestrator row) alongside telemetry",
   );
+  const body = JSON.parse(lensPost.opts.body);
+  assert.equal(
+    body.lenses.length,
+    1,
+    "exactly one lens row (orchestrator) when state.lensTelemetry is empty",
+  );
+  assert.equal(body.lenses[0].lens, "orchestrator");
+  assert.equal(body.lenses[0].cost_usd, 0.001234);
   // Telemetry POST still lands.
   const telemetryPost = fetch.calls.find((c) =>
     c.url.includes("/api/runs/boop-test-job-1/telemetry"),

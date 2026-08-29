@@ -57,7 +57,16 @@ import {
   runExperts,
 } from "./experts.ts";
 import { cloneRepo } from "./git.ts";
+import { killFilter } from "./kill_filter.ts";
 import { runOpenCodeSkill as defaultRunOpenCodeSkill } from "./openrouter.ts";
+import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
+import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
+import {
+  classifyPriorFindings,
+  fetchPriorFindings,
+  renderPriorFindingsBlock,
+} from "./prior_findings.ts";
+import { walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
   cleanupPriorReview as defaultCleanupPriorReview,
   makeOctokit,
@@ -65,6 +74,7 @@ import {
   postReview,
   postInlineComments,
 } from "./github.ts";
+import { inlineLocationKey } from "./github/markers.ts";
 import { readSecretFile } from "./security.ts";
 import {
   generateWalkthrough as defaultGenerateWalkthrough,
@@ -75,6 +85,7 @@ import type {
   Deps,
   GateResult,
   Overrides,
+  Review,
   State,
   Stage,
 } from "../types.ts";
@@ -96,8 +107,12 @@ type SubStageId =
   | "classify"
   | "dispatch"
   | "gather"
+  | "kill-filter"
+  | "prior-findings"
   | "meta-review"
-  | "narrate";
+  | "narrate"
+  | "ste-lint-mechanical"
+  | "ste-lint-polisher";
 
 export const STAGES: readonly Stage<MacroStageId>[] = [
   {
@@ -225,6 +240,30 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     run: gatherSubStage,
   },
   {
+    id: "kill-filter",
+    statusStage: null,
+    description:
+      "Mechanical pre-narrate gate. Drops orphan findings (no path:line), underweight bodies (< 5 words), and duplicate (path,line,lens) candidates (keeping the longer body). Survivors carry posted=true; rejections carry posted=false + rejected_reason. The runner POSTs both groups to the receiver so the dashboard's kill-filter ratio panel can compute emitted/kept per lens.",
+    input: "state.findings (post-gather)",
+    output: "state.findings (kill-filtered), state.rejectedFindings",
+    idempotent: true,
+    retryable: true,
+    gate: killFilterGate,
+    run: killFilterSubStage,
+  },
+  {
+    id: "prior-findings",
+    statusStage: null,
+    description:
+      "On a re-review (reviewNumber > 1), fetch the prior run's findings from the receiver and classify each as fixed / still-open / not-verifiable by comparing path:line against the new HEAD. The narrator prepends the result to the summary so the author sees whether their fix was acknowledged.",
+    input: "ctx (reviewNumber, previousHeadSha), state.findings",
+    output: "state.priorFindings, state.priorFindingsSummary",
+    idempotent: true,
+    retryable: true,
+    gate: priorFindingsGate,
+    run: priorFindingsSubStage,
+  },
+  {
     id: "meta-review",
     statusStage: null,
     description:
@@ -247,6 +286,30 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     retryable: true,
     gate: narrateGate,
     run: narrateSubStage,
+  },
+  {
+    id: "ste-lint-mechanical",
+    statusStage: null,
+    description:
+      "Run the mechanical STE linter (apps/runner/src/lib/ste-lint.ts) against the narrator's review. Records the report + drift count on state so the polisher stage and the dashboard can read them. No LLM call; deterministic. Always runs when a review was produced.",
+    input: "state.review",
+    output: "state.steDriftReport, state.steDriftCount",
+    idempotent: true,
+    retryable: true,
+    gate: steLintMechanicalGate,
+    run: steLintMechanicalSubStage,
+  },
+  {
+    id: "ste-lint-polisher",
+    statusStage: null,
+    description:
+      "Drive the dedicated STE polisher agent (apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md) in an adaptive loop until the drift count is at or below ctx.steMaxDrift, the loop plateaus (no improvement across two iterations), or the iteration budget is exhausted. On budget exhaustion the runner keeps the best draft seen so far. Skipped entirely when steLintEnabled=false or the mechanical report is already under the threshold.",
+    input: "state.review, state.steDriftReport, ctx.steMaxDrift, ctx.steMaxIterations",
+    output: "state.review (replaced when the polisher improves it), state.stePolisherIterations, state.stePolisherFinalDrift",
+    idempotent: false,
+    retryable: true,
+    gate: steLintPolisherGate,
+    run: steLintPolisherSubStage,
   },
 ] as const satisfies readonly Stage[];
 
@@ -505,21 +568,32 @@ async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateRe
 // --- macro-stage functions ----------------------------------------------
 
 async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
-  const GITHUB_APP_PRIVATE_KEY = await readSecretFile(
-    "GITHUB_APP_PRIVATE_KEY",
-    ctx.privateKeyPath,
-    deps.fs,
-  );
+  // Local-review mode: skip the App credential mint entirely.
+  // The runner is invoked from `bun run review`, the caller's
+  // makeOctokit override returns a recording fake Octokit, and
+  // the OpenRouter key comes from a file just like production.
+  // The handshake still loads the OpenRouter key (so the
+  // walker / walkthrough / expert calls have a working key) but
+  // skips mintInstallationToken because there's no App.
+  const localMode = !ctx.githubAppId;
+  let installationToken = "local";
+  if (!localMode) {
+    const GITHUB_APP_PRIVATE_KEY = await readSecretFile(
+      "GITHUB_APP_PRIVATE_KEY",
+      ctx.privateKeyPath,
+      deps.fs,
+    );
+    installationToken = await mintInstallationToken(
+      ctx.githubAppId,
+      GITHUB_APP_PRIVATE_KEY,
+      ctx.githubAppInstallationId,
+      deps,
+    );
+  }
   const OPENROUTER_API_KEY = await readSecretFile(
     "OPENROUTER_API_KEY",
     ctx.openrouterKeyPath,
     deps.fs,
-  );
-  const installationToken = await mintInstallationToken(
-    ctx.githubAppId,
-    GITHUB_APP_PRIVATE_KEY,
-    ctx.githubAppInstallationId,
-    deps,
   );
   state.installationToken = installationToken;
   state.openrouterApiKey = OPENROUTER_API_KEY;
@@ -530,7 +604,11 @@ async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state:
   if (typeof deps.setOctokit === "function") {
     deps.setOctokit(state.octokit);
   }
-  deps.log("auth", "minted installation token");
+  if (localMode) {
+    deps.log("auth", "local-review mode (no App mint)");
+  } else {
+    deps.log("auth", "minted installation token");
+  }
   await deps.postStatus("auth");
 }
 
@@ -555,6 +633,15 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   if (!state.review || !state.octokit) {
     throw new Error("summaryStage: missing review or octokit (gate should have caught this)");
   }
+  // Compute the inline keys here so postReview can enforce
+  // "summary may only reference inline findings" before
+  // the inlines stage actually posts. The keys come from
+  // the same source postInlineComments uses (the review's
+  // inlineComments), so this is a synchronous preview of
+  // what the inlines stage will land. The summary is
+  // posted before the inlines (so the author sees the
+  // summary first), but the placement check is local.
+  const inlineKeys = computeInlineKeySet(state.review.inlineComments);
   await postReview(
     state.octokit,
     state.review.summary,
@@ -562,6 +649,7 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     state.review.confidence,
     ctx,
     { log: deps.log, errlog: deps.errlog } as { log: Deps["log"]; errlog: Deps["errlog"] },
+    inlineKeys,
   );
   deps.log("done", "summary comment posted", {
     review_number: ctx.reviewNumber,
@@ -684,6 +772,75 @@ async function gatherSubStage(_ctx: Ctx, deps: Deps, overrides: Overrides, state
   });
 }
 
+async function killFilterGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function killFilterSubStage(
+  _ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const result = killFilter(state.findings || []);
+  state.findings = result.findings;
+  state.rejectedFindings = result.rejected;
+  deps.log("kill-filter", "applied mechanical gate", {
+    emitted: (state.findings || []).length + result.rejectedCount,
+    kept: result.keptCount,
+    rejected: result.rejectedCount,
+  });
+}
+
+async function priorFindingsGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function priorFindingsSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (ctx.reviewNumber <= 1) {
+    state.priorFindings = [];
+    state.priorFindingsSummary = {
+      total: 0,
+      fixed: 0,
+      stillOpen: 0,
+      notVerifiable: 0,
+      block: "",
+    };
+    deps.log("prior-findings", "skipped (first review)");
+    return;
+  }
+  const prior = await fetchPriorFindings(ctx, deps, deps.fetchImpl);
+  if (prior.length === 0) {
+    state.priorFindings = [];
+    state.priorFindingsSummary = {
+      total: 0,
+      fixed: 0,
+      stillOpen: 0,
+      notVerifiable: 0,
+      block: "",
+    };
+    deps.log("prior-findings", "no prior findings to classify");
+    return;
+  }
+  const classified = await classifyPriorFindings(prior, ctx, deps);
+  state.priorFindings = classified.findings;
+  state.priorFindingsSummary = {
+    ...classified.summary,
+    block: renderPriorFindingsBlock(classified.summary),
+  };
+  deps.log("prior-findings", "classified prior findings", {
+    total: classified.summary.total,
+    fixed: classified.summary.fixed,
+    stillOpen: classified.summary.stillOpen,
+    notVerifiable: classified.summary.notVerifiable,
+  });
+}
+
 async function metaReviewGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   return { ok: true };
 }
@@ -737,11 +894,19 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const walkthroughIsPlaceholder = walkthrough.startsWith(
     "(walkthrough unavailable",
   );
+  const priorBlock = state.priorFindingsSummary?.block || "";
+  const coverageGaps = walkthroughCoverageGaps(ctx, deps);
+  // Inject the prior-findings block into a Ctx the prompt
+  // builder can read. Ctx is shared across stages so we
+  // pass a copy, not a mutation.
+  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0
+    ? { ...ctx, priorFindingsBlock: priorBlock, coverageGaps }
+    : ctx;
   if (typeof overrides.runOpenCodeSkill === "function") {
     const skillFn = overrides.runOpenCodeSkill;
-    state.review = await skillFn(state.openrouterApiKey || "", ctx, deps);
+    state.review = await skillFn(state.openrouterApiKey || "", narrateCtx, deps);
   } else if (typeof overrides.narrate === "function") {
-    state.review = await overrides.narrate(findings, ctx, deps);
+    state.review = await overrides.narrate(findings, narrateCtx, deps);
   } else if (findings.length === 0) {
     deps.log("narrate", "placeholder used (0 findings)", {
       walkthrough_chars: walkthrough.length,
@@ -751,11 +916,10 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       findings,
       walkthrough,
       walkthroughIsPlaceholder,
-      ctx,
+      narrateCtx,
       deps,
     );
   } else {
-    const narrateCtx = { ...ctx, walkthrough, findings };
     state.review = await defaultRunOpenCodeSkill(
       state.openrouterApiKey || "",
       narrateCtx,
@@ -777,5 +941,138 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
           step_count: telemetry.stepCount,
         }
       : {}),
+  });
+}
+
+// computeInlineKeySet returns the set of (path, line)
+// placement keys for the review's inline comments. The
+// summary's path:line references are compared against
+// this set to enforce the inline-only rule (a path:line
+// in the summary with no matching inline is dropped).
+//
+// Lives here (not in comments.ts) because postReview is
+// called before postInlineComments in the stage order —
+// the runner pre-computes the keys from the same source
+// the inlines stage uses.
+function computeInlineKeySet(
+  comments: Review["inlineComments"] | undefined,
+): ReadonlySet<string> {
+  const set = new Set<string>();
+  if (!comments) return set;
+  for (const c of comments) {
+    if (!c || !c.path || !Number.isInteger(c.line)) continue;
+    set.add(inlineLocationKey(c));
+  }
+  return set;
+}
+
+// --- ste-lint-mechanical sub-stage --------------------------------------
+
+// ste-lint-mechanical runs the deterministic STE linter
+// (apps/runner/src/lib/ste-lint.ts) against the narrator's
+// review and records the report + drift count on state. The
+// stage is the "drift telemetry" path — the polisher stage
+// reads the count to decide whether to iterate.
+//
+// The stage is always safe to run when a review exists; it
+// never throws and never mutates state.review. A failed
+// review (parseError set) skips the stage so the dashboard
+// does not see drift counts from a broken review.
+async function steLintMechanicalGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.review) {
+    // No review = the narrate gate will reject; let the
+    // run fall through to summary so the macro stage's
+    // "summary parse failed" surface stays canonical.
+    return { ok: false, reason: "no review to lint" };
+  }
+  // A parse-failed review is still passable here — the
+  // mechanical lint produces a zero-length report and the
+  // polisher loop is short-circuited (no point polishing
+  // an empty summary). The macro summary stage remains
+  // the surface that rejects parse failures, so the
+  // dashboard reads a consistent "summary parse failed"
+  // reason across runs.
+  return { ok: true };
+}
+
+async function steLintMechanicalSubStage(
+  _ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const review = state.review;
+  if (!review) return;
+  const report = lintReview(review, "narrate");
+  const flat = summarizeLint(report);
+  state.steDriftReport = report;
+  state.steDriftCount = flat.length;
+  deps.log("ste-lint-mechanical", "drift counted", {
+    surfaces: report.length,
+    drift: flat.length,
+    sample: flat.slice(0, 5),
+  });
+}
+
+// --- ste-lint-polisher sub-stage ----------------------------------------
+
+// ste-lint-polisher drives the dedicated polisher agent
+// (apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md)
+// in an adaptive loop. The gate short-circuits when the
+// mechanical pass already cleared the threshold or the
+// operator disabled the loop (steLintEnabled=false). The
+// loop itself lives in apps/runner/src/lib/ste-lint-runner.ts.
+async function steLintPolisherGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.review) {
+    return { ok: false, reason: "no review to polish" };
+  }
+  // Parse-failed reviews fall through to the run, which
+  // short-circuits (the polisher loop is a no-op when the
+  // draft is empty / parse-failed; countDrift returns 0).
+  // The macro summary stage remains the surface that
+  // rejects parse failures, so the dashboard reads a
+  // consistent "summary parse failed" reason across runs.
+  //
+  // Disabling the polisher (`BOOP_STE_LINT_ENABLED=0`) is
+  // a no-op, not a failure: the operator is opting out of
+  // the LLM loop. The mechanical pass still records
+  // drift telemetry on state. Returning {ok: false} here
+  // would route through onGateFailure and fail the run,
+  // which is the wrong contract for "skip this stage
+  // silently." runSteLint's disabled branch is the
+  // canonical short-circuit; let it run.
+  if (typeof state.steDriftCount !== "number") {
+    return { ok: false, reason: "ste-lint-mechanical stage did not run" };
+  }
+  return { ok: true };
+}
+
+async function steLintPolisherSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const review = state.review;
+  if (!review) return;
+  const runSteLintFn =
+    typeof overrides.runSteLint === "function"
+      ? overrides.runSteLint
+      : defaultRunSteLint;
+  const result = await runSteLintFn(review, ctx, deps);
+  // Always replace state.review when the loop improved it.
+  // The runner keeps the best version seen, so even on
+  // budget exhaustion state.review may improve.
+  if (result.finalDrift < (state.steDriftCount || Infinity)) {
+    state.review = result.review;
+  }
+  state.stePolisherIterations = result.iterations;
+  state.stePolisherFinalDrift = result.finalDrift;
+  deps.log("ste-lint-polisher", "loop finished", {
+    iterations: result.iterations,
+    initialDrift: state.steDriftCount,
+    finalDrift: result.finalDrift,
+    threshold: ctx.steMaxDrift,
+    telemetry: result.telemetry,
   });
 }

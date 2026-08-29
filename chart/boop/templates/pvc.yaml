@@ -1,0 +1,45 @@
+{{- if .Values.storage.class }}
+{{- /* storageClassName was set by the operator. */ -}}
+{{- end }}
+{{- /* Two PVCs: data + backups.
+     Reclaim policy is set via annotation for K8s-version
+     portability (the spec.persistentVolumeReclaimPolicy
+     field is K8s 1.31+; the annotation works on every
+     supported version). */ -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "boop.fullname" . }}-data
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: data
+  annotations:
+    pv.kubernetes.io/reclaim-policy: {{ .Values.storage.reclaimPolicy | quote }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.storage.size | quote }}
+  {{- if .Values.storage.class }}
+  storageClassName: {{ .Values.storage.class | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "boop.fullname" . }}-backups
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backups
+  annotations:
+    pv.kubernetes.io/reclaim-policy: {{ .Values.storage.reclaimPolicy | quote }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.storage.backupSize | quote }}
+  {{- if .Values.storage.class }}
+  storageClassName: {{ .Values.storage.class | quote }}
+  {{- end }}

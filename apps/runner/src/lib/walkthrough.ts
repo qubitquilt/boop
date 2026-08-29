@@ -24,6 +24,7 @@
 // to be terse, not the runner.
 
 import { buildTelemetry, stripOpenRouterPrefix } from "./openrouter.ts";
+import { pickModel, pickTemperature } from "./agents_config.ts";
 import { reviewRange } from "./security.ts";
 import type { Ctx, Deps, Telemetry } from "../types.ts";
 
@@ -90,12 +91,19 @@ export async function generateWalkthrough(
   const prompt = buildWalkthroughPrompt(ctx, deps);
   const WALKTHROUGH_TIMEOUT_MS = 60_000;
   const callOpenRouterFn = deps.callOpenRouter || ((await import("./openrouter.ts")).callOpenRouter);
+  const walkthroughModel = deps.walkthroughModel
+    || (ctx.agentSettings ? pickModel(ctx.agentSettings, "walkthrough", ctx) : null)
+    || stripOpenRouterPrefix(ctx.openrouterModel);
+  const walkthroughTemperature = ctx.agentSettings
+    ? pickTemperature(ctx.agentSettings, "walkthrough")
+    : null;
   let callResult: import("../types.ts").CallResult | undefined;
   try {
     callResult = await callOpenRouterFn(prompt, {
       ...deps,
-      model: deps.walkthroughModel || stripOpenRouterPrefix(ctx.openrouterModel),
+      model: walkthroughModel,
       timeoutMs: WALKTHROUGH_TIMEOUT_MS,
+      ...(typeof walkthroughTemperature === "number" ? { temperature: walkthroughTemperature } : {}),
     });
   } catch (err) {
     deps.log?.("walkthrough", "llm call failed; using placeholder", {
@@ -123,6 +131,27 @@ export async function generateWalkthrough(
     walkthrough,
     telemetry: buildTelemetry(callResult),
   };
+}
+
+// walkthroughCoverageGaps walks the diff and reports the
+// files the audit could not review. Today the only gap is
+// "rtk disabled" (the runner's file reads fall back to
+// raw fs.readFile, but the LLM may not have the diff in
+// context for files outside the changed set). Future
+// additions: language unknown, file too large, missing
+// test fixtures.
+//
+// The narrator surfaces these in the TL;DR so the author
+// knows what *was not* covered — silence on a file is
+// indistinguishable from "the audit approved it" today.
+export function walkthroughCoverageGaps(ctx: Ctx, deps: Deps): string[] {
+  const gaps: string[] = [];
+  if (ctx.rtkDisabled) {
+    gaps.push(
+      "rtk compression was disabled for this run; file-level reads fell back to raw fs and may have missed context outside the diff",
+    );
+  }
+  return gaps;
 }
 
 const PLACEHOLDER_WALKTHROUGH =

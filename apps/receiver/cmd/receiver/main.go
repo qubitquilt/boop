@@ -187,6 +187,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /webhook", h.HandleWebhook)
 	mux.HandleFunc("GET /health", h.Health)
+	mux.HandleFunc("GET /metrics", h.Metrics)
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
@@ -203,6 +204,21 @@ func main() {
 	// Per-lens telemetry (Phase 4's "lens is the row grain"
 	// rule). Batch replace — re-runs land on the same shape.
 	mux.HandleFunc("POST /api/runs/{id}/lens_telemetry", h.RecordLensTelemetry)
+	// Per-finding telemetry + reactions + bot-findings +
+	// prior-findings + kill-filter ratio + cross-bot
+	// reconcile. The schema landed in v7; the endpoints are
+	// the load-bearing API surface for the pilot's
+	// acceptance bar (precision@k per finding, missed-by-
+	// boop rate, kill-filter ratio).
+	mux.HandleFunc("POST /api/runs/{id}/findings", h.RecordFindings)
+	mux.HandleFunc("GET /api/runs/{id}/findings", enforceJSONAccept(h.ListFindings))
+	mux.HandleFunc("GET /api/runs/{id}/prior-findings", enforceJSONAccept(h.PriorFindings))
+	mux.HandleFunc("POST /api/runs/{id}/reactions", h.RecordReaction)
+	mux.HandleFunc("GET /api/runs/{id}/reactions", enforceJSONAccept(h.ReactionsForRun))
+	mux.HandleFunc("POST /api/runs/{id}/bot_findings", h.RecordBotFinding)
+	mux.HandleFunc("GET /api/cross-bot/reconcile", enforceJSONAccept(h.CrossBotReconcile))
+	mux.HandleFunc("GET /api/stats/kill-filter", enforceJSONAccept(h.KillFilterStats))
+	mux.HandleFunc("GET /api/stats/findings", enforceJSONAccept(h.FindingsRollup))
 	// QUB-110 / QUB-113: re-run lineage. The preview
 	// endpoint is a GET (the operator-facing diff);
 	// the rerun endpoint is a POST that mints a new

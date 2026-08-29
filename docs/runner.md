@@ -40,6 +40,9 @@ apps/runner/
 │       ├── dashboard.ts            # postTelemetry, postDashboardStatus — data-layer hooks
 │       ├── classify.ts             # PR classifier stub (QUB-94 sub-workflow)
 │       ├── experts.ts              # multi-expert review (QUB-95), meta-review (QUB-96)
+│       ├── ste-lint.ts             # mechanical STE linter (drift detection)
+│       ├── ste-lint-agent.ts       # dedicated polisher prompt builder
+│       ├── ste-lint-runner.ts      # adaptive loop driver for the polisher
 │       ├── rtk.ts                  # rtk adapter (QUB-85) — readFile with rtk + raw fallback
 │       ├── tools.ts                # agent tool set (PR #191): run_command, read_file, git_diff
 │       ├── workflow.ts             # macro + sub-workflow executor
@@ -75,7 +78,7 @@ into the type-checker.
 | Package | Why |
 |---|---|
 | `@octokit/rest` | GitHub API: post/edit comments, post inline review comments, react. |
-| `@openrouter/agent` | In-process OpenRouter Responses API via `callModel`. The runner drives the agent loop, auto-executes a tool set (`run_command`, `read_file`, `git_diff`) for the experts + narrator, and pins a bounded step count + the 25-min wall-clock timer so tool loops cannot eat the Job's 30-min ceiling. The walkthrough stays single-shot (no tools) — only the experts + narrator get the tool set. |
+| `@openrouter/agent` | In-process OpenRouter Responses API via `callModel`. The runner drives the agent loop, auto-executes a tool set (`run_command`, `read_file`, `git_diff`) for the experts + narrator, and pins a bounded step count + the 25-min wall-clock timer so tool loops cannot eat the Job's 30-min ceiling. The walkthrough stays single-shot (no tools); the experts + narrator get the tool set. The STE polisher is single-shot (no tools); the runner's adaptive loop is the iteration mechanic. |
 | `jsonwebtoken` | Mint the App JWT for installation-token exchange. |
 
 Node 22 required (matches the `@openrouter/agent` version's test matrix).
@@ -104,6 +107,9 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_SKIP_SKILL` | Job template | `1` for a minimal-prompt smoke test (debug only) |
 | `BOOP_RTK_DISABLED` | Job template | `1` to bypass the [rtk adapter](#rtk-adapter-qub-85) — the runner's file reads go straight to `fs.readFile`, the pre-QUB-85 behavior. Use to reproduce a regression or to debug a poisoned rtk install without rebuilding the image. |
 | `BOOP_NO_STATUS_COMMENT` | Job template | `1` to skip the status comment surface and use reactions on the trigger comment instead (QUB-114). The receiver sets this on issue_comment triggers; the runner does NOT post or PATCH a status comment, and adds a single terminal reaction (🎉 on done, 👎 on failed) on the trigger comment. |
+| `BOOP_STE_LINT_ENABLED` | Job template | `1` (default) to run the STE polisher loop; `0` to bypass the LLM-driven rewrite (the mechanical pass still records drift telemetry). |
+| `BOOP_STE_MAX_DRIFT` | Job template | Maximum drift count the STE polisher accepts. `0` (default) is strict; relax it for noisy models without code change. |
+| `BOOP_STE_MAX_ITERATIONS` | Job template | Hard cap on the adaptive polisher loop. `5` by default; the loop also stops early on no-improvement plateau (two consecutive iterations without progress) so a high cap is safe. |
 
 The runner exits 1 if any required env var is missing. The Job template
 sets all of them; if a value is missing the Job fails to start.
@@ -120,12 +126,19 @@ sets all of them; if a value is missing the Job fails to start.
 6.  Build the boop prompt (orchestrator + 7 lenses inlined from the
     ConfigMap mount at /home/opencode/.config/opencode)
 7.  PATCH status → "👃 sniffing"                   ← status: review
-8.  Call the OpenRouter SDK in-process (no subprocess, no PTY wrap)
-     ↳ hard-kill at 25 min
-9.  Parse the assistant text for the structured block
-10. Post summary as PR comment                    ← done
-11. Post each inline comment (best-effort)
-12. PATCH status → "🦴 bone delivered"           ← status: done
+8. Call the OpenRouter SDK in-process (no subprocess, no PTY wrap)
+      ↳ hard-kill at 25 min
+9. Parse the assistant text for the structured block
+10. **ste-lint-mechanical sub-stage** — deterministic drift count,
+    no LLM call. Records `state.steDriftCount` on state.
+11. **ste-lint-polisher sub-stage** — adaptive loop driving the
+    dedicated STE polisher agent. 0..N SDK calls until drift
+    ≤ `BOOP_STE_MAX_DRIFT`, the loop plateaus, or the budget is
+    exhausted. Best version wins; loop skipped when
+    `BOOP_STE_LINT_ENABLED=0`.
+12. Post summary as PR comment                    ← done
+13. Post each inline comment (best-effort)
+14. PATCH status → "🦴 bone delivered"           ← status: done
 ```
 
 Each `postStatus(stage, detail)` PATCHes the existing status comment
@@ -317,6 +330,54 @@ The runner then:
 The summary body is trimmed to 65 KB (GitHub's hard cap on issue
 comments) by replacing the tail with `…(truncated)`.
 
+## STE polish (sub-workflow: `ste-lint-mechanical` + `ste-lint-polisher`)
+
+After `parseReviewOutput`, the review sub-workflow's last two
+stages drive the mechanical STE rules (no contractions, no
+semicolons, no marketing adjectives, sentence-length cap) to the
+configured threshold. They replace the old single-pass `lib/ste-lint.ts`
+log-and-skip behaviour with a dedicated agent + adaptive loop.
+
+**`ste-lint-mechanical`** is deterministic — runs
+`lib/ste-lint.ts` against the narrator's draft, records the report
+on `state.steDriftReport` and the total drift count on
+`state.steDriftCount`. No LLM call. Always runs when a review was
+produced; silently no-ops when the drift is already at or below
+the threshold (so a clean narrator pass never triggers the
+polisher).
+
+**`ste-lint-polisher`** drives a dedicated STE polisher agent
+(`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`)
+in an adaptive loop. The polisher's prompt is narrow by design:
+the draft + a surface-scoped violation list + the threshold. It
+does not see the walkthrough, findings, or lens context — those
+are the narrator's job. The polisher rewrites only the offending
+spans and emits the full review back in the same structured
+block shape.
+
+The loop's stop conditions:
+
+- Drift count drops to or below `BOOP_STE_MAX_DRIFT` (default 0,
+  strict).
+- Two consecutive iterations return the same drift count (no
+  improvement plateau).
+- The polisher emits a `# ste-polisher: no improvement available`
+  marker (a no-improvement signal the runner detects in the
+  response tail).
+- The iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is
+  exhausted. The runner keeps the best version seen, not the last.
+
+Skipped entirely when `BOOP_STE_LINT_ENABLED=0`. The mechanical
+stage still runs and emits drift telemetry on the dashboard's
+STE polish panel; only the LLM loop is bypassed.
+
+Why split mechanical from polisher: the mechanical pass is the
+drift telemetry path the dashboard reads. The polisher is the
+rewrite path. Splitting them means an operator can disable the
+LLM loop (`BOOP_STE_LINT_ENABLED=0`) and still see drift counts
+on the dashboard. It also means resume (QUB-92) can skip the
+polisher stage cleanly when a prior pod already passed it.
+
 ## Status thread (`postStatus`)
 
 The receiver pre-creates the status comment with a header like:
@@ -388,6 +449,9 @@ Tests are granular — one file per module under `src/lib/`:
 - `src/lib/openrouter.test.ts` — `callOpenRouter` (fake `callModel` returning a ModelResult-shaped object, success / 4xx / abort / no text / token mapping for both OpenResponses `inputTokens`/`outputTokens` and the legacy ChatUsage `promptTokens`/`completionTokens` shapes), `buildTelemetry` (success / failure stamp), `parseReviewOutput` (structure sanity check + the five 2026-08-03 failure shapes), `buildBoopPrompt` (mock fs; verifies H5 markers, lens ordering, frontmatter stripping, re-review vs first-review diff range, `stripOpenRouterPrefix`, the QUB-85 rtk-adapter path, and the QUB-<next tools-enabled / tools-disabled "What you are receiving" variants), `runOpenCodeSkill` (agent branch happy path, SDK failure, AbortError, toolCount log line), and the `extractAssistantText` legacy chat-completion fallback.
 - `src/lib/rtk.test.ts` — `createRtkAdapter` (QUB-85: BOOP_RTK_DISABLED bypass, missing-binary fallback, rtk CLI shape, per-call overrides, rtk-failure raw fallback, init memoisation, source getter, single-fallback-log, custom binary name).
 - `src/lib/github.test.ts` — `mintInstallationToken`, `postStatus`, `postReview`, `postInlineComments` (parallel + partial failures), `cleanupPriorReview` (parallel fetches + pagination + error counting).
+- `src/lib/ste-lint.test.ts` — the mechanical linter's rule set (contractions, semicolons, marketing adjectives, sentence length).
+- `src/lib/ste-lint-agent.test.ts` — the polisher's focused prompt: surface-scoped violation list, threshold surfaced, no leakage of narrator context.
+- `src/lib/ste-lint-runner.test.ts` — the adaptive loop: stops on threshold, stops on no-improvement marker, stops on plateau, respects iteration budget, returns the best version seen, skips entirely when `steLintEnabled=false` or drift is already under the threshold.
 
 `src/index.test.ts` is the integration test: it drives `run(env, overrides)` end-to-end with every side effect stubbed — fetch returns canned responses, Octokit is a recording fake, `spawn` and `execFile` are stubs, `runOpenCodeSkill` returns a canned review — and asserts the orchestration order (auth → review → done), failure paths, re-review cleanup gating, and defense-in-depth gates.
 

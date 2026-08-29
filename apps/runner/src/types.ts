@@ -61,13 +61,38 @@ export type Ctx = {
   jobName: string | null;
   parentRunId: string | null;
   openrouterModel: string | null;
+  // Per-agent model + temperature overrides loaded from the
+  // runner-config ConfigMap's `agents.yaml`. When unset or a
+  // role is absent the runner falls back to ctx.openrouterModel
+  // and the SDK's default temperature. Attached by index.ts
+  // at boot via loadAgentSettings(); absent on legacy callers
+  // (the call sites defensive-check before reading).
+  agentSettings?: import("./lib/agents_config.ts").AgentSettings;
   toolsEnabled: boolean;
+  // STE polisher controls. Forwarded from loadConfig so the workflow
+  // sub-stages can read them without re-parsing env. The polisher
+  // loop is a no-op when steLintEnabled=false (the mechanical pass
+  // still runs and emits drift telemetry).
+  steLintEnabled: boolean;
+  steMaxDrift: number;
+  steMaxIterations: number;
   reviewId?: string;
   // Narration augmentation: the narrate sub-stage injects the
   // walkthrough + findings so the LLM prompt can consume them
   // without re-reading from state.
   walkthrough?: string;
   findings?: Finding[];
+  // Pre-rendered "Prior findings: N fixed, N still open,
+  // N not verifiable" block. Set by the prior-findings
+  // sub-stage on re-review; the prompt builder prepends it
+  // to the narrator's data section so the narrator sees
+  // the prior-finding classification as source material.
+  priorFindingsBlock?: string;
+  // Coverage gaps the walkthrough surfaced (rtk disabled,
+  // file too large, language unknown). The prompt
+  // builder passes them to the narrator so the TL;DR
+  // leads with what was *not* covered.
+  coverageGaps?: string[];
   // Optional: pre-computed diff range forwarded by the caller.
   diffRange?: string;
   // Optional: paths is sometimes attached by test fixtures
@@ -195,13 +220,38 @@ export type State = {
 
   // Classification
   classification?: { type: string; confidence: string };
+  classificationTelemetry?: Telemetry | null;
+
+  // Prior findings (re-review deltas). Populated by the
+  // prior-findings sub-stage after gather; the narrator
+  // reads priorFindingsSummary.block and prepends it to
+  // the summary so the author sees "fixed / still open /
+  // not verifiable" at the top of the new review.
+  priorFindings?: Array<Finding & { status: PriorFindingStatus; rationale: string }>;
+  priorFindingsSummary?: PriorFindingSummary;
 
   // Dispatch + meta-review
   findings?: Finding[];
+  // Kill-filter rejections. Populated by the kill-filter
+  // sub-stage. The runner POSTs the union of findings +
+  // rejectedFindings to the receiver so the dashboard's
+  // "kill filter ratio" panel sees both.
+  rejectedFindings?: Finding[];
   lensTelemetry?: LensTelemetry[];
 
   // Review (summary + inlines + confidence)
   review?: Review;
+
+  // QUB-<ste-lint>: STE polisher state. Populated by the
+  // ste-lint-mechanical sub-stage; the ste-lint-polisher
+  // sub-stage iterates against it. iterations and finalDrift
+  // are the audit trail the runner POSTs to the dashboard so
+  // an operator can see what the polisher did (or did not do)
+  // on a given run.
+  steDriftReport?: import("./lib/ste-lint.ts").LintReport[];
+  steDriftCount?: number;
+  stePolisherIterations?: number;
+  stePolisherFinalDrift?: number;
 
   // QUB-114: bot login
   botLogin?: string;
@@ -254,6 +304,27 @@ export type Overrides = {
   ) => Promise<{ walkthrough: string; telemetry: Telemetry | null }>;
   cleanupPriorReview?: (token: string, ctx: Ctx, deps: Deps) => Promise<CleanupResult>;
   postStage?: (stageName: string, ctx: Ctx, deps: Deps, opts?: { ended?: boolean; meta?: Record<string, unknown> }) => void;
+  // STE polisher loop override. Tests inject a canned
+  // runSteLint that returns a fixed Review + telemetry so
+  // they can drive the workflow's ste-lint-polisher sub-stage
+  // without touching the OpenRouter SDK. Production wires
+  // the default (lib/ste-lint-runner.ts) through workflow.ts.
+  runSteLint?: (
+    review: Review,
+    ctx: Ctx,
+    deps: Deps,
+  ) => Promise<{
+    review: Review;
+    iterations: number;
+    finalDrift: number;
+    telemetry: Array<{
+      iteration: number;
+      driftBefore: number;
+      driftAfter: number;
+      noImprovement: boolean;
+      parseFailed: boolean;
+    }>;
+  }>;
 };
 
 // --- Stage --------------------------------------------------------------
@@ -295,6 +366,9 @@ export type Finding = {
   body: string;
   path?: string;
   line?: number;
+  // Set by the kill filter on rejected candidates.
+  // Posted findings never carry a rejected_reason.
+  rejected_reason?: string;
 };
 
 export type Review = {
@@ -303,6 +377,19 @@ export type Review = {
   confidence: "high" | "medium" | "low";
   parseError?: string | null;
   telemetry?: Telemetry | null;
+  // Coverage gaps the narrator wants the author to see
+  // — files / areas the audit could not cover (rtk
+  // disabled, file too large, language unknown, missing
+  // fixtures). The narrator prepends these to the
+  // summary's TL;DR so the author knows what was *not*
+  // reviewed, not just what was.
+  coverageGaps?: string[];
+  // Raw LLM output the parser was handed. Surfaced when
+  // parseError is non-null so the artifact and the
+  // dashboard can show "the model emitted an empty
+  // structured block" rather than a silent failure.
+  // Optional — older runners don't populate it.
+  _rawLlmOutput?: string;
 };
 
 export type InlineComment = { path: string; line: number; body: string };
@@ -349,6 +436,19 @@ export type LensTelemetry = {
   stepCount: number;
 };
 
+// Prior-finding status vocabulary. The runner's
+// classifyPriorFindings() assigns one of these per
+// prior finding on a re-review.
+export type PriorFindingStatus = "fixed" | "still-open" | "not-verifiable";
+
+export type PriorFindingSummary = {
+  total: number;
+  fixed: number;
+  stillOpen: number;
+  notVerifiable: number;
+  block: string; // pre-rendered Markdown for the narrator
+};
+
 // --- Expert / shared ----------------------------------------------------
 
 export type ExpertFn = (
@@ -389,6 +489,10 @@ export type CallDeps = {
   stepCap?: number;
   AbortControllerCtor?: typeof AbortController;
   timeoutMs?: number;
+  // Per-call sampling temperature (0-2). When unset, the SDK's
+  // default applies. Sourced from agents.yaml per-agent overrides
+  // or from explicit deps overrides.
+  temperature?: number;
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };

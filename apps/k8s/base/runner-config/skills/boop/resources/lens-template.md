@@ -71,8 +71,11 @@ read that lens's file to learn the threshold.
 # Voice
 
 The full voice contract — write-like-a-person rules, Boop's
-pug voice, STE-flavored prose rules, and the self-lint — lives
-in `SKILL.md`. This lens adds the lens-specific voice layer:
+pug voice, and STE-flavored prose rules — lives in `SKILL.md`.
+The mechanical STE rules (no contractions, no semicolons, no
+marketing adjectives, sentence-length cap) are delegated to the
+runner via `agents/ste-polisher.md`; the lens focuses on the
+analytic voice. This lens adds the lens-specific voice layer:
 <one paragraph on what the prose for this lens looks like>.
 
 ---

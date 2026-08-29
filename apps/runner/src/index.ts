@@ -35,6 +35,9 @@ import { OctokitSlot, StatusCommentSlot } from "./lib/slots.ts";
 import { assertSafeRef, assertSafeSha } from "./lib/security.ts";
 import { createCleanupRegistry, cloneRepo } from "./lib/git.ts";
 import { runStages } from "./lib/workflow.ts";
+import { runSteLint as defaultRunSteLint } from "./lib/ste-lint-runner.ts";
+import { loadAgentSettings } from "./lib/agents_config.ts";
+import { STE_POLISHER_TIMEOUT_MS } from "./lib/config.ts";
 import {
   postStatus,
   ensureStatusComment,
@@ -46,6 +49,8 @@ import {
   postStatus as postDashboardStatus,
   postTelemetry,
   postLensTelemetry,
+  postOrchestratorLensRows,
+  postFindings,
   startHeartbeat,
 } from "./lib/dashboard.ts";
 import { createRtkAdapter } from "./lib/rtk.ts";
@@ -118,7 +123,7 @@ function makeDeps(
 export async function run(
   env: NodeJS.ProcessEnv = process.env,
   overrides: RunOverrides = {},
-): Promise<void> {
+): Promise<State> {
   const ctx: Ctx = loadConfig(env);
   ctx.reviewId = randomUUID();
   const log = makeLogger(ctx);
@@ -136,6 +141,16 @@ export async function run(
     ...(overrides as Partial<Deps>),
     rtk: rtkAdapter,
   };
+  // Wire the default STE polisher loop into overrides so
+  // tests can inject a stub the same way they override
+  // classify / narrate / generateWalkthrough. Production
+  // relies on the default reading the polisher's system
+  // prompt from the ConfigMap mount. A test that injects
+  // `runSteLint` on the overrides arg wins — we only
+  // set the default when the caller didn't provide one.
+  if (typeof overrides.runSteLint !== "function") {
+    (overrides as RunOverrides).runSteLint = defaultRunSteLint;
+  }
 
   const rtkState = await rtkAdapter.init();
   log.log("rtk", "adapter initialised", {
@@ -144,6 +159,29 @@ export async function run(
     reason: rtkState.reason,
     disabled: ctx.rtkDisabled,
   });
+
+  // Per-agent model + temperature overrides from the
+  // runner-config ConfigMap. Missing file = no overrides,
+  // and every call site falls through to ctx.openrouterModel
+  // and the SDK's default temperature. Loaded once at boot;
+  // the call sites cache by closure, no per-call fs hit.
+  ctx.agentSettings = await loadAgentSettings(ctx, deps);
+
+  // Surface the worst-case STE polisher loop budget at boot.
+  // The loop is bounded by steMaxIterations * per-call timeout;
+  // logging the numbers (rather than the literal constants)
+  // makes the contract greppable and turns an operator's
+  // "did this fit in activeDeadlineSeconds?" check into a
+  // single dashboard query.
+  if (ctx.steLintEnabled) {
+    const worstCaseMs = ctx.steMaxIterations * STE_POLISHER_TIMEOUT_MS;
+    log.log("runner-budget", "ste polisher loop ceiling", {
+      steMaxIterations: ctx.steMaxIterations,
+      perIterationTimeoutMs: STE_POLISHER_TIMEOUT_MS,
+      worstCaseLoopMs: worstCaseMs,
+      worstCaseLoopMin: Math.ceil(worstCaseMs / 60000),
+    });
+  }
 
   const stopHeartbeat = startHeartbeat(ctx, deps);
 
@@ -225,7 +263,7 @@ export async function run(
         { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl },
         state.failureReason,
       );
-      return;
+      return state;
     }
 
     await postRunnerTelemetryIfAny(state, ctx, deps);
@@ -253,6 +291,7 @@ export async function run(
     stopHeartbeat();
     await cleanup.runAll();
   }
+  return state;
 }
 
 async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Promise<void> {
@@ -270,6 +309,73 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
       fetchImpl: deps.fetchImpl,
     });
   }
+  // Orchestrator telemetry: walkthrough + classify + narrate
+  // collapse into a single synthetic "orchestrator" lens row
+  // so the dashboard's cost-by-stage view sees the orchestrator
+  // as one row alongside per-expert rows. Cost/tokens are
+  // summed; model/provider is taken from the narrate row
+  // (the longest-running call, so the most representative).
+  // A future change that wants per-stage rows splits this
+  // into three rows with different `lens` values.
+  const orchestrator = buildOrchestratorLensRow(state);
+  if (orchestrator) {
+    await postOrchestratorLensRows([orchestrator], ctx, {
+      log: deps.log,
+      errlog: deps.errlog,
+      fetchImpl: deps.fetchImpl,
+    });
+  }
+  // Findings batch (published + kill-filter rejected).
+  // The dashboard's "kill filter ratio" panel reads
+  // this; without it the emitted/kept split is unknown.
+  const findings = state.findings || [];
+  const rejected = state.rejectedFindings || [];
+  const allFindings = findings.concat(rejected);
+  if (allFindings.length > 0) {
+    await postFindings(allFindings, ctx, {
+      log: deps.log,
+      errlog: deps.errlog,
+      fetchImpl: deps.fetchImpl,
+    });
+  }
+}
+
+function buildOrchestratorLensRow(state: State): import("./types.ts").LensTelemetry | null {
+  const wt = state.walkthroughTelemetry;
+  const ct = state.classificationTelemetry;
+  const nt = state.review?.telemetry;
+  const sources = [wt, ct, nt].filter((t): t is NonNullable<typeof t> => !!t);
+  if (sources.length === 0) return null;
+  const model = nt?.model ?? wt?.model ?? ct?.model ?? "";
+  const provider = nt?.provider ?? wt?.provider ?? ct?.provider ?? "";
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let reasoningTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let costUsd = 0;
+  let stepCount = 0;
+  for (const t of sources) {
+    inputTokens += t.inputTokens || 0;
+    outputTokens += t.outputTokens || 0;
+    reasoningTokens += t.reasoningTokens || 0;
+    cacheReadTokens += t.cacheReadTokens || 0;
+    cacheWriteTokens += t.cacheWriteTokens || 0;
+    costUsd += t.costUsd || 0;
+    stepCount += t.stepCount || 0;
+  }
+  return {
+    lens: "orchestrator",
+    model,
+    provider,
+    inputTokens,
+    outputTokens,
+    reasoningTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    costUsd,
+    stepCount,
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

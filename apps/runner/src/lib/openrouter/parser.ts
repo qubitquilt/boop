@@ -21,12 +21,19 @@ export function parseReviewOutput(output: string): Review {
   const summaryMatch = output.match(
     /===\s*SUMMARY\s*===\s*([\s\S]*?)\s*===[\s\S]*?INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*(?:CONFIDENCE\s*===\s*([\s\S]*?)\s*===\s*)?END\s*===/i,
   );
+  // _rawLlmOutput is always populated so the artifact
+  // (and any future debug surface) can recover the
+  // model's exact text. For successful parses this is a
+  // whole-output debug breadcrumb; for failed parses it's
+  // the only signal of what the model tried to emit.
+  const baseFields = { _rawLlmOutput: output } as const;
   if (!summaryMatch) {
     return {
       summary: "",
       inlineComments: [],
       confidence: "low",
       parseError: "no structured block",
+      ...baseFields,
     };
   }
 
@@ -41,6 +48,7 @@ export function parseReviewOutput(output: string): Review {
       inlineComments: [],
       confidence: "low",
       parseError: shape.reason,
+      ...baseFields,
     };
   }
 
@@ -65,7 +73,7 @@ export function parseReviewOutput(output: string): Review {
     ? (confidenceRaw as Review["confidence"])
     : "medium";
 
-  return { summary, inlineComments, confidence, parseError: null };
+  return { summary, inlineComments, confidence, parseError: null, ...baseFields };
 }
 
 // looksLikeReviewShape is the structure sanity check applied to the

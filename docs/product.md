@@ -159,9 +159,13 @@ edit step. The voice contract enforces:
   requested | Commented` token. Never in inline comment bodies, and
   not stacked on a single-line review.
 
-The runner's `lib/ste-lint.ts` runs the mechanical checks on the
-LLM output before posting; drift is logged (LLM is the source of
-truth).
+The narrator writes good prose. The runner's dedicated STE polisher
+agent (`apps/k8s/base/runner-config/skills/boop/agents/ste-polisher.md`)
+then drives the mechanical STE rules (no contractions, no semicolons,
+no marketing adjectives, sentence-length cap) to zero in an
+adaptive loop. Drift count is logged on every run; the dashboard's
+STE polish panel shows iterations + final drift so an operator can
+spot a noisy model.
 
 Full list with rationale:
 [`apps/k8s/base/runner-config/skills/boop/SKILL.md`](../apps/k8s/base/runner-config/skills/boop/SKILL.md).

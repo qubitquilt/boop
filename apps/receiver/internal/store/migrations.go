@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 6
+const currentSchemaVersion = 7
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -166,6 +166,48 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v6: write user_version: %w", err)
 		}
 		v = 6
+	}
+	// v7 unlocks per-finding telemetry + reaction tracking +
+	// cross-bot reconciliation. The findings table is the
+	// long-promised "one row per emitted finding" surface;
+	// reactions + bot_findings build on it via FK.
+	//
+	// findings.id is a stable identifier (the runner emits
+	// one in the parsed LLM output; the runner synthesises
+	// a hash-based one for orphan findings). The (run_id,
+	// id) unique index makes the runner's replace-at-end-of-
+	// run semantics safe (a re-run lands on the same rows;
+	// a partial batch retry is a no-op on conflict).
+	//
+	// rejected_at and rejected_reason capture kill-filter
+	// rejections (the LLM surfaced a candidate but the
+	// mechanical filter dropped it). Storing the rejected
+	// candidates lets the dashboard compute the "emitted
+	// vs kept" ratio per lens, which is the load-bearing
+	// signal for whether the kill filter is well-tuned.
+	//
+	// reactions is keyed by (comment_id, reactor_login,
+	// reaction_type) so a single user toggling the same
+	// reaction twice is a no-op (the GitHub reaction API
+	// is also idempotent on this triple). The FK on
+	// finding_id is nullable because a reaction can land
+	// on the top-level summary comment, where there is no
+	// finding_id.
+	//
+	// bot_findings is the cross-bot reconciliation target.
+	// Both BoopPr and the Enforcer write one row per
+	// emitted inline comment; the reconciler compares
+	// (run_id, pr_sha, path, line) across bots and emits
+	// agreement / missed / boop-only rows. A future
+	// Phase-2 column adds content-similarity scoring.
+	if v < 7 {
+		if err := migrateV7(ctx, db); err != nil {
+			return fmt.Errorf("migration v7: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 7); err != nil {
+			return fmt.Errorf("migration v7: write user_version: %w", err)
+		}
+		v = 7
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -490,6 +532,156 @@ func migrateV6(ctx context.Context, db *sql.DB) error {
 	// dashboard's "filter to BYOK only" query is a full
 	// scan.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_telemetry_is_byok ON telemetry(is_byok)`)
+	return m.migrationError()
+}
+
+// migrateV7 adds per-finding telemetry, reaction tracking,
+// and the cross-bot reconciliation target. The schema is the
+// load-bearing layer for three dashboard features
+// (kill-filter ratio, precision@k per finding, recall
+// signal against the Enforcer) and is structured to keep
+// each feature independently useful — a dashboard upgrade
+// that lands reactions first does not need findings, and
+// vice versa.
+//
+// All three tables use CREATE TABLE IF NOT EXISTS so a
+// crash mid-migration is recoverable on the next Open. The
+// unique indices on the natural keys make the runner's
+// at-least-once POSTs safe (re-delivery hits ON CONFLICT
+// DO UPDATE rather than a duplicate row).
+//
+// findings:
+//   id              TEXT — stable across re-runs; the runner
+//                          synthesises a hash from
+//                          (lens, path, line, headline).
+//   run_id          TEXT — FK to runs.id.
+//   lens            TEXT — the lens / expert that produced
+//                          the finding (regression-hunter,
+//                          design-pattern, ...; empty for
+//                          orchestrator-only findings).
+//   severity        TEXT — blocking | follow-up | optional
+//                          | info (mirrors the runner's
+//                          Finding type).
+//   path            TEXT — nullable; cross-cutting findings
+//                          (architecture, docs) have no
+//                          path.
+//   line            INTEGER — nullable; same.
+//   headline        TEXT — one-line summary; the
+//                          summary-table cell the narrator
+//                          emits.
+//   rationale       TEXT — the body, post-STE.
+//   posted          INTEGER — 0 if the kill filter dropped
+//                            the candidate, 1 if the runner
+//                            posted it (inline or in the
+//                            summary). Default 1 because
+//                            pre-existing call sites that
+//                            INSERT a "published" finding
+//                            never think to set this.
+//   posted_comment_id INTEGER — nullable; the GitHub
+//                              comment id the inline comment
+//                              landed at. Null for summary-
+//                              only findings.
+//   rejected_reason TEXT — nullable; populated when posted=0
+//                          (e.g. "no path:line", "duplicate
+//                          of F3", "rationale under 5
+//                          words"). Empty for published
+//                          findings.
+//
+// reactions:
+//   finding_id      TEXT — nullable; FK to findings.id for
+//                          inline reactions, NULL for
+//                          top-level summary reactions.
+//   comment_id      INTEGER — GitHub comment id the reaction
+//                            landed on (inline or summary).
+//   reactor_login   TEXT — the user who reacted.
+//   reaction_type   TEXT — the GitHub reaction content
+//                          (+1, -1, laugh, hooray, heart,
+//                          rocket, eyes, etc.). The
+//                          canonical mapping is in
+//                          reaction_type.go's parseReaction.
+//
+// bot_findings:
+//   run_id          TEXT — FK to runs.id.
+//   bot             TEXT — "boop" or "enforcer". Open enum
+//                          so a future third bot is a
+//                          one-line addition.
+//   pr_sha          TEXT — the head SHA the comment was
+//                          posted against; the reconciler
+//                          only matches (boop, enforcer)
+//                          pairs on the same SHA.
+//   path            TEXT — the file the inline comment
+//                          targets.
+//   line            INTEGER — the line number.
+//   comment_id      INTEGER — GitHub comment id; lets an
+//                            operator click through from
+//                            the dashboard to the comment.
+//   finding_id      TEXT — nullable FK to findings.id for
+//                          BoopPr rows (the Enforcer has
+//                          no row in findings; we accept
+//                          the asymmetric FK).
+//   similarity_to_partner REAL — nullable; reserved for
+//                                Phase-2 embedding-overlap
+//                                scoring. Today's
+//                                reconciler does file:line
+//                                ±5 only and leaves this
+//                                NULL.
+//   recorded_at     TEXT — the server clock the row landed.
+func migrateV7(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v7")
+	// findings carries a synthetic INTEGER PRIMARY KEY so
+	// other tables (reactions, bot_findings) can FK it.
+	// The natural key (run_id, id) is preserved as a UNIQUE
+	// constraint for the runner's replace-at-end-of-run
+	// semantics; the PK is what SQLite's FK machinery
+	// references.
+	m.createTable(`CREATE TABLE IF NOT EXISTS findings (
+			pk              INTEGER PRIMARY KEY,
+			id              TEXT NOT NULL,
+			run_id          TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+			lens            TEXT NOT NULL DEFAULT '',
+			severity        TEXT NOT NULL DEFAULT 'info',
+			path            TEXT,
+			line            INTEGER,
+			headline        TEXT NOT NULL DEFAULT '',
+			rationale       TEXT NOT NULL DEFAULT '',
+			posted          INTEGER NOT NULL DEFAULT 1,
+			posted_comment_id INTEGER,
+			rejected_reason TEXT,
+			recorded_at     TEXT NOT NULL,
+			UNIQUE(run_id, id)
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_findings_run_id ON findings(run_id)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_findings_lens ON findings(lens)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_findings_severity ON findings(severity)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_findings_posted ON findings(posted)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS reactions (
+			id            INTEGER PRIMARY KEY,
+			finding_pk    INTEGER REFERENCES findings(pk) ON DELETE SET NULL,
+			comment_id    INTEGER NOT NULL,
+			reactor_login TEXT NOT NULL,
+			reaction_type TEXT NOT NULL,
+			received_at   TEXT NOT NULL,
+			UNIQUE(comment_id, reactor_login, reaction_type)
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_reactions_finding_pk ON reactions(finding_pk)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_reactions_comment_id ON reactions(comment_id)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_reactions_reaction_type ON reactions(reaction_type)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS bot_findings (
+			id                  INTEGER PRIMARY KEY,
+			run_id              TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+			bot                 TEXT NOT NULL,
+			pr_sha              TEXT NOT NULL,
+			path                TEXT NOT NULL,
+			line                INTEGER NOT NULL,
+			comment_id          INTEGER,
+			finding_pk          INTEGER REFERENCES findings(pk) ON DELETE SET NULL,
+			similarity_to_partner REAL,
+			recorded_at         TEXT NOT NULL,
+			UNIQUE(bot, run_id, path, line)
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_bot_findings_run_id ON bot_findings(run_id)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_bot_findings_bot ON bot_findings(bot)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_bot_findings_pr_sha ON bot_findings(pr_sha)`)
 	return m.migrationError()
 }
 

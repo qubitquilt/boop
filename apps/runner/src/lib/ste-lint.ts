@@ -50,6 +50,15 @@ const MARKETING_ADJECTIVES = [
   "best in class",
 ] as const;
 
+// Sentence-length caps. The mechanical linter is the
+// source of truth for STE drift counts — these constants
+// define what "long-sentence" means for the runner. The
+// narrator contract (SKILL.md) and the polisher prompt
+// (agents/ste-polisher.md) MUST agree with these numbers,
+// otherwise the polisher will rewrite sentences the linter
+// does not flag (wasted tokens) or will not converge on the
+// linter's threshold (skipped rewrites). If you change these
+// values, change the docs and the prompt in lockstep.
 const MAX_SENTENCE_WORDS_INSTRUCTION = 22;
 const MAX_SENTENCE_WORDS_DESCRIPTIVE = 27;
 

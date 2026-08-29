@@ -1,0 +1,81 @@
+{{- /* Optional long-lived runner. The receiver's main mode
+     is per-PR Job spawning, which works on every cluster.
+     Some clusters (low-latency edge, warm-pool workflows)
+     prefer a long-lived runner pod that the receiver talks
+     to over an internal Service. The chart renders this
+     Deployment when .Values.runner.enabled=true AND the
+     receiver is configured to route to it (future; today
+     the receiver always spawns Jobs).
+
+     This template is the surface where that future wires
+     in. Operators on a warm-pool cluster can render it now;
+     receivers that don't know about it ignore the Deployment.
+     </br>
+     The RBAC + ServiceAccount the Job needs (the
+     `app=boop` workload identity for git ref / fetch)
+     is same-shape as the receiver's, bundled into the
+     serviceaccount.yaml template via .Values.runner.serviceAccount
+     when set. */ -}}
+{{- if and .Values.runner.enabled .Values.runner.longLived }}
+{{- if .Values.runner.serviceAccount }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.runner.serviceAccount }}
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runner
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "boop.fullname" . }}-runner
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runner
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "boop.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: runner
+  template:
+    metadata:
+      labels:
+        {{- include "boop.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: runner
+    spec:
+      {{- if .Values.runner.serviceAccount }}
+      serviceAccountName: {{ .Values.runner.serviceAccount }}
+      {{- else if .Values.serviceAccount.create }}
+      serviceAccountName: {{ include "boop.serviceAccountName" . }}
+      {{- end }}
+      containers:
+        - name: runner
+          image: {{ include "boop.runnerImage" . }}
+          imagePullPolicy: {{ .Values.runner.pullPolicy | quote }}
+          # Long-lived runners don't post telemetry to the
+          # receiver's dashboard layer (the dashboard fetch
+          # path is webhook-shaped, not pollable). Operators
+          # that want the dashboard view should use the
+          # per-PR Job path; long-lived runner is the
+          # warm-pool alternative for low-latency clusters.
+          env:
+            - name: BOOP_REPO_DIR
+              value: /work/repo
+            - name: BOOP_CONFIG_SRC
+              value: /home/opencode/.config/opencode
+            {{- with .Values.imagePullSecrets }}
+            {{- /* pulled into volumeMounts through the
+               kubelet's per-image pull-secret selectors,
+               so we re-declare here as well. */ -}}
+            {{- end }}
+      volumes:
+        - name: empty-repo
+          emptyDir: {}
+        - name: skill-mnt
+          configMap:
+            name: {{ include "boop.fullname" . }}-runner-config
+            optional: true
+{{- end }}

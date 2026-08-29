@@ -1,0 +1,100 @@
+{{- /* Ingress templates. Two modes:
+       none    -- ClusterIP only; operator port-forwards or uses
+                an external LB. No Ingress resources.
+       traefik -- IngressRoute + Middleware (matches apps/k8s/overlays/pugquilt).
+                nginx was an experimental third mode that we dropped. */ -}}
+
+{{- if eq .Values.ingress.type "traefik" }}
+{{- $mwName := include "boop.middlewareName" . -}}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $mwName }}-rate-api
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+spec:
+  rateLimit:
+    average: {{ .Values.ingress.rateLimits.api }}
+    period: 1m
+    burst: {{ .Values.ingress.rateLimits.api }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $mwName }}-rate-dashboard
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+spec:
+  rateLimit:
+    average: {{ .Values.ingress.rateLimits.dashboard }}
+    period: 1m
+    burst: {{ .Values.ingress.rateLimits.dashboard }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $mwName }}-rate-webhook
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+spec:
+  rateLimit:
+    average: {{ .Values.ingress.rateLimits.webhook }}
+    period: 1m
+    burst: {{ .Values.ingress.rateLimits.webhookBurst }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $mwName }}-body
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+spec:
+  buffering:
+    maxRequestBodyBytes: {{ mul .Values.ingress.bodyLimitKiB 1024 }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ include "boop.fullname" . }}
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`{{ .Values.ingress.hosts.primary }}`) && PathPrefix(`/webhook`)
+      middlewares:
+        - name: {{ $mwName }}-rate-webhook
+      services:
+        - name: {{ include "boop.fullname" . }}
+          port: http
+    - kind: Rule
+      match: (Host(`{{ .Values.ingress.hosts.primary }}`) || Host(`{{ .Values.ingress.hosts.api }}`)) && PathPrefix(`/api/`) && Method(`GET`)
+      middlewares:
+        - name: {{ $mwName }}-rate-api
+      services:
+        - name: {{ include "boop.fullname" . }}
+          port: http
+    - kind: Rule
+      match: (Host(`{{ .Values.ingress.hosts.primary }}`) || Host(`{{ .Values.ingress.hosts.api }}`)) && PathPrefix(`/api/`)
+      middlewares:
+        - name: {{ $mwName }}-rate-api
+        - name: {{ $mwName }}-body
+      services:
+        - name: {{ include "boop.fullname" . }}
+          port: http
+    - kind: Rule
+      match: Host(`{{ .Values.ingress.hosts.primary }}`) && PathPrefix(`/dashboard/`)
+      middlewares:
+        - name: {{ $mwName }}-rate-dashboard
+        - name: {{ $mwName }}-body
+      services:
+        - name: {{ include "boop.fullname" . }}
+          port: http
+
+  tls: {}
+{{- end }}
+
+{{- /* "none" produces no Ingress; operator accesses via
+     port-forward or an external LB. */ -}}

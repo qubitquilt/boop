@@ -8,10 +8,11 @@
     "start": "node dist/index.js",
     "dev": "bun src/index.ts",
     "local-run": "bun scripts/local-run.ts",
+    "review": "bun scripts/review.ts",
     "typecheck": "bun x tsc --noEmit",
     "build": "bun x tsc",
-    "test": "bun test src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts",
-    "test:node": "node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts"
+    "test": "bun test src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts",
+    "test:node": "node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts"
   },
   "engines": {
     "node": ">=22"

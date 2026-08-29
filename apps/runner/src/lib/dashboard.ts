@@ -150,6 +150,45 @@ export async function postLensTelemetry(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
+export async function postOrchestratorLensRows(
+  rows: import("../types.ts").LensTelemetry[],
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<void> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (!Array.isArray(rows) || rows.length === 0) return;
+  await postLensTelemetry(rows, ctx, deps);
+}
+
+// postFindings ships the per-finding batch at end-of-run.
+// Each finding carries posted=true (published) or
+// posted=false + rejected_reason (kill-filter rejected).
+// The dashboard reads both groups to compute the
+// emitted/kept ratio per lens.
+export async function postFindings(
+  findings: import("../types.ts").Finding[],
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<void> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (!Array.isArray(findings) || findings.length === 0) return;
+  const url = runUrl(ctx, "findings");
+  const body = JSON.stringify({
+    findings: findings.map((f) => ({
+      id: f.id,
+      lens: f.expert || "",
+      severity: f.severity || "info",
+      path: f.path,
+      line: f.line,
+      headline: f.title || "",
+      rationale: f.body || "",
+      posted: !f.rejected_reason,
+      rejected_reason: f.rejected_reason,
+    })),
+  });
+  await postWithRetry(url, body, ctx.dashboardToken, deps);
+}
+
 function jobNameFromCtx(ctx: Ctx): string {
   return ctx.jobName || `${ctx.prOwner}-${ctx.prRepo}-${ctx.prNumber}-${(ctx.prHeadSha || "").slice(0, 7)}`;
 }

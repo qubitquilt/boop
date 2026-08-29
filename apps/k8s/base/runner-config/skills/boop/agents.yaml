@@ -1,0 +1,59 @@
+# Per-agent model + temperature overrides (QUB-NNN).
+#
+# Loaded by the runner from the runner-config ConfigMap at
+# `skills/boop/agents.yaml`. Each LLM call site (walkthrough,
+# each expert, narrator, ste-polisher) reads its own entry and
+# falls through to ctx.openrouterModel when an entry is missing.
+#
+# Edit, commit, push. ArgoCD syncs the ConfigMap; the next PR
+# review uses the new values. No runner image rebuild required.
+#
+# File format is a small JSON-or-YAML subset:
+#   walkthrough:    { model: <id>,         temperature: <0-2> }
+#   narrator:       { model: <id>,         temperature: <0-2> }
+#   ste_polisher:   { model: <id>,         temperature: <0-2> }
+#   experts:
+#     regression-hunter: { model: <id>,    temperature: <0-2> }
+#     test-quality:      { model: <id>,    temperature: <0-2> }
+#     ...
+#
+# Expert names are the keys of EXPERTS in
+# apps/runner/src/lib/experts/registry.ts (regression-hunter,
+# test-quality, api-design, error-handling, design-pattern,
+# readability). Unknown keys are ignored.
+#
+# `temperature` is the OpenRouter sampling temperature (0-2).
+# Omit it to use the model's own default.
+#
+# Everything below is commented out on purpose: the file ships
+# with no overrides so the existing behavior (single
+# OPENROUTER_MODEL for every call) is preserved until an
+# operator intentionally tunes a role.
+
+# walkthrough:
+#   model: anthropic/claude-3.5-haiku
+#   temperature: 0.2
+#
+# narrator:
+#   model: anthropic/claude-3.5-sonnet
+#   temperature: 0.3
+#
+# ste_polisher:
+#   model: anthropic/claude-3.5-haiku
+#   temperature: 0.1
+#
+# experts:
+#   regression-hunter:
+#     model: anthropic/claude-3.5-sonnet
+#     temperature: 0.2
+#   test-quality:
+#     model: anthropic/claude-3.5-sonnet
+#   api-design:
+#     model: anthropic/claude-3.5-sonnet
+#   error-handling:
+#     model: anthropic/claude-3.5-sonnet
+#   design-pattern:
+#     model: anthropic/claude-3.5-sonnet
+#   readability:
+#     model: anthropic/claude-3.5-haiku
+#     temperature: 0.4

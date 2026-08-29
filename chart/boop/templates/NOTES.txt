@@ -1,0 +1,53 @@
+boop has been installed!
+
+Release name:   {{ .Release.Name }}
+Namespace:      {{ .Release.Namespace }}
+
+Receiver image:  {{ include "boop.receiverImage" . | quote }}
+Runner image:    {{ include "boop.runnerImage" . | quote }}
+Storage class:   {{ .Values.storage.class | default "<cluster default>" }}
+Storage size:    {{ .Values.storage.size }} (data) / {{ .Values.storage.backupSize }} (backups)
+Ingress type:    {{ .Values.ingress.type }}
+
+Verify the rollout:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "boop.fullname" . }}
+  kubectl -n {{ .Release.Namespace }} get pods -l {{ include "boop.selectorLabels" . | trimAll "\"" | replace "\n" "," }}
+
+Health check:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "boop.fullname" . }} 8080:8080
+  curl -sS http://localhost:8080/health
+
+{{- if eq .Values.ingress.type "traefik" }}
+
+DNS records to create:
+
+{{- range $h := include "boop.ingressHosts" . | trimAll "[]" | splitList "," }}
+  - {{ $h }} → A/AAAA → Traefik's websecure entry point LB
+{{- end }}
+
+Traefik will discover the IngressRoute when its CRDs are
+installed. Verify with:
+
+  kubectl -n {{ .Release.Namespace }} get ingressroute
+
+{{- end }}
+
+Secrets the chart does NOT create (you need to):
+
+  kubectl -n {{ .Release.Namespace }} create secret generic {{ include "boop.secretName" . }} \
+    --from-literal=WEBHOOK_SECRET=... \
+    --from-literal=GITHUB_APP_ID=... \
+    --from-literal=GITHUB_APP_INSTALLATION_ID=... \
+    --from-literal=GITHUB_APP_PRIVATE_KEY="$(cat ~/gh-app.pem)" \
+    --from-literal=RUNNER_TOKEN=...
+
+Dashboard auth: BOOP_DASHBOARD_TOKEN reuses RUNNER_TOKEN.
+GitHub App webhook must be configured to POST to:
+
+  https://{{ .Values.ingress.hosts.primary }}/webhook
+
+After webhook setup, verify by reading the receiver's startup
+log for "minted installation token" or checking the dashboard
+log for "auth failed".

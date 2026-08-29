@@ -14,13 +14,13 @@
 
 import { OPENCODE_TIMEOUT_MS } from "../config.ts";
 import { shortSha } from "../security.ts";
-import { lintReview, summarize } from "../ste-lint.ts";
 import { buildAgentTools } from "../tools.ts";
 import { callOpenRouter } from "./sdk.ts";
 import { buildBoopPrompt } from "./prompt.ts";
 import { parseReviewOutput } from "./parser.ts";
 import { buildTelemetry } from "./telemetry.ts";
 import { stripOpenRouterPrefix } from "./telemetry.ts";
+import { pickModel, pickTemperature } from "../agents_config.ts";
 import type { Ctx, Deps, Review } from "../../types.ts";
 
 export async function runOpenCodeSkill(
@@ -32,12 +32,17 @@ export async function runOpenCodeSkill(
     ? `Reply with one sentence: confirm you can see the repo at ${deps.paths.repoDir} on head ${shortSha(ctx.prHeadSha)}.`
     : await buildBoopPrompt(ctx, deps);
 
-  const model = stripOpenRouterPrefix(ctx.openrouterModel);
+  const model = (ctx.agentSettings ? pickModel(ctx.agentSettings, "narrator", ctx) : null)
+    || stripOpenRouterPrefix(ctx.openrouterModel);
   if (!model) {
     throw new Error(
       "openrouter SDK path: OPENROUTER_MODEL is unset or empty",
     );
   }
+
+  const narratorTemperature = ctx.agentSettings
+    ? pickTemperature(ctx.agentSettings, "narrator")
+    : null;
 
   const tools = buildAgentTools(ctx, deps);
 
@@ -47,6 +52,7 @@ export async function runOpenCodeSkill(
     mode: ctx.skipSkill ? "minimal" : "full",
     path: "openrouter-agent",
     toolCount: Array.isArray(tools) ? tools.length : 0,
+    temperature: typeof narratorTemperature === "number" ? narratorTemperature : null,
   });
   await deps.postStatus("review");
 
@@ -60,6 +66,7 @@ export async function runOpenCodeSkill(
       ...deps,
       model,
       tools,
+      ...(typeof narratorTemperature === "number" ? { temperature: narratorTemperature } : {}),
     });
   } catch (err) {
     const elapsed = Date.now() - startMs;
@@ -87,16 +94,13 @@ export async function runOpenCodeSkill(
   const review = parseReviewOutput(callResult.text);
   const telemetry = buildTelemetry(callResult);
 
-  if (review && review.summary) {
-    const reports = lintReview(review);
-    const flat = summarize(reports);
-    if (flat.length > 0) {
-      deps.log?.("ste-lint", "drift", {
-        count: flat.length,
-        sample: flat.slice(0, 5),
-      });
-    }
-  }
+  // STE lint + polish happens in the dedicated
+  // ste-lint-mechanical + ste-lint-polisher sub-stages of
+  // the review sub-workflow (see lib/workflow.ts). The
+  // narrator's job is to write good prose; the polisher
+  // perfects it. Drift telemetry surfaces in the
+  // ste-lint-mechanical stage log line and on the
+  // dashboard's STE polish panel.
 
   deps.log("opencode", "exit", {
     killed: false,

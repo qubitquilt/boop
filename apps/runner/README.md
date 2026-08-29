@@ -26,14 +26,22 @@ PR. Invoked as a Kubernetes Job by the boop-receiver when a
    - **meta-review** — one LLM call that may request a bounded
      re-pass of experts whose findings "stick out as
      potentially wrong" (one re-pass per run, no loops).
-   - **narrate** — one final LLM call that synthesizes the
-     walkthrough and the (re-reviewed) findings into the
-     structured `=== SUMMARY === / === INLINE COMMENTS ===
-     / === END ===` block.
-5. Runs `lib/ste-lint.ts` mechanically on the LLM output
-   (best-effort; drift is logged, not re-fed to the LLM).
-6. Posts the summary as a single PR comment and the inline
-   comments as line-pinned review comments.
+- **narrate** — one final LLM call that synthesizes the
+      walkthrough and the (re-reviewed) findings into the
+      structured `=== SUMMARY === / === INLINE COMMENTS ===
+      / === END ===` block.
+    - **ste-lint-mechanical** — runs `lib/ste-lint.ts`
+      deterministically against the narrator's draft and
+      records the drift count for the polisher + dashboard.
+      No LLM call.
+    - **ste-lint-polisher** — adaptive loop that drives a
+      dedicated STE polisher agent
+      (`skills/boop/agents/ste-polisher.md`) until the drift
+      count drops to the threshold (default 0), the loop
+      plateaus, or the iteration budget is exhausted.
+      Skipped when `BOOP_STE_LINT_ENABLED=0`.
+ 6. Posts the summary as a single PR comment and the inline
+    comments as line-pinned review comments.
 
 On comment-triggered runs (`BOOP_NO_STATUS_COMMENT=1`,
 QUB-114), the runner does not post or PATCH a status
@@ -70,3 +78,6 @@ per-arch rtk tarball is selected from the GitHub release via
 | `OPENROUTER_MODEL` | Job template (model id, e.g. `minimax/minimax-m3`) |
 | `BOOP_NO_STATUS_COMMENT` | Job template; `1` triggers reaction mode (QUB-114) |
 | `BOOP_RTK_DISABLED` | optional; `1` bypasses the rtk adapter (pre-QUB-85 reads) |
+| `BOOP_STE_LINT_ENABLED` | optional; `1` (default) runs the STE polisher loop, `0` bypasses it (the mechanical pass still records drift telemetry) |
+| `BOOP_STE_MAX_DRIFT` | optional; maximum drift count the polisher accepts (default `0`, strict) |
+| `BOOP_STE_MAX_ITERATIONS` | optional; hard cap on the polisher's adaptive loop (default `5`; the loop also stops early on no-improvement plateau) |

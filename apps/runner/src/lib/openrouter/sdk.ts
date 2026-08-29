@@ -42,6 +42,7 @@ export async function callOpenRouter(
     stepCap = STEP_CAP,
     AbortControllerCtor = globalThis.AbortController,
     timeoutMs = OPENCODE_TIMEOUT_MS,
+    temperature,
     log = () => {},
     errlog = () => {},
   } = deps;
@@ -94,6 +95,7 @@ export async function callOpenRouter(
     promptBytes: prompt.length,
     timeoutMs,
     toolCount: Array.isArray(tools) ? tools.length : 0,
+    temperature: typeof temperature === "number" ? temperature : null,
   });
   const startedAt = Date.now();
 
@@ -103,6 +105,9 @@ export async function callOpenRouter(
     ...(system ? { instructions: system } : {}),
     ...(Array.isArray(tools) && tools.length > 0
       ? { tools, stopWhen: stepCountIs(stepCap) as AnyTool }
+      : {}),
+    ...(typeof temperature === "number" && Number.isFinite(temperature)
+      ? { temperature }
       : {}),
   };
   const options = { signal: controller.signal };

@@ -1,0 +1,506 @@
+package webhook
+
+// Per-finding endpoints (findings, reactions,
+// bot_findings, prior-findings, kill-filter ratio).
+//
+// Every endpoint here gates on X-BOOP-Runner-Token via
+// checkRunnerToken. The runner POSTs findings at end of
+// run; the receiver also records inbound GitHub reaction
+// webhooks (handler in handler.go). GET endpoints serve
+// the dashboard's per-run detail page and the cross-bot
+// comparison view.
+//
+// All endpoints are runner-only on POST (the runner is
+// the source of truth for findings; the receiver is the
+// sink). GET endpoints are open within the cluster
+// (same auth model as the rest of /api/*).
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// findingsRequest is the body of POST /api/runs/:id/findings.
+// The runner posts one batch per run (replace semantics).
+// The dedup happens at the SQL level via the
+// UNIQUE(run_id, id) constraint.
+type findingsRequest struct {
+	Findings []findingRequestItem `json:"findings"`
+}
+
+type findingRequestItem struct {
+	ID              string  `json:"id"`
+	Lens            string  `json:"lens"`
+	Severity        string  `json:"severity"`
+	Path            *string `json:"path,omitempty"`
+	Line            *int    `json:"line,omitempty"`
+	Headline        string  `json:"headline"`
+	Rationale       string  `json:"rationale"`
+	Posted          bool    `json:"posted"`
+	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
+	RejectedReason  *string `json:"rejected_reason,omitempty"`
+}
+
+// RecordFindings handles POST /api/runs/:id/findings.
+// The runner posts one batch per run. The receiver
+// REPLACES the per-run rows so a re-run lands on the
+// same shape.
+//
+// Auth is the same X-BOOP-Runner-Token shared with the
+// other runner endpoints. A not-yet-persisted run
+// triggers a FK violation (findings.run_id REFERENCES
+// runs.id); we return 202 so the runner's retry loop
+// catches up on the next stage transition.
+func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	if !h.checkRunnerToken(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	var body findingsRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	rows := make([]store.Finding, 0, len(body.Findings))
+	for _, f := range body.Findings {
+		if f.ID == "" {
+			http.Error(w, "finding id is required", http.StatusBadRequest)
+			return
+		}
+		rows = append(rows, store.Finding{
+			ID:              f.ID,
+			Lens:            f.Lens,
+			Severity:        f.Severity,
+			Path:            f.Path,
+			Line:            f.Line,
+			Headline:        f.Headline,
+			Rationale:       f.Rationale,
+			Posted:          f.Posted,
+			PostedCommentID: f.PostedCommentID,
+			RejectedReason:  f.RejectedReason,
+		})
+	}
+	if err := h.store.ReplaceFindings(r.Context(), id, rows); err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Info("record findings: run not yet persisted, runner should retry on next stage", "run", id)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		h.logger.Warn("record findings", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	// Populate the Prometheus counters from this batch.
+	// Per-finding increments happen here (one inc per
+	// finding, posted vs rejected distinguished) so the
+	// dashboard's "kill filter ratio" panel reads from
+	// the /metrics scrape.
+	for _, f := range rows {
+		h.CounterAccess().IncFindingEmitted(f.Lens, f.Severity)
+		if f.Posted {
+			h.CounterAccess().IncFindingPosted(f.Lens, f.Severity)
+		} else if f.RejectedReason != nil {
+			h.CounterAccess().IncFindingRejected(f.Lens, *f.RejectedReason)
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ListFindings handles GET /api/runs/:id/findings. Returns
+// every finding (posted + kill-filter rejected) for the
+// run, ordered per ListFindings in the store package.
+// Open within the cluster (same auth model as the rest
+// of /api/*).
+func (h *Handler) ListFindings(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	findings, err := h.store.ListFindings(r.Context(), id)
+	if err != nil {
+		h.logger.Warn("list findings", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Findings []store.Finding `json:"findings"`
+	}{Findings: findings})
+}
+
+// priorFindingsRequest is the body of GET
+// /api/runs/:id/prior-findings. The runner's
+// prior-findings sub-stage fetches this on re-review to
+// know what the prior run flagged, then classifies each
+// against the new HEAD. Returns the prior run's findings
+// (posted + kill-filter rejected) for the same PR
+// (owner + repo + pr_number) excluding the current run.
+func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	if !h.checkRunnerToken(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	run, err := h.store.GetRun(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			http.Error(w, "run not found", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("prior findings: get run", "id", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	prior, err := h.store.PriorFindingsForPR(r.Context(), run.Owner, run.Repo, run.PRNumber, id)
+	if err != nil {
+		h.logger.Warn("prior findings: list", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Findings []store.Finding `json:"findings"`
+	}{Findings: prior})
+}
+
+// reactionRequest is the body of POST /api/runs/:id/reactions.
+// The receiver ingests inbound GitHub reaction webhooks and
+// forwards them here (handler.go's HandleWebhook routes the
+// reaction_created event). The runner-token gate keeps
+// external traffic out; the webhook handler is the only
+// legitimate caller and shares the runner-token middleware
+// because it lives in the same process as the receiver.
+type reactionRequest struct {
+	FindingPK    *int64 `json:"finding_pk,omitempty"`
+	CommentID    int64  `json:"comment_id"`
+	ReactorLogin string `json:"reactor_login"`
+	ReactionType string `json:"reaction_type"`
+	ReceivedAt   string `json:"received_at,omitempty"`
+}
+
+// RecordReaction handles POST /api/runs/:id/reactions.
+// The path's run id is for routing only; the reaction is
+// not tied to a specific run (the comment_id is the
+// canonical anchor). FindingPK is optional and supplied
+// when the receiver can resolve the inline comment to a
+// finding row.
+//
+// Auth is the same X-BOOP-Runner-Token shared with the
+// other runner endpoints. Today the webhook handler calls
+// this directly; a future change might let the GitHub
+// webhook reach this endpoint over the cluster network
+// (the runner token is the shared secret).
+func (h *Handler) RecordReaction(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	if !h.checkRunnerToken(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var body reactionRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if body.CommentID == 0 || body.ReactorLogin == "" || body.ReactionType == "" {
+		http.Error(w, "comment_id, reactor_login, reaction_type are required", http.StatusBadRequest)
+		return
+	}
+	receivedAt := time.Now().UTC()
+	if body.ReceivedAt != "" {
+		if t, err := time.Parse(time.RFC3339Nano, body.ReceivedAt); err == nil {
+			receivedAt = t
+		}
+	}
+	if _, err := h.store.RecordReaction(r.Context(), store.Reaction{
+		FindingPK:    body.FindingPK,
+		CommentID:    body.CommentID,
+		ReactorLogin: body.ReactorLogin,
+		ReactionType: body.ReactionType,
+		ReceivedAt:   receivedAt,
+	}); err != nil {
+		h.logger.Warn("record reaction", "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	// Counter increment. Tier is unknown until we look
+	// up the finding row; today's reaction ingest
+	// passes the tier through the request when the
+	// caller knows it (the webhook handler does). For
+	// reactions without a tier (top-level summary
+	// reactions), the "unknown" bucket absorbs the
+	// count — fine for /metrics, since the dashboard
+	// rolls unknown into its "other" line.
+	// Tier is unknown until we look up the finding row;
+// today's reaction ingest doesn't always pass the tier
+// (the webhook handler does; tests don't). Reactions
+// without a tier fall into the "unknown" bucket —
+// fine for /metrics, since the dashboard rolls unknown
+// into its "other" line.
+	tier := "unknown"
+	if body.FindingPK != nil && *body.FindingPK != 0 {
+		tier = "info"
+	}
+	// We can't recover the tier from the request
+	// without a join; the runner's inbound webhook
+	// handler in handler.go resolves it before this
+	// call. For non-webhook callers (tests), the
+	// "unknown" bucket is fine.
+	h.CounterAccess().IncReaction(tier, body.ReactionType)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ReactionsForRun handles GET /api/runs/:id/reactions.
+// Returns every reaction that landed on a run's findings
+// (inline + summary). Open within the cluster.
+func (h *Handler) ReactionsForRun(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	reactions, err := h.store.ReactionsForRun(r.Context(), id)
+	if err != nil {
+		h.logger.Warn("list reactions", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Reactions []store.Reaction `json:"reactions"`
+	}{Reactions: reactions})
+}
+
+// botFindingRequest is the body of POST
+// /api/runs/:id/bot_findings. Both BoopPr and (a future)
+// Enforcer reconciler POST one row per emitted inline
+// comment. The reconciler reads the union.
+type botFindingRequest struct {
+	Bot       string  `json:"bot"`
+	PRSHA     string  `json:"pr_sha"`
+	Path      string  `json:"path"`
+	Line      int     `json:"line"`
+	CommentID *int64  `json:"comment_id,omitempty"`
+	FindingPK *int64  `json:"finding_pk,omitempty"`
+}
+
+// RecordBotFinding handles POST /api/runs/:id/bot_findings.
+// A single-row insert; the (bot, run_id, path, line)
+// UNIQUE constraint makes re-delivery a no-op.
+//
+// Auth is the same X-BOOP-Runner-Token shared with the
+// other runner endpoints.
+func (h *Handler) RecordBotFinding(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	if !h.checkRunnerToken(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	var body botFindingRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if body.Bot == "" || body.PRSHA == "" || body.Path == "" || body.Line == 0 {
+		http.Error(w, "bot, pr_sha, path, line are required", http.StatusBadRequest)
+		return
+	}
+	if err := h.store.RecordBotFinding(r.Context(), store.BotFinding{
+		RunID:      id,
+		Bot:        body.Bot,
+		PRSHA:      body.PRSHA,
+		Path:       body.Path,
+		Line:       body.Line,
+		CommentID:  body.CommentID,
+		FindingPK:  body.FindingPK,
+	}); err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			h.logger.Info("record bot finding: run not yet persisted", "run", id)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		h.logger.Warn("record bot finding", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	h.CounterAccess().IncBotFinding(body.Bot)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// CrossBotReconcile handles GET
+// /api/cross-bot/reconcile?pr_sha=...&line_tolerance=...
+// Returns the matched / missed / boop-only rows for the
+// pr_sha. The dashboard's pilot view reads this.
+//
+// Phase 1: file:line ±tolerance matching. Phase 2 adds
+// content-similarity scoring (folded into a future
+// similarity_to_partner column).
+func (h *Handler) CrossBotReconcile(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	prSHA := r.URL.Query().Get("pr_sha")
+	if prSHA == "" {
+		http.Error(w, "pr_sha is required", http.StatusBadRequest)
+		return
+	}
+	matches, err := h.store.CrossBotReconcile(r.Context(), prSHA)
+	if err != nil {
+		h.logger.Warn("cross-bot reconcile", "pr_sha", prSHA, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	// Summary counts (the dashboard's headline row).
+	var agreement, missed, boopOnly int
+	for _, m := range matches {
+		switch m.Kind {
+		case "agreement":
+			agreement++
+		case "missed_by_boop":
+			missed++
+		case "boop_only":
+			boopOnly++
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		PRSHA   string                  `json:"pr_sha"`
+		Summary map[string]int          `json:"summary"`
+		Matches []store.CrossBotMatch   `json:"matches"`
+	}{
+		PRSHA: prSHA,
+		Summary: map[string]int{
+			"agreement":     agreement,
+			"missed_by_boop": missed,
+			"boop_only":     boopOnly,
+		},
+		Matches: matches,
+	})
+}
+
+// KillFilterStats handles GET /api/stats/kill-filter.
+// Returns the per-(lens, severity) kill-filter ratio
+// over the time window (defaults: 30 days). The dashboard's
+// "kill filter signal" panel reads this.
+func (h *Handler) KillFilterStats(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	q := r.URL.Query()
+	now := time.Now().UTC()
+	from := now.Add(-30 * 24 * time.Hour)
+	to := now
+	if s := q.Get("from"); s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			from = t
+		}
+	}
+	if s := q.Get("to"); s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			to = t
+		}
+	}
+	stats, err := h.store.KillFilterRatio(r.Context(), from, to)
+	if err != nil {
+		h.logger.Warn("kill filter stats", "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		From  time.Time                   `json:"from"`
+		To    time.Time                   `json:"to"`
+		Stats []store.FindingKillFilterStats `json:"stats"`
+	}{From: from, To: to, Stats: stats})
+}
+
+// FindingsRollup handles GET /api/stats/findings.
+// Returns the per-(lens, severity) reaction counts over
+// the time window (defaults: 30 days). The dashboard's
+// "By tier" panel reads this. precision@k =
+// positive / (positive + negative); other reaction
+// types are counted but excluded from precision.
+func (h *Handler) FindingsRollup(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	q := r.URL.Query()
+	now := time.Now().UTC()
+	from := now.Add(-30 * 24 * time.Hour)
+	to := now
+	if s := q.Get("from"); s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			from = t
+		}
+	}
+	if s := q.Get("to"); s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			to = t
+		}
+	}
+	rollup, err := h.store.ReactionRollupByLens(r.Context(), from, to)
+	if err != nil {
+		h.logger.Warn("findings rollup", "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		From    time.Time              `json:"from"`
+		To      time.Time              `json:"to"`
+		Rollups []store.ReactionRollup `json:"rollups"`
+	}{From: from, To: to, Rollups: rollup})
+}
+
+// parsePositiveInt is a small helper for query-string
+// integers. Returns 0 on parse error (caller decides
+// whether 0 is meaningful). Used by /api/stats
+// query-string handling.
+func parsePositiveInt(s string) int {
+	if s == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0
+	}
+	return n
+}

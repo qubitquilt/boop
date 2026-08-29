@@ -1,0 +1,67 @@
+# Production preset — Traefik ingress.
+#
+# helm install boop chart/boop -f chart/boop/values.production.yaml
+#
+# Use this on the home cluster or any cluster that runs
+# Traefik. The chart renders an IngressRoute + four
+# Middlewares (rate-limit on /api, /dashboard, /webhook;
+# body-limit on write paths) that match apps/k8s/overlays/pugquilt/.
+# nginx was an experimental third mode we dropped in v0.1.
+#
+# Operators with a cluster that doesn't run Traefik should
+# either:
+#   1. install Traefik first and use this preset, OR
+#   2. apply apps/k8s/overlays/<cluster>/ directly via kustomize
+#
+# Replace placeholders before installing:
+#   - image.receiverDigest / image.runnerDigest  → pin to the
+#     exact sha256 your registry reports
+#   - ingress.hosts.primary / ingress.hosts.api   → your DNS
+#   - storage.class                               → your
+#     StorageClass
+#   - ingress.tls.clusterIssuer (in values.yaml)  → your
+#     cert-manager ClusterIssuer
+
+image:
+  registry: ghcr.io
+  receiverRepository: qubitquilt/boop-receiver
+  receiverTag: latest
+  receiverDigest: sha256:REPLACE_ME_WITH_REAL_RECEIVER_DIGEST
+  runnerRepository: qubitquilt/boop-runner
+  runnerTag: stable
+  runnerDigest: sha256:REPLACE_ME_WITH_REAL_RUNNER_DIGEST
+  pullPolicy: IfNotPresent
+
+ingress:
+  type: traefik
+  hosts:
+    primary: boop.example.com
+    api: api.boop.example.com
+  rateLimits:
+    webhook: 300
+    api: 60
+    dashboard: 30
+    webhookBurst: 100
+  bodyLimitKiB: 64
+
+storage:
+  class: gp3                                # EKS GP3 example
+  reclaimPolicy: Retain
+  size: 5Gi
+  backupSize: 10Gi
+
+retention:
+  duration: 8760h                           # 365 days
+  cleanupInterval: 5m
+  vacuumInterval: 168h                       # 7 days
+
+backup:
+  every: 24h
+  keep: 30
+
+networkPolicy:
+  enabled: true
+
+secretRefs:
+  name: boop-secrets
+  create: false

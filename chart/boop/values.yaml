@@ -1,0 +1,184 @@
+# Default values for the boop Helm chart.
+#
+# Override with -f values.yaml or --set key=value. The chart's
+# README catalogues every value; the comments below cover only
+# the load-bearing ones.
+
+# Render the Kustomize manifests under apps/k8s/base + apps/k8s/overlays/<kustomizeOverlay>.
+# Set this to "" or "none" to disable Kustomize rendering; the chart then
+# renders the receiver Deployment + Service + ConfigMap + PVC + RBAC +
+# NetworkPolicy directly from chart/templates/. The two paths produce
+# byte-identical output today; Kustomize is preferred because it's the
+# source of truth for the home cluster (pugquilt) and stays in sync with the
+# receiver/runner code that the sync-image-digests workflow pins.
+kustomizeOverlay: pugquilt
+
+image:
+  # Registry is overridable so the chart works on a private mirror.
+  registry: ghcr.io
+  # Receiver image. The home cluster pins a digest in
+  # apps/k8s/overlays/pugquilt/kustomization.yaml; when the chart
+  # renders via kustomize the digest wins. When kustomizeOverlay is
+  # "none" the digest (or :tag) below is used.
+  receiverRepository: qubitquilt/boop-receiver
+  receiverTag: latest
+  receiverDigest: ""
+  # Runner image. Same digest-or-tag semantics. Pulled fresh by
+  # the per-review Job template.
+  runnerRepository: qubitquilt/boop-runner
+  runnerTag: stable
+  runnerDigest: ""
+  # Image pull policy. Always is the safe default for a moving tag
+  # like :latest; IfNotPresent is the right choice once a digest is
+  # pinned. The chart defaults to Always for backwards-compat with
+  # the receiver's previous behavior; switch to IfNotPresent after
+  # pinning digests.
+  pullPolicy: Always
+
+imagePullSecrets: []
+
+# Receivers + runners don't need much CPU; memory was bumped to
+# 256Mi to leave headroom for the new findings/reactions/bot_findings
+# tables written during webhook bursts (QUB-?).
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+# Probe timing is duplicated from apps/k8s/base/deployment.yaml.
+# Override per-cluster when the receiver host is slower than
+# expected (CI runners, arm64 nodes under contention).
+probes:
+  liveness:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+  readiness:
+    initialDelaySeconds: 2
+    periodSeconds: 5
+
+# Storage for the receiver's SQLite database + daily backups.
+# StorageClass is left blank by default — empty string means
+# "use the cluster's default StorageClass" (analogous to omitting
+# spec.storageClassName in a hand-written PVC). Set this for
+# clusters that have multiple StorageClasses and want a specific
+# provisioner (e.g. "gp3-csi" on EKS, "ssd-csi" on GKE).
+storage:
+  class: ""
+  # Reclaim policy is set via annotation (pv.kubernetes.io/reclaim-policy)
+  # for portability across K8s versions. See base/deployment.yaml
+  # for the ArgoCD schema reason. Override only if your cluster
+  # honours spec.persistentVolumeReclaimPolicy (>= K8s 1.31).
+  reclaimPolicy: Retain
+  # Data PVC size. 1Gi holds hundreds of thousands of runs before
+  # retention kicks in. Bump to 5Gi for monorepo clusters with
+  # 10k+ PRs/day.
+  size: 1Gi
+  # Backup PVC size. Sized for 30 daily snapshots at peak
+  # (50MiB each is generous): 2Gi covers the worst case with
+  # headroom. Bump for very busy clusters.
+  backupSize: 2Gi
+
+# Retention knobs. Mirror apps/k8s/base/deployment.yaml.
+# The Go duration parser accepts "8760h" (365d), "5m", "168h"
+# (7d). Anything unparseable falls back to the store package
+# defaults (365d retention, 5m cleanup, 7d vacuum, 24h backup,
+# 30-day backup retention).
+retention:
+  duration: 8760h       # 365 days
+  cleanupInterval: 5m
+  vacuumInterval: 168h   # 7 days
+backup:
+  every: 24h
+  keep: 30
+
+# OpenRouter config. PINNED_TO_OPENROUTER_MODEL pins every
+# review Job's OPENROUTER_MODEL env. Per-run overrides go
+# through a per-Job OPENROUTER_MODEL env (not exposed in this
+# chart; future).
+openrouterModel: minimax/minimax-m3
+
+# Bot login. The receiver sets this on its env so future
+# comment-deletion / cross-bot reconciliation knows which
+# comments are ours.
+botLogin: BoopPr[bot]
+
+# Public URL the receiver logs at startup. Empty = in-cluster
+# only (port-forward / VPN).
+publicApiUrl: ""
+
+# Reference an existing Secret by name. Keys in the
+# secret the receiver reads:
+#   - WEBHOOK_SECRET       required (GitHub HMAC)
+#   - GITHUB_APP_ID        required
+#   - GITHUB_APP_PRIVATE_KEY required (PEM)
+#   - RUNNER_TOKEN         optional (shared with dashboard auth)
+secretRefs:
+  name: boop-secrets
+  create: false
+
+# Namespaces + names. The defaults match the home cluster
+# (apps/k8s/overlays/pugquilt/kustomization.yaml uses
+# namespace: dev-tools).
+namespace: dev-tools
+nameOverride: ""
+fullnameOverride: ""
+
+# Service account. The chart creates a dedicated SA so the
+# receiver can be granted narrow RBAC. Set create:false to
+# reuse an existing one.
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Ingress. Two modes:
+#   none:    ClusterIP + port-forward / VPN access only.
+#   traefik: IngressRoute + custom Middleware. Same shape as
+#            apps/k8s/overlays/pugquilt/ingressroute.yaml.
+#
+# nginx was an experimental third mode that we dropped in
+# v0.1 (operators on a non-Traefik ingress should run the
+# Kustomize overlay against their cluster, or use a
+# stock-ingress variant of the chart when one ships).
+#
+# Traefik is the default for backwards-compat with the home
+# cluster. Pick "none" on clusters without an external load
+# balancer configured.
+ingress:
+  type: traefik
+  # Hosts the chart listens on for the four surfaces.
+  hosts:
+    primary: boop.example.com
+    api: api.boop.example.com
+  # Rate limits (per source IP). Mirror apps/k8s/overlays/pugquilt/middlewares.yaml.
+  rateLimits:
+    webhook: 300
+    api: 60
+    dashboard: 30
+    webhookBurst: 100
+  # Body size cap (KiB). 64 KB covers the largest legitimate
+  # GitHub webhook payload.
+  bodyLimitKiB: 64
+
+# Network policy. default-deny-all + allow-* rules. Disable
+# only on clusters without NetworkPolicy support (pre-1.8).
+networkPolicy:
+  enabled: true
+
+# Runner-on-Job. The receiver submits a per-PR Job from the
+# Job template below. Long-lived runner pods are an
+# alternative for clusters where Jobs are too slow to start
+# (warm-pool pattern). Default off — most clusters don't
+# need it.
+runner:
+  enabled: true                    # the per-PR Job template
+  serviceAccount: ""               # SA the Job runs as
+  pullPolicy: IfNotPresent          # runner image rarely changes
+
+# Annotations + labels applied to every resource the chart
+# creates. ArgoCD's "release" pattern uses these.
+commonAnnotations: {}
+commonLabels: {}

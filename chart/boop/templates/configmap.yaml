@@ -1,0 +1,21 @@
+{{- /* ConfigMap: runtime config the receiver reads via envFrom.
+     Mirrors apps/k8s/base/config.yaml + the chart's templated values. */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "boop.fullname" . }}-config
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+data:
+  LOG_LEVEL: {{ .Values.probes.liveness.periodSeconds | default "info" | quote }}
+  PORT: "8080"
+  {{- if .Values.image.runnerDigest }}
+  JOB_IMAGE: "{{ .Values.image.registry }}/{{ .Values.image.runnerRepository }}@{{ .Values.image.runnerDigest }}"
+  {{- else }}
+  JOB_IMAGE: "{{ .Values.image.registry }}/{{ .Values.image.runnerRepository }}:{{ .Values.image.runnerTag }}"
+  {{- end }}
+  TARGET_NAMESPACE: {{ .Values.namespace | quote }}
+  OPENROUTER_MODEL: {{ .Values.openrouterModel | quote }}
+  {{- /* Retention + backup knobs are flattened into the
+     Deployment env below; the ConfigMap mirrors the
+     upper-case env names the receiver reads. */ -}}

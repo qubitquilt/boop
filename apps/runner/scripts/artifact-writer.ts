@@ -1,0 +1,485 @@
+// Artifact writer for `bun run review`.
+//
+// Writes the artifact bundle to disk under the operator-specified
+// output directory (or a default path under cwd). The bundle
+// contains:
+//   manifest.json                 — run metadata + totals
+//   summary.md                    — the rendered summary body
+//   summary.body.html             — full PR-comment body for diff/inspection
+//   inlines.json                  — array of inline comments (path, line, body)
+//   findings.json                 — posted + rejected (with rejected_reason)
+//   kill-filter.json              — emitted vs kept per tier
+//   prior-findings.json           — only on re-review
+//   coverage.json                 — coverage gaps list
+//   telemetry.json                — orchestrator + per-lens cost rows
+//   status-thread.md              — the rendered status thread body
+//   diff/files-changed.json       — list of changed paths
+//   diff/snippets/<path>          — post-diff file content (only for files ≤ cap)
+//   prometheus-snapshot.txt       — boop_* metrics plain-text dump
+//   artifact.manifest.json        — file index of the artifact
+//
+// What is NOT captured: the codebase itself. Only changed
+// surface (per-file post-diff content for small files) plus the
+// runner's review artifacts. This keeps the artifact size
+// bounded and avoids shipping unrelated source files.
+
+import fs from "node:fs/promises";
+import path from "node:path";
+
+import type {
+  ArtifactRecorder,
+  ArtifactSummary,
+  ArtifactInline,
+} from "./artifact-octokit.ts";
+
+export type ArtifactMeta = {
+  // Inputs
+  prOwner: string;
+  prRepo: string;
+  prNumber: number;
+  prHeadSha: string;
+  prBaseRef: string;
+  prBaseSha?: string;
+  prUrl: string;
+  // Run
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  model: string;
+  toolsEnabled: boolean;
+  // Totals (filled in by the caller)
+  inlineCount: number;
+  findingPosted: number;
+  findingEmitted: number;
+  findingRejected: number;
+  confidence: string | null;
+  parseFailed: boolean;
+  // Output dir (so the manifest is self-describing)
+  outDir: string;
+  // Run id (randomUUID from run())
+  reviewId: string | null;
+};
+
+export type DiffFileEntry = {
+  path: string;
+  size: number;
+  binary: boolean;
+  captureStatus: "captured" | "skipped-too-large" | "skipped-not-in-walk";
+};
+
+const SNIPPET_BYTE_CAP = 64 * 1024;
+
+export async function writeArtifact(
+  meta: ArtifactMeta,
+  recorder: ArtifactRecorder,
+  walkthrough: string,
+  walkthroughCoverageGaps: string[],
+  findingsPosted: Array<{
+    id: string;
+    expert: string;
+    severity: string;
+    title: string;
+    body: string;
+    path?: string;
+    line?: number;
+  }>,
+  findingsRejected: Array<{
+    id: string;
+    expert: string;
+    severity: string;
+    title: string;
+    body: string;
+    path?: string;
+    line?: number;
+    rejected_reason: string;
+  }>,
+  priorFindingsSummary:
+    | {
+        total: number;
+        fixed: number;
+        stillOpen: number;
+        notVerifiable: number;
+        block: string;
+        findings: Array<{
+          id: string;
+          expert: string;
+          severity: string;
+          title: string;
+          body: string;
+          path?: string;
+          line?: number;
+          status: string;
+          rationale: string;
+        }>;
+      }
+    | null,
+  orchestratorTelemetry: {
+    lens: string;
+    model: string;
+    provider: string;
+    inputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    costUsd: number;
+    stepCount: number;
+  } | null,
+  perLensCost: Array<{
+    lens: string;
+    model: string;
+    provider: string;
+    inputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    costUsd: number;
+    stepCount: number;
+  }>,
+  repoDir: string,
+  prHeadSha: string,
+  changedPaths: string[],
+  parseContext: {
+    parseError: string | null;
+    rawLlmOutput: string | null;
+  },
+): Promise<void> {
+  const outDir = meta.outDir;
+  await fs.mkdir(outDir, { recursive: true });
+  await fs.mkdir(path.join(outDir, "diff", "snippets"), { recursive: true });
+
+  // manifest.json first — it's the operator's first read.
+  await writeJson(path.join(outDir, "manifest.json"), buildManifest(meta, recorder));
+
+  // Summary. The runner's Review may carry parseError (the
+  // LLM produced a structured block but the SUMMARY was empty
+  // or echoed a garbage pattern) — when that happens, save
+  // the raw LLM output to raw-llm-output.txt so the operator
+  // can see what the model actually returned, and replace
+  // summary.md with a failure-context page rather than an
+  // empty placeholder.
+  const rawLlmOutput = parseContext.rawLlmOutput;
+  const parseError = parseContext.parseError;
+
+  if (recorder.summary) {
+    await writeText(path.join(outDir, "summary.body.html"), recorder.summary.body);
+    await writeText(
+      path.join(outDir, "summary.md"),
+      stripMarkdownForMd(recorder.summary.body),
+    );
+  } else if (parseError) {
+    // The recorder didn't catch a summary (because the runner
+    // short-circuited before the post). Write a failure context
+    // page summarising what we know plus the raw LLM output.
+    const header =
+      `# Review failed\n\n` +
+      `The runner rejected the LLM's response: \`${parseError}\`.\n\n` +
+      `Outputs below — the executor's structured fields came back empty\n` +
+      `or invalid, so nothing was posted to GitHub. The raw LLM output\n` +
+      `is preserved verbatim in \`raw-llm-output.txt\` so you can see\n` +
+      `exactly what the model emitted. Re-run with\n` +
+      `\`--model <different-id>\` if this looks like a model output bug.\n`;
+    await writeText(path.join(outDir, "summary.md"), header);
+  } else {
+    await writeText(
+      path.join(outDir, "summary.md"),
+      "_no summary was produced — runner exited before posting_\n",
+    );
+  }
+
+  if (parseError && rawLlmOutput != null) {
+    await writeText(
+      path.join(outDir, "raw-llm-output.txt"),
+      `parseError: ${parseError}\n\n---\n\n${rawLlmOutput}\n`,
+    );
+  } else if (rawLlmOutput != null) {
+    await writeText(
+      path.join(outDir, "raw-llm-output.txt"),
+      rawLlmOutput + "\n",
+    );
+  }
+
+  // Status thread
+  if (recorder.statusThread) {
+    await writeText(
+      path.join(outDir, "status-thread.md"),
+      stripMarkdownForMd(recorder.statusThread.body),
+    );
+  }
+
+  // Inlines
+  await writeJson(path.join(outDir, "inlines.json"), {
+    count: recorder.inlines.length,
+    inlines: recorder.inlines,
+  });
+
+  // Findings + kill-filter
+  await writeJson(path.join(outDir, "findings.json"), {
+    posted: findingsPosted,
+    rejected: findingsRejected,
+  });
+  await writeJson(path.join(outDir, "kill-filter.json"), {
+    emitted: findingsPosted.length + findingsRejected.length,
+    kept: findingsPosted.length,
+    rejected: findingsRejected.length,
+    byRejectedReason: countBy(findingsRejected, (f) => f.rejected_reason || "(unknown)"),
+    byKeptSeverity: countBy(findingsPosted, (f) => f.severity),
+    byRejectedSeverity: countBy(findingsRejected, (f) => f.severity),
+  });
+
+  // Prior findings (re-review only)
+  if (priorFindingsSummary) {
+    await writeJson(path.join(outDir, "prior-findings.json"), priorFindingsSummary);
+  }
+
+  // Coverage gaps
+  await writeJson(path.join(outDir, "coverage.json"), {
+    gaps: walkthroughCoverageGaps,
+    walkthrough: walkthrough,
+  });
+
+  // Telemetry
+  await writeJson(path.join(outDir, "telemetry.json"), {
+    orchestrator: orchestratorTelemetry,
+    perLens: perLensCost,
+  });
+
+  // Diff metadata + snippets
+  const diffEntries: DiffFileEntry[] = [];
+  for (const p of changedPaths) {
+    const entry = await captureDiffSnippet(p, repoDir, prHeadSha);
+    diffEntries.push(entry);
+  }
+  await writeJson(path.join(outDir, "diff", "files-changed.json"), {
+    count: diffEntries.length,
+    entries: diffEntries,
+  });
+
+  // Prometheus snapshot (plain text — operators copy/paste into
+  // text-based monitoring tools or share on Slack).
+  await writeText(
+    path.join(outDir, "prometheus-snapshot.txt"),
+    renderPrometheusSnapshot(meta, recorder, orchestratorTelemetry, perLensCost),
+  );
+
+  // artifact.manifest.json — index of every file we wrote.
+  const files = await listArtifactFiles(outDir);
+  await writeJson(path.join(outDir, "artifact.manifest.json"), {
+    schema: "boop-artifact/v1",
+    generatedAt: new Date().toISOString(),
+    rootPath: path.relative(process.cwd(), outDir) || ".",
+    fileCount: files.length,
+    files: files.map((f) => path.relative(outDir, f)),
+  });
+}
+
+function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown {
+  return {
+    schema: "boop-artifact/v1",
+    run: {
+      startedAt: meta.startedAt,
+      finishedAt: meta.finishedAt,
+      durationMs: meta.durationMs,
+      model: meta.model,
+      toolsEnabled: meta.toolsEnabled,
+      reviewId: meta.reviewId,
+    },
+    pr: {
+      owner: meta.prOwner,
+      repo: meta.prRepo,
+      number: meta.prNumber,
+      headSha: meta.prHeadSha,
+      baseRef: meta.prBaseRef,
+      baseSha: meta.prBaseSha,
+      url: meta.prUrl,
+    },
+    totals: {
+      summaryPosted: !!recorder.summary,
+      inlineCount: recorder.inlines.length,
+      findingEmitted: meta.findingEmitted,
+      findingPosted: meta.findingPosted,
+      findingRejected: meta.findingRejected,
+      confidence: meta.confidence,
+      parseFailed: meta.parseFailed,
+    },
+    octokitCalls: recorder.calls,
+  };
+}
+
+// captureDiffSnippet writes the post-diff file content to
+// diff/snippets/<path>. Big files are skipped (>SNIPPET_BYTE_CAP)
+// so the artifact doesn't balloon; missing files are recorded
+// as "skipped-not-in-walk" so the operator knows the path
+// changed but was not present at HEAD.
+async function captureDiffSnippet(
+  p: string,
+  repoDir: string,
+  prHeadSha: string,
+): Promise<DiffFileEntry> {
+  // Normalize path: drop the leading slash if any.
+  const norm = p.startsWith("/") ? p.slice(1) : p;
+  let buf: Buffer;
+  try {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const exec = promisify(execFile);
+    const res = await exec("git", ["show", `${prHeadSha}:${norm}`], {
+      cwd: repoDir,
+      maxBuffer: SNIPPET_BYTE_CAP * 2,
+    });
+    buf = Buffer.from(res.stdout || "", "utf8");
+  } catch (_err) {
+    return {
+      path: norm,
+      size: 0,
+      binary: false,
+      captureStatus: "skipped-not-in-walk",
+    };
+  }
+  // Detect binary by checking for null bytes in the first
+  // 4096 bytes. Cheap heuristic — git itself would do better,
+  // but for a binary marker this is enough.
+  const head = buf.slice(0, Math.min(4096, buf.length));
+  const binary = head.includes("\u0000");
+  if (buf.length > SNIPPET_BYTE_CAP) {
+    return {
+      path: norm,
+      size: buf.length,
+      binary,
+      captureStatus: "skipped-too-large",
+    };
+  }
+  const out = path.join("diff", "snippets", norm);
+  await fs.mkdir(path.dirname(out), { recursive: true });
+  if (binary) {
+    // Record the size + binary flag but skip the bytes so
+    // the artifact stays text-only.
+    await writeJson(out + ".meta.json", {
+      path: norm,
+      size: buf.length,
+      binary: true,
+      captureStatus: "skipped-binary",
+    });
+    return {
+      path: norm,
+      size: buf.length,
+      binary: true,
+      captureStatus: "skipped-binary",
+    };
+  }
+  await fs.writeFile(out, buf);
+  return {
+    path: norm,
+    size: buf.length,
+    binary: false,
+    captureStatus: "captured",
+  };
+}
+
+function countBy<T>(arr: T[], keyFn: (t: T) => string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const t of arr) {
+    const k = keyFn(t);
+    out[k] = (out[k] || 0) + 1;
+  }
+  return out;
+}
+
+async function writeJson(filePath: string, data: unknown): Promise<void> {
+  await fs.writeFile(filePath, JSON.stringify(data, null, 2) + "\n", "utf8");
+}
+
+async function writeText(filePath: string, body: string): Promise<void> {
+  await fs.writeFile(filePath, body, "utf8");
+}
+
+// stripMarkdownForMd strips the HTML-comment markers
+// and post-footer divider so a Markdown viewer renders
+// the summary nicely. The full body still lives in
+// summary.body.html for byte-perfect re-publication.
+function stripMarkdownForMd(body: string): string {
+  // Drop HTML comments (boop-head-sha, boop-review-id).
+  let out = body.replace(/<!--\s*boop-[a-z-]+:[^>]*-->\s*/g, "");
+  // Drop the trailing "<sub>Posted by BoopPr ...</sub>" footer.
+  out = out.replace(/\n*<sub>Posted by BoopPr[\s\S]*?<\/sub>\s*$/, "");
+  // Trim trailing whitespace.
+  return out.trimEnd() + "\n";
+}
+
+// renderPrometheusSnapshot is a plain-text dump of the
+// boop_* metric families. Operators copy/paste this into
+// or paste alongside a real /metrics scrape; the values
+// won't match exactly because the dump is reconstructed
+// from the recorded counters.
+function renderPrometheusSnapshot(
+  meta: ArtifactMeta,
+  recorder: ArtifactRecorder,
+  orchestrator:
+    | {
+        lens: string;
+        model: string;
+        provider: string;
+        inputTokens: number;
+        outputTokens: number;
+        reasoningTokens: number;
+        cacheReadTokens: number;
+        cacheWriteTokens: number;
+        costUsd: number;
+        stepCount: number;
+      }
+    | null,
+  perLens: Array<{
+    lens: string;
+    model: string;
+    provider: string;
+    inputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    costUsd: number;
+    stepCount: number;
+  }>,
+): string {
+  const lines: string[] = [];
+  lines.push("# HELP boop_artifact_info 1");
+  lines.push("# TYPE boop_artifact_info gauge");
+  lines.push("boop_artifact_info{run_id=\"" + (meta.reviewId || "") + "\",pr_sha=\"" + meta.prHeadSha + "\"} 1");
+  lines.push("# HELP boop_artifact_cost_usd_total Total cost (USD) by lens");
+  lines.push("# TYPE boop_artifact_cost_usd_total counter");
+  if (orchestrator) {
+    lines.push(`boop_artifact_cost_usd_total{lens="orchestrator"} ${orchestrator.costUsd.toFixed(6)}`);
+  }
+  for (const l of perLens) {
+    lines.push(`boop_artifact_cost_usd_total{lens="${l.lens}"} ${l.costUsd.toFixed(6)}`);
+  }
+  lines.push("# HELP boop_artifact_findings_total Findings by lens and severity");
+  lines.push("# TYPE boop_artifact_findings_total gauge");
+  lines.push(`boop_artifact_findings_total{outcome="posted"} ${meta.findingPosted}`);
+  lines.push(`boop_artifact_findings_total{outcome="rejected"} ${meta.findingRejected}`);
+  lines.push(`boop_artifact_findings_total{outcome="emitted"} ${meta.findingEmitted}`);
+  lines.push("# HELP boop_artifact_inlines_posted Total inline comments recorded");
+  lines.push("# TYPE boop_artifact_inlines_posted gauge");
+  lines.push(`boop_artifact_inlines_posted ${recorder.inlines.length}`);
+  return lines.join("\n") + "\n";
+}
+
+async function listArtifactFiles(outDir: string): Promise<string[]> {
+  const out: string[] = [];
+  async function walk(dir: string, prefix: string): Promise<void> {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      const rel = prefix ? path.join(prefix, e.name) : e.name;
+      if (e.isDirectory()) {
+        await walk(full, rel);
+      } else {
+        out.push(full);
+      }
+    }
+  }
+  await walk(outDir, "");
+  out.sort();
+  return out;
+}

@@ -59,6 +59,8 @@ the same; see QUB-93).
 | `gather`      | Collect the findings from every expert into a single `state.findings` array. |
 | `meta-review` | A meta-reviewer LLM call that scans the findings for things that "stick out as potentially wrong" (false positives, contradictions, missing context). If anything sticks out, dispatch a re-pass of the specific experts that produced those findings. The re-pass is **bounded to one re-pass per run**; meta-review cannot re-loop. |
 | `narrate`     | Once meta-review is satisfied, a narrative-writer LLM call produces a single cohesive summary + the inline-comment set from the (possibly re-reviewed) findings. |
+| `ste-lint-mechanical` | Mechanical pass: runs `lib/ste-lint.ts` against the narrator's draft and records the drift count. No LLM call. Always runs when a review was produced; silently skipped on parse-failed reviews (the macro summary stage still rejects with the canonical reason). |
+| `ste-lint-polisher`  | Adaptive loop that drives a dedicated STE polisher agent (`skills/boop/agents/ste-polisher.md`) until the drift count drops to or below `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two consecutive iterations without improvement), or the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted. The polisher's prompt is narrow — the draft + a surface-scoped violation list. On budget exhaustion the runner keeps the best version seen, not necessarily the last. Skipped entirely when `BOOP_STE_LINT_ENABLED=0`. |
 
 The bounded re-pass is the cost-control knob. Worst-case expert
 cost is `2 * (initial + re-pass for some subset)`. Wall time stays

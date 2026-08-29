@@ -1,0 +1,405 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  POLISHER_NO_IMPROVEMENT_MARKER,
+  runSteLint,
+} from "./ste-lint-runner.ts";
+import { parseReviewOutput } from "./openrouter/parser.ts";
+
+// Tests for the STE polisher adaptive loop.
+//
+// The loop runs the dedicated polisher agent in
+// iterations until one of:
+//   1. Drift <= threshold.
+//   2. Two consecutive iterations return the same drift
+//      count (plateau).
+//   3. The iteration budget runs out.
+//   4. The polisher explicitly signals no improvement.
+//
+// The runner is the single owner of the threshold and the
+// iteration budget. The polisher agent is stateless across
+// calls. Tests drive the loop with canned `deps.callOpenRouter`
+// responses so they exercise the loop logic without touching
+// the SDK.
+
+// --- helpers ----------------------------------------------------------
+
+function fakeCtx(overrides = {}) {
+  return {
+    prOwner: "qubitquilt",
+    prRepo: "boop",
+    prNumber: 1,
+    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
+    prBaseRef: "main",
+    githubAppId: "1",
+    githubAppInstallationId: "1",
+    privateKeyPath: "/fake/pk",
+    openrouterKeyPath: "/fake/or",
+    reviewNumber: 1,
+    statusCommentId: 111,
+    openrouterModel: "openrouter/test",
+    steLintEnabled: true,
+    steMaxDrift: 0,
+    steMaxIterations: 3,
+    configSrc: "/fake/config",
+    ...overrides,
+  };
+}
+
+function fakeDeps(overrides = {}) {
+  return {
+    fs: {
+      readFile: async () => "fake",
+    },
+    rtk: undefined,
+    log: () => {},
+    errlog: () => {},
+    env: { OPENROUTER_API_KEY: "fake" },
+    paths: { repoDir: "/work/repo", configSrc: "/fake/config" },
+    retries: { skill: 1, lens: 1 },
+    ...overrides,
+  };
+}
+
+// A review with no drift — the loop must skip without
+// calling the SDK.
+const CLEAN_REVIEW = parseReviewOutput(
+  "=== SUMMARY ===\n## Summary\nThe runner parses output and lints prose.\n=== INLINE COMMENTS ===\n=== CONFIDENCE ===\nhigh\n=== END ===",
+);
+
+// A review with one contraction — the polisher must rewrite
+// it. The summary is intentionally > 200 bytes (parseReviewOutput's
+// floor) and includes a heading so it passes the shape check.
+const DIRTY_REVIEW = parseReviewOutput(
+  "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It's a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Don't do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===",
+);
+
+function callOpenRouterReturning(replies: string[]) {
+  let i = 0;
+  return async () => ({
+    text: replies[i++] ?? "",
+    usage: {},
+    model: "test",
+    requestId: "test",
+    durationMs: 1,
+    stepCount: 1,
+  });
+}
+
+function callOpenRouterThrowing(err: Error) {
+  return async () => {
+    throw err;
+  };
+}
+
+// --- loop behaviour ----------------------------------------------------
+
+test("runSteLint returns the input review untouched when steLintEnabled is false", async () => {
+  const ctx = fakeCtx({ steLintEnabled: false });
+  const deps = fakeDeps();
+  // callOpenRouter must NOT be called on the disabled path.
+  let called = false;
+  deps.callOpenRouter = async () => {
+    called = true;
+    return { text: "", usage: {}, model: "test", durationMs: 0, stepCount: 1 };
+  };
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  assert.equal(called, false, "loop must skip when disabled");
+  assert.equal(result.iterations, 0);
+  assert.equal(result.review.summary, DIRTY_REVIEW.summary);
+});
+
+test("runSteLint skips the loop entirely when drift is already under the threshold", async () => {
+  const ctx = fakeCtx({ steMaxDrift: 5 });
+  const deps = fakeDeps();
+  let called = false;
+  deps.callOpenRouter = async () => {
+    called = true;
+    return { text: "", usage: {}, model: "test", durationMs: 0, stepCount: 1 };
+  };
+  // CLEAN_REVIEW has 0 drift; threshold 5; loop must skip.
+  const result = await runSteLint(CLEAN_REVIEW, ctx, deps);
+  assert.equal(called, false, "loop must skip when under threshold");
+  assert.equal(result.iterations, 0);
+  assert.equal(result.finalDrift, 0);
+});
+
+test("runSteLint returns the input review when the system prompt read fails", async () => {
+  const ctx = fakeCtx();
+  const deps = fakeDeps({
+    fs: {
+      readFile: async () => {
+        throw new Error("missing");
+      },
+    },
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  assert.equal(result.iterations, 0);
+  assert.equal(result.review.summary, DIRTY_REVIEW.summary);
+});
+
+test("runSteLint stops when the polisher reaches the threshold", async () => {
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
+  // The polisher rewrites both contractions on the first
+  // iteration; the response is a valid structured block in
+  // the same shape so parseReviewOutput accepts it.
+  const reply =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It is a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Do not do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([reply]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  assert.equal(result.iterations, 1);
+  assert.equal(result.finalDrift, 0);
+  assert.equal(result.review.summary.includes("It is a small fix"), true);
+});
+
+test("runSteLint stops on no-improvement marker", async () => {
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 5 });
+  const reply =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It's a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Don't do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===\n" +
+    POLISHER_NO_IMPROVEMENT_MARKER;
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([reply]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  assert.equal(result.iterations, 1, "loop must stop on the no-improvement marker");
+});
+
+test("runSteLint stops when drift plateaus (two iterations without improvement)", async () => {
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 5 });
+  // Both iterations return identical dirty replies; the
+  // loop must give up after the second no-improvement.
+  const reply =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It's a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Don't do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([reply, reply, reply]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  // Plateau detection: iter 1 increments plateau to 1 (no
+  // improvement), iter 2 increments to 2 (still no
+  // improvement) and breaks. Exact value, not a range.
+  assert.equal(result.iterations, 2, `expected plateau stop at iter 2, got ${result.iterations}`);
+  // DIRTY_REVIEW has two contractions ("It's", "Don't").
+  // No best update happens (clean rewrite would have
+  // broken the test's no-improvement scenario), so
+  // finalDrift stays at the input drift count.
+  assert.equal(result.finalDrift, 2, "drift must be unchanged from input");
+});
+
+test("runSteLint respects the iteration budget and returns the best review", async () => {
+  // Threshold 1 (not 0): the first iteration rewrites
+  // "It's" -> "It is" and "Don't" -> "Do not" so the reply
+  // has 0 drift; the loop exits because drift <= threshold.
+  // The second iteration's broken reply never runs.
+  const ctx = fakeCtx({ steMaxDrift: 1, steMaxIterations: 2 });
+  const improved =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It is a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Do not do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  const broken = "this is not a valid structured block at all";
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([improved, broken]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  // Loop exits at iteration 1 because drift (0) <= threshold (1).
+  assert.equal(result.iterations, 1);
+  assert.equal(result.finalDrift, 0);
+  assert.equal(result.review.summary.includes("It is a small fix"), true);
+  // The second reply was never consumed.
+  const calls = (deps.callOpenRouter as unknown as { mock?: { calls: unknown[] } })
+    .mock;
+  if (calls) {
+    assert.equal(calls.calls.length, 1);
+  }
+});
+
+test("runSteLint keeps iterating until the budget when no iteration improves", async () => {
+  // Both iterations return parse-broken replies; the loop
+  // runs through the full budget and returns the input
+  // review unchanged (the best version seen).
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
+  const broken = "this is not a valid structured block at all";
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([broken, broken, broken]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  // Iter 1: parse fails (no improvement, plateau=1).
+  // Iter 2: parse fails (plateau=2, break). The third
+  // broken reply never runs.
+  assert.equal(result.iterations, 2, `expected plateau stop at iter 2, got ${result.iterations}`);
+  assert.equal(result.review.summary, DIRTY_REVIEW.summary);
+});
+
+test("runSteLint returns the improved version after a non-improving iteration", async () => {
+  // Iteration 1 fails to parse; iteration 2 succeeds with
+  // a clean rewrite. The loop must keep the iter-2 result.
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
+  const improved =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It is a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Do not do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([
+      "this is broken",
+      improved,
+      "another broken attempt",
+    ]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  // Iter 1: broken (no improvement, plateau=1).
+  // Iter 2: clean rewrite (drift=0 <= threshold, break).
+  assert.equal(result.iterations, 2);
+  assert.equal(result.finalDrift, 0);
+  assert.equal(result.review.summary.includes("It is a small fix"), true);
+});
+
+test("runSteLint catches an SDK throw and counts the iteration against the budget", async () => {
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 2 });
+  const improved =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It is a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Do not do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  let i = 0;
+  const deps = fakeDeps({
+    callOpenRouter: async () => {
+      if (i++ === 0) {
+        throw new Error("sdk error");
+      }
+      return {
+        text: improved,
+        usage: {},
+        model: "test",
+        durationMs: 1,
+        stepCount: 1,
+      };
+    },
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  // First iteration throws; second succeeds. The loop
+  // continues past the throw because the failure is on the
+  // parse side, not a contract violation.
+  assert.equal(result.iterations, 2);
+  assert.equal(result.finalDrift, 0);
+});
+
+test("runSteLint returns the best version seen, not the last version", async () => {
+  // The runner must keep the lowest-drift version seen, not
+  // the last version produced. Iter 1 produces a clean
+  // rewrite (drift 3 -> 0). Iter 2 produces a parseable but
+  // regressed rewrite (drift 3 -> 1). Iter 3 produces the
+  // same regression. The loop exits via plateau break, and
+  // the runner must return iter 1's version.
+  //
+  // Threshold = -1: any drift is "not better than the
+  // threshold" because bestDrift=0 <= -1 is false, so the
+  // loop continues past iter 1 instead of breaking on the
+  // threshold check. The loop only stops via plateau.
+  const cleanRewrite =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It is a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Do not do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  // Regressed: one contraction ("it's") left in the summary.
+  // The mechanical linter flags exactly one violation here.
+  const regressedRewrite =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It is a small fix for the runner. The check passes and it's " +
+    "the case that the runner cleans up after itself.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Do not do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  const ctx = fakeCtx({ steMaxDrift: -1, steMaxIterations: 5 });
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([
+      cleanRewrite,
+      regressedRewrite,
+      regressedRewrite,
+    ]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  // Iter 1: drift 2 -> 0 (best, but -1 threshold means we
+  // don't break). iter 2: drift 0 -> 1 (regression,
+  // plateau=1). iter 3: drift 1 -> 1 (plateau=2, break).
+  // The runner must return iter 1.
+  assert.equal(result.iterations, 3, `expected plateau break at iter 3, got ${result.iterations}`);
+  assert.equal(result.finalDrift, 0, "must keep the lowest-drift version, not the last");
+  assert.match(
+    result.review.summary,
+    /It is a small fix for the runner\. The check passes and the/,
+    "must return the iter-1 clean rewrite summary",
+  );
+  assert.doesNotMatch(
+    result.review.summary,
+    /\bit's\b/i,
+    "must NOT return the regressed iter-2/3 rewrite",
+  );
+});

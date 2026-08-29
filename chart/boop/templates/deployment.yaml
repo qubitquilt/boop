@@ -1,0 +1,167 @@
+{{- /* Receiver Deployment + Service.
+     Mirrors apps/k8s/base/deployment.yaml + Service with
+     values overrides. Image / digest / pullPolicy /
+     resources / probes are templated; secrets point at
+     .Values.secretRefs.name (which the operator pre-creates
+     with the right keys). */ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "boop.fullname" . }}
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: receiver
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "boop.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "boop.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: receiver
+    spec:
+      serviceAccountName: {{ include "boop.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: receiver
+          image: {{ include "boop.receiverImage" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: LOG_LEVEL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "boop.fullname" . }}-config
+                  key: LOG_LEVEL
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "boop.fullname" . }}-config
+                  key: PORT
+            - name: JOB_IMAGE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "boop.fullname" . }}-config
+                  key: JOB_IMAGE
+            - name: TARGET_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "boop.fullname" . }}-config
+                  key: TARGET_NAMESPACE
+            - name: WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: WEBHOOK_SECRET
+            - name: GITHUB_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: GITHUB_APP_ID
+            - name: GITHUB_APP_INSTALLATION_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: GITHUB_APP_INSTALLATION_ID
+                  optional: true
+            - name: GITHUB_APP_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: GITHUB_APP_PRIVATE_KEY
+            - name: BOT_LOGIN
+              value: {{ .Values.botLogin | quote }}
+            - name: DB_PATH
+              value: /data/boop.db
+            - name: DB_RETENTION
+              value: {{ .Values.retention.duration | quote }}
+            - name: DB_CLEANUP_INTERVAL
+              value: {{ .Values.retention.cleanupInterval | quote }}
+            - name: DB_VACUUM_INTERVAL
+              value: {{ .Values.retention.vacuumInterval | quote }}
+            - name: BACKUP_DIR
+              value: /backups
+            - name: BACKUP_EVERY
+              value: {{ .Values.backup.every | quote }}
+            - name: BACKUP_KEEP
+              value: {{ .Values.backup.keep | toString | quote }}
+            - name: RUNNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: RUNNER_TOKEN
+                  optional: true
+            - name: BOOP_DASHBOARD_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "boop.secretName" . }}
+                  key: RUNNER_TOKEN
+                  optional: true
+            {{- if .Values.publicApiUrl }}
+            - name: PUBLIC_API_URL
+              value: {{ .Values.publicApiUrl | quote }}
+            {{- end }}
+            - name: OPENROUTER_MODEL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "boop.fullname" . }}-config
+                  key: OPENROUTER_MODEL
+          {{- with .Values.commonAnnotations }}
+          annotations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: backups
+              mountPath: /backups
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+          resources:
+            requests:
+              cpu: {{ .Values.resources.requests.cpu }}
+              memory: {{ .Values.resources.requests.memory }}
+            limits:
+              cpu: {{ .Values.resources.limits.cpu }}
+              memory: {{ .Values.resources.limits.memory }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "boop.fullname" . }}-data
+        - name: backups
+          persistentVolumeClaim:
+            claimName: {{ include "boop.fullname" . }}-backups
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "boop.fullname" . }}
+  labels:
+    {{- include "boop.labels" . | nindent 4 }}
+    app.kubernetes.io/component: receiver
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "boop.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: receiver
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
