@@ -388,5 +388,8 @@ func parseLevel(s string) slog.Level {
 
 func parseRSAPrivateKey(pem string) (*rsa.PrivateKey, error) {
 	// GitHub App private keys are PEM-encoded PKCS#1 RSA keys.
+// (Rebuild 2026-08-29: trigger build-receiver after the
+// ghcr-pull PAT rotation; the prior pinned digest was GC'd
+// from the registry.)
 	return jwt.ParseRSAPrivateKeyFromPEM([]byte(pem))
 }
