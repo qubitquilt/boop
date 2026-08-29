@@ -723,6 +723,128 @@ test("placeholderNarrate summary is locked to the documented body (QUB-130)", ()
   assert.equal(placeholder.summary, _PLACEHOLDER_NARRATE_SUMMARY);
 });
 
+// --- QUB-1: partial-failure placeholder (boop-214-v2-4 incident) ---
+//
+// When the multi-expert dispatch fails entirely (every
+// dispatched expert timed out, the SDK aborted, or the
+// upstream model returned 5xx), the placeholder must
+// distinguish "audit ran, found nothing" (a real
+// approval, confidence high) from "audit didn't run"
+// (NOT an approval, confidence low). The boop-214-v2-4
+// incident: both dispatched experts aborted on the 5-min
+// timeout, the placeholder fired with confidence `high`
+// and the body said "No blocking issues found," which an
+// author scanning the PR read as an approval.
+
+test("placeholderNarrate: confidence is low when failedExperts is non-empty (boop-214-v2-4)", () => {
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [
+        { name: "error-handling", err: new Error("The operation was aborted.") },
+        { name: "test-quality", err: new Error("The operation was aborted.") },
+      ],
+    },
+  );
+  assert.equal(placeholder.confidence, "low");
+});
+
+test("placeholderNarrate: partial-failure summary names each failed expert", () => {
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [
+        { name: "error-handling", err: new Error("timeout after 300s") },
+        { name: "test-quality", err: new Error("upstream 5xx") },
+      ],
+    },
+  );
+  assert.match(placeholder.summary, /`error-handling`.*timeout after 300s/);
+  assert.match(placeholder.summary, /`test-quality`.*upstream 5xx/);
+});
+
+test("placeholderNarrate: partial-failure summary explicitly says 'not an approval'", () => {
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [{ name: "x", err: new Error("boom") }],
+    },
+  );
+  assert.match(placeholder.summary, /not an approval/i);
+});
+
+test("placeholderNarrate: empty failedExperts yields the clean approval path", () => {
+  // Empty array is the documented contract for "experts
+  // ran, none failed" — different from "no failedExperts
+  // field at all" (older test fixtures). The clean path
+  // returns confidence high so a real "no findings" review
+  // still looks like an approval.
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [],
+    },
+  );
+  assert.equal(placeholder.confidence, "high");
+  assert.equal(placeholder.summary, _PLACEHOLDER_NARRATE_SUMMARY);
+});
+
+test("placeholderNarrate: missing failedExperts field also yields the clean path (back-compat)", () => {
+  // Existing call sites + tests pass deps without a
+  // failedExperts field. The function must treat the
+  // missing field identically to empty array so the
+  // QUB-130 contract (high confidence + clean body)
+  // survives.
+  const placeholder = placeholderNarrate([], "", true, {}, { log: () => {} });
+  assert.equal(placeholder.confidence, "high");
+  assert.equal(placeholder.summary, _PLACEHOLDER_NARRATE_SUMMARY);
+});
+
+test("placeholderNarrate: partial-failure summary passes the parser's shape gate", () => {
+  // The partial-failure body is materially different from
+  // the clean-approval body; it must still satisfy
+  // looksLikeReviewShape so the runner posts it.
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [
+        { name: "error-handling", err: new Error("The operation was aborted.") },
+      ],
+    },
+  );
+  const wrapped = [
+    "=== SUMMARY ===",
+    placeholder.summary,
+    "=== INLINE COMMENTS ===",
+    "=== CONFIDENCE ===",
+    placeholder.confidence,
+    "=== END ===",
+  ].join("\n");
+  const parsed = parseReviewOutput(wrapped);
+  assert.equal(parsed.parseError, null, `partial-failure placeholder failed parse: ${parsed.parseError}`);
+  assert.equal(parsed.confidence, "low");
+});
+
 // QUB-NNN: per-expert model + temperature from ctx.agentSettings.
 // When agentSettings.experts[name] is set, the expert dispatch
 // must pass that model (and temperature when present) to the

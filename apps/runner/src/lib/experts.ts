@@ -476,6 +476,22 @@ export async function defaultNarrate(
   };
 }
 
+// QUB-130 placeholder summary when the multi-expert dispatch
+// produced zero findings. The honest shape depends on
+// whether every expert failed (audit couldn't cover the
+// diff — confidence must be `low` so the author doesn't
+// think the change was approved) or whether the experts
+// ran successfully and found nothing to flag (a real
+// approval — confidence stays `high`). Mixing the two
+// produced the boop-214-v2-4 incident: experts timed out
+// after 5min, the placeholder posted with confidence
+// `high` and the body said "No blocking issues found,"
+// which an author scanning the PR read as an approval.
+//
+// The placeholder reads `failedExperts` from the deps so
+// the failure case surfaces. The orchestrator passes
+// `state.failedExperts` through deps before the narrate
+// sub-stage fires (workflow.ts:934).
 const PLACEHOLDER_NARRATE_SUMMARY = [
   "## TL;DR",
   "",
@@ -493,13 +509,77 @@ const PLACEHOLDER_NARRATE_SUMMARY = [
   "- The code follows the existing project conventions.",
 ].join("\n");
 
+// PARTIAL_FAILURE_NARRATE_SUMMARY is the variant used when
+// `state.failedExperts` is non-empty. The body explicitly
+// names the experts that failed so an author scanning
+// the PR sees "the audit didn't actually run on your
+// change" rather than "the audit approved your change."
+// Confidence is `low` regardless of tier mix (the QUB-1
+// contract).
+const PARTIAL_FAILURE_NARRATE_SUMMARY = (
+  failedExpertNames: string[],
+  failedReasons: string[],
+): string => {
+  const expertList = failedExpertNames
+    .map((n, i) => `- \`${n}\`: ${failedReasons[i] ?? "(unknown)"}`)
+    .join("\n");
+  return [
+    "## TL;DR",
+    "",
+    "The multi-expert review could not run to completion. The dispatched experts failed before producing findings; this is not an approval.",
+    "",
+    "## Audit status",
+    "",
+    `${expertList}`,
+    "",
+    "## Findings",
+    "",
+    "| Severity | Location | Issue |",
+    "|----------|----------|-------|",
+    "| — | — | None — expert dispatch failed before any review. |",
+    "",
+    "## Recommended next step",
+    "",
+    "- Re-trigger with `@BoopPr review` once the upstream model is healthy, or",
+    "- Pin a different expert model via `BOOP_AGENT_EXPERT_<NAME>_MODEL` if a single expert is the failure mode.",
+  ].join("\n");
+};
+
 export function placeholderNarrate(
   findings: Finding[],
-  walkthrough: string,
-  walkthroughIsPlaceholder: boolean,
+  _walkthrough: string,
+  _walkthroughIsPlaceholder: boolean,
   _ctx: Ctx,
-  _deps: Deps,
+  deps: Deps,
 ): Review {
+  // The placeholderNarrate summary depends on whether every
+  // dispatched expert ran successfully. The narrate sub-stage
+  // (workflow.ts:934) threads `state.failedExperts` onto
+  // `deps` before this function fires. Empty array when
+  // every expert ran successfully and simply reported no
+  // findings; non-empty when the audit didn't actually run.
+  void findings;
+  const failed = (deps as { failedExperts?: Array<{ name: string; err: unknown }> })
+    .failedExperts;
+  if (Array.isArray(failed) && failed.length > 0) {
+    const names = failed.map((f) => f?.name || "(unnamed)");
+    const reasons = failed.map((f) =>
+      String(f?.err instanceof Error ? f.err.message : f?.err ?? "(unknown)").slice(
+        0,
+        200,
+      ),
+    );
+    return {
+      summary: PARTIAL_FAILURE_NARRATE_SUMMARY(names, reasons),
+      inlineComments: [],
+      confidence: "low",
+      parseError: null,
+      telemetry: {
+        ...emptyTelemetry(),
+        stepCount: 0,
+      },
+    };
+  }
   return {
     summary: PLACEHOLDER_NARRATE_SUMMARY,
     inlineComments: [],

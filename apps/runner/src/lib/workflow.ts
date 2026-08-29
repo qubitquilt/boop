@@ -962,26 +962,40 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     : ctx;
   if (typeof overrides.runOpenCodeSkill === "function") {
     const skillFn = overrides.runOpenCodeSkill;
-    state.review = await skillFn(state.openrouterApiKey || "", narrateCtx, deps);
+    state.review = await skillFn(
+      state.openrouterApiKey || "",
+      narrateCtx,
+      depsForNarrate,
+    );
   } else if (typeof overrides.narrate === "function") {
-    state.review = await overrides.narrate(findings, narrateCtx, deps);
+    state.review = await overrides.narrate(findings, narrateCtx, depsForNarrate);
   } else if (findings.length === 0) {
+    const failedExpertCount = state.failedExperts?.length ?? 0;
     deps.log("narrate", "placeholder used (0 findings)", {
       walkthrough_chars: walkthrough.length,
       walkthrough_is_placeholder: walkthroughIsPlaceholder,
+      failed_experts: failedExpertCount,
+      // The QUB-1 confidence contract: 0 findings + 0 failed
+      // experts → high (real approval); 0 findings + any
+      // failed experts → low (audit didn't actually run). The
+      // boop-214-v2-4 incident: confidence stayed high when
+      // both dispatched experts aborted on timeout, which
+      // read as "approved" to the author.
+      placeholder_variant:
+        failedExpertCount > 0 ? "partial-failure" : "clean",
     });
     state.review = placeholderNarrate(
       findings,
       walkthrough,
       walkthroughIsPlaceholder,
       narrateCtx,
-      deps,
+      depsForNarrate,
     );
   } else {
     state.review = await defaultRunOpenCodeSkill(
       state.openrouterApiKey || "",
       narrateCtx,
-      deps,
+      depsForNarrate,
     );
   }
   const telemetry = state.review.telemetry ?? null;
