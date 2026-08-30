@@ -2,7 +2,7 @@
 // must promote findings whose bodies violate SKILL.md's
 // payload-emoji rule to Blocking, and leave everything else alone.
 
-import { test } from "bun:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { escalateFindings } from "./rule_escalate.ts";
 import type { Finding } from "../types.ts";

@@ -3,7 +3,7 @@
 // (b) patch rows whose severity / path:line disagree with the
 // canonical finding, (c) drop rows whose id is out of range.
 
-import { test } from "bun:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reconcileSummary } from "./summary_reconcile.ts";
 import type { Finding } from "../types.ts";
