@@ -224,6 +224,33 @@ spec:
             # are out of scope for QUB-106.
             - name: OPENROUTER_MODEL
               value: minimax/minimax-m3
+            # OpenRouter app identity. The receiver reads these
+            # from its own env and forwards them to every runner
+            # Job container as the same env vars; the runner's
+            # sdk.ts builds the SDKOptions from them so every
+            # outbound call carries the BoopPr HTTP-Referer /
+            # X-Title / X-App-Categories headers. `optional:
+            # true` mirrors the runner-side buildAppIdentity
+            # contract — a missing key drops the corresponding
+            # header rather than failing the receiver's startup.
+            - name: OPENROUTER_HTTP_REFERER
+              valueFrom:
+                configMapKeyRef:
+                  name: boop-config
+                  key: OPENROUTER_HTTP_REFERER
+                  optional: true
+            - name: OPENROUTER_APP_TITLE
+              valueFrom:
+                configMapKeyRef:
+                  name: boop-config
+                  key: OPENROUTER_APP_TITLE
+                  optional: true
+            - name: OPENROUTER_APP_CATEGORIES
+              valueFrom:
+                configMapKeyRef:
+                  name: boop-config
+                  key: OPENROUTER_APP_CATEGORIES
+                  optional: true
           volumeMounts:
             - name: data
               mountPath: /data

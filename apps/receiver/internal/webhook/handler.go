@@ -110,12 +110,25 @@ type Config struct {
 	// OPENROUTER_MODEL env var (typically pinned in the
 	// receiver Deployment manifest). An empty value is
 	// preserved so the runner's existing "unset or empty"
-	// throw (openrouter.mjs) fires loudly at the first
+	// throw (openrouter.mjs) fires loudly on the first
 	// review, instead of silently landing a Job that always
 	// fails — the operator can see the missing wire-up in
 	// the receiver's startup log without needing to diff
 	// a Job spec.
 	OpenRouterModel string
+	// App identity forwarded to every runner Job as
+	// OPENROUTER_HTTP_REFERER / OPENROUTER_APP_TITLE /
+	// OPENROUTER_APP_CATEGORIES. The runner's sdk.ts reads
+	// them via buildAppIdentity and passes the populated
+	// subset to new OpenRouter({...}) so every outbound
+	// call carries the BoopPr HTTP-Referer / X-Title /
+	// X-App-Categories headers. Empty values are preserved
+	// (no override) so a half-configured cluster does not
+	// ship a blank header — the runner's buildAppIdentity
+	// drops them.
+	OpenRouterHTTPReferer   string
+	OpenRouterAppTitle      string
+	OpenRouterAppCategories string
 }
 
 // ghClientAPI captures the GitHub client surface the webhook
@@ -847,6 +860,14 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		// the misconfiguration instead of silently
 		// succeeding.
 		OpenRouterModel: h.cfg.OpenRouterModel,
+		// App identity forwarded verbatim. See Config for
+		// the rationale; the runner's buildAppIdentity
+		// drops empty values before constructing the SDK
+		// client, so a missing config field is a no-op
+		// (no blank HTTP-Referer header).
+		OpenRouterHTTPReferer:   h.cfg.OpenRouterHTTPReferer,
+		OpenRouterAppTitle:      h.cfg.OpenRouterAppTitle,
+		OpenRouterAppCategories: h.cfg.OpenRouterAppCategories,
 	})
 	if err != nil {
 		// Base-ref or installation-id validation failure: this is a
@@ -965,6 +986,15 @@ type templateVars struct {
 	// desired loud-failure behaviour when the operator has not
 	// yet wired the receiver Deployment.
 	OpenRouterModel string
+	// App identity forwarded as OPENROUTER_HTTP_REFERER /
+	// OPENROUTER_APP_TITLE / OPENROUTER_APP_CATEGORIES.
+	// Sourced from the receiver's own env (set in the
+	// Deployment manifest; the runner's sdk.ts reads the
+	// same env keys via buildAppIdentity and drops empty
+	// strings before forwarding to the SDK).
+	OpenRouterHTTPReferer   string
+	OpenRouterAppTitle      string
+	OpenRouterAppCategories string
 	// QUB-114: when true, the runner uses reactions on the
 	// trigger comment instead of posting a status comment.
 	// "1" for issue_comment triggers; empty otherwise. Skips

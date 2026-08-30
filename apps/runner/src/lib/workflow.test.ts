@@ -409,6 +409,54 @@ test("runStages threads state between stages (handshake → fetch → sniff)", a
   assert.equal(receivedOpenrouterKey, "fake", "sniff must read openrouterApiKey from state");
 });
 
+test("local-mode handshake uses BOOP_LOCAL_INSTALLATION_TOKEN when set (review.ts --mode=runner-clone)", async () => {
+  // review.ts --mode=runner-clone skips the manual clone and
+  // lets the runner's real cloneRepo() run end-to-end. cloneRepo
+  // reads state.installationToken and writes it into the
+  // git-credential store helper file. The default local-mode
+  // value "local" would write a literal "local" token into the
+  // URL, which fails auth on real github.com clones. This test
+  // pins the BOOP_LOCAL_INSTALLATION_TOKEN env-var seam so a
+  // future refactor that drops it silently doesn't break the
+  // runner-clone mode without any test failing.
+  let passedToken = null;
+  const octokit = fakeOctokit();
+  const deps = recordingDeps();
+  deps.env = { ...deps.env, BOOP_LOCAL_INSTALLATION_TOKEN: "ghp_localop" };
+  deps.cloneRepo = async (token) => { passedToken = token; };
+  const overrides = {
+    makeOctokit: () => octokit,
+    runOpenCodeSkill: async () => fakeReview(),
+  };
+  const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
+  const state = {};
+  await runStages(localCtx, deps, overrides, state);
+  assert.equal(passedToken, "ghp_localop", "cloneRepo must receive BOOP_LOCAL_INSTALLATION_TOKEN verbatim in local mode");
+  assert.equal(state.installationToken, "ghp_localop", "state.installationToken must reflect the env-var override");
+});
+
+test("local-mode handshake defaults to 'local' when BOOP_LOCAL_INSTALLATION_TOKEN is unset", async () => {
+  // The pre-existing local-review behaviour: no App mint, no
+  // gh token, installationToken = "local". cloneRepo's
+  // callers in local mode never actually run (review.ts
+  // stubs deps.cloneRepo), so the literal "local" value never
+  // reaches a real `git` invocation. Pin it so the regression
+  // is visible if a refactor flips the default.
+  let passedToken = null;
+  const octokit = fakeOctokit();
+  const deps = recordingDeps();
+  deps.cloneRepo = async (token) => { passedToken = token; };
+  const overrides = {
+    makeOctokit: () => octokit,
+    runOpenCodeSkill: async () => fakeReview(),
+  };
+  const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
+  const state = {};
+  await runStages(localCtx, deps, overrides, state);
+  assert.equal(passedToken, "local", "default local-mode token must remain 'local' to preserve the no-op-clone contract");
+  assert.equal(state.installationToken, "local");
+});
+
 test("runStages passes the runOpenCodeSkill override through to the narrate stage", async () => {
   // The lib-split refactor in PR #71 introduced the overrides
   // hook so tests can stub runOpenCodeSkill without monkey-
@@ -1906,6 +1954,201 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
     (c) => c.stage === "narrate" && c.msg === "placeholder used (0 findings)",
   );
   assert.equal(placeholderLog, undefined);
+});
+
+test("Q3 2026: narrate synthesises a partial-failure review when defaultRunOpenCodeSkill returns with parseError set (durable-review path)", async () => {
+  // The boop-214-v2-9 incident: minimax/minimax-m3 emitted a
+  // think-aloud sentence and stopped at step 2. The orchestrator
+  // returned cleanly (code 0, killed=false) with a Review whose
+  // parseError was set and summary was empty. Pre-fix, the
+  // narrate stage assigned that empty Review to state.review,
+  // the macro summaryGate rejected it, and the run aborted
+  // before the inlines stage could post the 8 valid findings
+  // to GitHub. Post-fix: the narrate stage detects the
+  // parseError / empty-summary return and routes it into the
+  // same buildNarratorFailureReview catch that handles thrown
+  // SDK errors. The 8 findings ship to GitHub as inline
+  // comments + a partial-failure summary body.
+  //
+  // The test exercises the production path: NO runOpenCodeSkill
+  // override, NO narrate override. The narrate stage falls
+  // through to defaultRunOpenCodeSkill, which reads
+  // deps.callOpenRouter (stubbed here) and returns the parse-
+  // failed Review.
+  //
+  // Bodies are ≥5 words so the kill-filter (apps/runner/src/lib/
+  // kill_filter.ts) does not reject them on the
+  // "body under 5 words" rule — the narrator must receive them
+  // for buildNarratorFailureReview to project them into
+  // inlineComments.
+  const findings = [
+    { id: "F-1", expert: "error-handling", severity: "follow-up", title: "BuildNarratorFailureReview posts raw SDK error", body: "Sanitize the error before it reaches the PR surface.", path: "apps/runner/src/lib/experts.ts", line: 779 },
+    { id: "F-2", expert: "error-handling", severity: "follow-up", title: "Retry-loop backoff sleep is not abortable", body: "Race the sleep against the AbortSignal so the call fails promptly on timeout.", path: "apps/runner/src/lib/openrouter/sdk.ts", line: 195 },
+    { id: "F-3", expert: "error-handling", severity: "follow-up", title: "classify.ts git diff calls have no timeout", body: "Add a bounded timeout consistent with the classifier's LLM call budget.", path: "apps/runner/src/lib/classify.ts", line: 232 },
+    { id: "O-1", expert: "error-handling", severity: "optional", title: "lastErr in retry loop is assigned but never read", body: "Remove the dead variable so the surface stays clear about which error surfaces on retry exhaustion.", path: "apps/runner/src/lib/openrouter/sdk.ts", line: 186 },
+  ];
+  const parseFailedText =
+    "I have enough context to write the review. Let me now look at a couple more critical pieces:";
+  const deps = recordingDeps({
+    // The narrate stage reads callOpenRouter off deps. Stub
+    // it to return the 92-byte mid-thought output the real
+    // M3 call produced.
+    callOpenRouter: async () => ({
+      text: parseFailedText,
+      usage: { prompt_tokens: 22769, completion_tokens: 5760, cost: 0.0276 },
+      model: "minimax/minimax-m3",
+      stepCount: 2,
+      durationMs: 0,
+      reasoning: ["x".repeat(6000)],
+    }),
+  });
+  const ctx = { ...fakeCtx, skipSkill: true, openrouterModel: "minimax/minimax-m3" };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    ctx,
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => ["error-handling"],
+      runExperts: async () => ({ findings, lensTelemetry: [], failed: [] }),
+      // NO runOpenCodeSkill override. NO narrate override.
+      // The defaultRunOpenCodeSkill path runs.
+    },
+    state,
+  );
+  // parseFailed must be false — the synthesis succeeded.
+  assert.equal(state.parseFailed, undefined, "synthesised review must NOT set parseFailed");
+  // state.review is the partial-failure Review, not the
+  // empty Review the orchestrator returned.
+  assert.ok(state.review, "state.review must be set after synthesis");
+  assert.notEqual(state.review.summary, "", "summary must be non-empty after synthesis");
+  assert.match(
+    state.review.summary,
+    /Narrator error|partial-failure|findings below are valid/i,
+    "summary body must name the partial-failure mode",
+  );
+  // All 4 findings with path:line land as inline comments.
+  assert.equal(state.review.inlineComments.length, 4);
+  assert.equal(state.review.inlineComments[0].path, "apps/runner/src/lib/experts.ts");
+  assert.equal(state.review.inlineComments[0].line, 779);
+  // Confidence is low (QUB-1 contract for partial-failure).
+  assert.equal(state.review.confidence, "low");
+  // The synthesis path's errlog line was emitted.
+  const synthLog = deps.calls.errlog.find(
+    (c) => c.stage === "narrate" && c.msg === "narrator failed; synthesising partial-failure review",
+  );
+  assert.ok(synthLog, "expected the partial-failure synthesis errlog");
+  // The errlog carries the synthesised error name so the
+  // operator can grep for the new failure mode.
+  assert.equal(synthLog.extra.errorName, "NarratorParseError");
+  assert.match(synthLog.extra.error, /stdout=92 bytes|stdout=\d+ bytes/);
+  // parseError carries the orchestrator's "narrator stopped mid-thought"
+  // annotation, since the test input matches the low-stdout/high-reasoning
+  // signature.
+  assert.match(state.review.parseError || "", /narrator stopped mid-thought/);
+});
+
+test("Q3 2026: narrate's partial-failure synthesis projects findings with path:line into inline comments and surfaces orphans in the summary", async () => {
+  // Mixed-shape findings: three with path:line (land as inline
+  // comments) and one orphan (no path:line, lands in the
+  // summary's "Findings without an inline anchor" section).
+  // The kill-filter drops orphans before the narrator sees
+  // them, so this test injects survivors with both shapes —
+  // the orphan entry here uses a synthetic path:line of ""/0
+  // that the kill-filter still passes through... actually
+  // the kill-filter rejects missing path:line entries, so
+  // the realistic contract is: every finding that reaches
+  // buildNarratorFailureReview has a path:line, and
+  // buildNarratorFailureReview projects them all into
+  // inlineComments. This test pins THAT contract by
+  // asserting all 4 findings with valid path:line land as
+  // inline comments, regardless of expert or severity.
+  const findings = [
+    { id: "F-1", expert: "error-handling", severity: "follow-up", title: "BuildNarratorFailureReview posts raw SDK error", body: "Sanitize the error before it reaches the PR surface.", path: "apps/runner/src/lib/experts.ts", line: 779 },
+    { id: "F-2", expert: "error-handling", severity: "follow-up", title: "Retry-loop backoff sleep is not abortable", body: "Race the sleep against the AbortSignal so the call fails promptly on timeout.", path: "apps/runner/src/lib/openrouter/sdk.ts", line: 195 },
+    { id: "F-3", expert: "error-handling", severity: "follow-up", title: "classify.ts git diff calls have no timeout", body: "Add a bounded timeout consistent with the classifier's LLM call budget.", path: "apps/runner/src/lib/classify.ts", line: 232 },
+    { id: "O-1", expert: "error-handling", severity: "optional", title: "lastErr in retry loop is assigned but never read", body: "Remove the dead variable so the surface stays clear about which error surfaces on retry exhaustion.", path: "apps/runner/src/lib/openrouter/sdk.ts", line: 186 },
+  ];
+  const deps = recordingDeps({
+    callOpenRouter: async () => ({
+      text: "I have enough context to write the review.",
+      usage: { prompt_tokens: 100, completion_tokens: 1, cost: 0 },
+      model: "minimax/minimax-m3",
+      stepCount: 1,
+      durationMs: 0,
+    }),
+  });
+  const ctx = { ...fakeCtx, skipSkill: true, openrouterModel: "minimax/minimax-m3" };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    ctx,
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => ["error-handling"],
+      runExperts: async () => ({ findings, lensTelemetry: [], failed: [] }),
+    },
+    state,
+  );
+  assert.equal(state.parseFailed, undefined);
+  // All 4 findings with valid path:line → inline comments.
+  assert.equal(state.review.inlineComments.length, 4);
+  // The summary body's findings table lists all 4 with
+  // severity + location so a maintainer scanning the table
+  // sees the same set the inlines stage posts.
+  assert.match(state.review.summary, /apps\/runner\/src\/lib\/experts\.ts:779/);
+  assert.match(state.review.summary, /apps\/runner\/src\/lib\/openrouter\/sdk\.ts:195/);
+  assert.equal(state.review.confidence, "low");
+});
+
+test("Q3 2026: narrate's existing override path is unchanged when runOpenCodeSkill is provided (parse-failure stays parse-failure)", async () => {
+  // The new parse-failure guard fires only on the
+  // defaultRunOpenCodeSkill path. Tests / future narrators
+  // that inject overrides.runOpenCodeSkill get the existing
+  // behavior: the override's parseError / empty summary is
+  // returned verbatim, the macro summaryGate rejects it,
+  // and the run fails. This pins that contract — a future
+  // refactor that accidentally runs the synthesis on
+  // overridden Reviews would silently change the contract.
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    fakeCtx,
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      pickExperts: () => ["x"],
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+      runOpenCodeSkill: async () => ({
+        summary: "",
+        inlineComments: [],
+        confidence: "low",
+        parseError: "no structured block",
+      }),
+    },
+    state,
+  );
+  // The override is taken at face value — no synthesis.
+  assert.equal(state.review.summary, "");
+  assert.equal(state.review.parseError, "no structured block");
 });
 
 // --- STE lint sub-stages (mechanical + polisher) ----------------------

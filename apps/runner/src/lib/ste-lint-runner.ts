@@ -4,17 +4,29 @@
 // loop. The loop runs until one of three conditions:
 //
 //   1. The drift count drops to or below the threshold.
-//   2. Two consecutive iterations return the same drift count
-//      (no improvement).
+//   2. Two consecutive *successful* iterations return the same
+//      drift count (no improvement plateau).
 //   3. The iteration budget (steMaxIterations) is exhausted.
 //
-// The loop also stops when the polisher explicitly signals
-// "no improvement available" via the trailing marker line
-// (`# ste-polisher: no improvement available on this
-// iteration`). On every iteration the runner keeps the best
-// draft seen so far (lowest drift count) — when the budget
-// runs out the runner falls back to that, not to the last
-// draft the polisher produced.
+// On every iteration the runner keeps the best draft seen so
+// far (lowest drift count) — when the budget runs out the
+// runner falls back to that, not to the last draft the
+// polisher produced. When every iteration fails (SDK abort,
+// timeout, parse error) the runner still returns the input
+// review unchanged with the failure recorded in telemetry —
+// a partial-failure run is more useful than no review at all.
+//
+// Failed iterations (parse error, SDK abort, timeout) do
+// NOT count toward the plateau counter: a model call that
+// died before returning is not "the polisher tried and the
+// prose didn't improve" — it is "we don't know what the
+// polisher would have done." Two consecutive failed
+// iterations keep retrying up to the budget rather than
+// short-circuiting on a phantom plateau. The boop-214-v2-10
+// incident: every polisher call aborted with the timeout
+// flag; under the pre-fix logic the loop exited after 2
+// iterations on a phantom plateau and never used the full
+// budget.
 //
 // The polisher is single-shot (no agent tools). The loop is
 // bounded, deterministic, and emits audit telemetry
@@ -327,9 +339,18 @@ export async function runSteLint(
       });
       break;
     }
-    if (after >= before) {
+    // Plateau logic. Only count a plateau on iterations
+    // that actually returned a non-failed draft — a model
+    // call that aborted or failed to parse did not produce
+    // a "did not improve" signal, it produced no signal at
+    // all. The boop-214-v2-10 incident: every polisher call
+    // aborted; under the pre-fix rule the loop exited after
+    // 2 iterations on a phantom plateau and never used the
+    // full budget, so transient OpenRouter failures shortened
+    // the loop instead of being retried.
+    if (next && !parseFailed && after >= before) {
       plateau += 1;
-    } else {
+    } else if (next && !parseFailed && after < before) {
       plateau = 0;
     }
     if (plateau >= 2 || noImprovement) {

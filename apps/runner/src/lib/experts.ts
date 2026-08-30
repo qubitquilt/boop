@@ -49,6 +49,7 @@ import {
   LENS_TO_EXPERT,
   EXPERT_TO_LENS,
 } from "./experts/registry.ts";
+import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import type {
   Ctx,
   Classification,
@@ -82,7 +83,14 @@ const PR_TYPE_EXPERTS: Record<string, string[]> = {
 
 export function pickExperts(classification: Classification | null | undefined): string[] {
   const type = (classification && classification.type) || "unknown";
-  return PR_TYPE_EXPERTS[type] ?? PR_TYPE_EXPERTS["unknown"]!;
+  const picked = PR_TYPE_EXPERTS[type] ?? PR_TYPE_EXPERTS["unknown"]!;
+  // Filter out experts that have no lens file mapped. The
+  // registry can list an expert with `lens: null` while the
+  // lens file is being written; the dispatcher now silently
+  // skips such experts. Filtering here keeps the dispatch
+  // log honest (no "expert skipped" line for experts we
+  // already knew were missing).
+  return picked.filter((name) => EXPERT_TO_LENS[name]);
 }
 
 export const EXPERT_POOL: Record<string, ExpertFn> = Object.fromEntries(
@@ -172,9 +180,27 @@ async function defaultExpert(
 ): Promise<ExpertResult> {
   const lensFile = EXPERT_TO_LENS[name];
   if (!lensFile) {
-    throw new Error(
-      `expert "${name}" has no lens file mapped; update EXPERTS in lib/experts/registry.ts`,
-    );
+    // Throw rather than return a successful-shaped zero-
+    // findings result. `pickExperts` filters unmapped
+    // experts at dispatch-pick time, so the main flow
+    // never hits this path. But a direct call to
+    // runExperts (e.g. meta-reviewer's reDispatch), a
+    // registry mutation between pick and dispatch, or an
+    // override pointing `defaultExpert` at an unmapped
+    // name can bypass that filter. Returning
+    // `{ findings: [], telemetry: null }` from this path
+    // made the expert look successful: it never entered
+    // `runExperts.failed`, so `placeholderNarrate` saw an
+    // empty `failedExperts` and could post
+    // `confidence: "high"` despite no actual audit
+    // running. The boop-214-v2-4 incident had exactly
+    // this shape: an expert's lens file went missing
+    // (lens: null) and the review read as an approval.
+    // Throwing routes the expert into `runExperts.failed`
+    // via the dispatch's catch handler so
+    // `placeholderNarrate` fires the partial-failure
+    // variant.
+    throw new Error(`expert ${name} has no lens file mapped`);
   }
   const configSrc = deps?.paths?.configSrc || "/home/opencode/.config/opencode";
   const lensPath = `${configSrc}/skills/boop/agents/${lensFile}.md`;
@@ -186,7 +212,15 @@ async function defaultExpert(
   const lensBody = await readLensBody(lensPath, fs, deps);
   const walkthrough = shared.walkthrough || ctx.walkthrough || "";
   const userPrompt = buildExpertPrompt(name, ctx, deps, walkthrough);
-  const EXPERT_TIMEOUT_MS = 300_000;
+  // Per-expert timeout. Q1 2026 "let it fly": the default is
+  // 15 min so a slow model with a complex review (lots of
+  // file reads + git diffs) doesn't hit the timeout. The env
+  // override (BOOP_EXPERT_TIMEOUT_MS) wins when present;
+  // loadConfig floors it at 1_000 ms so a fat-fingered value
+  // can't silently kill the run. Expert pool runs sequentially
+  // (for-await in runExperts), so wall time is bounded by
+  // the sum of all expert times.
+  const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
   const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
   const expertTools = buildAgentTools(ctx, deps);
   const settings = ctx.agentSettings;
@@ -306,61 +340,300 @@ export async function runExperts(
   ctx: Ctx,
   deps: Deps,
   shared: ExpertShared = {},
-): Promise<{ findings: Finding[]; lensTelemetry: LensTelemetry[] }> {
+): Promise<{ findings: Finding[]; lensTelemetry: LensTelemetry[]; failed: Array<{ name: string; err: unknown }> }> {
   if (!Array.isArray(names) || names.length === 0) {
-    return { findings: [], lensTelemetry: [] };
+    return { findings: [], lensTelemetry: [], failed: [] };
   }
-  const tasks = names.map((name) => {
-    const fn = deps.expertOverrides?.[name] || EXPERT_POOL[name];
-    if (!fn) {
+  // Validate every name up-front. An unknown expert name is a
+  // programmer / config error (the registry, the
+  // meta-reviewer's reDispatch list, or the CLI got the
+  // spelling wrong) — not a runtime condition the partial-
+  // failure path is meant to absorb. Throw so the workflow's
+  // gate-and-retry machinery marks the run as failed and the
+  // operator sees the misconfiguration. The lens-file-
+  // missing case is the planned gap and is handled
+  // separately inside defaultExpert.
+  //
+  // We validate against EXPERT_POOL (the runtime lookup)
+  // rather than EXPERTS (the registry) so test code that
+  // monkey-patches the pool for fake experts doesn't have
+  // to keep two maps in sync.
+  for (const name of names) {
+    if (!Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)) {
       throw new Error(`unknown expert: ${name}`);
     }
-    return Promise.resolve()
-      .then(() => fn(ctx, deps, shared))
-      .then((result) => ({ name, ok: true as const, result }))
-      .catch((err) => ({ name, ok: false as const, err }));
-  });
-  const results = await Promise.all(tasks);
-  const failed = results.filter((r) => !r.ok);
-  if (failed.length > 0) {
-    const failedNames = failed.map((f) => f.name).join(", ");
-    const first = failed[0]?.err;
-    const wrapped: Error & { failed?: Array<{ name: string; err: unknown }> } = new Error(
-      `expert dispatch failed for: ${failedNames} (first: ${String(first instanceof Error ? first.message : first)})`,
-    );
-    wrapped.failed = failed.map((f) => ({ name: f.name, err: f.err }));
-    throw wrapped;
   }
-  const findings: Finding[] = [];
-  const lensTelemetry: LensTelemetry[] = [];
-  for (const r of results) {
-    if (!r || !r.ok || !r.result) continue;
-    const res = r.result as ExpertResult | Finding[];
-    const f = Array.isArray(res)
-      ? res
-      : Array.isArray((res as ExpertResult).findings)
-        ? (res as ExpertResult).findings
-        : [];
-    if (f.length > 0) findings.push(...f);
-    if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
-      const t = (res as ExpertResult).telemetry as Partial<LensTelemetry> | null;
-      if (t) {
-        lensTelemetry.push({
-          lens: r.name,
-          model: t.model ?? "",
-          provider: t.provider ?? "",
-          inputTokens: t.inputTokens ?? 0,
-          outputTokens: t.outputTokens ?? 0,
-          reasoningTokens: t.reasoningTokens ?? 0,
-          cacheReadTokens: t.cacheReadTokens ?? 0,
-          cacheWriteTokens: t.cacheWriteTokens ?? 0,
-          costUsd: t.costUsd ?? 0,
-          stepCount: t.stepCount ?? 1,
-        });
+
+  // Q3 2026 in-flight dispatch: read the snapshot first, if
+  // any, so an attempt picking up after a crashed prior run
+  // can skip experts that already finished. The snapshot is
+  // a plain JSON file with `{ completed, findings, telemetry,
+  // failed }` written after each expert completes. It is
+  // best-effort: a corrupt or missing file is treated as
+  // empty. The runner's local-review artifact writer
+  // surfaces this same file as `expert-progress.json`.
+  //
+  // `findingsByExpert` partitions findings by expert name so
+  // the resume path can reconstruct each expert's result
+  // without re-filtering the flat list — important because
+  // findings without an `f.expert` field (e.g. third-party
+  // expert overrides that don't run through `defaultExpert`)
+  // would otherwise be silently re-attributed to whichever
+  // expert is being looked up. The flat `findings` field is
+  // kept for backward compatibility with older snapshots.
+  const snapshot = await readDispatchSnapshot(deps);
+  const completedSet = new Set(snapshot.completed);
+  const findings: Finding[] = [...snapshot.findings];
+  const lensTelemetry: LensTelemetry[] = [...snapshot.lensTelemetry];
+  const failed: Array<{ name: string; err: unknown }> = [...snapshot.failed];
+  const findingsByExpert: Record<string, Finding[]> = Object.fromEntries(
+    Object.entries(snapshot.findingsByExpert || {}),
+  );
+  for (const f of findings) {
+    if (!f || !f.expert) continue;
+    const bucket = findingsByExpert[f.expert] || [];
+    bucket.push(f);
+    findingsByExpert[f.expert] = bucket;
+  }
+  const results: Array<{ name: string; ok: boolean; err?: unknown; result?: unknown }> = [];
+
+  // Q3 2026 dispatch shape: sequential, NOT parallel.
+  // The 2026-08-29 boop-214 incident cascade had OpenRouter
+  // rejecting parallel expert dispatches with 402
+  // in_flight_budget_exhausted (2 experts × 65k max_tokens
+  // request against a 31k budget). Sequential dispatch:
+  //   - Halves the in-flight budget pressure (one call at a
+  //     time, not N).
+  //   - Lets the in-flight snapshot record each expert as it
+  //     returns, so a retry doesn't redo work.
+  //   - Surfaces partial findings on the first failure
+  //     instead of losing the parallel Promise.all wrapper.
+  // Wall time goes up (was: max(expert); now: sum(experts)),
+  // which the 15-min per-expert timeout already accounts for.
+  // The dispatch stage reports a per-expert progress log so
+  // an operator tailing the run sees the slow expert.
+  for (const name of names) {
+    if (completedSet.has(name)) {
+      deps.log?.("expert", `${name} resumed from snapshot`, {
+        expert: name,
+        snapshotCompleted: snapshot.completed.length,
+      });
+      // Reconstruct a "successful" results entry from the
+      // snapshot so downstream accounting (counts, telemetry
+      // shaping) stays accurate. Use the per-expert
+      // findings map rather than filtering the flat
+      // findings list — a finding without `f.expert` would
+      // otherwise leak into whichever expert is being
+      // looked up (silent cross-attribution across
+      // experts).
+      const expertFindings = findingsByExpert[name] || [];
+      const telemetry = lensTelemetry.find((t) => t.lens === name);
+      results.push({
+        name,
+        ok: true,
+        result: telemetry
+          ? { findings: expertFindings, telemetry }
+          : { findings: expertFindings },
+      });
+      continue;
+    }
+    const fn = deps.expertOverrides?.[name] || EXPERT_POOL[name];
+    if (!fn) {
+      const err = new Error(`unknown expert: ${name}`);
+      deps.log?.("expert", `${name} skipped: no function in pool`, { expert: name });
+      results.push({ name, ok: false, err });
+      failed.push({ name, err });
+      // Snapshot the skip so a retry doesn't re-attempt a
+      // known-missing expert.
+      await writeDispatchSnapshot(deps, {
+        completed: [...completedSet, name],
+        findings,
+        findingsByExpert,
+        lensTelemetry,
+        failed,
+      });
+      completedSet.add(name);
+      continue;
+    }
+    deps.log?.("expert", "starting", { expert: name, snapshotCompleted: snapshot.completed.length });
+    try {
+      const result = await fn(ctx, deps, shared);
+      results.push({ name, ok: true, result });
+      // Collect findings + telemetry from this expert's
+      // result, then snapshot. Doing the snapshot after
+      // EVERY successful expert (not just at the end) is
+      // the whole point: a 402-cascade retry picks up where
+      // this run left off.
+      const res = result as ExpertResult | Finding[];
+      const expertFindings = Array.isArray(res)
+        ? res
+        : Array.isArray((res as ExpertResult).findings)
+          ? (res as ExpertResult).findings
+          : [];
+      if (expertFindings.length > 0) {
+        findings.push(...expertFindings);
+        if (!findingsByExpert[name]) findingsByExpert[name] = [];
+        findingsByExpert[name].push(...expertFindings);
       }
+      if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
+        const t = (res as ExpertResult).telemetry as Partial<LensTelemetry> | null;
+        if (t) {
+          lensTelemetry.push({
+            lens: name,
+            model: t.model ?? "",
+            provider: t.provider ?? "",
+            inputTokens: t.inputTokens ?? 0,
+            outputTokens: t.outputTokens ?? 0,
+            reasoningTokens: t.reasoningTokens ?? 0,
+            cacheReadTokens: t.cacheReadTokens ?? 0,
+            cacheWriteTokens: t.cacheWriteTokens ?? 0,
+            costUsd: t.costUsd ?? 0,
+            stepCount: t.stepCount ?? 1,
+          });
+        }
+      }
+      completedSet.add(name);
+      await writeDispatchSnapshot(deps, {
+        completed: [...completedSet],
+        findings,
+        findingsByExpert,
+        lensTelemetry,
+        failed,
+      });
+      deps.log?.("expert", "completed", {
+        expert: name,
+        findings: expertFindings.length,
+        remaining: names.length - completedSet.size,
+      });
+    } catch (err) {
+      results.push({ name, ok: false, err });
+      failed.push({ name, err });
+      // Snapshot the failure too. A retry sees this name in
+      // `completed` (with an entry in `failed`) and skips
+      // it; if the operator wants to re-run a known-failed
+      // expert they delete the entry from the snapshot by
+      // hand.
+      await writeDispatchSnapshot(deps, {
+        completed: [...completedSet, name],
+        findings,
+        findingsByExpert,
+        lensTelemetry,
+        failed,
+      });
+      deps.log?.("expert", "failed", {
+        expert: name,
+        err: String(err instanceof Error ? err.message : err),
+        remaining: names.length - completedSet.size,
+      });
     }
   }
-  return { findings, lensTelemetry };
+  // Surface failed experts as a structured field rather than
+  // throwing. The workflow's dispatch stage logs the list and
+  // continues with whatever findings the surviving experts
+  // produced — a partial review is better than no review.
+  // The dashboard's "expert reliability" panel reads
+  // state.failedExperts (mirrored from this return value).
+  if (failed.length > 0) {
+    const failedSamples = failed.slice(0, 5).map((f) => ({
+      name: f.name,
+      err: String(f.err instanceof Error ? f.err.message : f.err),
+    }));
+    deps.log?.("expert", "partial dispatch", {
+      succeeded: results.length - failed.length,
+      failed: failed.length,
+      samples: failedSamples,
+    });
+  }
+  return {
+    findings,
+    lensTelemetry,
+    failed: failed.map((f) => ({ name: f.name, err: f.err })),
+  };
+}
+
+// --- Dispatch snapshot --------------------------------------------------
+//
+// The snapshot lets the multi-expert dispatch survive a crash
+// (K8s Job eviction, OOM, OpenRouter in-flight budget cascade).
+// After each expert completes — success or failure — the runner
+// appends the result here. On retry, runExperts reads this file
+// and skips experts whose names appear in `completed`. The
+// workflow gates the orchestrator's "expert reliability" panel
+// off `state.failedExperts`, which is already populated from
+// the snapshot's `failed` list.
+
+export type DispatchSnapshot = {
+  // Names of experts that have completed (success or
+  // failure). Drives the "skip on retry" check.
+  completed: string[];
+  // Findings posted by completed experts. Carried forward
+  // through retries so the final review isn't missing the
+  // ones that ran before the crash.
+  findings: Finding[];
+  // Findings partitioned by expert name. Lets the resume
+  // path reconstruct per-expert results without
+  // re-filtering the flat list (which would silently
+  // re-attribute findings without `f.expert`). Kept
+  // alongside `findings` for backward compatibility.
+  findingsByExpert?: Record<string, Finding[]>;
+  // Per-expert cost rows. Same forward-compat as findings.
+  lensTelemetry: LensTelemetry[];
+  // Per-expert failures. Reshaped into the runExperts return
+  // value on retry.
+  failed: Array<{ name: string; err: unknown }>;
+};
+
+async function readDispatchSnapshot(deps: Deps): Promise<DispatchSnapshot> {
+  const path = deps.dispatchSnapshotPath;
+  if (!path) return emptySnapshot();
+  try {
+    const raw = await deps.fs.readFile(path, "utf8");
+    if (typeof raw !== "string") return emptySnapshot();
+    const parsed = JSON.parse(raw) as Partial<DispatchSnapshot>;
+    const findingsByExpert: Record<string, Finding[]> = {};
+    if (parsed.findingsByExpert && typeof parsed.findingsByExpert === "object") {
+      for (const [k, v] of Object.entries(parsed.findingsByExpert)) {
+        if (Array.isArray(v)) findingsByExpert[k] = v as Finding[];
+      }
+    }
+    return {
+      completed: Array.isArray(parsed.completed) ? parsed.completed.filter((s) => typeof s === "string") : [],
+      findings: Array.isArray(parsed.findings) ? parsed.findings as Finding[] : [],
+      findingsByExpert,
+      lensTelemetry: Array.isArray(parsed.lensTelemetry) ? parsed.lensTelemetry as LensTelemetry[] : [],
+      failed: Array.isArray(parsed.failed) ? parsed.failed : [],
+    };
+  } catch (err) {
+    // Corrupt / missing file → start fresh. Don't crash the
+    // run; the snapshot is best-effort. Log so an operator
+    // can distinguish "no prior snapshot" from "prior
+    // snapshot was unreadable".
+    deps.log?.("expert", "snapshot read failed; starting fresh", {
+      path,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return emptySnapshot();
+  }
+}
+
+async function writeDispatchSnapshot(deps: Deps, snapshot: DispatchSnapshot): Promise<void> {
+  const path = deps.dispatchSnapshotPath;
+  if (!path) return;
+  try {
+    await deps.fs.writeFile(path, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+  } catch (err) {
+    // A failed snapshot write must not abort the dispatch.
+    // The log line is enough — an operator can re-run if
+    // the retry machinery loses context.
+    deps.log?.("expert", "snapshot write failed", {
+      path,
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
+}
+
+function emptySnapshot(): DispatchSnapshot {
+  return { completed: [], findings: [], findingsByExpert: {}, lensTelemetry: [], failed: [] };
 }
 
 export const defaultMetaReview: MetaReviewFn = async (
@@ -424,6 +697,22 @@ export async function defaultNarrate(
   };
 }
 
+// QUB-130 placeholder summary when the multi-expert dispatch
+// produced zero findings. The honest shape depends on
+// whether every expert failed (audit couldn't cover the
+// diff — confidence must be `low` so the author doesn't
+// think the change was approved) or whether the experts
+// ran successfully and found nothing to flag (a real
+// approval — confidence stays `high`). Mixing the two
+// produced the boop-214-v2-4 incident: experts timed out
+// after 5min, the placeholder posted with confidence
+// `high` and the body said "No blocking issues found,"
+// which an author scanning the PR read as an approval.
+//
+// The placeholder reads `failedExperts` from the deps so
+// the failure case surfaces. The orchestrator passes
+// `state.failedExperts` through deps before the narrate
+// sub-stage fires (workflow.ts:934).
 const PLACEHOLDER_NARRATE_SUMMARY = [
   "## TL;DR",
   "",
@@ -441,18 +730,218 @@ const PLACEHOLDER_NARRATE_SUMMARY = [
   "- The code follows the existing project conventions.",
 ].join("\n");
 
+// PARTIAL_FAILURE_NARRATE_SUMMARY is the variant used when
+// `state.failedExperts` is non-empty. The body explicitly
+// names the experts that failed so an author scanning
+// the PR sees "the audit didn't actually run on your
+// change" rather than "the audit approved your change."
+// Confidence is `low` regardless of tier mix (the QUB-1
+// contract).
+const PARTIAL_FAILURE_NARRATE_SUMMARY = (
+  failedExpertNames: string[],
+  failedReasons: string[],
+): string => {
+  const expertList = failedExpertNames
+    .map((n, i) => `- \`${n}\`: ${failedReasons[i] ?? "(unknown)"}`)
+    .join("\n");
+  return [
+    "## TL;DR",
+    "",
+    "The multi-expert review could not run to completion. The dispatched experts failed before producing findings; this is not an approval.",
+    "",
+    "## Audit status",
+    "",
+    `${expertList}`,
+    "",
+    "## Findings",
+    "",
+    "| Severity | Location | Issue |",
+    "|----------|----------|-------|",
+    "| — | — | None — expert dispatch failed before any review. |",
+    "",
+    "## Recommended next step",
+    "",
+    "- Re-trigger with `@BoopPr review` once the upstream model is healthy, or",
+    "- Pin a different expert model via `BOOP_AGENT_EXPERT_<NAME>_MODEL` if a single expert is the failure mode.",
+  ].join("\n");
+};
+
 export function placeholderNarrate(
   findings: Finding[],
-  walkthrough: string,
-  walkthroughIsPlaceholder: boolean,
+  _walkthrough: string,
+  _walkthroughIsPlaceholder: boolean,
   _ctx: Ctx,
-  _deps: Deps,
+  deps: Deps,
 ): Review {
+  // The placeholderNarrate summary depends on whether every
+  // dispatched expert ran successfully. The narrate sub-stage
+  // (workflow.ts:934) threads `state.failedExperts` onto
+  // `deps` before this function fires. Empty array when
+  // every expert ran successfully and simply reported no
+  // findings; non-empty when the audit didn't actually run.
+  void findings;
+  const failed = (deps as { failedExperts?: Array<{ name: string; err: unknown }> })
+    .failedExperts;
+  if (Array.isArray(failed) && failed.length > 0) {
+    const names = failed.map((f) => f?.name || "(unnamed)");
+    const reasons = failed.map((f) =>
+      String(f?.err instanceof Error ? f.err.message : f?.err ?? "(unknown)").slice(
+        0,
+        200,
+      ),
+    );
+    return {
+      summary: PARTIAL_FAILURE_NARRATE_SUMMARY(names, reasons),
+      inlineComments: [],
+      confidence: "low",
+      parseError: null,
+      telemetry: {
+        ...emptyTelemetry(),
+        stepCount: 0,
+      },
+    };
+  }
   return {
     summary: PLACEHOLDER_NARRATE_SUMMARY,
     inlineComments: [],
     confidence: "high",
     parseError: null,
+    telemetry: {
+      ...emptyTelemetry(),
+      stepCount: 0,
+    },
+  };
+}
+
+// buildNarratorFailureReview is the durable-review safety
+// net for narrator-side failures (HTTP402 in-flight budget
+// exhausted, network timeout, model refusal, etc.). The
+// boop-214-v2-6 incident: the narrator returned 402 mid-call
+// after the experts already produced 4 valid findings. Pre-
+// fix, the runner threw, the summary gate rejected the empty
+// summary, the inlines stage never ran, and the author
+// saw no review. Post-fix: we synthesize a Review from the
+// findings so the inlines stage posts them and the summary
+// stage posts a body that names the failure mode.
+//
+// The summary body is a partial-failure variant: it
+// surfaces the narrator's error so the author can re-trigger
+// or pick a different model, then lists the findings that
+// did succeed. confidence is `low` (QUB-1 contract). inline
+// comments come from the findings via the same projection
+// the experts use (`path`/`line`/`body` triples).
+//
+// Findings without a path:line can't anchor an inline
+// comment on a PR diff, so they stay out of inlineComments
+// but their title/body land in the summary via the
+// `findingsAsTable` block. The reviewer still gets the
+// audit material; we just can't pin it to a specific
+// diff line.
+export function buildNarratorFailureReview(
+  findings: Finding[],
+  err: unknown,
+  _walkthroughIsPlaceholder: boolean,
+  failedExperts: Array<{ name: string; err: unknown }>,
+  walkthrough: string,
+): Review {
+  const errorMessage = String(
+    err instanceof Error ? err.message : err ?? "(unknown error)",
+  ).slice(0, 500);
+  const errorName = err instanceof Error ? err.name : "Error";
+
+  // Project findings into inline comments. Same logic the
+  // experts use to produce inline comments from a real
+  // LLM response; reused here so a narrator failure and a
+  // clean narrator response produce comparable inline
+  // sets.
+  const inlineComments = (findings || [])
+    .filter((f) => f && f.path && Number.isInteger(f.line))
+    .map((f) => ({
+      path: f.path as string,
+      line: f.line as number,
+      body: `[${f.expert}] ${f.body}`,
+    }));
+
+  // Findings that survived without an inline-anchor (no
+  // path:line) land in the summary body so the author still
+  // sees them. The table renders severity + title.
+  const orphanFindings = findings.filter(
+    (f) => !f || !f.path || !Number.isInteger(f.line),
+  );
+
+  const summaryLines: string[] = [
+    "## TL;DR",
+    "",
+    "The narrator LLM call failed after the experts produced findings. The findings below are valid; the summary prose could not be generated. This is not an approval — re-trigger once the upstream model is healthy, or pin a different narrator via `BOOP_AGENT_NARRATOR_MODEL`.",
+    "",
+    `**Narrator error**: \`${errorName}\` — ${errorMessage}`,
+    "",
+  ];
+  if (failedExperts.length > 0) {
+    summaryLines.push(
+      "**Failed experts** (also from this run):",
+      "",
+      ...failedExperts.map((f) => {
+        const reason = String(
+          f.err instanceof Error ? f.err.message : f.err ?? "(unknown)",
+        ).slice(0, 200);
+        return `- \`${f.name || "(unnamed)"}\`: ${reason}`;
+      }),
+      "",
+    );
+  }
+  summaryLines.push(
+    "## Findings",
+    "",
+    "| Severity | Location | Issue |",
+    "|----------|----------|-------|",
+    ...findings.map((f) => {
+      const id = f.id || "(no id)";
+      const sev = f.severity || "info";
+      const loc = f.path && Number.isInteger(f.line)
+        ? `\`${f.path}:${f.line}\``
+        : "(no path:line)";
+      const title = (f.title || "").replace(/\|/g, "\\|").slice(0, 120);
+      return `| ${id} | ${sev} | ${loc} | ${title} |`;
+    }),
+    "",
+  );
+  if (orphanFindings.length > 0) {
+    summaryLines.push(
+      "## Findings without an inline anchor",
+      "",
+      "These findings had no path:line so they could not be posted as inline comments. They are listed here for the audit trail:",
+      "",
+      ...orphanFindings.map((f) => {
+        const id = f.id || "(no id)";
+        const sev = f.severity || "info";
+        const title = (f.title || "").slice(0, 200);
+        return `- \`${id}\` (${sev}): ${title}`;
+      }),
+      "",
+    );
+  }
+  summaryLines.push(
+    "## Next step",
+    "",
+    "- Re-trigger with `@BoopPr review` once the upstream model is healthy, or",
+    "- Pin a different narrator via `BOOP_AGENT_NARRATOR_MODEL=<model-id>`.",
+    "",
+  );
+  if (walkthrough) {
+    summaryLines.push(
+      "## Walkthrough (audit material)",
+      "",
+      walkthrough.slice(0, 2000),
+      "",
+    );
+  }
+
+  return {
+    summary: summaryLines.join("\n"),
+    inlineComments,
+    confidence: "low",
+    parseError: `narrator-sdk-failed: ${errorName}: ${errorMessage.slice(0, 200)}`,
     telemetry: {
       ...emptyTelemetry(),
       stepCount: 0,

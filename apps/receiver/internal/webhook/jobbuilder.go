@@ -351,6 +351,21 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// instead of silently landing a
 							// Job that always fails.
 							{Name: "OPENROUTER_MODEL", Value: v.OpenRouterModel},
+							// App identity forwarded onto every
+							// runner Job. The runner's sdk.ts
+							// reads these via buildAppIdentity
+							// and passes the populated subset
+							// to new OpenRouter({...}) so every
+							// outbound call carries the BoopPr
+							// HTTP-Referer / X-Title /
+							// X-App-Categories headers. Empty
+							// values land as empty env vars;
+							// buildAppIdentity drops them so a
+							// half-configured cluster does not
+							// ship a blank header.
+							{Name: "OPENROUTER_HTTP_REFERER", Value: v.OpenRouterHTTPReferer},
+							{Name: "OPENROUTER_APP_TITLE", Value: v.OpenRouterAppTitle},
+							{Name: "OPENROUTER_APP_CATEGORIES", Value: v.OpenRouterAppCategories},
 							// Tell the runner where on disk to find
 							// each mounted secret. The runner reads
 							// the file at process start and stops

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   buildWalkthroughPrompt,
   generateWalkthrough,
+  looksLikeDiffRefusal,
 } from "./walkthrough.ts";
 
 // QUB-95 + multi-expert: the walkthrough is the first
@@ -59,13 +60,26 @@ function recordingCallOpenRouter(responses) {
   return { calls, fn };
 }
 
-function makeDeps(callOpenRouter) {
+function makeDeps(callOpenRouter, { withTools = false } = {}) {
+  // withTools=true reproduces the production-shape deps so
+  // toolsAvailable(ctx, deps) returns true (paths.repoDir set,
+  // execFile present, fs present). The walkthrough call's
+  // tool-attachment path is gated on toolsAvailable, so the
+  // tools-on / tools-off tests must drive it from the deps
+  // shape, not a hard-coded override.
   return {
     callOpenRouter,
     env: {},
     model: "test-model",
     log: () => {},
     errlog: () => {},
+    ...(withTools
+      ? {
+          paths: { repoDir: "/work/repo", configSrc: "/fake/config" },
+          execFile: async () => ({ stdout: "", stderr: "" }),
+          fs: { readFile: async () => "" },
+        }
+      : {}),
   };
 }
 
@@ -120,6 +134,50 @@ test("generateWalkthrough returns the LLM response when the call succeeds", asyn
   // The walkthrough call is a single user message; the
   // call was made exactly once.
   assert.equal(calls.length, 1);
+});
+
+// --- Q1 2026 "let it fly" timeout override -------------------------------
+
+test("generateWalkthrough honours ctx.walkthroughTimeoutMs when set", async () => {
+  // The Q1 2026 default is generous (10 min). Operators can
+  // tighten via BOOP_WALKTHROUGH_TIMEOUT_MS. The walkthrough
+  // must thread the override into the SDK call so a
+  // fast-running batch or a tight CI loop can keep the
+  // walkthrough's wall time bounded.
+  const { calls, fn } = recordingCallOpenRouter([
+    { text: "## What the PR does\n\n- bullet" },
+  ]);
+  const deps = makeDeps(fn);
+  const ctx = {
+    ...baseCtx,
+    walkthroughTimeoutMs: 60_000,
+  };
+  await generateWalkthrough(ctx, deps);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].opts.timeoutMs, 60_000);
+});
+
+test("generateWalkthrough falls back to the with-tools default when ctx.walkthroughTimeoutMs is 0", async () => {
+  // 0 from ctx means "use the default" (loadConfig floors at
+  // 1000). The default for the tools-on branch is 10 min; the
+  // default for the tools-off branch is 60s. The Q1-2026
+  // update only bumped the tools-on default — this test pins
+  // both branches so a future refactor doesn't accidentally
+  // widen the no-tools ceiling (a bad change would let the
+  // walkthrough burn 10 min on a no-tools single-shot).
+  const { calls, fn } = recordingCallOpenRouter([
+    { text: "## What the PR does\n\n- bullet" },
+  ]);
+  // makeDeps({withTools: true}) reproduces the production-shape
+  // deps so toolsAvailable() returns true. The 10-min with-tools
+  // default applies.
+  const deps = makeDeps(fn, { withTools: true });
+  const ctx = {
+    ...baseCtx,
+    walkthroughTimeoutMs: 0,
+  };
+  await generateWalkthrough(ctx, deps);
+  assert.equal(calls[0].opts.timeoutMs, 10 * 60 * 1000);
 });
 
 test("generateWalkthrough falls back to a placeholder on LLM error", async () => {
@@ -240,4 +298,247 @@ test("generateWalkthrough forwards deps.env.OPENROUTER_API_KEY to callOpenRouter
       calls[0].opts.env.OPENROUTER_API_KEY.length > 0,
     "OPENROUTER_API_KEY must be a non-empty string",
   );
+});
+
+// --- tools-enabled walkthrough (2026-08-28 qubitquilt/boop#214 fix) ---
+//
+// Pre-fix the walkthrough ran single-shot, no tools. A model
+// that could not see the diff (because the diff content was
+// not in the prompt) wrote a 197-char apology ("I can't read
+// the diff from the provided range, please paste the diff")
+// that the runner accepted as a successful walkthrough. The
+// apology propagated to every expert and the narrator. Post-fix
+// the walkthrough call enables the same agent tool set the
+// experts and narrator use so a capable model can ground the
+// walkthrough in `git_diff <range>` output. The prompt builder
+// also exposes the tools in a "# Tools" section so the model
+// knows what is available.
+
+test("buildWalkthroughPrompt includes a '# Tools' section when tools are available", () => {
+  const deps = makeDeps(() => {}, { withTools: true });
+  const prompt = buildWalkthroughPrompt(baseCtx, deps);
+  assert.match(prompt, /# Tools/);
+  assert.match(prompt, /git_diff/);
+  assert.match(prompt, /read_file/);
+  // The no-tools section must NOT be present — the prompt must
+  // not contradict itself ("no tools" + tool instructions).
+  assert.doesNotMatch(prompt, /This completion has no tools available/);
+});
+
+test("buildWalkthroughPrompt includes a '# Note' section when tools are NOT available", () => {
+  // Default makeDeps has no paths/execFile/fs so
+  // toolsAvailable(ctx, deps) returns false. The prompt must
+  // fall back to a one-sentence-orientation mode and explicitly
+  // forbid tool-call JSON so the runner's parser doesn't see a
+  // hallucinated tool_call in the walkthrough output.
+  const deps = makeDeps(() => {});
+  const prompt = buildWalkthroughPrompt(baseCtx, deps);
+  assert.match(prompt, /# Note/);
+  assert.match(prompt, /no tools available/i);
+  assert.doesNotMatch(prompt, /^# Tools$/m);
+});
+
+test("generateWalkthrough attaches the agent tool set when tools are available", async () => {
+  // The 2026-08-28 incident fix: the walkthrough call must
+  // forward `tools` so the model can run `git_diff` and ground
+  // the walkthrough in the actual diff. toolsAvailable returns
+  // true when paths.repoDir + execFile + fs are all set on deps.
+  const { calls, fn } = recordingCallOpenRouter([
+    { text: "## What the PR does\n\n- bullet 1\n- bullet 2" },
+  ]);
+  const deps = makeDeps(fn, { withTools: true });
+  await generateWalkthrough(baseCtx, deps);
+  assert.equal(calls.length, 1);
+  const opts = calls[0].opts;
+  assert.ok(Array.isArray(opts.tools), "walkthrough must pass tools: [...] when tools are available");
+  assert.equal(opts.tools.length, 3, "walkthrough exposes run_command + read_file + git_diff");
+  const names = opts.tools
+    .map((t) => (t && t.function && t.function.name) || (t && t.name))
+    .filter(Boolean);
+  assert.ok(names.includes("run_command"));
+  assert.ok(names.includes("read_file"));
+  assert.ok(names.includes("git_diff"));
+});
+
+test("generateWalkthrough does NOT attach tools when deps lacks paths/execFile/fs", async () => {
+  // Default makeDeps has no tool surface, so the walkthrough
+  // stays single-shot. The runner cannot reach the repo from
+  // a misconfigured deps bag, so passing tools=[] is correct
+  // (the agent loop would have nothing to dispatch against).
+  const { calls, fn } = recordingCallOpenRouter([
+    { text: "## What the PR does\n\n- bullet 1\n- bullet 2" },
+  ]);
+  const deps = makeDeps(fn);
+  await generateWalkthrough(baseCtx, deps);
+  assert.equal(calls.length, 1);
+  assert.ok(!("tools" in calls[0].opts) || calls[0].opts.tools === undefined, "no tools when toolsAvailable=false");
+});
+
+// --- refusal detection (2026-08-28 qubitquilt/boop#214 fix) ---
+//
+// The model that drove the 2026-08-28 run produced a 197-char
+// apology that started with "I can't read the diff from the
+// provided range: ...". The runner accepted it as a successful
+// walkthrough. The detector below matches the narrow set of
+// phrases that mean "I cannot ground the walkthrough, please
+// paste the diff" and routes through the placeholder so the
+// downstream stages get the same "(walkthrough unavailable —
+// experts are reading the diff directly)" cue as a thrown LLM
+// call.
+
+test("looksLikeDiffRefusal matches the 2026-08-28 qubitquilt/boop#214 apology", () => {
+  const apology =
+    "I can't read the diff from the provided range: the patch content " +
+    "isn't included in the conversation, and I don't have access to " +
+    "`/work/repo`. Please paste the diff and I'll produce the walkthrough.";
+  assert.equal(looksLikeDiffRefusal(apology), true);
+});
+
+test("looksLikeDiffRefusal matches the canonical 'please paste the diff' phrase", () => {
+  assert.equal(looksLikeDiffRefusal("I can't see the diff. Please paste the diff."), true);
+});
+
+test("looksLikeDiffRefusal matches 'I don't have access' phrasing", () => {
+  assert.equal(looksLikeDiffRefusal(
+    "I don't have access to the repository at /work/repo. " +
+    "Please provide the diff so I can review the changes.",
+  ), true);
+});
+
+test("looksLikeDiffRefusal does NOT match a real walkthrough", () => {
+  const realWalkthrough = [
+    "## TL;DR",
+    "",
+    "Adds a Q-N Inquiry tier to the boop skill; the parser is a passthrough for tier prefixes.",
+    "",
+    "- `apps/k8s/base/runner-config/skills/boop/SKILL.md` adds the Q-N row to the ID-scheme table and Step 3 numbering rule.",
+    "- `apps/runner/src/lib/openrouter.test.ts` pins the new tier round-trip in both summary and inline positions.",
+    "",
+    "No new env vars or HTTP routes. The 6 new lens files in agents/review-*.md are unchanged.",
+  ].join("\n");
+  // Long enough that the size guard passes; contains neither
+  // "I can't" + "diff" nor "please paste" + "diff" patterns.
+  assert.equal(looksLikeDiffRefusal(realWalkthrough), false);
+});
+
+test("looksLikeDiffRefusal returns false for empty input", () => {
+  assert.equal(looksLikeDiffRefusal(""), false);
+});
+
+test("looksLikeDiffRefusal returns false for a real walkthrough that incidentally quotes 'please paste'", () => {
+  // A real walkthrough might cite an issue that said "please
+  // paste the diff". The 800-char size guard plus the
+  // word-distance requirements ("please paste" within ~80
+  // chars of "diff/patch") keeps this from being a false
+  // positive. The test text is well over 800 chars and
+  // "please paste" is far from any of the diff/patch tokens.
+  const text = [
+    "## TL;DR",
+    "",
+    "This PR migrates the boop runner to the @openrouter/agent SDK. The old prompt-injection defenses stay in place; the walkthrough covers five change groups: build setup, prompt construction, SDK call wiring, retries, and STE lint polisher.",
+    "",
+    "- apps/runner/package.json: bumps @openrouter/agent, drops @openrouter/sdk.",
+    "- apps/runner/src/lib/openrouter/sdk.ts: replaces chatSend with callModel.",
+    "- apps/runner/src/lib/openrouter.ts: re-exports the new SDK surface.",
+    "- apps/runner/src/lib/agents_config.ts: unchanged contract; loadAgentSettings picks up the new env keys.",
+    "- apps/runner/src/index.ts: forwards deps.env into the new SDK so OPENROUTER_API_KEY threads through.",
+    "",
+    "Test changes: the existing openrouter.test.ts covers the parseReviewOutput contract; two new tests cover the SDK's DEFAULT_FINAL_RESPONSE_DIRECTIVE passthrough.",
+    "",
+    "Docs: SKILL.md and the five review-*.md lens files are unchanged.",
+    "",
+    "An unrelated internal issue tracker thread that said \"please paste the diff in the linked gist\" is not relevant here.",
+  ].join("\n");
+  assert.equal(looksLikeDiffRefusal(text), false);
+});
+
+test("generateWalkthrough falls back to placeholder when the model writes a refusal preamble", async () => {
+  // The 2026-08-28 incident: a capable model that cannot ground
+  // the walkthrough writes an apology. The runner must detect
+  // the shape and fall through to the placeholder rather than
+  // propagating the apology as shared context to every expert.
+  const apology =
+    "I can't read the diff from the provided range: the patch content " +
+    "isn't included in the conversation, and I don't have access to " +
+    "`/work/repo`. Please paste the diff and I'll produce the walkthrough.";
+  const { fn } = recordingCallOpenRouter([{ text: apology }]);
+  const deps = makeDeps(fn, { withTools: true });
+  const out = await generateWalkthrough(baseCtx, deps);
+  assert.match(out.walkthrough, /walkthrough unavailable/);
+  // The refusal detector must fire even when tools are enabled —
+  // a refusal despite tools is a sign the model cannot reach
+  // the repo (e.g. rtk smoke-test failure, execFile missing,
+  // cwd lock misconfigured). The downstream stages deserve the
+  // placeholder cue, not a 197-char apology.
+});
+
+test("generateWalkthrough logs a 'refusal detected' line for diagnosis", async () => {
+  // The placeholder transition should be observable on the log
+  // channel so an operator chasing "why is my walkthrough empty?"
+  // sees "refusal detected" instead of an opaque
+  // "walkthrough generated (chars: 197)" line.
+  const apology = "I can't read the diff. Please paste the diff.";
+  const { fn } = recordingCallOpenRouter([{ text: apology }]);
+  const logCalls = [];
+  const deps = {
+    ...makeDeps(fn),
+    log: (stage, msg, meta) => logCalls.push({ stage, msg, meta }),
+  };
+  await generateWalkthrough(baseCtx, deps);
+  const refusal = logCalls.find((l) => l.msg === "refusal detected; using placeholder");
+  assert.ok(refusal, "expected a 'refusal detected' log line");
+});
+
+// --- walkthroughCoverageGaps ------------------------------------------
+
+// The dispatch stage populates `deps.failedExperts` when one or
+// more experts threw. The narrator sees these via
+// coverageGaps in its prompt, so authors know which lenses
+// were skipped. Pre-fix the gaps list only carried "rtk
+// disabled"; a partial-dispatch outcome was silently absorbed
+// by the workflow. Post-fix, every skipped expert shows up
+// in the TL;DR.
+
+test("walkthroughCoverageGaps: empty when no gaps", async () => {
+  const { walkthroughCoverageGaps } = await import("./walkthrough.ts");
+  const gaps = walkthroughCoverageGaps({ rtkDisabled: false } as never, {});
+  assert.deepEqual(gaps, []);
+});
+
+test("walkthroughCoverageGaps: rtk-disabled gap is preserved", async () => {
+  const { walkthroughCoverageGaps } = await import("./walkthrough.ts");
+  const gaps = walkthroughCoverageGaps({ rtkDisabled: true } as never, {});
+  assert.equal(gaps.length, 1);
+  assert.match(gaps[0]!, /rtk compression was disabled/);
+});
+
+test("walkthroughCoverageGaps: failed experts surface as gaps (boop-210-6)", async () => {
+  // The boop-210-6 incident: api-design had no lens file;
+  // error-handling and test-quality succeeded. Pre-fix the
+  // entire dispatch aborted. Post-fix the surviving experts'
+  // findings are posted AND the narrator's TL;DR tells the
+  // author which experts were skipped.
+  const { walkthroughCoverageGaps } = await import("./walkthrough.ts");
+  const deps = {
+    failedExperts: [
+      { name: "api-design", err: new Error("expert api-design has no lens file mapped") },
+    ],
+  };
+  const gaps = walkthroughCoverageGaps({ rtkDisabled: false } as never, deps as never);
+  assert.equal(gaps.length, 1);
+  assert.match(gaps[0]!, /expert api-design skipped/);
+  assert.match(gaps[0]!, /no lens file mapped/);
+});
+
+test("walkthroughCoverageGaps: rtk-disabled + failed experts both surface", async () => {
+  const { walkthroughCoverageGaps } = await import("./walkthrough.ts");
+  const deps = {
+    failedExperts: [
+      { name: "regression-hunter", err: new Error("LLM 5xx") },
+    ],
+  };
+  const gaps = walkthroughCoverageGaps({ rtkDisabled: true } as never, deps as never);
+  assert.equal(gaps.length, 2);
+  assert.ok(gaps.some((g) => /rtk compression/.test(g)));
+  assert.ok(gaps.some((g) => /expert regression-hunter/.test(g)));
 });

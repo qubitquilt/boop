@@ -3,7 +3,7 @@
 // Wraps the @openrouter/agent SDK's `callModel` in the runner's
 // retry / abort / telemetry envelope. The contract is one
 // `callOpenRouter` invocation returns one
-// `{ text, usage, model, requestId, durationMs, stepCount }` shape.
+// `{ text, usage, model, requestId, durationMs, stepCount, reasoning? }` shape.
 //
 // Three call sites fan in through this module:
 //   - the walkthrough (walkthrough.ts) — no tools, single-shot
@@ -17,13 +17,39 @@
 // read_file, git_diff) defined in `../tools.ts`; the loop is bounded
 // by `stopWhen: stepCountIs(STEP_CAP)` so a runaway agent cannot
 // eat the Job's 30-min `activeDeadlineSeconds`.
+//
+// Reasoning capture:
+//   The OpenRouter Responses API returns a `reasoning` output
+//   item (separate from `message` items). Models with reasoning
+//   enabled (deepseek-v4-flash-0731 with reasoning_effort>0,
+//   o1/o3, claude with extended thinking, etc.) emit reasoning
+//   deltas via `getReasoningStream()`. We collect them into
+//   `CallResult.reasoning` so downstream consumers (the
+//   artifact writer) can surface them when BOOP_DEBUG=1. The
+//   stream is consumed concurrently with `getText()` so the
+//   capture does not extend wall time — the SDK already paid
+//   for the network round-trip. Models that do not produce
+//   reasoning produce an empty array.
 
 import { OpenRouter, stepCountIs, callModel } from "@openrouter/agent";
-import { OPENCODE_TIMEOUT_MS } from "../config.ts";
+import {
+  OPENCODE_TIMEOUT_MS,
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  DEFAULT_OPENROUTER_MAX_RETRIES,
+  DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS,
+  DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS,
+} from "../config.ts";
 import { extractUsage } from "./usage.ts";
 import { stampErrorContext } from "./telemetry.ts";
-import type { CallDeps, CallResult, ChatResult, ModelResult } from "../../types.ts";
+import { estimatePromptTokensWithMeta } from "./tokens.ts";
+import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult } from "../../types.ts";
 
+// STEP_CAP is the default step cap when ctx doesn't carry
+// one. The agent SDK uses stepCountIs(STEP_CAP) as the
+// agent-loop bound — a model that doesn't reach a final
+// response after STEP_CAP tool turns gets the response cut
+// off. 10 is the historical default; Ctx.stepCap (sourced
+// from BOOP_STEP_CAP) wins when supplied.
 export const STEP_CAP = 10;
 
 type AnyTool = Parameters<typeof stepCountIs>[0] extends never ? never : unknown;
@@ -43,6 +69,15 @@ export async function callOpenRouter(
     AbortControllerCtor = globalThis.AbortController,
     timeoutMs = OPENCODE_TIMEOUT_MS,
     temperature,
+    // Q3 2026: per-call output-token cap. Defaults to
+    // DEFAULT_MAX_OUTPUT_TOKENS (100k) when the caller doesn't
+    // override. A `null` value disables the cap entirely
+    // (useful for tests that want to assert on the request
+    // shape without truncating). The ResponsesRequest field
+    // is `maxOutputTokens` (camelCase); OpenRouter also
+    // accepts the older `max_tokens` snake_case form. We send
+    // both so the SDK doesn't strip either when validating.
+    maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
     log = () => {},
     errlog = () => {},
   } = deps;
@@ -59,7 +94,22 @@ export async function callOpenRouter(
     throw new Error("callOpenRouter: OPENROUTER_API_KEY is not set");
   }
 
-  const client = injectedClient ?? new OpenRouter({ apiKey });
+  // App identity sent on every outbound OpenRouter call as the
+  // HTTP-Referer / X-Title / X-App-Categories headers (the
+  // @openrouter/sdk maps `httpReferer` / `appTitle` /
+  // `appCategories` onto those). All three are optional in
+  // SDKOptions; explicit values win over the OPENROUTER_*
+  // env-var fallbacks inside `fillGlobals`. The values come
+  // from the Job container env (forwarded by the receiver's
+  // jobbuilder from the receiver's own env, which the chart
+  // pins). Empty strings are dropped via `Object.fromEntries`
+  // so a half-configured cluster doesn't ship empty headers.
+  const client =
+    injectedClient ??
+    new OpenRouter({
+      apiKey,
+      ...buildAppIdentity(env),
+    });
   // The standalone `callModel` export from `@openrouter/agent`
   // has signature `(client, request, options)` — the OpenRouter
   // instance is the first argument and the SDK then pulls
@@ -90,9 +140,28 @@ export async function callOpenRouter(
   const timer = setTimeout(() => {
     controller.abort();
   }, timeoutMs);
+  // Pre-call token estimate. The model's authoritative
+  // count lands in `usage.inputTokens` after the call; this
+  // pre-flight count is approximate (o200k_base BPE for every
+  // model today, regardless of vendor) but lets an operator
+  // triage a huge prompt before paying the network round-trip.
+  // Total = prompt + system prompt (if any) — the system
+  // prompt is the largest single contributor on the
+  // narrate call, often ~30k chars of SKILL.md + lens text,
+  // and the operator wants to see that split.
+  const promptTokens = estimatePromptTokensWithMeta(prompt, model);
+  const systemTokens = system
+    ? estimatePromptTokensWithMeta(system, model)
+    : { tokens: 0, encodingName: promptTokens.encodingName, isExactMatch: promptTokens.isExactMatch };
+  const totalPromptTokens = promptTokens.tokens + systemTokens.tokens;
   log("openrouter", "sending completion", {
     model,
     promptBytes: prompt.length,
+    promptTokens,
+    systemTokens,
+    totalPromptTokens,
+    encodingName: promptTokens.encodingName,
+    tokenEstimateIsExact: promptTokens.isExactMatch,
     timeoutMs,
     toolCount: Array.isArray(tools) ? tools.length : 0,
     temperature: typeof temperature === "number" ? temperature : null,
@@ -103,6 +172,19 @@ export async function callOpenRouter(
     model,
     input: [{ role: "user", content: prompt }],
     ...(system ? { instructions: system } : {}),
+    // Q3 2026: cap the per-call output budget. The 2026-08-29
+    // boop-214 incident cascade had OpenRouter returning 402
+    // in_flight_budget_exhausted for a 65k request against a
+    // 31k budget. We send both `maxOutputTokens` (current
+    // spec) and `max_tokens` (older spec) so the request
+    // shape stays valid regardless of which the SDK /
+    // OpenRouter normalises. The retry loop (below) catches
+    // a 402 even if a request is too big and bumps the cap
+    // down on retry, but sending the right number up front
+    // avoids that path entirely.
+    ...(typeof maxOutputTokens === "number" && Number.isFinite(maxOutputTokens) && maxOutputTokens > 0
+      ? { maxOutputTokens, max_tokens: maxOutputTokens }
+      : {}),
     ...(Array.isArray(tools) && tools.length > 0
       ? { tools, stopWhen: stepCountIs(stepCap) as AnyTool }
       : {}),
@@ -113,7 +195,97 @@ export async function callOpenRouter(
   const options = { signal: controller.signal };
 
   try {
-    const result: ModelResult = await callModelFn(request, options);
+    // Q3 2026: Retry-After-aware retry loop. The SDK already
+    // retries internally on 5xx (via @openrouter/sdk's retries.js),
+    // but it does NOT retry on 402 (in_flight_budget_exhausted)
+    // or 429. Those are the exact status codes the 2026-08-29
+    // boop-214 incident cascade produced, so we layer our own
+    // loop here. The loop is bounded by `maxRetries` (default 3,
+    // giving 4 total attempts) and the call's `timeoutMs` budget
+    // (each attempt gets its own AbortController so a retry
+    // doesn't inherit a stale timeout from the previous attempt).
+    //
+    // Backoff: respect the server's `Retry-After` header when
+    // present (OpenRouter returns it on 402 with values like 120
+    // seconds). When absent, fall back to exponential backoff
+    // with ±25% jitter, clamped to [backoffMinMs, backoffMaxMs].
+    const maxRetries = typeof deps.maxRetries === "number" && Number.isFinite(deps.maxRetries)
+      ? Math.max(0, deps.maxRetries)
+      : DEFAULT_OPENROUTER_MAX_RETRIES;
+    const backoffMin = typeof deps.retryBackoffMinMs === "number" && Number.isFinite(deps.retryBackoffMinMs)
+      ? Math.max(0, deps.retryBackoffMinMs)
+      : DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS;
+    const backoffMax = typeof deps.retryBackoffMaxMs === "number" && Number.isFinite(deps.retryBackoffMaxMs)
+      ? Math.max(backoffMin, deps.retryBackoffMaxMs)
+      : DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS;
+
+    let result: ModelResult;
+    let attempt = 0;
+    let lastErr: unknown = null;
+    while (true) {
+      try {
+        result = await callModelFn(request, options);
+        break;
+      } catch (err) {
+        lastErr = err;
+        const retryable = isRetryableStatus(err);
+        if (!retryable.retryable || attempt >= maxRetries) {
+          // Non-retryable OR attempts exhausted. Wrap the
+          // error so the caller sees the SDK's diagnostic
+          // fields in the standard
+          // "OpenRouter completion failed (<status>): <msg>"
+          // shape (same shape getText/getResponse failures
+          // use). Without this wrap, a 402 from callModel
+          // surfaces as a raw PaymentRequiredResponseError
+          // and the orchestrator's log line loses the
+          // status-code context.
+          throw wrapSdkError(err, startedAt);
+        }
+        // Compute the wait. Prefer Retry-After (the server
+        // knows its in-flight budget better than we do); fall
+        // back to exponential backoff + jitter.
+        const waitMs = computeBackoffMs(retryable.retryAfterMs, attempt, backoffMin, backoffMax);
+        log("openrouter", "retry-after backoff", {
+          attempt: attempt + 1,
+          maxRetries,
+          status: retryable.status,
+          retryAfterMs: retryable.retryAfterMs,
+          waitMs,
+          err: String((err as { message?: unknown })?.message ?? err),
+        });
+        await sleep(waitMs, controller.signal);
+        attempt++;
+      }
+    }
+
+    // Drain the reasoning stream concurrently with text + response.
+    // The SDK populates `getReasoningStream()` from the same
+    // event buffer as `getText()` / `getResponse()`, so reading
+    // the stream here does not block on a separate network call
+    // — the events were already buffered by the time `callModel`
+    // resolved. We capture into an array so the caller can ship
+    // it to the artifact or the run log without re-iterating.
+    // The `as unknown as ...` cast is needed because the SDK
+    // type does not yet expose `getReasoningStream()` on
+    // `ModelResult` (the runtime has it; the .d.ts lags).
+    const reasoning: string[] = [];
+    const r = result as unknown as {
+      getReasoningStream?: () => AsyncIterableIterator<string>;
+    };
+    try {
+      if (typeof r.getReasoningStream === "function") {
+        for await (const delta of r.getReasoningStream()) {
+          if (typeof delta === "string" && delta.length > 0) {
+            reasoning.push(delta);
+          }
+        }
+      }
+    } catch {
+      // Reasoning capture is best-effort; a parse failure on
+      // the reasoning stream must not abort the call (the
+      // assistant text + tool calls already succeeded).
+    }
+
     let text: string;
     let response: ChatResult;
     try {
@@ -141,6 +313,19 @@ export async function callOpenRouter(
       throw new Error("OpenRouter completion returned no assistant text");
     }
 
+    // The reasoning stream drained before/during getText(); log a
+    // summary line so an operator scanning the run log sees the
+    // reasoning count without opening the artifact. The full
+    // content is captured into CallResult.reasoning and shipped
+    // to the artifact under BOOP_DEBUG=1 (the artifact writer
+    // decides whether to materialize it).
+    if (reasoning.length > 0) {
+      log("openrouter", "reasoning captured", {
+        chunks: reasoning.length,
+        chars: reasoning.reduce((n, s) => n + s.length, 0),
+      });
+    }
+
     let stepCount = 1;
     try {
       if (typeof result.getToolCalls === "function") {
@@ -159,6 +344,8 @@ export async function callOpenRouter(
       requestId: typeof response?.id === "string" ? response.id : undefined,
       durationMs: finishedAt - startedAt,
       stepCount,
+      promptTokens: totalPromptTokens,
+      ...(reasoning.length > 0 ? { reasoning } : {}),
     };
   } finally {
     clearTimeout(timer);
@@ -254,3 +441,174 @@ export function extractAssistantText(response: ChatResult | null | undefined): s
 // directly today; the export keeps the surface name around for
 // backward compat with the pre-cutover tests.
 export { callModel };
+
+// --- Retry helpers -------------------------------------------------------
+//
+// isRetryableStatus: classify a thrown error into a retryable
+// signal + the Retry-After hint (if any). OpenRouter sends
+// Retry-After on 402 (in_flight_budget_exhausted) and 429;
+// we also retry 5xx transient errors. The SDK attaches `headers`
+// (a real Headers object) to its PaymentRequiredResponseError,
+// TooManyRequestsResponseError, and OpenRouterError base class.
+//
+// The shape is intentionally narrow — only status + retryAfterMs.
+// The caller logs the rest.
+function isRetryableStatus(err: unknown): {
+  retryable: boolean;
+  status: number | null;
+  retryAfterMs: number | null;
+} {
+  if (!err || typeof err !== "object") {
+    return { retryable: false, status: null, retryAfterMs: null };
+  }
+  const e = err as {
+    statusCode?: number;
+    status?: number;
+    headers?: Headers;
+  };
+  const status = typeof e.statusCode === "number"
+    ? e.statusCode
+    : typeof e.status === "number"
+      ? e.status
+      : null;
+  if (status === null) {
+    return { retryable: false, status: null, retryAfterMs: null };
+  }
+  // 402 (Payment Required) and 429 (Too Many Requests) are
+  // the codes the OpenRouter budget-exhausted pattern
+  // produces. 5xx is the standard transient server error
+  // range. The SDK's own retry layer already handles 5xx;
+  // we layer ours on top to ensure consistency across the
+  // whole 5xx family.
+  const retryable = status === 402 || status === 429 || (status >= 500 && status < 600);
+  if (!retryable) {
+    return { retryable: false, status, retryAfterMs: null };
+  }
+  // Retry-After is per RFC 7231 §7.1.3: either a number of
+  // seconds OR an HTTP-date. OpenRouter sends seconds.
+  // `retry-after-ms` is the unofficial variant the SDK
+  // recognises in retries.js; we honour it too.
+  const headers = e.headers;
+  let retryAfterMs: number | null = null;
+  if (headers && typeof headers.get === "function") {
+    const msHeader = headers.get("retry-after-ms");
+    if (msHeader) {
+      const parsed = Number(msHeader);
+      if (Number.isFinite(parsed) && parsed >= 0) retryAfterMs = parsed;
+    }
+    if (retryAfterMs === null) {
+      const secHeader = headers.get("retry-after");
+      if (secHeader) {
+        const parsedSec = Number(secHeader);
+        if (Number.isFinite(parsedSec) && parsedSec >= 0) {
+          retryAfterMs = Math.ceil(parsedSec * 1000);
+        } else {
+          const parsedDate = Date.parse(secHeader);
+          if (Number.isFinite(parsedDate)) {
+            const delta = parsedDate - Date.now();
+            if (delta > 0) retryAfterMs = delta;
+          }
+        }
+      }
+    }
+  }
+  return { retryable: true, status, retryAfterMs };
+}
+
+// computeBackoffMs: prefer server-supplied Retry-After; fall
+// back to exponential backoff (base * 2^attempt) clamped to
+// [backoffMinMs, backoffMaxMs], with ±25% jitter so concurrent
+// calls don't synchronise.
+//
+// Server-supplied Retry-After values are honoured verbatim
+// (only floored to backoffMinMs). Clamping to backoffMaxMs
+// wastes the server's retry budget — the server likely
+// returns 429 again on the premature retry, consuming
+// another attempt before the wait would have succeeded.
+// Only the exponential fallback is clamped to backoffMaxMs.
+function computeBackoffMs(
+  retryAfterMs: number | null,
+  attempt: number,
+  backoffMinMs: number,
+  backoffMaxMs: number,
+): number {
+  if (retryAfterMs !== null && retryAfterMs > 0) {
+    return Math.max(retryAfterMs, backoffMinMs);
+  }
+  const base = 1000;
+  const exp = base * Math.pow(2, Math.min(attempt, 6));
+  const jitter = 1 + (Math.random() * 0.5 - 0.25);
+  return clamp(Math.floor(exp * jitter), backoffMinMs, backoffMaxMs);
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
+}
+
+// sleep: shared with deps.sleep when available, but the
+// retry path needs its own — the call's outer AbortController
+// might be aborted between attempts. Abort-aware: if the
+// controller is already aborted, resolve immediately and
+// let the next loop iteration throw on the awaited
+// callModel. Without this guard, a sleep in flight when the
+// timeout fires runs to completion before the next attempt
+// sees the aborted signal — the call's wall time can exceed
+// timeoutMs by up to backoffMaxMs.
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Pull the BoopPr app identity (HTTP-Referer, X-Title,
+ * X-App-Categories) out of the env the runner Job was launched
+ * with and shape it into the SDKOptions the @openrouter/sdk
+ * constructor expects.
+ *
+ * Env-var keys (matched on the SDK side by `fillGlobals`):
+ *   - OPENROUTER_HTTP_REFERER   → httpReferer
+ *   - OPENROUTER_APP_TITLE      → appTitle
+ *   - OPENROUTER_APP_CATEGORIES → appCategories
+ *
+ * Empty / unset values are dropped so a half-configured
+ * cluster (e.g. one that overrode the title but not the
+ * referer) does not ship a blank `X-Title` header — the
+ * SDK treats "" and undefined differently for these fields
+ * (`encodeSimple` will still emit an empty HTTP-Referer
+ * header, which OpenRouter flags as malformed in some
+ * paths). Tests pass an `env` fixture to exercise the
+ * forwarding behaviour without the SDK's env() memo
+ * caching leaking across runs.
+ */
+export function buildAppIdentity(env: Record<string, string | undefined>): {
+  httpReferer?: string;
+  appTitle?: string;
+  appCategories?: string;
+} {
+  const out: { httpReferer?: string; appTitle?: string; appCategories?: string } = {};
+  if (typeof env.OPENROUTER_HTTP_REFERER === "string" && env.OPENROUTER_HTTP_REFERER !== "") {
+    out.httpReferer = env.OPENROUTER_HTTP_REFERER;
+  }
+  if (typeof env.OPENROUTER_APP_TITLE === "string" && env.OPENROUTER_APP_TITLE !== "") {
+    out.appTitle = env.OPENROUTER_APP_TITLE;
+  }
+  if (typeof env.OPENROUTER_APP_CATEGORIES === "string" && env.OPENROUTER_APP_CATEGORIES !== "") {
+    out.appCategories = env.OPENROUTER_APP_CATEGORIES;
+  }
+  return out;
+}

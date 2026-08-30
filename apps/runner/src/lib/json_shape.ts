@@ -13,13 +13,55 @@
  * is asked to return raw JSON but sometimes wraps it in a code
  * block; this helper normalises the wrap. The fence tags are
  * matched case-insensitively so ` ```JSON ` is also stripped.
+ *
+ * Also handles the "leading prose + fenced JSON" shape the
+ * experts commonly emit: a paragraph of analysis followed by
+ * a fenced JSON block. The pre-fix behaviour (boop-214-v2-11)
+ * rejected this shape, the parse fell through to the
+ * unparsed-fallback path, and the actual findings were lost.
  */
 export function stripJsonFence(text: string | null | undefined): string {
   if (!text) return "";
-  return String(text)
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/```\s*$/, "")
-    .trim();
+  const s = String(text).trim();
+  if (!s) return "";
+  // Strategy 1: the text *starts* with a JSON fence and ends
+  // with one. Pure-form wrap, what the original implementation
+  // handled.
+  const wholeFence = s.match(/^```(?:json)?\s*([\s\S]*?)\s*```\s*$/i);
+  if (wholeFence && wholeFence[1] !== undefined) return wholeFence[1].trim();
+  // Strategy 2: prose-prefixed fenced block. The text contains
+  // a ```json ... ``` block surrounded by other content
+  // (analysis prose before, sometimes prose after). Extract
+  // the inner of the first such block. Without this, an
+  // expert that says "Based on my analysis, here are the
+  // findings: ```json { ... } ```" parses as JSON failure
+  // and the runner emits the unparsed-fallback finding with
+  // the entire response as its body.
+  const innerFence = s.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (innerFence && innerFence[1] !== undefined) return innerFence[1].trim();
+  // Strategy 3: a bare JSON object or array sitting in prose.
+  // Walk the string for the first `{` (object) or `[` (array)
+  // and the matching closer, and return that span. Handles
+  // "Here is the result: { \"findings\": [...] }" without a
+  // fence.
+  const objStart = s.indexOf("{");
+  const arrStart = s.indexOf("[");
+  let start = -1;
+  let closer = "}";
+  if (objStart >= 0 && (arrStart < 0 || objStart < arrStart)) {
+    start = objStart;
+    closer = "}";
+  } else if (arrStart >= 0) {
+    start = arrStart;
+    closer = "]";
+  }
+  if (start >= 0) {
+    const end = s.lastIndexOf(closer);
+    if (end > start) {
+      return s.slice(start, end + 1).trim();
+    }
+  }
+  return s;
 }
 
 /**

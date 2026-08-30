@@ -69,6 +69,18 @@ export type Ctx = {
   // (the call sites defensive-check before reading).
   agentSettings?: import("./lib/agents_config.ts").AgentSettings;
   toolsEnabled: boolean;
+  // Per-call timeout knobs (Q1 2026 "let it fly"): defaults
+  // are generous; operators tighten via BOOP_*_TIMEOUT_MS.
+  // The SDK wrapper + walkthrough + experts + narrate each
+  // read the relevant field and honour the override. A zero
+  // or negative value falls back to the default — the
+  // loadConfig parser floors at 1_000 ms to avoid silent
+  // zero-timeout kills.
+  opencodeTimeoutMs: number;
+  expertTimeoutMs: number;
+  walkthroughTimeoutMs: number;
+  // stepCap → @openrouter/agent SDK stepCountIs() bound.
+  stepCap: number;
   // STE polisher controls. Forwarded from loadConfig so the workflow
   // sub-stages can read them without re-parsing env. The polisher
   // loop is a no-op when steLintEnabled=false (the mechanical pass
@@ -81,6 +93,13 @@ export type Ctx = {
   // walkthrough + findings so the LLM prompt can consume them
   // without re-reading from state.
   walkthrough?: string;
+  // Set by the narrate sub-stage when the walkthrough the runner
+  // forwarded is the placeholder (LLM call failed, empty response,
+  // or refusal detected). The narrator prompt shortens its data
+  // section in that case so the model is not asked to orient on a
+  // "(walkthrough unavailable — experts are reading the diff
+  // directly)" line and forced to either hallucinate or refuse.
+  walkthroughIsPlaceholder?: boolean;
   findings?: Finding[];
   // Pre-rendered "Prior findings: N fixed, N still open,
   // N not verifiable" block. Set by the prior-findings
@@ -95,6 +114,12 @@ export type Ctx = {
   coverageGaps?: string[];
   // Optional: pre-computed diff range forwarded by the caller.
   diffRange?: string;
+  // Optional: PR title forwarded by the receiver (jobbuilder
+  // // pulls it from the webhook payload). The classifier
+  // // prompt uses it as the primary signal; when absent the
+  // // prompt writes "(no title)" and the filename + diff
+  // // stats alone are the signal.
+  prTitle?: string;
   // Optional: paths is sometimes attached by test fixtures
   // (production wires paths through deps, not ctx). Accept the
   // shape defensively.
@@ -139,6 +164,17 @@ export type Deps = {
   // Logging
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  // Optional log accumulator. When set, every log call also
+  // appends the JSON-encoded line to this array so the local
+  // CLI can write a full run.jsonl artifact (Q1 2026 retro:
+  // the operator chasing a partial-failure placeholder had
+  // no on-disk record of which experts ran and which
+  // models they used; the artifact only had aggregate
+  // telemetry). Production runs leave this unset — the log
+  // already streams to stdout where kubectl logs picks it
+  // up. The local-run wrapper allocates a [] here so the
+  // artifact path can read finalState.runLog.
+  runLog?: string[];
 
   // Octokit slot
   setOctokit: (octokit: OctokitLike | null) => void;
@@ -153,6 +189,16 @@ export type Deps = {
   // Stage helpers
   cloneRepo: (token: string, ctx: Ctx, deps: Deps) => Promise<void>;
   expertOverrides?: Record<string, ExpertFn>;
+  // Q3 2026: in-flight expert-dispatch snapshot. When set,
+  // runExperts reads this file on entry (skipping experts
+  // whose results are already there), appends each expert's
+  // findings + telemetry as it completes, and writes the
+  // file back. The file lives under the review's workdir
+  // (or anywhere the operator points it) so a retry can
+  // pick up where the previous attempt left off. The
+  // format is JSON: { completed: [...], findings: [...],
+  // lensTelemetry: [...], failed: [...] }.
+  dispatchSnapshotPath?: string;
   generateWalkthrough?: (
     ctx: Ctx,
     deps: Deps,
@@ -175,6 +221,15 @@ export type Deps = {
   // The default values live in prompt.ts; tests inject lower
   // counts to exercise the failure path immediately.
   retries?: { skill: number; lens: number };
+  // Per-call SDK overrides (Q1 2026 "let it fly"). The SDK
+  // wrapper reads these off `deps` directly: `stepCap`
+  // caps the @openrouter/agent tool loop, `timeoutMs` is
+  // the per-call ceiling in ms. Surfaced as Deps fields so
+  // a test can inject lower values without rebuilding the
+  // env. Production wires them from ctx.stepCap /
+  // ctx.opencodeTimeoutMs in index.ts.
+  stepCap?: number;
+  timeoutMs?: number;
   // Walkthrough model override. Production uses ctx.openrouterModel;
   // an operator can force a specific model for the walkthrough via
   // this dep.
@@ -238,9 +293,26 @@ export type State = {
   // "kill filter ratio" panel sees both.
   rejectedFindings?: Finding[];
   lensTelemetry?: LensTelemetry[];
+  // Failed experts from the dispatch stage. Populated by
+  // runExperts when one or more experts threw (missing lens
+  // file, LLM 5xx, parse failure). The dashboard's "expert
+  // reliability" panel reads this; the narrator sees zero
+  // findings when every expert failed and falls into its
+  // placeholder path.
+  failedExperts?: Array<{ name: string; err: unknown }>;
 
   // Review (summary + inlines + confidence)
   review?: Review;
+
+  // Coverage gaps surfaced during the narrate sub-stage (rtk
+  // disabled, failed experts, missing fixtures, etc.). The
+  // runner's `walkthroughCoverageGaps` helper computes these
+  // for the narrator's prompt; we mirror them on state so the
+  // artifact writer can read what was actually surfaced to
+  // the model (the boop-210-5 retro: the artifact's
+  // coverage.json was always empty because the writer held a
+  // hard-coded `[]`; the runner already had the data).
+  coverageGaps?: string[];
 
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher
@@ -272,6 +344,32 @@ export type State = {
   // Soft-fail flag (a gate or abort path set it).
   parseFailed?: boolean;
   failureReason?: string;
+
+  // Per-stage wall-time record. Populated by runStages'
+  // onStart/onEnd hooks so the artifact carries a per-stage
+  // timing.json. Pre-this field, the only timing the
+  // artifact carried was the total durationMs; an operator
+  // chasing "which stage hung?" had to correlate timestamps
+  // across log lines by hand. The field is appended on every
+  // run, including failed ones (a stage with startedAt but
+  // no endedAt is the marker for a thrown/hung stage).
+  stageTiming?: StageTimingRow[];
+
+  // Accumulated run log (one JSON-encoded line per call to
+  // deps.log/deps.errlog). The local-run CLI wires a []
+  // here so the artifact writer can serialize it as
+  // run.jsonl. Production runs leave this unset — the
+  // stdout log is the audit trail.
+  runLog?: string[];
+};
+
+export type StageTimingRow = {
+  stage: string;
+  startedAt: string;
+  endedAt: string | null;
+  durationMs: number | null;
+  ok: boolean | null;
+  error?: string;
 };
 
 // --- Overrides ----------------------------------------------------------
@@ -390,9 +488,36 @@ export type Review = {
   // structured block" rather than a silent failure.
   // Optional — older runners don't populate it.
   _rawLlmOutput?: string;
+  // Reasoning content the model emitted alongside its
+  // final text. Populated only when the model has
+  // reasoning enabled (deepseek-v4-flash-0731 with
+  // reasoning_effort>0, o1/o3, claude with extended
+  // thinking, etc.) and the SDK surfaces the
+  // `getReasoningStream()` deltas. Each entry is one
+  // reasoning chunk as it arrived on the stream. The
+  // artifact writer materialises this to `reasoning.md`
+  // on the local CLI; production posts the count to
+  // the dashboard (the content itself stays in the
+  // runner's memory and is not POSTed to keep the
+  // artifact size bounded). Empty / absent when the
+  // model did not produce reasoning.
+  reasoning?: string[];
 };
 
-export type InlineComment = { path: string; line: number; body: string };
+export type InlineComment = {
+  path: string;
+  line: number;
+  body: string;
+  // Optional finding id (`B1`, `F2`, `O3`, `Q1`) the narrator
+  // tagged this inline with. The reconciler uses it to map
+  // table-row ↔ inline without relying on positional order
+  // (boop-210-5 incident: 4 inlines matched 4 rows by position
+  // but postReview stripped the cells anyway because the
+  // reconciler's expert pin disagreed with the inline's
+  // path:line). When present, prefer id-based matching.
+  // Optional for back-compat with older narrator output.
+  findingId?: string;
+};
 
 export type Classification = { type: string; confidence: string };
 
@@ -493,6 +618,20 @@ export type CallDeps = {
   // default applies. Sourced from agents.yaml per-agent overrides
   // or from explicit deps overrides.
   temperature?: number;
+  // Q3 2026: per-call output-token cap. The ResponsesRequest
+  // surfaces this as `maxOutputTokens` (camelCase) on the top
+  // level. `null` disables the cap; a number caps it. Default
+  // lives in DEFAULT_MAX_OUTPUT_TOKENS (100k).
+  maxOutputTokens?: number | null;
+  // Q3 2026: Retry-After-aware retry loop. The SDK retries
+  // 5xx internally but does NOT retry 402 / 429, which are the
+  // exact codes the 2026-08-29 boop-214 cascade produced. The
+  // loop honours the server's Retry-After header when present.
+  // maxRetries = total retries AFTER the initial attempt
+  // (default 3 → 4 attempts total).
+  maxRetries?: number;
+  retryBackoffMinMs?: number;
+  retryBackoffMaxMs?: number;
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
@@ -549,6 +688,32 @@ export type CallResult = {
   requestId?: string;
   durationMs: number;
   stepCount: number;
+  // Pre-call prompt-token estimate (o200k_base BPE). The
+  // post-call `usage.inputTokens` is the model's
+  // authoritative count; this estimate lets the runner log
+  // a token count inline with the "sending completion"
+  // line so an operator triaging a huge prompt sees the
+  // size before the network round-trip completes. Set on
+  // every call (a one-line BPE count; the encoder is
+  // memoized across calls). For non-OpenAI models this is
+  // approximate — typically within 5-15% of the model's
+  // own tokenizer.
+  promptTokens?: number;
+  // Reasoning content emitted by the model on this call. The
+  // OpenRouter Responses API surfaces reasoning as a separate
+  // output item type ("reasoning"); deepseek-v4-flash-0731 and
+  // other thinking-enabled models populate this when reasoning
+  // effort is non-zero. Each entry is one reasoning chunk as it
+  // arrived on the stream (one chunk per reasoning item — the
+  // SDK emits them as separate deltas). Empty array when the
+  // model did not produce reasoning. Populated only when the
+  // SDK exposes reasoning content (today: all responses API
+  // models that opt in to reasoning_effort). For local runs,
+  // the BOOP_DEBUG=1 flag logs each chunk to the run log; the
+  // local-review CLI writes the array to the artifact under
+  // `reasoning.md` so an operator can audit why the model
+  // chose the path it did.
+  reasoning?: string[];
 };
 
 // --- OpenRouter orchestrator result -------------------------------------

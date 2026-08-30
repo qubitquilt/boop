@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 
 import {
   pickExperts,
@@ -8,6 +11,7 @@ import {
   gather,
   defaultNarrate,
   placeholderNarrate,
+  buildNarratorFailureReview,
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
@@ -84,11 +88,16 @@ test("EXPERT_POOL exposes the experts pickExperts can return", () => {
 
 // --- runExperts --------------------------------------------------------
 
-test("runExperts runs the named experts in parallel", async () => {
-  // The two experts run concurrently. The test records
-  // the start time of each expert; both should start before
-  // either finishes.
+test("runExperts runs the named experts sequentially (Q3 2026 in-flight-budget fix)", async () => {
+  // The 2026-08-29 boop-214 incident cascade had OpenRouter
+  // rejecting parallel expert dispatches with 402
+  // in_flight_budget_exhausted (2 experts × 65k max_tokens
+  // request against a 31k budget). Q3 2026: sequential
+  // dispatch — one call at a time. The test records start
+  // times; the second expert must NOT start before the
+  // first completes.
   let firstStarted = 0;
+  let firstFinished = 0;
   let secondStarted = 0;
   const deps = {};
   const overrides = {
@@ -96,6 +105,7 @@ test("runExperts runs the named experts in parallel", async () => {
       "slow-1": async () => {
         firstStarted = Date.now();
         await new Promise((r) => setTimeout(r, 50));
+        firstFinished = Date.now();
         return { findings: [{ id: "a", expert: "slow-1", severity: "info", title: "A", body: "a" }] };
       },
       "slow-2": async () => {
@@ -116,20 +126,33 @@ test("runExperts runs the named experts in parallel", async () => {
     const { findings } = await runExperts(["slow-1", "slow-2"], {}, deps, {});
     const elapsed = Date.now() - t0;
     assert.equal(findings.length, 2);
-    // Parallel: elapsed should be ~50ms (one slow expert),
-    // not ~100ms (sequential).
-    assert.ok(elapsed < 90, `runExperts was sequential (elapsed=${elapsed}ms)`);
-    // Both experts started before either finished.
-    assert.ok(Math.abs(firstStarted - secondStarted) < 30, "experts started in parallel");
+    // Sequential: second must start AFTER first finished.
+    assert.ok(
+      secondStarted >= firstFinished,
+      `slow-2 started at ${secondStarted}, slow-1 finished at ${firstFinished} — parallel leak`,
+    );
+    // Wall time should be ~100ms (two 50ms experts back-to-back),
+    // not ~50ms (parallel).
+    assert.ok(elapsed >= 90, `runExperts did not wait for both experts (elapsed=${elapsed}ms)`);
   } finally {
     for (const k of Object.keys(overrides.pool)) delete EXPERT_POOL[k];
     Object.assign(EXPERT_POOL, original);
   }
 });
 
-test("runExperts throws on an unknown expert name", async () => {
+test("runExperts throws on an unknown expert name (registry guard)", async () => {
+  // An unknown expert name is a programmer / config error
+  // (the registry, the meta-reviewer's reDispatch list, or
+  // the CLI got the spelling wrong) — not a runtime
+  // condition the partial-failure path is meant to absorb.
+  // runExperts validates names up-front against the registry
+  // and throws so the workflow's gate-and-retry machinery
+  // marks the run as failed and the operator sees the
+  // misconfiguration. The lens-file-missing case is the
+  // planned gap and is handled separately inside
+  // defaultExpert (see "missing-lens graceful skip" test).
   await assert.rejects(
-    () => runExperts(["does-not-exist"], {}, {}),
+    () => runExperts(["does-not-exist"], {}, { log: () => {}, errlog: () => {} }),
     /unknown expert/,
   );
 });
@@ -164,6 +187,65 @@ test("runExperts concatenates findings from every expert", async () => {
   const expertNames = findings.map((f) => f.expert);
   assert.ok(expertNames.includes("regression-hunter"));
   assert.ok(expertNames.includes("test-quality"));
+});
+
+test("runExperts returns partial results when one expert throws", async () => {
+  // The boop-210-6 incident: classifier dispatched
+  // [api-design, error-handling, test-quality]; api-design
+  // threw ("no lens file mapped"); the entire dispatch
+  // aborted and the other two experts' findings were lost.
+  // Post-fix: a single throw is captured in `failed` and
+  // the surviving experts' findings are returned. A partial
+  // review beats no review.
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    expertOverrides: {
+      "api-design": async () => {
+        throw new Error("expert api-design has no lens file mapped");
+      },
+      "error-handling": async () => ({
+        findings: [
+          { id: "e1", expert: "error-handling", severity: "follow-up", title: "EH", body: "eh" },
+        ],
+      }),
+      "test-quality": async () => ({
+        findings: [
+          { id: "t1", expert: "test-quality", severity: "follow-up", title: "TQ", body: "tq" },
+        ],
+      }),
+    },
+  };
+  const { findings, failed } = await runExperts(
+    ["api-design", "error-handling", "test-quality"],
+    {},
+    deps,
+  );
+  assert.equal(findings.length, 2, "successful experts contribute findings");
+  const ids = findings.map((f) => f.id);
+  assert.ok(ids.includes("e1"));
+  assert.ok(ids.includes("t1"));
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0]?.name, "api-design");
+  assert.match(String(failed[0]?.err), /no lens file mapped/);
+});
+
+test("pickExperts filters out experts that have no lens file mapped", async () => {
+  // Defense in depth: if api-design is registered with
+  // `lens: null`, pickExperts must NOT include it in the
+  // picked list. The dispatcher is also resilient (graceful
+  // skip when EXPERT_TO_LENS is missing), but filtering at
+  // pick time keeps the dispatch log honest — no "expert
+  // skipped" line for experts we already knew were missing.
+  //
+  // This test is currently a regression guard for the
+  // registry state. If a future PR removes api-design's
+  // TODO marker and gives it a real lens, the `feature`
+  // pick should grow back to three experts.
+  const picked = pickExperts({ type: "feature" });
+  assert.ok(!picked.includes("api-design"), `pickExperts(feature) must filter api-design; got: ${picked}`);
+  assert.ok(picked.includes("error-handling"));
+  assert.ok(picked.includes("test-quality"));
 });
 
 // --- gather ------------------------------------------------------------
@@ -654,6 +736,128 @@ test("placeholderNarrate summary is locked to the documented body (QUB-130)", ()
   assert.equal(placeholder.summary, _PLACEHOLDER_NARRATE_SUMMARY);
 });
 
+// --- QUB-1: partial-failure placeholder (boop-214-v2-4 incident) ---
+//
+// When the multi-expert dispatch fails entirely (every
+// dispatched expert timed out, the SDK aborted, or the
+// upstream model returned 5xx), the placeholder must
+// distinguish "audit ran, found nothing" (a real
+// approval, confidence high) from "audit didn't run"
+// (NOT an approval, confidence low). The boop-214-v2-4
+// incident: both dispatched experts aborted on the 5-min
+// timeout, the placeholder fired with confidence `high`
+// and the body said "No blocking issues found," which an
+// author scanning the PR read as an approval.
+
+test("placeholderNarrate: confidence is low when failedExperts is non-empty (boop-214-v2-4)", () => {
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [
+        { name: "error-handling", err: new Error("The operation was aborted.") },
+        { name: "test-quality", err: new Error("The operation was aborted.") },
+      ],
+    },
+  );
+  assert.equal(placeholder.confidence, "low");
+});
+
+test("placeholderNarrate: partial-failure summary names each failed expert", () => {
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [
+        { name: "error-handling", err: new Error("timeout after 300s") },
+        { name: "test-quality", err: new Error("upstream 5xx") },
+      ],
+    },
+  );
+  assert.match(placeholder.summary, /`error-handling`.*timeout after 300s/);
+  assert.match(placeholder.summary, /`test-quality`.*upstream 5xx/);
+});
+
+test("placeholderNarrate: partial-failure summary explicitly says 'not an approval'", () => {
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [{ name: "x", err: new Error("boom") }],
+    },
+  );
+  assert.match(placeholder.summary, /not an approval/i);
+});
+
+test("placeholderNarrate: empty failedExperts yields the clean approval path", () => {
+  // Empty array is the documented contract for "experts
+  // ran, none failed" — different from "no failedExperts
+  // field at all" (older test fixtures). The clean path
+  // returns confidence high so a real "no findings" review
+  // still looks like an approval.
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [],
+    },
+  );
+  assert.equal(placeholder.confidence, "high");
+  assert.equal(placeholder.summary, _PLACEHOLDER_NARRATE_SUMMARY);
+});
+
+test("placeholderNarrate: missing failedExperts field also yields the clean path (back-compat)", () => {
+  // Existing call sites + tests pass deps without a
+  // failedExperts field. The function must treat the
+  // missing field identically to empty array so the
+  // QUB-130 contract (high confidence + clean body)
+  // survives.
+  const placeholder = placeholderNarrate([], "", true, {}, { log: () => {} });
+  assert.equal(placeholder.confidence, "high");
+  assert.equal(placeholder.summary, _PLACEHOLDER_NARRATE_SUMMARY);
+});
+
+test("placeholderNarrate: partial-failure summary passes the parser's shape gate", () => {
+  // The partial-failure body is materially different from
+  // the clean-approval body; it must still satisfy
+  // looksLikeReviewShape so the runner posts it.
+  const placeholder = placeholderNarrate(
+    [],
+    "",
+    true,
+    {},
+    {
+      log: () => {},
+      failedExperts: [
+        { name: "error-handling", err: new Error("The operation was aborted.") },
+      ],
+    },
+  );
+  const wrapped = [
+    "=== SUMMARY ===",
+    placeholder.summary,
+    "=== INLINE COMMENTS ===",
+    "=== CONFIDENCE ===",
+    placeholder.confidence,
+    "=== END ===",
+  ].join("\n");
+  const parsed = parseReviewOutput(wrapped);
+  assert.equal(parsed.parseError, null, `partial-failure placeholder failed parse: ${parsed.parseError}`);
+  assert.equal(parsed.confidence, "low");
+});
+
 // QUB-NNN: per-expert model + temperature from ctx.agentSettings.
 // When agentSettings.experts[name] is set, the expert dispatch
 // must pass that model (and temperature when present) to the
@@ -747,4 +951,453 @@ test("defaultExpert falls back to ctx.openrouterModel when agentSettings.experts
     undefined,
     "expert dispatch must omit temperature when no override is set",
   );
+});
+
+// --- Q1 2026 "let it fly" timeout override -------------------------------
+
+test("runExperts honours ctx.expertTimeoutMs (Q1 2026)", async () => {
+  // Q1 2026 raised the expert timeout from 5 min to 15 min so
+  // complex reviews (many file reads + git diffs) don't hit
+  // the ceiling. Operators tighten via BOOP_EXPERT_TIMEOUT_MS
+  // when running a tighter batch loop or a smoke test.
+  const calls: Array<{ opts?: Record<string, unknown> }> = [];
+  const deps = {
+    callOpenRouter: async (_prompt: string, opts: Record<string, unknown>) => {
+      calls.push({ opts });
+      return {
+        text: '{"findings": []}',
+        model: "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+    fs: {
+      readFile: async () =>
+        "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const ctx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "test-model",
+    expertTimeoutMs: 60_000,
+  };
+  await runExperts(["regression-hunter"], ctx, deps, {});
+  // Every expert call received the override.
+  assert.ok(calls.length > 0);
+  for (const call of calls) {
+    assert.equal(call.opts?.timeoutMs, 60_000);
+  }
+});
+
+test("runExperts falls back to the 15-min default when ctx.expertTimeoutMs is 0", async () => {
+  // The Q1 2026 default. The test pins it so a future change
+  // is deliberate — bumping the ceiling further is fine
+  // (the env override covers that), but accidentally lowering
+  // it would silently truncate complex reviews.
+  const calls: Array<{ opts?: Record<string, unknown> }> = [];
+  const deps = {
+    callOpenRouter: async (_prompt: string, opts: Record<string, unknown>) => {
+      calls.push({ opts });
+      return {
+        text: '{"findings": []}',
+        model: "test-model",
+        usage: { prompt_tokens: 0, completion_tokens: 0, cost: 0 },
+      };
+    },
+    fs: {
+      readFile: async () =>
+        "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    postStatus: async () => {},
+    env: {},
+    log: () => {},
+    errlog: () => {},
+  };
+  const ctx = {
+    paths: { configSrc: "/tmp" },
+    openrouterModel: "test-model",
+    expertTimeoutMs: 0,
+  };
+  await runExperts(["regression-hunter"], ctx, deps, {});
+  assert.ok(calls.length > 0);
+  for (const call of calls) {
+    assert.equal(call.opts?.timeoutMs, 15 * 60 * 1000);
+  }
+});
+
+// --- Dispatch snapshot (Q3 2026 in-flight-budget resilience) ------------
+//
+// The 2026-08-29 boop-214 incident cascade crashed the runner
+// mid-dispatch on 402 in_flight_budget_exhausted. The fix is
+// a snapshot file written after each expert completes, so a
+// retry skips the work that's already done. These tests pin
+// the snapshot write/read round-trip and the skip-on-resume
+// behaviour.
+
+test("runExperts writes the dispatch snapshot after each expert completes", async (t) => {
+  // Two fake experts, sequential. The snapshot file should
+  // exist after runExperts returns, with both names in
+  // `completed` and both finding entries in `findings`.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-snap-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+
+  const original = { ...EXPERT_POOL };
+  Object.assign(EXPERT_POOL, {
+    "snap-a": async () => ({ findings: [{ id: "sa1", expert: "snap-a", severity: "info", title: "A", body: "a" }] }),
+    "snap-b": async () => ({ findings: [{ id: "sb1", expert: "snap-b", severity: "info", title: "B", body: "b" }] }),
+  });
+  let fsData: Record<string, string> = {};
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] || "",
+      writeFile: async (p: string, body: string) => { fsData[p] = typeof body === "string" ? body : body.toString("utf8"); },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+  };
+  try {
+    await runExperts(["snap-a", "snap-b"], {}, deps, {});
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+  const raw = fsData[snapshotPath];
+  assert.ok(raw, "snapshot file was written");
+  const parsed = JSON.parse(raw);
+  assert.deepEqual(parsed.completed.sort(), ["snap-a", "snap-b"]);
+  assert.equal(parsed.findings.length, 2);
+  assert.deepEqual(
+    parsed.findings.map((f: { expert: string }) => f.expert).sort(),
+    ["snap-a", "snap-b"],
+  );
+});
+
+test("runExperts skips experts already in the snapshot (in-flight-budget retry)", async (t) => {
+  // Simulate: first attempt completed "snap-a", crashed on
+  // "snap-b" (402 in_flight_budget_exhausted). The retry
+  // gets the snapshot back; "snap-a" is skipped, "snap-b"
+  // runs. The "snap-a" expert's invocation counter stays
+  // at 1 across the retry.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-snap-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+
+  const original = { ...EXPERT_POOL };
+  let snapACalls = 0;
+  let snapBCalls = 0;
+  Object.assign(EXPERT_POOL, {
+    "snap-a": async () => {
+      snapACalls++;
+      return { findings: [{ id: "sa1", expert: "snap-a", severity: "info", title: "A", body: "a" }] };
+    },
+    "snap-b": async () => {
+      snapBCalls++;
+      return { findings: [{ id: "sb1", expert: "snap-b", severity: "info", title: "B", body: "b" }] };
+    },
+  });
+  // Pre-populate the snapshot as if a previous attempt
+  // finished "snap-a" and crashed mid-dispatch.
+  const existing = {
+    completed: ["snap-a"],
+    findings: [{ id: "sa1", expert: "snap-a", severity: "info", title: "A", body: "a" }],
+    lensTelemetry: [],
+    failed: [],
+  };
+  const fsData: Record<string, string> = { [snapshotPath]: JSON.stringify(existing) };
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] || "",
+      writeFile: async (p: string, body: string) => { fsData[p] = typeof body === "string" ? body : body.toString("utf8"); },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+  };
+  try {
+    const { findings } = await runExperts(["snap-a", "snap-b"], {}, deps, {});
+    assert.equal(snapACalls, 0, "snap-a was skipped — already in snapshot");
+    assert.equal(snapBCalls, 1, "snap-b ran fresh");
+    assert.equal(findings.length, 2);
+    assert.deepEqual(
+      findings.map((f) => f.expert).sort(),
+      ["snap-a", "snap-b"],
+    );
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
+test("runExperts without dispatchSnapshotPath behaves as before (no disk side effect)", async () => {
+  // The new feature must be opt-in via the deps field. A
+  // test that doesn't set dispatchSnapshotPath should see
+  // no snapshot writes (no fs.writeFile call).
+  const original = { ...EXPERT_POOL };
+  Object.assign(EXPERT_POOL, {
+    "plain-a": async () => ({ findings: [{ id: "p1", expert: "plain-a", severity: "info", title: "P", body: "p" }] }),
+  });
+  let writeCalled = false;
+  const deps = {
+    fs: {
+      readFile: async () => "",
+      writeFile: async () => { writeCalled = true; },
+    },
+    log: () => {},
+  };
+  try {
+    await runExperts(["plain-a"], {}, deps, {});
+    assert.equal(writeCalled, false, "no snapshot file was written without dispatchSnapshotPath");
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
+test("runExperts tolerates a corrupt snapshot file (starts fresh)", async (t) => {
+  // A half-written snapshot is the failure mode we'd hit
+  // if the runner was killed mid-write. The next attempt
+  // should treat the file as empty rather than crash.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-snap-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+
+  const original = { ...EXPERT_POOL };
+  let calls = 0;
+  Object.assign(EXPERT_POOL, {
+    "corrupt-a": async () => {
+      calls++;
+      return { findings: [{ id: "c1", expert: "corrupt-a", severity: "info", title: "C", body: "c" }] };
+    },
+  });
+  const fsData: Record<string, string> = { [snapshotPath]: "{ not valid json" };
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] || "",
+      writeFile: async (p: string, body: string) => { fsData[p] = typeof body === "string" ? body : body.toString("utf8"); },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+  };
+  try {
+    const { findings } = await runExperts(["corrupt-a"], {}, deps, {});
+    assert.equal(calls, 1, "corrupt-a ran (snapshot was ignored)");
+    assert.equal(findings.length, 1);
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
+test("runExperts parses expert output wrapped in prose + a ```json fence (boop-214-v2-11)", async () => {
+  // The boop-214-v2-11 incident: z-ai/glm-5.2 returned its
+  // findings JSON inside a markdown code fence with leading
+  // analysis prose ("Based on my analysis, here are my
+  // findings: ```json { ... } ```"). The pre-fix stripJsonFence
+  // only handled a pure-form fence occupying the entire
+  // response, so parseExpertResponse fell through to the
+  // unparsed-fallback path and emitted a single `<expert>
+  // (unparsed response)` finding whose body was the entire
+  // response. The kill-filter then rejected it (no path:line)
+  // and the narrator saw zero findings — a non-trivial PR was
+  // reported as "No blocking issues found" with confidence
+  // high.
+  //
+  // Post-fix: stripJsonFence falls through three strategies
+  // (pure-form, prose-prefixed fence, bare JSON in prose) and
+  // parseExpertResponse extracts the real findings from the
+  // fenced JSON. The test pins the v2-11 reproduction so the
+  // regression cannot return.
+  const v2_11_response =
+    "Based on my analysis, here are my findings:\n\n" +
+    "```json\n" +
+    "{\n" +
+    '  "findings": [\n' +
+    '    {\n' +
+    '      "id": "F-1",\n' +
+    '      "severity": "follow-up",\n' +
+    '      "title": "Retry loop reuses a single AbortController",\n' +
+    '      "body": "The comment at line 197 says each attempt gets its own AbortController but the code creates one controller and reuses it across all attempts.",\n' +
+    '      "path": "apps/runner/src/lib/openrouter/sdk.ts",\n' +
+    '      "line": 197\n' +
+    "    },\n" +
+    '    {\n' +
+    '      "id": "F-2",\n' +
+    '      "severity": "follow-up",\n' +
+    '      "title": "isRetryableStatus does not retry transient network errors",\n' +
+    '      "body": "Network-layer failures carry no HTTP status code, so they fall through as non-retryable.",\n' +
+    '      "path": "apps/runner/src/lib/openrouter/sdk.ts",\n' +
+    '      "line": 224\n' +
+    "    }\n" +
+    "  ]\n" +
+    "}\n" +
+    "```";
+  const deps = {
+    callOpenRouter: async () => ({
+      text: v2_11_response,
+      model: "z-ai/glm-5.2",
+      usage: { prompt_tokens: 100, completion_tokens: 200, cost: 0.001 },
+      stepCount: 1,
+    }),
+    fs: {
+      readFile: async () => "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    paths: { configSrc: "/tmp/boop-runner" },
+    postStatus: async () => {},
+    env: { OPENROUTER_API_KEY: "test-key" },
+    log: () => {},
+    errlog: () => {},
+  };
+  // regression-hunter is a real expert with a lens mapping;
+  // defaultExpert reads deps.callOpenRouter (drives the
+  // fenced response), not the registry's expert function.
+  const ctx = { openrouterModel: "z-ai/glm-5.2" };
+  const { findings } = await runExperts(["regression-hunter"], ctx, deps, {});
+  // The two real findings survived the parse.
+  assert.equal(findings.length, 2, `expected 2 findings from the fenced response, got ${findings.length}`);
+  assert.equal(findings[0].id, "F-1");
+  assert.equal(findings[0].expert, "regression-hunter");
+  assert.equal(findings[0].path, "apps/runner/src/lib/openrouter/sdk.ts");
+  assert.equal(findings[0].line, 197);
+  assert.equal(findings[1].id, "F-2");
+  assert.equal(findings[1].line, 224);
+  // Neither finding is the unparsed-fallback sentinel.
+  for (const f of findings) {
+    assert.doesNotMatch(f.id, /unparsed/);
+    assert.doesNotMatch(f.title, /unparsed/);
+  }
+});
+
+// --- buildNarratorFailureReview (boop-214-v2-6 safety net) --------------
+//
+// The boop-214-v2-6 incident had the narrator return 402 mid-
+// call after the experts already produced 4 valid findings. Pre-
+// fix: the runner threw, the summary gate rejected the empty
+// summary, the inlines stage never ran, and the author saw no
+// review. Post-fix: buildNarratorFailureReview synthesizes a
+// Review from the findings + the narrator error so the inlines
+// stage posts the findings and the summary stage posts a body
+// that names the failure mode. Confidence is always `low`
+// (QUB-1 contract).
+
+test("buildNarratorFailureReview projects findings with path:line into inlineComments", () => {
+  const findings = [
+    {
+      id: "F-1",
+      expert: "regression-hunter",
+      severity: "blocking",
+      title: "Retry loop reuses a single AbortController",
+      body: "Each attempt should get its own controller.",
+      path: "apps/runner/src/lib/openrouter/sdk.ts",
+      line: 197,
+    },
+    {
+      id: "F-2",
+      expert: "test-quality",
+      severity: "follow-up",
+      title: "Retry-After test does not prove Retry-After is honored",
+      body: "Set retryBackoffMaxMs high enough to differentiate paths.",
+      path: "apps/runner/src/lib/openrouter.test.ts",
+      line: 559,
+    },
+  ];
+  const err = Object.assign(new Error("narrator-402"), {
+    name: "PaymentRequiredResponseError",
+  });
+  const review = buildNarratorFailureReview(findings, err, false, [], "");
+  assert.equal(review.confidence, "low", "narrator failure must post confidence=low");
+  assert.equal(review.inlineComments.length, 2);
+  assert.equal(review.inlineComments[0].path, "apps/runner/src/lib/openrouter/sdk.ts");
+  assert.equal(review.inlineComments[0].line, 197);
+  assert.match(review.inlineComments[0].body, /\[regression-hunter\]/);
+  assert.match(review.inlineComments[1].body, /\[test-quality\]/);
+  // The summary body names the narrator error so the author
+  // sees the failure mode.
+  assert.match(review.summary, /Narrator error/);
+  assert.match(review.summary, /PaymentRequiredResponseError/);
+  assert.match(review.summary, /narrator-402/);
+  assert.match(review.summary, /## Findings/);
+  assert.match(review.summary, /F-1/);
+  assert.match(review.summary, /F-2/);
+  // parseError pins the failure mode for downstream telemetry.
+  assert.match(review.parseError || "", /narrator-sdk-failed/);
+});
+
+test("buildNarratorFailureReview routes orphan findings (no path:line) into the summary table", () => {
+  const findings = [
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "Snapshot shape couples resume to f.expert field",
+      body: "Should partition by expert name at write time.",
+      path: "apps/runner/src/lib/experts.ts",
+      line: 401,
+    },
+    {
+      id: "O-1",
+      expert: "error-handling",
+      severity: "optional",
+      title: "readDiffFingerprint shortstat failure silently swallowed",
+      body: "Operator has no signal.",
+      // No path/line — orphan.
+    },
+  ];
+  const err = new Error("boom");
+  const review = buildNarratorFailureReview(findings, err, false, [], "");
+  assert.equal(review.inlineComments.length, 1, "only the anchored finding becomes an inline");
+  assert.equal(review.inlineComments[0].path, "apps/runner/src/lib/experts.ts");
+  assert.equal(review.inlineComments[0].line, 401);
+  // The orphan finding still shows up in the summary so
+  // the audit material is preserved.
+  assert.match(review.summary, /O-1/);
+  assert.match(review.summary, /Findings without an inline anchor/);
+});
+
+test("buildNarratorFailureReview lists failed experts in the summary when provided", () => {
+  const err = new Error("narrator 429");
+  const failedExperts = [
+    { name: "regression-hunter", err: new Error("402 in_flight_budget_exhausted") },
+    { name: "test-quality", err: new Error("timeout after 900s") },
+  ];
+  const review = buildNarratorFailureReview([], err, false, failedExperts, "");
+  assert.equal(review.confidence, "low");
+  assert.equal(review.inlineComments.length, 0);
+  assert.match(review.summary, /Failed experts/);
+  assert.match(review.summary, /regression-hunter/);
+  assert.match(review.summary, /test-quality/);
+  assert.match(review.summary, /402 in_flight_budget_exhausted/);
+});
+
+test("buildNarratorFailureReview includes walkthrough audit material when non-empty", () => {
+  const err = new Error("narrator aborted");
+  const walkthrough = "Walkthrough: reviewed 14 files; expert dispatch returned 3 findings.";
+  const review = buildNarratorFailureReview([], err, false, [], walkthrough);
+  assert.match(review.summary, /Walkthrough \(audit material\)/);
+  assert.match(review.summary, /expert dispatch returned 3 findings/);
+});
+
+test("buildNarratorFailureReview coerces non-Error err values into a string", () => {
+  // Defensive: the caller might pass a string, a plain
+  // object, or null/undefined. The Review shape must stay
+  // well-formed.
+  const findings = [
+    {
+      id: "F-1",
+      expert: "regression-hunter",
+      severity: "blocking",
+      title: "x",
+      body: "y",
+      path: "apps/x.ts",
+      line: 1,
+    },
+  ];
+  const reviewString = buildNarratorFailureReview(findings, "narrator refused", false, [], "");
+  assert.match(reviewString.summary, /narrator refused/);
+  const reviewObj = buildNarratorFailureReview(findings, { code: 500 }, false, [], "");
+  assert.match(reviewObj.summary, /\[object Object\]|500/);
+  const reviewNull = buildNarratorFailureReview(findings, null, false, [], "");
+  assert.match(reviewNull.summary, /unknown error/);
 });

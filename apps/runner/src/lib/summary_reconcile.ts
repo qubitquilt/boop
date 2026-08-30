@@ -1,0 +1,487 @@
+// Summary ↔ canonical findings reconciliation.
+//
+// The narrator LLM writes the `## Findings` table from the kill-filter
+// output as source material, but the LLM is free to (a) renumber rows,
+// (b) reorder them, (c) paraphrase path:line strings, and (d) — in the
+// worst case — attach the wrong path:line to the wrong severity tag.
+// The boop-210 incident (2026-08-29) is the canonical example: the
+// summary's "B1" row pointed at `handler.go:1213` (an inline-only
+// observation about legacy mode) while the actual Blocking finding was
+// the 0-sentinel bug at `installations.go:191`. A maintainer scanning
+// the table walked away looking at the wrong line.
+//
+// This module patches the summary so the table is honest. The matching
+// key is the row's id (B1, F2, O3, …), not path:line, because the id
+// is the narrator's stated label for "the Nth blocking/follow-up/
+// optional finding" — and the canonical kill-filter preserves the same
+// id ordering (one blocking gets B-1, follow-ups get F-1/F-2/… in
+// emit order, optionals get O-1/O-2/…). If the narrator kept that
+// ordering, the id maps directly to the canonical finding. If the
+// narrator renumbered (e.g., "X1" instead of "B1"), the reconciler
+// rewrites the row's id to the canonical one.
+//
+// What this does:
+//   1. Parses the `## Findings` markdown table from the summary.
+//   2. For each row, extracts (id, severity, path:line, summary).
+//   3. Looks up the canonical Finding by id (B-N → canonical[N-th
+//      blocking], F-N → canonical[N-th follow-up], O-N → canonical
+//      [N-th optional], info treated as O). The id-prefix-to-tier
+//      mapping is the narrator's own contract — the boop prompt asks
+//      for "B1 / F1 / O1" labelling.
+//   4. Patches the row's id, severity tag (Blocking / Follow-up /
+//      Optional), and path:line to match the canonical finding.
+//   5. Drops rows whose id doesn't map to a canonical finding (the
+//      narrator invented the tier). A row whose id maps to a canonical
+//      finding but the canonical finding is missing from the table
+//      is left as a phantom — we don't add rows (the narrator's prose
+//      may have folded it into a different section).
+//
+// What this does NOT do:
+//   - Add rows for canonical findings missing from the table. The
+//     narrator's prose may have intentionally folded a finding into a
+//     larger section ("What this PR does well" or a TL;DR aside). A
+//     missing row is a prose choice, not a defect; adding it could
+//     double-flag the author.
+//   - Rewrite prose outside the table. The TL;DR, "Non-Issues",
+//     "What this PR does well" sections are the narrator's prose and
+//     out of scope.
+//   - Touch inline comments. The inline comments are line-anchored by
+//     construction (the runner parses path:line:body triples and posts
+//     them as PR review comments); they don't carry severity tags.
+
+import type { Finding } from "../types.ts";
+
+// Inline-comment shape that the reconciler reads. The
+// narrate sub-stage's `state.review.inlineComments` is the
+// canonical source; we accept the minimal projection here
+// so the reconciler has no transitive deps on Review.
+//
+// `findingId` is the optional id tag the narrator emits on
+// each inline (`B1: path:line: body`). When present, the
+// reconciler uses id-based matching instead of position-based
+// matching — the boop-210-5 fix. When absent (older model
+// output, pre-fix runs), fall back to position.
+type InlineProjection = {
+  path: string;
+  line: number;
+  body: string;
+  findingId?: string;
+};
+
+type Severity = Finding["severity"];
+
+const SEVERITY_TIER: Record<Severity, string> = {
+  blocking: "🔴 Blocking",
+  "follow-up": "🟡 Follow-up",
+  optional: "🟢 Optional",
+  info: "ℹ️ Info",
+};
+
+// ID prefix → severity tier. The narrator is told in the boop prompt
+// to use B/F/O prefixes (and the boop SKILL.md reinforces this). An
+// `I` / `Q` / unknown prefix is treated as a phantom and dropped.
+const ID_PREFIX_TO_TIER: Record<string, Severity> = {
+  B: "blocking",
+  b: "blocking",
+  F: "follow-up",
+  f: "follow-up",
+  O: "optional",
+  o: "optional",
+  I: "info",
+  i: "info",
+};
+
+const ROW_HEADER_RE =
+  /^\|\s*(?:ID|Id|id)\s*\|\s*(?:Tier|tier)\s*\|\s*(?:File|file)\s*[:：]\s*(?:Line|line)\s*\|\s*(?:Summary|summary|Issue|issue)\s*\|/;
+
+// The path cell can be empty (`| |`), backticked
+// (`\`path:line\``), bare (`path:line`), or just backticks
+// (`\`\`` — what the narrator emits when it forgets to fill
+// the cell). Match all four shapes so the reconciler can
+// patch the row instead of letting the empty cell ship to
+// the PR (boop-210-5).
+const ROW_RE =
+  /^\|\s*([A-Za-z]+)(\d+)\s*\|\s*([^|]+?)\s*\|\s*`?([^|`]*?)(?::(\d+))?`?\s*\|\s*(.+?)\s*\|\s*$/;
+
+export type ReconcileReport = {
+  rowsSeen: number;
+  rowsPatched: number;
+  rowsDropped: number;
+  // Sample of dropped rows for the run log. The narrator's
+  // table is short (typically ≤ 8 rows); surfacing every drop
+  // is cheap and gives the dashboard something to graph.
+  droppedSamples: Array<{ id: string; pathLine: string }>;
+  // Rows whose path:line was patched because no inline comment
+  // matches. The postReview placement check will strip those
+  // cells before posting, leaving empty File : Line columns
+  // in the PR comment. The artifact surfaces them so an
+  // operator can see which rows the narrator failed to
+  // inline. The boop-210-5 retro: the 4 patched rows had no
+  // matching inline and the posted summary showed empty
+  // cells — this counter makes that visible in the run log.
+  rowsPatchedNoInline: number;
+  rowsPatchedNoInlineSamples: Array<{ id: string; expected: string }>;
+};
+
+export type ReconcileResult = {
+  summary: string;
+  report: ReconcileReport;
+};
+
+// indexBySeverity groups the canonical findings by severity and
+// numbers them in emit order (B-1, B-2, F-1, …). The narrator's id
+// numbering mirrors the kill-filter's id, so B-1 in the table maps
+// to the first blocking finding in canonical order. Findings without
+// a path:line (the kill-filter rejects these, but a caller can pass
+// rejected findings in too) are skipped — the reconciler cannot
+// emit a path:line it doesn't know.
+function indexBySeverity(
+  findings: Finding[],
+): Record<Severity, Finding[]> {
+  const out: Record<Severity, Finding[]> = {
+    blocking: [],
+    "follow-up": [],
+    optional: [],
+    info: [],
+  };
+  for (const f of findings || []) {
+    if (!f) continue;
+    if (typeof f.path !== "string" || !Number.isInteger(f.line)) continue;
+    const sev = (f.severity || "info") as Severity;
+    if (!out[sev]) out[sev] = [];
+    out[sev].push(f);
+  }
+  return out;
+}
+
+// tierPrefix mints the canonical id prefix for a severity tier.
+function tierPrefix(sev: Severity): string {
+  switch (sev) {
+    case "blocking":
+      return "B";
+    case "follow-up":
+      return "F";
+    case "optional":
+      return "O";
+    case "info":
+      return "I";
+  }
+}
+
+// idFromFinding mints the narrator-facing id from a finding. The
+// narrator's contract is `B1` for the first blocking, etc.; the
+// kill-filter uses `B-1`. Map between them so a finding's id
+// (which the narrator never sees) becomes the narrator id used
+// in the table + inline prefix. The canonical id is preserved
+// for the audit trail.
+function idFromFinding(index: Record<Severity, Finding[]>, f: Finding): string {
+  const sev = (f.severity || "info") as Severity;
+  const list = index[sev];
+  const n = list ? list.indexOf(f) : -1;
+  return `${tierPrefix(sev)}${n + 1}`;
+}
+
+// lookupById resolves (prefix, num) against the canonical index
+// AND looks up the matching inline's path:line in the byId index.
+// Returns the canonical Finding or undefined when (prefix, num)
+// is out of range or the prefix is unknown.
+//
+// When the narrator emitted inlines with `findingId` tags, the
+// byId index maps the narrator's id (`B1`) directly to the
+// inline. When inlines are unflagged, byId is still populated
+// via the position-based fallback in buildInlineIndex. Either
+// way, when an inline matches this row's id, prefer its
+// path:line over the expert's. The author sees the inline on
+// the diff; the table mirrors that. Falling back to the
+// expert's pin is the right move when no inline matches (some
+// findings only live in the prose), but in that case the
+// postReview placement check will strip the cell because no
+// inline key matches. Surface that as `rowsPatchedNoInline`.
+function lookupById(
+  index: Record<Severity, Finding[]>,
+  prefix: string,
+  num: number,
+  inlineById: Map<string, InlineProjection>,
+): { finding: Finding; id: string; inlinePathLine?: string } | undefined {
+  const tier = ID_PREFIX_TO_TIER[prefix];
+  if (!tier) return undefined;
+  const list = index[tier];
+  if (!list) return undefined;
+  const n = num - 1;
+  if (n < 0 || n >= list.length) return undefined;
+  const finding = list[n];
+  if (!finding) return undefined;
+  const narratorId = `${prefix.toUpperCase()}${num}`;
+  const inline = inlineById.get(narratorId);
+  let inlinePathLine: string | undefined;
+  if (
+    inline &&
+    typeof inline.path === "string" &&
+    Number.isInteger(inline.line)
+  ) {
+    inlinePathLine = `${inline.path}:${inline.line}`;
+  }
+  return {
+    finding,
+    id: narratorId,
+    ...(inlinePathLine ? { inlinePathLine } : {}),
+  };
+}
+
+// buildInlineIndex groups the inline comments by narrator id
+// (`B1`, `F2`, `O3`) for direct lookup. Inlines without a
+// findingId fall back to the position-based grouping so
+// older model output still maps correctly.
+function buildInlineIndex(
+  findings: Finding[],
+  inlines: InlineProjection[] | undefined,
+): {
+  byId: Map<string, InlineProjection>;
+  byPosition: Map<Severity, InlineProjection[]>;
+} {
+  const byId = new Map<string, InlineProjection>();
+  const byPosition = new Map<Severity, InlineProjection[]>();
+  if (!inlines || inlines.length === 0) return { byId, byPosition };
+  const index = indexBySeverity(findings);
+  // First pass: id-based matching. An inline carrying
+  // `findingId: "B1"` maps to the canonical first blocking
+  // finding. This is the contract the SKILL.md now mandates.
+  for (const c of inlines) {
+    if (!c || typeof c.path !== "string" || !Number.isInteger(c.line)) continue;
+    if (!c.findingId) continue;
+    byId.set(c.findingId, c);
+  }
+  // Second pass: position-based for inlines without a
+  // findingId. Walk the inlines in emitted order and map
+  // each to the next canonical finding in severity-tier
+  // order (B-1, B-2, F-1, F-2, O-1, O-2, I-1, …). This is
+  // the boop-210-5 fallback path: inlines arrive in the
+  // same order as the table rows (the narrator's contract
+  // prior to id tagging).
+  const unflagged = inlines.filter(
+    (c) => c && typeof c.path === "string" && Number.isInteger(c.line) && !c.findingId,
+  );
+  if (unflagged.length > 0) {
+    const tierOrder: Severity[] = ["blocking", "follow-up", "optional", "info"];
+    let cursor = 0;
+    const flat: Finding[] = [];
+    for (const t of tierOrder) {
+      const bucket = index[t] || [];
+      for (const f of bucket) {
+        if (f) flat.push(f);
+      }
+    }
+    for (let k = 0; k < flat.length && cursor < unflagged.length; k++) {
+      const c = unflagged[cursor];
+      const f = flat[k];
+      if (!f) continue;
+      const id = idFromFinding(index, f);
+      if (c) {
+        byId.set(id, c);
+      }
+      cursor += 1;
+    }
+  }
+  return { byId, byPosition };
+}
+
+// groupInlinesByTableOrder was the original positional
+// fallback. buildInlineIndex now folds the positional
+// fallback in (inlines without a findingId are mapped by
+// emitted order), so this helper is no longer needed.
+// Kept commented for the audit trail; remove on the next
+// release after the boop-210-5 retro lands.
+//
+// function groupInlinesByTableOrder(
+//   findings: Finding[],
+//   inlines: InlineProjection[] | undefined,
+// ): Map<Severity, InlineProjection[]> {
+//   const out: Map<Severity, InlineProjection[]> = new Map();
+//   if (!inlines || inlines.length === 0) return out;
+//   const tierOrder: Severity[] = ["blocking", "follow-up", "optional", "info"];
+//   let cursor = 0;
+//   for (const tier of tierOrder) {
+//     const tierFindings = findings.filter(
+//       (f) => f && (f.severity || "info") === tier,
+//     );
+//     const bucket: InlineProjection[] = [];
+//     for (let k = 0; k < tierFindings.length; k++) {
+//       const c = inlines[cursor];
+//       if (!c) break;
+//       if (typeof c.path === "string" && Number.isInteger(c.line)) {
+//         bucket.push(c);
+//       }
+//       cursor += 1;
+//     }
+//     if (bucket.length > 0) out.set(tier, bucket);
+//   }
+//   return out;
+// }
+
+export function reconcileSummary(
+  summary: string,
+  findings: Finding[],
+  inlineComments?: InlineProjection[],
+): ReconcileResult {
+  if (!summary || !findings || findings.length === 0) {
+    return {
+      summary: summary || "",
+      report: {
+        rowsSeen: 0,
+        rowsPatched: 0,
+        rowsDropped: 0,
+        droppedSamples: [],
+        rowsPatchedNoInline: 0,
+        rowsPatchedNoInlineSamples: [],
+      },
+    };
+  }
+  const index = indexBySeverity(findings);
+  const totalIndexed =
+    index.blocking.length + index["follow-up"].length + index.optional.length + index.info.length;
+  if (totalIndexed === 0) {
+    return {
+      summary,
+      report: {
+        rowsSeen: 0,
+        rowsPatched: 0,
+        rowsDropped: 0,
+        droppedSamples: [],
+        rowsPatchedNoInline: 0,
+        rowsPatchedNoInlineSamples: [],
+      },
+    };
+  }
+  const inlineIndex = buildInlineIndex(findings, inlineComments);
+
+  const lines = summary.split("\n");
+  const out: string[] = [];
+  let i = 0;
+  let rowsSeen = 0;
+  let rowsPatched = 0;
+  let rowsDropped = 0;
+  let rowsPatchedNoInline = 0;
+  const droppedSamples: Array<{ id: string; pathLine: string }> = [];
+  const rowsPatchedNoInlineSamples: Array<{ id: string; expected: string }> = [];
+
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    // Look for the table header; if we find one, advance past the
+    // header + the separator row (|---|...|) so we land on the
+    // first data row.
+    if (ROW_HEADER_RE.test(line)) {
+      const headerLine = line;
+      const separatorLine = lines[i + 1] ?? "";
+      const nextLine = lines[i + 1] ?? "";
+      // Three shapes the table header can take:
+      //   1. Header + `|---|---|...|` separator + data rows
+      //   2. Header + data rows (no separator; some markdown
+      //      flavors omit the separator)
+      //   3. Header only (empty next line — empty table)
+      // All three walk the data rows the same way.
+      const isSeparatorLine = /^\|[\s-:|]+\|\s*$/.test(separatorLine);
+      const isDataLine = /^\|/.test(separatorLine) && !isSeparatorLine;
+      const isTableStart = isSeparatorLine || isDataLine || separatorLine.trim() === "";
+      if (isTableStart) {
+        out.push(headerLine);
+        if (isSeparatorLine) out.push(separatorLine);
+        let j = i + (isSeparatorLine ? 2 : 1);
+        // Walk data rows until a blank line, a heading, or a
+        // non-table line breaks the table.
+        while (j < lines.length) {
+          const dataLine = lines[j] ?? "";
+          if (!dataLine.trim() || /^#{1,6}\s/.test(dataLine) || !/^\|/.test(dataLine)) {
+            break;
+          }
+          rowsSeen += 1;
+          const rowMatch = ROW_RE.exec(dataLine);
+          if (!rowMatch) {
+            out.push(dataLine);
+            j += 1;
+            continue;
+          }
+          const [, idPrefix, idNum, tierText, pathText, lineText, summaryText] = rowMatch;
+          const id = `${idPrefix ?? ""}${idNum ?? ""}`;
+          const pathLine: string = lineText
+            ? `${pathText ?? ""}:${lineText}`
+            : (pathText ?? "");
+          const matched = idPrefix && idNum
+            ? lookupById(index, idPrefix, Number(idNum), inlineIndex.byId)
+            : undefined;
+          if (!matched) {
+            rowsDropped += 1;
+            if (droppedSamples.length < 5) {
+              droppedSamples.push({ id, pathLine });
+            }
+            j += 1;
+            continue;
+          }
+          const expectedTier = SEVERITY_TIER[matched.finding.severity];
+          if (
+            typeof matched.finding.path !== "string" ||
+            !Number.isInteger(matched.finding.line)
+          ) {
+            // Defensive: indexBySeverity already filtered these out,
+            // but a future caller might pass raw findings. Drop the
+            // row rather than emit `path:undefined`.
+            rowsDropped += 1;
+            j += 1;
+            continue;
+          }
+          // Prefer the inline's path:line over the expert's.
+          // The author sees the inline on the diff; the table
+          // must mirror that, otherwise postReview's placement
+          // check strips the cell (boop-210-5 incident).
+          // When no inline matches this row's position, fall
+          // back to the expert's pin (the canonical truth) but
+          // surface it in `rowsPatchedNoInline` so the run log
+          // makes the "table cell will be stripped" outcome
+          // visible.
+          const expectedPathLine =
+            matched.inlinePathLine ||
+            `${matched.finding.path}:${matched.finding.line}`;
+          const expectedId = matched.id;
+          const tierOk = (tierText ?? "").trim() === expectedTier;
+          const pathLineOk = pathLine === expectedPathLine;
+          const idOk = id === expectedId;
+          if (idOk && pathLineOk && tierOk) {
+            out.push(dataLine);
+            j += 1;
+            continue;
+          }
+          rowsPatched += 1;
+          if (!matched.inlinePathLine) {
+            rowsPatchedNoInline += 1;
+            if (rowsPatchedNoInlineSamples.length < 5) {
+              rowsPatchedNoInlineSamples.push({
+                id: expectedId,
+                expected: expectedPathLine,
+              });
+            }
+          }
+          const newRow =
+            `| ${expectedId} | ${expectedTier} | ` +
+            `\`${expectedPathLine}\` | ${(summaryText ?? "").trim()} |`;
+          out.push(newRow);
+          j += 1;
+        }
+        i = j;
+        continue;
+      }
+    }
+    out.push(line);
+    i += 1;
+  }
+
+  return {
+    summary: out.join("\n"),
+    report: {
+      rowsSeen,
+      rowsPatched,
+      rowsDropped,
+      droppedSamples,
+      rowsPatchedNoInline,
+      rowsPatchedNoInlineSamples,
+    },
+  };
+}

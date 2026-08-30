@@ -34,6 +34,7 @@ function makeFakeCallModel({
   error,
   abortable = false,
   toolCalls = [],
+  reasoning = [],
 } = {}) {
   let captured = null;
   const sent = { calls: [] };
@@ -97,6 +98,20 @@ function makeFakeCallModel({
       // getToolCalls() and reports stepCount = toolCalls.length
       // + 1 (the final text response is one more turn).
       getToolCalls: async () => toolCalls,
+      // Reasoning deltas. When the fake is constructed with a
+      // `reasoning` array, getReasoningStream() yields each
+      // entry as a separate string delta (matching the SDK's
+      // per-chunk contract). Tests that want reasoning
+      // populated pass `reasoning: ["chunk1", "chunk2"]`;
+      // tests without reasoning get the SDK's no-op
+      // (undefined function, which callOpenRouter handles).
+      ...(reasoning.length > 0
+        ? {
+            getReasoningStream: async function* () {
+              for (const delta of reasoning) yield delta;
+            },
+          }
+        : {}),
     };
     return result;
   };
@@ -370,6 +385,64 @@ test("extractUsage accepts the SDK camelCase cost_details shape (QUB-105)", () =
   assert.equal(out.request_id, "chatcmpl-direct");
 });
 
+test("callOpenRouter captures reasoning content from getReasoningStream", async () => {
+  // Models with reasoning enabled (deepseek-v4-flash-0731 with
+  // reasoning_effort>0, o1/o3, claude extended thinking) emit
+  // reasoning as separate output items. The SDK surfaces them
+  // via getReasoningStream() and the runner collects each
+  // delta into CallResult.reasoning so the artifact writer
+  // can materialize them to reasoning.md (BOOP_DEBUG=1).
+  const value = makeAssistantResponse();
+  const { fn: callModel } = makeFakeCallModel({
+    response: value,
+    reasoning: [
+      "First, let me check the path:line of the inline.\n",
+      "The expert pin is at handler.go:1212 but the inline chose :1229.\n",
+      "That's a different line; the reconciler should rewrite the table.\n",
+    ],
+  });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.deepEqual(result.reasoning, [
+    "First, let me check the path:line of the inline.\n",
+    "The expert pin is at handler.go:1212 but the inline chose :1229.\n",
+    "That's a different line; the reconciler should rewrite the table.\n",
+  ]);
+});
+
+test("callOpenRouter omits reasoning field when no reasoning stream is exposed", async () => {
+  // Most models today don't produce reasoning content; the
+  // SDK may not expose getReasoningStream at all. The runner
+  // should not set CallResult.reasoning in that case so the
+  // artifact doesn't carry an empty array.
+  const value = makeAssistantResponse();
+  const { fn: callModel } = makeFakeCallModel({ response: value });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.equal(result.reasoning, undefined);
+});
+
+test("callOpenRouter tolerates getReasoningStream throwing mid-stream", async () => {
+  // A malformed reasoning stream (e.g. the SDK throwing on
+  // the second delta) must not abort the call. The runner
+  // captures whatever deltas arrived before the throw and
+  // continues with text + tool calls. The QUB-<next: future
+  // flag> contract: reasoning content is best-effort, not
+  // part of the response contract.
+  const value = makeAssistantResponse();
+  const callModel = (_request, _options) => ({
+    getText: async () => "ok",
+    getResponse: async () => value,
+    getToolCalls: async () => [],
+    getReasoningStream: async function* () {
+      yield "first chunk arrives cleanly";
+      throw new Error("stream blew up on the second delta");
+    },
+  });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.deepEqual(result.reasoning, ["first chunk arrives cleanly"]);
+  // The text + tool-call surface is unaffected.
+  assert.equal(result.text, "ok");
+});
+
 test("callOpenRouter surfaces isByok and server_tool_use_details (QUB-105)", async () => {
   // The SDK exposes isByok (boolean) and server_tool_use_details
   // (per-call tool stats). The runner does not enable tools
@@ -451,6 +524,246 @@ test("callOpenRouter throws when the SDK returns a 4xx", async () => {
     () => callOpenRouter("p", { ...baseDeps(), callModel }),
     /OpenRouter completion failed \(400\): Bad Request: invalid model/,
   );
+});
+
+// --- Retry-After loop (Q3 2026 in-flight-budget resilience) -------------
+//
+// The 2026-08-29 boop-214 incident cascade had OpenRouter
+// returning 402 in_flight_budget_exhausted for every parallel
+// expert + the narrator. The SDK does NOT retry 402 / 429 on
+// its own (its internal retryCodes is "5XX" only). These tests
+// pin the runner's always-on Retry-After-aware retry loop.
+
+function makeHeadersWithRetryAfter(retryAfter: string): Headers {
+  // Node's Headers class accepts a plain object via the
+  // init dict. We construct one and append a Retry-After
+  // header that the retry loop will parse.
+  const h = new Headers();
+  h.set("retry-after", retryAfter);
+  return h;
+}
+
+function make402Error(retryAfter?: string): Error {
+  // The SDK's PaymentRequiredResponseError has a real
+  // Headers instance attached via the base OpenRouterError
+  // class. We synthesise a minimal error object with the
+  // statusCode + headers fields the retry loop reads.
+  const err = Object.assign(new Error("in_flight_budget_exhausted"), {
+    name: "PaymentRequiredResponseError",
+    statusCode: 402,
+    headers: retryAfter ? makeHeadersWithRetryAfter(retryAfter) : new Headers(),
+  });
+  return err;
+}
+
+test("callOpenRouter retries on 402 in_flight_budget_exhausted (Retry-After honoured)", async () => {
+  // First call: 402 with Retry-After: 3 (3000ms). Second
+  // call: success. The retry must happen, the call must
+  // succeed, and the fake should have been invoked exactly
+  // twice.
+  //
+  // We pin backoffMax high enough that the exponential
+  // fallback (~1000ms ±25% jitter on attempt 0) and the
+  // Retry-After path (3000ms) produce distinctly different
+  // waits, then assert on the logged waitMs so deleting
+  // the Retry-After parsing would actually fail this test.
+  let calls = 0;
+  const response = makeAssistantResponse({ content: "after retry" });
+  const callModel = async () => {
+    calls++;
+    if (calls === 1) throw make402Error("3");
+    return makeFakeCallModel({ response }).fn({}, {});
+  };
+  const logged: Array<{ stage: string; msg: string; fields: Record<string, unknown> }> = [];
+  const result = await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel: callModel as unknown as typeof callModel,
+    maxRetries: 3,
+    retryBackoffMinMs: 0,
+    retryBackoffMaxMs: 5000,
+    log: (stage, msg, fields) => {
+      logged.push({
+        stage,
+        msg,
+        fields: (fields || {}) as Record<string, unknown>,
+      });
+    },
+  });
+  assert.equal(calls, 2, "retried once after 402 then succeeded");
+  assert.equal(result.text, "after retry");
+  // The Retry-After path returns 3000ms (only floored by
+  // retryBackoffMinMs, not clamped to retryBackoffMaxMs — see
+  // F-4 in the boop-214-v2-12 review). The exponential
+  // fallback would yield ~1000ms ±25% jitter, capped at
+  // 5000ms. The retry-after log line is the only way to
+  // observe the chosen wait, so we filter on msg.
+  const retryLog = logged.find((l) => l.msg === "retry-after backoff");
+  assert.ok(retryLog, "expected a 'retry-after backoff' log line");
+  assert.equal(retryLog!.stage, "openrouter");
+  assert.equal(
+    retryLog!.fields.retryAfterMs,
+    3000,
+    "retry-after header should parse to 3000ms (3 seconds)",
+  );
+  assert.equal(
+    retryLog!.fields.waitMs,
+    3000,
+    "computeBackoffMs should honor the server's 3000ms wait verbatim",
+  );
+});
+
+test("callOpenRouter retries on 429 too (not just 402)", async () => {
+  // 429 is the standard "Too Many Requests" — the SDK's
+  // retryCodes default doesn't cover it either. The retry
+  // loop covers both 402 and 429 because they share the
+  // same shape (Retry-After + transient budget pressure).
+  let calls = 0;
+  const response = makeAssistantResponse({ content: "after 429" });
+  const callModel = async () => {
+    calls++;
+    if (calls === 1) {
+      const err = Object.assign(new Error("rate limited"), {
+        name: "TooManyRequestsResponseError",
+        statusCode: 429,
+        headers: makeHeadersWithRetryAfter("1"),
+      });
+      throw err;
+    }
+    return makeFakeCallModel({ response }).fn({}, {});
+  };
+  const result = await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel: callModel as unknown as typeof callModel,
+    maxRetries: 3,
+    retryBackoffMinMs: 0,
+    retryBackoffMaxMs: 100,
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.text, "after 429");
+});
+
+test("callOpenRouter does NOT retry on 400 (non-retryable client error)", async () => {
+  // 400 means the request itself is wrong; retrying won't
+  // help. The retry loop must fall through and surface the
+  // wrapped error.
+  let calls = 0;
+  const callModel = async () => {
+    calls++;
+    throw Object.assign(new Error("Bad Request"), { statusCode: 400 });
+  };
+  await assert.rejects(
+    () =>
+      callOpenRouter("p", {
+        ...baseDeps(),
+        callModel: callModel as unknown as typeof callModel,
+        maxRetries: 3,
+      }),
+    /OpenRouter completion failed \(400\)/,
+  );
+  assert.equal(calls, 1, "no retry on 400");
+});
+
+test("callOpenRouter respects maxRetries and surfaces the last error", async () => {
+  // 402 every time, maxRetries=2 → 3 total attempts, then
+  // throw. The fake's call count is the assertion.
+  let calls = 0;
+  const callModel = async () => {
+    calls++;
+    throw make402Error("1");
+  };
+  await assert.rejects(
+    () =>
+      callOpenRouter("p", {
+        ...baseDeps(),
+        callModel: callModel as unknown as typeof callModel,
+        maxRetries: 2,
+        retryBackoffMinMs: 0,
+        retryBackoffMaxMs: 100,
+      }),
+    /OpenRouter completion failed \(402\)/,
+  );
+  assert.equal(calls, 3, "3 attempts total (initial + 2 retries)");
+});
+
+test("callOpenRouter retries on 5xx (the SDK also retries, but ours is uniform)", async () => {
+  // The SDK's internal retryCodes includes "5XX", so a 5xx
+  // might already have been retried before our loop sees
+  // it. We exercise the path with a fake that always
+  // throws 503 to confirm the runner's loop also catches
+  // the family — important when the SDK is misconfigured
+  // or when the error leaks past its retry layer.
+  let calls = 0;
+  const callModel = async () => {
+    calls++;
+    if (calls === 1) {
+      const err = Object.assign(new Error("upstream unavailable"), {
+        name: "InternalServerResponseError",
+        statusCode: 503,
+        headers: new Headers(),
+      });
+      throw err;
+    }
+    return makeFakeCallModel({ response: makeAssistantResponse() }).fn({}, {});
+  };
+  const result = await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel: callModel as unknown as typeof callModel,
+    maxRetries: 3,
+    retryBackoffMinMs: 0,
+    retryBackoffMaxMs: 100,
+  });
+  assert.equal(calls, 2);
+  assert.match(result.text, /hello from the model/);
+});
+
+test("callOpenRouter sends maxOutputTokens + max_tokens on the request", async () => {
+  // The 2026-08-29 402 cascade was triggered by a 65k
+  // max_tokens request against a 31k in-flight budget. The
+  // runner's defaults are now 100k (well above the typical
+  // review output) so the SDK doesn't reject the request
+  // shape up front. This test pins both `maxOutputTokens`
+  // (new spec) and `max_tokens` (older spec) on the wire.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    maxOutputTokens: 100_000,
+  });
+  assert.equal(sent.calls.length, 1);
+  const req = sent.calls[0].request;
+  assert.equal(req.maxOutputTokens, 100_000);
+  assert.equal(req.max_tokens, 100_000);
+});
+
+test("callOpenRouter honours an explicit maxOutputTokens override", async () => {
+  // A tighter cap for cost-sensitive setups.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    maxOutputTokens: 5_000,
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.maxOutputTokens, 5_000);
+  assert.equal(req.max_tokens, 5_000);
+});
+
+test("callOpenRouter omits max_tokens fields when maxOutputTokens is null", async () => {
+  // null explicitly disables the cap. Useful for tests
+  // that want the raw response shape. The request must
+  // not carry either field.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    maxOutputTokens: null,
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.maxOutputTokens, undefined);
+  assert.equal(req.max_tokens, undefined);
 });
 
 // QUB-124 acceptance: the success path mock returns the
@@ -1100,6 +1413,24 @@ test("parseReviewOutput rejects tool-call hallucination (PR #180)", () => {
       "medium",
       "=== END ===",
     ].join("\n"),
+    // DeepSeek DSML tool-call wrapper. The 2026-08-29 boop-210-7
+    // incident: deepseek-v4-flash-0731 emitted
+    // `<｜DSML｜tool_calls>\n<｜DSML｜invoke name="run_command">...`
+    // as its entire completion, with no structured block. The
+    // full-width `｜` (U+FF5C) is the byte the model emits.
+    [
+      "=== SUMMARY ===",
+      "<｜DSML｜tool_calls>",
+      '<｜DSML｜invoke name="run_command">',
+      '<｜DSML｜parameter name="command" string="true">',
+      "cd /tmp/repo && sed -n '1,5p' apps/x.go",
+      "</｜DSML｜parameter>",
+      "</｜DSML｜invoke>",
+      "=== INLINE COMMENTS ===",
+      "=== CONFIDENCE ===",
+      "medium",
+      "=== END ===",
+    ].join("\n"),
   ];
   for (const out of cases) {
     const r = parseReviewOutput(out);
@@ -1107,6 +1438,60 @@ test("parseReviewOutput rejects tool-call hallucination (PR #180)", () => {
     assert.equal(r.confidence, "low");
     assert.match(r.parseError, /tool-call hallucination/);
   }
+});
+
+// Pre-matcher hallucination gate. The boop-214-v2-1 incident:
+// deepseek-v4-flash-0731 emitted a DSML wrapper as its entire
+// completion with no `=== SUMMARY ===` opener, so the three
+// matchers (strict / no-opener / missing-end) all missed and
+// the runner reported a generic "no structured block" without
+// naming the hallucination pattern. The pre-matcher gate
+// surfaces the specific reason on tool-call-only output.
+test("parseReviewOutput rejects DSML-only output via pre-matcher gate (boop-214-v2-1)", () => {
+  const out = [
+    "<｜DSML｜tool_calls>",
+    '<｜DSML｜invoke name="run_command">',
+    '<｜DSML｜parameter name="command" string="true">cd /tmp/repo && sed -n "1,260p" apps/runner/src/lib/agents_config.ts</｜DSML｜parameter>',
+    "</｜DSML｜invoke>",
+    "</｜DSML｜tool_calls>",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.inlineComments.length, 0);
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /DSML/);
+  assert.match(r.parseError, /tool-call hallucination/);
+});
+
+test("parseReviewOutput rejects [TOOL_CALL]-only output via pre-matcher gate", () => {
+  const out = [
+    "[TOOL_CALL]",
+    '{"name": "run_command", "arguments": {"command": "ls"}}',
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /TOOL_CALL/);
+});
+
+test("parseReviewOutput rejects <tool_use>-only output via pre-matcher gate", () => {
+  const out = [
+    "<tool_use>",
+    '{"name": "read_file", "arguments": {"path": "/etc/passwd"}}',
+    "</tool_use>",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /tool_use/);
+});
+
+test("parseReviewOutput rejects JSON function-call-only output via pre-matcher gate", () => {
+  const out = '{"name": "list_dir", "arguments": {"path": "."}}';
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /JSON function-call/);
 });
 
 test("parseReviewOutput rejects summary shorter than 200 bytes", () => {
@@ -1303,6 +1688,182 @@ test("parseReviewOutput preserves a Q-N ID in the inline comment body", () => {
     { path: "src/x.ts", line: 5, body: "Curious if intentional: this `catch` returns the old value (Q1)" },
   ]);
   assert.equal(r.parseError, null);
+});
+
+// --- no-opener recovery (2026-08-28 incident) ---------------------------
+//
+// 2026-08-28 PR review for qubitquilt/boop#214: the narrator LLM
+// (minimax/minimax-m3) emitted the parser's own error string
+// ("parseError: no structured block") at the top of its completion,
+// then the review body, then "=== INLINE COMMENTS ===" /
+// "=== CONFIDENCE ===" / "=== END ===", but no "=== SUMMARY ==="
+// opener. The strict regex rejected this and the runner posted
+// nothing to the PR. The no-opener fallback below recovers the
+// review: everything before "=== INLINE COMMENTS ===" becomes the
+// summary, the leading parse-error / "---" noise is trimmed, and
+// the existing shape guard decides whether to land it.
+
+test("parseReviewOutput recovers a review that omits the SUMMARY opener (2026-08-28 incident)", () => {
+  // Faithful reproduction of the qubitquilt/boop#214 minimax/minimax-m3
+  // output: parser's own error string as a preamble, then the
+  // review body, then INLINE COMMENTS / CONFIDENCE / END markers,
+  // with no "=== SUMMARY ===" opener. The recovery path should
+  // land the review.
+  const out = [
+    "parseError: no structured block",
+    "---",
+    "",
+    "Paws-up, everyone.",
+    "",
+    "## TL;DR",
+    "",
+    "This is a focused bug fix for a real silent-auth-failure: the runner was writing a netrc-format credential file to a path consumed by `credential.helper = store`, which expects git-credential URL format. The format mismatch caused the store helper to find no matching entry, git to fall back to prompting on stdin, and the runner pod to fail with 'could not read Username' because there is no TTY. The fix writes the URL format, the test now asserts it directly with a positive regex plus three defensive negative assertions, and the doc comment walks the full failure mode. One naming inconsistency and one unrelated image digest bump to call out, but the fix is solid and mergeable.",
+    "",
+    "## Findings",
+    "",
+    "| ID    | Tier          | File : Line                                         | Summary                                                  |",
+    "|-------|---------------|-----------------------------------------------------|----------------------------------------------------------|",
+    "| F1    | 🟡 Follow-up   | `apps/runner/src/lib/git.ts:59`                     | `paths.netrc` identifier left behind after the rename    |",
+    "| O1    | 🟢 Optional    | `apps/k8s/overlays/pugquilt/kustomization.yaml:27`  | Unrelated image digest bump mixed into the credential fix |",
+    "",
+    "## Inline comments",
+    "",
+    "F1 is the only thing worth a closer look before merging.",
+    "",
+    "## Non-Issues (explicitly verified)",
+    "",
+    "- Walked the new assertions in `apps/runner/src/lib/git.test.ts:189-204`.",
+    "- Ran the bug-report scenario.",
+    "- Reviewed `writeGitconfig` in `apps/runner/src/lib/git.ts:76-91`.",
+    "",
+    "## What this PR does well",
+    "",
+    "Who's a good PR? The doc comment on `writeCredentialFile` documents the bug shape end-to-end.",
+    "Commented",
+    "*nudges with a cold nose*",
+    "",
+    "=== INLINE COMMENTS ===",
+    "apps/runner/src/lib/git.ts:59: The function renamed from `writeNetrc` to `writeCredentialFile`, but the parameter shape still uses `paths: { netrc: string }`.",
+    "apps/k8s/overlays/pugquilt/kustomization.yaml:27: The receiver image digest bump is unrelated to the credential fix in `git.ts`.",
+    "=== CONFIDENCE ===",
+    "high",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /Paws-up, everyone/);
+  assert.match(r.summary, /## TL;DR/);
+  assert.match(r.summary, /## Findings/);
+  assert.equal(r.confidence, "high");
+  assert.equal(r.inlineComments.length, 2);
+  assert.equal(r.inlineComments[0]!.path, "apps/runner/src/lib/git.ts");
+  assert.equal(r.inlineComments[0]!.line, 59);
+  assert.equal(r.inlineComments[1]!.path, "apps/k8s/overlays/pugquilt/kustomization.yaml");
+  assert.equal(r.inlineComments[1]!.line, 27);
+});
+
+test("parseReviewOutput strips the leading 'parseError: ...' preamble but still rejects non-review bodies", () => {
+  // Same preamble shape as the 2026-08-28 incident, but the body
+  // is a shell transcript with no markdown heading. The recovery
+  // path should land, the preamble should be trimmed, and the
+  // shape guard should reject the recovered body as a shell
+  // transcript. Net effect: still parseError set, still empty
+  // summary, still nothing posted.
+  const out = [
+    "parseError: no structured block",
+    "---",
+    "$ git log --oneline -20",
+    "30ecf71 test: verify ConfigMap re-read works end-to-end",
+    "5a5c82b chore(deps): update image digests (#88)",
+    "=== INLINE COMMENTS ===",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /shell transcript/);
+});
+
+test("parseReviewOutput recovers a no-opener review without a preamble", () => {
+  // The model emitted everything except "=== SUMMARY ===" and did
+  // NOT prepend a "parseError:" line. The recovery path should
+  // still land the review body verbatim.
+  const out = [
+    "## TL;DR",
+    "",
+    "Looks good overall. The diff is small, scoped, and covered by tests. No blockers, one follow-up worth addressing before the next change.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | 🟡 Follow-up | `src/x.ts:10` | nit on naming |",
+    "",
+    "## Non-Issues (explicitly verified)",
+    "- The runner image does not need a rebuild.",
+    "- The 2 new tests round-trip the structured block.",
+    "",
+    "## What this PR does well",
+    "The Q-N tier fills a real gap. The defensive assertions go beyond the minimum.",
+    "Approving",
+    "",
+    "=== INLINE COMMENTS ===",
+    "src/x.ts:10: heads up on line 10",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /## TL;DR/);
+  assert.equal(r.confidence, "medium");
+  assert.deepEqual(r.inlineComments, [
+    { path: "src/x.ts", line: 10, body: "heads up on line 10" },
+  ]);
+});
+
+test("parseReviewOutput recovers a no-opener review with an empty inline block", () => {
+  // The model emitted everything except "=== SUMMARY ===" and the
+  // inline-comments section is empty (no actionable findings).
+  // The recovery path should still land the summary body and
+  // default confidence to "medium".
+  const out = [
+    "## TL;DR",
+    "",
+    "Looks good overall. The diff is small, scoped, and covered by tests. No blockers, one follow-up worth addressing before the next change.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | 🟡 Follow-up | `src/x.ts:10` | nit on naming |",
+    "",
+    "## What this PR does well",
+    "Solid change.",
+    "Approving",
+    "",
+    "=== INLINE COMMENTS ===",
+    "",
+    "=== CONFIDENCE ===",
+    "high",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /Looks good overall/);
+  assert.equal(r.confidence, "high");
+  assert.deepEqual(r.inlineComments, []);
+});
+
+test("parseReviewOutput's no-opener fallback still rejects junk bodies (no === SUMMARY === but no review either)", () => {
+  // Output has "=== END ===" somewhere but no review body and no
+  // inline comments. The recovery path's "needs at least one
+  // post-INLINE marker" guard prevents this from matching.
+  const r = parseReviewOutput("just some prose and then === END ===");
+  assert.equal(r.summary, "");
+  assert.equal(r.parseError, "no structured block");
 });
 
 // --- buildBoopPrompt ----------------------------------------------------
@@ -1710,6 +2271,20 @@ function makeSdkDeps(callResult, callError) {
         text: callResult.text,
         usage: callResult.usage,
         model: callResult.model,
+        // Forward optional CallResult fields when the test
+        // exercises paths that read them (stepCount for
+        // buildTelemetry, reasoning for the mid-thought
+        // parseError augmentation). `durationMs` defaults
+        // to 0 when omitted — existing tests don't read it.
+        ...(typeof callResult.stepCount === "number"
+          ? { stepCount: callResult.stepCount }
+          : {}),
+        ...(typeof callResult.durationMs === "number"
+          ? { durationMs: callResult.durationMs }
+          : {}),
+        ...(Array.isArray(callResult.reasoning)
+          ? { reasoning: callResult.reasoning }
+          : {}),
         ...opts,
         _args: opts,
       };
@@ -1773,17 +2348,23 @@ test("runOpenCodeSkill posts status review and logs the SDK path", async () => {
   assert.equal(startLog.meta.toolCount, 0);
 });
 
-test("runOpenCodeSkill returns empty telemetry on SDK call failure", async () => {
+test("runOpenCodeSkill throws on non-Abort SDK errors (workflow's try/catch synthesises partial-failure review)", async () => {
+  // Q1 2026: pre-fix the orchestrator returned an empty Review
+  // with parseError set, which the summaryGate then rejected,
+  // killing the run before inlinesStage could post the experts'
+  // findings (the boop-214-v2-6 incident: the narrator hit
+  // HTTP402 in-flight-budget-exceeded and the 4 valid findings
+  // never reached GitHub). Post-fix: the orchestrator throws
+  // on non-Abort errors so the workflow's narrateSubStage
+  // try/catch fires and buildNarratorFailureReview posts a
+  // partial-failure body + inline comments derived from the
+  // findings.
   const deps = makeSdkDeps(null, new Error("network blip"));
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
-  // Empty summary, low confidence, telemetry zero — the dashboard
-  // still gets a row, the postReview step refuses to post.
-  assert.equal(review.summary, "");
-  assert.equal(review.confidence, "low");
-  assert.equal(review.telemetry.inputTokens, 0);
-  assert.equal(review.telemetry.outputTokens, 0);
-  assert.equal(review.telemetry.costUsd, 0);
-  assert.equal(review.telemetry.provider, "openrouter");
+  await assert.rejects(
+    () => runOpenCodeSkill("api-key", SDK_BASE_CTX, deps),
+    /network blip/,
+    "non-Abort SDK errors must propagate so the workflow can synthesise a partial-failure Review",
+  );
 });
 
 test("runOpenCodeSkill throws when the SDK call is aborted (timeout)", async () => {
@@ -1843,6 +2424,125 @@ test("runOpenCodeSkill throws when the stripped model is empty", async () => {
   await assert.rejects(
     () => runOpenCodeSkill("api-key", { ...SDK_BASE_CTX, openrouterModel: "openrouter/" }, deps),
     /OPENROUTER_MODEL is unset or empty/,
+  );
+});
+
+test("runOpenCodeSkill augments parseError with stdout + reasoning sizes when reasoning dominates stdout", async () => {
+  // Q3 2026: minimax/minimax-m3 on qubitquilt/boop#214 (run
+  // boop-214-v2-9) emitted 23K chars of reasoning and a 92-byte
+  // mid-thought stdout before stopping. The base parser reports
+  // "no structured block" — the same message a genuinely empty
+  // completion produces, which makes the failure mode hard to
+  // triage from run.jsonl alone. The orchestrator now augments
+  // the parseError with the stdout/reasoning sizes so a search
+  // hits the specific "model stopped mid-thought" pattern rather
+  // than the generic "no structured block". The signature is
+  // "reasoning dominated" (reasoning ≥5KB and ≥5× stdout) rather
+  // than "tiny stdout", so the augmentation also catches the
+  // model-ran-out-of-output-budget case where the visible
+  // summary is multi-KB but the reasoning still dominates.
+  const thinkAloudText =
+    "I have enough context to write the review. Let me now look at a couple more critical pieces:";
+  const reasoning = ["x".repeat(6000)];
+  const deps = makeSdkDeps({
+    text: thinkAloudText,
+    usage: { prompt_tokens: 22769, completion_tokens: 5760, cost: 0.0276 },
+    model: "minimax/minimax-m3",
+    stepCount: 2,
+    durationMs: 1000,
+    reasoning,
+  });
+  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  assert.ok(review.parseError, "expected a parseError on the returned Review");
+  assert.match(
+    review.parseError,
+    /narrator stopped mid-thought/,
+    "expected the mid-thought annotation in the parseError",
+  );
+  assert.match(review.parseError, /stdout=\d+ bytes/);
+  assert.match(review.parseError, /reasoning=\d+ chars/);
+});
+
+test("runOpenCodeSkill augments parseError when reasoning dominates a multi-KB stdout (output-budget exhaustion)", async () => {
+  // The v2-10 incident: the model emitted an 8334-byte
+  // summary wrapped in [TOOL_CALL] markers plus 29K chars of
+  // reasoning. The parse failed (tool-call wrapper) but
+  // reasoning was 3.5× stdout, above the 2× threshold the
+  // augmentation requires. The augmentation now catches this
+  // case too so the operator sees the reasoning/stdout split
+  // when investigating a tool-call wrapper failure on a
+  // reasoning-heavy model.
+  const toolCallWrapped = "[TOOL_CALL]\n" + "x".repeat(8000) + "\n[/TOOL_CALL]";
+  const reasoning = ["x".repeat(29000)];
+  const deps = makeSdkDeps({
+    text: toolCallWrapped,
+    usage: { prompt_tokens: 67818, completion_tokens: 9197, cost: 0.015 },
+    model: "minimax/minimax-m3",
+    stepCount: 1,
+    durationMs: 5000,
+    reasoning,
+  });
+  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  assert.ok(review.parseError);
+  assert.match(
+    review.parseError,
+    /narrator stopped mid-thought/,
+    "expected the augmentation when reasoning is ≥2× stdout (output-budget exhaustion shape)",
+  );
+});
+
+test("runOpenCodeSkill does NOT augment parseError when reasoning is short (small-PR ordinary parse failure)", async () => {
+  // A small PR with no reasoning still parses-or-fails on the
+  // raw text. The augmentation only fires when reasoning is
+  // ≥5KB and ≥5× stdout — the signature of "model decided it
+  // was done before writing the review" or "model ran out of
+  // output budget". A short-reasoning parse failure is a
+  // different bug and keeps the parser's original reason so
+  // the run log is not misleading.
+  const deps = makeSdkDeps({
+    text: "garbled output with no markers at all",
+    usage: { prompt_tokens: 100, completion_tokens: 5, cost: 0.001 },
+    model: "minimax/minimax-m3",
+    stepCount: 1,
+    durationMs: 500,
+    reasoning: ["x".repeat(20)],
+  });
+  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  assert.ok(review.parseError, "expected a parseError");
+  assert.doesNotMatch(
+    review.parseError,
+    /narrator stopped mid-thought/,
+    "short-reasoning parse failures should keep the original reason",
+  );
+});
+
+test("runOpenCodeSkill does NOT augment parseError when stdout matches reasoning (well-formed but failed parse)", async () => {
+  // A real review-shaped output that happens to fail parse
+  // (e.g., a long summary that is missing the END marker) is
+  // not a "mid-thought" failure — the model wrote a coherent
+  // summary, it just missed a marker. The augmentation must
+  // not fire here, otherwise a routine recovery-path parse
+  // failure gets mislabeled as a mid-thought stop. The 2×
+  // ratio gate keeps a near-equal reasoning/stdout split
+  // (a real thinking pass that produced roughly the same
+  // amount of visible text as reasoning) in the "ordinary
+  // parse failure" bucket.
+  const longSummary = "x".repeat(8000);
+  const reasoning = ["x".repeat(8000)];
+  const deps = makeSdkDeps({
+    text: longSummary,
+    usage: { prompt_tokens: 1000, completion_tokens: 1000, cost: 0.01 },
+    model: "minimax/minimax-m3",
+    stepCount: 1,
+    durationMs: 500,
+    reasoning,
+  });
+  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  assert.ok(review.parseError);
+  assert.doesNotMatch(
+    review.parseError,
+    /narrator stopped mid-thought/,
+    "stdout ≈ reasoning should NOT trigger the mid-thought augmentation",
   );
 });
 
@@ -1960,4 +2660,305 @@ test("buildBoopPrompt places 'What you are receiving' before DATA fence (QUB-130
     blockIdx < dataIdx,
     "the 'What you are receiving' block must precede the DATA fence",
   );
+});
+
+// --- multi-expert prompt: walkthrough-placeholder behaviour ------------
+//
+// 2026-08-28 qubitquilt/boop#214 failure: a tool-less walkthrough
+// wrote a 197-char apology ("I can't read the diff from the
+// provided range"). The runner accepted the apology as a successful
+// walkthrough, propagated it to every expert and the narrator, and
+// the narrator exited with a partial response that did not contain
+// the structured block. Two cooperating fixes:
+//
+//   1. The walkthrough call now enables the agent tool set so a
+//      capable model can `git_diff <range>` itself.
+//   2. When the walkthrough is the placeholder (LLM call failed /
+//      empty response / refusal detected), the narrator prompt
+//      drops the "## Walkthrough" section entirely so the narrator
+//      is not asked to orient on a "(walkthrough unavailable —
+//      experts are reading the diff directly)" line.
+
+test("buildBoopPrompt drops the walkthrough section when ctx.walkthroughIsPlaceholder=true", async () => {
+  // Multi-expert mode: a placeholder walkthrough + one finding.
+  // The narrator must not be shown the placeholder text inline —
+  // doing so produced the 2026-08-28 narrator-exits-partial
+  // failure. The findings block must still be present (it's the
+  // source material) and the synthesis instructions must remain.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const ctx = {
+    ...baseCtx,
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    walkthroughIsPlaceholder: true,
+    findings: [
+      {
+        id: "F-1",
+        expert: "design-pattern",
+        severity: "follow-up",
+        title: "Test finding",
+        body: "Body of the finding with enough words to anchor a real bullet in the summary.",
+        path: "src/x.ts",
+        line: 10,
+      },
+    ],
+  };
+  const prompt = await buildBoopPrompt(ctx, {
+    fs: fakeFs,
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  // The walkthrough section header must NOT appear (the model
+  // would either echo the placeholder back as a hallucinated
+  // walkthrough, or refuse).
+  assert.doesNotMatch(
+    prompt,
+    /## Walkthrough \(human-readable summary of the PR\)/,
+    "walkthrough section must be omitted when walkthroughIsPlaceholder is true",
+  );
+  // The placeholder text itself must NOT appear inline.
+  assert.doesNotMatch(
+    prompt,
+    /walkthrough unavailable — experts are reading the diff directly/,
+    "placeholder text must not be inlined in the narrator prompt",
+  );
+  // The findings section + synthesis instructions must still
+  // be present so the narrator has source material.
+  assert.match(prompt, /## Expert findings \(source material to synthesize\)/);
+  assert.match(prompt, /Test finding/);
+  assert.match(prompt, /Synthesize the findings into a coherent review/);
+});
+
+test("buildBoopPrompt still inlines a real walkthrough when ctx.walkthroughIsPlaceholder is unset", async () => {
+  // Negative control for the placeholder test: a real walkthrough
+  // must still land in the narrator prompt. Without this assertion,
+  // a future refactor could break the multi-expert mode by always
+  // dropping the walkthrough section.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const realWalkthrough =
+    "## TL;DR\n\nAdds a Q-N Inquiry tier to the boop skill; the parser is a passthrough for tier prefixes.";
+  const ctx = {
+    ...baseCtx,
+    walkthrough: realWalkthrough,
+    findings: [
+      {
+        id: "F-1",
+        expert: "design-pattern",
+        severity: "follow-up",
+        title: "Test finding",
+        body: "Body of the finding with enough words to anchor a real bullet in the summary.",
+        path: "src/x.ts",
+        line: 10,
+      },
+    ],
+  };
+  const prompt = await buildBoopPrompt(ctx, {
+    fs: fakeFs,
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  assert.match(
+    prompt,
+    /## Walkthrough \(human-readable summary of the PR\)/,
+    "real walkthrough must still be inlined when walkthroughIsPlaceholder is unset",
+  );
+  assert.match(prompt, /Q-N Inquiry tier/);
+});
+
+// --- parser recovery: no-opener + missing-END (2026-08-28 incident) --
+//
+// The 2026-08-28 qubitquilt/boop#214 narrator output (z-ai/glm-5.2)
+// missed the `=== END ===` marker because the agent SDK's stopWhen
+// fired mid-tool-call. The strict regex requires `=== END ===`;
+// without the missing-END recovery path, the parser reported
+// "no structured block" and the runner refused to post anything.
+//
+// A separate variant (the original 2026-08-28 incident): the model
+// emitted the parser's own error string as a preamble then the
+// review body then the rest of the markers, with no
+// `=== SUMMARY ===` opener. The no-opener recovery path handles
+// that shape.
+
+test("parseReviewOutput recovers a review that omits the SUMMARY opener (2026-08-28 no-opener variant)", () => {
+  // Model emits: parser's own error string as a preamble, then the
+  // review body, then INLINE COMMENTS / CONFIDENCE / END markers,
+  // with no `=== SUMMARY ===` opener. The strict regex rejects
+  // this; the no-opener recovery path lands the review.
+  const out = [
+    "parseError: no structured block",
+    "---",
+    "",
+    "## TL;DR",
+    "",
+    "This is a focused bug fix for a silent-auth-failure in the runner's credential format. The fix writes the URL format, the test now asserts it directly, and the doc comment walks the full failure mode end-to-end. One naming inconsistency worth a follow-up before merge.",
+    "",
+    "## Findings",
+    "",
+    "| ID    | Tier          | File : Line                                         | Summary                                                  |",
+    "|-------|---------------|-----------------------------------------------------|----------------------------------------------------------|",
+    "| F1    | Follow-up     | `apps/runner/src/lib/git.ts:59`                     | `paths.netrc` identifier left behind after the rename    |",
+    "",
+    "## What this PR does well",
+    "",
+    "The doc comment on `writeCredentialFile` documents the bug shape end-to-end.",
+    "",
+    "=== INLINE COMMENTS ===",
+    "apps/runner/src/lib/git.ts:59: The function renamed from `writeNetrc` to `writeCredentialFile`.",
+    "=== CONFIDENCE ===",
+    "high",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /## TL;DR/);
+  assert.match(r.summary, /## Findings/);
+  assert.equal(r.confidence, "high");
+  assert.equal(r.inlineComments.length, 1);
+  assert.equal(r.inlineComments[0]!.path, "apps/runner/src/lib/git.ts");
+  assert.equal(r.inlineComments[0]!.line, 59);
+});
+
+test("parseReviewOutput strips the leading 'parseError: ...' preamble but still rejects non-review bodies", () => {
+  // Same preamble shape as the no-opener incident, but the body is
+  // a shell transcript with no markdown heading. The recovery path
+  // should land, the preamble should be trimmed, and the shape
+  // guard should reject the recovered body as a shell transcript.
+  const out = [
+    "parseError: no structured block",
+    "---",
+    "$ git log --oneline -20",
+    "30ecf71 test: verify ConfigMap re-read works end-to-end",
+    "5a5c82b chore(deps): update image digests (#88)",
+    "=== INLINE COMMENTS ===",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /shell transcript/);
+});
+
+test("parseReviewOutput recovers a no-opener review without a preamble", () => {
+  // Model emitted everything except `=== SUMMARY ===` and did NOT
+  // prepend a "parseError:" line. The recovery path should still
+  // land the review body verbatim.
+  const out = [
+    "## TL;DR",
+    "",
+    "Looks good overall. The diff is small, scoped, and covered by tests. No blockers, one follow-up worth addressing before the next change.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | Follow-up | `src/x.ts:10` | nit on naming |",
+    "",
+    "## What this PR does well",
+    "Solid change.",
+    "",
+    "=== INLINE COMMENTS ===",
+    "src/x.ts:10: heads up on line 10",
+    "=== CONFIDENCE ===",
+    "medium",
+    "=== END ===",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /## TL;DR/);
+  assert.equal(r.confidence, "medium");
+  assert.deepEqual(r.inlineComments, [
+    { path: "src/x.ts", line: 10, body: "heads up on line 10" },
+  ]);
+});
+
+test("parseReviewOutput's no-opener fallback still rejects junk bodies (no === SUMMARY === but no review either)", () => {
+  // Output has "=== END ===" somewhere but no review body and no
+  // inline comments. The recovery path's "needs at least one
+  // post-INLINE marker" guard prevents this from matching.
+  const r = parseReviewOutput("just some prose and then === END ===");
+  assert.equal(r.summary, "");
+  assert.equal(r.parseError, "no structured block");
+});
+
+test("parseReviewOutput recovers a review with SUMMARY+INLINE+CONFIDENCE but no END marker (step-cap truncation)", () => {
+  // The 2026-08-28 GLM-5.2 narrator failure shape: the agent SDK's
+  // `stopWhen: stepCountIs(STEP_CAP)` fired before the model
+  // emitted `=== END ===`. The block is otherwise well-formed:
+  // SUMMARY has a heading + findings table, INLINE COMMENTS has
+  // one valid line, CONFIDENCE has a value. Without the
+  // missing-END recovery path the strict regex misses and the
+  // runner reports "no structured block".
+  const out = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "",
+    "Looks good overall. The diff is small, scoped, and covered by tests. No blockers, one follow-up worth addressing before the next change.",
+    "",
+    "## Findings",
+    "",
+    "| ID | Tier | File : Line | Summary |",
+    "|----|------|-------------|---------|",
+    "| F1 | Follow-up | `src/x.ts:10` | nit on naming |",
+    "",
+    "## What this PR does well",
+    "Solid change.",
+    "=== INLINE COMMENTS ===",
+    "src/x.ts:10: heads up on line 10",
+    "=== CONFIDENCE ===",
+    "medium",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.parseError, null, `parser rejected: ${r.parseError}`);
+  assert.match(r.summary, /## TL;DR/);
+  assert.equal(r.confidence, "medium");
+  assert.deepEqual(r.inlineComments, [
+    { path: "src/x.ts", line: 10, body: "heads up on line 10" },
+  ]);
+});
+
+test("parseReviewOutput's missing-END recovery still rejects junk bodies", () => {
+  // Model emitted SUMMARY + INLINE + CONFIDENCE but no END, and
+  // the SUMMARY body is a shell transcript. The missing-END
+  // recovery path should land, then the shape guard should reject
+  // the body as a shell transcript.
+  const out = [
+    "=== SUMMARY ===",
+    "$ git log --oneline -20",
+    "30ecf71 test: verify ConfigMap re-read works end-to-end",
+    "5a5c82b chore(deps): update image digests (#88)",
+    "=== INLINE COMMENTS ===",
+    "=== CONFIDENCE ===",
+    "medium",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  assert.equal(r.summary, "");
+  assert.equal(r.confidence, "low");
+  assert.match(r.parseError, /shell transcript/);
+});
+
+test("parseReviewOutput's missing-END recovery does NOT match SUMMARY+INLINE alone (no CONFIDENCE)", () => {
+  // The recovery path anchors on `=== CONFIDENCE ===` so a model
+  // that stopped before CONFIDENCE has not produced a block worth
+  // recovering — the SUMMARY may be a half-formed sentence and
+  // the runner should refuse rather than post a partial review.
+  const out = [
+    "=== SUMMARY ===",
+    "## TL;DR",
+    "Half-formed. The agent SDK hit",
+    "=== INLINE COMMENTS ===",
+    "src/x.ts:10: one comment",
+  ].join("\n");
+  const r = parseReviewOutput(out);
+  // Without END marker AND without CONFIDENCE marker, both the
+  // strict and missing-END regexes miss; the parser falls back
+  // to "no structured block". The shape guard never runs.
+  assert.equal(r.summary, "");
+  assert.equal(r.parseError, "no structured block");
 });

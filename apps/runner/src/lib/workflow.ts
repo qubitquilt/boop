@@ -54,10 +54,13 @@ import {
   mergeByExpert,
   pickExperts,
   placeholderNarrate,
+  buildNarratorFailureReview,
   runExperts,
 } from "./experts.ts";
 import { cloneRepo } from "./git.ts";
 import { killFilter } from "./kill_filter.ts";
+import { escalateFindings } from "./rule_escalate.ts";
+import { reconcileSummary } from "./summary_reconcile.ts";
 import { runOpenCodeSkill as defaultRunOpenCodeSkill } from "./openrouter.ts";
 import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
 import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
@@ -325,7 +328,11 @@ type WalkStagesConfig = {
     passed: string[],
   ) => Promise<{ aborted: boolean; reason?: string }> | { aborted: boolean; reason?: string };
   onStart?: (stage: Stage) => void | Promise<void>;
-  onEnd?: (stage: Stage) => void | Promise<void>;
+  onEnd?: (
+    stage: Stage,
+    ok: boolean,
+    err?: unknown,
+  ) => void | Promise<void>;
   onPass?: (stage: Stage) => void | Promise<void>;
 };
 
@@ -356,10 +363,16 @@ async function walkStages(
       continue;
     }
     await onStart(stage);
+    let stageOk = true;
+    let stageErr: unknown;
     try {
       await withRetry(stage, ctx, deps, overrides, state);
+    } catch (err) {
+      stageOk = false;
+      stageErr = err;
+      throw err;
     } finally {
-      await onEnd(stage);
+      await onEnd(stage, stageOk, stageErr);
     }
     if (state.parseFailed) return { parseFailed: true };
     await onPass(stage);
@@ -376,6 +389,18 @@ export async function runStages(
 ): Promise<State> {
   const onStagePassed = options.onStagePassed || (() => {});
   const postStage = (deps.postStage as typeof defaultPostStage | undefined) || defaultPostStage;
+  // Mirror the deps.runLog accumulator onto state so the
+  // artifact writer can serialize the full call sequence
+  // even after the runner returns. runLog is a live array
+  // reference; mutations through deps.log / deps.errlog
+  // are visible here without an explicit copy.
+  state.runLog = deps.runLog;
+  // Per-stage timing record. The boop-210-5 retro: when
+  // experts hung, the operator had to correlate timestamps
+  // across log lines by hand to see which stage stalled.
+  // timing.json (materialized from this array by the
+  // artifact writer) gives a per-stage wall-time breakdown.
+  state.stageTiming = [];
   await walkStages(STAGES, ctx, deps, overrides, state, {
     skipList: async () => state.passed || [],
     onSkip: async (stage, passed) => {
@@ -390,6 +415,13 @@ export async function runStages(
       return { aborted: true, reason };
     },
     onStart: (stage) => {
+      state.stageTiming?.push({
+        stage: stage.id,
+        startedAt: new Date().toISOString(),
+        endedAt: null,
+        durationMs: null,
+        ok: null,
+      });
       // Fire-and-forget: the stage-start POST is telemetry, not
       // a correctness gate. Awaiting it would put a 5s dashboard
       // timeout * N stages on the critical path of every review;
@@ -397,8 +429,28 @@ export async function runStages(
       // dashboard helper absorbs its own errors (O2 on PR #198).
       void postStage(stage.id, ctx, deps);
     },
-    onEnd: async (stage) => {
-      await postStage(stage.id, ctx, deps, { ended: true });
+    onEnd: (stage, ok, err) => {
+      const endedAt = new Date().toISOString();
+      const last = state.stageTiming?.[state.stageTiming.length - 1];
+      if (last && last.stage === stage.id && last.endedAt === null) {
+        last.endedAt = endedAt;
+        last.durationMs =
+          new Date(endedAt).getTime() - new Date(last.startedAt).getTime();
+        last.ok = ok;
+        if (err) last.error = String(err instanceof Error ? err.message : err);
+      } else {
+        // onEnd fired without onStart (aborted before start).
+        // Record a stub row so the timing array stays consistent.
+        state.stageTiming?.push({
+          stage: stage.id,
+          startedAt: endedAt,
+          endedAt,
+          durationMs: 0,
+          ok,
+          ...(err ? { error: String(err instanceof Error ? err.message : err) } : {}),
+        });
+      }
+      void postStage(stage.id, ctx, deps, { ended: true });
     },
     onPass: async (stage) => {
       state.passed = state.passed || [];
@@ -589,6 +641,21 @@ async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state:
       ctx.githubAppInstallationId,
       deps,
     );
+  } else if (deps.env.BOOP_LOCAL_INSTALLATION_TOKEN) {
+    // review.ts --mode=runner-clone: the local-review path
+    // normally writes installationToken = "local" because
+    // there's no App to mint a real token. cloneRepo would
+    // treat that string as the literal credential
+    // ("https://x-access-token:local@github.com") and git
+    // would fail with "could not read Username" — the very
+    // bug fix/runner-clone-credential-format prevents. When
+    // BOOP_LOCAL_INSTALLATION_TOKEN is set, use it verbatim so
+    // the operator can drive a real cloneRepo() call from
+    // `bun run review --mode=runner-clone` with their `gh
+    // auth token`. Production never sets this var, so the
+    // App-mint path is untouched.
+    installationToken = deps.env.BOOP_LOCAL_INSTALLATION_TOKEN;
+    deps.log("auth", "local-review mode (using BOOP_LOCAL_INSTALLATION_TOKEN; no App mint)");
   }
   const OPENROUTER_API_KEY = await readSecretFile(
     "OPENROUTER_API_KEY",
@@ -745,15 +812,32 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
     walkthrough: state.walkthrough,
     findings: [],
   };
-  const result = (await run(names, ctx, deps, shared)) as { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] } | State["findings"] | undefined;
+  // runExperts is a partial-failure-tolerant dispatch: a single
+  // expert throwing (missing lens file, LLM 5xx, parse failure)
+  // does NOT abort the run. Successful experts contribute their
+  // findings; failed ones are surfaced via the `failed` field and
+  // the workflow continues with a (smaller) expert pool. The
+  // narrator sees zero findings when every expert failed, which
+  // its placeholder path handles cleanly.
+  const result = (await run(names, ctx, deps, shared)) as
+    | {
+        findings?: State["findings"];
+        lensTelemetry?: State["lensTelemetry"];
+        failed?: Array<{ name: string; err: unknown }>;
+      }
+    | State["findings"]
+    | undefined;
   const findings = Array.isArray(result) ? result : (result?.findings || []);
   const lensTelemetry = Array.isArray(result) ? [] : (result?.lensTelemetry || []);
+  const expertFailed = Array.isArray(result) ? [] : (result?.failed || []);
   state.findings = findings;
   state.lensTelemetry = lensTelemetry;
+  state.failedExperts = expertFailed;
   deps.log("dispatch", "experts returned", {
     count: findings.length,
     names,
     lensRows: lensTelemetry.length,
+    failed_experts: expertFailed.length,
   });
 }
 
@@ -785,10 +869,21 @@ async function killFilterSubStage(
   const result = killFilter(state.findings || []);
   state.findings = result.findings;
   state.rejectedFindings = result.rejected;
+  // Re-evaluate surviving findings against project rules
+  // (SKILL.md payload rules today; future rules live in the
+  // same module). The kill filter is the mechanical gate
+  // for noise; the escalator is the mechanical gate for
+  // project-rule violations the LLM downgraded to
+  // Optional / Follow-up. Both run before the narrator sees
+  // the findings, so the summary's triage table reflects
+  // the rule-aware severity.
+  const escalated = escalateFindings(state.findings);
+  state.findings = escalated.findings;
   deps.log("kill-filter", "applied mechanical gate", {
     emitted: (state.findings || []).length + result.rejectedCount,
     kept: result.keptCount,
     rejected: result.rejectedCount,
+    rule_escalations: escalated.report,
   });
 }
 
@@ -895,44 +990,198 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     "(walkthrough unavailable",
   );
   const priorBlock = state.priorFindingsSummary?.block || "";
-  const coverageGaps = walkthroughCoverageGaps(ctx, deps);
-  // Inject the prior-findings block into a Ctx the prompt
-  // builder can read. Ctx is shared across stages so we
-  // pass a copy, not a mutation.
-  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0
-    ? { ...ctx, priorFindingsBlock: priorBlock, coverageGaps }
+  // Thread failed experts through deps so walkthroughCoverageGaps
+  // can surface them in the narrator's TL;DR ("expert api-design
+  // skipped: no lens file mapped"). The dispatch stage populates
+  // state.failedExperts from runExperts' partial-failure result;
+  // the narrator reads them as coverage gaps alongside rtk-disabled.
+  const depsForNarrate: Deps =
+    state.failedExperts && state.failedExperts.length > 0
+      ? ({ ...deps, failedExperts: state.failedExperts } as Deps)
+      : deps;
+  const coverageGaps = walkthroughCoverageGaps(ctx, depsForNarrate);
+  // Mirror the computed gaps on state so the artifact writer
+  // (and any future consumer of finalState) sees what the
+  // narrator was told. The boop-210-5 retro: the in-run
+  // narrator prompt was correct ("rtk disabled"), but the
+  // artifact's coverage.json was always empty because the
+  // local-run wrapper held a hard-coded `[]`. Pin the real
+  // value on state at the source.
+  state.coverageGaps = coverageGaps;
+  // Inject the prior-findings block + walkthrough-placeholder flag
+  // into a Ctx the prompt builder can read. Ctx is shared across
+  // stages so we pass a copy, not a mutation. The placeholder
+  // flag tells the prompt builder to shrink its data section —
+  // the narrator should not be asked to orient on a "(walkthrough
+  // unavailable)" line and then forced to either hallucinate or
+  // refuse. The 2026-08-28 qubitquilt/boop#214 incident is the
+  // canonical failure: narrator saw a 197-char apology, made 1–2
+  // tool calls, and exited without the structured block.
+  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0 || walkthroughIsPlaceholder
+    ? {
+        ...ctx,
+        priorFindingsBlock: priorBlock,
+        coverageGaps,
+        walkthroughIsPlaceholder,
+      }
     : ctx;
   if (typeof overrides.runOpenCodeSkill === "function") {
     const skillFn = overrides.runOpenCodeSkill;
-    state.review = await skillFn(state.openrouterApiKey || "", narrateCtx, deps);
+    state.review = await skillFn(
+      state.openrouterApiKey || "",
+      narrateCtx,
+      depsForNarrate,
+    );
   } else if (typeof overrides.narrate === "function") {
-    state.review = await overrides.narrate(findings, narrateCtx, deps);
+    state.review = await overrides.narrate(findings, narrateCtx, depsForNarrate);
   } else if (findings.length === 0) {
+    const failedExpertCount = state.failedExperts?.length ?? 0;
     deps.log("narrate", "placeholder used (0 findings)", {
       walkthrough_chars: walkthrough.length,
       walkthrough_is_placeholder: walkthroughIsPlaceholder,
+      failed_experts: failedExpertCount,
+      // The QUB-1 confidence contract: 0 findings + 0 failed
+      // experts → high (real approval); 0 findings + any
+      // failed experts → low (audit didn't actually run). The
+      // boop-214-v2-4 incident: confidence stayed high when
+      // both dispatched experts aborted on timeout, which
+      // read as "approved" to the author.
+      placeholder_variant:
+        failedExpertCount > 0 ? "partial-failure" : "clean",
     });
     state.review = placeholderNarrate(
       findings,
       walkthrough,
       walkthroughIsPlaceholder,
       narrateCtx,
-      deps,
+      depsForNarrate,
     );
   } else {
-    state.review = await defaultRunOpenCodeSkill(
-      state.openrouterApiKey || "",
-      narrateCtx,
-      deps,
-    );
+    // Durable-review path. The narrator's SDK call can fail
+    // for reasons the dispatcher can't predict: HTTP402
+    // (in-flight budget exhausted — the boop-214-v2-6
+    // incident), network timeout, model refused to respond,
+    // etc. When this happens, the run's experts already
+    // produced valid findings; throwing them away on a
+    // narrator-side error wastes the entire review's token
+    // budget. Instead we wrap the call in a try/catch
+    // and on failure synthesize a Review that:
+    //   - carries inlineComments derived from the
+    //     findings (so the inlines stage posts them)
+    //   - has a partial-failure summary body that names
+    //     the failure mode (so the author reads "narrator
+    //     failed, but findings below are valid")
+    //   - confidence is `low` (consistent with QUB-1)
+    // The summary stage still fires (the summary body
+    // is non-empty), the inlines stage fires (comments
+    // are populated), and the review reaches GitHub.
+    //
+    // Two failure modes converge here:
+    //
+    //   1. The SDK throws (HTTP402, network, abort). The
+    //      catch below synthesises a partial-failure
+    //      Review from the findings. Pre-fix the catch
+    //      returned an empty Review with parseError set
+    //      and the summary gate rejected it (the
+    //      boop-214-v2-6 incident).
+    //
+    //   2. The SDK returns cleanly (code 0, killed=false)
+    //      but parseReviewOutput could not extract a
+    //      structured block — the model emitted a
+    //      think-aloud sentence and stopped. The
+    //      orchestrator returns a Review with parseError
+    //      set and summary:"". Without the throw below,
+    //      the empty summary passes through to the macro
+    //      summary gate, which rejects the run before the
+    //      inlines stage can post the experts' valid
+    //      findings (the boop-214-v2-9 incident: 8 valid
+    //      findings, 0 posted). Routing the parse-failure
+    //      case into the same synthesis path makes the
+    //      run durable: the findings ship to GitHub
+    //      alongside a summary that names the failure
+    //      mode and a low confidence rating.
+    try {
+      state.review = await defaultRunOpenCodeSkill(
+        state.openrouterApiKey || "",
+        narrateCtx,
+        depsForNarrate,
+      );
+      const returned = state.review;
+      if (returned && (returned.parseError || !returned.summary)) {
+        const reason = returned.parseError || "summary empty";
+        const sizes = returned._rawLlmOutput
+          ? `stdout=${returned._rawLlmOutput.length}`
+          : "stdout=0";
+        const err = new Error(
+          `narrator parse failed (${reason}; ${sizes})`,
+        );
+        // Error.name is a non-writable own property in V8; a
+        // plain assignment is a no-op. Use defineProperty so
+        // buildNarratorFailureReview's `errorName` field and
+        // the narrate errlog both surface "NarratorParseError"
+        // and an operator can grep for it. The boop-214-v2-9
+        // incident was hard to distinguish from a generic empty
+        // completion; this name is the search hook.
+        Object.defineProperty(err, "name", {
+          value: "NarratorParseError",
+          writable: true,
+          configurable: true,
+        });
+        throw err;
+      }
+    } catch (err) {
+      const failedExperts = state.failedExperts || [];
+      deps.errlog("narrate", "narrator failed; synthesising partial-failure review", {
+        error: String(err instanceof Error ? err.message : err),
+        errorName: err instanceof Error ? err.name : undefined,
+        findingCount: findings.length,
+        failedExperts: failedExperts.length,
+      });
+      state.review = buildNarratorFailureReview(
+        findings,
+        err,
+        walkthroughIsPlaceholder,
+        failedExperts,
+        walkthrough,
+      );
+    }
   }
-  const telemetry = state.review.telemetry ?? null;
+  const telemetry = state.review?.telemetry ?? null;
+  // Reconcile the summary's findings table against the canonical
+  // kill-filter output. The narrator LLM is allowed to renumber /
+  // rephrase rows, but a maintainer scanning the table should not
+  // see severity tags that disagree with the underlying finding —
+  // that disagreement was the boop-210 incident (summary B1
+  // referenced handler.go:1213; the actual Blocking was at
+  // installations.go:191). This is a deterministic post-process;
+  // it cannot promote a finding the narrator missed, only correct
+  // rows whose path:line / severity disagree with the source.
+  const review = state.review;
+  if (!review) {
+    // The narrate stage always assigns state.review (placeholder,
+    // defaultRunOpenCodeSkill, or buildNarratorFailureReview). If
+    // we land here something upstream bypassed those paths — bail
+    // with a parseFailed so the runner refuses to post a half-baked
+    // summary.
+    state.parseFailed = true;
+    state.failureReason = "narrate returned no Review";
+    return;
+  }
+  const reconciliation = reconcileSummary(
+    review.summary || "",
+    state.findings || [],
+    review.inlineComments,
+  );
+  if (reconciliation.summary !== review.summary) {
+    state.review = { ...review, summary: reconciliation.summary };
+  }
   deps.log("narrate", "narrator returned", {
-    summaryBytes: state.review.summary ? state.review.summary.length : 0,
-    inlineCount: state.review.inlineComments
+    summaryBytes: state.review?.summary ? state.review.summary.length : 0,
+    inlineCount: state.review?.inlineComments
       ? state.review.inlineComments.length
       : 0,
-    confidence: state.review.confidence,
+    confidence: state.review?.confidence,
+    table_reconcile: reconciliation.report,
     ...(telemetry
       ? {
           cost_usd: telemetry.costUsd,

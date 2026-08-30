@@ -402,6 +402,18 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// every dashboard requeue has been silently
 		// broken since.
 		OpenRouterModel: h.cfg.OpenRouterModel,
+		// App identity forwarded onto the rerun Job so the
+		// runner's sdk.ts can build the OpenRouter client
+		// with the BoopPr HTTP-Referer / X-Title /
+		// X-App-Categories headers. Without this, a rerun
+		// would land the runner with OPENROUTER_HTTP_REFERER=""
+		// (and friends) — the runner's buildAppIdentity drops
+		// empties, so the rerun would still work, but the
+		// OpenRouter-side attribution would silently revert
+		// to anonymous.
+		OpenRouterHTTPReferer:   h.cfg.OpenRouterHTTPReferer,
+		OpenRouterAppTitle:      h.cfg.OpenRouterAppTitle,
+		OpenRouterAppCategories: h.cfg.OpenRouterAppCategories,
 		// Dashboard URL/Token: same as the original
 		// Job so the rerun's telemetry lands in the
 		// same data layer.

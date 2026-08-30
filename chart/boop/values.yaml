@@ -100,6 +100,18 @@ backup:
 # chart; future).
 openrouterModel: minimax/minimax-m3
 
+# OpenRouter app identity. The @openrouter/sdk sends these as
+# the HTTP-Referer / X-Title / X-App-Categories headers on
+# every outbound call so OpenRouter's marketplace / app-rankings
+# surface lists the calls under "BoopPr". All three are optional;
+# an empty value drops the corresponding header (the runner's
+# buildAppIdentity helper drops empty strings before forwarding
+# to the SDK so OpenRouter never sees a blank header). Override
+# per-cluster for forks / mirrors.
+openrouterHttpReferer: "https://qubitquilt.dev/boop"
+openrouterAppTitle: "BoopPr"
+openrouterAppCategories: "Developer tools"
+
 # Bot login. The receiver sets this on its env so future
 # comment-deletion / cross-bot reconciliation knows which
 # comments are ours.

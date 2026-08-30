@@ -249,6 +249,41 @@ test("run: cloneRepo failure → run rethrows (clone is not best-effort)", async
   assert.ok(!statuses.some((s) => /bone delivered/.test(s)), "done must not run after clone failure");
 });
 
+test("run: env-var seams on deps.env see every BOOP_* var the caller passed (review.ts --mode=runner-clone)", async () => {
+  // review.ts --mode=runner-clone passes BOOP_LOCAL_INSTALLATION_TOKEN
+  // via the env argument; workflow.ts's handshakeStage reads it off
+  // deps.env. makeDeps previously initialised deps.env to a
+  // placeholder { OPENROUTER_API_KEY: "" }, so any env-var seam that
+  // read deps.env would never fire from `bun run review`. Pin the
+  // merge behaviour so a future refactor that drops the spread
+  // silently doesn't break the runner-clone mode.
+  let capturedToken: string | null = null;
+  const overrides = standardOverrides({
+    cloneRepo: async (token) => {
+      capturedToken = token;
+    },
+    // Force local mode so handshakeStage actually consults
+    // deps.env.BOOP_LOCAL_INSTALLATION_TOKEN (production App-mint
+    // path bypasses it).
+    runOpenCodeSkill: async () => null,
+    pickExperts: () => [],
+    runExperts: async () => ({ findings: [] }),
+  });
+  const localEnv = {
+    ...env,
+    GITHUB_APP_ID: "",
+    GITHUB_APP_INSTALLATION_ID: "",
+    BOOP_LOCAL_REVIEW: "1",
+    BOOP_LOCAL_INSTALLATION_TOKEN: "ghp_runnerclone",
+  };
+  await run(localEnv, overrides);
+  assert.equal(
+    capturedToken,
+    "ghp_runnerclone",
+    "cloneRepo must receive the BOOP_LOCAL_INSTALLATION_TOKEN value (runner-clone mode contract)",
+  );
+});
+
 test("run: re-review calls cleanupPriorReview", async () => {
   const env3 = { ...env, BOOP_REVIEW_NUMBER: "3" };
   let cleanupCalled = false;
@@ -1431,6 +1466,60 @@ test("run: stage throw before narrator posts status=failed and skips telemetry (
     undefined,
     "no telemetry POST when state.review is unset",
   );
+});
+
+// Q1 2026 retro: runLog artifact. The runner populates
+// state.runLog with every deps.log/deps.errlog JSON line so
+// the local CLI can serialize the call sequence to run.jsonl.
+// Test that the array grows as the pipeline runs and that
+// stage-timing rows surface on state.stageTiming for both
+// successful and hung stages.
+test("run: state.runLog captures every log line as JSON-encoded JSONL", async () => {
+  const octokit = fakeOctokit();
+  const overrides = standardOverrides({ makeOctokit: () => octokit });
+  const state = await run(env, overrides);
+  assert.ok(Array.isArray(state.runLog), "runLog is an array");
+  assert.ok(state.runLog.length > 0, "runLog has at least one line");
+  // Every line is valid JSON.
+  for (const line of state.runLog) {
+    assert.doesNotThrow(() => JSON.parse(line), `line not JSON: ${line.slice(0, 80)}`);
+  }
+  // The pipeline always logs at least the auth / clone / state
+  // stages. The orchestrator's "sending completion" only
+  // fires if the run reaches the orchestrator (agents_config
+  // failures short-circuit before it), so we look for
+  // either an openrouter log (orchestrator reached) or a
+  // agents_config log (orchestrator not reached, run aborted).
+  const reachedOrchestrator = state.runLog.some((l) =>
+    /"stage":"openrouter"/.test(l),
+  );
+  const abortedEarly = state.runLog.some((l) =>
+    /"stage":"agents_config"/.test(l),
+  );
+  assert.ok(
+    reachedOrchestrator || abortedEarly,
+    "expected either an openrouter or agents_config log line",
+  );
+});
+
+test("run: state.stageTiming has one row per macro stage", async () => {
+  const octokit = fakeOctokit();
+  const overrides = standardOverrides({ makeOctokit: () => octokit });
+  const state = await run(env, overrides);
+  assert.ok(Array.isArray(state.stageTiming), "stageTiming is an array");
+  assert.ok(
+    state.stageTiming.length >= 5,
+    `expected ≥5 macro stages (handshake/fetch/sniff/summary/inlines); got ${state.stageTiming.length}`,
+  );
+  // Every row has startedAt + endedAt + durationMs.
+  for (const row of state.stageTiming) {
+    assert.equal(typeof row.stage, "string");
+    assert.equal(typeof row.startedAt, "string");
+    if (row.endedAt !== null) {
+      assert.equal(typeof row.durationMs, "number");
+      assert.ok(row.durationMs! >= 0, `non-negative duration: ${row.stage}`);
+    }
+  }
 });
 
 // Reference createCleanupRegistry to keep the import live even if

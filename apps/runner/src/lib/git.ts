@@ -1,9 +1,10 @@
-// Git plumbing: netrc, gitconfig, shallow clone.
+// Git plumbing: credential file, gitconfig, shallow clone.
 //
-// `cloneRepo` is the side-effecting workhorse. It uses a netrc +
-// gitconfig pair (both 0600 and unlinked in cleanup) instead of an
-// inline token URL so the installation token never appears in argv,
-// `.git/config`, or `ps aux`.
+// `cloneRepo` is the side-effecting workhorse. It uses a
+// git-credential "store" file + gitconfig pair (both 0600 and
+// unlinked in cleanup) instead of an inline token URL so the
+// installation token never appears in argv, `.git/config`, or
+// `ps aux`.
 //
 // All `git` invocations are scoped to this Job's throwaway config via
 // `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_NOSYSTEM` so the host's
@@ -38,13 +39,30 @@ export function createCleanupRegistry(opts: { errlog: (stage: string, msg: strin
   };
 }
 
-async function writeNetrc(
+// writeCredentialFile drops a short-lived git-credential "store"
+// file with the installation token. The file is created with mode
+// 0600 and unlinked in the cleanup phase. Used in place of
+// `https://x-access-token:TOKEN@github.com/...` so the token never
+// appears in argv or in the resulting .git/config.
+//
+// The body MUST be in git-credential URL format
+// (`https://user:pass@host`), NOT netrc format. The
+// `credential.helper = store` registered below reads the URL format
+// (gitcredentials(7) § Custom Helpers -> store); netrc format is
+// only read by `credential.helper = netrc` (or by git's own
+// `_use_netrc` when no helper is set). Writing netrc into a store
+// file produces a silent auth failure: the helper finds no
+// matching entry, git falls back to prompting on stdin, and the
+// runner pod has no TTY -> "could not read Username". The
+// pre-existing QUB-116 regression test in git.test.ts already
+// encodes the URL format; this function finally agrees with it.
+async function writeCredentialFile(
   token: string,
   fs: FsLike,
   cleanup: CleanupRegistry,
   paths: { netrc: string },
 ): Promise<void> {
-  const body = `machine github.com\nlogin x-access-token\npassword ${token}\n`;
+  const body = `https://x-access-token:${token}@github.com\n`;
   await fs.writeFile(paths.netrc, body, { mode: 0o600 });
   cleanup.register(async () => {
     try {
@@ -94,7 +112,7 @@ export async function cloneRepo(
   const { fs, execFile, paths, cleanup, log, postStatus } = deps;
   await fs.rm(paths.repoDir, { recursive: true, force: true });
   await fs.mkdir(paths.repoDir, { recursive: true });
-  await writeNetrc(token, fs, cleanup, paths);
+  await writeCredentialFile(token, fs, cleanup, paths);
   await writeGitconfig(fs, cleanup, paths);
 
   const gitEnv: NodeJS.ProcessEnv = {

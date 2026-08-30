@@ -258,21 +258,32 @@ test("runSteLint respects the iteration budget and returns the best review", asy
   }
 });
 
-test("runSteLint keeps iterating until the budget when no iteration improves", async () => {
-  // Both iterations return parse-broken replies; the loop
-  // runs through the full budget and returns the input
-  // review unchanged (the best version seen).
+test("runSteLint keeps iterating until the budget when every iteration fails (no phantom plateau)", async () => {
+  // Every iteration's reply fails to parse; the loop must
+  // run through the full budget and return the input review
+  // unchanged. A failed iteration is not a "polisher tried
+  // and didn't improve" signal — it's "we don't know what
+  // the polisher would have done" — so it must not count
+  // toward the plateau counter. Pre-fix the loop exited at
+  // 2 iterations on a phantom plateau (the boop-214-v2-10
+  // incident: every polisher call aborted; the loop used 2
+  // of 3 iterations and never retried).
   const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
   const broken = "this is not a valid structured block at all";
   const deps = fakeDeps({
     callOpenRouter: callOpenRouterReturning([broken, broken, broken]),
   });
   const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
-  // Iter 1: parse fails (no improvement, plateau=1).
-  // Iter 2: parse fails (plateau=2, break). The third
-  // broken reply never runs.
-  assert.equal(result.iterations, 2, `expected plateau stop at iter 2, got ${result.iterations}`);
+  // All 3 iterations ran (no phantom plateau). Each one
+  // failed to parse and is recorded in telemetry.
+  assert.equal(result.iterations, 3, `expected full-budget run, got ${result.iterations}`);
   assert.equal(result.review.summary, DIRTY_REVIEW.summary);
+  // Every iteration is flagged parseFailed so the dashboard
+  // can graph "polisher transient failures" separately from
+  // "polisher tried and didn't improve".
+  for (const it of result.telemetry) {
+    assert.equal(it.parseFailed, true);
+  }
 });
 
 test("runSteLint returns the improved version after a non-improving iteration", async () => {
@@ -402,4 +413,72 @@ test("runSteLint returns the best version seen, not the last version", async () 
     /\bit's\b/i,
     "must NOT return the regressed iter-2/3 rewrite",
   );
+});
+
+test("runSteLint runs the full budget when every iteration's SDK call aborts (boop-214-v2-10)", async () => {
+  // The boop-214-v2-10 incident: every polisher call
+  // returned `AbortError` ("The operation was aborted") and
+  // the loop exited after 2 iterations on a phantom plateau.
+  // Pre-fix the loop treated an SDK throw the same as a
+  // parse failure — "no improvement, plateau+=1" — so two
+  // aborts triggered the plateau break and the input review
+  // was published without using the full budget.
+  //
+  // Post-fix: an iteration that throws is recorded in
+  // telemetry with parseFailed=true, does NOT count toward
+  // the plateau counter, and the loop runs to maxIterations.
+  // The returned review is the input (best version seen =
+  // original draft, since no iteration produced a candidate),
+  // the telemetry flags every iteration as a transient
+  // failure, and the dashboard can graph "polisher transient
+  // failures" separately from "polisher tried and didn't
+  // improve."
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 5 });
+  const aborted = Object.assign(new Error("aborted"), { name: "AbortError" });
+  const deps = fakeDeps({
+    callOpenRouter: async () => {
+      throw aborted;
+    },
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  // All 5 iterations ran — the loop used the full budget.
+  assert.equal(
+    result.iterations,
+    5,
+    `expected full-budget run on every-iteration abort, got ${result.iterations}`,
+  );
+  // The input review is the best version seen (no
+  // successful iteration produced a candidate).
+  assert.equal(result.review.summary, DIRTY_REVIEW.summary);
+  assert.equal(result.finalDrift, 2);
+  // Every iteration is flagged parseFailed.
+  for (const it of result.telemetry) {
+    assert.equal(it.parseFailed, true);
+    assert.equal(it.noImprovement, false);
+  }
+});
+
+test("runSteLint publishes the input review unchanged on full-budget abort, even when threshold is unmet", async () => {
+  // Counterpart to the v2-10 incident: the loop must NEVER
+  // fail the run when the polisher cannot reach the
+  // threshold. A draft with drift > threshold that the
+  // polisher could not improve (every call aborted) still
+  // publishes — the synthesized partial-failure review from
+  // the narrate stage is what reaches GitHub, polished or
+  // not. The polisher is best-effort, not a hard gate.
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
+  const deps = fakeDeps({
+    callOpenRouter: async () => {
+      throw Object.assign(new Error("aborted"), { name: "AbortError" });
+    },
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  // Final drift stays at the input drift (no successful
+  // iteration replaced it).
+  assert.ok(result.finalDrift > ctx.steMaxDrift);
+  // The runner still returns a Review — not throws, not
+  // null — so the workflow's downstream stages have
+  // something to post.
+  assert.ok(result.review);
+  assert.equal(result.review.summary, DIRTY_REVIEW.summary);
 });

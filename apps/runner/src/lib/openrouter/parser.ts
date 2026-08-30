@@ -5,6 +5,52 @@
 // shape" sanity check rejects the observed non-review shapes
 // (shell transcripts, raw error strings, tool-call hallucinations)
 // so the runner refuses to post garbage instead of polluting the PR.
+//
+// Three recovery paths handle the observed failure shapes:
+//
+//   1. Strict match: SUMMARY + INLINE + CONFIDENCE + END markers
+//      all present. Best path — lands the canonical shape.
+//
+//   2. No-opener recovery: the model forgot the "=== SUMMARY ==="
+//      opener but emitted the body + INLINE COMMENTS / CONFIDENCE /
+//      END markers. Treat everything before "=== INLINE COMMENTS ==="
+//      as the summary, strip a leading "parseError: ..." / "---"
+//      preamble, and let the shape guard decide. The 2026-08-28
+//      qubitquilt/boop#214 incident: minimax/minimax-m3 emitted a
+//      "parseError: no structured block" preamble then the review
+//      body then the rest of the markers, with no opener. Without
+//      this path the strict regex misses and the runner reports
+//      "no structured block".
+//
+//   3. Missing-END recovery: the agent SDK's stopWhen fires
+//      mid-tool-call and the model emits SUMMARY + INLINE +
+//      CONFIDENCE but never reaches `=== END ===`. The strict
+//      regex requires `=== END ===`; without this path the regex
+//      misses. Anchor on `=== CONFIDENCE ===` so we know the model
+//      got past the inline-comments section (a model that stopped
+//      before CONFIDENCE has not produced a block worth recovering).
+//
+// If all three miss, the parser reports `no structured block` and
+// the runner refuses to post anything.
+//
+//   4. Pre-matcher hallucination gate: when the model's entire
+//      completion is a tool-call wrapper (DeepSeek's DSML,
+//      Anthropic's tool_use, JSON-shaped function calls, etc.)
+//      with no `=== SUMMARY ===` opener, none of the three
+//      matchers fire and the parser falls through to "no
+//      structured block". The pre-matcher gate short-circuits
+//      the rejection with the specific hallucination reason so
+//      the run log makes the failure mode obvious. The 2026-08-29
+//      boop-214-v2-1 incident: deepseek-v4-7-flash emitted
+//      `<｜DSML｜tool_calls>...<｜DSML｜invoke name="run_command">...`
+//      as the entire completion; the strict regex found no
+//      `=== SUMMARY ===`, no-opener recovery found no
+//      `=== INLINE COMMENTS ===`, missing-end recovery found no
+//      `=== CONFIDENCE ===`, and the runner reported
+//      "no structured block" without ever surfacing "this was a
+//      tool-call wrapper". The pre-matcher gate attaches the
+//      specific reason on a rejection that previously looked
+//      identical to a genuinely empty completion.
 
 import type { Review } from "../../types.ts";
 
@@ -18,62 +64,316 @@ import type { Review } from "../../types.ts";
  * older models keep working.
  */
 export function parseReviewOutput(output: string): Review {
-  const summaryMatch = output.match(
-    /===\s*SUMMARY\s*===\s*([\s\S]*?)\s*===[\s\S]*?INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*(?:CONFIDENCE\s*===\s*([\s\S]*?)\s*===\s*)?END\s*===/i,
-  );
   // _rawLlmOutput is always populated so the artifact
   // (and any future debug surface) can recover the
   // model's exact text. For successful parses this is a
   // whole-output debug breadcrumb; for failed parses it's
   // the only signal of what the model tried to emit.
   const baseFields = { _rawLlmOutput: output } as const;
-  if (!summaryMatch) {
+
+  // Pre-matcher hallucination gate. When the model's entire
+  // completion is a tool-call wrapper with no structured
+  // block, the three matchers below all miss and the runner
+  // reports a generic "no structured block". Surface the
+  // specific hallucination reason here so the run log
+  // distinguishes a tool-call wrapper from a genuinely
+  // empty / mid-thought reply. The shape guard's
+  // tool-call check covers the same patterns but only
+  // runs when a block was extracted; this gate runs
+  // before any match attempt and applies to the raw output.
+  const hallucination = detectHallucinatedToolCall(output);
+  if (hallucination) {
     return {
       summary: "",
       inlineComments: [],
       confidence: "low",
-      parseError: "no structured block",
+      parseError: hallucination,
       ...baseFields,
     };
   }
 
-  const summary = (summaryMatch[1] || "").trim();
-  const inlineBlock = (summaryMatch[2] || "").trim();
-  const confidenceRaw = (summaryMatch[3] || "").trim().toLowerCase();
-
-  const shape = looksLikeReviewShape(summary);
-  if (!shape.ok) {
-    return {
-      summary: "",
-      inlineComments: [],
-      confidence: "low",
-      parseError: shape.reason,
-      ...baseFields,
-    };
+  const strict = matchStrictBlock(output);
+  if (strict) {
+    const summary = (strict.summary || "").trim();
+    const shape = looksLikeReviewShape(summary);
+    if (!shape.ok) {
+      return {
+        summary: "",
+        inlineComments: [],
+        confidence: "low",
+        parseError: shape.reason,
+        ...baseFields,
+      };
+    }
+    return finalizeReview(summary, strict.inlineBlock, strict.confidenceRaw, baseFields);
   }
 
+  // Recovery 1: the model omitted the "=== SUMMARY ===" opener.
+  // Treat everything before "=== INLINE COMMENTS ===" as the
+  // summary body, strip a leading "parseError: ..." / "---"
+  // preamble (the 2026-08-28 incident), and let the shape guard
+  // decide whether to land it.
+  const recovered = matchNoOpenerBlock(output);
+  if (recovered) {
+    const summary = stripRecoveryPreamble(recovered.summary);
+    const shape = looksLikeReviewShape(summary);
+    if (!shape.ok) {
+      return {
+        summary: "",
+        inlineComments: [],
+        confidence: "low",
+        parseError: shape.reason,
+        ...baseFields,
+      };
+    }
+    return finalizeReview(summary, recovered.inlineBlock, recovered.confidenceRaw, baseFields);
+  }
+
+  // Recovery 2: the agent SDK's stopWhen fires before the model
+  // emits `=== END ===`. The block is otherwise well-formed
+  // (SUMMARY + INLINE + CONFIDENCE all present). Land it. Anchor
+  // on `=== CONFIDENCE ===` so we know the model got past the
+  // inline-comments section.
+  const missingEnd = matchMissingEndBlock(output);
+  if (missingEnd) {
+    const summary = (missingEnd.summary || "").trim();
+    const shape = looksLikeReviewShape(summary);
+    if (!shape.ok) {
+      return {
+        summary: "",
+        inlineComments: [],
+        confidence: "low",
+        parseError: shape.reason,
+        ...baseFields,
+      };
+    }
+    return finalizeReview(summary, missingEnd.inlineBlock, missingEnd.confidenceRaw, baseFields);
+  }
+
+  return {
+    summary: "",
+    inlineComments: [],
+    confidence: "low",
+    parseError: "no structured block",
+    ...baseFields,
+  };
+}
+
+function matchStrictBlock(output: string): {
+  summary: string;
+  inlineBlock: string;
+  confidenceRaw: string;
+} | null {
+  const m = output.match(
+    /===\s*SUMMARY\s*===\s*([\s\S]*?)\s*===[\s\S]*?INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*(?:CONFIDENCE\s*===\s*([\s\S]*?)\s*===\s*)?END\s*===/i,
+  );
+  if (!m) return null;
+  return {
+    summary: m[1] || "",
+    inlineBlock: m[2] || "",
+    confidenceRaw: m[3] || "",
+  };
+}
+
+// matchNoOpenerBlock is the recovery path for the 2026-08-28
+// incident: a model emitted a "parseError: ..." preamble + the
+// review body + INLINE COMMENTS / CONFIDENCE / END markers with
+// no "=== SUMMARY ===" opener. The strict regex rejects this; the
+// recovery path treats everything before "=== INLINE COMMENTS ==="
+// as the summary. The shape guard (`looksLikeReviewShape`) is
+// what actually decides whether to land the recovered body, so a
+// junk preamble still gets rejected.
+function matchNoOpenerBlock(output: string): {
+  summary: string;
+  inlineBlock: string;
+  confidenceRaw: string;
+} | null {
+  const m = output.match(
+    /([\s\S]*?)\s*===\s*INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*(?:CONFIDENCE\s*===\s*([\s\S]*?)\s*===\s*)?END\s*===/i,
+  );
+  if (!m) return null;
+  // Require at least one of the post-INLINE markers to be present,
+  // otherwise this regex matches almost any text with "=== END ==="
+  // anywhere in it.
+  const hasConfidence = (m[3] || "").trim().length > 0;
+  const hasInlineBlock = (m[2] || "").trim().length > 0;
+  if (!hasConfidence && !hasInlineBlock) return null;
+  return {
+    summary: m[1] || "",
+    inlineBlock: m[2] || "",
+    confidenceRaw: m[3] || "",
+  };
+}
+
+// matchMissingEndBlock is the recovery path for the agent SDK
+// hitting stopWhen mid-tool-call. The model emits SUMMARY + INLINE
+// + CONFIDENCE markers but never reaches `=== END ===` because the
+// SDK intercepts with its final-response directive. Anchor on
+// `=== CONFIDENCE ===` so we know the model got past the
+// inline-comments section (a model that stopped before CONFIDENCE
+// has not produced a block worth recovering — the SUMMARY may be a
+// half-formed sentence).
+function matchMissingEndBlock(output: string): {
+  summary: string;
+  inlineBlock: string;
+  confidenceRaw: string;
+} | null {
+  const m = output.match(
+    /===\s*SUMMARY\s*===\s*([\s\S]*?)\s*===[\s\S]*?INLINE COMMENTS\s*===\s*([\s\S]*?)\s*===\s*CONFIDENCE\s*===\s*([\s\S]*?)\s*={0,3}\s*$/i,
+  );
+  if (!m) return null;
+  return {
+    summary: m[1] || "",
+    inlineBlock: m[2] || "",
+    confidenceRaw: m[3] || "",
+  };
+}
+
+// stripRecoveryPreamble trims the noise that some models emit before
+// the actual review body when they forget the "=== SUMMARY ==="
+// opener. The 2026-08-28 incident emitted
+// "parseError: no structured block\n---\n" at the top of its
+// completion; without this trim, that line ends up in the summary
+// posted to the PR. Drop:
+//   - leading blank lines
+//   - a leading line that exactly matches the parser's own error
+//     string ("parseError: <reason>")
+//   - a leading "---" separator line
+// The shape guard that runs after this trim is what stops a
+// non-review body from being posted; the trim only removes noise
+// we can identify unambiguously.
+function stripRecoveryPreamble(body: string): string {
+  let lines = body.split("\n");
+  while (lines.length > 0 && lines[0]!.trim() === "") {
+    lines.shift();
+  }
+  if (lines.length > 0 && /^parseError:\s+/.test(lines[0]!)) {
+    lines.shift();
+  }
+  while (lines.length > 0 && lines[0]!.trim() === "") {
+    lines.shift();
+  }
+  if (lines.length > 0 && lines[0]!.trim() === "---") {
+    lines.shift();
+  }
+  while (lines.length > 0 && lines[0]!.trim() === "") {
+    lines.shift();
+  }
+  return lines.join("\n").trim();
+}
+
+function finalizeReview(
+  summary: string,
+  inlineBlock: string,
+  confidenceRaw: string,
+  baseFields: { _rawLlmOutput: string },
+): Review {
   const inlineComments: Review["inlineComments"] = [];
   for (const rawLine of inlineBlock.split("\n")) {
     const line = rawLine.trim();
     if (!line) continue;
-    const m = line.match(/^(\S+?):(\d+):\s+(.*)$/);
-    if (!m) continue;
-    const refPath = m[1];
-    const lineStr = m[2];
-    const body = m[3];
+    // Two accepted shapes (boop-210-5 contract):
+    //   1. `path:line: body`     — legacy form
+    //   2. `id: path:line: body` — required form going forward;
+    //      `id` is the finding ID from the Findings table
+    //      (e.g., `B1`, `F2`, `O3`). The runner uses the id to
+    //      reconcile the inline with the table row, so the
+    //      table's File : Line cell mirrors the inline's path:line
+    //      (the author sees the inline on the diff).
+    //
+    // We accept both shapes for back-compat with older models
+    // that haven't been re-prompted, but the SKILL.md mandates
+    // shape #2 — see `What goes in INLINE COMMENTS`. Future
+    // runs after a fresh model update should drop shape #1
+    // and emit only `id: path:line: body`.
+    //
+    // The regex tries shape #2 first (id-prefixed); on miss
+    // it tries shape #1. We do not carry the id onto the
+    // parsed comment (the table has it), but we keep the
+    // findingId field on each parsed row for the reconciler
+    // to consume via inlineComments.find by path:line.
+    let refPath = "";
+    let lineStr = "";
+    let body = "";
+    let findingId: string | undefined;
+    const idMatch = line.match(/^([A-Za-z]+\d+):\s+(\S+?):(\d+):\s+(.*)$/);
+    if (idMatch) {
+      findingId = idMatch[1];
+      refPath = idMatch[2] || "";
+      lineStr = idMatch[3] || "";
+      body = idMatch[4] || "";
+    } else {
+      const m = line.match(/^(\S+?):(\d+):\s+(.*)$/);
+      if (!m) continue;
+      refPath = m[1] || "";
+      lineStr = m[2] || "";
+      body = m[3] || "";
+    }
     if (!refPath || !lineStr || body == null) continue;
     const lineNum = Number(lineStr);
     if (!Number.isInteger(lineNum) || lineNum < 1) continue;
-    inlineComments.push({ path: refPath, line: lineNum, body });
+    // Attach `findingId` so the reconciler can match by id
+    // first and fall back to position. The downstream
+    // pipeline (inlinesStage, postInlineComments) reads only
+    // path/line/body, so the extra field is invisible to
+    // production but useful for the reconciler + audit.
+    inlineComments.push({
+      path: refPath,
+      line: lineNum,
+      body,
+      ...(findingId ? { findingId } : {}),
+    });
   }
 
   const confidence: Review["confidence"] = ["high", "medium", "low"].includes(
-    confidenceRaw,
+    confidenceRaw.trim().toLowerCase(),
   )
-    ? (confidenceRaw as Review["confidence"])
+    ? (confidenceRaw.trim().toLowerCase() as Review["confidence"])
     : "medium";
 
   return { summary, inlineComments, confidence, parseError: null, ...baseFields };
+}
+
+// detectHallucinatedToolCall inspects the raw model output BEFORE
+// any structured-block match. When the model's entire completion
+// is a tool-call wrapper (DeepSeek's DSML, Anthropic's tool_use,
+// the [TOOL_CALL] bracket form, or a JSON-shaped function call)
+// with no `=== SUMMARY ===` opener, none of the three matchers
+// below would fire. The pre-matcher gate surfaces the specific
+// hallucination reason on a rejection that would otherwise look
+// identical to "the model produced nothing" — same as the
+// looksLikeReviewShape gate but applied to the raw output.
+//
+// Returns the parseError reason on detection, or null when the
+// output doesn't look like a tool-call wrapper. The boop-214-v2-1
+// incident: deepseek-v4-flash-0731 emitted the full DSML wrapper
+// as its completion (234 bytes); without this gate the runner
+// reported "no structured block" without ever naming the
+// hallucination pattern.
+function detectHallucinatedToolCall(output: string): string | null {
+  if (!output) return null;
+  // Same patterns the shape guard uses, applied to the raw
+  // output so a tool-call-only completion is rejected before
+  // any match attempt.
+  if (/<[｜|]DSML[｜|]/i.test(output)) {
+    return "tool-call hallucination: DeepSeek DSML wrapper";
+  }
+  if (/\[TOOL_CALL\]/i.test(output)) {
+    return "tool-call hallucination: [TOOL_CALL] wrapper";
+  }
+  if (/<tool[_-]?use[\s>]/i.test(output)) {
+    return "tool-call hallucination: <tool_use> wrapper";
+  }
+  if (/<\/?tool[_-]?call>/i.test(output)) {
+    return "tool-call hallucination: <tool_call> wrapper";
+  }
+  if (
+    /"name"\s*:\s*"[a-z_][a-z0-9_]*"\s*,\s*"arguments"\s*:/i.test(output) ||
+    /"function"\s*:\s*\{\s*"name"\s*:\s*"[a-z_][a-z0-9_]*"\s*,\s*"arguments"/i.test(output)
+  ) {
+    return "tool-call hallucination: JSON function-call wrapper";
+  }
+  return null;
 }
 
 // looksLikeReviewShape is the structure sanity check applied to the
@@ -104,7 +404,16 @@ function looksLikeReviewShape(s: string): { ok: true } | { ok: false; reason: st
     /"function"\s*:\s*\{\s*"name"\s*:\s*"[a-z_][a-z0-9_]*"\s*,\s*"arguments"/i.test(s) ||
     /<tool[_-]?use[\s>]/i.test(s) ||
     /<\/?tool[_-]?call>/i.test(s) ||
-    /\[TOOL_CALL\]/i.test(s)
+    /\[TOOL_CALL\]/i.test(s) ||
+    // DeepSeek's DSML tool-call markers. The model emits these
+    // even when no tools are enabled in the SDK call (a 2026-08-29
+    // boop-210-7 incident: deepseek-v4-flash-0731 emitted
+    // `<｜DSML｜tool_calls>\n<｜DSML｜invoke name="run_command">` as
+    // its entire completion, with no structured block). Without
+    // matching these the parser accepts the body as a real
+    // summary and the runner posts nonsense to the PR. The full
+    // grapheme `｜` is U+FF5C; the regex matches it byte-wise.
+    /<[｜|]DSML[｜|]/i.test(s)
   ) {
     return { ok: false, reason: "tool-call hallucination" };
   }

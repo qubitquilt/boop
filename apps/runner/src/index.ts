@@ -70,21 +70,51 @@ function makeDeps(
 ): Deps {
   const octokitSlot = new OctokitSlot();
   const statusCommentSlot = new StatusCommentSlot(ctx.statusCommentId);
+  // Log accumulator for the run.jsonl artifact. Every log
+  // call appends the JSON-encoded line so an operator
+  // reading the artifact 30 minutes later sees the exact
+  // call sequence (model, promptBytes, reasoning chunks,
+  // expert failures, etc.) without correlating stdout
+  // timestamps by hand. The accumulator is shared across
+  // both the structured logger (stdout) and the artifact
+  // writer (run.jsonl).
+  const runLog: string[] = [];
+  const wrapLog = (
+    level: "INFO" | "ERROR",
+  ): ((stage: string, msg: string, extra?: Record<string, unknown>) => void) =>
+    (stage, msg, extra) => {
+      const base = {
+        level,
+        stage,
+        msg,
+        pr: `${ctx.prOwner}/${ctx.prRepo}#${ctx.prNumber}`,
+        sha: ctx.prHeadSha,
+      };
+      const line = JSON.stringify({ ...base, ...(extra || {}) });
+      runLog.push(line);
+      if (level === "INFO") log.log(stage, msg, extra);
+      else log.errlog(stage, msg, extra);
+    };
+  // Wrapped loggers — every log line is also appended to
+  // runLog so the artifact carries run.jsonl alongside
+  // stdout.
+  const logInfo = wrapLog("INFO");
+  const logErr = wrapLog("ERROR");
   const patchStatusWithCtx = (stage: string, detail?: string) =>
     postStatus(stage, detail, statusCommentSlot.applyTo(ctx), {
-      log: log.log,
-      errlog: log.errlog,
+      log: logInfo,
+      errlog: logErr,
       octokit: octokitSlot.get(),
     });
   const postStatusWrapper = async (stage: string, detail?: string) => {
     if (!octokitSlot.isReady()) {
-      log.log("status", "skip (no octokit yet)", { stage });
+      logInfo("status", "skip (no octokit yet)", { stage });
       return;
     }
     await ensureStatusComment(
       octokitSlot.get(),
       ctx,
-      { log: log.log, errlog: log.errlog },
+      { log: logInfo, errlog: logErr },
       statusCommentSlot as unknown as { value: number | null },
       ctx.triggeredBy || null,
     );
@@ -106,8 +136,9 @@ function makeDeps(
       gitconfig: GITCONFIG_PATH,
     },
     cleanup: cleanup as unknown as Deps["cleanup"],
-    log: log.log,
-    errlog: log.errlog,
+    log: logInfo,
+    errlog: logErr,
+    runLog,
     setOctokit: (octokit: OctokitLike | null) => octokitSlot.set(octokit),
     getOctokit: () => octokitSlot.get(),
     currentCtx: () => statusCommentSlot.applyTo(ctx),
@@ -138,7 +169,39 @@ export async function run(
   } as unknown as Parameters<typeof createRtkAdapter>[0]);
   const deps: Deps = {
     ...makeDeps(ctx, log, cleanup),
+    // Merge the `env` argument into deps.env so seams that
+    // read deps.env (workflow.ts's BOOP_LOCAL_INSTALLATION_TOKEN
+    // gate, downstream SDK wrappers) see every BOOP_* var the
+    // caller passed. Without this, only the placeholder
+    // `{ OPENROUTER_API_KEY: "" }` from makeDeps is on
+    // deps.env, and any env-var seam we add in workflow.ts
+    // silently never fires in local mode. Production
+    // callers pass `process.env` here so this merge is a
+    // no-op in K8s.
+    env: { ...env, OPENROUTER_API_KEY: env.OPENROUTER_API_KEY ?? "" } as Deps["env"],
+    // Q3 2026 in-flight dispatch snapshot. When the env
+    // points at a file path, runExperts reads it on entry
+    // (skipping experts already completed by a prior attempt)
+    // and writes it back after each expert finishes. The
+    // review.ts CLI defaults this to <workdir>/expert-progress.json;
+    // production K8s sets BOOP_DISPATCH_SNAPSHOT_PATH to a
+    // Job-local path so a retried run picks up where the
+    // previous attempt crashed. Empty string disables the
+    // feature (runExperts becomes the pre-Q3 behaviour with
+    // no disk side effect).
+    ...(env.BOOP_DISPATCH_SNAPSHOT_PATH
+      ? { dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH }
+      : {}),
     ...(overrides as Partial<Deps>),
+    // Per-call timeout / step-cap overrides threaded into
+    // the SDK wrapper, walkthrough, experts, and narrator.
+    // The wrapper reads `stepCap` + `timeoutMs` off deps;
+    // walkthrough/experts read their own dedicated overrides
+    // off ctx. Centralising the env-var parsing here means
+    // an operator's BOOP_*_TIMEOUT_MS change reaches every
+    // call site without the per-call wiring chasing it.
+    stepCap: ctx.stepCap,
+    timeoutMs: ctx.opencodeTimeoutMs,
     rtk: rtkAdapter,
   };
   // Wire the default STE polisher loop into overrides so
@@ -161,11 +224,13 @@ export async function run(
   });
 
   // Per-agent model + temperature overrides from the
-  // runner-config ConfigMap. Missing file = no overrides,
-  // and every call site falls through to ctx.openrouterModel
-  // and the SDK's default temperature. Loaded once at boot;
+  // runner-config ConfigMap, with env vars (.env.local on
+  // a workstation, BOOP_AGENT_* on a Job) winning over the
+  // YAML values. Missing file = no overrides, and every
+  // call site falls through to ctx.openrouterModel and
+  // the SDK's default temperature. Loaded once at boot;
   // the call sites cache by closure, no per-call fs hit.
-  ctx.agentSettings = await loadAgentSettings(ctx, deps);
+  ctx.agentSettings = await loadAgentSettings(ctx, deps, env);
 
   // Surface the worst-case STE polisher loop budget at boot.
   // The loop is bounded by steMaxIterations * per-call timeout;

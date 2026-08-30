@@ -1,0 +1,121 @@
+// Tests for the project-rule severity escalator. The escalator
+// must promote findings whose bodies violate SKILL.md's
+// payload-emoji rule to Blocking, and leave everything else alone.
+
+import { test } from "bun:test";
+import assert from "node:assert/strict";
+import { escalateFindings } from "./rule_escalate.ts";
+import type { Finding } from "../types.ts";
+
+test("escalateFindings: emoji in code payload gets escalated to Blocking", () => {
+  // The boop-210 incident: a finding that calls out the 🐾
+  // emoji in `rateLimitReply`. The narrator downgraded it to
+  // Optional ("keep if intentional"); the escalator must
+  // promote it because the body violates SKILL.md's
+  // payload-emoji rule.
+  const findings: Finding[] = [
+    {
+      id: "O-1",
+      expert: "readability",
+      severity: "optional",
+      title: "emoji in reply body",
+      body:
+        "The reply body embeds a 🐾 emoji. Keep it if the voice is intentional, " +
+        "but the rest of the codebase keeps emoji in chrome, not payloads — " +
+        "a future localization pass will have to strip it. The reply is built " +
+        "via fmt.Sprintf so it ends up in the GitHub comment.",
+      path: "apps/receiver/internal/webhook/handler.go",
+      line: 789,
+    },
+  ];
+  const { findings: out, report } = escalateFindings(findings);
+  assert.equal(out.length, 1);
+  assert.equal(out[0]?.severity, "blocking");
+  assert.match(out[0]?.body || "", /SKILL\.md/);
+  assert.equal(report.escalated, 1);
+});
+
+test("escalateFindings: emoji in README is left alone (chrome is allowed)", () => {
+  const findings: Finding[] = [
+    {
+      id: "F-1",
+      expert: "readability",
+      severity: "follow-up",
+      title: "README header emoji",
+      body: "The README starts with a 🐾 emoji. This is chrome usage and is fine.",
+      path: "README.md",
+      line: 1,
+    },
+  ];
+  const { findings: out, report } = escalateFindings(findings);
+  assert.equal(out[0]?.severity, "follow-up");
+  assert.equal(report.escalated, 0);
+});
+
+test("escalateFindings: no emoji in body — left alone", () => {
+  const findings: Finding[] = [
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "magic number",
+      body: "The literal 50 should be a constant. The function calls return fmt.Sprintf elsewhere.",
+      path: "apps/receiver/internal/webhook/handler.go",
+      line: 42,
+    },
+  ];
+  const { findings: out, report } = escalateFindings(findings);
+  assert.equal(out[0]?.severity, "follow-up");
+  assert.equal(report.escalated, 0);
+});
+
+test("escalateFindings: emoji without code-path context is left alone", () => {
+  // Emoji in a body that is not on a code path's payload —
+  // e.g., a config / docs path.
+  const findings: Finding[] = [
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "config doc has emoji",
+      body: "The 🐾 emoji in this config description is fine because it is documentation.",
+      path: "apps/k8s/base/runner-config/skills/boop/SKILL.md",
+      line: 1,
+    },
+  ];
+  const { findings: out, report } = escalateFindings(findings);
+  assert.equal(out[0]?.severity, "follow-up");
+  assert.equal(report.escalated, 0);
+});
+
+test("escalateFindings: existing Blocking findings pass through unchanged", () => {
+  const findings: Finding[] = [
+    {
+      id: "B-1",
+      expert: "readability",
+      severity: "blocking",
+      title: "real bug",
+      body: "No emoji here, just a real bug.",
+      path: "apps/receiver/internal/store/installations.go",
+      line: 191,
+    },
+  ];
+  const { findings: out, report } = escalateFindings(findings);
+  assert.equal(out[0]?.severity, "blocking");
+  assert.equal(out[0]?.body, "No emoji here, just a real bug.");
+  assert.equal(report.escalated, 0);
+});
+
+test("escalateFindings: missing fields are passed through", () => {
+  const findings: Finding[] = [
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "no path",
+      body: "some body",
+    },
+  ];
+  const { findings: out } = escalateFindings(findings);
+  assert.equal(out[0]?.severity, "follow-up");
+});
