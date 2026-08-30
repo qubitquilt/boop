@@ -1075,12 +1075,60 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     // The summary stage still fires (the summary body
     // is non-empty), the inlines stage fires (comments
     // are populated), and the review reaches GitHub.
+    //
+    // Two failure modes converge here:
+    //
+    //   1. The SDK throws (HTTP402, network, abort). The
+    //      catch below synthesises a partial-failure
+    //      Review from the findings. Pre-fix the catch
+    //      returned an empty Review with parseError set
+    //      and the summary gate rejected it (the
+    //      boop-214-v2-6 incident).
+    //
+    //   2. The SDK returns cleanly (code 0, killed=false)
+    //      but parseReviewOutput could not extract a
+    //      structured block — the model emitted a
+    //      think-aloud sentence and stopped. The
+    //      orchestrator returns a Review with parseError
+    //      set and summary:"". Without the throw below,
+    //      the empty summary passes through to the macro
+    //      summary gate, which rejects the run before the
+    //      inlines stage can post the experts' valid
+    //      findings (the boop-214-v2-9 incident: 8 valid
+    //      findings, 0 posted). Routing the parse-failure
+    //      case into the same synthesis path makes the
+    //      run durable: the findings ship to GitHub
+    //      alongside a summary that names the failure
+    //      mode and a low confidence rating.
     try {
       state.review = await defaultRunOpenCodeSkill(
         state.openrouterApiKey || "",
         narrateCtx,
         depsForNarrate,
       );
+      const returned = state.review;
+      if (returned && (returned.parseError || !returned.summary)) {
+        const reason = returned.parseError || "summary empty";
+        const sizes = returned._rawLlmOutput
+          ? `stdout=${returned._rawLlmOutput.length}`
+          : "stdout=0";
+        const err = new Error(
+          `narrator parse failed (${reason}; ${sizes})`,
+        );
+        // Error.name is a non-writable own property in V8; a
+        // plain assignment is a no-op. Use defineProperty so
+        // buildNarratorFailureReview's `errorName` field and
+        // the narrate errlog both surface "NarratorParseError"
+        // and an operator can grep for it. The boop-214-v2-9
+        // incident was hard to distinguish from a generic empty
+        // completion; this name is the search hook.
+        Object.defineProperty(err, "name", {
+          value: "NarratorParseError",
+          writable: true,
+          configurable: true,
+        });
+        throw err;
+      }
     } catch (err) {
       const failedExperts = state.failedExperts || [];
       deps.errlog("narrate", "narrator failed; synthesising partial-failure review", {

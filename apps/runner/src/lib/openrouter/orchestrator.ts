@@ -130,6 +130,41 @@ export async function runOpenCodeSkill(
   // ste-lint-mechanical stage log line and on the
   // dashboard's STE polish panel.
 
+  // Parse-failure enrichment. A model that emits reasoning
+  // content much larger than its visible summary is a distinct
+  // failure mode from a genuinely ordinary parse failure. The
+  // boop-214-v2-9 incident: minimax/minimax-m3 produced 23K
+  // chars of reasoning and 92 bytes of stdout (250× ratio)
+//   before stopping — the model decided it was done. The
+//   boop-214-v2-10 incident: 8334 bytes of stdout wrapped in a
+//   [TOOL_CALL] wrapper plus 29K chars of reasoning (3.5×
+//   ratio) — the model ran out of output budget before
+//   emitting the structured block. Both shapes are "reasoning
+//   dominated" and both benefit from a parseError that names
+//   the stdout/reasoning sizes so an operator can grep
+//   run.jsonl for the specific incident rather than the
+//   generic "no structured block".
+//
+// The signature is `reasoningLen >= 5000 && reasoningLen >=
+// 2 * text.length` — generous enough to catch both the v2-9
+//   mid-thought stop and the v2-10 output-budget exhaustion,
+//   strict enough to skip a normal long-summary parse failure
+//   where reasoning is comparable to the visible text. Any
+//   ratio below 2× keeps the parser's original reason so the
+//   augmentation stays a useful search hook instead of a
+//   label that fires on every parse failure.
+  if (review.parseError) {
+    const text = callResult.text || "";
+    const reasoningLen = Array.isArray(callResult.reasoning)
+      ? callResult.reasoning.reduce((n, s) => n + s.length, 0)
+      : 0;
+    const reasoningDominated =
+      reasoningLen >= 5000 && reasoningLen >= text.length * 2;
+    if (reasoningDominated) {
+      review.parseError = `narrator stopped mid-thought (${review.parseError}; stdout=${text.length} bytes, reasoning=${reasoningLen} chars)`;
+    }
+  }
+
   deps.log("opencode", "exit", {
     killed: false,
     timeoutMs: 0,
