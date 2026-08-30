@@ -557,26 +557,59 @@ function make402Error(retryAfter?: string): Error {
 }
 
 test("callOpenRouter retries on 402 in_flight_budget_exhausted (Retry-After honoured)", async () => {
-  // First call: 402 with Retry-After: 1. Second call: success.
-  // The retry must happen, the call must succeed, and the
-  // fake should have been invoked exactly twice.
+  // First call: 402 with Retry-After: 3 (3000ms). Second
+  // call: success. The retry must happen, the call must
+  // succeed, and the fake should have been invoked exactly
+  // twice.
+  //
+  // We pin backoffMax high enough that the exponential
+  // fallback (~1000ms ±25% jitter on attempt 0) and the
+  // Retry-After path (3000ms) produce distinctly different
+  // waits, then assert on the logged waitMs so deleting
+  // the Retry-After parsing would actually fail this test.
   let calls = 0;
   const response = makeAssistantResponse({ content: "after retry" });
   const callModel = async () => {
     calls++;
-    if (calls === 1) throw make402Error("1");
+    if (calls === 1) throw make402Error("3");
     return makeFakeCallModel({ response }).fn({}, {});
   };
-  // Tighten the backoff ceiling so the test runs fast.
+  const logged: Array<{ stage: string; msg: string; fields: Record<string, unknown> }> = [];
   const result = await callOpenRouter("p", {
     ...baseDeps(),
     callModel: callModel as unknown as typeof callModel,
     maxRetries: 3,
     retryBackoffMinMs: 0,
-    retryBackoffMaxMs: 100,
+    retryBackoffMaxMs: 5000,
+    log: (stage, msg, fields) => {
+      logged.push({
+        stage,
+        msg,
+        fields: (fields || {}) as Record<string, unknown>,
+      });
+    },
   });
   assert.equal(calls, 2, "retried once after 402 then succeeded");
   assert.equal(result.text, "after retry");
+  // The Retry-After path returns 3000ms (only floored by
+  // retryBackoffMinMs, not clamped to retryBackoffMaxMs — see
+  // F-4 in the boop-214-v2-12 review). The exponential
+  // fallback would yield ~1000ms ±25% jitter, capped at
+  // 5000ms. The retry-after log line is the only way to
+  // observe the chosen wait, so we filter on msg.
+  const retryLog = logged.find((l) => l.msg === "retry-after backoff");
+  assert.ok(retryLog, "expected a 'retry-after backoff' log line");
+  assert.equal(retryLog!.stage, "openrouter");
+  assert.equal(
+    retryLog!.fields.retryAfterMs,
+    3000,
+    "retry-after header should parse to 3000ms (3 seconds)",
+  );
+  assert.equal(
+    retryLog!.fields.waitMs,
+    3000,
+    "computeBackoffMs should honor the server's 3000ms wait verbatim",
+  );
 });
 
 test("callOpenRouter retries on 429 too (not just 402)", async () => {
@@ -2238,6 +2271,20 @@ function makeSdkDeps(callResult, callError) {
         text: callResult.text,
         usage: callResult.usage,
         model: callResult.model,
+        // Forward optional CallResult fields when the test
+        // exercises paths that read them (stepCount for
+        // buildTelemetry, reasoning for the mid-thought
+        // parseError augmentation). `durationMs` defaults
+        // to 0 when omitted — existing tests don't read it.
+        ...(typeof callResult.stepCount === "number"
+          ? { stepCount: callResult.stepCount }
+          : {}),
+        ...(typeof callResult.durationMs === "number"
+          ? { durationMs: callResult.durationMs }
+          : {}),
+        ...(Array.isArray(callResult.reasoning)
+          ? { reasoning: callResult.reasoning }
+          : {}),
         ...opts,
         _args: opts,
       };
@@ -2377,6 +2424,125 @@ test("runOpenCodeSkill throws when the stripped model is empty", async () => {
   await assert.rejects(
     () => runOpenCodeSkill("api-key", { ...SDK_BASE_CTX, openrouterModel: "openrouter/" }, deps),
     /OPENROUTER_MODEL is unset or empty/,
+  );
+});
+
+test("runOpenCodeSkill augments parseError with stdout + reasoning sizes when reasoning dominates stdout", async () => {
+  // Q3 2026: minimax/minimax-m3 on qubitquilt/boop#214 (run
+  // boop-214-v2-9) emitted 23K chars of reasoning and a 92-byte
+  // mid-thought stdout before stopping. The base parser reports
+  // "no structured block" — the same message a genuinely empty
+  // completion produces, which makes the failure mode hard to
+  // triage from run.jsonl alone. The orchestrator now augments
+  // the parseError with the stdout/reasoning sizes so a search
+  // hits the specific "model stopped mid-thought" pattern rather
+  // than the generic "no structured block". The signature is
+  // "reasoning dominated" (reasoning ≥5KB and ≥5× stdout) rather
+  // than "tiny stdout", so the augmentation also catches the
+  // model-ran-out-of-output-budget case where the visible
+  // summary is multi-KB but the reasoning still dominates.
+  const thinkAloudText =
+    "I have enough context to write the review. Let me now look at a couple more critical pieces:";
+  const reasoning = ["x".repeat(6000)];
+  const deps = makeSdkDeps({
+    text: thinkAloudText,
+    usage: { prompt_tokens: 22769, completion_tokens: 5760, cost: 0.0276 },
+    model: "minimax/minimax-m3",
+    stepCount: 2,
+    durationMs: 1000,
+    reasoning,
+  });
+  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  assert.ok(review.parseError, "expected a parseError on the returned Review");
+  assert.match(
+    review.parseError,
+    /narrator stopped mid-thought/,
+    "expected the mid-thought annotation in the parseError",
+  );
+  assert.match(review.parseError, /stdout=\d+ bytes/);
+  assert.match(review.parseError, /reasoning=\d+ chars/);
+});
+
+test("runOpenCodeSkill augments parseError when reasoning dominates a multi-KB stdout (output-budget exhaustion)", async () => {
+  // The v2-10 incident: the model emitted an 8334-byte
+  // summary wrapped in [TOOL_CALL] markers plus 29K chars of
+  // reasoning. The parse failed (tool-call wrapper) but
+  // reasoning was 3.5× stdout, above the 2× threshold the
+  // augmentation requires. The augmentation now catches this
+  // case too so the operator sees the reasoning/stdout split
+  // when investigating a tool-call wrapper failure on a
+  // reasoning-heavy model.
+  const toolCallWrapped = "[TOOL_CALL]\n" + "x".repeat(8000) + "\n[/TOOL_CALL]";
+  const reasoning = ["x".repeat(29000)];
+  const deps = makeSdkDeps({
+    text: toolCallWrapped,
+    usage: { prompt_tokens: 67818, completion_tokens: 9197, cost: 0.015 },
+    model: "minimax/minimax-m3",
+    stepCount: 1,
+    durationMs: 5000,
+    reasoning,
+  });
+  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  assert.ok(review.parseError);
+  assert.match(
+    review.parseError,
+    /narrator stopped mid-thought/,
+    "expected the augmentation when reasoning is ≥2× stdout (output-budget exhaustion shape)",
+  );
+});
+
+test("runOpenCodeSkill does NOT augment parseError when reasoning is short (small-PR ordinary parse failure)", async () => {
+  // A small PR with no reasoning still parses-or-fails on the
+  // raw text. The augmentation only fires when reasoning is
+  // ≥5KB and ≥5× stdout — the signature of "model decided it
+  // was done before writing the review" or "model ran out of
+  // output budget". A short-reasoning parse failure is a
+  // different bug and keeps the parser's original reason so
+  // the run log is not misleading.
+  const deps = makeSdkDeps({
+    text: "garbled output with no markers at all",
+    usage: { prompt_tokens: 100, completion_tokens: 5, cost: 0.001 },
+    model: "minimax/minimax-m3",
+    stepCount: 1,
+    durationMs: 500,
+    reasoning: ["x".repeat(20)],
+  });
+  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  assert.ok(review.parseError, "expected a parseError");
+  assert.doesNotMatch(
+    review.parseError,
+    /narrator stopped mid-thought/,
+    "short-reasoning parse failures should keep the original reason",
+  );
+});
+
+test("runOpenCodeSkill does NOT augment parseError when stdout matches reasoning (well-formed but failed parse)", async () => {
+  // A real review-shaped output that happens to fail parse
+  // (e.g., a long summary that is missing the END marker) is
+  // not a "mid-thought" failure — the model wrote a coherent
+  // summary, it just missed a marker. The augmentation must
+  // not fire here, otherwise a routine recovery-path parse
+  // failure gets mislabeled as a mid-thought stop. The 2×
+  // ratio gate keeps a near-equal reasoning/stdout split
+  // (a real thinking pass that produced roughly the same
+  // amount of visible text as reasoning) in the "ordinary
+  // parse failure" bucket.
+  const longSummary = "x".repeat(8000);
+  const reasoning = ["x".repeat(8000)];
+  const deps = makeSdkDeps({
+    text: longSummary,
+    usage: { prompt_tokens: 1000, completion_tokens: 1000, cost: 0.01 },
+    model: "minimax/minimax-m3",
+    stepCount: 1,
+    durationMs: 500,
+    reasoning,
+  });
+  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  assert.ok(review.parseError);
+  assert.doesNotMatch(
+    review.parseError,
+    /narrator stopped mid-thought/,
+    "stdout ≈ reasoning should NOT trigger the mid-thought augmentation",
   );
 });
 

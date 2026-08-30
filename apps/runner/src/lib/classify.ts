@@ -295,9 +295,14 @@ async function readDiffFingerprint(
       { cwd: repoDir, maxBuffer: 1024 },
     );
     shortstat = statOut.trim();
-  } catch {
+  } catch (err) {
     // shortstat failure is non-fatal — the filenames alone
-    // are enough for the classifier to make a guess.
+    // are enough for the classifier to make a guess. Log so
+    // an operator can distinguish "no diff stats available"
+    // from "we didn't ask for them".
+    deps.log?.("classify", "git diff --shortstat failed; proceeding with filenames only", {
+      err: String(err instanceof Error ? err.message : err),
+    });
     shortstat = "";
   }
   return { title, files: files.slice(0, CLASSIFY_MAX_FILE_NAMES), shortstat };

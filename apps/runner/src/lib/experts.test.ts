@@ -11,6 +11,7 @@ import {
   gather,
   defaultNarrate,
   placeholderNarrate,
+  buildNarratorFailureReview,
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
@@ -1188,4 +1189,215 @@ test("runExperts tolerates a corrupt snapshot file (starts fresh)", async (t) =>
     for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
     Object.assign(EXPERT_POOL, original);
   }
+});
+
+test("runExperts parses expert output wrapped in prose + a ```json fence (boop-214-v2-11)", async () => {
+  // The boop-214-v2-11 incident: z-ai/glm-5.2 returned its
+  // findings JSON inside a markdown code fence with leading
+  // analysis prose ("Based on my analysis, here are my
+  // findings: ```json { ... } ```"). The pre-fix stripJsonFence
+  // only handled a pure-form fence occupying the entire
+  // response, so parseExpertResponse fell through to the
+  // unparsed-fallback path and emitted a single `<expert>
+  // (unparsed response)` finding whose body was the entire
+  // response. The kill-filter then rejected it (no path:line)
+  // and the narrator saw zero findings — a non-trivial PR was
+  // reported as "No blocking issues found" with confidence
+  // high.
+  //
+  // Post-fix: stripJsonFence falls through three strategies
+  // (pure-form, prose-prefixed fence, bare JSON in prose) and
+  // parseExpertResponse extracts the real findings from the
+  // fenced JSON. The test pins the v2-11 reproduction so the
+  // regression cannot return.
+  const v2_11_response =
+    "Based on my analysis, here are my findings:\n\n" +
+    "```json\n" +
+    "{\n" +
+    '  "findings": [\n' +
+    '    {\n' +
+    '      "id": "F-1",\n' +
+    '      "severity": "follow-up",\n' +
+    '      "title": "Retry loop reuses a single AbortController",\n' +
+    '      "body": "The comment at line 197 says each attempt gets its own AbortController but the code creates one controller and reuses it across all attempts.",\n' +
+    '      "path": "apps/runner/src/lib/openrouter/sdk.ts",\n' +
+    '      "line": 197\n' +
+    "    },\n" +
+    '    {\n' +
+    '      "id": "F-2",\n' +
+    '      "severity": "follow-up",\n' +
+    '      "title": "isRetryableStatus does not retry transient network errors",\n' +
+    '      "body": "Network-layer failures carry no HTTP status code, so they fall through as non-retryable.",\n' +
+    '      "path": "apps/runner/src/lib/openrouter/sdk.ts",\n' +
+    '      "line": 224\n' +
+    "    }\n" +
+    "  ]\n" +
+    "}\n" +
+    "```";
+  const deps = {
+    callOpenRouter: async () => ({
+      text: v2_11_response,
+      model: "z-ai/glm-5.2",
+      usage: { prompt_tokens: 100, completion_tokens: 200, cost: 0.001 },
+      stepCount: 1,
+    }),
+    fs: {
+      readFile: async () => "# test lens\nYou are a test expert. Return JSON {findings:[]}.",
+    },
+    paths: { configSrc: "/tmp/boop-runner" },
+    postStatus: async () => {},
+    env: { OPENROUTER_API_KEY: "test-key" },
+    log: () => {},
+    errlog: () => {},
+  };
+  // regression-hunter is a real expert with a lens mapping;
+  // defaultExpert reads deps.callOpenRouter (drives the
+  // fenced response), not the registry's expert function.
+  const ctx = { openrouterModel: "z-ai/glm-5.2" };
+  const { findings } = await runExperts(["regression-hunter"], ctx, deps, {});
+  // The two real findings survived the parse.
+  assert.equal(findings.length, 2, `expected 2 findings from the fenced response, got ${findings.length}`);
+  assert.equal(findings[0].id, "F-1");
+  assert.equal(findings[0].expert, "regression-hunter");
+  assert.equal(findings[0].path, "apps/runner/src/lib/openrouter/sdk.ts");
+  assert.equal(findings[0].line, 197);
+  assert.equal(findings[1].id, "F-2");
+  assert.equal(findings[1].line, 224);
+  // Neither finding is the unparsed-fallback sentinel.
+  for (const f of findings) {
+    assert.doesNotMatch(f.id, /unparsed/);
+    assert.doesNotMatch(f.title, /unparsed/);
+  }
+});
+
+// --- buildNarratorFailureReview (boop-214-v2-6 safety net) --------------
+//
+// The boop-214-v2-6 incident had the narrator return 402 mid-
+// call after the experts already produced 4 valid findings. Pre-
+// fix: the runner threw, the summary gate rejected the empty
+// summary, the inlines stage never ran, and the author saw no
+// review. Post-fix: buildNarratorFailureReview synthesizes a
+// Review from the findings + the narrator error so the inlines
+// stage posts the findings and the summary stage posts a body
+// that names the failure mode. Confidence is always `low`
+// (QUB-1 contract).
+
+test("buildNarratorFailureReview projects findings with path:line into inlineComments", () => {
+  const findings = [
+    {
+      id: "F-1",
+      expert: "regression-hunter",
+      severity: "blocking",
+      title: "Retry loop reuses a single AbortController",
+      body: "Each attempt should get its own controller.",
+      path: "apps/runner/src/lib/openrouter/sdk.ts",
+      line: 197,
+    },
+    {
+      id: "F-2",
+      expert: "test-quality",
+      severity: "follow-up",
+      title: "Retry-After test does not prove Retry-After is honored",
+      body: "Set retryBackoffMaxMs high enough to differentiate paths.",
+      path: "apps/runner/src/lib/openrouter.test.ts",
+      line: 559,
+    },
+  ];
+  const err = Object.assign(new Error("narrator-402"), {
+    name: "PaymentRequiredResponseError",
+  });
+  const review = buildNarratorFailureReview(findings, err, false, [], "");
+  assert.equal(review.confidence, "low", "narrator failure must post confidence=low");
+  assert.equal(review.inlineComments.length, 2);
+  assert.equal(review.inlineComments[0].path, "apps/runner/src/lib/openrouter/sdk.ts");
+  assert.equal(review.inlineComments[0].line, 197);
+  assert.match(review.inlineComments[0].body, /\[regression-hunter\]/);
+  assert.match(review.inlineComments[1].body, /\[test-quality\]/);
+  // The summary body names the narrator error so the author
+  // sees the failure mode.
+  assert.match(review.summary, /Narrator error/);
+  assert.match(review.summary, /PaymentRequiredResponseError/);
+  assert.match(review.summary, /narrator-402/);
+  assert.match(review.summary, /## Findings/);
+  assert.match(review.summary, /F-1/);
+  assert.match(review.summary, /F-2/);
+  // parseError pins the failure mode for downstream telemetry.
+  assert.match(review.parseError || "", /narrator-sdk-failed/);
+});
+
+test("buildNarratorFailureReview routes orphan findings (no path:line) into the summary table", () => {
+  const findings = [
+    {
+      id: "F-1",
+      expert: "design-pattern",
+      severity: "follow-up",
+      title: "Snapshot shape couples resume to f.expert field",
+      body: "Should partition by expert name at write time.",
+      path: "apps/runner/src/lib/experts.ts",
+      line: 401,
+    },
+    {
+      id: "O-1",
+      expert: "error-handling",
+      severity: "optional",
+      title: "readDiffFingerprint shortstat failure silently swallowed",
+      body: "Operator has no signal.",
+      // No path/line — orphan.
+    },
+  ];
+  const err = new Error("boom");
+  const review = buildNarratorFailureReview(findings, err, false, [], "");
+  assert.equal(review.inlineComments.length, 1, "only the anchored finding becomes an inline");
+  assert.equal(review.inlineComments[0].path, "apps/runner/src/lib/experts.ts");
+  assert.equal(review.inlineComments[0].line, 401);
+  // The orphan finding still shows up in the summary so
+  // the audit material is preserved.
+  assert.match(review.summary, /O-1/);
+  assert.match(review.summary, /Findings without an inline anchor/);
+});
+
+test("buildNarratorFailureReview lists failed experts in the summary when provided", () => {
+  const err = new Error("narrator 429");
+  const failedExperts = [
+    { name: "regression-hunter", err: new Error("402 in_flight_budget_exhausted") },
+    { name: "test-quality", err: new Error("timeout after 900s") },
+  ];
+  const review = buildNarratorFailureReview([], err, false, failedExperts, "");
+  assert.equal(review.confidence, "low");
+  assert.equal(review.inlineComments.length, 0);
+  assert.match(review.summary, /Failed experts/);
+  assert.match(review.summary, /regression-hunter/);
+  assert.match(review.summary, /test-quality/);
+  assert.match(review.summary, /402 in_flight_budget_exhausted/);
+});
+
+test("buildNarratorFailureReview includes walkthrough audit material when non-empty", () => {
+  const err = new Error("narrator aborted");
+  const walkthrough = "Walkthrough: reviewed 14 files; expert dispatch returned 3 findings.";
+  const review = buildNarratorFailureReview([], err, false, [], walkthrough);
+  assert.match(review.summary, /Walkthrough \(audit material\)/);
+  assert.match(review.summary, /expert dispatch returned 3 findings/);
+});
+
+test("buildNarratorFailureReview coerces non-Error err values into a string", () => {
+  // Defensive: the caller might pass a string, a plain
+  // object, or null/undefined. The Review shape must stay
+  // well-formed.
+  const findings = [
+    {
+      id: "F-1",
+      expert: "regression-hunter",
+      severity: "blocking",
+      title: "x",
+      body: "y",
+      path: "apps/x.ts",
+      line: 1,
+    },
+  ];
+  const reviewString = buildNarratorFailureReview(findings, "narrator refused", false, [], "");
+  assert.match(reviewString.summary, /narrator refused/);
+  const reviewObj = buildNarratorFailureReview(findings, { code: 500 }, false, [], "");
+  assert.match(reviewObj.summary, /\[object Object\]|500/);
+  const reviewNull = buildNarratorFailureReview(findings, null, false, [], "");
+  assert.match(reviewNull.summary, /unknown error/);
 });

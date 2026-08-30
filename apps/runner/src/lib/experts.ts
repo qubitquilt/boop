@@ -180,18 +180,27 @@ async function defaultExpert(
 ): Promise<ExpertResult> {
   const lensFile = EXPERT_TO_LENS[name];
   if (!lensFile) {
-    // Graceful skip rather than throw. The dispatcher (runExperts)
-    // treats a missing-lens result as zero findings and the
-    // workflow continues with whatever the other experts return.
-    // Pre-fix: this throw aborted the whole dispatch on a
-    // misconfigured registry, losing findings from experts that
-    // did succeed. The runner log records the skip so the
-    // dashboard can surface it as a routing config gap.
-    deps.log?.("expert", `${name} skipped: no lens file mapped`, {
-      expert: name,
-      registry: "EXPERTS in lib/experts/registry.ts",
-    });
-    return { findings: [], telemetry: null };
+    // Throw rather than return a successful-shaped zero-
+    // findings result. `pickExperts` filters unmapped
+    // experts at dispatch-pick time, so the main flow
+    // never hits this path. But a direct call to
+    // runExperts (e.g. meta-reviewer's reDispatch), a
+    // registry mutation between pick and dispatch, or an
+    // override pointing `defaultExpert` at an unmapped
+    // name can bypass that filter. Returning
+    // `{ findings: [], telemetry: null }` from this path
+    // made the expert look successful: it never entered
+    // `runExperts.failed`, so `placeholderNarrate` saw an
+    // empty `failedExperts` and could post
+    // `confidence: "high"` despite no actual audit
+    // running. The boop-214-v2-4 incident had exactly
+    // this shape: an expert's lens file went missing
+    // (lens: null) and the review read as an approval.
+    // Throwing routes the expert into `runExperts.failed`
+    // via the dispatch's catch handler so
+    // `placeholderNarrate` fires the partial-failure
+    // variant.
+    throw new Error(`expert ${name} has no lens file mapped`);
   }
   const configSrc = deps?.paths?.configSrc || "/home/opencode/.config/opencode";
   const lensPath = `${configSrc}/skills/boop/agents/${lensFile}.md`;
@@ -208,9 +217,9 @@ async function defaultExpert(
   // file reads + git diffs) doesn't hit the timeout. The env
   // override (BOOP_EXPERT_TIMEOUT_MS) wins when present;
   // loadConfig floors it at 1_000 ms so a fat-fingered value
-  // can't silently kill the run. Expert pool runs in parallel
-  // (Promise.all in runExperts), so wall time is bounded by
-  // the slowest expert, not the sum.
+  // can't silently kill the run. Expert pool runs sequentially
+  // (for-await in runExperts), so wall time is bounded by
+  // the sum of all expert times.
   const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
   const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
   const expertTools = buildAgentTools(ctx, deps);
@@ -363,11 +372,29 @@ export async function runExperts(
   // best-effort: a corrupt or missing file is treated as
   // empty. The runner's local-review artifact writer
   // surfaces this same file as `expert-progress.json`.
+  //
+  // `findingsByExpert` partitions findings by expert name so
+  // the resume path can reconstruct each expert's result
+  // without re-filtering the flat list — important because
+  // findings without an `f.expert` field (e.g. third-party
+  // expert overrides that don't run through `defaultExpert`)
+  // would otherwise be silently re-attributed to whichever
+  // expert is being looked up. The flat `findings` field is
+  // kept for backward compatibility with older snapshots.
   const snapshot = await readDispatchSnapshot(deps);
   const completedSet = new Set(snapshot.completed);
   const findings: Finding[] = [...snapshot.findings];
   const lensTelemetry: LensTelemetry[] = [...snapshot.lensTelemetry];
   const failed: Array<{ name: string; err: unknown }> = [...snapshot.failed];
+  const findingsByExpert: Record<string, Finding[]> = Object.fromEntries(
+    Object.entries(snapshot.findingsByExpert || {}),
+  );
+  for (const f of findings) {
+    if (!f || !f.expert) continue;
+    const bucket = findingsByExpert[f.expert] || [];
+    bucket.push(f);
+    findingsByExpert[f.expert] = bucket;
+  }
   const results: Array<{ name: string; ok: boolean; err?: unknown; result?: unknown }> = [];
 
   // Q3 2026 dispatch shape: sequential, NOT parallel.
@@ -393,12 +420,20 @@ export async function runExperts(
       });
       // Reconstruct a "successful" results entry from the
       // snapshot so downstream accounting (counts, telemetry
-      // shaping) stays accurate.
+      // shaping) stays accurate. Use the per-expert
+      // findings map rather than filtering the flat
+      // findings list — a finding without `f.expert` would
+      // otherwise leak into whichever expert is being
+      // looked up (silent cross-attribution across
+      // experts).
+      const expertFindings = findingsByExpert[name] || [];
       const telemetry = lensTelemetry.find((t) => t.lens === name);
       results.push({
         name,
         ok: true,
-        result: telemetry ? { findings: findings.filter((f) => f.expert === name), telemetry } : { findings: findings.filter((f) => f.expert === name) },
+        result: telemetry
+          ? { findings: expertFindings, telemetry }
+          : { findings: expertFindings },
       });
       continue;
     }
@@ -413,6 +448,7 @@ export async function runExperts(
       await writeDispatchSnapshot(deps, {
         completed: [...completedSet, name],
         findings,
+        findingsByExpert,
         lensTelemetry,
         failed,
       });
@@ -434,7 +470,11 @@ export async function runExperts(
         : Array.isArray((res as ExpertResult).findings)
           ? (res as ExpertResult).findings
           : [];
-      if (expertFindings.length > 0) findings.push(...expertFindings);
+      if (expertFindings.length > 0) {
+        findings.push(...expertFindings);
+        if (!findingsByExpert[name]) findingsByExpert[name] = [];
+        findingsByExpert[name].push(...expertFindings);
+      }
       if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
         const t = (res as ExpertResult).telemetry as Partial<LensTelemetry> | null;
         if (t) {
@@ -456,6 +496,7 @@ export async function runExperts(
       await writeDispatchSnapshot(deps, {
         completed: [...completedSet],
         findings,
+        findingsByExpert,
         lensTelemetry,
         failed,
       });
@@ -475,6 +516,7 @@ export async function runExperts(
       await writeDispatchSnapshot(deps, {
         completed: [...completedSet, name],
         findings,
+        findingsByExpert,
         lensTelemetry,
         failed,
       });
@@ -528,6 +570,12 @@ export type DispatchSnapshot = {
   // through retries so the final review isn't missing the
   // ones that ran before the crash.
   findings: Finding[];
+  // Findings partitioned by expert name. Lets the resume
+  // path reconstruct per-expert results without
+  // re-filtering the flat list (which would silently
+  // re-attribute findings without `f.expert`). Kept
+  // alongside `findings` for backward compatibility.
+  findingsByExpert?: Record<string, Finding[]>;
   // Per-expert cost rows. Same forward-compat as findings.
   lensTelemetry: LensTelemetry[];
   // Per-expert failures. Reshaped into the runExperts return
@@ -537,20 +585,33 @@ export type DispatchSnapshot = {
 
 async function readDispatchSnapshot(deps: Deps): Promise<DispatchSnapshot> {
   const path = deps.dispatchSnapshotPath;
-  if (!path) return { completed: [], findings: [], lensTelemetry: [], failed: [] };
+  if (!path) return emptySnapshot();
   try {
     const raw = await deps.fs.readFile(path, "utf8");
     if (typeof raw !== "string") return emptySnapshot();
     const parsed = JSON.parse(raw) as Partial<DispatchSnapshot>;
+    const findingsByExpert: Record<string, Finding[]> = {};
+    if (parsed.findingsByExpert && typeof parsed.findingsByExpert === "object") {
+      for (const [k, v] of Object.entries(parsed.findingsByExpert)) {
+        if (Array.isArray(v)) findingsByExpert[k] = v as Finding[];
+      }
+    }
     return {
       completed: Array.isArray(parsed.completed) ? parsed.completed.filter((s) => typeof s === "string") : [],
       findings: Array.isArray(parsed.findings) ? parsed.findings as Finding[] : [],
+      findingsByExpert,
       lensTelemetry: Array.isArray(parsed.lensTelemetry) ? parsed.lensTelemetry as LensTelemetry[] : [],
       failed: Array.isArray(parsed.failed) ? parsed.failed : [],
     };
-  } catch {
+  } catch (err) {
     // Corrupt / missing file → start fresh. Don't crash the
-    // run; the snapshot is best-effort.
+    // run; the snapshot is best-effort. Log so an operator
+    // can distinguish "no prior snapshot" from "prior
+    // snapshot was unreadable".
+    deps.log?.("expert", "snapshot read failed; starting fresh", {
+      path,
+      err: String(err instanceof Error ? err.message : err),
+    });
     return emptySnapshot();
   }
 }
@@ -572,7 +633,7 @@ async function writeDispatchSnapshot(deps: Deps, snapshot: DispatchSnapshot): Pr
 }
 
 function emptySnapshot(): DispatchSnapshot {
-  return { completed: [], findings: [], lensTelemetry: [], failed: [] };
+  return { completed: [], findings: [], findingsByExpert: {}, lensTelemetry: [], failed: [] };
 }
 
 export const defaultMetaReview: MetaReviewFn = async (

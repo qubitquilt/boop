@@ -253,7 +253,7 @@ export async function callOpenRouter(
           waitMs,
           err: String((err as { message?: unknown })?.message ?? err),
         });
-        await sleep(waitMs);
+        await sleep(waitMs, controller.signal);
         attempt++;
       }
     }
@@ -519,6 +519,13 @@ function isRetryableStatus(err: unknown): {
 // back to exponential backoff (base * 2^attempt) clamped to
 // [backoffMinMs, backoffMaxMs], with ±25% jitter so concurrent
 // calls don't synchronise.
+//
+// Server-supplied Retry-After values are honoured verbatim
+// (only floored to backoffMinMs). Clamping to backoffMaxMs
+// wastes the server's retry budget — the server likely
+// returns 429 again on the premature retry, consuming
+// another attempt before the wait would have succeeded.
+// Only the exponential fallback is clamped to backoffMaxMs.
 function computeBackoffMs(
   retryAfterMs: number | null,
   attempt: number,
@@ -526,7 +533,7 @@ function computeBackoffMs(
   backoffMaxMs: number,
 ): number {
   if (retryAfterMs !== null && retryAfterMs > 0) {
-    return clamp(retryAfterMs, backoffMinMs, backoffMaxMs);
+    return Math.max(retryAfterMs, backoffMinMs);
   }
   const base = 1000;
   const exp = base * Math.pow(2, Math.min(attempt, 6));
@@ -542,9 +549,29 @@ function clamp(v: number, lo: number, hi: number): number {
 
 // sleep: shared with deps.sleep when available, but the
 // retry path needs its own — the call's outer AbortController
-// might be aborted between attempts.
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+// might be aborted between attempts. Abort-aware: if the
+// controller is already aborted, resolve immediately and
+// let the next loop iteration throw on the awaited
+// callModel. Without this guard, a sleep in flight when the
+// timeout fires runs to completion before the next attempt
+// sees the aborted signal — the call's wall time can exceed
+// timeoutMs by up to backoffMaxMs.
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
