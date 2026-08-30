@@ -368,6 +368,13 @@ async function main() {
     BOOP_BOT_LOGIN: "",
     BOOP_SENDER_LOGIN: "",
     BOOP_JOB_NAME: `boop-review-${pr.number}-${headShort}`,
+    // Q3 2026 in-flight dispatch snapshot. Default to a
+    // file under the workdir so a retry of the same run
+    // (re-invoke with the same --workdir) skips experts
+    // the previous attempt finished. Operators running a
+    // fresh review override via BOOP_DISPATCH_SNAPSHOT_PATH=
+    // or by changing --workdir.
+    BOOP_DISPATCH_SNAPSHOT_PATH: path.join(workdir, "expert-progress.json"),
   };
   // GITHUB_APP_ID and friends stay unset; the local-mode
   // exemption in loadConfig relaxes the throws.
@@ -582,6 +589,10 @@ async function main() {
       runLog,
       stageTiming,
       expertFailures,
+      // Q3 2026 in-flight dispatch snapshot. The runner
+      // maintained it during dispatch; the artifact writer
+      // copies it as expert-progress.json.
+      dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH,
     },
     recorder,
     walkthrough,
@@ -684,6 +695,7 @@ async function main() {
       runLog,
       stageTiming,
       expertFailures,
+      dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH,
     },
     recorder,
     walkthrough,

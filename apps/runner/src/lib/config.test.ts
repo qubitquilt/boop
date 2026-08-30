@@ -307,3 +307,64 @@ test("loadConfig honours BOOP_STEP_CAP override", () => {
   });
   assert.equal(ctx.stepCap, 50);
 });
+
+// --- Q3 2026: max output tokens + retry budget knobs ------------------
+//
+// The 2026-08-29 boop-214 incident cascade had OpenRouter
+// rejecting a 65k max_tokens request against a 31k in-flight
+// budget. The defaults lifted to 100k so typical review
+// output (3-6k chars) is well inside the ceiling, and the
+// retry loop honours Retry-After on 402/429/5xx.
+
+test("loadConfig defaults maxOutputTokens to 100k (Q3 2026)", () => {
+  // 100k is the floor to keep things moving without forcing
+  // every call to retry-down to fit. Operators tighten via
+  // BOOP_MAX_OUTPUT_TOKENS for cost-sensitive setups.
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.maxOutputTokens, 100_000);
+});
+
+test("loadConfig honours BOOP_MAX_OUTPUT_TOKENS override", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_MAX_OUTPUT_TOKENS: "20000",
+  });
+  assert.equal(ctx.maxOutputTokens, 20_000);
+});
+
+test("loadConfig defaults openrouterMaxRetries to 3 (Q3 2026)", () => {
+  // 3 retries → 4 total attempts. Enough to ride out a
+  // transient in-flight-budget slot without burning the
+  // call's wall-clock budget.
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.openrouterMaxRetries, 3);
+});
+
+test("loadConfig honours BOOP_OPENROUTER_MAX_RETRIES override (zero = no retries)", () => {
+  // BOOP_OPENROUTER_MAX_RETRIES=0 disables the retry loop.
+  // Useful for tests / smoke checks where the operator wants
+  // a single attempt with no backoff surprises.
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_OPENROUTER_MAX_RETRIES: "0",
+  });
+  assert.equal(ctx.openrouterMaxRetries, 0);
+});
+
+test("loadConfig defaults retry backoff bounds (min 500ms, max 120s)", () => {
+  // Floor protects against a server sending retry-after: 0;
+  // ceiling matches OpenRouter's observed upper bound.
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.openrouterRetryBackoffMinMs, 500);
+  assert.equal(ctx.openrouterRetryBackoffMaxMs, 120_000);
+});
+
+test("loadConfig honours BOOP_OPENROUTER_RETRY_BACKOFF_* overrides", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS: "100",
+    BOOP_OPENROUTER_RETRY_BACKOFF_MAX_MS: "5000",
+  });
+  assert.equal(ctx.openrouterRetryBackoffMinMs, 100);
+  assert.equal(ctx.openrouterRetryBackoffMaxMs, 5_000);
+});

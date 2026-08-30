@@ -308,3 +308,123 @@ test("writeArtifact: diff snippets write inside outDir (cwd-invariant)", async (
     await fs.rm(outDir, { recursive: true, force: true });
   }
 });
+
+// --- Q3 2026 in-flight dispatch snapshot (expert-progress.json) -------
+//
+// The runner maintains <workdir>/expert-progress.json as it
+// dispatches experts. The artifact writer copies it under
+// the same name so an operator can inspect what was completed
+// mid-dispatch without poking around the runner's workdir.
+
+test("writeArtifact: copies dispatch snapshot to expert-progress.json when meta.dispatchSnapshotPath is set", async () => {
+  const outDir = await freshOutDir();
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-snap-art-"));
+  try {
+    const snapshotPath = path.join(tmpDir, "expert-progress.json");
+    const snapshot = {
+      completed: ["error-handling"],
+      findings: [
+        { id: "f1", expert: "error-handling", severity: "info", title: "x", body: "y" },
+      ],
+      lensTelemetry: [
+        { lens: "error-handling", model: "test", provider: "openrouter",
+          inputTokens: 100, outputTokens: 50, reasoningTokens: 0,
+          cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.001, stepCount: 1 },
+      ],
+      failed: [],
+    };
+    await fs.writeFile(snapshotPath, JSON.stringify(snapshot));
+    await writeArtifact(
+      fixtureMeta(outDir, { dispatchSnapshotPath: snapshotPath }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const copied = JSON.parse(
+      await fs.readFile(path.join(outDir, "expert-progress.json"), "utf8"),
+    );
+    assert.deepEqual(copied.completed, ["error-handling"]);
+    assert.equal(copied.findings.length, 1);
+    assert.equal(copied.findings[0].expert, "error-handling");
+    assert.equal(copied.lensTelemetry.length, 1);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: writes a placeholder expert-progress.json when snapshot is missing", async () => {
+  // The snapshot path is set but the file is gone (e.g. the
+  // runner crashed before writing any state). The artifact
+  // writer falls back to an empty placeholder so the file's
+  // existence matches its name's promise.
+  const outDir = await freshOutDir();
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-snap-art-"));
+  try {
+    const snapshotPath = path.join(tmpDir, "expert-progress.json");
+    // Do not create the file — the writer should fall back.
+    await writeArtifact(
+      fixtureMeta(outDir, { dispatchSnapshotPath: snapshotPath }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const placeholder = JSON.parse(
+      await fs.readFile(path.join(outDir, "expert-progress.json"), "utf8"),
+    );
+    assert.deepEqual(placeholder.completed, []);
+    assert.match(placeholder.note, /snapshot not found/);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: omits expert-progress.json when meta.dispatchSnapshotPath is unset", async () => {
+  // The feature is opt-in via the meta field. A run that
+  // doesn't set dispatchSnapshotPath must not create a
+  // placeholder file.
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    await assert.rejects(
+      () => fs.readFile(path.join(outDir, "expert-progress.json"), "utf8"),
+      /ENOENT/,
+      "expert-progress.json should not exist without dispatchSnapshotPath",
+    );
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});

@@ -354,50 +354,135 @@ export async function runExperts(
       throw new Error(`unknown expert: ${name}`);
     }
   }
-  const tasks = names.map((name) => {
+
+  // Q3 2026 in-flight dispatch: read the snapshot first, if
+  // any, so an attempt picking up after a crashed prior run
+  // can skip experts that already finished. The snapshot is
+  // a plain JSON file with `{ completed, findings, telemetry,
+  // failed }` written after each expert completes. It is
+  // best-effort: a corrupt or missing file is treated as
+  // empty. The runner's local-review artifact writer
+  // surfaces this same file as `expert-progress.json`.
+  const snapshot = await readDispatchSnapshot(deps);
+  const completedSet = new Set(snapshot.completed);
+  const findings: Finding[] = [...snapshot.findings];
+  const lensTelemetry: LensTelemetry[] = [...snapshot.lensTelemetry];
+  const failed: Array<{ name: string; err: unknown }> = [...snapshot.failed];
+  const results: Array<{ name: string; ok: boolean; err?: unknown; result?: unknown }> = [];
+
+  // Q3 2026 dispatch shape: sequential, NOT parallel.
+  // The 2026-08-29 boop-214 incident cascade had OpenRouter
+  // rejecting parallel expert dispatches with 402
+  // in_flight_budget_exhausted (2 experts × 65k max_tokens
+  // request against a 31k budget). Sequential dispatch:
+  //   - Halves the in-flight budget pressure (one call at a
+  //     time, not N).
+  //   - Lets the in-flight snapshot record each expert as it
+  //     returns, so a retry doesn't redo work.
+  //   - Surfaces partial findings on the first failure
+  //     instead of losing the parallel Promise.all wrapper.
+  // Wall time goes up (was: max(expert); now: sum(experts)),
+  // which the 15-min per-expert timeout already accounts for.
+  // The dispatch stage reports a per-expert progress log so
+  // an operator tailing the run sees the slow expert.
+  for (const name of names) {
+    if (completedSet.has(name)) {
+      deps.log?.("expert", `${name} resumed from snapshot`, {
+        expert: name,
+        snapshotCompleted: snapshot.completed.length,
+      });
+      // Reconstruct a "successful" results entry from the
+      // snapshot so downstream accounting (counts, telemetry
+      // shaping) stays accurate.
+      const telemetry = lensTelemetry.find((t) => t.lens === name);
+      results.push({
+        name,
+        ok: true,
+        result: telemetry ? { findings: findings.filter((f) => f.expert === name), telemetry } : { findings: findings.filter((f) => f.expert === name) },
+      });
+      continue;
+    }
     const fn = deps.expertOverrides?.[name] || EXPERT_POOL[name];
     if (!fn) {
-      // The expert is registered (passes the up-front check)
-      // but has no function bound. Treat as a partial
-      // failure so a single misconfigured entry doesn't
-      // abort the whole dispatch.
+      const err = new Error(`unknown expert: ${name}`);
       deps.log?.("expert", `${name} skipped: no function in pool`, { expert: name });
-      return Promise.resolve({ name, ok: false as const, err: new Error(`unknown expert: ${name}`) });
+      results.push({ name, ok: false, err });
+      failed.push({ name, err });
+      // Snapshot the skip so a retry doesn't re-attempt a
+      // known-missing expert.
+      await writeDispatchSnapshot(deps, {
+        completed: [...completedSet, name],
+        findings,
+        lensTelemetry,
+        failed,
+      });
+      completedSet.add(name);
+      continue;
     }
-    return Promise.resolve()
-      .then(() => fn(ctx, deps, shared))
-      .then((result) => ({ name, ok: true as const, result }))
-      .catch((err) => ({ name, ok: false as const, err }));
-  });
-  const results = await Promise.all(tasks);
-  const failed = results.filter((r): r is { name: string; ok: false; err: unknown } => !r.ok);
-  const findings: Finding[] = [];
-  const lensTelemetry: LensTelemetry[] = [];
-  for (const r of results) {
-    if (!r || !r.ok || !r.result) continue;
-    const res = r.result as ExpertResult | Finding[];
-    const f = Array.isArray(res)
-      ? res
-      : Array.isArray((res as ExpertResult).findings)
-        ? (res as ExpertResult).findings
-        : [];
-    if (f.length > 0) findings.push(...f);
-    if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
-      const t = (res as ExpertResult).telemetry as Partial<LensTelemetry> | null;
-      if (t) {
-        lensTelemetry.push({
-          lens: r.name,
-          model: t.model ?? "",
-          provider: t.provider ?? "",
-          inputTokens: t.inputTokens ?? 0,
-          outputTokens: t.outputTokens ?? 0,
-          reasoningTokens: t.reasoningTokens ?? 0,
-          cacheReadTokens: t.cacheReadTokens ?? 0,
-          cacheWriteTokens: t.cacheWriteTokens ?? 0,
-          costUsd: t.costUsd ?? 0,
-          stepCount: t.stepCount ?? 1,
-        });
+    deps.log?.("expert", "starting", { expert: name, snapshotCompleted: snapshot.completed.length });
+    try {
+      const result = await fn(ctx, deps, shared);
+      results.push({ name, ok: true, result });
+      // Collect findings + telemetry from this expert's
+      // result, then snapshot. Doing the snapshot after
+      // EVERY successful expert (not just at the end) is
+      // the whole point: a 402-cascade retry picks up where
+      // this run left off.
+      const res = result as ExpertResult | Finding[];
+      const expertFindings = Array.isArray(res)
+        ? res
+        : Array.isArray((res as ExpertResult).findings)
+          ? (res as ExpertResult).findings
+          : [];
+      if (expertFindings.length > 0) findings.push(...expertFindings);
+      if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
+        const t = (res as ExpertResult).telemetry as Partial<LensTelemetry> | null;
+        if (t) {
+          lensTelemetry.push({
+            lens: name,
+            model: t.model ?? "",
+            provider: t.provider ?? "",
+            inputTokens: t.inputTokens ?? 0,
+            outputTokens: t.outputTokens ?? 0,
+            reasoningTokens: t.reasoningTokens ?? 0,
+            cacheReadTokens: t.cacheReadTokens ?? 0,
+            cacheWriteTokens: t.cacheWriteTokens ?? 0,
+            costUsd: t.costUsd ?? 0,
+            stepCount: t.stepCount ?? 1,
+          });
+        }
       }
+      completedSet.add(name);
+      await writeDispatchSnapshot(deps, {
+        completed: [...completedSet],
+        findings,
+        lensTelemetry,
+        failed,
+      });
+      deps.log?.("expert", "completed", {
+        expert: name,
+        findings: expertFindings.length,
+        remaining: names.length - completedSet.size,
+      });
+    } catch (err) {
+      results.push({ name, ok: false, err });
+      failed.push({ name, err });
+      // Snapshot the failure too. A retry sees this name in
+      // `completed` (with an entry in `failed`) and skips
+      // it; if the operator wants to re-run a known-failed
+      // expert they delete the entry from the snapshot by
+      // hand.
+      await writeDispatchSnapshot(deps, {
+        completed: [...completedSet, name],
+        findings,
+        lensTelemetry,
+        failed,
+      });
+      deps.log?.("expert", "failed", {
+        expert: name,
+        err: String(err instanceof Error ? err.message : err),
+        remaining: names.length - completedSet.size,
+      });
     }
   }
   // Surface failed experts as a structured field rather than
@@ -422,6 +507,72 @@ export async function runExperts(
     lensTelemetry,
     failed: failed.map((f) => ({ name: f.name, err: f.err })),
   };
+}
+
+// --- Dispatch snapshot --------------------------------------------------
+//
+// The snapshot lets the multi-expert dispatch survive a crash
+// (K8s Job eviction, OOM, OpenRouter in-flight budget cascade).
+// After each expert completes — success or failure — the runner
+// appends the result here. On retry, runExperts reads this file
+// and skips experts whose names appear in `completed`. The
+// workflow gates the orchestrator's "expert reliability" panel
+// off `state.failedExperts`, which is already populated from
+// the snapshot's `failed` list.
+
+export type DispatchSnapshot = {
+  // Names of experts that have completed (success or
+  // failure). Drives the "skip on retry" check.
+  completed: string[];
+  // Findings posted by completed experts. Carried forward
+  // through retries so the final review isn't missing the
+  // ones that ran before the crash.
+  findings: Finding[];
+  // Per-expert cost rows. Same forward-compat as findings.
+  lensTelemetry: LensTelemetry[];
+  // Per-expert failures. Reshaped into the runExperts return
+  // value on retry.
+  failed: Array<{ name: string; err: unknown }>;
+};
+
+async function readDispatchSnapshot(deps: Deps): Promise<DispatchSnapshot> {
+  const path = deps.dispatchSnapshotPath;
+  if (!path) return { completed: [], findings: [], lensTelemetry: [], failed: [] };
+  try {
+    const raw = await deps.fs.readFile(path, "utf8");
+    if (typeof raw !== "string") return emptySnapshot();
+    const parsed = JSON.parse(raw) as Partial<DispatchSnapshot>;
+    return {
+      completed: Array.isArray(parsed.completed) ? parsed.completed.filter((s) => typeof s === "string") : [],
+      findings: Array.isArray(parsed.findings) ? parsed.findings as Finding[] : [],
+      lensTelemetry: Array.isArray(parsed.lensTelemetry) ? parsed.lensTelemetry as LensTelemetry[] : [],
+      failed: Array.isArray(parsed.failed) ? parsed.failed : [],
+    };
+  } catch {
+    // Corrupt / missing file → start fresh. Don't crash the
+    // run; the snapshot is best-effort.
+    return emptySnapshot();
+  }
+}
+
+async function writeDispatchSnapshot(deps: Deps, snapshot: DispatchSnapshot): Promise<void> {
+  const path = deps.dispatchSnapshotPath;
+  if (!path) return;
+  try {
+    await deps.fs.writeFile(path, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+  } catch (err) {
+    // A failed snapshot write must not abort the dispatch.
+    // The log line is enough — an operator can re-run if
+    // the retry machinery loses context.
+    deps.log?.("expert", "snapshot write failed", {
+      path,
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
+}
+
+function emptySnapshot(): DispatchSnapshot {
+  return { completed: [], findings: [], lensTelemetry: [], failed: [] };
 }
 
 export const defaultMetaReview: MetaReviewFn = async (

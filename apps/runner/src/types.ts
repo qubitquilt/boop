@@ -189,6 +189,16 @@ export type Deps = {
   // Stage helpers
   cloneRepo: (token: string, ctx: Ctx, deps: Deps) => Promise<void>;
   expertOverrides?: Record<string, ExpertFn>;
+  // Q3 2026: in-flight expert-dispatch snapshot. When set,
+  // runExperts reads this file on entry (skipping experts
+  // whose results are already there), appends each expert's
+  // findings + telemetry as it completes, and writes the
+  // file back. The file lives under the review's workdir
+  // (or anywhere the operator points it) so a retry can
+  // pick up where the previous attempt left off. The
+  // format is JSON: { completed: [...], findings: [...],
+  // lensTelemetry: [...], failed: [...] }.
+  dispatchSnapshotPath?: string;
   generateWalkthrough?: (
     ctx: Ctx,
     deps: Deps,
@@ -608,6 +618,20 @@ export type CallDeps = {
   // default applies. Sourced from agents.yaml per-agent overrides
   // or from explicit deps overrides.
   temperature?: number;
+  // Q3 2026: per-call output-token cap. The ResponsesRequest
+  // surfaces this as `maxOutputTokens` (camelCase) on the top
+  // level. `null` disables the cap; a number caps it. Default
+  // lives in DEFAULT_MAX_OUTPUT_TOKENS (100k).
+  maxOutputTokens?: number | null;
+  // Q3 2026: Retry-After-aware retry loop. The SDK retries
+  // 5xx internally but does NOT retry 402 / 429, which are the
+  // exact codes the 2026-08-29 boop-214 cascade produced. The
+  // loop honours the server's Retry-After header when present.
+  // maxRetries = total retries AFTER the initial attempt
+  // (default 3 → 4 attempts total).
+  maxRetries?: number;
+  retryBackoffMinMs?: number;
+  retryBackoffMaxMs?: number;
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };

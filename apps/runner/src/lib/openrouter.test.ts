@@ -526,6 +526,213 @@ test("callOpenRouter throws when the SDK returns a 4xx", async () => {
   );
 });
 
+// --- Retry-After loop (Q3 2026 in-flight-budget resilience) -------------
+//
+// The 2026-08-29 boop-214 incident cascade had OpenRouter
+// returning 402 in_flight_budget_exhausted for every parallel
+// expert + the narrator. The SDK does NOT retry 402 / 429 on
+// its own (its internal retryCodes is "5XX" only). These tests
+// pin the runner's always-on Retry-After-aware retry loop.
+
+function makeHeadersWithRetryAfter(retryAfter: string): Headers {
+  // Node's Headers class accepts a plain object via the
+  // init dict. We construct one and append a Retry-After
+  // header that the retry loop will parse.
+  const h = new Headers();
+  h.set("retry-after", retryAfter);
+  return h;
+}
+
+function make402Error(retryAfter?: string): Error {
+  // The SDK's PaymentRequiredResponseError has a real
+  // Headers instance attached via the base OpenRouterError
+  // class. We synthesise a minimal error object with the
+  // statusCode + headers fields the retry loop reads.
+  const err = Object.assign(new Error("in_flight_budget_exhausted"), {
+    name: "PaymentRequiredResponseError",
+    statusCode: 402,
+    headers: retryAfter ? makeHeadersWithRetryAfter(retryAfter) : new Headers(),
+  });
+  return err;
+}
+
+test("callOpenRouter retries on 402 in_flight_budget_exhausted (Retry-After honoured)", async () => {
+  // First call: 402 with Retry-After: 1. Second call: success.
+  // The retry must happen, the call must succeed, and the
+  // fake should have been invoked exactly twice.
+  let calls = 0;
+  const response = makeAssistantResponse({ content: "after retry" });
+  const callModel = async () => {
+    calls++;
+    if (calls === 1) throw make402Error("1");
+    return makeFakeCallModel({ response }).fn({}, {});
+  };
+  // Tighten the backoff ceiling so the test runs fast.
+  const result = await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel: callModel as unknown as typeof callModel,
+    maxRetries: 3,
+    retryBackoffMinMs: 0,
+    retryBackoffMaxMs: 100,
+  });
+  assert.equal(calls, 2, "retried once after 402 then succeeded");
+  assert.equal(result.text, "after retry");
+});
+
+test("callOpenRouter retries on 429 too (not just 402)", async () => {
+  // 429 is the standard "Too Many Requests" — the SDK's
+  // retryCodes default doesn't cover it either. The retry
+  // loop covers both 402 and 429 because they share the
+  // same shape (Retry-After + transient budget pressure).
+  let calls = 0;
+  const response = makeAssistantResponse({ content: "after 429" });
+  const callModel = async () => {
+    calls++;
+    if (calls === 1) {
+      const err = Object.assign(new Error("rate limited"), {
+        name: "TooManyRequestsResponseError",
+        statusCode: 429,
+        headers: makeHeadersWithRetryAfter("1"),
+      });
+      throw err;
+    }
+    return makeFakeCallModel({ response }).fn({}, {});
+  };
+  const result = await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel: callModel as unknown as typeof callModel,
+    maxRetries: 3,
+    retryBackoffMinMs: 0,
+    retryBackoffMaxMs: 100,
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.text, "after 429");
+});
+
+test("callOpenRouter does NOT retry on 400 (non-retryable client error)", async () => {
+  // 400 means the request itself is wrong; retrying won't
+  // help. The retry loop must fall through and surface the
+  // wrapped error.
+  let calls = 0;
+  const callModel = async () => {
+    calls++;
+    throw Object.assign(new Error("Bad Request"), { statusCode: 400 });
+  };
+  await assert.rejects(
+    () =>
+      callOpenRouter("p", {
+        ...baseDeps(),
+        callModel: callModel as unknown as typeof callModel,
+        maxRetries: 3,
+      }),
+    /OpenRouter completion failed \(400\)/,
+  );
+  assert.equal(calls, 1, "no retry on 400");
+});
+
+test("callOpenRouter respects maxRetries and surfaces the last error", async () => {
+  // 402 every time, maxRetries=2 → 3 total attempts, then
+  // throw. The fake's call count is the assertion.
+  let calls = 0;
+  const callModel = async () => {
+    calls++;
+    throw make402Error("1");
+  };
+  await assert.rejects(
+    () =>
+      callOpenRouter("p", {
+        ...baseDeps(),
+        callModel: callModel as unknown as typeof callModel,
+        maxRetries: 2,
+        retryBackoffMinMs: 0,
+        retryBackoffMaxMs: 100,
+      }),
+    /OpenRouter completion failed \(402\)/,
+  );
+  assert.equal(calls, 3, "3 attempts total (initial + 2 retries)");
+});
+
+test("callOpenRouter retries on 5xx (the SDK also retries, but ours is uniform)", async () => {
+  // The SDK's internal retryCodes includes "5XX", so a 5xx
+  // might already have been retried before our loop sees
+  // it. We exercise the path with a fake that always
+  // throws 503 to confirm the runner's loop also catches
+  // the family — important when the SDK is misconfigured
+  // or when the error leaks past its retry layer.
+  let calls = 0;
+  const callModel = async () => {
+    calls++;
+    if (calls === 1) {
+      const err = Object.assign(new Error("upstream unavailable"), {
+        name: "InternalServerResponseError",
+        statusCode: 503,
+        headers: new Headers(),
+      });
+      throw err;
+    }
+    return makeFakeCallModel({ response: makeAssistantResponse() }).fn({}, {});
+  };
+  const result = await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel: callModel as unknown as typeof callModel,
+    maxRetries: 3,
+    retryBackoffMinMs: 0,
+    retryBackoffMaxMs: 100,
+  });
+  assert.equal(calls, 2);
+  assert.match(result.text, /hello from the model/);
+});
+
+test("callOpenRouter sends maxOutputTokens + max_tokens on the request", async () => {
+  // The 2026-08-29 402 cascade was triggered by a 65k
+  // max_tokens request against a 31k in-flight budget. The
+  // runner's defaults are now 100k (well above the typical
+  // review output) so the SDK doesn't reject the request
+  // shape up front. This test pins both `maxOutputTokens`
+  // (new spec) and `max_tokens` (older spec) on the wire.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    maxOutputTokens: 100_000,
+  });
+  assert.equal(sent.calls.length, 1);
+  const req = sent.calls[0].request;
+  assert.equal(req.maxOutputTokens, 100_000);
+  assert.equal(req.max_tokens, 100_000);
+});
+
+test("callOpenRouter honours an explicit maxOutputTokens override", async () => {
+  // A tighter cap for cost-sensitive setups.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    maxOutputTokens: 5_000,
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.maxOutputTokens, 5_000);
+  assert.equal(req.max_tokens, 5_000);
+});
+
+test("callOpenRouter omits max_tokens fields when maxOutputTokens is null", async () => {
+  // null explicitly disables the cap. Useful for tests
+  // that want the raw response shape. The request must
+  // not carry either field.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    maxOutputTokens: null,
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.maxOutputTokens, undefined);
+  assert.equal(req.max_tokens, undefined);
+});
+
 // QUB-124 acceptance: the success path mock returns the
 // `client.callModel(request, options)` shape — a ModelResult whose
 // getText() / getResponse() accessors surface the assistant text

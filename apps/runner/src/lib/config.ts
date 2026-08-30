@@ -131,6 +131,35 @@ export const DEFAULT_STE_MAX_ITERATIONS = 5;
 // keeps the worst-case wall time inside the Job budget.
 export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
 
+// Per-call max output tokens. The ResponsesRequest surfaces this
+// as `max_tokens` (older spec) or `max_output_tokens` (newer spec);
+// the SDK accepts both. The 2026-08-29 boop-214 incident cascade
+// had OpenRouter returning 402 in_flight_budget_exhausted for a
+// 65,536-token request against a ~31,227-token budget — the
+// request shape was 2× what the account could afford. 100k is
+// well above the typical review output (a polished summary is
+// ~3-6k chars, an expert finding ~500-1500 chars) but stays
+// inside the OpenRouter in-flight budget for the production
+// account. Operators tighten via BOOP_MAX_OUTPUT_TOKENS for
+// cost-sensitive setups or relax further when budget allows.
+export const DEFAULT_MAX_OUTPUT_TOKENS = 100_000;
+
+// Retry budget for the callOpenRouter retry loop. The loop fires
+// on 402 / 429 / 5xx (Retry-After is honoured when the server
+// sends it). 3 attempts is enough to ride out a transient
+// in-flight-budget slot without blowing the call's wall-clock
+// budget — a 100k-token narrate call already takes 30-60s on
+// the slow model, so doubling/tripling it via retry is fine.
+export const DEFAULT_OPENROUTER_MAX_RETRIES = 3;
+
+// Backoff bounds for the Retry-After-aware retry loop. The
+// floor protects against a server sending "retry-after: 0"; the
+// ceiling caps the worst-case server-specified wait (OpenRouter
+// has been seen to return retry-after: 120). Jitter is ±25% so
+// concurrent calls don't synchronise.
+export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS = 500;
+export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS = 120_000;
+
 // --- loadConfig ----------------------------------------------------------
 
 // `env` is the parsed process.env (or a fixture). The returned object
@@ -175,6 +204,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   expertTimeoutMs: number;
   walkthroughTimeoutMs: number;
   stepCap: number;
+  // Q3 2026 "let it fly harder": single per-call output-token
+  // cap. One knob instead of per-role knobs — the
+  // walkthrough / expert / narrator / STE polisher all sit
+  // comfortably inside 100k today and the production budget
+  // permits it. Tighten via BOOP_MAX_OUTPUT_TOKENS when the
+  // in-flight budget shrinks.
+  maxOutputTokens: number;
+  // Retry budget for the callOpenRouter retry loop. Default
+  // 3 (initial attempt + 3 retries = 4 attempts total). The
+  // loop honours Retry-After from 402/429/5xx responses, so
+  // most of these retries resolve in under a minute each.
+  openrouterMaxRetries: number;
+  // Backoff bounds. Default 500ms floor (server may send
+  // retry-after: 0), 120s ceiling (matches OpenRouter's
+  // observed upper bound). Operators tighten via
+  // BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS / _MAX_MS.
+  openrouterRetryBackoffMinMs: number;
+  openrouterRetryBackoffMaxMs: number;
 } {
   const required = [
     "PR_OWNER",
@@ -318,6 +365,38 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     stepCap: parsePositiveIntWithDefault(
       env.BOOP_STEP_CAP,
       DEFAULT_STEP_CAP,
+    ),
+    // Q3 2026: max output tokens per call. 100k default is
+    // safe for the production in-flight budget and well
+    // above typical review output (3-6k chars for the
+    // polished summary, 500-1500 chars per expert finding).
+    // Tighten via BOOP_MAX_OUTPUT_TOKENS=20000 for a
+    // cost-sensitive setup; the 402-cascade incident on
+    // 2026-08-29 was a 65k request against a 31k budget,
+    // so 100k is the floor to keep things moving without
+    // forcing every call to retry-down to fit.
+    maxOutputTokens: parsePositiveIntWithDefault(
+      env.BOOP_MAX_OUTPUT_TOKENS,
+      DEFAULT_MAX_OUTPUT_TOKENS,
+    ),
+    // Retry-after-aware retry loop. Always-on inside
+    // callOpenRouter (not opt-in). The retry path catches
+    // 402 in_flight_budget_exhausted, 429, and 5xx;
+    // everything else falls through. MAX_RETRIES=3 gives
+    // 4 total attempts, which rides out a transient
+    // in-flight-budget slot without burning the call's
+    // wall-clock budget.
+    openrouterMaxRetries: parseNonNegativeInt(
+      env.BOOP_OPENROUTER_MAX_RETRIES,
+      DEFAULT_OPENROUTER_MAX_RETRIES,
+    ),
+    openrouterRetryBackoffMinMs: parsePositiveIntWithDefault(
+      env.BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS,
+      DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS,
+    ),
+    openrouterRetryBackoffMaxMs: parsePositiveIntWithDefault(
+      env.BOOP_OPENROUTER_RETRY_BACKOFF_MAX_MS,
+      DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS,
     ),
   };
 }

@@ -90,6 +90,11 @@ export type ArtifactMeta = {
   // already surfaces these in the body; the artifact gives
   // the same data without re-running.
   expertFailures?: Array<{ name: string; err: unknown }>;
+  // Q3 2026 in-flight dispatch snapshot path. When set,
+  // the artifact writer copies the snapshot file to
+  // <outDir>/expert-progress.json so an operator can
+  // inspect which experts completed mid-dispatch.
+  dispatchSnapshotPath?: string;
   // Output dir (so the manifest is self-describing)
   outDir: string;
   // Run id (randomUUID from run())
@@ -347,6 +352,32 @@ export async function writeArtifact(
             : String(f?.err ?? "(unknown)"),
       })),
     );
+  }
+
+  // Q3 2026 in-flight dispatch snapshot. The runner
+  // maintains <workdir>/expert-progress.json as it goes;
+  // copy it into the artifact under the same name so an
+  // operator can inspect what was completed / failed mid-
+  // dispatch without poking around the runner's workdir.
+  // Missing snapshot = feature not enabled = no-op.
+  if (meta.dispatchSnapshotPath) {
+    try {
+      const raw = await fs.readFile(meta.dispatchSnapshotPath, "utf8");
+      const parsed = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+      await writeJson(path.join(outDir, "expert-progress.json"), parsed);
+    } catch {
+      // Snapshot missing / corrupt / mid-write. Not worth
+      // failing the artifact write — the snapshot is
+      // best-effort. Write an empty placeholder so the
+      // file's existence matches its name's promise.
+      await writeJson(path.join(outDir, "expert-progress.json"), {
+        completed: [],
+        findings: [],
+        lensTelemetry: [],
+        failed: [],
+        note: "snapshot not found at end of run",
+      });
+    }
   }
 
   // Coverage gaps

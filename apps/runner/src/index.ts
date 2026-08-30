@@ -179,6 +179,19 @@ export async function run(
     // callers pass `process.env` here so this merge is a
     // no-op in K8s.
     env: { ...env, OPENROUTER_API_KEY: env.OPENROUTER_API_KEY ?? "" } as Deps["env"],
+    // Q3 2026 in-flight dispatch snapshot. When the env
+    // points at a file path, runExperts reads it on entry
+    // (skipping experts already completed by a prior attempt)
+    // and writes it back after each expert finishes. The
+    // review.ts CLI defaults this to <workdir>/expert-progress.json;
+    // production K8s sets BOOP_DISPATCH_SNAPSHOT_PATH to a
+    // Job-local path so a retried run picks up where the
+    // previous attempt crashed. Empty string disables the
+    // feature (runExperts becomes the pre-Q3 behaviour with
+    // no disk side effect).
+    ...(env.BOOP_DISPATCH_SNAPSHOT_PATH
+      ? { dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH }
+      : {}),
     ...(overrides as Partial<Deps>),
     // Per-call timeout / step-cap overrides threaded into
     // the SDK wrapper, walkthrough, experts, and narrator.

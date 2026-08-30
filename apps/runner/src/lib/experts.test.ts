@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 
 import {
   pickExperts,
@@ -84,11 +87,16 @@ test("EXPERT_POOL exposes the experts pickExperts can return", () => {
 
 // --- runExperts --------------------------------------------------------
 
-test("runExperts runs the named experts in parallel", async () => {
-  // The two experts run concurrently. The test records
-  // the start time of each expert; both should start before
-  // either finishes.
+test("runExperts runs the named experts sequentially (Q3 2026 in-flight-budget fix)", async () => {
+  // The 2026-08-29 boop-214 incident cascade had OpenRouter
+  // rejecting parallel expert dispatches with 402
+  // in_flight_budget_exhausted (2 experts × 65k max_tokens
+  // request against a 31k budget). Q3 2026: sequential
+  // dispatch — one call at a time. The test records start
+  // times; the second expert must NOT start before the
+  // first completes.
   let firstStarted = 0;
+  let firstFinished = 0;
   let secondStarted = 0;
   const deps = {};
   const overrides = {
@@ -96,6 +104,7 @@ test("runExperts runs the named experts in parallel", async () => {
       "slow-1": async () => {
         firstStarted = Date.now();
         await new Promise((r) => setTimeout(r, 50));
+        firstFinished = Date.now();
         return { findings: [{ id: "a", expert: "slow-1", severity: "info", title: "A", body: "a" }] };
       },
       "slow-2": async () => {
@@ -116,11 +125,14 @@ test("runExperts runs the named experts in parallel", async () => {
     const { findings } = await runExperts(["slow-1", "slow-2"], {}, deps, {});
     const elapsed = Date.now() - t0;
     assert.equal(findings.length, 2);
-    // Parallel: elapsed should be ~50ms (one slow expert),
-    // not ~100ms (sequential).
-    assert.ok(elapsed < 90, `runExperts was sequential (elapsed=${elapsed}ms)`);
-    // Both experts started before either finished.
-    assert.ok(Math.abs(firstStarted - secondStarted) < 30, "experts started in parallel");
+    // Sequential: second must start AFTER first finished.
+    assert.ok(
+      secondStarted >= firstFinished,
+      `slow-2 started at ${secondStarted}, slow-1 finished at ${firstFinished} — parallel leak`,
+    );
+    // Wall time should be ~100ms (two 50ms experts back-to-back),
+    // not ~50ms (parallel).
+    assert.ok(elapsed >= 90, `runExperts did not wait for both experts (elapsed=${elapsed}ms)`);
   } finally {
     for (const k of Object.keys(overrides.pool)) delete EXPERT_POOL[k];
     Object.assign(EXPERT_POOL, original);
@@ -1012,5 +1024,168 @@ test("runExperts falls back to the 15-min default when ctx.expertTimeoutMs is 0"
   assert.ok(calls.length > 0);
   for (const call of calls) {
     assert.equal(call.opts?.timeoutMs, 15 * 60 * 1000);
+  }
+});
+
+// --- Dispatch snapshot (Q3 2026 in-flight-budget resilience) ------------
+//
+// The 2026-08-29 boop-214 incident cascade crashed the runner
+// mid-dispatch on 402 in_flight_budget_exhausted. The fix is
+// a snapshot file written after each expert completes, so a
+// retry skips the work that's already done. These tests pin
+// the snapshot write/read round-trip and the skip-on-resume
+// behaviour.
+
+test("runExperts writes the dispatch snapshot after each expert completes", async (t) => {
+  // Two fake experts, sequential. The snapshot file should
+  // exist after runExperts returns, with both names in
+  // `completed` and both finding entries in `findings`.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-snap-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+
+  const original = { ...EXPERT_POOL };
+  Object.assign(EXPERT_POOL, {
+    "snap-a": async () => ({ findings: [{ id: "sa1", expert: "snap-a", severity: "info", title: "A", body: "a" }] }),
+    "snap-b": async () => ({ findings: [{ id: "sb1", expert: "snap-b", severity: "info", title: "B", body: "b" }] }),
+  });
+  let fsData: Record<string, string> = {};
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] || "",
+      writeFile: async (p: string, body: string) => { fsData[p] = typeof body === "string" ? body : body.toString("utf8"); },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+  };
+  try {
+    await runExperts(["snap-a", "snap-b"], {}, deps, {});
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+  const raw = fsData[snapshotPath];
+  assert.ok(raw, "snapshot file was written");
+  const parsed = JSON.parse(raw);
+  assert.deepEqual(parsed.completed.sort(), ["snap-a", "snap-b"]);
+  assert.equal(parsed.findings.length, 2);
+  assert.deepEqual(
+    parsed.findings.map((f: { expert: string }) => f.expert).sort(),
+    ["snap-a", "snap-b"],
+  );
+});
+
+test("runExperts skips experts already in the snapshot (in-flight-budget retry)", async (t) => {
+  // Simulate: first attempt completed "snap-a", crashed on
+  // "snap-b" (402 in_flight_budget_exhausted). The retry
+  // gets the snapshot back; "snap-a" is skipped, "snap-b"
+  // runs. The "snap-a" expert's invocation counter stays
+  // at 1 across the retry.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-snap-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+
+  const original = { ...EXPERT_POOL };
+  let snapACalls = 0;
+  let snapBCalls = 0;
+  Object.assign(EXPERT_POOL, {
+    "snap-a": async () => {
+      snapACalls++;
+      return { findings: [{ id: "sa1", expert: "snap-a", severity: "info", title: "A", body: "a" }] };
+    },
+    "snap-b": async () => {
+      snapBCalls++;
+      return { findings: [{ id: "sb1", expert: "snap-b", severity: "info", title: "B", body: "b" }] };
+    },
+  });
+  // Pre-populate the snapshot as if a previous attempt
+  // finished "snap-a" and crashed mid-dispatch.
+  const existing = {
+    completed: ["snap-a"],
+    findings: [{ id: "sa1", expert: "snap-a", severity: "info", title: "A", body: "a" }],
+    lensTelemetry: [],
+    failed: [],
+  };
+  const fsData: Record<string, string> = { [snapshotPath]: JSON.stringify(existing) };
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] || "",
+      writeFile: async (p: string, body: string) => { fsData[p] = typeof body === "string" ? body : body.toString("utf8"); },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+  };
+  try {
+    const { findings } = await runExperts(["snap-a", "snap-b"], {}, deps, {});
+    assert.equal(snapACalls, 0, "snap-a was skipped — already in snapshot");
+    assert.equal(snapBCalls, 1, "snap-b ran fresh");
+    assert.equal(findings.length, 2);
+    assert.deepEqual(
+      findings.map((f) => f.expert).sort(),
+      ["snap-a", "snap-b"],
+    );
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
+test("runExperts without dispatchSnapshotPath behaves as before (no disk side effect)", async () => {
+  // The new feature must be opt-in via the deps field. A
+  // test that doesn't set dispatchSnapshotPath should see
+  // no snapshot writes (no fs.writeFile call).
+  const original = { ...EXPERT_POOL };
+  Object.assign(EXPERT_POOL, {
+    "plain-a": async () => ({ findings: [{ id: "p1", expert: "plain-a", severity: "info", title: "P", body: "p" }] }),
+  });
+  let writeCalled = false;
+  const deps = {
+    fs: {
+      readFile: async () => "",
+      writeFile: async () => { writeCalled = true; },
+    },
+    log: () => {},
+  };
+  try {
+    await runExperts(["plain-a"], {}, deps, {});
+    assert.equal(writeCalled, false, "no snapshot file was written without dispatchSnapshotPath");
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
+test("runExperts tolerates a corrupt snapshot file (starts fresh)", async (t) => {
+  // A half-written snapshot is the failure mode we'd hit
+  // if the runner was killed mid-write. The next attempt
+  // should treat the file as empty rather than crash.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-snap-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+
+  const original = { ...EXPERT_POOL };
+  let calls = 0;
+  Object.assign(EXPERT_POOL, {
+    "corrupt-a": async () => {
+      calls++;
+      return { findings: [{ id: "c1", expert: "corrupt-a", severity: "info", title: "C", body: "c" }] };
+    },
+  });
+  const fsData: Record<string, string> = { [snapshotPath]: "{ not valid json" };
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] || "",
+      writeFile: async (p: string, body: string) => { fsData[p] = typeof body === "string" ? body : body.toString("utf8"); },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+  };
+  try {
+    const { findings } = await runExperts(["corrupt-a"], {}, deps, {});
+    assert.equal(calls, 1, "corrupt-a ran (snapshot was ignored)");
+    assert.equal(findings.length, 1);
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
   }
 });
