@@ -1,14 +1,21 @@
 // `bun run review` — local PR reviewer.
 //
 // Usage:
-//   bun run review <PR_URL_or_owner_repo_number> [--out <dir>] [--model <id>]
+//   bun run review <PR_URL_or_owner_repo_number> [--out <dir>] [--model <id>] [--mode <name>]
 //   bun run review https://github.com/qubitquilt/boop/pull/191
 //   bun run review qubitquilt/boop#191 --out /tmp/boop-qa
+//   bun run review qubitquilt/boop#191 --mode runner-clone --out /tmp/boop-clone-check
 //
 // What this does:
 //   1. Resolves the PR via `gh` (the operator's token, not the
 //      GitHub App — fully local, no App credentials needed).
 //   2. Clones the repo at the PR head SHA into a temp workdir.
+//      In default (`local`) mode, the script clones with the
+//      operator's `gh auth` token; in `runner-clone` mode, the
+//      runner's real cloneRepo(token, ctx, deps) runs
+//      end-to-end (use this to verify apps/runner/src/lib/git.ts
+//      changes — e.g. the credential-format fix at commit
+//      2797fac — without a K8s cluster).
 //   3. Stages the skill mount from apps/k8s/base/runner-config/skills.
 //   4. Runs the existing runner pipeline with an injected fake
 //      Octokit so summary / inline / status posts land on disk
@@ -25,6 +32,9 @@
 //   git                — for the local clone (depth=1 partial clone)
 // Required env:
 //   OPENROUTER_API_KEY  — your OpenRouter key
+//   For --mode=runner-clone:
+//     gh                — `gh auth token` must return a non-empty token
+//                          (or set BOOP_LOCAL_INSTALLATION_TOKEN manually)
 
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -82,6 +92,33 @@ function parsePR(input: string): PRRef | null {
   return null;
 }
 
+// Mode determines whether `bun run review` clones the repo
+// itself (default) or lets the runner's real cloneRepo path
+// run end-to-end.
+//
+//   local        — script clones with the operator's `gh auth`
+//                  token via plain `git clone`, then stubs
+//                  deps.cloneRepo to a no-op + postStatus.
+//                  Default. Cheapest, but never exercises
+//                  cloneRepo (so credential-format bugs there
+//                  go undetected).
+//
+//   runner-clone — script does NOT clone. The runner's real
+//                  cloneRepo(token, ctx, deps) runs end-to-end:
+//                  it writes the credential helper file,
+//                  gitconfig, then `git clone`s github.com
+//                  using the operator's `gh auth token` (passed
+//                  through BOOP_LOCAL_INSTALLATION_TOKEN).
+//                  Use this to verify the production clone path
+//                  without a K8s cluster — e.g. after changing
+//                  apps/runner/src/lib/git.ts or the credential
+//                  format. Requires the repo to be private OR
+//                  the token to have read access; public repos
+//                  clone fine without a token, so the
+//                  credential-format code path runs but auth is
+//                  trivially satisfied.
+type ReviewMode = "local" | "runner-clone";
+
 // parseArgs does a tiny positional + flag parse. We keep it
 // dependency-free; the operator ergonomics matter more than a
 // full arg-parser library.
@@ -90,6 +127,7 @@ function parseArgs(argv: string[]): {
   outDir: string | null;
   model: string | null;
   workdir: string | null;
+  mode: ReviewMode;
   help: boolean;
 } {
   const out: ReturnType<typeof parseArgs> = {
@@ -97,6 +135,7 @@ function parseArgs(argv: string[]): {
     outDir: null,
     model: null,
     workdir: null,
+    mode: "local",
     help: false,
   };
   for (let i = 2; i < argv.length; i++) {
@@ -109,6 +148,13 @@ function parseArgs(argv: string[]): {
       out.model = argv[++i] || null;
     } else if (a === "--workdir") {
       out.workdir = argv[++i] || null;
+    } else if (a === "--mode") {
+      const v = argv[++i];
+      if (v !== "local" && v !== "runner-clone") {
+        console.error(`[review] unknown --mode '${v}'; expected 'local' or 'runner-clone'`);
+        process.exit(2);
+      }
+      out.mode = v;
     } else if (a && !a.startsWith("-")) {
       out.prArg = a;
     }
@@ -122,6 +168,9 @@ Options:
   --out <dir>      artifact output directory (default: ./boop-artifacts/<owner>-<repo>-<N>-<sha7>-<ts>)
   --model <id>     override the OpenRouter model (default: OPENROUTER_MODEL env or minimax/minimax-m3)
   --workdir <dir>  staging directory for the clone + skill mount (default: $BOOP_REVIEW_WORKDIR or /tmp/boop-review-<ts>)
+  --mode <name>    clone behavior (default: local)
+                     local        — script clones with \`gh auth\`; deps.cloneRepo is a no-op
+                     runner-clone — runner's real cloneRepo() runs end-to-end using \`gh auth token\`
   --help, -h       show this help
 
 Environment:
@@ -131,6 +180,7 @@ Environment:
 Examples:
   bun run review https://github.com/qubitquilt/boop/pull/191
   bun run review qubitquilt/boop#191 --out /tmp/boop-qa
+  bun run review qubitquilt/boop#191 --mode runner-clone --out /tmp/boop-clone-check
 `;
 
 async function main() {
@@ -219,8 +269,47 @@ async function main() {
   await fs.mkdir(workdir, { recursive: true });
   console.log(`[review] staging in ${workdir}`);
 
-  // Clone (or update) the repo at the PR head SHA.
-  await cloneOrFetch(pr, headSha, baseRef, baseSha, repoDir);
+  // In local mode, the script clones with the operator's `gh
+  // auth` token (cheap, no credential-format code path
+  // exercised). In runner-clone mode, the runner's real
+  // cloneRepo() does the clone end-to-end using a real token
+  // passed via BOOP_LOCAL_INSTALLATION_TOKEN. This is the
+  // mode to use after touching apps/runner/src/lib/git.ts —
+  // particularly the credential-format fix at commit
+  // 2797fac ("writeCredentialFile"). Pre-create repoDir so
+  // cloneRepo's fs.mkdir doesn't race; cloneRepo's
+  // `fs.rm(..., { recursive: true, force: true })` at line
+  // 113 of git.ts will wipe whatever's there.
+  let localInstallationToken: string | null = null;
+  if (args.mode === "local") {
+    await cloneOrFetch(pr, headSha, baseRef, baseSha, repoDir);
+  } else {
+    await fs.mkdir(repoDir, { recursive: true });
+    // Prefer the env override (useful in CI / non-gh setups)
+    // over shelling out to `gh auth token`.
+    if (process.env.BOOP_LOCAL_INSTALLATION_TOKEN) {
+      localInstallationToken = process.env.BOOP_LOCAL_INSTALLATION_TOKEN;
+    } else {
+      try {
+        const { stdout } = await execFile("gh", ["auth", "token"], {
+          maxBuffer: 1 << 20,
+        });
+        localInstallationToken = stdout.trim();
+      } catch (err) {
+        console.error(
+          `[review] --mode=runner-clone requires \`gh auth token\` to succeed (got: ${String(err)})`,
+        );
+        console.error(
+          "[review] run `gh auth status` first or pass a token via BOOP_LOCAL_INSTALLATION_TOKEN.",
+        );
+        process.exit(2);
+      }
+    }
+    if (!localInstallationToken) {
+      console.error("[review] no installation token available; aborting.");
+      process.exit(2);
+    }
+  }
 
   // Copy the skill mount into place.
   await fs.mkdir(skillDst, { recursive: true });
@@ -304,6 +393,16 @@ async function main() {
   if (!env.OPENROUTER_MODEL) env.OPENROUTER_MODEL = "minimax/minimax-m3";
   if (args.model) env.OPENROUTER_MODEL = args.model;
 
+  // runner-clone mode: hand the `gh auth` token to the runner
+  // so its real cloneRepo() writes the credential file with a
+  // usable value. Without this, handshakeStage defaults to
+  // installationToken = "local" and cloneRepo would write
+  // `https://x-access-token:local@github.com` into the store
+  // helper, which fails auth on real github.com clones.
+  if (args.mode === "runner-clone" && localInstallationToken) {
+    env.BOOP_LOCAL_INSTALLATION_TOKEN = localInstallationToken;
+  }
+
   // Build the fake Octokit and inject it via the runner's
   // makeOctokit override. makeOctokit is the seam — the runner
   // calls it in handshake to build the production client; we
@@ -314,6 +413,7 @@ async function main() {
   console.log(`  PR:           ${pr.owner}/${pr.repo}#${pr.number}`);
   console.log(`  Head:         ${headSha.slice(0, 12)}  Base: ${baseRef}`);
   console.log(`  Model:        ${env.OPENROUTER_MODEL}`);
+  console.log(`  Mode:         ${args.mode}${args.mode === "runner-clone" ? " (runner cloneRepo runs end-to-end)" : " (script pre-cloned; cloneRepo stubbed)"}`);
   console.log(`  Repo dir:     ${repoDir}`);
   console.log(`  Skill mount:  ${configSrc}/skills/boop/SKILL.md`);
   console.log(`  Output:       ${outDir}`);
@@ -327,11 +427,12 @@ async function main() {
     const runnerCtx = loadConfig(env);
     runnerCtx.reviewId = randomUUID();
     reviewId = runnerCtx.reviewId;
-    finalState = await run(env, {
-      // Skip the real cloneRepo — we cloned manually above.
-      cloneRepo: async (_token, _ctx, deps) => {
-        await deps.postStatus("clone");
-      },
+    // Local mode: skip the runner's cloneRepo (the script
+    // pre-cloned above with `gh auth`). runner-clone mode:
+    // omit the override so the runner's real cloneRepo(token,
+    // ctx, deps) runs end-to-end, including the credential-
+    // format code path that commit 2797fac fixed.
+    const runOverrides: Parameters<typeof run>[1] = {
       // Inject the recorder Octokit. makeOctokit is called by
       // the handshake stage to assemble the real client; the
       // fake satisfies OctokitLike so the runner uses it for
@@ -341,7 +442,13 @@ async function main() {
       // loop.
       stageMaxAttempts: 1,
       sleep: async () => {},
-    });
+    };
+    if (args.mode === "local") {
+      runOverrides.cloneRepo = async (_token, _ctx, deps) => {
+        await deps.postStatus("clone");
+      };
+    }
+    finalState = await run(env, runOverrides);
   } catch (err) {
     console.error(`[review] runner failed: ${String(err instanceof Error ? err.message : err)}`);
   }

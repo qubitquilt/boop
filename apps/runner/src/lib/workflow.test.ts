@@ -409,6 +409,54 @@ test("runStages threads state between stages (handshake → fetch → sniff)", a
   assert.equal(receivedOpenrouterKey, "fake", "sniff must read openrouterApiKey from state");
 });
 
+test("local-mode handshake uses BOOP_LOCAL_INSTALLATION_TOKEN when set (review.ts --mode=runner-clone)", async () => {
+  // review.ts --mode=runner-clone skips the manual clone and
+  // lets the runner's real cloneRepo() run end-to-end. cloneRepo
+  // reads state.installationToken and writes it into the
+  // git-credential store helper file. The default local-mode
+  // value "local" would write a literal "local" token into the
+  // URL, which fails auth on real github.com clones. This test
+  // pins the BOOP_LOCAL_INSTALLATION_TOKEN env-var seam so a
+  // future refactor that drops it silently doesn't break the
+  // runner-clone mode without any test failing.
+  let passedToken = null;
+  const octokit = fakeOctokit();
+  const deps = recordingDeps();
+  deps.env = { ...deps.env, BOOP_LOCAL_INSTALLATION_TOKEN: "ghp_localop" };
+  deps.cloneRepo = async (token) => { passedToken = token; };
+  const overrides = {
+    makeOctokit: () => octokit,
+    runOpenCodeSkill: async () => fakeReview(),
+  };
+  const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
+  const state = {};
+  await runStages(localCtx, deps, overrides, state);
+  assert.equal(passedToken, "ghp_localop", "cloneRepo must receive BOOP_LOCAL_INSTALLATION_TOKEN verbatim in local mode");
+  assert.equal(state.installationToken, "ghp_localop", "state.installationToken must reflect the env-var override");
+});
+
+test("local-mode handshake defaults to 'local' when BOOP_LOCAL_INSTALLATION_TOKEN is unset", async () => {
+  // The pre-existing local-review behaviour: no App mint, no
+  // gh token, installationToken = "local". cloneRepo's
+  // callers in local mode never actually run (review.ts
+  // stubs deps.cloneRepo), so the literal "local" value never
+  // reaches a real `git` invocation. Pin it so the regression
+  // is visible if a refactor flips the default.
+  let passedToken = null;
+  const octokit = fakeOctokit();
+  const deps = recordingDeps();
+  deps.cloneRepo = async (token) => { passedToken = token; };
+  const overrides = {
+    makeOctokit: () => octokit,
+    runOpenCodeSkill: async () => fakeReview(),
+  };
+  const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
+  const state = {};
+  await runStages(localCtx, deps, overrides, state);
+  assert.equal(passedToken, "local", "default local-mode token must remain 'local' to preserve the no-op-clone contract");
+  assert.equal(state.installationToken, "local");
+});
+
 test("runStages passes the runOpenCodeSkill override through to the narrate stage", async () => {
   // The lib-split refactor in PR #71 introduced the overrides
   // hook so tests can stub runOpenCodeSkill without monkey-

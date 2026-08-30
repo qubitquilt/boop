@@ -169,6 +169,16 @@ export async function run(
   } as unknown as Parameters<typeof createRtkAdapter>[0]);
   const deps: Deps = {
     ...makeDeps(ctx, log, cleanup),
+    // Merge the `env` argument into deps.env so seams that
+    // read deps.env (workflow.ts's BOOP_LOCAL_INSTALLATION_TOKEN
+    // gate, downstream SDK wrappers) see every BOOP_* var the
+    // caller passed. Without this, only the placeholder
+    // `{ OPENROUTER_API_KEY: "" }` from makeDeps is on
+    // deps.env, and any env-var seam we add in workflow.ts
+    // silently never fires in local mode. Production
+    // callers pass `process.env` here so this merge is a
+    // no-op in K8s.
+    env: { ...env, OPENROUTER_API_KEY: env.OPENROUTER_API_KEY ?? "" } as Deps["env"],
     ...(overrides as Partial<Deps>),
     // Per-call timeout / step-cap overrides threaded into
     // the SDK wrapper, walkthrough, experts, and narrator.

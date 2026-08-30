@@ -641,6 +641,21 @@ async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state:
       ctx.githubAppInstallationId,
       deps,
     );
+  } else if (deps.env.BOOP_LOCAL_INSTALLATION_TOKEN) {
+    // review.ts --mode=runner-clone: the local-review path
+    // normally writes installationToken = "local" because
+    // there's no App to mint a real token. cloneRepo would
+    // treat that string as the literal credential
+    // ("https://x-access-token:local@github.com") and git
+    // would fail with "could not read Username" — the very
+    // bug fix/runner-clone-credential-format prevents. When
+    // BOOP_LOCAL_INSTALLATION_TOKEN is set, use it verbatim so
+    // the operator can drive a real cloneRepo() call from
+    // `bun run review --mode=runner-clone` with their `gh
+    // auth token`. Production never sets this var, so the
+    // App-mint path is untouched.
+    installationToken = deps.env.BOOP_LOCAL_INSTALLATION_TOKEN;
+    deps.log("auth", "local-review mode (using BOOP_LOCAL_INSTALLATION_TOKEN; no App mint)");
   }
   const OPENROUTER_API_KEY = await readSecretFile(
     "OPENROUTER_API_KEY",

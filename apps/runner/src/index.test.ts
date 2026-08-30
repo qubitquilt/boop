@@ -249,6 +249,41 @@ test("run: cloneRepo failure → run rethrows (clone is not best-effort)", async
   assert.ok(!statuses.some((s) => /bone delivered/.test(s)), "done must not run after clone failure");
 });
 
+test("run: env-var seams on deps.env see every BOOP_* var the caller passed (review.ts --mode=runner-clone)", async () => {
+  // review.ts --mode=runner-clone passes BOOP_LOCAL_INSTALLATION_TOKEN
+  // via the env argument; workflow.ts's handshakeStage reads it off
+  // deps.env. makeDeps previously initialised deps.env to a
+  // placeholder { OPENROUTER_API_KEY: "" }, so any env-var seam that
+  // read deps.env would never fire from `bun run review`. Pin the
+  // merge behaviour so a future refactor that drops the spread
+  // silently doesn't break the runner-clone mode.
+  let capturedToken: string | null = null;
+  const overrides = standardOverrides({
+    cloneRepo: async (token) => {
+      capturedToken = token;
+    },
+    // Force local mode so handshakeStage actually consults
+    // deps.env.BOOP_LOCAL_INSTALLATION_TOKEN (production App-mint
+    // path bypasses it).
+    runOpenCodeSkill: async () => null,
+    pickExperts: () => [],
+    runExperts: async () => ({ findings: [] }),
+  });
+  const localEnv = {
+    ...env,
+    GITHUB_APP_ID: "",
+    GITHUB_APP_INSTALLATION_ID: "",
+    BOOP_LOCAL_REVIEW: "1",
+    BOOP_LOCAL_INSTALLATION_TOKEN: "ghp_runnerclone",
+  };
+  await run(localEnv, overrides);
+  assert.equal(
+    capturedToken,
+    "ghp_runnerclone",
+    "cloneRepo must receive the BOOP_LOCAL_INSTALLATION_TOKEN value (runner-clone mode contract)",
+  );
+});
+
 test("run: re-review calls cleanupPriorReview", async () => {
   const env3 = { ...env, BOOP_REVIEW_NUMBER: "3" };
   let cleanupCalled = false;
