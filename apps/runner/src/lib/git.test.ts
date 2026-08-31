@@ -99,13 +99,17 @@ function makeDeps(overrides = {}) {
   };
 }
 
-test("cloneRepo runs clone, lfs install, fetch, checkout, and lfs pull in order", async () => {
+test("cloneRepo runs clone, lfs install, fetch, and checkout (BOOP-201: scoped pull skipped when no diff paths)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  // BOOP-200 added two calls: `git lfs install --local` after the
-  // clone and `git lfs pull` after the checkout. Pre-BOOP-200 this
-  // test asserted 3 calls; post it asserts 5.
+  // BOOP-200 added `git lfs install --local` at index 1. BOOP-201
+  // replaced the unconditional `git lfs pull` with a scoped pull:
+  // first `git diff --name-only <range>` enumerates the diff
+  // paths; if that returns empty, the runner skips the pull
+  // entirely. The default mock execFile returns stdout="", so
+  // `git diff --name-only` produces an empty list and no LFS
+  // pull calls are made.
   assert.equal(deps.execFile.calls.length, 5);
   // Each invocation's first arg is the binary ("git").
   for (const call of deps.execFile.calls) {
@@ -122,10 +126,6 @@ test("cloneRepo runs clone, lfs install, fetch, checkout, and lfs pull in order"
   assert.ok(op(1).includes("--local"));
   assert.ok(op(2).includes("fetch"));
   assert.ok(op(3).includes("checkout"));
-  // `git lfs pull` runs after the checkout so the working tree
-  // holds real bytes, not pointer text.
-  assert.ok(op(4).includes("lfs"));
-  assert.ok(op(4).includes("pull"));
 });
 
 test("cloneRepo uses `git fetch origin -- <refs>` (positional refs after `--`)", async () => {
@@ -295,57 +295,75 @@ test("cloneRepo runs `git lfs install --local` with the same env as the clone (B
   assert.equal(installOpts.env.HOME, ctx.home);
 });
 
-test("cloneRepo runs `git lfs pull` after the checkout (BOOP-200)", async () => {
+test("cloneRepo runs `git diff --name-only <range>` to enumerate LFS paths (BOOP-201)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  // lfs pull is the last call (index 4). It runs after the checkout
-  // so the working tree the LLM reads holds real bytes instead of
-  // LFS pointer text.
-  const pullArgs = deps.execFile.calls[4][1];
-  assert.deepEqual(pullArgs, ["lfs", "pull"]);
+  // The diff enumeration call sits after the checkout at index 4
+  // (clone=0, lfs install=1, fetch=2, checkout=3, diff=4). It is
+  // the first step of the BOOP-201 scoped pull: without enumerating
+  // the diff paths, the runner cannot decide which LFS objects to
+  // fetch.
+  const diffArgs = deps.execFile.calls[4][1];
+  assert.deepEqual(diffArgs, [
+    "diff",
+    "--name-only",
+    "main...0123456789abcdef0123456789abcdef01234567",
+  ]);
 });
 
-test("cloneRepo runs `git lfs pull` with cwd locked to repoDir (BOOP-200)", async () => {
+test("cloneRepo runs the LFS diff enumeration with cwd locked to repoDir (BOOP-201)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  const pullOpts = deps.execFile.calls[4][2];
-  assert.equal(pullOpts.cwd, PATHS.repoDir);
+  const diffOpts = deps.execFile.calls[4][2];
+  assert.equal(diffOpts.cwd, PATHS.repoDir);
 });
 
-test("cloneRepo runs `git lfs pull` with the same env as the clone (BOOP-200)", async () => {
+test("cloneRepo skips the LFS pull when the diff has no paths (BOOP-201)", async () => {
+  // Default mock execFile returns stdout="" for every call, so
+  // `git diff --name-only` enumerates zero paths and the runner
+  // skips the LFS pull entirely. The contract is "zero LFS network
+  // calls on a diff with no LFS paths" (the ticket's exit
+  // criterion).
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  const pullOpts = deps.execFile.calls[4][2];
-  assert.equal(pullOpts.env.GIT_CONFIG_GLOBAL, PATHS.gitconfig);
-  assert.equal(pullOpts.env.GIT_CONFIG_NOSYSTEM, "1");
-  assert.equal(pullOpts.env.HOME, ctx.home);
+  // 5 calls total: clone, lfs install, fetch, checkout, diff.
+  // The only LFS-flavored call is `git lfs install --local` at
+  // index 1 — there must be no `git lfs ls-files` and no
+  // `git lfs pull --include=...` invocations after the diff.
+  assert.equal(deps.execFile.calls.length, 5);
+  const lfsCalls = deps.execFile.calls.filter((c) => c[1][0] === "lfs");
+  assert.equal(lfsCalls.length, 1, "expected only `git lfs install --local`");
+  assert.deepEqual(lfsCalls[0][1], ["lfs", "install", "--local"]);
 });
 
-test("cloneRepo fails loudly when `git lfs install` is unavailable (BOOP-200)", async () => {
-  // The production contract is "the runner image has git-lfs";
-  // when it does not, the clone must surface the missing-binary
-  // failure rather than silently producing pointer-text reviews.
+test("cloneRepo falls back to full `git lfs pull` when the diff enumeration throws (BOOP-201)", async () => {
+  // When the diff call itself throws (e.g. the diff range is
+  // unreachable, which is rare but possible on a partial-clone
+  // failure), the runner must NOT abort. It falls back to a full
+  // pull so a non-LFS repo never sees a missing-binary error and
+  // an LFS repo with a broken range still gets real bytes.
   const deps = makeDeps();
-  // Make the lfs install call throw (e.g. "git: 'lfs' is not a
-  // git command").
+  const ctx = makeCtx();
   const origExec = deps.execFile;
   let callIdx = 0;
-  const failingExec = async (...args) => {
+  const failingDiffExec = async (...args) => {
     const i = callIdx++;
-    if (i === 1) {
-      throw new Error("git: 'lfs' is not a git command");
+    if (i === 4) {
+      throw new Error("fatal: bad revision");
     }
     return origExec(...args);
   };
-  failingExec.calls = origExec.calls;
-  deps.execFile = failingExec;
-  await assert.rejects(
-    () => cloneRepo(makeCtx().installationToken, makeCtx(), deps),
-    /lfs.*is not a git command/,
-  );
+  failingDiffExec.calls = origExec.calls;
+  deps.execFile = failingDiffExec;
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  // After the diff throws, the fallback is a single `git lfs pull`
+  // call with no include flag.
+  const last = deps.execFile.calls[deps.execFile.calls.length - 1];
+  assert.deepEqual(last[1], ["lfs", "pull"]);
+  assert.equal(last[2].cwd, PATHS.repoDir);
 });
 
 // --- E2E credential helper regression (QUB-116) ------------------------

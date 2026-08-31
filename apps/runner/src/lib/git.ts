@@ -12,19 +12,9 @@
 // `--` is the canonical "stop parsing options" marker; everything
 // after it is a positional ref. The
 // refnames have already been regex-validated by the caller.
-//
-// BOOP-200: LFS support. After the credential files are written and
-// after the clone completes, `git lfs install --local` registers the
-// smudge / clean filters scoped to the repo dir (`--local` writes to
-// .git/config rather than the system or global gitconfig). Without
-// `--local`, the filters leak into the next Job's clone and the next
-// pod would try to download LFS objects for files it does not have.
-// `git lfs pull` runs after `git checkout` so LFS pointer text gets
-// replaced with real bytes; without it, every LFS file the LLM reads
-// is the pointer (≈ 100 chars) instead of the actual content.
-// BOOP-201 narrows this pull to the diff's LFS paths.
 
 import { assertSafeRef, assertSafeSha } from "./security.ts";
+import { lfsPathsFromDiff, pullLfsPaths, pullLfsAll } from "./lfs.ts";
 import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike } from "../types.ts";
 
 export function createCleanupRegistry(opts: { errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void }): CleanupRegistry {
@@ -191,16 +181,45 @@ export async function cloneRepo(
     { env: gitEnv, cwd: paths.repoDir },
   );
 
-  // BOOP-200: replace LFS pointer text with real bytes. Runs
-  // unconditionally; BOOP-201 narrows the pull to the diff's
-  // LFS paths. If `git lfs` is not installed in the runner image
-  // the call fails loudly here (the operator sees the missing
-  // binary in the clone log) rather than silently producing
-  // pointer-text reviews.
-  log("clone", "pulling LFS objects", { dir: paths.repoDir });
-  await execFile(
-    "git",
-    ["lfs", "pull"],
-    { env: gitEnv, cwd: paths.repoDir, timeout: 10 * 60 * 1000 },
-  );
+  // BOOP-201: scope the LFS pull to the diff's LFS paths. The
+  // full pull from BOOP-200 wastes bandwidth on every review —
+  // a 15 GB LFS monorepo transferred its full object set even
+  // when the diff only touched ten paths.
+  //
+  // `lfsPathsFromDiff` enumerates `git diff --name-only <range>`
+  // and filters each path through `git lfs ls-files --`. If that
+  // lookup throws (typically because `git lfs` is not installed
+  // in the runner image, which is the case for non-LFS repos),
+  // fall back to a full pull. The fallback logs a warning so
+  // the operator notices.
+  log("clone", "enumerating LFS paths in diff", {
+    dir: paths.repoDir,
+    range: `${baseRef}...${headSha}`,
+  });
+  const lfsTimeoutMs = 10 * 60 * 1000;
+  let lfsPaths: string[];
+  try {
+    lfsPaths = await lfsPathsFromDiff(
+      paths.repoDir,
+      `${baseRef}...${headSha}`,
+      execFile,
+      { env: gitEnv },
+    );
+  } catch (err) {
+    log("clone", "LFS path lookup failed; falling back to full pull", {
+      dir: paths.repoDir,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    await pullLfsAll(paths.repoDir, execFile, { env: gitEnv, timeoutMs: lfsTimeoutMs, log });
+    return;
+  }
+  if (lfsPaths.length === 0) {
+    log("clone", "skipping LFS pull (no LFS paths in diff)", { dir: paths.repoDir });
+    return;
+  }
+  await pullLfsPaths(paths.repoDir, lfsPaths, execFile, {
+    env: gitEnv,
+    timeoutMs: lfsTimeoutMs,
+    log,
+  });
 }
