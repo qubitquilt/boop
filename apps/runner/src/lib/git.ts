@@ -1,4 +1,4 @@
-// Git plumbing: credential file, gitconfig, shallow clone.
+// Git plumbing: credential file, gitconfig, shallow clone, LFS.
 //
 // `cloneRepo` is the side-effecting workhorse. It uses a
 // git-credential "store" file + gitconfig pair (both 0600 and
@@ -12,6 +12,17 @@
 // `--` is the canonical "stop parsing options" marker; everything
 // after it is a positional ref. The
 // refnames have already been regex-validated by the caller.
+//
+// BOOP-200: LFS support. After the credential files are written and
+// after the clone completes, `git lfs install --local` registers the
+// smudge / clean filters scoped to the repo dir (`--local` writes to
+// .git/config rather than the system or global gitconfig). Without
+// `--local`, the filters leak into the next Job's clone and the next
+// pod would try to download LFS objects for files it does not have.
+// `git lfs pull` runs after `git checkout` so LFS pointer text gets
+// replaced with real bytes; without it, every LFS file the LLM reads
+// is the pointer (≈ 100 chars) instead of the actual content.
+// BOOP-201 narrows this pull to the diff's LFS paths.
 
 import { assertSafeRef, assertSafeSha } from "./security.ts";
 import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike } from "../types.ts";
@@ -143,6 +154,19 @@ export async function cloneRepo(
     await postStatus("clone");
   }
 
+  // BOOP-200: register LFS smudge / clean filters scoped to this
+  // clone. `--local` writes to .git/config (the repo-local config)
+  // instead of touching the system or global gitconfig, so the
+  // filters cannot leak into the next Job's clone or the runner
+  // pod's other working trees. Runs after the clone so .git exists
+  // and `git lfs install` has somewhere to land the config entries.
+  log("clone", "registering LFS filters (--local)", { dir: paths.repoDir });
+  await execFile(
+    "git",
+    ["lfs", "install", "--local"],
+    { env: gitEnv, cwd: paths.repoDir, timeout: 60_000 },
+  );
+
   const fetchRefs: string[] = [baseRef, headSha];
   if (ctx.previousHeadSha) {
     fetchRefs.push(assertSafeSha("PR_PREVIOUS_HEAD_SHA", ctx.previousHeadSha));
@@ -165,5 +189,18 @@ export async function cloneRepo(
       headSha,
     ],
     { env: gitEnv, cwd: paths.repoDir },
+  );
+
+  // BOOP-200: replace LFS pointer text with real bytes. Runs
+  // unconditionally; BOOP-201 narrows the pull to the diff's
+  // LFS paths. If `git lfs` is not installed in the runner image
+  // the call fails loudly here (the operator sees the missing
+  // binary in the clone log) rather than silently producing
+  // pointer-text reviews.
+  log("clone", "pulling LFS objects", { dir: paths.repoDir });
+  await execFile(
+    "git",
+    ["lfs", "pull"],
+    { env: gitEnv, cwd: paths.repoDir, timeout: 10 * 60 * 1000 },
   );
 }

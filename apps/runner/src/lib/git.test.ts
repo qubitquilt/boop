@@ -99,11 +99,14 @@ function makeDeps(overrides = {}) {
   };
 }
 
-test("cloneRepo runs clone, fetch, and checkout in order", async () => {
+test("cloneRepo runs clone, lfs install, fetch, checkout, and lfs pull in order", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  assert.equal(deps.execFile.calls.length, 3);
+  // BOOP-200 added two calls: `git lfs install --local` after the
+  // clone and `git lfs pull` after the checkout. Pre-BOOP-200 this
+  // test asserted 3 calls; post it asserts 5.
+  assert.equal(deps.execFile.calls.length, 5);
   // Each invocation's first arg is the binary ("git").
   for (const call of deps.execFile.calls) {
     assert.equal(call[0], "git");
@@ -111,15 +114,27 @@ test("cloneRepo runs clone, fetch, and checkout in order", async () => {
   // Args are arrays starting at index 2.
   const op = (i) => deps.execFile.calls[i][1];
   assert.ok(op(0).includes("clone"));
-  assert.ok(op(1).includes("fetch"));
-  assert.ok(op(2).includes("checkout"));
+  // `git lfs install --local` runs immediately after the clone,
+  // before fetch, so the LFS filters are wired into the working
+  // tree the moment the diff lands.
+  assert.ok(op(1).includes("lfs"));
+  assert.ok(op(1).includes("install"));
+  assert.ok(op(1).includes("--local"));
+  assert.ok(op(2).includes("fetch"));
+  assert.ok(op(3).includes("checkout"));
+  // `git lfs pull` runs after the checkout so the working tree
+  // holds real bytes, not pointer text.
+  assert.ok(op(4).includes("lfs"));
+  assert.ok(op(4).includes("pull"));
 });
 
 test("cloneRepo uses `git fetch origin -- <refs>` (positional refs after `--`)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  const fetchArgs = deps.execFile.calls[1][1];
+  // BOOP-200 inserted `git lfs install --local` at index 1, so
+  // the fetch moved from 1 to 2.
+  const fetchArgs = deps.execFile.calls[2][1];
   const sepIdx = fetchArgs.indexOf("--");
   assert.ok(sepIdx > -1, "expected `--` separator in fetch args");
   assert.deepEqual(fetchArgs.slice(sepIdx + 1), ["main", "0123456789abcdef0123456789abcdef01234567"]);
@@ -129,7 +144,9 @@ test("cloneRepo includes previousHeadSHA in fetch when set", async () => {
   const deps = makeDeps();
   const ctx = makeCtx({ previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
   await cloneRepo(ctx.installationToken, ctx, deps);
-  const fetchArgs = deps.execFile.calls[1][1];
+  // BOOP-200 inserted `git lfs install --local` at index 1, so
+  // the fetch moved from 1 to 2.
+  const fetchArgs = deps.execFile.calls[2][1];
   const sepIdx = fetchArgs.indexOf("--");
   assert.deepEqual(
     fetchArgs.slice(sepIdx + 1),
@@ -141,7 +158,10 @@ test("cloneRepo checks out the head SHA", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  const checkoutArgs = deps.execFile.calls[2][1];
+  // BOOP-200 inserted `git lfs install --local` at index 1 and
+  // moved `git lfs pull` to index 4, so the checkout moved from
+  // 2 to 3.
+  const checkoutArgs = deps.execFile.calls[3][1];
   // The head SHA must be the positional argument to `git checkout`.
   // Do NOT use `--` between `checkout` and the SHA: `git checkout -- <pathspec>`
   // interprets the SHA as a filesystem path, not a commit ref. The
@@ -240,6 +260,91 @@ test("cloneRepo rejects unsafe head SHA", async () => {
   await assert.rejects(
     () => { const ctx = makeCtx({ prHeadSha: "not-a-sha" }); return cloneRepo(ctx.installationToken, ctx, deps); },
     /unsafe PR_HEAD_SHA/,
+  );
+});
+
+// --- BOOP-200: LFS install + pull after checkout -------------------------
+
+test("cloneRepo runs `git lfs install --local` after the clone (BOOP-200)", async () => {
+  const deps = makeDeps();
+  const ctx = makeCtx();
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  // The install call sits at index 1 (immediately after the clone).
+  // `--local` is the load-bearing flag: without it, `git lfs install`
+  // would write to ~/.gitconfig and the filters would leak into the
+  // next Job's clone on this runner pod.
+  const installArgs = deps.execFile.calls[1][1];
+  assert.deepEqual(installArgs, ["lfs", "install", "--local"]);
+});
+
+test("cloneRepo runs `git lfs install --local` with cwd locked to repoDir (BOOP-200)", async () => {
+  const deps = makeDeps();
+  const ctx = makeCtx();
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  const installOpts = deps.execFile.calls[1][2];
+  assert.equal(installOpts.cwd, PATHS.repoDir, "lfs install must run inside repoDir so .git/config is the target");
+});
+
+test("cloneRepo runs `git lfs install --local` with the same env as the clone (BOOP-200)", async () => {
+  const deps = makeDeps();
+  const ctx = makeCtx();
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  const installOpts = deps.execFile.calls[1][2];
+  assert.equal(installOpts.env.GIT_CONFIG_GLOBAL, PATHS.gitconfig);
+  assert.equal(installOpts.env.GIT_CONFIG_NOSYSTEM, "1");
+  assert.equal(installOpts.env.HOME, ctx.home);
+});
+
+test("cloneRepo runs `git lfs pull` after the checkout (BOOP-200)", async () => {
+  const deps = makeDeps();
+  const ctx = makeCtx();
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  // lfs pull is the last call (index 4). It runs after the checkout
+  // so the working tree the LLM reads holds real bytes instead of
+  // LFS pointer text.
+  const pullArgs = deps.execFile.calls[4][1];
+  assert.deepEqual(pullArgs, ["lfs", "pull"]);
+});
+
+test("cloneRepo runs `git lfs pull` with cwd locked to repoDir (BOOP-200)", async () => {
+  const deps = makeDeps();
+  const ctx = makeCtx();
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  const pullOpts = deps.execFile.calls[4][2];
+  assert.equal(pullOpts.cwd, PATHS.repoDir);
+});
+
+test("cloneRepo runs `git lfs pull` with the same env as the clone (BOOP-200)", async () => {
+  const deps = makeDeps();
+  const ctx = makeCtx();
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  const pullOpts = deps.execFile.calls[4][2];
+  assert.equal(pullOpts.env.GIT_CONFIG_GLOBAL, PATHS.gitconfig);
+  assert.equal(pullOpts.env.GIT_CONFIG_NOSYSTEM, "1");
+  assert.equal(pullOpts.env.HOME, ctx.home);
+});
+
+test("cloneRepo fails loudly when `git lfs install` is unavailable (BOOP-200)", async () => {
+  // The production contract is "the runner image has git-lfs";
+  // when it does not, the clone must surface the missing-binary
+  // failure rather than silently producing pointer-text reviews.
+  const deps = makeDeps();
+  // Make the lfs install call throw (e.g. "git: 'lfs' is not a
+  // git command").
+  const origExec = deps.execFile;
+  let callIdx = 0;
+  const failingExec = async (...args) => {
+    const i = callIdx++;
+    if (i === 1) {
+      throw new Error("git: 'lfs' is not a git command");
+    }
+    return origExec(...args);
+  };
+  failingExec.calls = origExec.calls;
+  deps.execFile = failingExec;
+  await assert.rejects(
+    () => cloneRepo(makeCtx().installationToken, makeCtx(), deps),
+    /lfs.*is not a git command/,
   );
 });
 
