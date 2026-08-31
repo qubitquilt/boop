@@ -1,0 +1,144 @@
+# BoopPr Tickets
+
+Tickets for the multi-tenant conversion and the Next.js UI split.
+Each ticket maps to one commit in the stack. Read in order;
+later tickets depend on earlier ones.
+
+## Stack order
+
+The stack reads bottom-up. Land the bottom ticket first; the
+chain rewires on the next `git stk export`.
+
+```
+BOOP-200  runners: LFS pull after checkout
+BOOP-201  runners: scope LFS pull to diff paths
+BOOP-202  runners: setup manifest reader (.boop/setup.yaml)
+BOOP-203  runners: toolchain image (Go, Python, Ruby, Java, Rust)
+BOOP-210  store: tenants + tenant_repos schema
+BOOP-211  store: tenant_memberships + dashboard_tokens schema
+BOOP-212  receiver: tenant lookup by installation_id + KMS envelope
+BOOP-213  receiver: per-Job dashboard token mint + verify
+BOOP-214  k8s: per-tenant repo Lease + PVC onboarding controller
+BOOP-215  runner: tenant PVC checkout path
+BOOP-216  runner: serialize per repo via Lease
+BOOP-220  k8s: RustFS StatefulSet + bucket + Object Lock
+BOOP-221  receiver: artifact upload + presign endpoints
+BOOP-222  runner: capture + upload artifacts per call
+BOOP-230  k8s: PriorityClass definitions
+BOOP-231  receiver: tier enforcement (priority + daily cap)
+BOOP-240  receiver: path-based webhook routing + IngressRoute controller
+BOOP-241  receiver: per-tenant GitHub App onboarding
+BOOP-250  receiver: GitHub OAuth user flow + session JWT
+BOOP-251  receiver: RBAC middleware on /api/tenants/*
+BOOP-260  pricing: Solo / Power Solo / Team / Enterprise tier ladder
+BOOP-270  store: tenant_config schema
+BOOP-271  store: review_feedback schema
+BOOP-272  store: tracked_prs schema
+BOOP-273  receiver: tenant config API endpoints
+BOOP-274  receiver: feedback + PRs + reports API endpoints
+BOOP-275  receiver: admin metrics + audit + billing API endpoints
+BOOP-276  api: OpenAPI spec for the tenant + admin surface
+BOOP-277  web: Next.js monorepo scaffold
+BOOP-278  ui: shared primitives
+BOOP-279  web-admin: SSO login + tenants list
+BOOP-280  web-tenant: GitHub OAuth + tenant home + runs list
+BOOP-281  web-tenant: run detail
+BOOP-282  web-tenant: settings (persona, models, lenses)
+BOOP-283  web-tenant: settings (budget, runner, setup, secrets)
+BOOP-284  web-tenant: settings (repos, members, audit)
+BOOP-285  web-tenant: reports + prs + billing
+BOOP-286  web-admin: tenant detail
+BOOP-287  web-admin: metrics + audit + billing + settings
+BOOP-288  receiver: remove old Go-rendered dashboard
+BOOP-289  cli: multi-tenancy refactor (OAuth + tenant + role-based commands)
+BOOP-290  store: Postgres migration (drop SQLite; Postgres in dev + prod)
+BOOP-291  store: personas table + three seeded personas + tenant addendum
+BOOP-292  store: experts table + dynamic registry + tier gating
+```
+
+## Future work
+
+Not in the current stack. Listed so the design stays visible.
+
+```
+BOOP-300  CoW clone per review (replaces BOOP-216)
+BOOP-301  image signing + SBOM + provenance + CVE scan
+BOOP-302  multi-cluster rollout + per-cluster KMS
+```
+
+## Conventions
+
+- One commit per ticket. Sub-tickets describe sub-tasks; land
+  them as fixup commits before exporting the stack.
+- Title prefix matches the package: `runners:`, `store:`,
+  `receiver:`, `k8s:`, `web-admin:`, `web-tenant:`, `ui:`,
+  `api:`, `pricing:`, `cli:`. Keeps `git log` greppable.
+- "Exit criterion" names the smoke test that gates merge.
+- "Depends on" lists the tickets that must land first.
+- Stack slot numbering: 01 = bottom, increases upward. The
+  landed stack ends at BOOP-292; future tickets sit at 300+
+  to stay visually separate from the work that ships.
+
+## Phases (cross-reference)
+
+The phases from the implementation plan map to ticket ranges:
+
+- Phase 0 — LFS fix: 200, 201
+- Phase 1 — Runner setup + tenant PVC: 202, 203, 210, 214, 215, 216
+- Phase 2 — Token split + tenant lookup: 211, 212, 213
+- Phase 3 — RustFS + artifacts: 220, 221, 222
+- Phase 4 — PriorityClass + tier enforcement: 230, 231
+- Phase 5 — Per-tenant routing + App onboarding: 240, 241
+- Phase 6 — OAuth + RBAC: 250, 251
+- Phase 7 — Pricing: 260
+- Phase 8 — UI data: 270, 271, 272
+- Phase 9 — UI API surface: 273, 274, 275, 276
+- Phase 10 — UI scaffold + primitives: 277, 278
+- Phase 11 — Admin UI: 279, 286, 287
+- Phase 12 — Tenant UI: 280, 281, 282, 283, 284, 285
+- Phase 13 — Remove old dashboard: 288
+- Phase 14 — CLI multi-tenancy: 289
+- Phase 15 — Postgres everywhere: 290
+- Phase 16 — Personas + addendum: 291
+- Phase 17 — Experts + tier gating: 292
+
+## Cohesion notes
+
+Tickets form five overlapping waves:
+
+1. **Runner core** (200-203) — make the existing runner
+   production-grade before adding tenants.
+2. **Tenant foundation** (210-216) — schema + token split + per-
+   tenant PVC + Lease serialization. Replaces the shared
+   `RUNNER_TOKEN` and the per-Job scratch clones.
+3. **Artifacts + tier** (220-231) — durable artifact storage and
+   pricing enforcement. The first time review cost becomes
+   observable.
+4. **Multi-tenant wiring** (240-260) — per-tenant App onboarding,
+   OAuth/RBAC, pricing ladder. The platform can now serve
+   outside users.
+5. **UI replacement** (270-288) — store schemas backing the UI,
+   OpenAPI spec, monorepo, primitives, then admin and tenant
+   screens, finally deleting the old Go dashboard.
+6. **CLI multi-tenancy** (289) — refactor the legacy token-based
+   CLI into the per-tenant session model. Same auth, same RBAC,
+   same data shape as the tenant UI; text-first and scriptable.
+   The legacy `bun run review` developer tool stays unchanged as
+   the offline / unmetered personal reviewer.
+7. **Postgres + personas + experts** (290-292) — DB engine
+   upgrade so every later ticket can lean on JSONB and
+   advisory locks; then move persona and expert definitions
+   out of code into rows the receiver seeds. Tier-based
+   expert gating turns the pricing ladder into a feature.
+
+## Status
+
+All tickets open. None have an owner. Pick up in stack order.
+Future tickets (300-302) are out of scope for this stack.
+The terminal ticket is BOOP-292 (experts + tier gating).
+BOOP-289 (CLI multi-tenancy) and BOOP-290 (Postgres) are
+siblings — both depend only on BOOP-288 and can land in
+either order. Stack slots:
+- BOOP-289 / BOOP-290 — slot 42 (parallel branches)
+- BOOP-291 — slot 43 (depends on 290)
+- BOOP-292 — slot 44 (depends on 291; could also depend on 290)

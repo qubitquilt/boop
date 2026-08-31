@@ -1,0 +1,72 @@
+# BOOP-222: runner — capture + upload artifacts per call
+
+## Goal
+
+The runner captures the prompt and response of every LLM call,
+the diff text, and the `run_command` invocations. Each
+artifact lands in RustFS at end-of-call; the index is posted at
+end-of-run.
+
+## Sub-tickets
+
+- 222a: add `apps/runner/src/lib/artifacts.ts`. The module
+  exposes `recordPromptResponse(stage, prompt, response,
+  tokenUsage)` and `recordToolInvocation(tool, args, exitCode,
+  stdout, stderr)`. Each call:
+  1. serializes the artifact to JSON,
+  2. POSTs to `/api/runs/<jobName>/artifacts/presign`,
+  3. PUTs the bytes to the returned URL,
+  4. POSTs to `/api/runs/<jobName>/artifacts/index`.
+
+  Use the existing `BOOP_DASHBOARD_TOKEN` (now a per-Job
+  token from BOOP-213) for auth.
+- 222b: hook the SDK wrapper in
+  `apps/runner/src/lib/openrouter.ts` so every call captures
+  prompt + response + token counts after the SDK returns.
+  Capture the `model` and the per-stage `temperature` so the
+  artifact bundle is replayable.
+- 222c: capture the diff text on first read. Store at
+  `<artifactBase>/diff.json` once per run. Skip on subsequent
+  reads of the same diff.
+- 222d: capture `run_command` invocations in
+  `apps/runner/src/lib/tools.ts` as they happen. Append one
+  record per call to
+  `<artifactBase>/tool-invocations.jsonl` (name, args, exit
+  code, stdout + stderr truncated to 64 KB each, truncated
+  flag).
+- 222e: at end-of-run, post the artifact index. Add the call
+  to `postRunnerTelemetryIfAny` in
+  `apps/runner/src/index.ts`. The index is the artifact list
+  with byte counts and sha256s.
+- 222f: when artifact upload fails (network, presign expiry),
+  record the failure in the runner's stderr log and continue.
+  The review result still posts; artifacts are best-effort.
+  This keeps a single RustFS outage from blocking reviews.
+
+## Files
+
+- `apps/runner/src/lib/artifacts.ts` (new)
+- `apps/runner/src/lib/openrouter.ts` (hook the SDK wrapper)
+- `apps/runner/src/lib/tools.ts` (capture run_command events)
+- `apps/runner/src/lib/git.ts` (capture diff text)
+- `apps/runner/src/index.ts` (post the index)
+- `apps/runner/src/lib/artifacts.test.ts` (new)
+
+## Exit criterion
+
+A review produces an artifact bundle containing: prompt +
+response for every LLM call (walkthrough, classify, each of 7
+experts, narrate, STE polisher iterations), the diff text,
+the tool-invocations JSONL. The bundle lives in RustFS. The
+`GET /api/runs/<jobName>/artifacts` dashboard endpoint lists
+the bundle. Killing RustFS mid-review does not block the
+review from completing; the missing artifacts show up in the
+runner stderr.
+
+## Depends on
+
+- BOOP-221
+
+## Stack slot
+
+14.
