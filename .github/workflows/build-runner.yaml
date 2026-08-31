@@ -134,8 +134,34 @@ jobs:
       - name: Build and Push
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
+          # BOOP-203: the toolchains stage (apps/runner/Dockerfile,
+          # between `bun` and `build`) downloads Python / Go / Ruby /
+          # OpenJDK / Rust prebuilts from upstream release channels.
+          # The build context (apps/runner) is unchanged — the
+          # tarballs are pulled at build time, not checked in.
+          # Each toolchain's sha256sum -c check guards against
+          # upstream tampering; a hash mismatch aborts the build
+          # loudly before the runtime stage ever sees the layer.
           context: apps/runner
           platforms: linux/arm64
+          # BOOP-203: forward the toolchain sha256 pins from the
+          # build-arg matrix. The Dockerfile declares defaults for
+          # arm64; the workflow passes them via build-args so a
+          # future matrix change (e.g. amd64) doesn't require
+          # editing the Dockerfile.
+          build-args: |
+            BUILDKIT_INLINE_CACHE=1
+            PYTHON_VERSION=3.12.6
+            PYTHON_DATE=20240809
+            PYTHON_SHA256_ARM64=70162d3fa61a7bf52a9f098ad6f46046f9813ab50e0d2b3cfeb81ee1bad78f1c
+            GO_VERSION=1.23.4
+            GO_SHA256_ARM64=16e5017863a7f6071363782b1b8042eb12c6ca4f4cd71528b2123f0a1275b13e
+            RUBY_VERSION=3.3.5
+            RUBY_SHA256=3781a3504222c2f26cb4b9eb9c1a12dbf4944d366ce24a9ff8cf99ecbce75196
+            JDK_VERSION=21.0.5
+            JDK_SHA256_ARM64=6482639ed9fd22aa2e704cc366848b1b3e1586d2bf1213869c43e80bca58fe5c
+            RUST_VERSION=1.81.0
+            RUST_SHA256_ARM64=ef4da9c1ecd56bbbb36f42793524cce3062e6a823ae22cb679a945c075c7755b
           # QUB-122: `!= pull_request` rather than `== push` so the
           # `rebuild-runner-nightly` `workflow_dispatch` (and any
           # manual Actions-tab dispatch) actually pushes to GHCR.
@@ -149,6 +175,5 @@ jobs:
           # QUB-114: BUILDKIT_INLINE_CACHE=1 makes the `mode=max` cache
           # export carry layer metadata so downstream `--cache-from` can
           # reuse intermediate layers instead of only the final layer.
-          build-args: BUILDKIT_INLINE_CACHE=1
           cache-from: type=gha,scope=${{ steps.scope.outputs.scope }}
           cache-to: type=gha,mode=max,scope=${{ steps.scope.outputs.scope }}
