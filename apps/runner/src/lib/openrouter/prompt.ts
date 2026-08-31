@@ -392,7 +392,7 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
                 "",
               ].join("\n")
             : "",
-          ctx.priorFindingsBlock
+ctx.priorFindingsBlock
             ? [
                 "## Prior findings (re-review deltas)",
                 "",
@@ -400,10 +400,23 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
                 "",
                 "Use this block to lead the summary with what changed since the last review. " +
                   "A 'fixed' finding is acknowledged — say so in the summary. " +
-                  "A 'still open' finding should be re-emitted as a current finding if the surrounding " +
-                  "concern still applies, with a note that the prior review flagged it. " +
+                  "A 'still open' finding should be re-emitted as a current finding if the " +
+                  "surrounding concern still applies, with a note that the prior review flagged it. " +
                   "A 'not verifiable' finding should be re-checked by walking the current diff; treat it " +
                   "as if it were a new finding.",
+                "",
+              ].join("\n")
+            : "",
+          ctx.availableTests
+            ? [
+                "## Available tests (BOOP-202: declared in `.boop/setup.yaml`)",
+                "",
+                ctx.availableTests,
+                "",
+                "These are the tests wired up via the repo's `.boop/setup.yaml`. " +
+                  "Pick which to run via `run_command`. The setup manifest's `test[]` " +
+                  "is the source of truth — do not invent test commands. Each line " +
+                  "above is exactly the command the runner would invoke.",
                 "",
               ].join("\n")
             : "",

@@ -124,6 +124,13 @@ export type Ctx = {
   // (production wires paths through deps, not ctx). Accept the
   // shape defensively.
   paths?: { repoDir: string; configSrc: string };
+  // BOOP-202: pre-rendered <available-tests> block the prompt
+  // builder inlines. Populated by the narrate sub-stage from
+  // state.setupManifest; absent when the manifest has no tests.
+  // The block is empty string -> omitted; non-empty -> the model
+  // sees each test's name + command and can pick which to run
+  // via run_command.
+  availableTests?: string;
 };
 
 // --- Deps ---------------------------------------------------------------
@@ -361,6 +368,14 @@ export type State = {
   // run.jsonl. Production runs leave this unset — the
   // stdout log is the audit trail.
   runLog?: string[];
+
+  // BOOP-202: parsed setup manifest. Populated by the fetch
+  // stage after cloneRepo() completes and `<repoDir>/.boop/
+  // setup.yaml` is read. The narrate sub-stage reads the
+  // `test[]` list via `availableTestsMessage(state.setupManifest)`
+  // to render the `<available-tests>` block the model picks
+  // from. Missing file -> EMPTY_MANIFEST (empty arrays, no env).
+  setupManifest?: import("./lib/setup.ts").SetupManifest;
 };
 
 export type StageTimingRow = {
@@ -770,6 +785,11 @@ export type FsLike = {
   unlink: (path: string) => Promise<void>;
   rm: (path: string, opts?: { recursive?: boolean; force?: boolean }) => Promise<void>;
   mkdir: (path: string, opts?: { recursive?: boolean }) => Promise<void>;
+  // BOOP-202: setup cache keying reads mtimeMs + size off each
+  // `cache_key_files` entry. The shape mirrors the node:fs
+  // Stats object the production wiring returns from
+  // `fs.promises.stat`. Tests inject a fake.
+  stat?: (path: string) => Promise<{ mtimeMs: number; size: number }>;
 };
 
 export type ExecFileLike = (

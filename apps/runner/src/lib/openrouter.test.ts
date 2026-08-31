@@ -2731,6 +2731,93 @@ test("buildBoopPrompt drops the walkthrough section when ctx.walkthroughIsPlaceh
   assert.match(prompt, /Synthesize the findings into a coherent review/);
 });
 
+// --- BOOP-202: available-tests block -----------------------------------
+//
+// The setup manifest's `test[]` list is surfaced to the narrator
+// as a pre-rendered <available-tests> block. Empty string =
+// "no tests wired up" -> the section is omitted entirely so a
+// setup-less repo does not see a useless header. Non-empty ->
+// the prompt builder inlines the block so the model picks which
+// to run via `run_command`.
+
+test("buildBoopPrompt inlines the <available-tests> block when ctx.availableTests is set (BOOP-202)", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const ctx = {
+    ...baseCtx,
+    availableTests: [
+      "<available-tests>",
+      "- unit: `pnpm test`",
+      "- lint: `pnpm lint`",
+      "</available-tests>",
+    ].join("\n"),
+    findings: [
+      {
+        id: "F-1",
+        expert: "design-pattern",
+        severity: "follow-up",
+        title: "Test finding",
+        body: "Body of the finding with enough words to anchor a real bullet in the summary.",
+        path: "src/x.ts",
+        line: 10,
+      },
+    ],
+  };
+  const prompt = await buildBoopPrompt(ctx, {
+    fs: fakeFs,
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  assert.match(
+    prompt,
+    /## Available tests \(BOOP-202: declared in `\.boop\/setup\.yaml`\)/,
+    "missing the available-tests header",
+  );
+  assert.match(prompt, /- unit: `pnpm test`/);
+  assert.match(prompt, /- lint: `pnpm lint`/);
+  // The hint paragraph below the block tells the model the
+  // manifest is the source of truth so it cannot invent test
+  // commands.
+  assert.match(prompt, /source of truth — do not invent test commands/);
+});
+
+test("buildBoopPrompt omits the available-tests block when ctx.availableTests is empty (BOOP-202)", async () => {
+  // A repo with no `.boop/setup.yaml` (or with a manifest whose
+  // `test[]` is empty) must NOT see a useless header in the
+  // narrator prompt. The block is omitted entirely.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const ctx = {
+    ...baseCtx,
+    availableTests: "",
+    findings: [
+      {
+        id: "F-1",
+        expert: "design-pattern",
+        severity: "follow-up",
+        title: "Test finding",
+        body: "Body of the finding with enough words to anchor a real bullet in the summary.",
+        path: "src/x.ts",
+        line: 10,
+      },
+    ],
+  };
+  const prompt = await buildBoopPrompt(ctx, {
+    fs: fakeFs,
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  assert.doesNotMatch(
+    prompt,
+    /## Available tests \(BOOP-202: declared/,
+    "the available-tests header must not appear when the manifest has no tests",
+  );
+});
+
 test("buildBoopPrompt still inlines a real walkthrough when ctx.walkthroughIsPlaceholder is unset", async () => {
   // Negative control for the placeholder test: a real walkthrough
   // must still land in the narrator prompt. Without this assertion,
