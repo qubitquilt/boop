@@ -4,16 +4,26 @@ Tickets for the multi-tenant conversion and the Next.js UI split.
 Each ticket maps to one commit in the stack. Read in order;
 later tickets depend on earlier ones.
 
+## Status
+
+- **Landed:** BOOP-200, 201, 202, 203 (`d3afd81`, plus review
+  fix-ups `325a309`, `7315d8f`). See
+  `docs/retros/2026-08-31-pr221-7031b93.md` for the review
+  that drove the fix-ups.
+- **Open (in stack order):** BOOP-210 → 292.
+- **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
+
 ## Stack order
 
 The stack reads bottom-up. Land the bottom ticket first; the
-chain rewires on the next `git stk export`.
+chain rewires on the next `git stk export`. The four landed
+runner tickets are marked `★`; the rest are open.
 
 ```
-BOOP-200  runners: LFS pull after checkout
-BOOP-201  runners: scope LFS pull to diff paths
-BOOP-202  runners: setup manifest reader (.boop/setup.yaml)
-BOOP-203  runners: toolchain image (Go, Python, Ruby, Java, Rust)
+BOOP-200★ runners: LFS pull after checkout
+BOOP-201★ runners: scope LFS pull to diff paths
+BOOP-202★ runners: setup manifest reader (.boop/setup.yaml)
+BOOP-203★ runners: toolchain image (Go, Python, Ruby, Java, Rust)
 BOOP-210  store: tenants + tenant_repos schema
 BOOP-211  store: tenant_memberships + dashboard_tokens schema
 BOOP-212  receiver: tenant lookup by installation_id + KMS envelope
@@ -62,8 +72,10 @@ Not in the current stack. Listed so the design stays visible.
 
 ```
 BOOP-300  CoW clone per review (replaces BOOP-216)
-BOOP-301  image signing + SBOM + provenance + CVE scan
+BOOP-301  prebuilt Ruby toolchain + image signing + SBOM
 BOOP-302  multi-cluster rollout + per-cluster KMS
+BOOP-303  templated TL;DR fallback for narrator failures
+BOOP-304  build-time URL liveness check for toolchain pins
 ```
 
 ## Conventions
@@ -104,10 +116,10 @@ The phases from the implementation plan map to ticket ranges:
 
 ## Cohesion notes
 
-Tickets form five overlapping waves:
+Tickets form seven overlapping waves:
 
-1. **Runner core** (200-203) — make the existing runner
-   production-grade before adding tenants.
+1. **Runner core (landed)** (200-203) — make the existing
+   runner production-grade before adding tenants.
 2. **Tenant foundation** (210-216) — schema + token split + per-
    tenant PVC + Lease serialization. Replaces the shared
    `RUNNER_TOKEN` and the per-Job scratch clones.
@@ -131,14 +143,13 @@ Tickets form five overlapping waves:
    out of code into rows the receiver seeds. Tier-based
    expert gating turns the pricing ladder into a feature.
 
-## Status
+## Stack landing order
 
-All tickets open. None have an owner. Pick up in stack order.
-Future tickets (300-302) are out of scope for this stack.
-The terminal ticket is BOOP-292 (experts + tier gating).
-BOOP-289 (CLI multi-tenancy) and BOOP-290 (Postgres) are
-siblings — both depend only on BOOP-288 and can land in
-either order. Stack slots:
-- BOOP-289 / BOOP-290 — slot 42 (parallel branches)
-- BOOP-291 — slot 43 (depends on 290)
-- BOOP-292 — slot 44 (depends on 291; could also depend on 290)
+- BOOP-200 → 201 → 202 → 203 are landed (runner core wave).
+- BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
+  both depend only on BOOP-288 and can land in either
+  order.
+- BOOP-291 (personas) depends on BOOP-290 (needs Postgres
+  JSONB).
+- BOOP-292 (experts) depends on BOOP-291.
+- Terminal ticket: BOOP-292.
