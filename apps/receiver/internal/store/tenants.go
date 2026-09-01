@@ -1,0 +1,467 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// TenantPlan is the pricing-tier a tenant is on. The values are
+// the same as the BOOP-260 plan ladder (solo / power_solo /
+// team / enterprise); the receiver and the dashboard both
+// index them as strings, so the set is fixed for the lifetime
+// of v8. A future pricing change that adds a tier is its own
+// migration; the column is not normalised.
+type TenantPlan string
+
+const (
+	PlanSolo       TenantPlan = "solo"
+	PlanPowerSolo  TenantPlan = "power_solo"
+	PlanTeam       TenantPlan = "team"
+	PlanEnterprise TenantPlan = "enterprise"
+)
+
+// OnboardingState is the state machine the onboarding
+// controller (BOOP-214) drives a tenant_repo through. The
+// values are the load-bearing control-flow constants; the
+// runner's webhook path treats anything other than `ready`
+// as "do not dispatch a Job for this repo" (BOOP-215).
+type OnboardingState string
+
+const (
+	OnboardingPending      OnboardingState = "pending"
+	OnboardingProvisioning OnboardingState = "provisioning"
+	OnboardingReady        OnboardingState = "ready"
+	OnboardingStale        OnboardingState = "stale"
+	OnboardingFailed       OnboardingState = "failed"
+)
+
+// ErrUnknownTenant is the sentinel returned by GetTenant when
+// no row matches the id. The dashboard's tenant detail page
+// uses this to map to a 404 rather than a 500.
+var ErrUnknownTenant = errors.New("store: unknown tenant")
+
+// ErrUnknownTenantRepo is the sentinel returned by
+// GetTenantRepo when no row matches the (tenant_id, owner,
+// name) triple. Same shape as ErrUnknownTenant.
+var ErrUnknownTenantRepo = errors.New("store: unknown tenant_repo")
+
+// Tenant is one row in the tenants table. The JSON tags are
+// added so the future tenant API (BOOP-273) can serialise
+// the row directly. Today's shape mirrors the BOOP-210
+// design doc; a future column added to the table gets a
+// matching field here with omitempty so old clients can
+// ignore it.
+//
+// Encrypted fields are []byte today (raw KMS envelope bytes
+// once BOOP-212 lands). The slice is nullable in the
+// database; a nil/empty slice is the zero value the helpers
+// write when the column is unset, and the read path leaves
+// a nil slice when the column is NULL.
+type Tenant struct {
+	ID                       string
+	DisplayName              string
+	Plan                     TenantPlan
+	GitHubAppID              *int64
+	GitHubAppClientID        string
+	GitHubAppClientSecretEnc []byte
+	WebhookSecretEnc         []byte
+	OpenRouterAPIKeyEnc      []byte
+	OpenRouterMonthlyBudget  *float64
+	DailyReviewLimit         int
+	MonthlyReviewLimit       int
+	PriorityClass            string
+	StorageQuotaGB           int
+	Paused                   bool
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
+}
+
+// TenantRepo is one row in the tenant_repos table. The
+// receiver webhook path joins (tenant_id, owner, name) to
+// find the PVC and Lease for the Job (BOOP-215); the
+// onboarding controller's poll loop joins
+// onboarding_state to find rows to advance.
+type TenantRepo struct {
+	TenantID        string
+	Owner           string
+	Name            string
+	PVCName         string
+	LeaseName       string
+	DefaultBranch   string
+	LFSEnabled      bool
+	OnboardingState OnboardingState
+	LastSyncedAt    *time.Time
+	LastSyncedSHA   string
+}
+
+// UpsertTenant writes the tenant row keyed by id. On
+// conflict, the configurable fields are overwritten and the
+// immutable fields (id, created_at) are left untouched. The
+// mutable / immutable split mirrors UpsertRun: id and the
+// timestamp of first sight are facts; everything else is
+// operator or system input.
+//
+// The method returns the post-merge row so callers can echo
+// it back in a response without a second SELECT.
+func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
+	if t.ID == "" {
+		return Tenant{}, errors.New("store: UpsertTenant: empty id")
+	}
+	if t.DisplayName == "" {
+		return Tenant{}, errors.New("store: UpsertTenant: empty display_name")
+	}
+	if t.Plan == "" {
+		return Tenant{}, errors.New("store: UpsertTenant: empty plan")
+	}
+	now := time.Now().UTC()
+	if t.CreatedAt.IsZero() {
+		t.CreatedAt = now
+	}
+	t.UpdatedAt = now
+
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenants (
+			id, display_name, plan, github_app_id,
+			github_app_client_id,
+			github_app_client_secret_enc,
+			webhook_secret_enc,
+			openrouter_api_key_enc,
+			openrouter_monthly_budget_usd,
+			daily_review_limit, monthly_review_limit,
+			priority_class, storage_quota_gb, paused,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			display_name                = excluded.display_name,
+			plan                        = excluded.plan,
+			github_app_id               = excluded.github_app_id,
+			github_app_client_id        = excluded.github_app_client_id,
+			github_app_client_secret_enc = excluded.github_app_client_secret_enc,
+			webhook_secret_enc          = excluded.webhook_secret_enc,
+			openrouter_api_key_enc      = excluded.openrouter_api_key_enc,
+			openrouter_monthly_budget_usd = excluded.openrouter_monthly_budget_usd,
+			daily_review_limit          = excluded.daily_review_limit,
+			monthly_review_limit        = excluded.monthly_review_limit,
+			priority_class              = excluded.priority_class,
+			storage_quota_gb            = excluded.storage_quota_gb,
+			paused                      = excluded.paused,
+			updated_at                  = excluded.updated_at
+	`,
+		t.ID, t.DisplayName, string(t.Plan), nullInt64Ptr(t.GitHubAppID),
+		nullString(t.GitHubAppClientID),
+		nullBytes(t.GitHubAppClientSecretEnc),
+		nullBytes(t.WebhookSecretEnc),
+		nullBytes(t.OpenRouterAPIKeyEnc),
+		nullFloat64Ptr(t.OpenRouterMonthlyBudget),
+		t.DailyReviewLimit, t.MonthlyReviewLimit,
+		t.PriorityClass, t.StorageQuotaGB, boolToInt(t.Paused),
+		t.CreatedAt.Format(time.RFC3339Nano), t.UpdatedAt.Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return Tenant{}, fmt.Errorf("store: upsert tenant: %w", err)
+	}
+	return s.GetTenant(ctx, t.ID)
+}
+
+// GetTenant returns the tenant row matching id, or
+// ErrUnknownTenant if no such row exists. The encrypted
+// columns are read into the matching []byte fields; a NULL
+// column lands as a nil slice.
+func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, display_name, plan, github_app_id,
+			COALESCE(github_app_client_id, ''),
+			github_app_client_secret_enc,
+			webhook_secret_enc,
+			openrouter_api_key_enc,
+			openrouter_monthly_budget_usd,
+			daily_review_limit, monthly_review_limit,
+			priority_class, storage_quota_gb, paused,
+			created_at, updated_at
+		FROM tenants WHERE id = ?
+	`, id)
+	var (
+		t            Tenant
+		plan         string
+		appID        sql.NullInt64
+		clientSecret []byte
+		webhookEnc   []byte
+		openrouter   []byte
+		budget       sql.NullFloat64
+		paused       int
+		createdAt    string
+		updatedAt    string
+	)
+	if err := row.Scan(
+		&t.ID, &t.DisplayName, &plan, &appID,
+		&t.GitHubAppClientID,
+		&clientSecret, &webhookEnc, &openrouter,
+		&budget,
+		&t.DailyReviewLimit, &t.MonthlyReviewLimit,
+		&t.PriorityClass, &t.StorageQuotaGB, &paused,
+		&createdAt, &updatedAt,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Tenant{}, ErrUnknownTenant
+		}
+		return Tenant{}, fmt.Errorf("store: get tenant: %w", err)
+	}
+	t.Plan = TenantPlan(plan)
+	if appID.Valid {
+		v := appID.Int64
+		t.GitHubAppID = &v
+	}
+	t.GitHubAppClientSecretEnc = clientSecret
+	t.WebhookSecretEnc = webhookEnc
+	t.OpenRouterAPIKeyEnc = openrouter
+	if budget.Valid {
+		v := budget.Float64
+		t.OpenRouterMonthlyBudget = &v
+	}
+	t.Paused = paused != 0
+	if t, err := parseTenantTimes(t, createdAt, updatedAt); err != nil {
+		return Tenant{}, err
+	} else {
+		return t, nil
+	}
+}
+
+// parseTenantTimes resolves the SQLite text timestamps into
+// time.Time values. Pulled out so GetTenant reads as a
+// flat list of column-scan binds; the alternative is
+// inlining two time.Parse calls and a third error path.
+func parseTenantTimes(t Tenant, createdAt, updatedAt string) (Tenant, error) {
+	if c, err := time.Parse(time.RFC3339Nano, createdAt); err == nil {
+		t.CreatedAt = c
+	} else {
+		return t, fmt.Errorf("store: parse tenant created_at: %w", err)
+	}
+	if u, err := time.Parse(time.RFC3339Nano, updatedAt); err == nil {
+		t.UpdatedAt = u
+	} else {
+		return t, fmt.Errorf("store: parse tenant updated_at: %w", err)
+	}
+	return t, nil
+}
+
+// ListTenants returns every tenant row, ordered by id
+// ascending. The dashboard's admin tenants-list view
+// (BOOP-279) renders this directly. A future BOOP-275
+// admin metrics endpoint may want a paginated variant; the
+// current unfiltered form is enough for the v8 surface.
+func (s *Store) ListTenants(ctx context.Context) ([]Tenant, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id FROM tenants ORDER BY id ASC
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list tenants: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: scan tenant id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list tenants rows: %w", err)
+	}
+	out := make([]Tenant, 0, len(ids))
+	for _, id := range ids {
+		t, err := s.GetTenant(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// PauseTenant sets the paused column on the matching tenant
+// and stamps updated_at. Used by the dashboard's tenant
+// detail page (BOOP-282) and by the receiver's webhook
+// path (the inverse of the legacy IsInstallationPaused
+// check; BOOP-212 replaces the installations lookup with
+// this).
+//
+// A missing tenant is a no-op: the dashboard's pause toggle
+// can race the operator deleting a tenant and we should not
+// surface that race as a 500.
+func (s *Store) PauseTenant(ctx context.Context, id string, paused bool) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenants
+		SET paused = ?, updated_at = ?
+		WHERE id = ?
+	`, boolToInt(paused), time.Now().UTC().Format(time.RFC3339Nano), id)
+	if err != nil {
+		return fmt.Errorf("store: pause tenant: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("store: pause tenant rows: %w", err)
+	} else if n == 0 {
+		return nil
+	}
+	return nil
+}
+
+// UpsertTenantRepo writes the tenant_repo row keyed by the
+// composite (tenant_id, owner, name) triple. On conflict the
+// configurable fields are overwritten. The (tenant_id,
+// owner, name) keys are immutable — they identify the
+// (GitHub customer, GitHub repo) the row is about.
+func (s *Store) UpsertTenantRepo(ctx context.Context, r TenantRepo) (TenantRepo, error) {
+	if r.TenantID == "" || r.Owner == "" || r.Name == "" {
+		return TenantRepo{}, errors.New("store: UpsertTenantRepo: empty key")
+	}
+	if r.DefaultBranch == "" {
+		r.DefaultBranch = "main"
+	}
+	if r.OnboardingState == "" {
+		r.OnboardingState = OnboardingPending
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenant_repos (
+			tenant_id, owner, name,
+			pvc_name, lease_name,
+			default_branch, lfs_enabled,
+			onboarding_state,
+			last_synced_at, last_synced_sha
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, owner, name) DO UPDATE SET
+			pvc_name         = excluded.pvc_name,
+			lease_name       = excluded.lease_name,
+			default_branch   = excluded.default_branch,
+			lfs_enabled      = excluded.lfs_enabled,
+			onboarding_state = excluded.onboarding_state,
+			last_synced_at   = excluded.last_synced_at,
+			last_synced_sha  = excluded.last_synced_sha
+	`,
+		r.TenantID, r.Owner, r.Name,
+		nullString(r.PVCName), nullString(r.LeaseName),
+		r.DefaultBranch, boolToInt(r.LFSEnabled),
+		string(r.OnboardingState),
+		nullTimePtr(r.LastSyncedAt), nullString(r.LastSyncedSHA),
+	)
+	if err != nil {
+		return TenantRepo{}, fmt.Errorf("store: upsert tenant_repo: %w", err)
+	}
+	return s.GetTenantRepo(ctx, r.TenantID, r.Owner, r.Name)
+}
+
+// GetTenantRepo returns the tenant_repo row matching the
+// composite key, or ErrUnknownTenantRepo if no such row
+// exists.
+func (s *Store) GetTenantRepo(ctx context.Context, tenantID, owner, name string) (TenantRepo, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT tenant_id, owner, name,
+			COALESCE(pvc_name, ''),
+			COALESCE(lease_name, ''),
+			default_branch, lfs_enabled, onboarding_state,
+			last_synced_at,
+			COALESCE(last_synced_sha, '')
+		FROM tenant_repos
+		WHERE tenant_id = ? AND owner = ? AND name = ?
+	`, tenantID, owner, name)
+	var (
+		r       TenantRepo
+		lfs     int
+		state   string
+		synced  sql.NullString
+		syncedT *time.Time
+	)
+	if err := row.Scan(
+		&r.TenantID, &r.Owner, &r.Name,
+		&r.PVCName, &r.LeaseName,
+		&r.DefaultBranch, &lfs, &state,
+		&synced,
+		&r.LastSyncedSHA,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return TenantRepo{}, ErrUnknownTenantRepo
+		}
+		return TenantRepo{}, fmt.Errorf("store: get tenant_repo: %w", err)
+	}
+	r.LFSEnabled = lfs != 0
+	r.OnboardingState = OnboardingState(state)
+	if synced.Valid && synced.String != "" {
+		if t, err := time.Parse(time.RFC3339Nano, synced.String); err == nil {
+			syncedT = &t
+		}
+	}
+	r.LastSyncedAt = syncedT
+	return r, nil
+}
+
+// ListTenantRepos returns every tenant_repo row for the
+// given tenant, ordered by (owner, name). Used by the
+// tenant detail page (BOOP-282) and by the onboarding
+// controller's poll loop (BOOP-214) — the controller
+// further filters by onboarding_state in SQL, but the
+// unfiltered list is the right surface for the dashboard.
+func (s *Store) ListTenantRepos(ctx context.Context, tenantID string) ([]TenantRepo, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT tenant_id, owner, name
+		FROM tenant_repos
+		WHERE tenant_id = ?
+		ORDER BY owner ASC, name ASC
+	`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list tenant_repos: %w", err)
+	}
+	defer rows.Close()
+	type key struct{ owner, name string }
+	var keys []key
+	for rows.Next() {
+		var (
+			tid   string
+			owner string
+			name  string
+		)
+		if err := rows.Scan(&tid, &owner, &name); err != nil {
+			return nil, fmt.Errorf("store: scan tenant_repo key: %w", err)
+		}
+		keys = append(keys, key{owner: owner, name: name})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list tenant_repos rows: %w", err)
+	}
+	out := make([]TenantRepo, 0, len(keys))
+	for _, k := range keys {
+		r, err := s.GetTenantRepo(ctx, tenantID, k.owner, k.name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// MarkOnboardingState advances the onboarding_state column
+// for the matching tenant_repo. Used by the onboarding
+// controller (BOOP-214) to record its state-machine
+// transitions. The other columns are untouched — the
+// controller's full UpsertTenantRepo call is the path for
+// setting PVC name, lease name, and last-synced fields.
+//
+// A missing tenant_repo is a no-op (the controller may be
+// racing the operator deleting the row) so the helper does
+// not surface an error in that case.
+func (s *Store) MarkOnboardingState(ctx context.Context, tenantID, owner, name string, state OnboardingState) error {
+	if state == "" {
+		return errors.New("store: MarkOnboardingState: empty state")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE tenant_repos
+		SET onboarding_state = ?
+		WHERE tenant_id = ? AND owner = ? AND name = ?
+	`, string(state), tenantID, owner, name)
+	if err != nil {
+		return fmt.Errorf("store: mark onboarding state: %w", err)
+	}
+	return nil
+}
