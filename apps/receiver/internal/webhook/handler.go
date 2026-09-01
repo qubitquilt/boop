@@ -1094,14 +1094,22 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// pre-BOOP-216 behaviour, so a misconfiguration cannot
 	// regress a tenant that was working yesterday.
 	//
-	// An acquire timeout (the Lease is still held by a
-	// different Job after leaseAcquireTimeout = 30 min) is a
-	// 500 + structured "waiting on lease" log line. GitHub
-	// retries the webhook after the 500, and the next attempt
-	// either finds the Lease free or hits the same wait.
-	// The dashboard surfaces the long wait via the
-	// "waiting on lease" log line so the operator can see
-	// the queue depth.
+	// The acquire can block for up to the webhook context's
+	// 8s budget (webhookTimeout, handler.go). A held Lease
+	// causes a 500 + structured "waiting on lease" log line
+	// so GitHub's retry cadence drives the next attempt.
+	//
+	// BOOP-216 B-1 fix: when the acquire succeeds but
+	// createJob fails (or hits the AlreadyExists duplicate
+	// race), release the Lease before returning. The
+	// reconciler's release path only fires for Jobs that
+	// landed in the namespace — a Job that never existed
+	// has no terminal state to observe, so without the
+	// explicit release the Lease stays held forever and
+	// every subsequent review of the repo 500s until an
+	// operator runs the manual `kubectl patch lease`
+	// recovery from docs/operations.md.
+	leaseAcquired := false
 	if leaseName != "" {
 		held, err := AcquireLease(ctx, h.kube, jobNamespace, leaseName, jobName)
 		if err != nil {
@@ -1113,16 +1121,41 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 				return false, fmt.Errorf("acquire lease: %w", err)
 			}
 		} else {
+			leaseAcquired = true
 			h.logger.Info("waiting on lease", "delivery", delivery, "lease", leaseName, "job", jobName, "holder", jobName, "acquired", held != nil && held.Spec.HolderIdentity != nil && *held.Spec.HolderIdentity == jobName)
 		}
 	}
+
+	// B-1: deferred release runs on every return path from
+	// here down, including the createJob error and the
+	// duplicate-race return. The success path explicitly
+	// clears leaseAcquired before its return so the defer
+	// no-ops and the reconciler's terminal-Job pass owns
+	// the release (the load-bearing contract: the holder
+	// identity = jobName, and the Lease is released exactly
+	// once when the Job lands in a terminal state).
+	defer func() {
+		if !leaseAcquired {
+			return
+		}
+		// A new ctx is intentional: the webhook's 8s
+		// budget has likely elapsed by the time we reach
+		// the defer, and the release is best-effort.
+		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer releaseCancel()
+		if err := ReleaseLease(releaseCtx, h.kube, jobNamespace, leaseName, jobName); err != nil && !errors.Is(err, errLeaseNotProvisioned) {
+			h.logger.Warn("submit-job lease release", "delivery", delivery, "lease", leaseName, "job", jobName, "err", err)
+		}
+	}()
 
 	if err := h.createJob(ctx, job); err != nil {
 		if isAlreadyExists(err) {
 			// Lost a race with another delivery for the same
 			// head SHA (between claimJobSlot and createJob).
 			// Treat as duplicate so the caller can decide
-			// whether to react / reply.
+			// whether to react / reply. The defer above
+			// releases the Lease so the other delivery's
+			// runner pod is not held up by our acquisition.
 			h.logger.Info("duplicate job race", "delivery", delivery, "job", jobName, "err", err)
 			writeAck(w, "duplicate", jobName, delivery)
 			return false, nil
@@ -1146,6 +1179,12 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		"triggered_by", triggeredBy,
 	)
 	writeAck(w, "accepted", jobName, delivery)
+	// B-1: success path owns the release via the reconciler's
+	// terminal-Job pass. Clear leaseAcquired so the defer
+	// no-ops; the Lease stays held until the runner pod
+	// finishes (or the receiver crashes — see the runbook
+	// recovery in docs/operations.md).
+	leaseAcquired = false
 	// QUB-99: success means the durable side effect (K8s Job)
 	// is in flight. The caller may now run user-visible side
 	// effects (👀 reaction on issue_comment).

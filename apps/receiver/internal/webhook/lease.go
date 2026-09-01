@@ -38,29 +38,36 @@ import (
 )
 
 // leaseAcquireBackoff is the polling cadence for
-// acquireLease. 5 s keeps the K8s API QPS low (the
-// receiver is one replica with a steady webhook stream)
-// while keeping the perceived wait below the "is this
-// stuck?" threshold. A future change that wants sub-5s
-// freshness can shorten the value here.
+// AcquireLease. 5 s keeps the K8s API QPS low (the receiver
+// is one replica with a steady webhook stream) while
+// keeping the perceived wait below the "is this stuck?"
+// threshold. A future change that wants sub-5s freshness
+// can shorten the value here.
 const leaseAcquireBackoff = 5 * time.Second
 
-// leaseAcquireTimeout is the total wall time a single
-// submitJob call will block on a held Lease. The value
-// matches the runner Job's ActiveDeadlineSeconds (30 min,
-// jobbuilder.go:jobActiveDeadlineSecs = 1800) so a
-// webhook that fires near a Lease's release boundary does
-// not spend the entire Job budget waiting. The timeout is
-// the upper bound; a normally-released Lease returns
-// sooner (one poll cycle after the holder's reconciler
-// pass).
+// leaseAcquireMaxWait is the upper bound on a single
+// submitJob's Lease acquire when the caller-supplied
+// context has no deadline. Today every caller passes the
+// webhook context (webhookTimeout = 8s, handler.go) so
+// this value is a belt-and-suspenders fallback for a
+// future caller that forgets to bound its context. A
+// held Lease that does not free within the budget returns
+// ctx.Err() and the webhook surfaces a 500 + GitHub
+// retries — the next attempt either finds the Lease free
+// or hits the same wait.
 //
-// Note that this is the webhook's wait budget, NOT the
-// Lease's TTL — the Lease has no explicit TTL field and
-// falls back to K8s's standard lease-duration expiry
-// (defaults to a renewTime+15s grace on the API server).
-// The crash-recovery path is documented in docs/operations.md.
-const leaseAcquireTimeout = 30 * time.Minute
+// Note that this is NOT a Lease TTL. The K8s Lease API's
+// `leaseDurationSeconds` field (default ~15s after the
+// last renewTime) is a separate concept: it controls how
+// long an idle Lease's `holderIdentity` persists before
+// the API server expires it. The BOOP-216 Lease is held
+// by an actively-running Job that does not refresh
+// renewTime, so the API-server expiry does NOT clear it
+// automatically. The reconciler's terminal-Job pass owns
+// the release on the happy path; the submitJob error
+// paths own it on the unhappy path (handler.go B-1 fix).
+// Crash recovery is documented in docs/operations.md.
+const leaseAcquireMaxWait = 5 * time.Minute
 
 // AcquireLease blocks until the Lease named `leaseName`
 // in `namespace` is free, then sets the holderIdentity to
@@ -110,7 +117,16 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 	}
 	client := kube.CoordinationV1().Leases(namespace)
 
-	deadline := time.Now().Add(leaseAcquireTimeout)
+	// Derive the wait deadline from the caller's context
+	// when it has one (every production caller — webhook
+	// handler's webhookTimeout = 8s — does). The fallback
+	// is the leaseAcquireMaxWait belt-and-suspenders
+	// bound for a future caller that forgets to bound
+	// its context.
+	deadline := time.Now().Add(leaseAcquireMaxWait)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
+	}
 	for {
 		lease, err := client.Get(ctx, leaseName, metav1.GetOptions{})
 		if err != nil {
@@ -173,7 +189,7 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 		// Held by someone else. Wait + retry.
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("acquire lease %s: still held by %q after %s",
-				leaseName, *lease.Spec.HolderIdentity, leaseAcquireTimeout)
+				leaseName, *lease.Spec.HolderIdentity, leaseAcquireMaxWait)
 		}
 		if !sleepCtx(ctx, leaseAcquireBackoff) {
 			return nil, ctx.Err()
