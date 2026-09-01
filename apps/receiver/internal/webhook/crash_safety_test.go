@@ -137,6 +137,7 @@ func newHandlerWithKubeAndGH(t *testing.T, kube *fake.Clientset, mgr *boopgithub
 			TargetNamespace: "dev-tools",
 			JobImage:        "ghcr.io/qubitquilt/boop-runner:dev",
 			BotLogin:        "booppr[bot]",
+			JobTokenSecret:  "test-job-token-secret",
 		},
 		kube:    kube,
 		ghClient: mgr,

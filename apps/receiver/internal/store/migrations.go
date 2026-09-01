@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 7
+const currentSchemaVersion = 9
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -208,6 +208,91 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v7: write user_version: %w", err)
 		}
 		v = 7
+	}
+	// v8 (BOOP-210) adds the multi-tenant foundation: a
+	// tenants table keyed by slug, plus a tenant_repos table
+	// for the per-tenant repo onboarding state. Both tables
+	// are additive — the legacy `installations` table stays
+	// until BOOP-212, where it is dropped after the backfill
+	// in 210d is verified.
+	//
+	// tenants carries the per-customer configuration the
+	// receiver needs to dispatch a review: GitHub App
+	// identity (for per-tenant webhook signing), KMS-encrypted
+	// secrets (BOOP-212 fills the bytes; this migration only
+	// reserves the column), pricing plan (BOOP-260), and
+	// quota knobs (daily / monthly review limit,
+	// priority_class, storage_quota_gb). The plan column is
+	// the load-bearing dispatch field — BOOP-231 enforces it
+	// against the K8s PriorityClass this column references.
+	// paused mirrors the legacy `installations.paused` (210d
+	// backfills it).
+	//
+	// tenant_repos carries the per-tenant, per-repo state
+	// the onboarding controller (BOOP-214) and the runner
+	// (BOOP-215) read to find the PVC and Lease for a
+	// given (tenant_id, owner, name) triple. The composite
+	// primary key matches the natural key — a tenant can have
+	// at most one row per repo, and the same repo can
+	// onboard for two tenants only with two distinct rows.
+	// pvc_name and lease_name are nullable until BOOP-214
+	// provisions them; onboarding_state tracks the
+	// state-machine the controller runs through.
+	//
+	// The encrypted columns are SQLite BLOB today (the
+	// driver maps to BYTEA on Postgres in BOOP-290). The
+	// column type name is preserved (`BLOB`/`BYTEA`) so the
+	// retargeting in BOOP-290 is a sed-grade edit on the
+	// table-CREATE statement, not a data migration.
+	if v < 8 {
+		if err := migrateV8(ctx, db); err != nil {
+			return fmt.Errorf("migration v8: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 8); err != nil {
+			return fmt.Errorf("migration v8: write user_version: %w", err)
+		}
+		v = 8
+	}
+	// v9 (BOOP-211) adds the user-membership and dashboard
+	// token tables. The membership table drives the
+	// RBAC middleware (BOOP-251) — every /api/tenants/*
+	// request hits ListMemberships(userID) to find which
+	// tenants the caller can act on. The dashboard-token
+	// table replaces the legacy shared RUNNER_TOKEN for
+	// dashboard access (BOOP-213); each row is one
+	// per-device token (a tenant's oncall laptop is a
+	// distinct row from their CI runner).
+	//
+	// tenant_memberships.key (tenant_id, user_id) is the
+	// natural key: a GitHub user is at most one member of
+	// a tenant. role is the RBAC primitive — the dashboard
+	// admin endpoints (BOOP-275) gate on `admin`; viewer
+	// reads gate on `member` or `admin`. The set is closed
+	// for now; a future BOOP-275 expansion to `viewer`
+	// adds it here as a third value with a check-constraint
+	// bump.
+	//
+	// tenant_dashboard_tokens.key (tenant_id, token_hash)
+	// is the natural key: a tenant can mint any number of
+	// tokens, but the hash collisions are the natural
+	// collision barrier. token_hash is SHA-256 of the raw
+	// token — the raw value is returned exactly once from
+	// MintDashboardToken and never persisted (the GitHub
+	// PAT mint shape). ValidateDashboardToken uses
+	// crypto/subtle.ConstantTimeCompare on the digest so
+	// a timing side-channel cannot leak the hash. label is
+	// the operator-friendly name (e.g. "oncall-laptop",
+	// "ci-runner"); the dashboard renders it on the
+	// tokens list page so a forgotten token can be
+	// identified without re-deriving it.
+	if v < 9 {
+		if err := migrateV9(ctx, db); err != nil {
+			return fmt.Errorf("migration v9: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 9); err != nil {
+			return fmt.Errorf("migration v9: write user_version: %w", err)
+		}
+		v = 9
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -682,6 +767,192 @@ func migrateV7(ctx context.Context, db *sql.DB) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_bot_findings_run_id ON bot_findings(run_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_bot_findings_bot ON bot_findings(bot)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_bot_findings_pr_sha ON bot_findings(pr_sha)`)
+	return m.migrationError()
+}
+
+// migrateV9 (BOOP-211) adds the user-membership and
+// dashboard-token tables. See the v9 block in
+// applyMigrations for the rationale; this is the schema
+// half.
+//
+// tenant_memberships:
+//   tenant_id    TEXT — FK to tenants.id, ON DELETE CASCADE.
+//                        Removing a tenant removes every
+//                        membership row.
+//   user_id      INTEGER — GitHub user id.
+//   role         TEXT — 'admin' or 'member'.
+//   github_login TEXT — last-known login; the dashboard
+//                        renders this instead of the id.
+//   avatar_url   TEXT — nullable; GitHub returns null for
+//                        users with no avatar.
+//   created_at   TEXT — RFC3339Nano UTC.
+//   last_seen_at TEXT — nullable; stamped on every
+//                        authenticated dashboard request.
+//
+// tenant_dashboard_tokens:
+//   tenant_id   TEXT — FK to tenants.id, ON DELETE CASCADE.
+//   token_hash  BLOB — SHA-256 of the raw token, 32 bytes.
+//   label       TEXT — operator-friendly name.
+//   created_at  TEXT — RFC3339Nano UTC.
+//   last_used_at TEXT — nullable; stamped on every
+//                        successful ValidateDashboardToken.
+func migrateV9(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v9")
+	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_memberships (
+			tenant_id    TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			user_id      INTEGER NOT NULL,
+			role         TEXT NOT NULL,
+			github_login TEXT NOT NULL,
+			avatar_url   TEXT,
+			created_at   TEXT NOT NULL,
+			last_seen_at TEXT,
+			PRIMARY KEY (tenant_id, user_id)
+		)`)
+	// idx_tenant_memberships_user_id is BOOP-251's hot path:
+	// the RBAC middleware calls ListMemberships(userID)
+	// on every authenticated request. Without the index
+	// the lookup is a scan across every membership row
+	// in the system.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_memberships_user_id ON tenant_memberships(user_id)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_dashboard_tokens (
+			tenant_id    TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			token_hash   BLOB NOT NULL,
+			label        TEXT NOT NULL,
+			created_at   TEXT NOT NULL,
+			last_used_at TEXT,
+			PRIMARY KEY (tenant_id, token_hash)
+		)`)
+	// idx_tenant_dashboard_tokens_tenant is the
+	// ListDashboardTokens(tenantID) lookup the dashboard
+	// uses to render the tokens management page.
+	// The PK already covers tenant_id prefix scans, so the
+	// index is technically redundant; we add it so the
+	// query planner has an unambiguous choice when the
+	// table grows past the PK's natural selectivity.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_dashboard_tokens_tenant ON tenant_dashboard_tokens(tenant_id)`)
+	return m.migrationError()
+}
+// See the v8 block in applyMigrations for the column-by-
+// column rationale; this is the schema half.
+//
+// tenants:
+//   id                          TEXT — slug (e.g. "acme"). PK.
+//   display_name                TEXT — human-readable label.
+//   plan                        TEXT — solo | power_solo | team
+//                                       | enterprise.
+//   github_app_id               INTEGER — the GitHub
+//                                            installation id;
+//                                            BOOP-212 joins
+//                                            installation_id
+//                                            → tenant via
+//                                            this column.
+//   github_app_client_id        TEXT — null until the
+//                                        per-tenant onboarding
+//                                        controller (BOOP-241)
+//                                        lands.
+//   github_app_client_secret_enc BLOB — KMS-envelope bytes;
+//                                        null today, BOOP-212
+//                                        writes.
+//   webhook_secret_enc          BLOB — same.
+//   openrouter_api_key_enc      BLOB — null until BOOP-273
+//                                        lets a tenant BYOK
+//                                        their LLM key.
+//   openrouter_monthly_budget_usd NUMERIC — soft cap the
+//                                         receiver enforces.
+//   daily_review_limit          INTEGER — hard cap; 0 = none.
+//   monthly_review_limit        INTEGER — hard cap; 0 = none.
+//   priority_class              TEXT — K8s PriorityClass the
+//                                        runner Job uses;
+//                                        BOOP-231 enforces.
+//   storage_quota_gb            INTEGER — soft cap the
+//                                        artifact store (BOOP-220)
+//                                        enforces.
+//   paused                      INTEGER — 0/1; mirrors
+//                                         installations.paused
+//                                         (210d backfills from
+//                                         there).
+//   created_at                  TEXT — RFC3339Nano UTC.
+//   updated_at                  TEXT — RFC3339Nano UTC;
+//                                        helpers stamp this on
+//                                        every UPDATE.
+//
+// tenant_repos:
+//   tenant_id        TEXT — FK to tenants.id, ON DELETE
+//                          CASCADE. A tenant being deleted
+//                          removes every row referencing it.
+//   owner            TEXT — GitHub owner slug.
+//   name             TEXT — GitHub repo slug.
+//   Composite PK (tenant_id, owner, name).
+//   pvc_name         TEXT — K8s PVC name; null until
+//                            BOOP-214 provisions it.
+//   lease_name       TEXT — K8s Lease name; null until
+//                            BOOP-214.
+//   default_branch   TEXT — 'main' default; the onboarding
+//                            controller reads this to seed
+//                            the webhook subscription.
+//   lfs_enabled      INTEGER — 0/1; the onboarding
+//                            controller flips this on when
+//                            GitHub reports the repo has
+//                            Git LFS objects.
+//   onboarding_state TEXT — pending | provisioning | ready
+//                            | stale | failed. Defaults to
+//                            'pending'.
+//   last_synced_at   TEXT — RFC3339Nano; null until the
+//                            first sync lands.
+//   last_synced_sha  TEXT — short SHA; null until the first
+//                            sync lands.
+func migrateV8(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v8")
+	m.createTable(`CREATE TABLE IF NOT EXISTS tenants (
+			id                          TEXT PRIMARY KEY,
+			display_name                TEXT NOT NULL,
+			plan                        TEXT NOT NULL,
+			github_app_id               INTEGER,
+			github_app_client_id        TEXT,
+			github_app_client_secret_enc BLOB,
+			webhook_secret_enc          BLOB,
+			openrouter_api_key_enc      BLOB,
+			openrouter_monthly_budget_usd NUMERIC,
+			daily_review_limit          INTEGER NOT NULL DEFAULT 0,
+			monthly_review_limit        INTEGER NOT NULL DEFAULT 0,
+			priority_class              TEXT NOT NULL DEFAULT 'boop-low',
+			storage_quota_gb            INTEGER NOT NULL DEFAULT 1,
+			paused                      INTEGER NOT NULL DEFAULT 0,
+			created_at                  TEXT NOT NULL,
+			updated_at                  TEXT NOT NULL
+		)`)
+	// idx_tenants_github_app_id is the BOOP-212 hot path:
+	// the receiver's webhook handler looks up
+	// `tenants` by `installation_id` (GitHub's id) on every
+	// delivery. Without the index the lookup is a full scan
+	// on every PR webhook.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenants_github_app_id ON tenants(github_app_id)`)
+	// idx_tenants_plan feeds BOOP-231's tier-enforcement
+	// dashboard query ("how many tenants on the team plan
+	// are over their monthly cap?").
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenants_plan ON tenants(plan)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_repos (
+			tenant_id        TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			owner            TEXT NOT NULL,
+			name             TEXT NOT NULL,
+			pvc_name         TEXT,
+			lease_name       TEXT,
+			default_branch   TEXT NOT NULL DEFAULT 'main',
+			lfs_enabled      INTEGER NOT NULL DEFAULT 0,
+			onboarding_state TEXT NOT NULL DEFAULT 'pending',
+			last_synced_at   TEXT,
+			last_synced_sha  TEXT,
+			PRIMARY KEY (tenant_id, owner, name)
+		)`)
+	// idx_tenant_repos_pvc is BOOP-215's hot path: the
+	// runner looks up the PVC for a (tenant_id, owner, name)
+	// triple. Without the index the lookup is a scan; with
+	// it, the B-tree descent matches the PK order.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_repos_pvc ON tenant_repos(pvc_name)`)
+	// idx_tenant_repos_state feeds the onboarding
+	// controller's poll loop (BOOP-214): "give me every
+	// tenant_repo whose onboarding_state = 'pending'".
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_repos_state ON tenant_repos(onboarding_state)`)
 	return m.migrationError()
 }
 

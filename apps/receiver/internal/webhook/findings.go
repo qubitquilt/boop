@@ -4,7 +4,7 @@ package webhook
 // bot_findings, prior-findings, kill-filter ratio).
 //
 // Every endpoint here gates on X-BOOP-Runner-Token via
-// checkRunnerToken. The runner POSTs findings at end of
+// checkJobToken (BOOP-213). The runner POSTs findings at end of
 // run; the receiver also records inbound GitHub reaction
 // webhooks (handler in handler.go). GET endpoints serve
 // the dashboard's per-run detail page and the cross-bot
@@ -61,13 +61,14 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body findingsRequest
@@ -158,13 +159,14 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	run, err := h.store.GetRun(r.Context(), id)
@@ -210,17 +212,25 @@ type reactionRequest struct {
 // when the receiver can resolve the inline comment to a
 // finding row.
 //
-// Auth is the same X-BOOP-Runner-Token shared with the
-// other runner endpoints. Today the webhook handler calls
-// this directly; a future change might let the GitHub
-// webhook reach this endpoint over the cluster network
-// (the runner token is the shared secret).
+// BOOP-213 review (F-2): auth is the per-Job HMAC token
+// (BOOP-213), not the legacy shared RUNNER_TOKEN. The
+// run id in the URL is the K8s Job name, which is the
+// anchor the per-Job token is minted against. This
+// matches the other runner endpoints (findings,
+// telemetry, status, stages, heartbeat, lens_telemetry,
+// prior-findings, bot_findings); Rerun is the last
+// remaining checkRunnerToken caller and will move in a
+// follow-up. Today no caller invokes this endpoint from
+// outside the cluster, so the migration is
+// forward-looking; the legacy RUNNER_TOKEN env var is
+// already unset in main.go's warning to operators.
 func (h *Handler) RecordReaction(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
+	id := r.PathValue("id")
+	if !h.checkJobToken(r, id) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -259,11 +269,11 @@ func (h *Handler) RecordReaction(w http.ResponseWriter, r *http.Request) {
 	// count — fine for /metrics, since the dashboard
 	// rolls unknown into its "other" line.
 	// Tier is unknown until we look up the finding row;
-// today's reaction ingest doesn't always pass the tier
-// (the webhook handler does; tests don't). Reactions
-// without a tier fall into the "unknown" bucket —
-// fine for /metrics, since the dashboard rolls unknown
-// into its "other" line.
+	// today's reaction ingest doesn't always pass the tier
+	// (the webhook handler does; tests don't). Reactions
+	// without a tier fall into the "unknown" bucket —
+	// fine for /metrics, since the dashboard rolls unknown
+	// into its "other" line.
 	tier := "unknown"
 	if body.FindingPK != nil && *body.FindingPK != 0 {
 		tier = "info"
@@ -306,12 +316,12 @@ func (h *Handler) ReactionsForRun(w http.ResponseWriter, r *http.Request) {
 // Enforcer reconciler POST one row per emitted inline
 // comment. The reconciler reads the union.
 type botFindingRequest struct {
-	Bot       string  `json:"bot"`
-	PRSHA     string  `json:"pr_sha"`
-	Path      string  `json:"path"`
-	Line      int     `json:"line"`
-	CommentID *int64  `json:"comment_id,omitempty"`
-	FindingPK *int64  `json:"finding_pk,omitempty"`
+	Bot       string `json:"bot"`
+	PRSHA     string `json:"pr_sha"`
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	CommentID *int64 `json:"comment_id,omitempty"`
+	FindingPK *int64 `json:"finding_pk,omitempty"`
 }
 
 // RecordBotFinding handles POST /api/runs/:id/bot_findings.
@@ -325,13 +335,14 @@ func (h *Handler) RecordBotFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body botFindingRequest
@@ -344,13 +355,13 @@ func (h *Handler) RecordBotFinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.store.RecordBotFinding(r.Context(), store.BotFinding{
-		RunID:      id,
-		Bot:        body.Bot,
-		PRSHA:      body.PRSHA,
-		Path:       body.Path,
-		Line:       body.Line,
-		CommentID:  body.CommentID,
-		FindingPK:  body.FindingPK,
+		RunID:     id,
+		Bot:       body.Bot,
+		PRSHA:     body.PRSHA,
+		Path:      body.Path,
+		Line:      body.Line,
+		CommentID: body.CommentID,
+		FindingPK: body.FindingPK,
 	}); err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
 			h.logger.Info("record bot finding: run not yet persisted", "run", id)
@@ -402,15 +413,15 @@ func (h *Handler) CrossBotReconcile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, struct {
-		PRSHA   string                  `json:"pr_sha"`
-		Summary map[string]int          `json:"summary"`
-		Matches []store.CrossBotMatch   `json:"matches"`
+		PRSHA   string                `json:"pr_sha"`
+		Summary map[string]int        `json:"summary"`
+		Matches []store.CrossBotMatch `json:"matches"`
 	}{
 		PRSHA: prSHA,
 		Summary: map[string]int{
-			"agreement":     agreement,
+			"agreement":      agreement,
 			"missed_by_boop": missed,
-			"boop_only":     boopOnly,
+			"boop_only":      boopOnly,
 		},
 		Matches: matches,
 	})
@@ -446,8 +457,8 @@ func (h *Handler) KillFilterStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
-		From  time.Time                   `json:"from"`
-		To    time.Time                   `json:"to"`
+		From  time.Time                      `json:"from"`
+		To    time.Time                      `json:"to"`
 		Stats []store.FindingKillFilterStats `json:"stats"`
 	}{From: from, To: to, Stats: stats})
 }

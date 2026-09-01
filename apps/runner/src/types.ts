@@ -131,6 +131,17 @@ export type Ctx = {
   // sees each test's name + command and can pick which to run
   // via run_command.
   availableTests?: string;
+  // BOOP-215: when the receiver has provisioned a tenant PVC
+  // (BOOP-214), tenantRepo is the "(tenant, owner, name)"
+  // triple and repoMountPath is the on-PVC subPath. cloneRepo
+  // branches on tenantRepo: empty -> legacy clone path;
+  // present -> cached fetch + checkout. Sourced from
+  // BOOP_TENANT_REPO + BOOP_REPO_MOUNT_PATH env vars in
+  // lib/config.ts:loadConfig; absent on legacy single-tenant
+  // clusters (the BOOP-214 / BOOP-215 path was never
+  // onboarded).
+  tenantRepo?: string | null;
+  repoMountPath?: string | null;
 };
 
 // --- Deps ---------------------------------------------------------------

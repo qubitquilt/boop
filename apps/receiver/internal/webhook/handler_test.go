@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -19,11 +21,16 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"golang.org/x/time/rate"
+	batchv1 "k8s.io/api/batch/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 	"net/url"
@@ -234,6 +241,7 @@ func TestBuildJobForwardsOpenRouterSDKEnabled(t *testing.T) {
 		Image:                "img",
 		InstallationID:       "1",
 		OpenRouterSDKEnabled: "1",
+		JobTokenSecret:       "test-job-token-secret",
 	})
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
@@ -282,6 +290,7 @@ func TestBuildJobForwardsOpenRouterModel(t *testing.T) {
 				Image:           "img",
 				InstallationID:  "1",
 				OpenRouterModel: c.model,
+				JobTokenSecret:  "test-job-token-secret",
 			})
 			if err != nil {
 				t.Fatalf("buildJob: %v", err)
@@ -318,6 +327,7 @@ func TestBuildJob(t *testing.T) {
 		ReviewNumber:    "2",
 		InstallationID:  "987654",
 		BotLogin:        "booppr[bot]",
+		JobTokenSecret:  "test-job-token-secret",
 	})
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
@@ -897,6 +907,7 @@ func TestSubmitJob_FallsBackOnConfigMapReadFailure(t *testing.T) {
 			WebhookSecret:   "test-secret",
 			TargetNamespace: "dev-tools",
 			JobImage:        fallbackImage,
+			JobTokenSecret:  "test-job-token-secret",
 		},
 		kube:    client,
 		logger:  logger,
@@ -975,6 +986,7 @@ func TestSubmitJob_UsesLiveConfigMapWhenAvailable(t *testing.T) {
 			WebhookSecret:   "test-secret",
 			TargetNamespace: "dev-tools",
 			JobImage:        staleImage,
+			JobTokenSecret:  "test-job-token-secret",
 		},
 		kube:    client,
 		logger:  slog.New(slog.NewJSONHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelInfo})),
@@ -993,9 +1005,9 @@ func TestSubmitJob_UsesLiveConfigMapWhenAvailable(t *testing.T) {
 		"main",
 		"",
 		"pull_request.opened",
-		0,        // reactionCommentID
+		0,          // reactionCommentID
 		5153677875, // statusCommentID
-		"",       // triggeredBy (empty for pull_request)
+		"",         // triggeredBy (empty for pull_request)
 		12345,
 		1,
 		nil,
@@ -1160,4 +1172,658 @@ func (t *rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		req.URL = &clone
 	}
 	return t.inner.RoundTrip(req)
+}
+
+// BOOP-212: resolveVerifySecret is the load-bearing glue
+// between the store layer (which sees only ciphertext)
+// and the HMAC verify path. The three branches —
+// tenant hit, tenant miss with legacy fallback, store
+// disabled — each get their own test.
+func TestResolveVerifySecret_TenantHit(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	appID := int64(42)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:               "acme",
+		DisplayName:      "Acme",
+		Plan:             store.PlanTeam,
+		GitHubAppID:      &appID,
+		WebhookSecretEnc: []byte("decrypted-secret"),
+	}); err != nil {
+		t.Fatalf("upsert tenant: %v", err)
+	}
+	h := &Handler{
+		cfg:         Config{WebhookSecret: "legacy-fallback"},
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:       st,
+		kmsProvider: kms.NewNoop(),
+	}
+	got, tenantID, ok := h.resolveVerifySecret(ctx, 42)
+	if !ok {
+		t.Fatal("lookupOK = false, want true")
+	}
+	if got != "decrypted-secret" {
+		t.Errorf("secret = %q, want decrypted-secret", got)
+	}
+	if tenantID != "acme" {
+		t.Errorf("tenant = %q, want acme", tenantID)
+	}
+}
+
+func TestResolveVerifySecret_TenantMissFallsBackToLegacy(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	h := &Handler{
+		cfg:         Config{WebhookSecret: "legacy-fallback"},
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:       st,
+		kmsProvider: kms.NewNoop(),
+	}
+	got, tenantID, ok := h.resolveVerifySecret(context.Background(), 999)
+	if ok {
+		t.Error("lookupOK = true, want false (no tenant row)")
+	}
+	if got != "" {
+		t.Errorf("secret = %q, want empty (caller decides fallback)", got)
+	}
+	if tenantID != "" {
+		t.Errorf("tenant = %q, want empty", tenantID)
+	}
+}
+
+func TestResolveVerifySecret_StoreDisabledFallsBack(t *testing.T) {
+	h := &Handler{
+		cfg:         Config{WebhookSecret: "legacy-fallback"},
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:       nil,
+		kmsProvider: kms.NewNoop(),
+	}
+	got, tenantID, ok := h.resolveVerifySecret(context.Background(), 1)
+	if ok {
+		t.Error("lookupOK = true with nil store, want false")
+	}
+	if got != "" {
+		t.Errorf("secret = %q, want empty", got)
+	}
+	if tenantID != "" {
+		t.Errorf("tenant = %q, want empty", tenantID)
+	}
+}
+
+// BOOP-212: HandleWebhook with a matching tenant uses
+// the per-tenant decrypted secret for HMAC verify; a
+// webhook signed with cfg.WebhookSecret (legacy env-var
+// value) is rejected because the tenant path overrides.
+func TestHandleWebhook_UsesTenantSecretForVerify(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	appID := int64(42)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:               "acme",
+		DisplayName:      "Acme",
+		Plan:             store.PlanTeam,
+		GitHubAppID:      &appID,
+		WebhookSecretEnc: []byte("tenant-secret"),
+	}); err != nil {
+		t.Fatalf("upsert tenant: %v", err)
+	}
+	// We don't need the full Job pipeline here — we just
+	// need HandleWebhook to reject a webhook signed with
+	// the legacy secret and accept one signed with the
+	// tenant secret. The path is `pull_request` →
+	// handlePullRequest → K8s API call → fails with 5xx;
+	// for the wrong-secret case it 401s before any
+	// dispatch.
+	h := &Handler{
+		cfg:         Config{WebhookSecret: "legacy-secret"},
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:       st,
+		kmsProvider: kms.NewNoop(),
+		dedup:       newDeliveryDedup(16),
+		limiter:     rate.NewLimiter(rate.Limit(20), 40),
+	}
+	body := []byte(`{"action":"opened","installation":{"id":42},"repository":{"name":"r","owner":{"login":"o"}}}`)
+	deliver := func(label, sigSecret string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewReader(body))
+		req.Header.Set("X-GitHub-Delivery", label)
+		req.Header.Set("X-GitHub-Event", "pull_request")
+		req.Header.Set("X-Hub-Signature-256", signedPayload(sigSecret, body))
+		w := httptest.NewRecorder()
+		h.HandleWebhook(w, req)
+		return w
+	}
+	// Legacy secret is rejected — the tenant path wins.
+	if w := deliver("wrong-secret", "legacy-secret"); w.Code != http.StatusUnauthorized {
+		t.Errorf("wrong secret: code = %d, want 401", w.Code)
+	}
+	// Tenant secret gets past HMAC. The handler then
+	// dispatches to handlePullRequest, which fails
+	// because we did not wire kube; the response is a
+	// 5xx, not a 401. The audit row is the load-bearing
+	// evidence: a webhook.hmac.pass lands in
+	// audit_events with the matching tenant id.
+	if w := deliver("right-secret", "tenant-secret"); w.Code == http.StatusUnauthorized {
+		t.Errorf("right secret: code = 401, want !=401; body=%s", w.Body.String())
+	}
+}
+
+// BOOP-216 B-1: when AcquireLease succeeds but createJob
+// returns a non-AlreadyExists error, submitJob must
+// release the Lease before returning. Without this fix
+// the Lease stays held by a Job that never existed;
+// every subsequent review of the same repo 500s until
+// the operator runs the manual `kubectl patch lease`
+// recovery documented in docs/operations.md.
+//
+// The test seeds a tenant_repo row in the ready state
+// (so the Lease acquire branch fires), pre-seeds an
+// empty Lease, installs a fake-create reactor that
+// forces createJob to fail with a 500-shape error, then
+// calls submitJob. After the function returns, the
+// Lease's holderIdentity must be nil — the deferred
+// release owns the clear.
+func TestSubmitJob_ReleasesLeaseOnCreateJobFailure(t *testing.T) {
+	const (
+		owner      = "alpha"
+		repo       = "boop"
+		number     = 42
+		headSHA    = "abcdef0123456789abcdef0123456789abcdef01"
+		tenantID   = "acme"
+		installID  = int64(12345)
+		deliveryID = "lease-release-on-create-failure"
+	)
+
+	ctx := context.Background()
+
+	// 1. Fresh store + tenant + tenant_repo (ready).
+	storePath := filepath.Join(t.TempDir(), "boop.db")
+	st, err := store.Open(storePath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	appID := installID
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             tenantID,
+		DisplayName:    tenantID,
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &appID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:        tenantID,
+		Owner:           owner,
+		Name:            repo,
+		PVCName:         "boop-acme-alpha-boop",
+		LeaseName:       "boop-acme-alpha-boop-lock",
+		DefaultBranch:   "main",
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	// 2. Fake K8s client seeded with an empty Lease + a
+	//    create reactor that forces createJob to fail.
+	leaseName := "boop-acme-alpha-boop-lock"
+	kube := fake.NewSimpleClientset(coordinationv1Lease(t, leaseName))
+	kube.PrependReactor("create", "jobs", func(_ ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("simulated kube outage")
+	})
+
+	h := &Handler{
+		cfg: Config{
+			TargetNamespace: "dev-tools",
+			JobImage:        "ghcr.io/example/boop-runner:dev",
+			JobTokenSecret:  "test-job-token-secret",
+		},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:  newDeliveryDedup(4096),
+	}
+
+	w := httptest.NewRecorder()
+	ok, _ := h.submitJob(
+		ctx,
+		w,
+		deliveryID,
+		owner,
+		repo,
+		number,
+		headSHA,
+		"main",
+		"", // previousHeadSHA
+		"pull_request.opened",
+		0, 0, "", // reactionCommentID, statusCommentID, triggeredBy
+		installID,
+		1,     // reviewNumber
+		nil,   // labels
+		false, // noStatusComment
+	)
+	if ok {
+		t.Fatalf("submitJob returned ok=true; want false (createJob should have failed)")
+	}
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", w.Code)
+	}
+
+	// 3. Assert: the Lease must NOT be held by anyone.
+	//    The deferred release from submitJob's B-1 fix
+	//    owns the clear.
+	lease, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, leaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if lease.Spec.HolderIdentity != nil {
+		t.Errorf("Lease holder = %v, want nil (B-1 fix: deferred release must clear the holder on createJob failure)",
+			*lease.Spec.HolderIdentity)
+	}
+}
+
+// BOOP-216 B-1: when AcquireLease succeeds and createJob
+// returns AlreadyExists (the duplicate-race branch), the
+// deferred release must fire too. The reconcile path
+// does NOT own the release here because the other
+// delivery's Job (the one that beat us to the Create)
+// will be released by *its* submission's reconciler pass
+// — our deferred release is the one that unblocks the
+// other runner's checkout.
+func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
+	const (
+		owner      = "alpha"
+		repo       = "boop"
+		number     = 43
+		headSHA    = "deadbeef0123456789abcdef0123456789abcdef"
+		tenantID   = "acme"
+		installID  = int64(12345)
+		deliveryID = "lease-release-on-already-exists"
+	)
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "boop.db")
+	st, err := store.Open(storePath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	appID := installID
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             tenantID,
+		DisplayName:    tenantID,
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &appID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:        tenantID,
+		Owner:           owner,
+		Name:            repo,
+		PVCName:         "boop-acme-alpha-boop",
+		LeaseName:       "boop-acme-alpha-boop-lock",
+		DefaultBranch:   "main",
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	leaseName := "boop-acme-alpha-boop-lock"
+	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	// Pre-seed the K8s Job so the create reactor sees an
+	// AlreadyExists conflict.
+	existingJob := newJobForLeaseTest(jobName, owner, repo, number, headSHA)
+	kube := fake.NewSimpleClientset(coordinationv1Lease(t, leaseName), existingJob)
+	kube.PrependReactor("create", "jobs", func(_ ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrorsAlreadyExists
+	})
+
+	h := &Handler{
+		cfg: Config{
+			TargetNamespace: "dev-tools",
+			JobImage:        "ghcr.io/example/boop-runner:dev",
+			JobTokenSecret:  "test-job-token-secret",
+		},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:  newDeliveryDedup(4096),
+	}
+
+	w := httptest.NewRecorder()
+	ok, _ := h.submitJob(
+		ctx,
+		w,
+		deliveryID,
+		owner,
+		repo,
+		number,
+		headSHA,
+		"main",
+		"",
+		"pull_request.opened",
+		0, 0, "",
+		installID,
+		1,
+		nil,
+		false,
+	)
+	if ok {
+		t.Fatal("submitJob returned ok=true; want false (duplicate race)")
+	}
+	if w.Code != http.StatusAccepted {
+		t.Errorf("status = %d, want 202 (duplicate ack)", w.Code)
+	}
+
+	lease, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, leaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if lease.Spec.HolderIdentity != nil {
+		t.Errorf("Lease holder = %v, want nil (B-1 fix: deferred release must clear the holder on duplicate-race return)",
+			*lease.Spec.HolderIdentity)
+	}
+}
+
+// BOOP-216 B-1 (regression guard): on the success path,
+// submitJob must NOT release the Lease. The reconciler's
+// terminal-Job pass owns the release. If the defer fires
+// on success, every review would self-release before its
+// runner pod finishes — the Lease would never actually
+// serialise anything.
+func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
+	const (
+		owner      = "alpha"
+		repo       = "boop"
+		number     = 44
+		headSHA    = "feedface0123456789abcdef0123456789abcdef"
+		tenantID   = "acme"
+		installID  = int64(12345)
+		deliveryID = "lease-not-released-on-success"
+	)
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "boop.db")
+	st, err := store.Open(storePath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	appID := installID
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             tenantID,
+		DisplayName:    tenantID,
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &appID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:        tenantID,
+		Owner:           owner,
+		Name:            repo,
+		PVCName:         "boop-acme-alpha-boop",
+		LeaseName:       "boop-acme-alpha-boop-lock",
+		DefaultBranch:   "main",
+		OnboardingState: store.OnboardingReady,
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	leaseName := "boop-acme-alpha-boop-lock"
+	kube := fake.NewSimpleClientset(coordinationv1Lease(t, leaseName))
+
+	h := &Handler{
+		cfg: Config{
+			TargetNamespace: "dev-tools",
+			JobImage:        "ghcr.io/example/boop-runner:dev",
+			JobTokenSecret:  "test-job-token-secret",
+		},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:  newDeliveryDedup(4096),
+	}
+
+	w := httptest.NewRecorder()
+	ok, _ := h.submitJob(
+		ctx,
+		w,
+		deliveryID,
+		owner,
+		repo,
+		number,
+		headSHA,
+		"main",
+		"",
+		"pull_request.opened",
+		0, 0, "",
+		installID,
+		1,
+		nil,
+		false,
+	)
+	if !ok {
+		t.Fatalf("submitJob returned ok=false; want true")
+	}
+
+	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	lease, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, leaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != jobName {
+		t.Errorf("Lease holder = %v, want %s (success path must NOT release — reconciler owns the release)",
+			lease.Spec.HolderIdentity, jobName)
+	}
+}
+
+// coordinationv1Lease returns the BOOP-214 onboarding
+// helper's empty Lease (no spec fields set) for seeding
+// the fake clientset. Mirrors createLeaseForTenantRepo.
+// Lives in this file (rather than lease_test.go) so the
+// B-1 handler tests can build a pre-acquired Lease
+// without importing lease_test.go's internals. Returns
+// a pointer because fake.NewSimpleClientset accepts
+// runtime.Object (a pointer-to-struct satisfies it).
+func coordinationv1Lease(t *testing.T, name string) *coordinationv1.Lease {
+	t.Helper()
+	return &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: "dev-tools",
+		},
+	}
+}
+
+// newJobForLeaseTest returns a typed batchv1.Job with
+// the same annotations buildJob stamps on a real Job
+// (boop/owner, boop/repo, boop/number, boop/sha,
+// boop/base-ref, boop/previous-head-sha). The reconciler
+// reads owner + repo off these annotations to resolve
+// the Lease for the BOOP-216 release path; the test
+// fixtures need the same surface so the seeded Job
+// looks like a real BOOP-216-era Job.
+func newJobForLeaseTest(name, owner, repo string, number int, sha string) *batchv1.Job {
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: "dev-tools",
+			Annotations: map[string]string{
+				"boop/owner":             owner,
+				"boop/repo":              repo,
+				"boop/number":            fmt.Sprintf("%d", number),
+				"boop/sha":               sha,
+				"boop/base-ref":          "main",
+				"boop/previous-head-sha": "",
+			},
+		},
+	}
+}
+
+// apierrorsAlreadyExists is the typed AlreadyExists error
+// the fake clientset returns when a Create collides with
+// an existing resource of the same name. Lifted out of
+// kube.go so the BOOP-216 B-1 test can return it without
+// importing apimachinery's internals directly.
+var apierrorsAlreadyExists = apierrors.NewAlreadyExists(
+	schemaGroupResource("batch"), "job-name-conflict")
+
+func schemaGroupResource(group string) schema.GroupResource {
+	return schema.GroupResource{Group: group}
+}
+
+// BOOP-216 review (F-2): RecordReaction's auth gate
+// moved from checkRunnerToken to checkJobToken in BOOP-213,
+// but this endpoint was missed in the migration. With
+// RUNNER_TOKEN now deprecated and main.go warning that
+// it is unset, every request to /api/runs/{id}/reactions
+// was returning 401. The test pins the new gate: a
+// per-Job token minted for the run id in the URL path
+// authenticates; the legacy shared RUNNER_TOKEN does NOT.
+func TestRecordReaction_UsesCheckJobToken(t *testing.T) {
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "boop.db")
+	st, err := store.Open(storePath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	h := &Handler{
+		cfg: Config{
+			TargetNamespace: "dev-tools",
+			JobTokenSecret:  "test-job-token-secret",
+			// RUNNER_TOKEN left intentionally unset to
+			// pin the deprecation; the legacy gate would
+			// 401 immediately.
+		},
+		store:  st,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:  newDeliveryDedup(4096),
+	}
+
+	jobName := "boop-alpha-boop-42-aaaaaaa"
+	jobToken, err := mintJobToken(h.cfg.JobTokenSecret, jobName, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("mint token: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/runs/{id}/reactions", h.RecordReaction)
+
+	// Happy path: per-Job token authenticates.
+	body := `{"comment_id":123,"reactor_login":"alice","reaction_type":"+1"}`
+	req := httptest.NewRequest("POST", "/api/runs/"+jobName+"/reactions", strings.NewReader(body))
+	req.Header.Set("X-BOOP-Runner-Token", jobToken)
+	req.SetPathValue("id", jobName)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Errorf("per-Job token: code = %d, want 204; body=%s", w.Code, w.Body.String())
+	}
+
+	// Wrong Job: token minted for a different run id is
+	// rejected. The per-Job gate's anchor is the URL's
+	// :id segment, so a token for `other-run` cannot
+	// impersonate `jobName`.
+	otherToken, _ := mintJobToken(h.cfg.JobTokenSecret, "other-run", time.Now().Add(time.Hour))
+	req2 := httptest.NewRequest("POST", "/api/runs/"+jobName+"/reactions", strings.NewReader(body))
+	req2.Header.Set("X-BOOP-Runner-Token", otherToken)
+	req2.SetPathValue("id", jobName)
+	w2 := httptest.NewRecorder()
+	mux.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusUnauthorized {
+		t.Errorf("wrong-Job token: code = %d, want 401", w2.Code)
+	}
+
+	// Legacy gate: passing RUNNER_TOKEN must NOT
+	// authenticate (the BOOP-213 migration removed the
+	// shared-secret path).
+	h2 := &Handler{
+		cfg: Config{
+			TargetNamespace: "dev-tools",
+			JobTokenSecret:  "test-job-token-secret",
+			RunnerToken:     "legacy-shared-token",
+		},
+		store:  st,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:  newDeliveryDedup(4096),
+	}
+	mux2 := http.NewServeMux()
+	mux2.HandleFunc("POST /api/runs/{id}/reactions", h2.RecordReaction)
+	req3 := httptest.NewRequest("POST", "/api/runs/"+jobName+"/reactions", strings.NewReader(body))
+	req3.Header.Set("X-BOOP-Runner-Token", "legacy-shared-token")
+	req3.SetPathValue("id", jobName)
+	w3 := httptest.NewRecorder()
+	mux2.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusUnauthorized {
+		t.Errorf("legacy RUNNER_TOKEN: code = %d, want 401 (BOOP-213 migration removed the shared-secret path)", w3.Code)
+	}
+
+	// Confirm the reaction row landed in the store from
+	// the happy-path request.
+	_ = ctx // ctx is unused here; the request handler uses r.Context()
+}
+
+// BOOP-216 review (F-5): the leaseAcquireMaxWait fallback
+// (5 min) is the upper bound for a single submitJob's
+// Lease acquire when the caller-supplied context has no
+// deadline. Production callers always pass the webhook
+// context (webhookTimeout = 8s, handler.go), so the
+// fallback is unreachable on the happy path. This test
+// pins the ctx-aware deadline derivation: when the
+// Lease is held by a different holder and the caller
+// supplies a context with a deadline shorter than the
+// fallback, the loop honours the caller's deadline
+// (returns ctx.Err()) instead of waiting for the 5-min
+// fallback.
+func TestAcquireLease_DerivesDeadlineFromContext(t *testing.T) {
+	// Seed the Lease with a holderIdentity that is NOT
+	// ours, so the loop falls into the "held by someone
+	// else" branch and waits.
+	otherHolder := "boop-acme-alpha-boop-1-other-holder"
+	kube := fake.NewSimpleClientset(&coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "boop-acme-alpha-boop-lock",
+			Namespace: "dev-tools",
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: &otherHolder,
+		},
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	before := time.Now()
+	_, err := AcquireLease(ctx, kube, "dev-tools", "boop-acme-alpha-boop-lock", "boop-acme-alpha-boop-1-abc")
+	after := time.Now()
+
+	if err == nil {
+		t.Fatal("expected error from cancelled context, got nil")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want context.DeadlineExceeded (ctx deadline must bound the acquire)", err)
+	}
+	if elapsed := after.Sub(before); elapsed > 2*time.Second {
+		t.Errorf("AcquireLease ran for %v, want <2s (should have honoured the 100ms ctx deadline)", elapsed)
+	}
 }

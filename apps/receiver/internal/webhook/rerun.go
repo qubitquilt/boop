@@ -178,15 +178,16 @@ type rerunResponse struct {
 }
 
 func (h *Handler) Rerun(w http.ResponseWriter, r *http.Request) {
-	// QUB-127: auth gate. Every other dashboard POST
-	// handler calls checkRunnerToken(r) before any work.
-	// The rerun handler skipped it, which meant an
-	// unauthenticated POST against the QUB-115 public
-	// surface created a real K8s Job with the runner
-	// image and the secrets that come with it. The
-	// check is constant-time compare on X-BOOP-Runner-Token
-	// against Config.RunnerToken — same pattern as
-	// RecordTelemetry / RecordStatus / RecordStage.
+	// BOOP-213: the runner endpoints (telemetry, status,
+	// findings, ...) anchor their auth on the Job name
+	// embedded in the URL via checkJobToken. The Rerun
+	// endpoint cannot: there is no Job name yet (this
+	// call creates one). It keeps the legacy shared-secret
+	// gate until BOOP-211's tenant_dashboard_tokens is
+	// wired through a dashboard middleware on
+	// /api/runs/{id}/rerun. Until then, an empty
+	// Config.RunnerToken rejects every request, so a
+	// fresh deployment fails closed.
 	if !h.checkRunnerToken(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -419,6 +420,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// same data layer.
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		DashboardToken: h.cfg.RunnerToken,
+		JobTokenSecret: h.cfg.JobTokenSecret,
 		// QUB-110: parent-run id threaded into the
 		// Job. The runner reads BOOP_PARENT_RUN_ID
 		// when populating the prompt's PRIOR_RUN_CONTEXT

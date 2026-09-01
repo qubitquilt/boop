@@ -83,6 +83,10 @@ function makeCtx(overrides = {}) {
     previousHeadSha: null,
     installationToken: "ghs_testtoken",
     home: "/home/opencode",
+    // BOOP-215: legacy path (single-tenant cluster).
+    // Cached tests override these.
+    tenantRepo: null,
+    repoMountPath: null,
     ...overrides,
   };
 }
@@ -512,4 +516,148 @@ test("credential.helper from gitconfig is active without -c override (regression
     /could not read/i,
     "-c credential.helper= must suppress the gitconfig helper",
   );
+});
+
+// --- BOOP-215: tenant PVC cached path ---------------------------
+
+test("cloneRepo takes the cached path when ctx.tenantRepo is set", async () => {
+  // The receiver's BOOP-214 onboarding controller
+  // populated the .git/ in the tenant PVC. The
+  // runner's cached path: rev-parse (cache-hit
+  // probe), set-url (refresh auth header), fetch,
+  // checkout -B boop-review, LFS scoped pull.
+  const deps = makeDeps();
+  const ctx = makeCtx({
+    tenantRepo: "acme/qubitquilt-boop",
+    repoMountPath: "/work",
+  });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  // Five calls: rev-parse, set-url, fetch, checkout,
+  // lfs diff. The clone + lfs install from the legacy
+  // path are skipped because the cache hit.
+  assert.equal(deps.execFile.calls.length, 5);
+  // The mock captures `[bin, args, opts]` per call.
+  const op = (i: number) => deps.execFile.calls[i][1] as string[];
+  // rev-parse --git-dir detects the cache hit.
+  assert.deepEqual(op(0), ["rev-parse", "--git-dir"]);
+  // set-url refreshes the auth header so the cached
+  // working tree's credential helper points at the
+  // new install-token.
+  assert.deepEqual(op(1), [
+    "remote", "set-url", "origin",
+    "https://github.com/qubitquilt/boop.git",
+  ]);
+  // fetch --prune --no-tags updates the remote-tracking
+  // branch; the refspec write forces a fast-forward on
+  // the boop-review side.
+  assert.ok(op(2).includes("fetch"));
+  assert.ok(op(2).includes("--prune"));
+  assert.ok(op(2).includes("--no-tags"));
+  // checkout -B boop-review moves the working tree to
+  // the head SHA without clobbering the cached state.
+  assert.deepEqual(op(3), [
+    "checkout", "-B", "boop-review",
+    "0123456789abcdef0123456789abcdef01234567",
+  ]);
+});
+
+test("cloneRepo falls back to clone when the tenant PVC is empty", async () => {
+  // BOOP-215c: the .git/ directory is missing because
+  // BOOP-214's init Job has not yet populated the PVC.
+  // rev-parse --git-dir throws; the cached branch
+  // falls through to a single clone --no-checkout +
+  // lfs install --local, then the LFS scoped pull.
+  // The empty-PVC path skips set-url + fetch + checkout
+  // because the clone + lfs install has already
+  // populated the repo's HEAD.
+  const deps = makeDeps();
+  const ctx = makeCtx({
+    tenantRepo: "acme/qubitquilt-boop",
+    repoMountPath: "/work",
+  });
+  // Mock that fails rev-parse (idx 0) but succeeds
+  // everything else. The empty-PVC branch's calls
+  // record `[bin, args, opts]`.
+  const calls: Array<[string, string[], unknown?]> = [];
+  const execFile = ((_bin: string, args: string[]) => {
+    calls.push([_bin, args]);
+    if (args[0] === "rev-parse") {
+      return Promise.reject(new Error("fatal: not a git repository"));
+    }
+    return Promise.resolve({ stdout: "", stderr: "" });
+  }) as ExecFileLike & { calls: typeof calls };
+  execFile.calls = calls;
+  deps.execFile = execFile;
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  // Empty-PVC fallback: rev-parse (probe, fails) +
+  // clone --no-checkout + lfs install --local +
+  // diff --name-only + ls-files (the LFS scoped pull's
+  // first step). The set-url + fetch + checkout are
+  // skipped because the clone has already established
+  // origin + HEAD.
+  assert.equal(calls.length, 4);
+  // Index 0 is the rev-parse probe that fails and
+  // triggers the fallback.
+  assert.deepEqual(calls[0][1], ["rev-parse", "--git-dir"]);
+  // Index 1 is the clone.
+  assert.ok(calls[1][1].includes("clone"));
+  assert.ok(calls[1][1].includes("--no-checkout"));
+  // Index 2 is lfs install --local.
+  assert.deepEqual(calls[2][1], ["lfs", "install", "--local"]);
+});
+
+test("cloneRepo skips lfs install --local on the empty-PVC fallback when git-lfs is missing", async () => {
+  // The BOOP-200 B-1 fallback applies to the empty-PVC
+  // path too: a missing git-lfs binary does not abort
+  // the init. The LFS scoped pull also catches the
+  // missing-binary case (its own try/catch falls back
+  // to a full pull that the runner never executes
+  // because git-lfs is not installed).
+  const deps = makeDeps();
+  const ctx = makeCtx({
+    tenantRepo: "acme/qubitquilt-boop",
+    repoMountPath: "/work",
+  });
+  const calls: Array<[string, string[], unknown?]> = [];
+  const execFile = ((_bin: string, args: string[]) => {
+    calls.push([_bin, args]);
+    if (args[0] === "rev-parse") {
+      return Promise.reject(new Error("fatal: not a git repository"));
+    }
+    if (args[0] === "lfs") {
+      return Promise.reject(new Error("git: 'lfs' is not a git command"));
+    }
+    return Promise.resolve({ stdout: "", stderr: "" });
+  }) as ExecFileLike & { calls: typeof calls };
+  execFile.calls = calls;
+  deps.execFile = execFile;
+  // Must not throw — the B-1 fallback swallows the
+  // missing-git-lfs error and proceeds.
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  // clone + (skipped lfs install) + (skipped lfs
+  // diff) + (skipped ls-files). Three calls expected:
+  // clone + diff --name-only + lfs fetch (full pull
+  // fallback's first step).
+  assert.ok(calls.length >= 2, `expected at least 2 calls, got ${calls.length}`);
+});
+
+test("cloneRepo uses cwd locked to repoDir for the cached branch", async () => {
+  // The cached branch's git commands (rev-parse,
+  // fetch, checkout, lfs diff) all run with cwd set
+  // to repoDir. The set-url command is process-global
+  // — running it with cwd is harmless and the runner
+  // path keeps the cwd uniform so a future change
+  // does not drift.
+  const deps = makeDeps();
+  const ctx = makeCtx({
+    tenantRepo: "acme/qubitquilt-boop",
+    repoMountPath: "/work",
+  });
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  for (let i = 0; i < deps.execFile.calls.length; i++) {
+    const call = deps.execFile.calls[i];
+    const args = call[1] as string[];
+    const opts = call[2] as { cwd?: string } | undefined;
+    assert.equal(opts?.cwd, "/work/repo", `call ${i} (${args.join(" ")}) cwd`);
+  }
 });

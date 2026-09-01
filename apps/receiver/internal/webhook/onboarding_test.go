@@ -1,0 +1,463 @@
+package webhook
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// newOnboardingHandler builds a Handler wired against a
+// fresh store + a fake kube client. The JobTokenSecret is
+// set so OnboardTenantRepo can mint the init Job's
+// per-Job token without hitting the boot-guard.
+func newOnboardingHandler(t *testing.T) (*Handler, *fake.Clientset) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "boop.db")
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	kube := fake.NewSimpleClientset()
+	return &Handler{
+		cfg: Config{
+			TargetNamespace: "dev-tools",
+			JobImage:        "ghcr.io/qubitquilt/boop-runner:dev",
+			JobTokenSecret:  "test-job-token-secret",
+		},
+		store:  s,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}, kube
+}
+
+// seedTenant upserts a tenant row so OnboardTenantRepo's
+// GetTenant call has something to read.
+func seedTenant(t *testing.T, s *store.Store, id string) {
+	t.Helper()
+	if _, err := s.UpsertTenant(context.Background(), store.Tenant{
+		ID:             id,
+		DisplayName:    id,
+		Plan:           store.PlanSolo,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+}
+
+// BOOP-214: newTenantRepoResourceNames follows the
+// load-bearing naming convention. The receiver, runner,
+// and dashboard all reference these names; a future
+// change touches one place.
+func TestNewTenantRepoResourceNames(t *testing.T) {
+	got, err := newTenantRepoResourceNames("acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	want := tenantRepoResourceNames{
+		PVCName:   "boop-acme-alpha-boop",
+		LeaseName: "boop-acme-alpha-boop-lock",
+		InitJob:   "boop-init-acme-alpha-boop",
+	}
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+// BOOP-214: empty segments are rejected so a
+// misconfigured caller cannot produce "boop--" or
+// collide across tenants.
+func TestNewTenantRepoResourceNames_RejectsEmpty(t *testing.T) {
+	for _, c := range []struct{ tenant, owner, name string }{
+		{"", "alpha", "boop"},
+		{"acme", "", "boop"},
+		{"acme", "alpha", ""},
+	} {
+		if _, err := newTenantRepoResourceNames(c.tenant, c.owner, c.name); err == nil {
+			t.Errorf("(%q, %q, %q): accepted", c.tenant, c.owner, c.name)
+		}
+	}
+}
+
+// BOOP-214: storageQuotaGi normalises the per-tenant
+// quota into a Kubernetes resource.Quantity. Non-positive
+// values fall back to 1 GiB so a misconfigured tenant
+// still gets a usable PVC.
+func TestStorageQuotaGi(t *testing.T) {
+	cases := []struct {
+		in   int
+		want string
+	}{
+		{0, "1Gi"},
+		{-1, "1Gi"},
+		{1, "1Gi"},
+		{10, "10Gi"},
+		{100, "100Gi"},
+	}
+	for _, c := range cases {
+		got := storageQuotaGi(c.in)
+		if got.String() != c.want {
+			t.Errorf("in=%d: got %s, want %s", c.in, got.String(), c.want)
+		}
+	}
+}
+
+// BOOP-214: extractTenantLabel derives the tenant slug
+// from a PVC or Lease name. Used for the
+// `boop.qubit/tenant=acme` filter on `kubectl get pvc -l`.
+func TestExtractTenantLabel(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"boop-acme-alpha-boop", "acme"},
+		{"boop-acme-alpha-boop-lock", "acme"},
+		{"boop-init-acme-alpha-boop", "acme"},
+		{"not-a-boop-name", ""},
+		{"boop-", ""},
+	}
+	for _, c := range cases {
+		if got := extractTenantLabel(c.in); got != c.want {
+			t.Errorf("in=%q: got %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// BOOP-214: OnboardTenantRepo creates PVC + Lease +
+// init Job + tenant_repos row. Re-call is idempotent
+// (already-exists is treated as success).
+func TestOnboardTenantRepo_HappyPath(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	ctx := context.Background()
+
+	out, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	if out.TenantID != "acme" || out.Owner != "alpha" || out.Name != "boop" {
+		t.Errorf("row key = (%q, %q, %q)", out.TenantID, out.Owner, out.Name)
+	}
+	if out.PVCName != "boop-acme-alpha-boop" {
+		t.Errorf("pvc_name = %q", out.PVCName)
+	}
+	if out.LeaseName != "boop-acme-alpha-boop-lock" {
+		t.Errorf("lease_name = %q", out.LeaseName)
+	}
+	if out.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("onboarding_state = %q, want provisioning", out.OnboardingState)
+	}
+
+	// PVC exists in the fake clientset.
+	if _, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(ctx, "boop-acme-alpha-boop", metav1.GetOptions{}); err != nil {
+		t.Errorf("pvc not found: %v", err)
+	}
+	// Lease exists.
+	if _, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, "boop-acme-alpha-boop-lock", metav1.GetOptions{}); err != nil {
+		t.Errorf("lease not found: %v", err)
+	}
+	// Init Job exists.
+	if _, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, "boop-init-acme-alpha-boop", metav1.GetOptions{}); err != nil {
+		t.Errorf("init job not found: %v", err)
+	}
+}
+
+// BOOP-214: re-call is idempotent. An already-existing
+// PVC / Lease / Job does not produce an error.
+func TestOnboardTenantRepo_Idempotent(t *testing.T) {
+	h, _ := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	ctx := context.Background()
+
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop"); err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	// Second call must not error on already-exists.
+	out, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("second: %v", err)
+	}
+	if out.OnboardingState != store.OnboardingProvisioning {
+		t.Errorf("state after re-onboard = %q", out.OnboardingState)
+	}
+}
+
+// BOOP-214: the PVC's storage request matches the
+// tenant's storage_quota_gb. A future change to the
+// conversion (e.g. base-10 units) is one place.
+func TestOnboardTenantRepo_PVCMatchesQuota(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	if _, err := h.store.UpsertTenant(context.Background(), store.Tenant{
+		ID:             "acme",
+		DisplayName:    "acme",
+		Plan:           store.PlanTeam,
+		StorageQuotaGB: 42,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(context.Background(), "boop-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pvc: %v", err)
+	}
+	q := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+	if q.String() != "42Gi" {
+		t.Errorf("pvc storage = %s, want 42Gi", q.String())
+	}
+}
+
+// BOOP-214: the PVC is RWX so multiple runner pods can
+// attach. Required even with Lease serialization because
+// the LFS cache lives alongside the working tree.
+func TestOnboardTenantRepo_PVCAccessMode(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	pvc, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(context.Background(), "boop-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pvc: %v", err)
+	}
+	if len(pvc.Spec.AccessModes) != 1 || pvc.Spec.AccessModes[0] != corev1.ReadWriteMany {
+		t.Errorf("access modes = %v, want [RWX]", pvc.Spec.AccessModes)
+	}
+}
+
+// BOOP-214: the init Job's env carries the BOOP_INIT_MODE
+// gate + the per-Job token. A future change to the env
+// shape (e.g. adding more BOOP_* knobs) is one place.
+func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+	if len(job.Spec.Template.Spec.Containers) != 1 {
+		t.Fatalf("containers = %d, want 1", len(job.Spec.Template.Spec.Containers))
+	}
+	env := job.Spec.Template.Spec.Containers[0].Env
+	want := map[string]string{
+		"BOOP_INIT_MODE":       "1",
+		"PR_OWNER":            "alpha",
+		"PR_REPO":             "boop",
+		"PR_DEFAULT_BRANCH":   "main",
+		"BOOP_TENANT_ID":      "acme",
+		"BOOP_DASHBOARD_URL":  "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		"BOOP_JOB_NAME":       "boop-init-acme-alpha-boop",
+	}
+	for _, e := range env {
+		if w, ok := want[e.Name]; ok {
+			if e.Value != w {
+				t.Errorf("env %s = %q, want %q", e.Name, e.Value, w)
+			}
+			delete(want, e.Name)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing env vars: %+v", want)
+	}
+	// BOOP_DASHBOARD_TOKEN must be present and non-empty.
+	for _, e := range env {
+		if e.Name == "BOOP_DASHBOARD_TOKEN" {
+			if e.Value == "" {
+				t.Error("BOOP_DASHBOARD_TOKEN is empty")
+			}
+			return
+		}
+	}
+	t.Error("BOOP_DASHBOARD_TOKEN not in env")
+}
+
+// BOOP-214: CompleteTenantRepoOnboarding flips the
+// tenant_repo row to "ready" and stamps last_synced_at.
+func TestCompleteTenantRepoOnboarding(t *testing.T) {
+	h, _ := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	ctx := context.Background()
+	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop"); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	if err := h.CompleteTenantRepoOnboarding(ctx, "acme", "alpha", "boop", "abc1234567890def"); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	got, err := h.store.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.OnboardingState != store.OnboardingReady {
+		t.Errorf("state = %q, want ready", got.OnboardingState)
+	}
+	if got.LastSyncedSHA != "abc1234567890def" {
+		t.Errorf("last_synced_sha = %q", got.LastSyncedSHA)
+	}
+	if got.LastSyncedAt == nil {
+		t.Error("last_synced_at not stamped")
+	}
+}
+
+// BOOP-214: AdminOnboardTenantRepo returns the assigned
+// names in the JSON response. The dashboard's admin UI
+// reads this body to show "PVC created, Lease created,
+// init Job submitted".
+func TestAdminOnboardTenantRepo_HappyPath(t *testing.T) {
+	h, _ := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", h.AdminOnboardTenantRepo)
+
+	// The per-Job token is minted for the tenant slug
+	// (the URL's :id anchor). This matches the gate
+	// until BOOP-251's RBAC middleware replaces it.
+	tok, err := mintJobToken(h.cfg.JobTokenSecret, "acme", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	body := `{"owner":"alpha","name":"boop"}`
+	req := httptest.NewRequest("POST", "/api/admin/tenants/acme/repos", stringReader(body))
+	req.Header.Set("X-BOOP-Runner-Token", tok)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var resp OnboardTenantRepoResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.PVCName != "boop-acme-alpha-boop" {
+		t.Errorf("pvc = %q", resp.PVCName)
+	}
+	if resp.OnboardingState != "provisioning" {
+		t.Errorf("state = %q", resp.OnboardingState)
+	}
+}
+
+// BOOP-214: AdminOnboardTenantRepo rejects missing
+// owner/name in the body. The admin UI's form validation
+// is client-side, but a CLI caller might bypass that.
+func TestAdminOnboardTenantRepo_RejectsEmptyFields(t *testing.T) {
+	h, _ := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", h.AdminOnboardTenantRepo)
+	tok, _ := mintJobToken(h.cfg.JobTokenSecret, "acme", time.Now().Add(time.Hour))
+
+	for _, body := range []string{
+		`{"owner":"","name":"boop"}`,
+		`{"owner":"alpha","name":""}`,
+		`{}`,
+	} {
+		req := httptest.NewRequest("POST", "/api/admin/tenants/acme/repos", stringReader(body))
+		req.Header.Set("X-BOOP-Runner-Token", tok)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("body=%q: status = %d, want 400", body, w.Code)
+		}
+	}
+}
+
+// BOOP-214: InternalOnboardingComplete flips state to
+// ready via the init Job's per-Job token. A wrong token
+// is a 401.
+func TestInternalOnboardingComplete_HappyPath(t *testing.T) {
+	h, _ := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/internal/onboarding/{tenant}/{owner}/{name}/complete", h.InternalOnboardingComplete)
+	jobName := "boop-init-acme-alpha-boop"
+	tok, err := mintJobToken(h.cfg.JobTokenSecret, jobName, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	body := `{"head_sha":"deadbeef"}`
+	req := httptest.NewRequest("POST", "/api/internal/onboarding/acme/alpha/boop/complete", stringReader(body))
+	req.Header.Set("X-BOOP-Runner-Token", tok)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	got, _ := h.store.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if got.OnboardingState != store.OnboardingReady {
+		t.Errorf("state = %q", got.OnboardingState)
+	}
+	if got.LastSyncedSHA != "deadbeef" {
+		t.Errorf("last_synced_sha = %q", got.LastSyncedSHA)
+	}
+}
+
+// BOOP-214: a token minted for a different init Job is
+// rejected — the gate's URL-segment :id anchor matches
+// only the right Job's token.
+func TestInternalOnboardingComplete_WrongTokenRejected(t *testing.T) {
+	h, _ := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/internal/onboarding/{tenant}/{owner}/{name}/complete", h.InternalOnboardingComplete)
+
+	// Token minted for a different Job name.
+	otherTok, _ := mintJobToken(h.cfg.JobTokenSecret, "boop-init-acme-alpha-other", time.Now().Add(time.Hour))
+	req := httptest.NewRequest("POST", "/api/internal/onboarding/acme/alpha/boop/complete", stringReader("{}"))
+	req.Header.Set("X-BOOP-Runner-Token", otherTok)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", w.Code)
+	}
+}
+
+// stringReader is a tiny io.Reader wrapper for test
+// bodies; pulls in "strings" only here so the test file
+// does not need to import io at the top.
+func stringReader(s string) *stringsReader {
+	return &stringsReader{s: s}
+}
+
+type stringsReader struct {
+	s string
+	i int
+}
+
+func (r *stringsReader) Read(p []byte) (int, error) {
+	if r.i >= len(r.s) {
+		return 0, errEOF
+	}
+	n := copy(p, r.s[r.i:])
+	r.i += n
+	return n, nil
+}
+
+var errEOF = readEOF{}
+
+type readEOF struct{}
+
+func (readEOF) Error() string { return "EOF" }

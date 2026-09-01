@@ -38,6 +38,7 @@ import { runStages } from "./lib/workflow.ts";
 import { runSteLint as defaultRunSteLint } from "./lib/ste-lint-runner.ts";
 import { loadAgentSettings } from "./lib/agents_config.ts";
 import { STE_POLISHER_TIMEOUT_MS } from "./lib/config.ts";
+import { runInitMode } from "./lib/init_mode.ts";
 import {
   postStatus,
   ensureStatusComment,
@@ -54,7 +55,7 @@ import {
   startHeartbeat,
 } from "./lib/dashboard.ts";
 import { createRtkAdapter } from "./lib/rtk.ts";
-import type { Ctx, Deps, FetchLike, OctokitLike, Overrides, State } from "./types.ts";
+import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -155,6 +156,51 @@ export async function run(
   env: NodeJS.ProcessEnv = process.env,
   overrides: RunOverrides = {},
 ): Promise<State> {
+  // BOOP-214: tenant-repo onboarding init mode. The
+  // receiver's onboarding helper (apps/receiver/internal/
+  // webhook/onboarding.go) submits an init Job with
+  // BOOP_INIT_MODE=1; the orchestrator short-circuits
+  // every LLM stage and runs the heavy clone + LFS
+  // pull into the PVC. Once the working tree is ready
+  // the init path POSTs the receiver's internal
+  // /api/internal/onboarding/{tenant}/{owner}/{name}/complete
+  // route to flip tenant_repos.onboarding_state from
+  // "provisioning" to "ready". The init mode shares the
+  // runner image so a toolchain bump (BOOP-203) rolls
+  // the init path along with the review path.
+  if (env.BOOP_INIT_MODE === "1") {
+    const initCtx = loadConfig(env);
+    const log = makeLogger(initCtx);
+    const cleanup = createCleanupRegistry({ errlog: log.errlog });
+    const installToken = env.BOOP_INSTALLATION_TOKEN || env.BOOP_LOCAL_INSTALLATION_TOKEN || "";
+    if (!installToken) {
+      throw new Error("BOOP_INIT_MODE=1 but BOOP_INSTALLATION_TOKEN is unset");
+    }
+    await runInitMode({
+      ctx: initCtx,
+fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
+      execFile: (overrides.execFile as typeof execFileAsync) ?? execFileAsync,
+      paths: {
+        repoDir: env.BOOP_WORKDIR || "/work/repo",
+        netrc: NETRC_PATH,
+        gitconfig: GITCONFIG_PATH,
+      },
+      installationToken: installToken,
+      dashboardUrl: initCtx.dashboardUrl || "",
+      dashboardToken: initCtx.dashboardToken || "",
+      tenantId: env.BOOP_TENANT_ID || "",
+      jobName: initCtx.jobName || "",
+      log: log.log,
+      errlog: log.errlog,
+    });
+    // The init path has no State to return — the
+    // orchestrator's typed return shape is for review
+    // Jobs. A throw on failure is the load-bearing
+    // contract (K8s surfaces the failed init Job in
+    // `kubectl get jobs`).
+    return {} as State;
+  }
+
   const ctx: Ctx = loadConfig(env);
   ctx.reviewId = randomUUID();
   const log = makeLogger(ctx);
@@ -163,7 +209,7 @@ export async function run(
   const rtkAdapter = createRtkAdapter({
     execFile: (overrides.execFile as typeof execFileAsync) ?? execFileAsync,
     env,
-    fs: (overrides.fs as unknown as typeof fs) ?? (fs as unknown as typeof fs),
+    fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     log: log.log,
     disabled: ctx.rtkDisabled,
   } as unknown as Parameters<typeof createRtkAdapter>[0]);

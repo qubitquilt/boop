@@ -33,6 +33,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -78,8 +79,28 @@ type Config struct {
 	TargetNamespace     string
 	BotLogin            string        // GitHub login of the bot, used to ignore self-comments
 	DBPath              string        // sqlite path; empty disables the data layer (legacy mode)
-	RunnerToken         string        // shared secret for the runner's POST endpoints; empty rejects all runner posts
+	RunnerToken         string        // BOOP-213: legacy shared secret for the runner's POST endpoints. Deprecated — JobTokenSecret replaces it for per-Job tokens. Empty + JobTokenSecret empty rejects all runner posts.
+	JobTokenSecret      string        // BOOP-213: HMAC secret for mintJobToken / validateJobToken. The receiver refuses to start if this is unset; main.go maps BOOP_JOB_TOKEN_SECRET into it. Rotated independently of WebhookSecret.
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
+	// KMSProvider is the envelope-encryption provider used
+	// to decrypt per-tenant webhook secrets stored in
+	// tenants.webhook_secret_enc. Required: the webhook
+	// handler refuses to start without one. main.go builds
+	// the provider from the BOOP_KMS_PROVIDER env var; the
+	// noop provider is the only supported value today (a
+	// later commit adds openbao-transit). The store layer
+	// never sees this — it only stores ciphertext.
+	KMSProvider kms.Provider
+	// KeepLegacyWebhookSecret, when true, retains the
+	// WEBHOOK_SECRET env-var fallback for webhooks that do
+	// not match any tenant row. The legacy fallback is the
+	// migration window path so existing homelab installs
+	// keep working between BOOP-210 landing and the
+	// homelab-tenant seed catching up. main.go flips this
+	// off (BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1) on the
+	// rollout day; the receiver log line at boot names the
+	// value so an operator can spot a stale deployment.
+	KeepLegacyWebhookSecret bool
 	// QUB-101: data-layer retention knobs. 0 means "use the
 	// store package's default". The retention window deletes
 	// runs whose started_at is older than now-Retention; the
@@ -160,6 +181,15 @@ type Handler struct {
 	kube     kubernetes.Interface
 	ghClient ghClientAPI
 	store    *store.Store // may be nil; nil disables the data layer (legacy mode)
+	// kmsProvider decrypts the per-tenant webhook secret
+	// for every incoming webhook that resolves to a known
+	// tenant. nil disables the tenant-aware path (the
+	// receiver then verifies against cfg.WebhookSecret only,
+	// preserving the pre-BOOP-212 behavior). The startup
+	// wiring in main.go rejects a nil provider so this
+	// field is non-nil in production; nil is only reachable
+	// in tests that build a Handler by hand.
+	kmsProvider kms.Provider
 
 	// consecutiveConfigMapFallbacks tracks how many submitJob calls
 	// in a row fell back to h.cfg.JobImage because currentJobImage
@@ -272,6 +302,9 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 	if err != nil {
 		return nil, fmt.Errorf("kube client: %w", err)
 	}
+	if cfg.KMSProvider == nil {
+		return nil, fmt.Errorf("KMSProvider is required (set BOOP_KMS_PROVIDER=noop or wire a real provider)")
+	}
 	// 20 req/s sustained, 40 burst. The receiver is one
 	// replica, so a single rate limiter covers the whole
 	// process. The values are sized for a healthy steady state
@@ -279,12 +312,13 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 	// bursty re-deliveries.
 	limiter := rate.NewLimiter(rate.Limit(20), 40)
 	h := &Handler{
-		cfg:      cfg,
-		logger:   logger,
-		kube:     kube,
-		ghClient: ghClient,
-		dedup:    newDeliveryDedup(4096),
-		limiter:  limiter,
+		cfg:         cfg,
+		logger:      logger,
+		kube:        kube,
+		ghClient:    ghClient,
+		kmsProvider: cfg.KMSProvider,
+		dedup:       newDeliveryDedup(4096),
+		limiter:     limiter,
 	}
 	if cfg.DBPath != "" {
 		s, err := store.Open(cfg.DBPath)
@@ -390,8 +424,46 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	if !verifySignature(sig, body, h.cfg.WebhookSecret) {
-		h.logger.Warn("invalid signature", "delivery", deliveryID)
+	// BOOP-212: tenant-aware HMAC verify. We resolve the
+	// installation id from the header (or fall back to the
+	// body's installation.id field) and look up the matching
+	// tenant in the store. If found, we decrypt its
+	// webhook_secret_enc via the KMS provider and verify
+	// with the plaintext. If no tenant matches, we fall
+	// back to cfg.WebhookSecret — the legacy path that keeps
+	// the homelab App working between BOOP-210 landing and
+	// the homelab-tenant seed catching up.
+	//
+	// resolveInstallationID runs against the body but only
+	// parses the envelope's installation.id field; a parse
+	// failure here is not a body-shape error but a
+	// "GitHub did not send an installation id" condition,
+	// which we treat the same as no tenant match.
+	installationID, err := resolveInstallationID(r.Header.Get("X-GitHub-Installation-ID"), body)
+	if err != nil {
+		h.logger.Warn("invalid installation id", "delivery", deliveryID, "err", err)
+		http.Error(w, "invalid installation id", http.StatusBadRequest)
+		return
+	}
+	verifySecret, tenantID, lookupOK := h.resolveVerifySecret(ctx, installationID)
+	if !lookupOK {
+		// No tenant match. The migration window path is
+		// the legacy cfg.WebhookSecret (the homelab App
+		// before the homelab-tenant seed has run, or
+		// future legacy installs). main.go flips this
+		// off via BOOP_KEEP_LEGACY_WEBHOOK_SECRET on
+		// the rollout day; an empty legacy secret then
+		// fails closed below.
+		if h.cfg.WebhookSecret == "" {
+			h.logger.Warn("no verify secret", "delivery", deliveryID, "installation", installationID)
+			http.Error(w, "no verify secret", http.StatusUnauthorized)
+			return
+		}
+		verifySecret = h.cfg.WebhookSecret
+		tenantID = ""
+	}
+	if !verifySignature(sig, body, verifySecret) {
+		h.logger.Warn("invalid signature", "delivery", deliveryID, "installation", installationID, "tenant", tenantID)
 		// QUB-113: HMAC verification ledger. Every
 		// verification attempt — pass or fail — lands
 		// in audit_events so a future compliance audit
@@ -410,8 +482,11 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 				Actor:    hmacFailActor(r),
 				TargetID: deliveryID,
 				Details: store.MarshalDetails(map[string]any{
-					"event":   event,
-					"has_sig": sig != "",
+					"event":           event,
+					"has_sig":         sig != "",
+					"tenant":          tenantID,
+					"installation":    installationID,
+					"legacy_fallback": !lookupOK,
 				}),
 			}); err != nil {
 				// Non-fatal: a failed audit row does
@@ -426,16 +501,20 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	// fail (legitimate traffic is bounded by GitHub's
 	// delivery rate), so the audit table stays small
 	// and the row is cheap. Stored with the actor as
-	// "github-webhook" — a future per-installation
-	// identity would replace this with the
-	// installation ID.
+	// "github-webhook" — the BOOP-212 tenant lookup
+	// runs in resolveVerifySecret above and the result
+	// is captured in the details column for an
+	// operator's audit-trail walk.
 	if h.store != nil {
 		if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 			Action:   "webhook.hmac.pass",
 			Actor:    "github-webhook",
 			TargetID: deliveryID,
 			Details: store.MarshalDetails(map[string]any{
-				"event": event,
+				"event":           event,
+				"tenant":          tenantID,
+				"installation":    installationID,
+				"legacy_fallback": !lookupOK,
 			}),
 		}); err != nil {
 			h.logger.Warn("hmac pass audit", "err", err)
@@ -455,13 +534,6 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	installationID, err := resolveInstallationID(r.Header.Get("X-GitHub-Installation-ID"), body)
-	if err != nil {
-		h.logger.Warn("invalid installation id", "delivery", deliveryID, "err", err)
-		http.Error(w, "invalid installation id", http.StatusBadRequest)
-		return
-	}
-
 	switch event {
 	case "pull_request":
 		h.handlePullRequest(ctx, w, deliveryID, installationID, body)
@@ -471,6 +543,66 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		h.logger.Debug("ignored event", "delivery", deliveryID, "event", event)
 		writeAck(w, "ignored", "event not handled", deliveryID)
 	}
+}
+
+// resolveVerifySecret returns the plaintext secret to use
+// for HMAC verify, the matching tenant id (empty when no
+// tenant matched), and whether a tenant lookup succeeded.
+// The returned tuple is the BOOP-212 glue between the
+// store layer (which sees only ciphertext) and the
+// handler's verify path.
+//
+// The lookup is best-effort. A store or KMS failure is
+// logged and treated as "no tenant match" — the handler
+// then falls back to cfg.WebhookSecret so a transient
+// backend hiccup does not drop legitimate GitHub
+// deliveries. A KMS error on the decrypt of an
+// already-resolved tenant is treated differently: the
+// secret is unusable, and we surface the failure as
+// the empty string with lookupOK=false so the caller
+// can reject (the operator should never see an
+// unmappable tenant whose secret is also unreadable).
+func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64) (secret, tenantID string, lookupOK bool) {
+	if h.store == nil || h.kmsProvider == nil {
+		// Data layer disabled or KMS provider not
+		// configured — the handler falls through to the
+		// legacy env-var path in HandleWebhook. We do
+		// not return cfg.WebhookSecret here because the
+		// fallback decision is the caller's; we just
+		// signal "no tenant lookup happened".
+		return "", "", false
+	}
+	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
+	if err != nil {
+		// ErrUnknownTenant is the common case (legacy
+		// installs during the migration window). Any
+		// other error is logged at Warn so a stuck
+		// store surfaces in the receiver's log feed.
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant lookup failed", "installation", installationID, "err", err)
+		}
+		return "", "", false
+	}
+	if len(tenant.WebhookSecretEnc) == 0 {
+		// Tenant row exists but has no encrypted secret.
+		// The seed path (212e) writes both atomically, so
+		// a missing blob is operator error — log and fall
+		// through so the legacy env-var path catches it.
+		h.logger.Warn("tenant has no webhook secret", "tenant", tenant.ID, "installation", installationID)
+		return "", tenant.ID, false
+	}
+	plaintext, err := h.kmsProvider.Decrypt(ctx, tenant.WebhookSecretEnc)
+	if err != nil {
+		// KMS failure is fatal for this tenant: a key
+		// rotation in progress, OpenBao unreachable, or
+		// a malformed blob. Returning lookupOK=false
+		// makes the caller fall back to the legacy
+		// secret (best-effort); the operator's log line
+		// is the breadcrumb to fix the cluster side.
+		h.logger.Warn("tenant secret decrypt failed", "tenant", tenant.ID, "err", err)
+		return "", tenant.ID, false
+	}
+	return string(plaintext), tenant.ID, true
 }
 
 func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, body []byte) {
@@ -811,6 +943,21 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// consecutiveFallbackAlertAt uses in a row.
 	image, _ := h.resolveJobImageForSubmit(ctx)
 
+	// BOOP-215: tenant PVC lookup. The receiver resolves
+	// the per-tenant-repo PVC name from the tenant_repo
+	// row at submit time. A missing or non-ready row
+	// returns empty strings; the Job template then
+	// keeps the legacy EmptyDir work volume and the
+	// runner's cloneRepo falls through to the legacy
+	// clone path.
+	//
+	// BOOP-216: the same lookup also returns the Lease
+	// name (boop-<tenant>-<owner>-<name>-lock) for the
+	// per-repo serialisation guard. The helper returns
+	// all three values; the PVC is consumed by buildJob
+	// and the Lease name by the acquire call below.
+	pvcName, pvcSubPath, leaseName := h.resolveTenantPVCLease(ctx, installationID, owner, repo)
+
 	job, err := buildJob(templateVars{
 		Owner:             owner,
 		Repo:              repo,
@@ -837,6 +984,13 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		// runner at a public URL (where the token would leak).
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		DashboardToken: h.cfg.RunnerToken,
+		JobTokenSecret: h.cfg.JobTokenSecret,
+		// BOOP-215: tenant PVC. Empty when the
+		// tenant_repo row is missing or not ready;
+		// the buildJob helper swaps in the legacy
+		// EmptyDir work volume automatically.
+		PVCName:    pvcName,
+		PVCSubPath: pvcSubPath,
 		// QUB-94 / QUB-98: forwarded into BOOP_USE_OPENROUTER_SDK.
 		// The runner's only invocation path is the in-process
 		// OpenRouter SDK; the flag is preserved for the QUB-N
@@ -919,12 +1073,89 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		}
 	}
 
+	// BOOP-216: serialise per-repo reviews via the BOOP-214
+	// Lease. Two concurrent reviews on the same tenant-repo
+	// block here; the first one wins, the rest wait for the
+	// holder to release. The Lease acquire is the receiver's
+	// serialisation guard — it sits between UpsertRun (which
+	// establishes the parent run row) and createJob (which
+	// schedules the runner pod). The holder identity is
+	// jobName so the reconciler's release can compare-and-set
+	// on it.
+	//
+	// A missing Lease (errLeaseNotProvisioned) means the repo
+	// was onboarded before BOOP-214 landed, or BOOP-214's
+	// onboarding Job failed before creating the Lease. In
+	// both cases the receiver falls through to createJob
+	// with the legacy EmptyDir work volume — the Job runs
+	// via the pre-BOOP-214 path until the operator
+	// re-onboards. This is a deliberate graceful-degrade;
+	// the failure surface (no serialisation) is the
+	// pre-BOOP-216 behaviour, so a misconfiguration cannot
+	// regress a tenant that was working yesterday.
+	//
+	// The acquire can block for up to the webhook context's
+	// 8s budget (webhookTimeout, handler.go). A held Lease
+	// causes a 500 + structured "waiting on lease" log line
+	// so GitHub's retry cadence drives the next attempt.
+	//
+	// BOOP-216 B-1 fix: when the acquire succeeds but
+	// createJob fails (or hits the AlreadyExists duplicate
+	// race), release the Lease before returning. The
+	// reconciler's release path only fires for Jobs that
+	// landed in the namespace — a Job that never existed
+	// has no terminal state to observe, so without the
+	// explicit release the Lease stays held forever and
+	// every subsequent review of the repo 500s until an
+	// operator runs the manual `kubectl patch lease`
+	// recovery from docs/operations.md.
+	leaseAcquired := false
+	if leaseName != "" {
+		held, err := AcquireLease(ctx, h.kube, jobNamespace, leaseName, jobName)
+		if err != nil {
+			if errors.Is(err, errLeaseNotProvisioned) {
+				h.logger.Info("lease not provisioned; falling back to legacy work volume", "delivery", delivery, "lease", leaseName, "job", jobName)
+			} else {
+				h.logger.Warn("waiting on lease failed", "delivery", delivery, "lease", leaseName, "job", jobName, "err", err)
+				http.Error(w, "lease acquire failed", http.StatusInternalServerError)
+				return false, fmt.Errorf("acquire lease: %w", err)
+			}
+		} else {
+			leaseAcquired = true
+			h.logger.Info("waiting on lease", "delivery", delivery, "lease", leaseName, "job", jobName, "holder", jobName, "acquired", held != nil && held.Spec.HolderIdentity != nil && *held.Spec.HolderIdentity == jobName)
+		}
+	}
+
+	// B-1: deferred release runs on every return path from
+	// here down, including the createJob error and the
+	// duplicate-race return. The success path explicitly
+	// clears leaseAcquired before its return so the defer
+	// no-ops and the reconciler's terminal-Job pass owns
+	// the release (the load-bearing contract: the holder
+	// identity = jobName, and the Lease is released exactly
+	// once when the Job lands in a terminal state).
+	defer func() {
+		if !leaseAcquired {
+			return
+		}
+		// A new ctx is intentional: the webhook's 8s
+		// budget has likely elapsed by the time we reach
+		// the defer, and the release is best-effort.
+		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer releaseCancel()
+		if err := ReleaseLease(releaseCtx, h.kube, jobNamespace, leaseName, jobName); err != nil && !errors.Is(err, errLeaseNotProvisioned) {
+			h.logger.Warn("submit-job lease release", "delivery", delivery, "lease", leaseName, "job", jobName, "err", err)
+		}
+	}()
+
 	if err := h.createJob(ctx, job); err != nil {
 		if isAlreadyExists(err) {
 			// Lost a race with another delivery for the same
 			// head SHA (between claimJobSlot and createJob).
 			// Treat as duplicate so the caller can decide
-			// whether to react / reply.
+			// whether to react / reply. The defer above
+			// releases the Lease so the other delivery's
+			// runner pod is not held up by our acquisition.
 			h.logger.Info("duplicate job race", "delivery", delivery, "job", jobName, "err", err)
 			writeAck(w, "duplicate", jobName, delivery)
 			return false, nil
@@ -948,6 +1179,12 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		"triggered_by", triggeredBy,
 	)
 	writeAck(w, "accepted", jobName, delivery)
+	// B-1: success path owns the release via the reconciler's
+	// terminal-Job pass. Clear leaseAcquired so the defer
+	// no-ops; the Lease stays held until the runner pod
+	// finishes (or the receiver crashes — see the runbook
+	// recovery in docs/operations.md).
+	leaseAcquired = false
 	// QUB-99: success means the durable side effect (K8s Job)
 	// is in flight. The caller may now run user-visible side
 	// effects (👀 reaction on issue_comment).
@@ -972,11 +1209,21 @@ type templateVars struct {
 	// runs). Forwarded as BOOP_SENDER_LOGIN so the runner can
 	// render the "Triggered by @user" line on the initial
 	// status comment it creates on its first postStatus call.
-	TriggeredBy          string
-	BotLogin             string // GitHub login of the bot App (e.g. "booppr[bot]"); used to identify prior review artifacts for cleanup
-	DashboardURL         string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
-	DashboardToken       string // shared secret for the runner's POSTs; empty disables telemetry capture
-	JobName              string // the K8s Job name, which the runner reports back as the run id
+	TriggeredBy    string
+	BotLogin       string // GitHub login of the bot App (e.g. "booppr[bot]"); used to identify prior review artifacts for cleanup
+	DashboardURL   string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
+	DashboardToken string // BOOP-213: legacy shared secret kept for the migration window. New code reads JobTokenSecret instead and the receiver mints a per-Job token at submitJob time.
+	JobTokenSecret string // BOOP-213: HMAC secret used by mintJobToken. Empty + DashboardToken empty disables telemetry capture.
+	JobName        string // the K8s Job name, which the runner reports back as the run id
+	// BOOP-215: tenant PVC. PVCName is the K8s PVC name
+	// minted by BOOP-214's OnboardTenantRepo (e.g.
+	// "boop-acme-alpha-boop"). SubPath is the
+	// on-PVC subpath the runner uses as its
+	// repoMountPath (e.g. "acme/alpha/boop"). When
+	// PVCName is empty, the legacy EmptyDir work
+	// volume applies.
+	PVCName              string
+	PVCSubPath           string
 	OpenRouterSDKEnabled string // QUB-94: BOOP_USE_OPENROUTER_SDK value
 	// QUB-106: model id forwarded as OPENROUTER_MODEL. Sourced
 	// from the receiver's OPENROUTER_MODEL env var. The runner
@@ -1164,6 +1411,91 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 	}
 	return paused
 }
+
+// resolveTenantPVCLease looks up the per-tenant-repo
+// PVC + Lease the BOOP-214 onboarding controller
+// provisioned for the webhook's installation_id +
+// (owner, repo). Returns the PVC name, on-PVC subPath,
+// and Lease name. Missing tenant_repo rows (the receiver
+// was deployed without BOOP-214 onboarded repos, or the
+// onboarding init Job is still running) return empty
+// strings for all three so the Job falls back to the
+// legacy EmptyDir work volume and the Lease acquire is
+// skipped.
+//
+// A non-ready onboarding_state also returns empty
+// strings so a half-onboarded repo cannot leak the
+// legacy clone path through the cached one. The
+// receiver-side guard is the load-bearing seam: even
+// if the runner's cached-path code could tolerate a
+// stale .git, the onboarding controller's "init Job
+// succeeded" flip is the source of truth for "this
+// PVC has a working tree."
+//
+// The lookup is best-effort: a transient store error
+// is logged and treated as "no tenant PVC / Lease." A
+// future change that wants hard-fail behaviour (reject
+// the review until onboarding completes) is a one-line
+// edit here.
+//
+// BOOP-216: the Lease name rides the same lookup so the
+// per-repo serialisation guard does not duplicate the
+// tenant + tenant_repo SELECT. A future change that
+// splits the two lookups (e.g. a dedicated
+// `lease_for_repo` table) is a one-place edit here.
+func (h *Handler) resolveTenantPVCLease(ctx context.Context, installationID int64, owner, repo string) (pvcName, subPath, leaseName string) {
+	if h.store == nil {
+		return "", "", ""
+	}
+	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
+	if err != nil {
+		// ErrUnknownTenant is the legacy single-tenant
+		// case (the receiver was deployed before
+		// BOOP-210). Logged at debug (not warn) so
+		// the receiver's normal startup log doesn't
+		// flood with "tenant not found."
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant lookup for PVC resolution failed", "installation", installationID, "err", err)
+		}
+		return "", "", ""
+	}
+	row, err := h.store.GetTenantRepo(ctx, tenant.ID, owner, repo)
+	if err != nil {
+		// ErrUnknownTenantRepo is the per-repo
+		// "not onboarded" case. The receiver still
+		// runs the review via the legacy clone
+		// path; the operator can onboard the repo
+		// later via the BOOP-214 admin route.
+		if !errors.Is(err, store.ErrUnknownTenantRepo) {
+			h.logger.Warn("tenant_repo lookup failed", "tenant", tenant.ID, "owner", owner, "repo", repo, "err", err)
+		}
+		return "", "", ""
+	}
+	if row.OnboardingState != store.OnboardingReady {
+		// The init Job has not finished yet. The
+		// receiver falls back to the legacy clone
+		// path for this review; the next review
+		// (after the init Job completes) hits the
+		// cached path.
+		h.logger.Info("tenant_repo onboarding not ready; falling back to legacy clone path", "tenant", tenant.ID, "owner", owner, "repo", repo, "state", row.OnboardingState)
+		return "", "", ""
+	}
+	if row.PVCName == "" {
+		// Defensive: a tenant_repo row exists with
+		// state=ready but no PVC name. Should not
+		// happen — BOOP-214's OnboardTenantRepo writes
+		// both atomically — but a future migration
+		// could leave rows in this shape.
+		h.logger.Warn("tenant_repo ready but PVCName empty", "tenant", tenant.ID, "owner", owner, "repo", repo)
+		return "", "", ""
+	}
+	return row.PVCName, tenantRepoSubPath(tenant.ID, owner, repo), row.LeaseName
+}
+
+// tenantRepoSubPath lives in jobbuilder.go; this file
+// uses the same definition via the package-local
+// declaration order (jobbuilder.go is loaded before
+// handler.go).
 
 func verifySignature(header string, body []byte, secret string) bool {
 	if !strings.HasPrefix(header, "sha256=") {

@@ -1,0 +1,564 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+// sampleTenant builds a Tenant with sensible defaults so
+// each test only specifies the fields it cares about. The
+// id is the slug the dashboard URL references; the test
+// refers to it back through the same literal.
+func sampleTenant(id, displayName string, plan TenantPlan) Tenant {
+	appID := int64(12345)
+	budget := 25.0
+	return Tenant{
+		ID:                      id,
+		DisplayName:             displayName,
+		Plan:                    plan,
+		GitHubAppID:             &appID,
+		GitHubAppClientID:       "Iv1.abc123",
+		DailyReviewLimit:        50,
+		MonthlyReviewLimit:      1000,
+		PriorityClass:           "boop-low",
+		StorageQuotaGB:          5,
+		OpenRouterMonthlyBudget: &budget,
+	}
+}
+
+// sampleTenantRepo builds a TenantRepo with sensible defaults
+// so each test only specifies the fields it cares about.
+func sampleTenantRepo(tenantID, owner, name string) TenantRepo {
+	return TenantRepo{
+		TenantID:        tenantID,
+		Owner:           owner,
+		Name:            name,
+		DefaultBranch:   "main",
+		LFSEnabled:      false,
+		OnboardingState: OnboardingPending,
+	}
+}
+
+// BOOP-210: a fresh UpsertTenant + GetTenant round-trips
+// every field the migration declared, including the
+// nullable ones. The encrypted-blob columns round-trip as
+// raw []byte (BOOP-212 wraps them in a KMS envelope; this
+// test pins the storage shape only).
+func TestUpsertTenant_RoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	in := sampleTenant("acme", "Acme Corp", PlanTeam)
+	in.GitHubAppClientSecretEnc = []byte("client-secret-bytes")
+	in.WebhookSecretEnc = []byte("webhook-secret-bytes")
+	in.OpenRouterAPIKeyEnc = []byte("openrouter-bytes")
+
+	got, err := s.UpsertTenant(ctx, in)
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if got.ID != in.ID {
+		t.Errorf("id = %q, want %q", got.ID, in.ID)
+	}
+	if got.DisplayName != in.DisplayName {
+		t.Errorf("display_name = %q, want %q", got.DisplayName, in.DisplayName)
+	}
+	if got.Plan != PlanTeam {
+		t.Errorf("plan = %q, want %q", got.Plan, PlanTeam)
+	}
+	if got.GitHubAppID == nil || *got.GitHubAppID != 12345 {
+		t.Errorf("github_app_id = %v, want 12345", got.GitHubAppID)
+	}
+	if got.GitHubAppClientID != "Iv1.abc123" {
+		t.Errorf("client_id = %q", got.GitHubAppClientID)
+	}
+	if string(got.GitHubAppClientSecretEnc) != "client-secret-bytes" {
+		t.Errorf("client_secret = %q", got.GitHubAppClientSecretEnc)
+	}
+	if string(got.WebhookSecretEnc) != "webhook-secret-bytes" {
+		t.Errorf("webhook_secret = %q", got.WebhookSecretEnc)
+	}
+	if string(got.OpenRouterAPIKeyEnc) != "openrouter-bytes" {
+		t.Errorf("openrouter_key = %q", got.OpenRouterAPIKeyEnc)
+	}
+	if got.OpenRouterMonthlyBudget == nil || *got.OpenRouterMonthlyBudget != 25.0 {
+		t.Errorf("budget = %v, want 25.0", got.OpenRouterMonthlyBudget)
+	}
+	if got.DailyReviewLimit != 50 {
+		t.Errorf("daily = %d, want 50", got.DailyReviewLimit)
+	}
+	if got.MonthlyReviewLimit != 1000 {
+		t.Errorf("monthly = %d, want 1000", got.MonthlyReviewLimit)
+	}
+	if got.PriorityClass != "boop-low" {
+		t.Errorf("priority_class = %q", got.PriorityClass)
+	}
+	if got.StorageQuotaGB != 5 {
+		t.Errorf("storage_quota = %d, want 5", got.StorageQuotaGB)
+	}
+	if got.Paused {
+		t.Errorf("paused = true on fresh row")
+	}
+	if got.CreatedAt.IsZero() || got.UpdatedAt.IsZero() {
+		t.Errorf("timestamps not set: created=%v updated=%v", got.CreatedAt, got.UpdatedAt)
+	}
+
+	// Round-trip through GetTenant.
+	reread, err := s.GetTenant(ctx, in.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if reread.ID != in.ID {
+		t.Errorf("reread id = %q", reread.ID)
+	}
+}
+
+// BOOP-210: a second UpsertTenant overwrites the mutable
+// fields but leaves id and created_at untouched. The split
+// mirrors UpsertRun's immutable-fields contract.
+func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	first := sampleTenant("acme", "Acme", PlanSolo)
+	firstCreated, err := s.UpsertTenant(ctx, first)
+	if err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	// Sleep a beat so updated_at on the second row is
+	// distinguishable from updated_at on the first.
+	time.Sleep(10 * time.Millisecond)
+
+	second := first
+	second.DisplayName = "Acme Corp"
+	second.Plan = PlanTeam
+	second.DailyReviewLimit = 200
+	second.Paused = true
+	got, err := s.UpsertTenant(ctx, second)
+	if err != nil {
+		t.Fatalf("second: %v", err)
+	}
+	if got.ID != first.ID {
+		t.Errorf("id changed: %q -> %q", first.ID, got.ID)
+	}
+	if !got.CreatedAt.Equal(firstCreated.CreatedAt) {
+		t.Errorf("created_at moved: %v -> %v", firstCreated.CreatedAt, got.CreatedAt)
+	}
+	if got.DisplayName != "Acme Corp" {
+		t.Errorf("display_name = %q, want Acme Corp", got.DisplayName)
+	}
+	if got.Plan != PlanTeam {
+		t.Errorf("plan = %q, want team", got.Plan)
+	}
+	if got.DailyReviewLimit != 200 {
+		t.Errorf("daily = %d, want 200", got.DailyReviewLimit)
+	}
+	if !got.Paused {
+		t.Errorf("paused = false, want true")
+	}
+	if !got.UpdatedAt.After(firstCreated.UpdatedAt) {
+		t.Errorf("updated_at did not advance: %v -> %v", firstCreated.UpdatedAt, got.UpdatedAt)
+	}
+}
+
+// BOOP-210: empty id / display_name / plan are rejected.
+// The receiver's first-write path (BOOP-241 onboarding)
+// sets these from operator input; we want a clean 400
+// rather than a SQLite constraint violation.
+func TestUpsertTenant_RejectsEmptyFields(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, Tenant{DisplayName: "x", Plan: PlanSolo}); err == nil {
+		t.Error("empty id accepted")
+	}
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "x", Plan: PlanSolo}); err == nil {
+		t.Error("empty display_name accepted")
+	}
+	if _, err := s.UpsertTenant(ctx, Tenant{ID: "x", DisplayName: "x"}); err == nil {
+		t.Error("empty plan accepted")
+	}
+}
+
+// BOOP-210: GetTenant returns ErrUnknownTenant for a
+// missing id (not a sql.ErrNoRows that the handler has to
+// unwrap). The dashboard's tenant detail page uses this
+// sentinel to map to 404.
+func TestGetTenant_UnknownReturnsErrUnknownTenant(t *testing.T) {
+	s := newTestStore(t)
+	_, err := s.GetTenant(context.Background(), "no-such-tenant")
+	if !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("err = %v, want ErrUnknownTenant", err)
+	}
+}
+
+// BOOP-210: ListTenants returns every row in id order.
+// Empty input returns an empty (non-nil) slice so callers
+// can range over it without a nil check.
+func TestListTenants_EmptyReturnsEmpty(t *testing.T) {
+	s := newTestStore(t)
+	got, err := s.ListTenants(context.Background())
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if got == nil {
+		t.Error("list = nil, want empty slice")
+	}
+	if len(got) != 0 {
+		t.Errorf("len = %d, want 0", len(got))
+	}
+}
+
+func TestListTenants_OrderedByID(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"acme", "bravo", "delta"} {
+		if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanSolo)); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+	got, err := s.ListTenants(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("len = %d, want 3", len(got))
+	}
+	want := []string{"acme", "bravo", "delta"}
+	for i, w := range want {
+		if got[i].ID != w {
+			t.Errorf("got[%d].ID = %q, want %q", i, got[i].ID, w)
+		}
+	}
+}
+
+// BOOP-210: PauseTenant flips the paused column and
+// stamps updated_at. A missing id is a no-op (the dashboard
+// can race a delete and should not surface the race as an
+// error).
+func TestPauseTenant_FlipsAndStamps(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	in := sampleTenant("acme", "Acme", PlanSolo)
+	created, err := s.UpsertTenant(ctx, in)
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if err := s.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	got, err := s.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !got.Paused {
+		t.Errorf("paused = false, want true")
+	}
+	if !got.UpdatedAt.After(created.UpdatedAt) {
+		t.Errorf("updated_at did not advance: %v -> %v", created.UpdatedAt, got.UpdatedAt)
+	}
+	if err := s.PauseTenant(ctx, "acme", false); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	got, err = s.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Paused {
+		t.Errorf("paused = true after resume")
+	}
+}
+
+func TestPauseTenant_MissingIsNoop(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.PauseTenant(context.Background(), "missing", true); err != nil {
+		t.Errorf("missing id returned err: %v", err)
+	}
+}
+
+// BOOP-210: UpsertTenantRepo + GetTenantRepo round-trips.
+// The PVC / Lease names are nullable until BOOP-214
+// provisions them; the round-trip preserves both the
+// empty-default and the explicit-set shapes.
+func TestUpsertTenantRepo_RoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanTeam)); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	in := sampleTenantRepo("acme", "alpha", "boop")
+	in.PVCName = "boop-acme-alpha-boop"
+	in.LeaseName = "boop-acme-alpha-boop-lock"
+	in.LFSEnabled = true
+	in.OnboardingState = OnboardingReady
+	syncedAt := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	in.LastSyncedAt = &syncedAt
+	in.LastSyncedSHA = "abc1234"
+
+	got, err := s.UpsertTenantRepo(ctx, in)
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if got.TenantID != in.TenantID || got.Owner != in.Owner || got.Name != in.Name {
+		t.Errorf("key = (%q, %q, %q), want (%q, %q, %q)",
+			got.TenantID, got.Owner, got.Name,
+			in.TenantID, in.Owner, in.Name)
+	}
+	if got.PVCName != "boop-acme-alpha-boop" {
+		t.Errorf("pvc = %q", got.PVCName)
+	}
+	if got.LeaseName != "boop-acme-alpha-boop-lock" {
+		t.Errorf("lease = %q", got.LeaseName)
+	}
+	if !got.LFSEnabled {
+		t.Errorf("lfs = false")
+	}
+	if got.OnboardingState != OnboardingReady {
+		t.Errorf("state = %q", got.OnboardingState)
+	}
+	if got.LastSyncedAt == nil || !got.LastSyncedAt.Equal(syncedAt) {
+		t.Errorf("last_synced_at = %v, want %v", got.LastSyncedAt, syncedAt)
+	}
+	if got.LastSyncedSHA != "abc1234" {
+		t.Errorf("last_synced_sha = %q", got.LastSyncedSHA)
+	}
+
+	// Re-read.
+	reread, err := s.GetTenantRepo(ctx, in.TenantID, in.Owner, in.Name)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if reread.PVCName != in.PVCName {
+		t.Errorf("reread pvc = %q", reread.PVCName)
+	}
+}
+
+// BOOP-210: UpsertTenantRepo defaults missing
+// DefaultBranch and OnboardingState. The onboarding
+// controller (BOOP-214) sets the explicit values; a
+// webhook's first-touch call (BOOP-241) creates the row
+// before the controller runs and relies on these defaults.
+func TestUpsertTenantRepo_AppliesDefaults(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	in := TenantRepo{TenantID: "acme", Owner: "alpha", Name: "boop"}
+	got, err := s.UpsertTenantRepo(ctx, in)
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if got.DefaultBranch != "main" {
+		t.Errorf("default_branch = %q, want main", got.DefaultBranch)
+	}
+	if got.OnboardingState != OnboardingPending {
+		t.Errorf("state = %q, want pending", got.OnboardingState)
+	}
+}
+
+// BOOP-210: empty composite key fields are rejected.
+// Each of (tenant_id, owner, name) is part of the natural
+// key and must be present.
+func TestUpsertTenantRepo_RejectsEmptyKey(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenantRepo(ctx, TenantRepo{Owner: "a", Name: "b"}); err == nil {
+		t.Error("empty tenant_id accepted")
+	}
+	if _, err := s.UpsertTenantRepo(ctx, TenantRepo{TenantID: "a", Name: "b"}); err == nil {
+		t.Error("empty owner accepted")
+	}
+	if _, err := s.UpsertTenantRepo(ctx, TenantRepo{TenantID: "a", Owner: "b"}); err == nil {
+		t.Error("empty name accepted")
+	}
+}
+
+// BOOP-210: GetTenantRepo returns ErrUnknownTenantRepo
+// for a missing (tenant_id, owner, name) triple.
+func TestGetTenantRepo_UnknownReturnsErrUnknownTenantRepo(t *testing.T) {
+	s := newTestStore(t)
+	_, err := s.GetTenantRepo(context.Background(), "acme", "alpha", "boop")
+	if !errors.Is(err, ErrUnknownTenantRepo) {
+		t.Errorf("err = %v, want ErrUnknownTenantRepo", err)
+	}
+}
+
+// BOOP-210: ListTenantRepos returns every row for the
+// given tenant, ordered by (owner, name). Other tenants'
+// rows are excluded.
+func TestListTenantRepos_FiltersByTenantAndOrders(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"acme", "bravo"} {
+		if _, err := s.UpsertTenant(ctx, sampleTenant(id, id, PlanSolo)); err != nil {
+			t.Fatalf("seed tenant %s: %v", id, err)
+		}
+	}
+	repos := []TenantRepo{
+		sampleTenantRepo("acme", "alpha", "boop"),
+		sampleTenantRepo("acme", "alpha", "baz"),
+		sampleTenantRepo("acme", "gamma", "qux"),
+		sampleTenantRepo("bravo", "delta", "bar"),
+	}
+	for _, r := range repos {
+		if _, err := s.UpsertTenantRepo(ctx, r); err != nil {
+			t.Fatalf("seed %v: %v", r, err)
+		}
+	}
+	got, err := s.ListTenantRepos(ctx, "acme")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("len = %d, want 3", len(got))
+	}
+	wantKeys := []struct{ o, n string }{
+		{"alpha", "baz"},
+		{"alpha", "boop"},
+		{"gamma", "qux"},
+	}
+	for i, w := range wantKeys {
+		if got[i].Owner != w.o || got[i].Name != w.n {
+			t.Errorf("got[%d] = (%q, %q), want (%q, %q)",
+				i, got[i].Owner, got[i].Name, w.o, w.n)
+		}
+	}
+	// bravo's rows are not in the result.
+	for _, r := range got {
+		if r.TenantID != "acme" {
+			t.Errorf("tenant_id = %q, want acme", r.TenantID)
+		}
+	}
+}
+
+// BOOP-210: MarkOnboardingState advances the column on
+// the matching row. Empty state is rejected. A missing
+// row is a silent no-op (the controller's state machine
+// can race the operator deleting a row).
+func TestMarkOnboardingState_Advances(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := s.UpsertTenantRepo(ctx, sampleTenantRepo("acme", "alpha", "boop")); err != nil {
+		t.Fatalf("seed repo: %v", err)
+	}
+	if err := s.MarkOnboardingState(ctx, "acme", "alpha", "boop", OnboardingProvisioning); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	got, err := s.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.OnboardingState != OnboardingProvisioning {
+		t.Errorf("state = %q, want provisioning", got.OnboardingState)
+	}
+	if err := s.MarkOnboardingState(ctx, "acme", "alpha", "boop", OnboardingReady); err != nil {
+		t.Fatalf("mark ready: %v", err)
+	}
+	got, _ = s.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if got.OnboardingState != OnboardingReady {
+		t.Errorf("state = %q, want ready", got.OnboardingState)
+	}
+}
+
+func TestMarkOnboardingState_RejectsEmpty(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.MarkOnboardingState(context.Background(), "a", "b", "c", ""); err == nil {
+		t.Error("empty state accepted")
+	}
+}
+
+func TestMarkOnboardingState_MissingIsNoop(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.MarkOnboardingState(context.Background(), "missing", "x", "y", OnboardingFailed); err != nil {
+		t.Errorf("missing row returned err: %v", err)
+	}
+}
+
+// BOOP-212: LookupTenantByInstallation returns the tenant
+// whose github_app_id matches the GitHub installation id.
+// The encrypted webhook_secret_enc byte slice is returned
+// as-is (caller does the KMS decryption).
+func TestLookupTenantByInstallation_RoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	in := sampleTenant("acme", "Acme", PlanTeam)
+	in.GitHubAppClientSecretEnc = []byte("client-secret")
+	in.WebhookSecretEnc = []byte("webhook-secret-bytes")
+	if _, err := s.UpsertTenant(ctx, in); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	got, err := s.LookupTenantByInstallation(ctx, 12345)
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	if got.ID != "acme" {
+		t.Errorf("id = %q, want acme", got.ID)
+	}
+	if string(got.WebhookSecretEnc) != "webhook-secret-bytes" {
+		t.Errorf("webhook_secret = %q, want plaintext (noop KMS)", got.WebhookSecretEnc)
+	}
+}
+
+// BOOP-212: unknown installation id and zero/negative id
+// both return ErrUnknownTenant. The webhook handler
+// matches the sentinel to fall back to the legacy env-var
+// secret path.
+func TestLookupTenantByInstallation_Unknown(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.LookupTenantByInstallation(context.Background(), 999); !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("err = %v, want ErrUnknownTenant", err)
+	}
+	if _, err := s.LookupTenantByInstallation(context.Background(), 0); !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("zero id: err = %v, want ErrUnknownTenant", err)
+	}
+	if _, err := s.LookupTenantByInstallation(context.Background(), -1); !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("negative id: err = %v, want ErrUnknownTenant", err)
+	}
+}
+
+// BOOP-212: re-opening the store keeps the schema at v8
+// and preserves tenants + tenant_repos rows. This is the
+// load-bearing idempotency check for the migration.
+func TestOpen_IdempotentMigration_IncludesTenants(t *testing.T) {
+	s1 := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s1.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanTeam)); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := s1.UpsertTenantRepo(ctx, sampleTenantRepo("acme", "alpha", "boop")); err != nil {
+		t.Fatalf("seed repo: %v", err)
+	}
+
+	// Open a second store against the same path.
+	path := s1.Path()
+	if err := s1.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+
+	got, err := s2.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get tenant: %v", err)
+	}
+	if got.DisplayName != "Acme" || got.Plan != PlanTeam {
+		t.Errorf("tenant lost on reopen: %+v", got)
+	}
+	repo, err := s2.GetTenantRepo(ctx, "acme", "alpha", "boop")
+	if err != nil {
+		t.Fatalf("get repo: %v", err)
+	}
+	if repo.OnboardingState != OnboardingPending {
+		t.Errorf("repo lost state on reopen: %+v", repo)
+	}
+}

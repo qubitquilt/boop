@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -33,11 +34,22 @@ const (
 
 	// Volume and mount names. Kept short and stable so a kubectl
 	// describe on a failed Job reads naturally.
-	runnerConfigVolume        = "runner-config"
+runnerConfigVolume        = "runner-config"
 	privateKeyVolume          = "github-app-private-key"
 	openrouterKeyVolume       = "openrouter-api-key"
 	workVolume                = "work"
-	tmpVolume                 = "tmp"
+	tmpVolume                   = "tmp"
+	// BOOP-215: tenant PVC volume. Mounted at the same
+	// /work path as the legacy EmptyDir work volume,
+	// but with a subPath that scopes the mount to a
+	// single (tenant, owner, name) subdirectory. One
+	// shared RWX PVC per tenant holds every repo's
+	// working tree + LFS cache; the subPath keeps the
+	// mount namespace clean. The PVC is only attached
+	// when templateVars.PVCName is non-empty (the BOOP-214
+	// onboarding path). Legacy single-tenant clusters
+	// (no BOOP-214) keep the EmptyDir work volume.
+	tenantRepoVolume         = "tenant-repo"
 	privateKeyMountPath       = "/secrets/github-app-private-key"
 	openrouterKeyMountPath    = "/secrets/openrouter-api-key"
 	runnerConfigMountPath     = "/home/opencode/.config/opencode"
@@ -209,6 +221,18 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 
 	jobName := store.BuildJobName(v.Owner, v.Repo, number, v.SHA)
 
+	// BOOP-213: mint a per-Job token. The deadline matches
+	// the Job's ActiveDeadlineSeconds + the grace window
+	// from dashboard.go:jobTokenGrace so the runner has the
+	// full K8s deadline plus a 5-minute drain window to
+	// post final telemetry. The token is scoped to this
+	// JobName; a leaked token from one Job cannot
+	// impersonate another.
+	jobToken, err := mintJobToken(v.JobTokenSecret, jobName, jobTokenDeadline(time.Now(), time.Duration(deadline)*time.Second))
+	if err != nil {
+		return nil, fmt.Errorf("mint job token: %w", err)
+	}
+
 	// Pod-level security context. runAsNonRoot + runAsUser 1000
 	// are required for the distroless-style posture: a misbehaving
 	// sub-process cannot gain uid 0 inside the pod. seccompProfile
@@ -283,7 +307,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// change because the kubelet compares the
 							// resolved manifest digest, not the tag.
 							ImagePullPolicy: corev1.PullIfNotPresent,
-							Env: []corev1.EnvVar{
+							Env: append([]corev1.EnvVar{
 								{Name: "PR_OWNER", Value: v.Owner},
 								{Name: "PR_REPO", Value: v.Repo},
 								{Name: "PR_NUMBER", Value: v.Number},
@@ -372,14 +396,30 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// referencing the path.
 							{Name: "BOOP_GITHUB_APP_PRIVATE_KEY_PATH", Value: privateKeyMountPath},
 							{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: openrouterKeyMountPath},
-								// Dashboard data layer. Both env vars are
-								// empty when the operator hasn't opted in
-								// (RUNNER_TOKEN unset); the runner treats
-								// the empty pair as "no telemetry".
-								{Name: "BOOP_DASHBOARD_URL", Value: v.DashboardURL},
-								{Name: "BOOP_DASHBOARD_TOKEN", Value: v.DashboardToken},
-								{Name: "BOOP_JOB_NAME", Value: v.JobName},
-							},
+							// Dashboard data layer. The
+							// BOOP_DASHBOARD_URL is empty
+							// when the operator hasn't
+							// opted in (RUNNER_TOKEN
+							// unset); the runner treats
+							// the empty pair as "no
+							// telemetry".
+							{Name: "BOOP_DASHBOARD_URL", Value: v.DashboardURL},
+							// BOOP-213: per-Job token
+							// minted from
+							// v.JobTokenSecret; see
+							// dashboard.go:mintJobToken.
+							// The token is scoped to
+							// this jobName and expires
+							// at jobTokenDeadline(now,
+							// activeDeadline +
+							// grace).
+							{Name: "BOOP_DASHBOARD_TOKEN", Value: jobToken},
+							{Name: "BOOP_JOB_NAME", Value: v.JobName},
+							// BOOP-215: tenant PVC env vars. The
+							// subPath is `<tenant>/<owner>-<name>`
+							// so the runner's Ctx can log which
+							// mount it is on without re-deriving.
+						}, tenantPVCJobEnvVars(v.PVCName, v.PVCSubPath)...),
 							SecurityContext: contSec,
 							Resources: corev1.ResourceRequirements{
 								Requests: corev1.ResourceList{
@@ -414,7 +454,14 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 									SubPath:   "OPENROUTER_API_KEY",
 									MountPath: openrouterKeyMountPath,
 								},
-								{Name: workVolume, MountPath: workMountPath},
+								// BOOP-215: tenant PVC mounts at /work
+								// when PVCName is set; otherwise the
+								// legacy EmptyDir work volume applies.
+								// The PVC subPath scopes the mount to a
+								// single (tenant, owner, name) so one
+								// shared RWX PVC per tenant can hold
+								// every repo's working tree.
+								pvcWorkMount(v.PVCName, v.PVCSubPath),
 								{Name: tmpVolume, MountPath: tmpMountPath},
 							},
 						},
@@ -470,12 +517,12 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 								},
 							},
 						},
-						{
-							Name: workVolume,
-							VolumeSource: corev1.VolumeSource{
-								EmptyDir: &corev1.EmptyDirVolumeSource{},
-							},
-						},
+						// BOOP-215: the work volume is either a
+						// per-tenant PVC (the cached path) or
+						// the legacy EmptyDir (single-tenant
+						// clusters without BOOP-214). pvcWorkVolume
+						// returns whichever applies.
+						pvcWorkVolume(v.PVCName, v.PVCSubPath),
 						{
 							Name: tmpVolume,
 							VolumeSource: corev1.VolumeSource{
@@ -492,3 +539,117 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 
 func ptrInt32(v int32) *int32 { return &v }
 func ptrInt64(v int64) *int64 { return &v }
+
+// tenantRepoSubPath returns the on-PVC subPath for a
+// (tenant, owner, name) triple. BOOP-214's onboarding
+// controller provisioned the directory tree
+// `<tenant>/<owner>-<name>` inside the tenant's RWX
+// PVC; the runner mounts the PVC at /work with that
+// subPath so the runner's `paths.repoDir = /work` is
+// already scoped to the right working tree. The format
+// is `<tenant>/<owner>-<name>` (note the hyphen
+// between owner and name — matches the on-PVC path
+// layout BOOP-214's init Job creates with
+// `git clone ... /work/<tenant>/<owner>-<name>`).
+//
+// The function is the load-bearing link between the
+// tenant_repo row's natural key and the K8s VolumeMount
+// subPath. A future change to either side (different
+// on-PVC layout, different naming convention) lands
+// here.
+func tenantRepoSubPath(tenantID, owner, name string) string {
+	return tenantID + "/" + owner + "-" + name
+}
+
+// pvcWorkMount returns the VolumeMount for /work. When
+// the BOOP-215 tenant PVC is wired (PVCName set), the
+// mount is read-write so the LFS scoped pull's checkout
+// writes the new LFS objects into the cache; the next
+// review reuses them. When PVCName is empty the helper
+// returns the legacy EmptyDir-shaped mount so the
+// single-tenant path is unchanged.
+//
+// The ReadWrite mode is load-bearing: a future change
+// to ReadOnly would silently break the LFS scoped pull
+// (objects cannot land in the cache). The mode is
+// pinned here rather than per-Volume so the
+// per-tenant-PVC and EmptyDir paths cannot drift.
+func pvcWorkMount(pvcName, pvcSubPath string) corev1.VolumeMount {
+	if pvcName == "" {
+		return corev1.VolumeMount{Name: workVolume, MountPath: workMountPath}
+	}
+	return corev1.VolumeMount{
+		Name:      tenantRepoVolume,
+		MountPath: workMountPath,
+		// The subPath is the on-PVC path the BOOP-214
+		// onboarding controller provisioned. One PVC
+		// per tenant holds every (owner, name)
+		// combination; the subPath scopes the mount
+		// to a single repo's working tree.
+		SubPath: pvcSubPath,
+	}
+}
+
+// pvcWorkVolume is the matching volume declaration. The
+// legacy EmptyDir volume uses the same `work` name as
+// before so the VolumeMount's Name stays consistent
+// across the two paths.
+func pvcWorkVolume(pvcName, pvcSubPath string) corev1.Volume {
+	if pvcName == "" {
+		return corev1.Volume{
+			Name: workVolume,
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{},
+			},
+		}
+	}
+	return corev1.Volume{
+		Name: tenantRepoVolume,
+		VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+				ClaimName: pvcName,
+			},
+		},
+	}
+}
+
+// tenantPVCJobEnvVars returns the BOOP-215 env vars
+// the receiver stamps on the Job so the runner knows
+// it is on the cached path. BOOP_TENANT_REPO is the
+// (tenant, owner, name) triple; BOOP_REPO_MOUNT_PATH
+// is the on-PVC subPath (so the runner's Ctx can log
+// which mount it is operating against without
+// re-deriving). Both are empty when the legacy
+// single-tenant path applies.
+//
+// The helper returns the env vars as a slice ready to
+// append to the Job's container.Env, matching the
+// buildJob pattern of building slices inline.
+func tenantPVCJobEnvVars(pvcName, pvcSubPath string) []corev1.EnvVar {
+	if pvcName == "" {
+		// Empty env vars so the runner's Ctx sees
+		// tenantRepo=null and falls into the legacy
+		// clone-only branch. The values are "" not
+		// unset because EnvVar is a required field on
+		// the typed K8s object; the runner's
+		// loadConfig uses `env.X || null` so an empty
+		// string coerces to null and the gate fires
+		// correctly.
+		return []corev1.EnvVar{
+			{Name: "BOOP_TENANT_REPO", Value: ""},
+			{Name: "BOOP_REPO_MOUNT_PATH", Value: ""},
+		}
+	}
+	return []corev1.EnvVar{
+		{Name: "BOOP_TENANT_REPO", Value: pvcSubPath},
+		// BOOP_REPO_MOUNT_PATH is the absolute path the
+		// runner's Ctx sees as `repoMountPath`. The
+		// PVC's subPath mount makes /work the working
+		// tree root, so this is the same as
+		// workMountPath. Kept as a separate env var
+		// for the future case where the runner's
+		// repoDir diverges from the mount root
+		// (e.g. multi-repo on a single PVC).
+		{Name: "BOOP_REPO_MOUNT_PATH", Value: workMountPath},
+	}
+}

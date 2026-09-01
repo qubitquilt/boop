@@ -1,4 +1,12 @@
-# BOOP-216: runner — serialize per repo via Lease
+# BOOP-216: receiver — serialize per repo via Lease
+
+## Status
+
+Landed in this stack. The receiver (not the runner)
+acquires and releases the BOOP-214 Lease; the runner is
+unaware. Implementation: `lease.go` (helper),
+`handler.go:submitJob` (acquire), `k8s_reconcile.go`
+(release). Runbook: `docs/operations.md#tenant-repo-lease-stuck-after-receiver-crash`.
 
 ## Goal
 

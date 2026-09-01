@@ -57,7 +57,10 @@ export function createCleanupRegistry(opts: { errlog: (stage: string, msg: strin
 // runner pod has no TTY -> "could not read Username". The
 // pre-existing QUB-116 regression test in git.test.ts already
 // encodes the URL format; this function finally agrees with it.
-async function writeCredentialFile(
+//
+// Exported so the BOOP-214 init mode (lib/init_mode.ts) can share
+// the credential dance with cloneRepo.
+export async function writeCredentialFile(
   token: string,
   fs: FsLike,
   cleanup: CleanupRegistry,
@@ -74,7 +77,13 @@ async function writeCredentialFile(
   });
 }
 
-async function writeGitconfig(
+// writeGitconfig is exported so the BOOP-214 init mode
+// (lib/init_mode.ts) can share the credential + gitconfig
+// dance with cloneRepo. The function lives here so a
+// future change to the runner's git plumbing (e.g.
+// switching to a system-level config) only touches one
+// place; both cloneRepo and runInitMode call into it.
+export async function writeGitconfig(
   fs: FsLike,
   cleanup: CleanupRegistry,
   paths: { netrc: string; gitconfig: string },
@@ -125,6 +134,30 @@ export async function cloneRepo(
 
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
   const headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
+
+  // BOOP-215: tenant-PVC checkout. When the receiver has
+  // provisioned a per-tenant PVC (BOOP-214), the .git/
+  // directory already exists; skip the clone and run a
+  // scoped fetch + checkout instead. The first review of
+  // a freshly onboarded PVC hits the empty-PVC fallback
+  // (the BOOP-214 init Job ran but the receiver's
+  // onboarding helper did not write the .git into the
+  // PVC yet — the init Job does; the runner's checkout
+  // runs after the next review's clone, which is
+  // detected via the git rev-parse probe below).
+  if (ctx.tenantRepo) {
+    log("clone", "tenant PVC checkout", {
+      tenant: ctx.tenantRepo,
+      mount: ctx.repoMountPath,
+      dir: paths.repoDir,
+    });
+    await tenantPVCFetchAndCheckout(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
+    if (postStatus) {
+      await postStatus("clone");
+    }
+    await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
+    return;
+  }
 
   log("clone", "cloning repo", { dir: paths.repoDir });
   await execFile(
@@ -200,6 +233,161 @@ export async function cloneRepo(
     { env: gitEnv, cwd: paths.repoDir },
   );
 
+  await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
+}
+
+// tenantPVCFetchAndCheckout is the BOOP-215 cached path.
+// Skits the rm + mkdir + clone + lfs-install, then runs:
+//   1. `git rev-parse --git-dir` to detect the empty-PVC
+//      case (the BOOP-214 init Job did not populate the
+//      PVC for this exact (tenant, owner, name) yet —
+//      e.g. a fresh-onboard race).
+//   2. `git remote set-url origin <tokenized-url>` to
+//      refresh the auth header (the installation token
+//      in the URL expires before the Job does).
+//   3. `git fetch --prune --no-tags origin +refs/heads/
+//      <base>:refs/remotes/origin/<base>` to refresh
+//      the remote-tracking branch.
+//   4. `git checkout -B boop-review <headSha>` — a
+//      detached-branch dance so the cached working tree
+//      does not drift between reviews. The branch name
+//      `boop-review` is the load-bearing signal for
+//      a future test that asserts the runner did NOT
+//      check out the canonical `<base>` branch.
+async function tenantPVCFetchAndCheckout(
+  repoDir: string,
+  ctx: Ctx,
+  baseRef: string,
+  headSha: string,
+  gitEnv: NodeJS.ProcessEnv,
+  execFile: ExecFileLike,
+  log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+): Promise<void> {
+  // Empty-PVC detection. `git rev-parse --git-dir` is the
+  // cheapest probe — it succeeds when .git exists (the
+  // BOOP-214 init Job populated the PVC) and throws when
+  // the directory is empty (the init Job has not yet
+  // landed). The catch block falls back to the legacy
+  // clone path: `git clone --no-checkout` materialises
+  // the .git/ directory into the empty mount, then a
+  // subsequent checkout populates the working tree.
+  try {
+    await execFile(
+      "git",
+      ["rev-parse", "--git-dir"],
+      { env: gitEnv, cwd: repoDir, timeout: 10_000 },
+    );
+  } catch {
+    log("clone", "tenant PVC empty; cloning into mount as one-time fallback", {
+      dir: repoDir,
+      tenant: ctx.tenantRepo,
+      mount: ctx.repoMountPath,
+    });
+    await execFile(
+      "git",
+      [
+        "-c", "protocol.version=2",
+        "clone",
+        "--no-checkout",
+        `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`,
+        repoDir,
+      ],
+      { env: gitEnv, timeout: 5 * 60 * 1000 },
+    );
+    // lfs install --local so the subsequent LFS scoped
+    // pull's ls-files probe works.
+    try {
+      await execFile(
+        "git",
+        ["lfs", "install", "--local"],
+        { env: gitEnv, cwd: repoDir, timeout: 60_000 },
+      );
+    } catch {
+      // BOOP-200 B-1 fallback: missing git-lfs is a
+      // non-fatal condition; the LFS scoped pull has
+      // its own try/catch for the same reason.
+    }
+    return;
+  }
+
+  // Refresh the auth header. The credential helper the
+  // clone path wrote (writeCredentialFile) is scoped to
+  // this Job's lifecycle (the runner cleans it up on
+  // exit), so the existing remote URL still has the
+  // stale token. set-url re-binds the helper's token.
+  log("clone", "refreshing remote URL with current token", { dir: repoDir });
+  await execFile(
+    "git",
+    [
+      "remote",
+      "set-url",
+      "origin",
+      `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`,
+    ],
+    { env: gitEnv, cwd: repoDir, timeout: 30_000 },
+  );
+
+  // Refspec fetch — pull the base branch's tip plus the
+  // PR's head SHA so `git checkout` can resolve both
+  // refs. The refspec write (`+refs/heads/<base>:refs/
+  // remotes/origin/<base>`) prevents the fetch from
+  // creating new local refs; only the remote-tracking
+  // branch updates. `--prune` drops remote-tracking
+  // refs for branches the upstream deleted, so a
+  // post-rename review does not accidentally check out
+  // the stale name.
+  log("clone", "fetching remote-tracking branch", {
+    dir: repoDir,
+    base: baseRef,
+    head: headSha,
+  });
+  await execFile(
+    "git",
+    [
+      "fetch",
+      "--prune",
+      "--no-tags",
+      "origin",
+      `+refs/heads/${baseRef}:refs/remotes/origin/${baseRef}`,
+      `+refs/heads/*:refs/remotes/origin/*`,
+    ],
+    { env: gitEnv, cwd: repoDir, timeout: 5 * 60 * 1000 },
+  );
+
+  // Detached-branch dance: `git checkout -B <branch>
+  // <sha>` always moves (or creates) the named branch
+  // to point at the SHA, then checks it out. The cached
+  // working tree at /work/<tenant>/<owner>-<name>
+  // carries forward between reviews without a clobber.
+  // The branch name is `boop-review` (a constant) so a
+  // future "did the runner clobber the cached tree?"
+  // test can `git rev-parse --abbrev-ref HEAD` and
+  // assert against the constant.
+  log("clone", "checking out head SHA on boop-review branch", {
+    dir: repoDir,
+    sha: headSha,
+  });
+  await execFile(
+    "git",
+    ["checkout", "-B", "boop-review", headSha],
+    { env: gitEnv, cwd: repoDir, timeout: 60_000 },
+  );
+}
+
+// runLfsScopedPull is the shared BOOP-201 scoped-pull
+// path; both the clone and cached branches call into it.
+// The function is extracted so the cached-path
+// branch does not duplicate the diff enumeration +
+// fallback logic from the original cloneRepo body.
+async function runLfsScopedPull(
+  repoDir: string,
+  ctx: Ctx,
+  baseRef: string,
+  headSha: string,
+  gitEnv: NodeJS.ProcessEnv,
+  execFile: ExecFileLike,
+  log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+): Promise<void> {
   // BOOP-201: scope the LFS pull to the diff's LFS paths. The
   // full pull from BOOP-200 wastes bandwidth on every review —
   // a 15 GB LFS monorepo transferred its full object set even
@@ -212,31 +400,31 @@ export async function cloneRepo(
   // fall back to a full pull. The fallback logs a warning so
   // the operator notices.
   log("clone", "enumerating LFS paths in diff", {
-    dir: paths.repoDir,
+    dir: repoDir,
     range: `${baseRef}...${headSha}`,
   });
   const lfsTimeoutMs = 10 * 60 * 1000;
   let lfsPaths: string[];
   try {
     lfsPaths = await lfsPathsFromDiff(
-      paths.repoDir,
+      repoDir,
       `${baseRef}...${headSha}`,
       execFile,
       { env: gitEnv, log },
     );
   } catch (err) {
     log("clone", "LFS path lookup failed; falling back to full pull", {
-      dir: paths.repoDir,
+      dir: repoDir,
       err: String(err instanceof Error ? err.message : err),
     });
-    await pullLfsAll(paths.repoDir, execFile, { env: gitEnv, timeoutMs: lfsTimeoutMs, log, warn: log });
+    await pullLfsAll(repoDir, execFile, { env: gitEnv, timeoutMs: lfsTimeoutMs, log, warn: log });
     return;
   }
   if (lfsPaths.length === 0) {
-    log("clone", "skipping LFS pull (no LFS paths in diff)", { dir: paths.repoDir });
+    log("clone", "skipping LFS pull (no LFS paths in diff)", { dir: repoDir });
     return;
   }
-  await pullLfsPaths(paths.repoDir, lfsPaths, execFile, {
+  await pullLfsPaths(repoDir, lfsPaths, execFile, {
     env: gitEnv,
     timeoutMs: lfsTimeoutMs,
     log,
