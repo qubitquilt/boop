@@ -55,7 +55,7 @@ import {
   startHeartbeat,
 } from "./lib/dashboard.ts";
 import { createRtkAdapter } from "./lib/rtk.ts";
-import type { Ctx, Deps, FetchLike, OctokitLike, Overrides, State } from "./types.ts";
+import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -178,7 +178,7 @@ export async function run(
     }
     await runInitMode({
       ctx: initCtx,
-      fs: (overrides.fs as unknown as typeof fs) ?? (fs as unknown as typeof fs),
+fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       execFile: (overrides.execFile as typeof execFileAsync) ?? execFileAsync,
       paths: {
         repoDir: env.BOOP_WORKDIR || "/work/repo",
@@ -209,7 +209,7 @@ export async function run(
   const rtkAdapter = createRtkAdapter({
     execFile: (overrides.execFile as typeof execFileAsync) ?? execFileAsync,
     env,
-    fs: (overrides.fs as unknown as typeof fs) ?? (fs as unknown as typeof fs),
+    fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     log: log.log,
     disabled: ctx.rtkDisabled,
   } as unknown as Parameters<typeof createRtkAdapter>[0]);
