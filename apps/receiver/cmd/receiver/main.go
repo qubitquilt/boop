@@ -94,6 +94,13 @@ func main() {
 		BotLogin:        os.Getenv("BOT_LOGIN"), // optional; if empty, the receiver ignores all issue_comment events with sender == self check
 		DBPath:          getenv("DB_PATH", "/data/boop.db"),
 		RunnerToken:     os.Getenv("RUNNER_TOKEN"),
+		// BOOP-213: per-Job HMAC secret. The receiver
+		// refuses to start without this; the legacy
+		// RUNNER_TOKEN env var is kept for the
+		// /api/runs/{id}/rerun API surface (which
+		// cannot anchor on a jobName because it
+		// creates one) but is otherwise inert.
+		JobTokenSecret:  os.Getenv("BOOP_JOB_TOKEN_SECRET"),
 		// BOOP-212: KMS provider. Wired below after
 		// NewFromEnv returns. KeepLegacyWebhookSecret is
 		// the migration-window toggle: while it is true,
@@ -152,6 +159,16 @@ func main() {
 		logger.Error("WEBHOOK_SECRET is required")
 		os.Exit(1)
 	}
+	// BOOP-213: per-Job HMAC secret is required. An
+	// empty secret would mean every runner POST 401s,
+	// so we fail at boot rather than on the first
+	// webhook. The legacy RUNNER_TOKEN env var is
+	// still read (for /api/runs/{id}/rerun) but no
+	// longer guards the runner POSTs.
+	if cfg.JobTokenSecret == "" {
+		logger.Error("BOOP_JOB_TOKEN_SECRET is required (per-Job HMAC secret; see BOOP-213)")
+		os.Exit(1)
+	}
 
 	// BOOP-212: KMS provider. The webhook handler refuses
 	// to start without one; the noop provider is the dev /
@@ -200,8 +217,15 @@ func main() {
 	} else {
 		logger.Info("data layer enabled", "path", cfg.DBPath)
 	}
+	// BOOP-213: legacy RUNNER_TOKEN gates only the
+	// /api/runs/{id}/rerun API surface (the only
+	// runner-side endpoint that cannot anchor on a
+	// jobName because it creates one). Empty
+	// RUNNER_TOKEN rejects those POSTs with 401;
+	// telemetry / status / findings all use the new
+	// per-Job BOOP_JOB_TOKEN_SECRET.
 	if cfg.RunnerToken == "" {
-		logger.Warn("RUNNER_TOKEN is unset: runner telemetry/status posts will be rejected with 401")
+		logger.Warn("RUNNER_TOKEN is unset: /api/runs/{id}/rerun will return 401 (BOOP-213; other runner POSTs use the per-Job BOOP_JOB_TOKEN_SECRET)")
 	}
 	// QUB-106: log the OpenRouter model the receiver is
 	// forwarding so an operator can confirm the wire-up from

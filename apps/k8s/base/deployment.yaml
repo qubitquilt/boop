@@ -169,12 +169,30 @@ spec:
               value: "24h"
             - name: BACKUP_KEEP
               value: "30"
-            # Shared secret for the runner's POST endpoints.
-            # Generated once on first deploy and stored in the
-            # boop-secrets Secret; the Job template below
-            # passes it through to the runner. A missing
-            # value rejects every runner POST (so a forgotten
-            # secret is loud, not silent).
+            # BOOP-213: per-Job HMAC secret. The receiver
+            # mints a fresh BOOP_DASHBOARD_TOKEN for each Job
+            # (telemetry/status/findings gates anchor on the
+            # Job name from the URL path). Required — the
+            # receiver fails to boot without it. Rotated
+            # independently of WEBHOOK_SECRET. The Secret is
+            # boop-secrets (same Secret as the rest of the
+            # receiver envs); a future rotation moves the key
+            # to a dedicated Secret so a webhook-secret leak
+            # does not also leak the runner-token mint key.
+            - name: BOOP_JOB_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: BOOP_JOB_TOKEN_SECRET
+                  optional: false
+            # BOOP-213 legacy: RUNNER_TOKEN gates only the
+            # /api/runs/{id}/rerun API surface (the only
+            # runner-side endpoint that cannot anchor on a
+            # jobName because it creates one). Telemetry /
+            # status / findings all use the per-Job token
+            # above. Kept optional so a fresh deployment can
+            # be staged without it; the receiver's rerun
+            # endpoint 401s in that mode.
             - name: RUNNER_TOKEN
               valueFrom:
                 secretKeyRef:

@@ -4,7 +4,7 @@ package webhook
 // bot_findings, prior-findings, kill-filter ratio).
 //
 // Every endpoint here gates on X-BOOP-Runner-Token via
-// checkRunnerToken. The runner POSTs findings at end of
+// checkJobToken (BOOP-213). The runner POSTs findings at end of
 // run; the receiver also records inbound GitHub reaction
 // webhooks (handler in handler.go). GET endpoints serve
 // the dashboard's per-run detail page and the cross-bot
@@ -61,13 +61,14 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body findingsRequest
@@ -158,13 +159,14 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	run, err := h.store.GetRun(r.Context(), id)
@@ -325,13 +327,14 @@ func (h *Handler) RecordBotFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body botFindingRequest

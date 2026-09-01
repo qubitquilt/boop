@@ -72,13 +72,17 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// name the runner reports back; the token was minted
+	// for that exact jobName at submitJob time. A leaked
+	// token from one Job cannot impersonate another.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body telemetryRequest
@@ -156,13 +160,17 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// name the runner reports back; the token was minted
+	// for that exact jobName at submitJob time. A leaked
+	// token from one Job cannot impersonate another.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body statusRequest
@@ -249,13 +257,17 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// name the runner reports back; the token was minted
+	// for that exact jobName at submitJob time. A leaked
+	// token from one Job cannot impersonate another.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body stageRequest
@@ -323,13 +335,17 @@ func (h *Handler) RecordHeartbeat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// name the runner reports back; the token was minted
+	// for that exact jobName at submitJob time. A leaked
+	// token from one Job cannot impersonate another.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if err := h.store.TouchRunHeartbeat(r.Context(), id); err != nil {
@@ -392,13 +408,17 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// name the runner reports back; the token was minted
+	// for that exact jobName at submitJob time. A leaked
+	// token from one Job cannot impersonate another.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body lensTelemetryBatchRequest

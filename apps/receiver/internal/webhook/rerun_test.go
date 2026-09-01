@@ -43,6 +43,7 @@ func newTestHandlerWithStoreAndKube(t *testing.T) *Handler {
 		cfg: Config{
 			TargetNamespace:      "dev-tools",
 			RunnerToken:          "test-runner-token",
+			JobTokenSecret:       "test-job-token-secret",
 			OpenRouterSDKDefault: "1",
 			OpenRouterModel:      "test-model",
 			// QUB-<identity>: the app identity fields must

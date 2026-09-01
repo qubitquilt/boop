@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -209,6 +210,18 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 
 	jobName := store.BuildJobName(v.Owner, v.Repo, number, v.SHA)
 
+	// BOOP-213: mint a per-Job token. The deadline matches
+	// the Job's ActiveDeadlineSeconds + the grace window
+	// from dashboard.go:jobTokenGrace so the runner has the
+	// full K8s deadline plus a 5-minute drain window to
+	// post final telemetry. The token is scoped to this
+	// JobName; a leaked token from one Job cannot
+	// impersonate another.
+	jobToken, err := mintJobToken(v.JobTokenSecret, jobName, jobTokenDeadline(time.Now(), time.Duration(deadline)*time.Second))
+	if err != nil {
+		return nil, fmt.Errorf("mint job token: %w", err)
+	}
+
 	// Pod-level security context. runAsNonRoot + runAsUser 1000
 	// are required for the distroless-style posture: a misbehaving
 	// sub-process cannot gain uid 0 inside the pod. seccompProfile
@@ -372,13 +385,25 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// referencing the path.
 							{Name: "BOOP_GITHUB_APP_PRIVATE_KEY_PATH", Value: privateKeyMountPath},
 							{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: openrouterKeyMountPath},
-								// Dashboard data layer. Both env vars are
-								// empty when the operator hasn't opted in
-								// (RUNNER_TOKEN unset); the runner treats
-								// the empty pair as "no telemetry".
-								{Name: "BOOP_DASHBOARD_URL", Value: v.DashboardURL},
-								{Name: "BOOP_DASHBOARD_TOKEN", Value: v.DashboardToken},
-								{Name: "BOOP_JOB_NAME", Value: v.JobName},
+							// Dashboard data layer. The
+							// BOOP_DASHBOARD_URL is empty
+							// when the operator hasn't
+							// opted in (RUNNER_TOKEN
+							// unset); the runner treats
+							// the empty pair as "no
+							// telemetry".
+							{Name: "BOOP_DASHBOARD_URL", Value: v.DashboardURL},
+							// BOOP-213: per-Job token
+							// minted from
+							// v.JobTokenSecret; see
+							// dashboard.go:mintJobToken.
+							// The token is scoped to
+							// this jobName and expires
+							// at jobTokenDeadline(now,
+							// activeDeadline +
+							// grace).
+							{Name: "BOOP_DASHBOARD_TOKEN", Value: jobToken},
+							{Name: "BOOP_JOB_NAME", Value: v.JobName},
 							},
 							SecurityContext: contSec,
 							Resources: corev1.ResourceRequirements{
