@@ -79,7 +79,8 @@ type Config struct {
 	TargetNamespace     string
 	BotLogin            string        // GitHub login of the bot, used to ignore self-comments
 	DBPath              string        // sqlite path; empty disables the data layer (legacy mode)
-	RunnerToken         string        // shared secret for the runner's POST endpoints; empty rejects all runner posts
+	RunnerToken         string        // BOOP-213: legacy shared secret for the runner's POST endpoints. Deprecated — JobTokenSecret replaces it for per-Job tokens. Empty + JobTokenSecret empty rejects all runner posts.
+	JobTokenSecret      string        // BOOP-213: HMAC secret for mintJobToken / validateJobToken. The receiver refuses to start if this is unset; main.go maps BOOP_JOB_TOKEN_SECRET into it. Rotated independently of WebhookSecret.
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
 	// KMSProvider is the envelope-encryption provider used
 	// to decrypt per-tenant webhook secrets stored in
@@ -968,6 +969,7 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		// runner at a public URL (where the token would leak).
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		DashboardToken: h.cfg.RunnerToken,
+		JobTokenSecret: h.cfg.JobTokenSecret,
 		// QUB-94 / QUB-98: forwarded into BOOP_USE_OPENROUTER_SDK.
 		// The runner's only invocation path is the in-process
 		// OpenRouter SDK; the flag is preserved for the QUB-N
@@ -1106,7 +1108,8 @@ type templateVars struct {
 	TriggeredBy          string
 	BotLogin             string // GitHub login of the bot App (e.g. "booppr[bot]"); used to identify prior review artifacts for cleanup
 	DashboardURL         string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
-	DashboardToken       string // shared secret for the runner's POSTs; empty disables telemetry capture
+	DashboardToken       string // BOOP-213: legacy shared secret kept for the migration window. New code reads JobTokenSecret instead and the receiver mints a per-Job token at submitJob time.
+	JobTokenSecret       string // BOOP-213: HMAC secret used by mintJobToken. Empty + DashboardToken empty disables telemetry capture.
 	JobName              string // the K8s Job name, which the runner reports back as the run id
 	OpenRouterSDKEnabled string // QUB-94: BOOP_USE_OPENROUTER_SDK value
 	// QUB-106: model id forwarded as OPENROUTER_MODEL. Sourced

@@ -237,6 +237,7 @@ func TestBuildJobForwardsOpenRouterSDKEnabled(t *testing.T) {
 		Image:                "img",
 		InstallationID:       "1",
 		OpenRouterSDKEnabled: "1",
+		JobTokenSecret:       "test-job-token-secret",
 	})
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
@@ -285,6 +286,7 @@ func TestBuildJobForwardsOpenRouterModel(t *testing.T) {
 				Image:           "img",
 				InstallationID:  "1",
 				OpenRouterModel: c.model,
+				JobTokenSecret:  "test-job-token-secret",
 			})
 			if err != nil {
 				t.Fatalf("buildJob: %v", err)
@@ -321,6 +323,7 @@ func TestBuildJob(t *testing.T) {
 		ReviewNumber:    "2",
 		InstallationID:  "987654",
 		BotLogin:        "booppr[bot]",
+		JobTokenSecret:  "test-job-token-secret",
 	})
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
@@ -900,6 +903,7 @@ func TestSubmitJob_FallsBackOnConfigMapReadFailure(t *testing.T) {
 			WebhookSecret:   "test-secret",
 			TargetNamespace: "dev-tools",
 			JobImage:        fallbackImage,
+			JobTokenSecret:  "test-job-token-secret",
 		},
 		kube:    client,
 		logger:  logger,
@@ -978,6 +982,7 @@ func TestSubmitJob_UsesLiveConfigMapWhenAvailable(t *testing.T) {
 			WebhookSecret:   "test-secret",
 			TargetNamespace: "dev-tools",
 			JobImage:        staleImage,
+			JobTokenSecret:  "test-job-token-secret",
 		},
 		kube:    client,
 		logger:  slog.New(slog.NewJSONHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelInfo})),

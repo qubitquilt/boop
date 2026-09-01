@@ -20,6 +20,11 @@ import (
 // main.go builds: a fake kube client, a real (file-backed)
 // store, and a stub ghClient. Tests can override the ghClient
 // after construction if they need to stub ListInstallations.
+//
+// BOOP-213: the per-Job HMAC secret is set so runner POSTs
+// can mint a token via mintJobToken / runnerTokenFor.
+// RunnerToken stays empty — the per-Job gate replaced it
+// for every endpoint except Rerun.
 func newTestHandlerWithStore(t *testing.T) *Handler {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "boop.db")
@@ -31,11 +36,27 @@ func newTestHandlerWithStore(t *testing.T) *Handler {
 	return &Handler{
 		cfg: Config{
 			TargetNamespace: "dev-tools",
-			RunnerToken:     "test-runner-token",
+			JobTokenSecret:  "test-job-token-secret",
 		},
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		store:  s,
 	}
+}
+
+// runnerTokenFor mints the per-Job token the receiver
+// would stamp on BOOP_DASHBOARD_TOKEN. The deadline is
+// now + 30 minutes (the same window the jobbuilder.go
+// uses via jobTokenDeadline + ActiveDeadlineSeconds).
+// Tests that exercise deadline-rejection logic use
+// mintJobTokenForDeadline directly with a synthetic
+// past / future value.
+func runnerTokenFor(t *testing.T, h *Handler, jobName string) string {
+	t.Helper()
+	tok, err := mintJobToken(h.cfg.JobTokenSecret, jobName, time.Now().Add(30*time.Minute))
+	if err != nil {
+		t.Fatalf("mint job token: %v", err)
+	}
+	return tok
 }
 
 func TestListInstallations_Empty(t *testing.T) {
@@ -181,7 +202,7 @@ func TestRecordTelemetry_HappyPath(t *testing.T) {
 		"cost_usd": 0.0123,
 		"step_count": 3
 	}`
-	rr := doRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/telemetry", body, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/telemetry", body, "boop-a-b-1-aaaaaaa")
 	if rr.Code != 204 {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
@@ -231,7 +252,7 @@ func TestRecordTelemetry_QUB105Fields(t *testing.T) {
 		"duration_ms": 4321,
 		"step_count": 3
 	}`
-	rr := doRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/telemetry", body, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/telemetry", body, "boop-a-b-1-aaaaaaa")
 	if rr.Code != 204 {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
@@ -281,7 +302,7 @@ func TestRecordTelemetry_QUB105ErrorContext(t *testing.T) {
 		"error_content_type": "application/json",
 		"error_body": "{\"error\":\"unauthorized\"}"
 	}`
-	rr := doRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/telemetry", body, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/telemetry", body, "boop-a-b-1-aaaaaaa")
 	if rr.Code != 204 {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
@@ -319,11 +340,11 @@ func TestRecordTelemetry_Auth(t *testing.T) {
 		t.Errorf("wrong token: status = %d, want 401", rr.Code)
 	}
 
-	// Empty token configured
-	h.cfg.RunnerToken = ""
+	// Empty server secret fails closed.
+	h.cfg.JobTokenSecret = ""
 	rr = doRequest(t, h, "POST", "/api/runs/x/telemetry", body, map[string]string{"X-BOOP-Runner-Token": "anything"})
 	if rr.Code != 401 {
-		t.Errorf("empty server token: status = %d, want 401", rr.Code)
+		t.Errorf("empty server secret: status = %d, want 401", rr.Code)
 	}
 }
 
@@ -334,7 +355,7 @@ func TestRecordTelemetry_UnknownRun(t *testing.T) {
 	// Matches RecordStatus's behavior for the same condition.
 	h := newTestHandlerWithStore(t)
 	body := `{"model": "x", "input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "step_count": 0}`
-	rr := doRequest(t, h, "POST", "/api/runs/nonexistent/telemetry", body, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/nonexistent/telemetry", body, "nonexistent")
 	if rr.Code != http.StatusAccepted {
 		t.Errorf("status = %d, want 202", rr.Code)
 	}
@@ -352,7 +373,7 @@ func TestRecordStatus_HappyPath(t *testing.T) {
 	}
 
 	body := `{"stage": "succeeded"}`
-	rr := doRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/status", body, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/status", body, "boop-a-b-1-aaaaaaa")
 	if rr.Code != 204 {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
@@ -368,7 +389,7 @@ func TestRecordStatus_HappyPath(t *testing.T) {
 func TestRecordStatus_UnknownRunReturns202(t *testing.T) {
 	h := newTestHandlerWithStore(t)
 	body := `{"stage": "succeeded"}`
-	rr := doRequest(t, h, "POST", "/api/runs/nonexistent/status", body, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/nonexistent/status", body, "nonexistent")
 	// 202 (not 404) — the runner will retry on the next stage
 	// transition. Treating it as 404 would force the runner
 	// to log + skip telemetry for the rest of the run.
@@ -398,12 +419,12 @@ func TestRecordStage_StartAndEndStampsClock(t *testing.T) {
 	}
 
 	// Start POST.
-	rr := doRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/stages", `{"stage":"clone","meta":"{\"path\":\"x\"}"}`, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/stages", `{"stage":"clone","meta":"{\"path\":\"x\"}"}`, "boop-a-b-1-aaaaaaa")
 	if rr.Code != 204 {
 		t.Fatalf("start status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 	// End POST.
-	rr = doRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/stages", `{"stage":"clone","ended":true}`, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr = doRunnerRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/stages", `{"stage":"clone","ended":true}`, "boop-a-b-1-aaaaaaa")
 	if rr.Code != 204 {
 		t.Fatalf("end status = %d, body = %s", rr.Code, rr.Body.String())
 	}
@@ -449,7 +470,7 @@ func TestRecordStage_StartAndEndStampsClock(t *testing.T) {
 // the same contract for stages.
 func TestRecordStage_UnknownRunReturns202(t *testing.T) {
 	h := newTestHandlerWithStore(t)
-	rr := doRequest(t, h, "POST", "/api/runs/nonexistent/stages", `{"stage":"clone"}`, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/nonexistent/stages", `{"stage":"clone"}`, "nonexistent")
 	if rr.Code != 202 {
 		t.Errorf("status = %d, want 202", rr.Code)
 	}
@@ -470,7 +491,7 @@ func TestRecordHeartbeat_HappyPath(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	rr := doRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/heartbeat", "", map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/heartbeat", "", "boop-a-b-1-aaaaaaa")
 	if rr.Code != 204 {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
@@ -485,7 +506,7 @@ func TestRecordHeartbeat_HappyPath(t *testing.T) {
 
 func TestRecordHeartbeat_UnknownRunReturns202(t *testing.T) {
 	h := newTestHandlerWithStore(t)
-	rr := doRequest(t, h, "POST", "/api/runs/nonexistent/heartbeat", "", map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/nonexistent/heartbeat", "", "nonexistent")
 	if rr.Code != 202 {
 		t.Errorf("status = %d, want 202", rr.Code)
 	}
@@ -509,7 +530,7 @@ func TestRecordLensTelemetry_HappyPath(t *testing.T) {
 		{"lens":"security","model":"openrouter/anthropic/claude-3.5-sonnet","input_tokens":100,"output_tokens":50,"cost_usd":0.01,"step_count":1},
 		{"lens":"deep","model":"openrouter/anthropic/claude-3.5-sonnet","input_tokens":200,"output_tokens":100,"cost_usd":0.02,"step_count":2}
 	]}`
-	rr := doRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/lens_telemetry", body, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/boop-a-b-1-aaaaaaa/lens_telemetry", body, "boop-a-b-1-aaaaaaa")
 	if rr.Code != 204 {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
@@ -525,7 +546,7 @@ func TestRecordLensTelemetry_HappyPath(t *testing.T) {
 func TestRecordLensTelemetry_UnknownRunReturns202(t *testing.T) {
 	h := newTestHandlerWithStore(t)
 	body := `{"lenses":[{"lens":"security","input_tokens":100,"output_tokens":50,"cost_usd":0.01,"step_count":1}]}`
-	rr := doRequest(t, h, "POST", "/api/runs/nonexistent/lens_telemetry", body, map[string]string{"X-BOOP-Runner-Token": "test-runner-token"})
+	rr := doRunnerRequest(t, h, "POST", "/api/runs/nonexistent/lens_telemetry", body, "nonexistent")
 	if rr.Code != 202 {
 		t.Errorf("status = %d, want 202", rr.Code)
 	}
@@ -538,16 +559,7 @@ func TestRecordLensTelemetry_UnknownRunReturns202(t *testing.T) {
 // the {id} routes.
 func doRequest(t *testing.T, h *Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/installations", h.ListInstallations)
-	mux.HandleFunc("GET /api/runs", h.ListRuns)
-	mux.HandleFunc("GET /api/stats", h.Stats)
-	mux.HandleFunc("POST /api/runs/{id}/telemetry", h.RecordTelemetry)
-	mux.HandleFunc("POST /api/runs/{id}/status", h.RecordStatus)
-	mux.HandleFunc("POST /api/runs/{id}/stages", h.RecordStage)
-	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
-	mux.HandleFunc("POST /api/runs/{id}/lens_telemetry", h.RecordLensTelemetry)
-
+	mux := buildTestMux(h)
 	var bodyReader io.Reader
 	if body != "" {
 		bodyReader = bytes.NewBufferString(body)
@@ -559,6 +571,35 @@ func doRequest(t *testing.T, h *Handler, method, path, body string, headers map[
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, req)
 	return rr
+}
+
+// doRunnerRequest mints a per-Job token for the given
+// jobName and calls doRequest with the X-BOOP-Runner-Token
+// header set. BOOP-213 replaced the shared runner-token
+// gate with a per-Job token anchored on the URL's :id;
+// every legitimate runner POST in this file now goes
+// through this helper so the mint/verify pair stays in
+// lockstep.
+func doRunnerRequest(t *testing.T, h *Handler, method, path, body, jobName string) *httptest.ResponseRecorder {
+	t.Helper()
+	tok := runnerTokenFor(t, h, jobName)
+	return doRequest(t, h, method, path, body, map[string]string{"X-BOOP-Runner-Token": tok})
+}
+
+// buildTestMux extracts the route table from doRequest so
+// the same paths are reused across the two helpers without
+// diverging when a future handler is added.
+func buildTestMux(h *Handler) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/installations", h.ListInstallations)
+	mux.HandleFunc("GET /api/runs", h.ListRuns)
+	mux.HandleFunc("GET /api/stats", h.Stats)
+	mux.HandleFunc("POST /api/runs/{id}/telemetry", h.RecordTelemetry)
+	mux.HandleFunc("POST /api/runs/{id}/status", h.RecordStatus)
+	mux.HandleFunc("POST /api/runs/{id}/stages", h.RecordStage)
+	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
+	mux.HandleFunc("POST /api/runs/{id}/lens_telemetry", h.RecordLensTelemetry)
+	return mux
 }
 
 func TestParseRunStage(t *testing.T) {
