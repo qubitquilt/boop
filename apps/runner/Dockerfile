@@ -287,8 +287,13 @@ RUN set -eux; \
 
 # Rust 1.81 (official prebuilt from static.rust-lang.org). The
 # prebuilt ships a self-contained toolchain tree (rustc, cargo,
-# rustdoc, etc.). The tarball unpacks into /opt/toolchains/rust
-# with the canonical /opt/toolchains/rust/bin/cargo path.
+# rustdoc, etc.). The tarball unpacks with `rustc/`, `cargo/`,
+# and `rust-std-*/` as siblings of each other (no top-level
+# `bin/`); with `--strip-components=1` those land at
+# `/opt/toolchains/rust/{rustc,cargo,rust-std-*,...}/`. The smoke
+# check below must therefore point at the nested `rustc/bin/rustc`
+# path (not `/opt/toolchains/rust/bin/rustc`) and the symlink
+# block further down must follow the same layout.
 RUN set -eux; \
     if [ "${TARGETARCH:-arm64}" != "arm64" ]; then \
         echo "BOOP-203: arm64-only toolchains (TARGETARCH=${TARGETARCH} not supported)" >&2; \
@@ -299,7 +304,8 @@ RUN set -eux; \
     echo "${RUST_SHA256_ARM64}  /tmp/rust.tar.gz" | sha256sum -c -; \
     mkdir -p /opt/toolchains/rust; \
     tar -xzf /tmp/rust.tar.gz -C /opt/toolchains/rust --strip-components=1; \
-    /opt/toolchains/rust/bin/rustc --version; \
+    /opt/toolchains/rust/rustc/bin/rustc --version; \
+    /opt/toolchains/rust/cargo/bin/cargo --version; \
     rm -f /tmp/rust.tar.gz
 
 # Symlink the per-language entrypoints into /opt/toolchains/bin so
@@ -320,8 +326,8 @@ RUN set -eux; \
     ln -sf /opt/toolchains/go/bin/go         /opt/toolchains/bin/go; \
     ln -sf /opt/toolchains/jdk/bin/java      /opt/toolchains/bin/java; \
     ln -sf /opt/toolchains/jdk/bin/javac     /opt/toolchains/bin/javac; \
-    ln -sf /opt/toolchains/rust/bin/cargo    /opt/toolchains/bin/cargo; \
-    ln -sf /opt/toolchains/rust/bin/rustc    /opt/toolchains/bin/rustc; \
+    ln -sf /opt/toolchains/rust/cargo/bin/cargo /opt/toolchains/bin/cargo; \
+    ln -sf /opt/toolchains/rust/rustc/bin/rustc /opt/toolchains/bin/rustc; \
     mkdir -p /opt/toolchains/python/cache /opt/toolchains/go/cache \
              /opt/toolchains/ruby/cache /opt/toolchains/jdk/cache \
              /opt/toolchains/rust/cache; \
