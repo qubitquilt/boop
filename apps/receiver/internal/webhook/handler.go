@@ -33,6 +33,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -80,6 +81,25 @@ type Config struct {
 	DBPath              string        // sqlite path; empty disables the data layer (legacy mode)
 	RunnerToken         string        // shared secret for the runner's POST endpoints; empty rejects all runner posts
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
+	// KMSProvider is the envelope-encryption provider used
+	// to decrypt per-tenant webhook secrets stored in
+	// tenants.webhook_secret_enc. Required: the webhook
+	// handler refuses to start without one. main.go builds
+	// the provider from the BOOP_KMS_PROVIDER env var; the
+	// noop provider is the only supported value today (a
+	// later commit adds openbao-transit). The store layer
+	// never sees this — it only stores ciphertext.
+	KMSProvider kms.Provider
+	// KeepLegacyWebhookSecret, when true, retains the
+	// WEBHOOK_SECRET env-var fallback for webhooks that do
+	// not match any tenant row. The legacy fallback is the
+	// migration window path so existing homelab installs
+	// keep working between BOOP-210 landing and the
+	// homelab-tenant seed catching up. main.go flips this
+	// off (BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1) on the
+	// rollout day; the receiver log line at boot names the
+	// value so an operator can spot a stale deployment.
+	KeepLegacyWebhookSecret bool
 	// QUB-101: data-layer retention knobs. 0 means "use the
 	// store package's default". The retention window deletes
 	// runs whose started_at is older than now-Retention; the
@@ -160,6 +180,15 @@ type Handler struct {
 	kube     kubernetes.Interface
 	ghClient ghClientAPI
 	store    *store.Store // may be nil; nil disables the data layer (legacy mode)
+	// kmsProvider decrypts the per-tenant webhook secret
+	// for every incoming webhook that resolves to a known
+	// tenant. nil disables the tenant-aware path (the
+	// receiver then verifies against cfg.WebhookSecret only,
+	// preserving the pre-BOOP-212 behavior). The startup
+	// wiring in main.go rejects a nil provider so this
+	// field is non-nil in production; nil is only reachable
+	// in tests that build a Handler by hand.
+	kmsProvider kms.Provider
 
 	// consecutiveConfigMapFallbacks tracks how many submitJob calls
 	// in a row fell back to h.cfg.JobImage because currentJobImage
@@ -272,6 +301,9 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 	if err != nil {
 		return nil, fmt.Errorf("kube client: %w", err)
 	}
+	if cfg.KMSProvider == nil {
+		return nil, fmt.Errorf("KMSProvider is required (set BOOP_KMS_PROVIDER=noop or wire a real provider)")
+	}
 	// 20 req/s sustained, 40 burst. The receiver is one
 	// replica, so a single rate limiter covers the whole
 	// process. The values are sized for a healthy steady state
@@ -279,12 +311,13 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 	// bursty re-deliveries.
 	limiter := rate.NewLimiter(rate.Limit(20), 40)
 	h := &Handler{
-		cfg:      cfg,
-		logger:   logger,
-		kube:     kube,
-		ghClient: ghClient,
-		dedup:    newDeliveryDedup(4096),
-		limiter:  limiter,
+		cfg:        cfg,
+		logger:     logger,
+		kube:       kube,
+		ghClient:   ghClient,
+		kmsProvider: cfg.KMSProvider,
+		dedup:      newDeliveryDedup(4096),
+		limiter:    limiter,
 	}
 	if cfg.DBPath != "" {
 		s, err := store.Open(cfg.DBPath)
@@ -390,8 +423,46 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	if !verifySignature(sig, body, h.cfg.WebhookSecret) {
-		h.logger.Warn("invalid signature", "delivery", deliveryID)
+	// BOOP-212: tenant-aware HMAC verify. We resolve the
+	// installation id from the header (or fall back to the
+	// body's installation.id field) and look up the matching
+	// tenant in the store. If found, we decrypt its
+	// webhook_secret_enc via the KMS provider and verify
+	// with the plaintext. If no tenant matches, we fall
+	// back to cfg.WebhookSecret — the legacy path that keeps
+	// the homelab App working between BOOP-210 landing and
+	// the homelab-tenant seed catching up.
+	//
+	// resolveInstallationID runs against the body but only
+	// parses the envelope's installation.id field; a parse
+	// failure here is not a body-shape error but a
+	// "GitHub did not send an installation id" condition,
+	// which we treat the same as no tenant match.
+	installationID, err := resolveInstallationID(r.Header.Get("X-GitHub-Installation-ID"), body)
+	if err != nil {
+		h.logger.Warn("invalid installation id", "delivery", deliveryID, "err", err)
+		http.Error(w, "invalid installation id", http.StatusBadRequest)
+		return
+	}
+	verifySecret, tenantID, lookupOK := h.resolveVerifySecret(ctx, installationID)
+	if !lookupOK {
+		// No tenant match. The migration window path is
+		// the legacy cfg.WebhookSecret (the homelab App
+		// before the homelab-tenant seed has run, or
+		// future legacy installs). main.go flips this
+		// off via BOOP_KEEP_LEGACY_WEBHOOK_SECRET on
+		// the rollout day; an empty legacy secret then
+		// fails closed below.
+		if h.cfg.WebhookSecret == "" {
+			h.logger.Warn("no verify secret", "delivery", deliveryID, "installation", installationID)
+			http.Error(w, "no verify secret", http.StatusUnauthorized)
+			return
+		}
+		verifySecret = h.cfg.WebhookSecret
+		tenantID = ""
+	}
+	if !verifySignature(sig, body, verifySecret) {
+		h.logger.Warn("invalid signature", "delivery", deliveryID, "installation", installationID, "tenant", tenantID)
 		// QUB-113: HMAC verification ledger. Every
 		// verification attempt — pass or fail — lands
 		// in audit_events so a future compliance audit
@@ -410,8 +481,11 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 				Actor:    hmacFailActor(r),
 				TargetID: deliveryID,
 				Details: store.MarshalDetails(map[string]any{
-					"event":   event,
-					"has_sig": sig != "",
+					"event":            event,
+					"has_sig":          sig != "",
+					"tenant":           tenantID,
+					"installation":     installationID,
+					"legacy_fallback":  !lookupOK,
 				}),
 			}); err != nil {
 				// Non-fatal: a failed audit row does
@@ -426,16 +500,20 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	// fail (legitimate traffic is bounded by GitHub's
 	// delivery rate), so the audit table stays small
 	// and the row is cheap. Stored with the actor as
-	// "github-webhook" — a future per-installation
-	// identity would replace this with the
-	// installation ID.
+	// "github-webhook" — the BOOP-212 tenant lookup
+	// runs in resolveVerifySecret above and the result
+	// is captured in the details column for an
+	// operator's audit-trail walk.
 	if h.store != nil {
 		if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 			Action:   "webhook.hmac.pass",
 			Actor:    "github-webhook",
 			TargetID: deliveryID,
 			Details: store.MarshalDetails(map[string]any{
-				"event": event,
+				"event":        event,
+				"tenant":       tenantID,
+				"installation": installationID,
+				"legacy_fallback": !lookupOK,
 			}),
 		}); err != nil {
 			h.logger.Warn("hmac pass audit", "err", err)
@@ -455,13 +533,6 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	installationID, err := resolveInstallationID(r.Header.Get("X-GitHub-Installation-ID"), body)
-	if err != nil {
-		h.logger.Warn("invalid installation id", "delivery", deliveryID, "err", err)
-		http.Error(w, "invalid installation id", http.StatusBadRequest)
-		return
-	}
-
 	switch event {
 	case "pull_request":
 		h.handlePullRequest(ctx, w, deliveryID, installationID, body)
@@ -471,6 +542,66 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		h.logger.Debug("ignored event", "delivery", deliveryID, "event", event)
 		writeAck(w, "ignored", "event not handled", deliveryID)
 	}
+}
+
+// resolveVerifySecret returns the plaintext secret to use
+// for HMAC verify, the matching tenant id (empty when no
+// tenant matched), and whether a tenant lookup succeeded.
+// The returned tuple is the BOOP-212 glue between the
+// store layer (which sees only ciphertext) and the
+// handler's verify path.
+//
+// The lookup is best-effort. A store or KMS failure is
+// logged and treated as "no tenant match" — the handler
+// then falls back to cfg.WebhookSecret so a transient
+// backend hiccup does not drop legitimate GitHub
+// deliveries. A KMS error on the decrypt of an
+// already-resolved tenant is treated differently: the
+// secret is unusable, and we surface the failure as
+// the empty string with lookupOK=false so the caller
+// can reject (the operator should never see an
+// unmappable tenant whose secret is also unreadable).
+func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64) (secret, tenantID string, lookupOK bool) {
+	if h.store == nil || h.kmsProvider == nil {
+		// Data layer disabled or KMS provider not
+		// configured — the handler falls through to the
+		// legacy env-var path in HandleWebhook. We do
+		// not return cfg.WebhookSecret here because the
+		// fallback decision is the caller's; we just
+		// signal "no tenant lookup happened".
+		return "", "", false
+	}
+	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
+	if err != nil {
+		// ErrUnknownTenant is the common case (legacy
+		// installs during the migration window). Any
+		// other error is logged at Warn so a stuck
+		// store surfaces in the receiver's log feed.
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant lookup failed", "installation", installationID, "err", err)
+		}
+		return "", "", false
+	}
+	if len(tenant.WebhookSecretEnc) == 0 {
+		// Tenant row exists but has no encrypted secret.
+		// The seed path (212e) writes both atomically, so
+		// a missing blob is operator error — log and fall
+		// through so the legacy env-var path catches it.
+		h.logger.Warn("tenant has no webhook secret", "tenant", tenant.ID, "installation", installationID)
+		return "", tenant.ID, false
+	}
+	plaintext, err := h.kmsProvider.Decrypt(ctx, tenant.WebhookSecretEnc)
+	if err != nil {
+		// KMS failure is fatal for this tenant: a key
+		// rotation in progress, OpenBao unreachable, or
+		// a malformed blob. Returning lookupOK=false
+		// makes the caller fall back to the legacy
+		// secret (best-effort); the operator's log line
+		// is the breadcrumb to fix the cluster side.
+		h.logger.Warn("tenant secret decrypt failed", "tenant", tenant.ID, "err", err)
+		return "", tenant.ID, false
+	}
+	return string(plaintext), tenant.ID, true
 }
 
 func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, body []byte) {

@@ -480,7 +480,50 @@ func TestMarkOnboardingState_MissingIsNoop(t *testing.T) {
 	}
 }
 
-// BOOP-210: re-opening the store keeps the schema at v8
+// BOOP-212: LookupTenantByInstallation returns the tenant
+// whose github_app_id matches the GitHub installation id.
+// The encrypted webhook_secret_enc byte slice is returned
+// as-is (caller does the KMS decryption).
+func TestLookupTenantByInstallation_RoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	in := sampleTenant("acme", "Acme", PlanTeam)
+	in.GitHubAppClientSecretEnc = []byte("client-secret")
+	in.WebhookSecretEnc = []byte("webhook-secret-bytes")
+	if _, err := s.UpsertTenant(ctx, in); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	got, err := s.LookupTenantByInstallation(ctx, 12345)
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	if got.ID != "acme" {
+		t.Errorf("id = %q, want acme", got.ID)
+	}
+	if string(got.WebhookSecretEnc) != "webhook-secret-bytes" {
+		t.Errorf("webhook_secret = %q, want plaintext (noop KMS)", got.WebhookSecretEnc)
+	}
+}
+
+// BOOP-212: unknown installation id and zero/negative id
+// both return ErrUnknownTenant. The webhook handler
+// matches the sentinel to fall back to the legacy env-var
+// secret path.
+func TestLookupTenantByInstallation_Unknown(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.LookupTenantByInstallation(context.Background(), 999); !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("err = %v, want ErrUnknownTenant", err)
+	}
+	if _, err := s.LookupTenantByInstallation(context.Background(), 0); !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("zero id: err = %v, want ErrUnknownTenant", err)
+	}
+	if _, err := s.LookupTenantByInstallation(context.Background(), -1); !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("negative id: err = %v, want ErrUnknownTenant", err)
+	}
+}
+
+// BOOP-212: re-opening the store keeps the schema at v8
 // and preserves tenants + tenant_repos rows. This is the
 // load-bearing idempotency check for the migration.
 func TestOpen_IdempotentMigration_IncludesTenants(t *testing.T) {

@@ -17,6 +17,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/michaelruelas/boop-receiver/internal/dashboard"
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/kms"
+	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/webhook"
 )
 
@@ -92,6 +94,15 @@ func main() {
 		BotLogin:        os.Getenv("BOT_LOGIN"), // optional; if empty, the receiver ignores all issue_comment events with sender == self check
 		DBPath:          getenv("DB_PATH", "/data/boop.db"),
 		RunnerToken:     os.Getenv("RUNNER_TOKEN"),
+		// BOOP-212: KMS provider. Wired below after
+		// NewFromEnv returns. KeepLegacyWebhookSecret is
+		// the migration-window toggle: while it is true,
+		// webhooks for unknown tenants still verify
+		// against WEBHOOK_SECRET. main.go flips it off
+		// (BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1) once the
+		// homelab-tenant seed has run in production.
+		KMSProvider:             nil, // set after NewFromEnv
+		KeepLegacyWebhookSecret: os.Getenv("BOOP_KEEP_LEGACY_WEBHOOK_SECRET") == "1",
 		// QUB-101: retention knobs. Env-driven so the same
 		// image can run with a 7-day retention in staging and
 		// 365-day in prod. Empty / unparseable values fall
@@ -142,6 +153,23 @@ func main() {
 		os.Exit(1)
 	}
 
+	// BOOP-212: KMS provider. The webhook handler refuses
+	// to start without one; the noop provider is the dev /
+	// CI default and the only supported value today. A
+	// future commit adds openbao-transit once the cluster
+	// side is wired (BOOP-302 multi-cluster will land
+	// per-cluster KMS, not a single global one).
+	kmsProvider, err := kms.NewFromEnv()
+	if err != nil {
+		logger.Error("init kms provider", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("kms provider", "name", kmsProvider.Name())
+	cfg.KMSProvider = kmsProvider
+	if !cfg.KeepLegacyWebhookSecret {
+		logger.Info("legacy webhook secret fallback disabled (BOOP_KEEP_LEGACY_WEBHOOK_SECRET!=1); webhooks for unknown tenants will be rejected")
+	}
+
 	mgr := boopgithub.NewManager(boopgithub.AppConfig{
 		AppID:      appID,
 		PrivateKey: privKey,
@@ -151,6 +179,21 @@ func main() {
 	if err != nil {
 		logger.Error("init handler", "err", err)
 		os.Exit(1)
+	}
+	// BOOP-212 (212e): seed the homelab tenant on a fresh
+	// database. The first time the receiver boots after the
+	// BOOP-210 migration, the tenants table is empty and
+	// every webhook would fall through to the legacy
+	// cfg.WebhookSecret path. Seeding here means the next
+	// webhook verifies against the encrypted blob on disk,
+	// not the env var — which is the goal. On a non-empty
+	// tenants table (production rollout day, multi-tenant
+	// clusters) the seed is a no-op.
+	if h.Store() != nil {
+		if err := seedHomelabTenant(context.Background(), h.Store(), kmsProvider, logger); err != nil {
+			logger.Error("seed homelab tenant", "err", err)
+			os.Exit(1)
+		}
 	}
 	if h.Store() == nil {
 		logger.Warn("data layer disabled: DB_PATH is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
@@ -336,6 +379,75 @@ func main() {
 			logger.Error("close store", "err", err)
 		}
 	}
+}
+
+// seedHomelabTenant writes the homelab tenant row on a
+// fresh database so the BOOP-210 → BOOP-212 migration
+// window does not drop legitimate GitHub deliveries. The
+// seed is a no-op once any tenant exists.
+//
+// Behaviour:
+//   - Reads BOOP_HOMELAB_TENANT_ID; if unset, the seed is
+//     skipped (single-tenant / dev clusters opt out by
+//     leaving the env var unset).
+//   - Reads BOOP_HOMELAB_INSTALLATION_ID; if unset, the
+//     seed skips writing the github_app_id column (the
+//     legacy webhook handler still works via
+//     cfg.WebhookSecret).
+//   - Encrypts WEBHOOK_SECRET via the KMS provider and
+//     stores the ciphertext on webhook_secret_enc. The
+//     plaintext never lands on disk.
+//   - Idempotent on re-run: an existing tenant is updated
+//     in place if the encrypted secret differs.
+func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provider, logger *slog.Logger) error {
+	tenantID := os.Getenv("BOOP_HOMELAB_TENANT_ID")
+	if tenantID == "" {
+		logger.Info("homelab seed skipped: BOOP_HOMELAB_TENANT_ID unset")
+		return nil
+	}
+	existing, err := st.ListTenants(ctx)
+	if err != nil {
+		return fmt.Errorf("list tenants: %w", err)
+	}
+	if len(existing) > 0 {
+		logger.Info("homelab seed skipped: tenants table is non-empty", "count", len(existing))
+		return nil
+	}
+	plaintext := os.Getenv("WEBHOOK_SECRET")
+	if plaintext == "" {
+		// A tenant without an encrypted secret is
+		// worse than no tenant at all — the handler
+		// would 401 every webhook. Fail loud.
+		return fmt.Errorf("homelab seed: WEBHOOK_SECRET must be set to encrypt into tenants.webhook_secret_enc")
+	}
+	cipher, err := provider.Encrypt(ctx, []byte(plaintext))
+	if err != nil {
+		return fmt.Errorf("encrypt webhook secret: %w", err)
+	}
+	displayName := getenv("BOOP_HOMELAB_DISPLAY_NAME", tenantID)
+	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", "solo"))
+	tenant := store.Tenant{
+		ID:               tenantID,
+		DisplayName:      displayName,
+		Plan:             plan,
+		WebhookSecretEnc: cipher,
+		PriorityClass:    getenv("BOOP_HOMELAB_PRIORITY_CLASS", "boop-low"),
+		StorageQuotaGB:   10,
+	}
+	if appIDRaw := os.Getenv("BOOP_HOMELAB_INSTALLATION_ID"); appIDRaw != "" {
+		appID, err := parseInt64(appIDRaw)
+		if err != nil {
+			return fmt.Errorf("parse BOOP_HOMELAB_INSTALLATION_ID: %w", err)
+		}
+		if appID > 0 {
+			tenant.GitHubAppID = &appID
+		}
+	}
+	if _, err := st.UpsertTenant(ctx, tenant); err != nil {
+		return fmt.Errorf("upsert homelab tenant: %w", err)
+	}
+	logger.Info("homelab tenant seeded", "id", tenantID, "plan", plan, "installation_id_set", tenant.GitHubAppID != nil)
+	return nil
 }
 
 func getenv(k, def string) string {

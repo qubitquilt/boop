@@ -309,6 +309,41 @@ func (s *Store) PauseTenant(ctx context.Context, id string, paused bool) error {
 	return nil
 }
 
+// LookupTenantByInstallation returns the tenant whose
+// github_app_id matches the given GitHub installation id,
+// or ErrUnknownTenant if no such row exists. The lookup
+// uses idx_tenants_github_app_id so it is O(log n) — the
+// hot path the receiver's webhook handler runs on every
+// PR webhook.
+//
+// The returned tenant carries the encrypted
+// webhook_secret_enc byte slice as-is; the caller (the
+// webhook handler) is responsible for KMS decryption.
+// The store layer is intentionally crypto-free: the kms
+// package owns the provider, and the boundary is the
+// Encrypted/Decrypted split.
+//
+// A zero or negative installationID is rejected (a
+// negative id can never match a github_app_id column).
+func (s *Store) LookupTenantByInstallation(ctx context.Context, installationID int64) (Tenant, error) {
+	if installationID <= 0 {
+		return Tenant{}, ErrUnknownTenant
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id FROM tenants
+		WHERE github_app_id = ?
+		LIMIT 1
+	`, installationID)
+	var id string
+	if err := row.Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Tenant{}, ErrUnknownTenant
+		}
+		return Tenant{}, fmt.Errorf("store: lookup tenant by installation: %w", err)
+	}
+	return s.GetTenant(ctx, id)
+}
+
 // UpsertTenantRepo writes the tenant_repo row keyed by the
 // composite (tenant_id, owner, name) triple. On conflict the
 // configurable fields are overwritten. The (tenant_id,
