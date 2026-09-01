@@ -312,13 +312,13 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 	// bursty re-deliveries.
 	limiter := rate.NewLimiter(rate.Limit(20), 40)
 	h := &Handler{
-		cfg:        cfg,
-		logger:     logger,
-		kube:       kube,
-		ghClient:   ghClient,
+		cfg:         cfg,
+		logger:      logger,
+		kube:        kube,
+		ghClient:    ghClient,
 		kmsProvider: cfg.KMSProvider,
-		dedup:      newDeliveryDedup(4096),
-		limiter:    limiter,
+		dedup:       newDeliveryDedup(4096),
+		limiter:     limiter,
 	}
 	if cfg.DBPath != "" {
 		s, err := store.Open(cfg.DBPath)
@@ -482,11 +482,11 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 				Actor:    hmacFailActor(r),
 				TargetID: deliveryID,
 				Details: store.MarshalDetails(map[string]any{
-					"event":            event,
-					"has_sig":          sig != "",
-					"tenant":           tenantID,
-					"installation":     installationID,
-					"legacy_fallback":  !lookupOK,
+					"event":           event,
+					"has_sig":         sig != "",
+					"tenant":          tenantID,
+					"installation":    installationID,
+					"legacy_fallback": !lookupOK,
 				}),
 			}); err != nil {
 				// Non-fatal: a failed audit row does
@@ -511,9 +511,9 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 			Actor:    "github-webhook",
 			TargetID: deliveryID,
 			Details: store.MarshalDetails(map[string]any{
-				"event":        event,
-				"tenant":       tenantID,
-				"installation": installationID,
+				"event":           event,
+				"tenant":          tenantID,
+				"installation":    installationID,
 				"legacy_fallback": !lookupOK,
 			}),
 		}); err != nil {
@@ -950,7 +950,13 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// keeps the legacy EmptyDir work volume and the
 	// runner's cloneRepo falls through to the legacy
 	// clone path.
-	pvcName, pvcSubPath := h.resolveTenantPVC(ctx, installationID, owner, repo)
+	//
+	// BOOP-216: the same lookup also returns the Lease
+	// name (boop-<tenant>-<owner>-<name>-lock) for the
+	// per-repo serialisation guard. The helper returns
+	// all three values; the PVC is consumed by buildJob
+	// and the Lease name by the acquire call below.
+	pvcName, pvcSubPath, leaseName := h.resolveTenantPVCLease(ctx, installationID, owner, repo)
 
 	job, err := buildJob(templateVars{
 		Owner:             owner,
@@ -1067,6 +1073,50 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		}
 	}
 
+	// BOOP-216: serialise per-repo reviews via the BOOP-214
+	// Lease. Two concurrent reviews on the same tenant-repo
+	// block here; the first one wins, the rest wait for the
+	// holder to release. The Lease acquire is the receiver's
+	// serialisation guard — it sits between UpsertRun (which
+	// establishes the parent run row) and createJob (which
+	// schedules the runner pod). The holder identity is
+	// jobName so the reconciler's release can compare-and-set
+	// on it.
+	//
+	// A missing Lease (errLeaseNotProvisioned) means the repo
+	// was onboarded before BOOP-214 landed, or BOOP-214's
+	// onboarding Job failed before creating the Lease. In
+	// both cases the receiver falls through to createJob
+	// with the legacy EmptyDir work volume — the Job runs
+	// via the pre-BOOP-214 path until the operator
+	// re-onboards. This is a deliberate graceful-degrade;
+	// the failure surface (no serialisation) is the
+	// pre-BOOP-216 behaviour, so a misconfiguration cannot
+	// regress a tenant that was working yesterday.
+	//
+	// An acquire timeout (the Lease is still held by a
+	// different Job after leaseAcquireTimeout = 30 min) is a
+	// 500 + structured "waiting on lease" log line. GitHub
+	// retries the webhook after the 500, and the next attempt
+	// either finds the Lease free or hits the same wait.
+	// The dashboard surfaces the long wait via the
+	// "waiting on lease" log line so the operator can see
+	// the queue depth.
+	if leaseName != "" {
+		held, err := AcquireLease(ctx, h.kube, jobNamespace, leaseName, jobName)
+		if err != nil {
+			if errors.Is(err, errLeaseNotProvisioned) {
+				h.logger.Info("lease not provisioned; falling back to legacy work volume", "delivery", delivery, "lease", leaseName, "job", jobName)
+			} else {
+				h.logger.Warn("waiting on lease failed", "delivery", delivery, "lease", leaseName, "job", jobName, "err", err)
+				http.Error(w, "lease acquire failed", http.StatusInternalServerError)
+				return false, fmt.Errorf("acquire lease: %w", err)
+			}
+		} else {
+			h.logger.Info("waiting on lease", "delivery", delivery, "lease", leaseName, "job", jobName, "holder", jobName, "acquired", held != nil && held.Spec.HolderIdentity != nil && *held.Spec.HolderIdentity == jobName)
+		}
+	}
+
 	if err := h.createJob(ctx, job); err != nil {
 		if isAlreadyExists(err) {
 			// Lost a race with another delivery for the same
@@ -1120,12 +1170,12 @@ type templateVars struct {
 	// runs). Forwarded as BOOP_SENDER_LOGIN so the runner can
 	// render the "Triggered by @user" line on the initial
 	// status comment it creates on its first postStatus call.
-	TriggeredBy          string
-	BotLogin             string // GitHub login of the bot App (e.g. "booppr[bot]"); used to identify prior review artifacts for cleanup
-	DashboardURL         string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
-	DashboardToken       string // BOOP-213: legacy shared secret kept for the migration window. New code reads JobTokenSecret instead and the receiver mints a per-Job token at submitJob time.
-	JobTokenSecret       string // BOOP-213: HMAC secret used by mintJobToken. Empty + DashboardToken empty disables telemetry capture.
-	JobName              string // the K8s Job name, which the runner reports back as the run id
+	TriggeredBy    string
+	BotLogin       string // GitHub login of the bot App (e.g. "booppr[bot]"); used to identify prior review artifacts for cleanup
+	DashboardURL   string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
+	DashboardToken string // BOOP-213: legacy shared secret kept for the migration window. New code reads JobTokenSecret instead and the receiver mints a per-Job token at submitJob time.
+	JobTokenSecret string // BOOP-213: HMAC secret used by mintJobToken. Empty + DashboardToken empty disables telemetry capture.
+	JobName        string // the K8s Job name, which the runner reports back as the run id
 	// BOOP-215: tenant PVC. PVCName is the K8s PVC name
 	// minted by BOOP-214's OnboardTenantRepo (e.g.
 	// "boop-acme-alpha-boop"). SubPath is the
@@ -1133,8 +1183,8 @@ type templateVars struct {
 	// repoMountPath (e.g. "acme/alpha/boop"). When
 	// PVCName is empty, the legacy EmptyDir work
 	// volume applies.
-	PVCName  string
-	PVCSubPath string
+	PVCName              string
+	PVCSubPath           string
 	OpenRouterSDKEnabled string // QUB-94: BOOP_USE_OPENROUTER_SDK value
 	// QUB-106: model id forwarded as OPENROUTER_MODEL. Sourced
 	// from the receiver's OPENROUTER_MODEL env var. The runner
@@ -1323,17 +1373,19 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 	return paused
 }
 
-// resolveTenantPVC looks up the per-tenant-repo PVC
-// the BOOP-214 onboarding controller provisioned for
-// the webhook's installation_id + (owner, repo).
-// Returns the PVC name + subPath. Missing tenant_repo
-// rows (the receiver was deployed without BOOP-214
-// onboarded repos, or the onboarding init Job is still
-// running) return an empty PVCName so the Job falls
-// back to the legacy EmptyDir work volume.
+// resolveTenantPVCLease looks up the per-tenant-repo
+// PVC + Lease the BOOP-214 onboarding controller
+// provisioned for the webhook's installation_id +
+// (owner, repo). Returns the PVC name, on-PVC subPath,
+// and Lease name. Missing tenant_repo rows (the receiver
+// was deployed without BOOP-214 onboarded repos, or the
+// onboarding init Job is still running) return empty
+// strings for all three so the Job falls back to the
+// legacy EmptyDir work volume and the Lease acquire is
+// skipped.
 //
 // A non-ready onboarding_state also returns empty
-// PVCName so a half-onboarded repo cannot leak the
+// strings so a half-onboarded repo cannot leak the
 // legacy clone path through the cached one. The
 // receiver-side guard is the load-bearing seam: even
 // if the runner's cached-path code could tolerate a
@@ -1342,13 +1394,19 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 // PVC has a working tree."
 //
 // The lookup is best-effort: a transient store error
-// is logged and treated as "no tenant PVC." A future
-// change that wants hard-fail behaviour (reject the
-// review until onboarding completes) is a one-line
+// is logged and treated as "no tenant PVC / Lease." A
+// future change that wants hard-fail behaviour (reject
+// the review until onboarding completes) is a one-line
 // edit here.
-func (h *Handler) resolveTenantPVC(ctx context.Context, installationID int64, owner, repo string) (pvcName, subPath string) {
+//
+// BOOP-216: the Lease name rides the same lookup so the
+// per-repo serialisation guard does not duplicate the
+// tenant + tenant_repo SELECT. A future change that
+// splits the two lookups (e.g. a dedicated
+// `lease_for_repo` table) is a one-place edit here.
+func (h *Handler) resolveTenantPVCLease(ctx context.Context, installationID int64, owner, repo string) (pvcName, subPath, leaseName string) {
 	if h.store == nil {
-		return "", ""
+		return "", "", ""
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
 	if err != nil {
@@ -1360,7 +1418,7 @@ func (h *Handler) resolveTenantPVC(ctx context.Context, installationID int64, ow
 		if !errors.Is(err, store.ErrUnknownTenant) {
 			h.logger.Warn("tenant lookup for PVC resolution failed", "installation", installationID, "err", err)
 		}
-		return "", ""
+		return "", "", ""
 	}
 	row, err := h.store.GetTenantRepo(ctx, tenant.ID, owner, repo)
 	if err != nil {
@@ -1372,7 +1430,7 @@ func (h *Handler) resolveTenantPVC(ctx context.Context, installationID int64, ow
 		if !errors.Is(err, store.ErrUnknownTenantRepo) {
 			h.logger.Warn("tenant_repo lookup failed", "tenant", tenant.ID, "owner", owner, "repo", repo, "err", err)
 		}
-		return "", ""
+		return "", "", ""
 	}
 	if row.OnboardingState != store.OnboardingReady {
 		// The init Job has not finished yet. The
@@ -1381,7 +1439,7 @@ func (h *Handler) resolveTenantPVC(ctx context.Context, installationID int64, ow
 		// (after the init Job completes) hits the
 		// cached path.
 		h.logger.Info("tenant_repo onboarding not ready; falling back to legacy clone path", "tenant", tenant.ID, "owner", owner, "repo", repo, "state", row.OnboardingState)
-		return "", ""
+		return "", "", ""
 	}
 	if row.PVCName == "" {
 		// Defensive: a tenant_repo row exists with
@@ -1390,9 +1448,9 @@ func (h *Handler) resolveTenantPVC(ctx context.Context, installationID int64, ow
 		// both atomically — but a future migration
 		// could leave rows in this shape.
 		h.logger.Warn("tenant_repo ready but PVCName empty", "tenant", tenant.ID, "owner", owner, "repo", repo)
-		return "", ""
+		return "", "", ""
 	}
-	return row.PVCName, tenantRepoSubPath(tenant.ID, owner, repo)
+	return row.PVCName, tenantRepoSubPath(tenant.ID, owner, repo), row.LeaseName
 }
 
 // tenantRepoSubPath lives in jobbuilder.go; this file
