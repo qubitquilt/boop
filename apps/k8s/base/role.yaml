@@ -10,6 +10,27 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "pods/log"]
     verbs: ["get", "list"]
+  # BOOP-214: per-tenant repo Lease objects. Each tenant-repo
+  # gets a Lease (boop-<tenant>-<owner>-<name>-lock) the
+  # runner acquires before reading the working tree; the
+  # Lease serializes concurrent reviews of the same repo
+  # until BOOP-300's CoW-clone strategy replaces this. The
+  # verbs cover the receiver's full lifecycle: create at
+  # onboarding, get/list to verify state, update/patch on
+  # runner acquire/release, delete at offboarding.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create", "delete", "get", "list", "watch", "update", "patch"]
+  # BOOP-214: persistent volume claims per tenant-repo.
+  # The receiver creates the PVC at onboarding (RWX so
+  # multiple runner pods can attach — required even with
+  # Lease serialization because the LFS cache lives
+  # alongside the working tree). Job pods mount it via
+  # the volume mounts in jobbuilder.go. The verbs cover
+  # the same lifecycle as the Lease above.
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["create", "delete", "get", "list", "watch", "update", "patch"]
   # ConfigMap read access so the receiver can pick up JOB_IMAGE
   # changes from the boop-config ConfigMap at runtime, instead of
   # baking the digest into the receiver image or relying on a
