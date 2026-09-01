@@ -275,14 +275,25 @@ export async function loadSetupManifest(
     raw = await fs.readFile(manifestPath, "utf8");
   } catch (err) {
     const code = (err as { code?: string })?.code;
+    // F-3 fix: ENOENT is the deliberate "no manifest" boot state
+    // and returns EMPTY_MANIFEST silently. Every other read error
+    // (EACCES, EIO, EISDIR, ENOTDIR, ...) is a real failure that
+    // the operator must see — a permissions error on the manifest
+    // is not the same as "the manifest does not exist", and the
+    // pre-fix fallback masked the difference. Re-throw after
+    // logging so the fetchStage gate can mark the run as failed
+    // (the runner still proceeds to clone-only review when the
+    // clone + setup-manifest load happens at clone time; the
+    // fetchStage caller decides whether to abort or continue).
     if (code === "ENOENT") {
       return { ...EMPTY_MANIFEST };
     }
-    errlog?.("setup", "manifest read failed", {
+    errlog?.("setup", "manifest read failed (not ENOENT)", {
       path: manifestPath,
+      code,
       err: String(err instanceof Error ? err.message : err),
     });
-    return { ...EMPTY_MANIFEST };
+    throw err;
   }
   const text = typeof raw === "string" ? raw : raw.toString("utf8");
   const parsed = parseSetupYaml(text);
@@ -404,6 +415,20 @@ function parseSteps(
 // the same files and reuses them).
 export const SETUP_STEP_DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 export const SETUP_STEP_MAX_TIMEOUT_MS = 30 * 60 * 1000;
+// F-4 fix: retry budget for transient external failures inside a
+// setup step (e.g. `pnpm install` hitting a registry 503). The
+// stage-level `withRetry` in workflow.ts re-runs the entire
+// fetchStage (including the slow `git clone` + `git fetch`) on a
+// transient failure, which is wasteful when the failure was just a
+// one-step registry hiccup. We keep the retry budget small (3
+// attempts, exponential backoff) so a real setup failure still
+// surfaces quickly. Backoff bounds mirror the OpenRouter retry
+// loop's shape (min=500ms, max=8s) — large enough to ride out a
+// brief registry blip, small enough that a hard failure doesn't
+// eat the runner's 25-min Job ceiling.
+export const SETUP_STEP_RETRY_ATTEMPTS = 3;
+export const SETUP_STEP_RETRY_BACKOFF_MIN_MS = 500;
+export const SETUP_STEP_RETRY_BACKOFF_MAX_MS = 8_000;
 
 export type StatFn = (p: string) => Promise<{ mtimeMs: number; size: number }>;
 
@@ -422,6 +447,10 @@ export type RunSetupDeps = {
   // crypto.createHash — production wires the Node built-in.
   // Tests inject a fake to pin the hash inputs deterministically.
   createHash?: (alg: string) => HashLike;
+  // Optional sleep override used by the F-4 retry path. Tests
+  // inject a no-op (or a counter) to keep the retry wall time
+  // deterministic; production falls through to setTimeout.
+  sleep?: (ms: number) => Promise<void>;
 };
 
 export async function runSetup(
@@ -465,23 +494,21 @@ async function runSetupStep(
     // Pin HOME so the spawned shell doesn't see the secret mounts.
     HOME: process.env.HOME,
   };
-  let exitCode = 0;
-  let stderr = "";
-  try {
-    const out = await deps.execFile(
-      "/bin/sh",
-      ["-lc", step.run],
-      { cwd: repoDir, env, timeout: timeoutMs, maxBuffer: 200_000 },
-    );
-    exitCode = typeof out?.exitCode === "number" ? out.exitCode : 0;
-    stderr = String(out?.stderr || "");
-  } catch (err) {
-    errlog?.("setup", "step failed", {
-      name: step.name,
-      err: String(err instanceof Error ? err.message : err),
-    });
-    throw err;
-  }
+  // F-4 fix: retry transient execFile failures (process-layer
+  // failures like ENOENT / spawn EAGAIN / EPIPE) up to
+  // SETUP_STEP_RETRY_ATTEMPTS with exponential backoff. A
+  // non-zero exit code is treated as a real setup failure (no
+  // retry) because the stage ran and produced an answer; only
+  // failures at the spawn / process layer are retryable. The
+  // small retry budget keeps the total wall time well below the
+  // runner's 25-min Job ceiling even with the default 5-min step
+  // timeout — the worst case is `5min + 500ms + 5min + 1s +
+  // 5min` = ~15min, which fits.
+  const { stdout, stderr, exitCode } = await runStepWithRetry(
+    step,
+    { cwd: repoDir, env, timeout: timeoutMs, maxBuffer: 200_000 },
+    deps,
+  );
   if (exitCode !== 0) {
     errlog?.("setup", "step exited non-zero", {
       name: step.name,
@@ -496,6 +523,92 @@ async function runSetupStep(
   // next run.
   await deps.fs.writeFile(doneMarker, new Date().toISOString(), { mode: 0o644 });
   log?.("setup", "step finished", { name: step.name });
+  // stdout / stderr are unused outside the exit-code check, but
+  // keep them named to make the call site read clearly and to
+  // surface them in future logging.
+  void stdout;
+  void stderr;
+}
+
+// runStepWithRetry invokes deps.execFile for the step's `run`
+// command and retries transient process-layer failures
+// (execFile-throws). Each attempt is bounded by `opts.timeoutMs`
+// so the total wall time stays predictable.
+//
+// Exits are returned as-is (no retry on non-zero exit codes) —
+// the stage ran and produced an answer; the operator chasing
+// "why did the step fail?" sees the exit code + stderr tail in
+// the run log. A transient process-layer failure is the only
+// case the F-4 finding calls out: `pnpm install` against a
+// registry 503 returns 503 in the spawn layer (the agent SDK
+// sees EAI_AGAIN / ECONNRESET before the child exits), so the
+// execFile call throws rather than returning exitCode != 0.
+async function runStepWithRetry(
+  step: SetupStep,
+  execOpts: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number },
+  deps: RunSetupDeps,
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const { log, errlog } = deps;
+  const max = SETUP_STEP_RETRY_ATTEMPTS;
+  let lastErr: unknown = null;
+  for (let attempt = 1; attempt <= max; attempt++) {
+    try {
+      const out = await deps.execFile(
+        "/bin/sh",
+        ["-lc", step.run],
+        execOpts,
+      );
+      return {
+        stdout: String(out?.stdout || ""),
+        stderr: String(out?.stderr || ""),
+        exitCode: typeof out?.exitCode === "number" ? out.exitCode : 0,
+      };
+    } catch (err) {
+      lastErr = err;
+      // Honour the nonRetryable contract used by the stage-level
+      // retry wrapper: an error with `nonRetryable: true` should
+      // throw immediately so a hostile / misconfigured PR can't
+      // pin a step in a retry loop.
+      const nonRetryable = err && typeof err === "object" && (err as { nonRetryable?: unknown }).nonRetryable === true;
+      if (nonRetryable) throw err;
+      if (attempt < max) {
+        const backoffMs = stepRetryBackoffMs(attempt);
+        log?.("setup", "step exec threw, retrying", {
+          name: step.name,
+          attempt,
+          max,
+          backoffMs,
+          err: String(err instanceof Error ? err.message : err),
+        });
+        await (deps.sleep ?? sleepMs)(backoffMs);
+        continue;
+      }
+      errlog?.("setup", "step failed", {
+        name: step.name,
+        attempts: attempt,
+        err: String(err instanceof Error ? err.message : err),
+      });
+      throw err;
+    }
+  }
+  // Unreachable; the loop either returns or throws.
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+function stepRetryBackoffMs(attempt: number): number {
+  // Exponential backoff: 500ms, 1s, 2s (capped at MAX). Jitter is
+  // intentionally absent — tests that exercise the retry path use
+  // a stub sleep via deps.sleep when they need to be deterministic.
+  const base = SETUP_STEP_RETRY_BACKOFF_MIN_MS * Math.pow(2, attempt - 1);
+  return Math.min(base, SETUP_STEP_RETRY_BACKOFF_MAX_MS);
+}
+
+async function sleepMs(ms: number): Promise<void> {
+  // Tests that need a deterministic retry clock should inject
+  // `deps.sleep` (a future enhancement); for now we use the
+  // well-known setTimeout shape. The default runtime never calls
+  // this with ms > 8_000 so the Job ceiling is safe.
+  await new Promise((r) => setTimeout(r, ms));
 }
 
 // isCacheValid returns true when `doneMarker` exists and its

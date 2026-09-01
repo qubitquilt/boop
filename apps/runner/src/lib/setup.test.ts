@@ -66,6 +66,45 @@ test("loadSetupManifest returns EMPTY_MANIFEST when the file is absent (ENOENT)"
   assert.deepEqual(manifest, EMPTY_MANIFEST);
 });
 
+// F-3 fix: a non-ENOENT read failure (EACCES, EIO, EISDIR, ...)
+// is a real operator-visible failure, not the deliberate
+// "no manifest" boot state. The pre-fix code returned
+// EMPTY_MANIFEST for every read error, masking the difference
+// between "config does not exist" and "config unreadable".
+test("loadSetupManifest re-throws non-ENOENT read errors (F-3)", async () => {
+  // EACCES is the realistic case (the manifest exists but is
+  // not readable by the runner's UID). The pre-fix code
+  // swallowed it; the fix re-throws after logging so the
+  // fetchStage gate can mark the run as failed.
+  const errs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const fs = {
+    readFile: async () => {
+      throw Object.assign(new Error(`EACCES: permission denied`), {
+        code: "EACCES",
+      });
+    },
+  };
+  await assert.rejects(
+    () =>
+      loadSetupManifest(
+        REPO,
+        fs,
+        (stage, msg, extra) => errs.push({ stage, msg, extra }),
+      ),
+    /EACCES/,
+  );
+  // The error is logged so an operator chasing "why did the
+  // manifest not load?" sees the EACCES code in the run log.
+  assert.ok(
+    errs.some((e) => e.msg === "manifest read failed (not ENOENT)"),
+    `expected a "manifest read failed (not ENOENT)" log line, got ${JSON.stringify(errs)}`,
+  );
+  assert.equal(
+    errs.find((e) => e.msg === "manifest read failed (not ENOENT)")?.extra?.code,
+    "EACCES",
+  );
+});
+
 test("loadSetupManifest returns EMPTY_MANIFEST when the file fails to parse", async () => {
   // A typo in the manifest must not block reviews. The runner
   // logs the failure and falls through to "no setup".
@@ -360,6 +399,129 @@ test("runSetup throws when the execFile call itself throws", async () => {
     test: [],
   };
   await assert.rejects(() => runSetup(manifest, deps), /spawn ENOENT/);
+});
+
+// F-4 fix: runSetup retries transient execFile failures up to
+// SETUP_STEP_RETRY_ATTEMPTS times. The realistic shape is
+// `pnpm install` against a flaky registry — the spawn layer
+// throws (EAI_AGAIN / ECONNRESET), the step hasn't actually
+// run, and a single retry catches the transient blip.
+//
+// The production backoff is 500ms / 1s / 2s (capped at 8s) —
+// the test asserts the retry *count*, not the wall time. The
+// test injects a custom execFile counter via `deps.fs` so the
+// retry count is observable.
+test("runSetup retries transient execFile failures up to SETUP_STEP_RETRY_ATTEMPTS (F-4)", async () => {
+  let callIdx = 0;
+  const execFile: RunSetupDeps["execFile"] = (async (...args: unknown[]) => {
+    const i = callIdx++;
+    if (i < 2) {
+      throw new Error("ECONNRESET");
+    }
+    return {
+      stdout: "",
+      stderr: "",
+      exitCode: 0,
+    };
+  }) as RunSetupDeps["execFile"];
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const deps: RunSetupDeps = {
+    fs: {
+      readFile: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+      writeFile: async () => {},
+      mkdir: async () => {},
+      rm: async () => {},
+      unlink: async () => {},
+      stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    },
+    execFile,
+    stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    repoDir: REPO,
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+    errlog: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+    // F-4 fix: inject a no-op sleep so the retry path doesn't
+    // actually wait 1.5s of exponential backoff in the test.
+    sleep: async () => {},
+  };
+  const manifest: SetupManifest = {
+    version: 1,
+    env: {},
+    setup: [{ name: "install", run: "pnpm install" }],
+    test: [],
+  };
+  await runSetup(manifest, deps);
+  // 3 execFile calls: 2 failures + 1 success.
+  assert.equal(callIdx, 3, "expected execFile to be called 3 times (2 retries + 1 success)");
+  // The two retries are logged so the operator chasing "why
+  // did install take longer than expected?" sees the answer.
+  const retries = logs.filter((l) => /step exec threw, retrying/.test(l.msg));
+  assert.equal(retries.length, 2);
+});
+
+test("runSetup throws after exhausting SETUP_STEP_RETRY_ATTEMPTS (F-4)", async () => {
+  let callIdx = 0;
+  const execFile: RunSetupDeps["execFile"] = (async () => {
+    callIdx++;
+    throw new Error("ECONNRESET");
+  }) as RunSetupDeps["execFile"];
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const deps: RunSetupDeps = {
+    fs: {
+      readFile: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+      writeFile: async () => {},
+      mkdir: async () => {},
+      rm: async () => {},
+      unlink: async () => {},
+      stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    },
+    execFile,
+    stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    repoDir: REPO,
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+    errlog: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+    sleep: async () => {},
+  };
+  const manifest: SetupManifest = {
+    version: 1,
+    env: {},
+    setup: [{ name: "install", run: "pnpm install" }],
+    test: [],
+  };
+  await assert.rejects(() => runSetup(manifest, deps), /ECONNRESET/);
+  // SETUP_STEP_RETRY_ATTEMPTS invocations; no success.
+  assert.equal(callIdx, 3);
+  // The final failure is logged with the attempt count so the
+  // operator sees the budget was exhausted.
+  assert.ok(
+    logs.some(
+      (l) => /step failed/.test(l.msg) && l.extra?.attempts === 3,
+    ),
+    `expected a "step failed" log with attempts=3, got ${JSON.stringify(logs)}`,
+  );
+});
+
+test("runSetup does NOT retry on non-zero exit code (F-4)", async () => {
+  // A step that runs and exits non-zero is a real setup
+  // failure (e.g. `pnpm install` exits 1 on a malformed
+  // package.json). The retry path is reserved for
+  // process-layer failures; logical failures abort
+  // immediately so the operator sees the real error rather
+  // than a transient-retry wash.
+  const { deps, execCalls } = makeRunSetupDeps({
+    execResult: { exitCode: 1, stderr: "ERR_PNPM_BAD_MANIFEST" },
+  });
+  const manifest: SetupManifest = {
+    version: 1,
+    env: {},
+    setup: [{ name: "install", run: "pnpm install" }],
+    test: [],
+  };
+  await assert.rejects(
+    () => runSetup(manifest, deps),
+    /setup step 'install' exited 1/,
+  );
+  // Exactly one execFile call — no retry on exit-code errors.
+  assert.equal(execCalls.length, 1);
 });
 
 // --- cache invalidation -------------------------------------------------

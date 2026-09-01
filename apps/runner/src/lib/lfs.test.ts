@@ -345,3 +345,103 @@ test("pullLfsAll runs `git lfs pull` with cwd + env from the caller", async () =
   assert.equal(warns.length, 1);
   assert.match(warns[0].msg, /falling back to full `git lfs pull`/);
 });
+
+// B-2 fix: pullLfsAll's stated trigger is "git lfs is not
+// installed" — but the inner `git lfs pull` itself requires
+// the git-lfs binary, so the original fallback re-threw the
+// same way the pre-BOOP-201 unconditional pull did. The fix
+// catches the inner failure and logs a warning so non-LFS
+// repos proceed cleanly and LFS repos see the real reason in
+// the run log.
+test("pullLfsAll swallows `git lfs pull` failure and logs a warning when git-lfs is missing (B-2)", async () => {
+  const execFile = makeExecFileFake((cmd, args) => {
+    if (cmd === "git" && args[0] === "lfs" && args[1] === "pull") {
+      throw new Error("git: 'lfs' is not a git command");
+    }
+    throw new Error(`unexpected: ${cmd} ${JSON.stringify(args)}`);
+  });
+  const warns: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  // Must NOT reject — the fallback is a best-effort path that
+  // survives a missing binary.
+  await pullLfsAll("/work/repo", execFile, {
+    env: { HOME: "/home/opencode" },
+    timeoutMs: 5000,
+    warn: (stage, msg, extra) => warns.push({ stage, msg, extra }),
+  });
+  // Two warn lines: the "falling back" pre-amble + the
+  // "git-lfs likely missing" follow-up that captures the
+  // actual failure.
+  assert.equal(warns.length, 2);
+  assert.match(warns[0].msg, /falling back to full `git lfs pull`/);
+  assert.match(warns[1].msg, /git-lfs likely missing/);
+});
+
+// F-1 fix: pullLfsPaths awaits Promise.all over parallel
+// workers. A single rejecting worker used to leave the other
+// workers' rejections unhandled (Promise.all short-circuits
+// after the first failure). The fix uses Promise.allSettled
+// and re-raises the first rejection once every worker has
+// settled, so the caller still sees the real error and the
+// sibling rejections are not leaked into unhandledRejection.
+test("pullLfsPaths surfaces the first worker rejection after allSettled (F-1)", async () => {
+  // 4 paths, concurrency cap of 4 -> exactly 4 in-flight
+  // workers. The second worker throws; the others resolve
+  // cleanly. Without the fix, the third worker's rejection
+  // would also become unhandled (Promise.all short-circuits).
+  let callIdx = 0;
+  const execFile = async (cmd: string, args: string[]) => {
+    if (cmd === "git" && args[0] === "lfs" && args[1] === "pull") {
+      const i = callIdx++;
+      if (i === 1) throw new Error("simulated endpoint 503");
+      return { stdout: "" };
+    }
+    throw new Error(`unexpected: ${cmd} ${JSON.stringify(args)}`);
+  };
+  (execFile as unknown as { calls?: unknown[] }).calls = [];
+  const paths = ["a.bin", "b.bin", "c.bin", "d.bin"];
+  await assert.rejects(
+    () =>
+      pullLfsPaths("/work/repo", paths, execFile as never, {
+        env: {},
+        timeoutMs: 5000,
+      }),
+    /simulated endpoint 503/,
+  );
+  // Each of the 4 workers was invoked (the rejected worker
+  // counted as an attempt; the loop kept spinning on the
+  // remaining workers until the path list was drained).
+  assert.equal(callIdx, 4, "every worker must attempt its share of the path list");
+});
+
+// F-2 fix: lfsPathsFromDiff previously swallowed per-path
+// `git lfs ls-files` errors with no log. A flaky LFS
+// endpoint then produced a partial pull (the diff touched
+// 10 paths, the runner fetched 7). The fix threads an
+// optional log function through the call so dropped paths
+// show up in the run log.
+test("lfsPathsFromDiff logs when a per-path `git lfs ls-files` lookup fails (F-2)", async () => {
+  const execFile = makeExecFileFake((cmd, args) => {
+    if (cmd !== "git") throw new Error(`unexpected ${cmd}`);
+    if (args[0] === "diff" && args[1] === "--name-only") {
+      return { stdout: "ok.bin\nflaky.bin\n" };
+    }
+    if (args[0] === "lfs" && args[1] === "ls-files") {
+      const path = args[args.length - 1];
+      if (path === "flaky.bin") throw new Error("connection reset by peer");
+      return { stdout: `oid *${path}\n` };
+    }
+    throw new Error(`unexpected git args: ${JSON.stringify(args)}`);
+  });
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const paths = await lfsPathsFromDiff("/work/repo", "main...abc", execFile, {
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+  });
+  // flaky.bin was dropped from the include list; ok.bin survives.
+  assert.deepEqual(paths, ["ok.bin"]);
+  // The dropped path is logged so the operator can tell
+  // "not LFS-tracked" from "lookup failed".
+  const dropped = logs.find((l) => /diff path/.test(l.msg));
+  assert.ok(dropped, `expected a "diff path excluded from scoped pull" log line, got ${JSON.stringify(logs)}`);
+  assert.equal(dropped.extra?.path, "flaky.bin");
+  assert.match(String(dropped.extra?.err || ""), /connection reset by peer/);
+});

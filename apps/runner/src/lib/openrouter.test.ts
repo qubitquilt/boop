@@ -2781,6 +2781,27 @@ test("buildBoopPrompt inlines the <available-tests> block when ctx.availableTest
   // manifest is the source of truth so it cannot invent test
   // commands.
   assert.match(prompt, /source of truth — do not invent test commands/);
+  // O-5 fix: pin the section ordering contract. The walkthrough
+  // names the available-tests block as the bridge between the
+  // setup manifest and the expert findings — the model reads
+  // it before the findings to know what to run. A regression
+  // that moved the block to after the expert findings would
+  // still pass the assertions above; this index-comparison
+  // catches that reordering.
+  const idxWalkthrough = prompt.search(/## Walkthrough \(human-readable summary of the PR\)/);
+  const idxAvailable = prompt.search(/## Available tests \(BOOP-202/);
+  const idxFindings = prompt.search(/## Expert findings \(source material to synthesize\)/);
+  assert.ok(idxWalkthrough > -1, "walkthrough section must be present");
+  assert.ok(idxAvailable > -1, "available-tests section must be present");
+  assert.ok(idxFindings > -1, "expert findings section must be present");
+  assert.ok(
+    idxWalkthrough < idxAvailable,
+    `available-tests must follow walkthrough (walkthrough=${idxWalkthrough}, available=${idxAvailable})`,
+  );
+  assert.ok(
+    idxAvailable < idxFindings,
+    `available-tests must precede expert findings (available=${idxAvailable}, findings=${idxFindings})`,
+  );
 });
 
 test("buildBoopPrompt omits the available-tests block when ctx.availableTests is empty (BOOP-202)", async () => {

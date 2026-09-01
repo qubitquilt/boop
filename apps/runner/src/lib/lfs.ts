@@ -80,7 +80,10 @@ export async function lfsPathsFromDiff(
   repoDir: string,
   range: string,
   execFile: ExecFileLike,
-  opts: { env?: NodeJS.ProcessEnv } = {},
+  opts: {
+    env?: NodeJS.ProcessEnv;
+    log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  } = {},
 ): Promise<string[]> {
   const baseOpts = { cwd: repoDir, timeout: 30_000, maxBuffer: 200_000, ...(opts.env ? { env: opts.env } : {}) };
   // Step 1: enumerate the diff paths.
@@ -111,12 +114,22 @@ export async function lfsPathsFromDiff(
         baseOpts,
       );
       stdout = String(out?.stdout || "");
-    } catch {
-      // `git lfs` not installed or the path is malformed. The
-      // caller decides whether to fall back to a full pull;
-      // throwing here would abort the review on every non-LFS
-      // repo, so we skip silently and let lfsPathsFromDiff
-      // return the empty set.
+    } catch (err) {
+      // F-2 fix: log the dropped path so the operator can tell
+      // "not LFS-tracked" (empty stdout) from "lookup failed"
+      // (thrown execFile). The original silent catch dropped
+      // paths whose LFS lookup hit a transient endpoint error
+      // or rate-limit, and the runner then pulled fewer LFS
+      // objects than the diff touched — the LLM reviewed those
+      // files as LFS pointer text with no operator signal that
+      // the pull was partial. A logged warning lets the
+      // operator correlate a partial-LFS run with a flaky LFS
+      // endpoint.
+      opts.log?.("clone", "git lfs ls-files failed for diff path; path excluded from scoped pull", {
+        dir: repoDir,
+        path: p,
+        err: String(err instanceof Error ? err.message : err),
+      });
       continue;
     }
     // `git lfs ls-files` output: "<oid> *<path>" per line. Empty
@@ -174,7 +187,20 @@ export async function pullLfsPaths(
   });
   let next = 0;
   const workers = Array.from({ length: Math.min(LFS_PULL_CONCURRENCY, paths.length) }, () => worker());
-  await Promise.all(workers);
+  // F-1 fix: use Promise.allSettled so a single failing worker
+  // does not leak sibling rejections into the Node unhandledRejection
+  // trap (Node 15+ exits the process by default). Wait for every
+  // worker to settle, then surface the first failure (if any) so
+  // the caller still sees the real error and aborts the review.
+  const results = await Promise.allSettled(workers);
+  const firstRejection = results.find(
+    (r): r is PromiseRejectedResult => r.status === "rejected",
+  );
+  if (firstRejection) {
+    throw firstRejection.reason instanceof Error
+      ? firstRejection.reason
+      : new Error(String(firstRejection.reason));
+  }
   async function worker(): Promise<void> {
     while (true) {
       const i = next++;
@@ -195,6 +221,15 @@ export async function pullLfsPaths(
 // installed" case where the per-path lookup fails). The log
 // message names the fallback so the operator chasing "why is the
 // pull so slow?" sees the reason.
+//
+// B-2 fix: guard the inner `git lfs pull` the same way the install
+// call in cloneRepo is guarded. The fallback's stated trigger is
+// "git lfs is not installed", but `git lfs pull` itself requires
+// the git-lfs binary. Under that realistic input the original
+// fallback threw with `git: 'lfs' is not a git command`, exactly
+// the shape of the pre-BOOP-201 bug the scoped pull was written to
+// replace. Catch the failure and log a warning so non-LFS repos
+// proceed cleanly and LFS repos see the real reason in the run log.
 export async function pullLfsAll(
   repoDir: string,
   execFile: ExecFileLike,
@@ -208,9 +243,16 @@ export async function pullLfsAll(
   opts.warn?.("clone", "falling back to full `git lfs pull` (scoped lookup failed)", {
     dir: repoDir,
   });
-  await execFile(
-    "git",
-    ["lfs", "pull"],
-    { cwd: repoDir, env: opts.env, timeout: opts.timeoutMs },
-  );
+  try {
+    await execFile(
+      "git",
+      ["lfs", "pull"],
+      { cwd: repoDir, env: opts.env, timeout: opts.timeoutMs },
+    );
+  } catch (err) {
+    opts.warn?.("clone", "full `git lfs pull` failed (git-lfs likely missing); skipping LFS pull", {
+      dir: repoDir,
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
 }

@@ -364,6 +364,113 @@ test("cloneRepo falls back to full `git lfs pull` when the diff enumeration thro
   const last = deps.execFile.calls[deps.execFile.calls.length - 1];
   assert.deepEqual(last[1], ["lfs", "pull"]);
   assert.equal(last[2].cwd, PATHS.repoDir);
+  // O-4 fix: the fallback must use the same env as the clone so
+  // the credential helper stays wired. A regression that passed
+  // the wrong env (e.g. left GIT_CONFIG_GLOBAL unset) would
+  // silently drop the credential file and the fallback would
+  // fail with "could not read Username" once it tried to fetch
+  // the LFS objects. Pin the env contract here.
+  assert.equal(last[2].env.GIT_CONFIG_GLOBAL, PATHS.gitconfig);
+  assert.equal(last[2].env.GIT_CONFIG_NOSYSTEM, "1");
+  assert.equal(last[2].env.HOME, ctx.home);
+});
+
+// B-1 fix: `git lfs install --local` is the first command after
+// the clone. On the runtime image (no git-lfs package) it exits
+// with `git: 'lfs' is not a git command` and throws. The pre-fix
+// code let the throw propagate out of cloneRepo, aborting every
+// review before the BOOP-201 fallback path could fire. The fix
+// wraps the call in a try/catch that logs and proceeds; the
+// subsequent lfsPathsFromDiff call decides whether to do a full
+// pull or skip entirely.
+test("cloneRepo continues when `git lfs install --local` fails (B-1, git-lfs not installed)", async () => {
+  const logs: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
+  const deps = makeDeps({
+    log: (stage, msg, extra) => logs.push({ stage, msg, extra }),
+  });
+  const ctx = makeCtx();
+  const origExec = deps.execFile;
+  let callIdx = 0;
+  const failingInstallExec = async (...args) => {
+    const i = callIdx++;
+    if (i === 1) {
+      // Record the failing call before throwing so the test
+      // can still inspect it in deps.execFile.calls (the mock
+      // would otherwise miss it because the throw happens
+      // before the wrapped fn gets a chance to push the call).
+      origExec.calls.push(args);
+      throw new Error("git: 'lfs' is not a git command");
+    }
+    return origExec(...args);
+  };
+  failingInstallExec.calls = origExec.calls;
+  deps.execFile = failingInstallExec;
+  // Must NOT throw — the failure is logged and the clone
+  // continues to fetch + checkout + LFS lookup.
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  // The install failure is logged so the operator chasing
+  // "why is LFS not working on this image?" sees the answer.
+  assert.ok(
+    logs.some(
+      (l) => l.stage === "clone" && /git lfs install --local failed/.test(l.msg),
+    ),
+    `expected a "git lfs install --local failed" log line, got ${JSON.stringify(logs)}`,
+  );
+  // The clone, fetch, checkout, and diff calls all still ran.
+  const callArgs = deps.execFile.calls.map((c) => c[1]);
+  assert.ok(
+    callArgs.some((a) => a.includes("clone")),
+    "expected a `git clone ...` call",
+  );
+  assert.ok(
+    callArgs.some((a) => a.includes("fetch")),
+    "expected a `git fetch ...` call",
+  );
+  assert.ok(
+    callArgs.some((a) => a.includes("checkout")),
+    "expected a `git checkout ...` call",
+  );
+});
+
+// B-2 fix: when the lfs install guard fires (B-1) the clone
+// continues, lfsPathsFromDiff returns [] (no LFS paths in the
+// default mock), and the runner skips the LFS pull. The point
+// of the test is the contract: a non-LFS repo must NOT abort
+// even though the install call failed. The pre-fix code threw
+// out of cloneRepo on the install failure regardless of whether
+// the diff had any LFS paths.
+test("cloneRepo skips LFS pull cleanly when install fails and diff has no LFS paths (B-1 + B-2)", async () => {
+  const deps = makeDeps();
+  const ctx = makeCtx();
+  const origExec = deps.execFile;
+  let callIdx = 0;
+  const failingInstallExec = async (...args) => {
+    const i = callIdx++;
+    if (i === 1) {
+      // Record-then-throw so the failing install attempt is
+      // visible in deps.execFile.calls (the default mock
+      // records via origExec, which is bypassed on the throw
+      // path).
+      origExec.calls.push(args);
+      throw new Error("git: 'lfs' is not a git command");
+    }
+    return origExec(...args);
+  };
+  failingInstallExec.calls = origExec.calls;
+  deps.execFile = failingInstallExec;
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  // The default mock execFile returns stdout="" for every call,
+  // so `git diff --name-only` enumerates zero paths and the
+  // runner short-circuits the LFS pull. The total call count
+  // is therefore clone=0, lfs install=1 (failing), fetch=2,
+  // checkout=3, diff=4 — exactly 5 calls, no `git lfs ls-files`
+  // and no `git lfs pull --include=...`.
+  assert.equal(deps.execFile.calls.length, 5);
+  // Exactly one `git lfs` call: the failing install attempt.
+  // No `git lfs ls-files` / `git lfs pull --include=...`.
+  const lfsCalls = deps.execFile.calls.filter((c) => c[1][0] === "lfs");
+  assert.equal(lfsCalls.length, 1, "expected exactly the install attempt");
+  assert.deepEqual(lfsCalls[0][1], ["lfs", "install", "--local"]);
 });
 
 // --- E2E credential helper regression (QUB-116) ------------------------

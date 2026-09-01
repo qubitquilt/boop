@@ -150,12 +150,31 @@ export async function cloneRepo(
   // filters cannot leak into the next Job's clone or the runner
   // pod's other working trees. Runs after the clone so .git exists
   // and `git lfs install` has somewhere to land the config entries.
+  //
+  // B-1 fix: guard the install call. The runtime image does not
+  // ship git-lfs (`apt-get install ... ca-certificates git libffi8
+  // libssl3 zlib1g` in apps/runner/Dockerfile:397), so
+  // `git lfs install --local` exits with `git: 'lfs' is not a git
+  // command`. The throw propagates out of cloneRepo and aborts
+  // every review before the BOOP-201 fallback path can fire. The
+  // scoped pull's catch block already anticipates "git lfs is not
+  // installed" — the install call must reach that fallback rather
+  // than abort the clone. We catch ENOENT-style failures and any
+  // spawn error, log a warning, and let the lfsPathsFromDiff
+  // fallback below decide whether to do a full pull.
   log("clone", "registering LFS filters (--local)", { dir: paths.repoDir });
-  await execFile(
-    "git",
-    ["lfs", "install", "--local"],
-    { env: gitEnv, cwd: paths.repoDir, timeout: 60_000 },
-  );
+  try {
+    await execFile(
+      "git",
+      ["lfs", "install", "--local"],
+      { env: gitEnv, cwd: paths.repoDir, timeout: 60_000 },
+    );
+  } catch (err) {
+    log("clone", "git lfs install --local failed (git-lfs likely missing); proceeding without LFS filters", {
+      dir: paths.repoDir,
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
 
   const fetchRefs: string[] = [baseRef, headSha];
   if (ctx.previousHeadSha) {
@@ -203,14 +222,14 @@ export async function cloneRepo(
       paths.repoDir,
       `${baseRef}...${headSha}`,
       execFile,
-      { env: gitEnv },
+      { env: gitEnv, log },
     );
   } catch (err) {
     log("clone", "LFS path lookup failed; falling back to full pull", {
       dir: paths.repoDir,
       err: String(err instanceof Error ? err.message : err),
     });
-    await pullLfsAll(paths.repoDir, execFile, { env: gitEnv, timeoutMs: lfsTimeoutMs, log });
+    await pullLfsAll(paths.repoDir, execFile, { env: gitEnv, timeoutMs: lfsTimeoutMs, log, warn: log });
     return;
   }
   if (lfsPaths.length === 0) {

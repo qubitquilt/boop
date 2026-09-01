@@ -48,8 +48,8 @@ ARG BUN_VERSION=1.3.14
 # source tarball because no maintained prebuilt is available
 # (the ruby-build image ships an Ubuntu chroot, too heavy for
 # the runner). Go / Java / Rust use the official prebuilts.
-ARG PYTHON_VERSION=3.12.6
-ARG PYTHON_DATE=20240809
+ARG PYTHON_VERSION=3.12.14
+ARG PYTHON_DATE=20260825
 ARG PYTHON_SHA256_ARM64=70162d3fa61a7bf52a9f098ad6f46046f9813ab50e0d2b3cfeb81ee1bad78f1c
 # BOOP-203: amd64 toolchain pins are intentionally absent — the
 # build-runner.yaml workflow builds linux/arm64 only (the
@@ -246,14 +246,16 @@ RUN set -eux; \
     /opt/toolchains/go/bin/go version; \
     rm -f /tmp/go.tar.gz
 
-# Ruby 3.3 (source tarball from cache.ruby-lang.org). No
-# maintained arm64 prebuilt is available; the runtime stage
-# compiles the source tree (with libffi8 + libssl3 + zlib1g
-# installed by the runtime stage). The source tarball (~21 MB)
-# is on par with the JDK prebuilt; the compile step adds ~2
-# minutes to the runtime image build but keeps the runtime
-# image self-contained without an extra RUN step inside the
-# runner pod.
+# Ruby 3.3 (source tarball from cache.ruby-lang.org). The
+# source is downloaded but NOT compiled — no maintained arm64
+# prebuilt is available, and the runtime image does not include
+# the gcc / make / -dev packages needed to compile from source
+# (the image intentionally stays slim). The tarball is unpacked
+# for completeness so a future ticket (BOOP-301) can wire a
+# prebuilt by replacing this block; the bin-dir symlink below
+# deliberately omits `ruby` so a missing binary fails the build
+# loudly instead of producing a silent `command not found` at
+# review time.
 RUN set -eux; \
     if [ "${TARGETARCH:-arm64}" != "arm64" ]; then \
         echo "BOOP-203: arm64-only toolchains (TARGETARCH=${TARGETARCH} not supported)" >&2; \
@@ -303,14 +305,19 @@ RUN set -eux; \
 # Symlink the per-language entrypoints into /opt/toolchains/bin so
 # a single PATH entry covers every language. The symlinks do NOT
 # shadow /opt/node/bin / /usr/bin — each symlink targets the
-# versioned binary directly. ruby is a placeholder until the
-# runtime stage compiles the source tree.
+# versioned binary directly. Ruby is omitted: the runtime image
+# does not compile the source tree (no gcc / make / -dev
+# packages), so `ruby` would be a dangling symlink and any
+# `bundle exec rspec` would fail with `command not found` at
+# review time. Failing the build at the symlink step (rather
+# than masking it with `|| true`) makes the gap visible before
+# the image reaches production; see BOOP-301 for the prebuilt
+# Ruby follow-up.
 RUN set -eux; \
     mkdir -p /opt/toolchains/bin; \
     ln -sf /opt/toolchains/python/bin/python3 /opt/toolchains/bin/python3; \
     ln -sf /opt/toolchains/python/bin/pip3    /opt/toolchains/bin/pip3; \
     ln -sf /opt/toolchains/go/bin/go         /opt/toolchains/bin/go; \
-    ln -sf /opt/toolchains/ruby/bin/ruby      /opt/toolchains/bin/ruby 2>/dev/null || true; \
     ln -sf /opt/toolchains/jdk/bin/java      /opt/toolchains/bin/java; \
     ln -sf /opt/toolchains/jdk/bin/javac     /opt/toolchains/bin/javac; \
     ln -sf /opt/toolchains/rust/bin/cargo    /opt/toolchains/bin/cargo; \
@@ -384,16 +391,17 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
-        # BOOP-203: libffi8 + libssl3 + zlib1g are the runtime
-        # libs the toolchains need. The Ruby source tree in
-        # /opt/toolchains/ruby is shipped source-only (no
-        # prebuilt available); the source is NOT compiled in
-        # the runtime image (no gcc / make / -dev packages here
-        # to keep the image small). Ruby is omitted from the
-        # bin-dir symlink list and the entry-point sanity check
-        # below; a future ticket can wire a prebuilt Ruby
-        # (the chruby / omnibus style prebuilts are 200+ MB;
-        # see BOOP-301 / CVE-scan follow-ups).
+        # BOOP-203: git-lfs is intentionally NOT installed here —
+        # the runner image ships without the git-lfs binary and
+        # cloneRepo tolerates that path (B-1 fix). libffi8 +
+        # libssl3 + zlib1g are kept for the BOOP-301 prebuilt
+        # Ruby follow-up; today they are unused weight, but the
+        # follow-up ticket needs them and they are small. Ruby
+        # is omitted from the bin-dir symlink list and the
+        # entry-point sanity check below; a future ticket
+        # (BOOP-301) can wire a prebuilt Ruby (the chruby /
+        # omnibus style prebuilts are 200+ MB; see BOOP-301 /
+        # CVE-scan follow-ups).
         ca-certificates git libffi8 libssl3 zlib1g \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node  /opt/node /opt/node
