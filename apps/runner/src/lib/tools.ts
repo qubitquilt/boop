@@ -53,6 +53,7 @@ import path from "node:path";
 import { tool } from "@openrouter/agent";
 import { z } from "zod";
 import { reviewRange } from "./security.ts";
+import { isSetupManifestPath } from "./setup.ts";
 import type { Ctx, Deps, ExecFileLike, FsLike } from "../types.ts";
 
 export const RUN_COMMAND_TIMEOUT_MS = 60_000;
@@ -255,6 +256,18 @@ async function readRepoFile(
   capBytes: number,
 ): Promise<{ path: string; content: string; truncated: boolean; totalBytes: number }> {
   const resolved = resolveInsideRepo(repoDir, p);
+  // BOOP-202: the setup manifest lives at `.boop/setup.yaml` and
+  // is the runner's per-Job contract for setup steps + tests. A
+  // prompt-injected PR must not be able to read it back to the
+  // LLM (a hostile PR could otherwise feed the model a
+  // manifest-shaped payload that the runner had not seen, or
+  // read the runner's actual manifest to craft a follow-up
+  // payload). The denylist runs after the path-traversal guard
+  // so a path like `../.boop/setup.yaml` still gets caught by
+  // resolveInsideRepo first.
+  if (isSetupManifestPath(resolved, repoDir)) {
+    throw new Error("path is on the read_file denylist (setup manifest)");
+  }
   const data = await fs.readFile(resolved, "utf8");
   const text = String(data || "");
   if (text.length > capBytes) {

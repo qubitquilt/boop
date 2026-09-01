@@ -60,12 +60,24 @@ function fakeFs() {
       if (typeof p === "string" && p.endsWith("/agents/ste-polisher.md")) {
         return fakePolisherSystemPrompt;
       }
+      // F-3 fix: the integration-test mock now mirrors the
+      // "manifest not staged" boot state with a real ENOENT
+      // code, so loadSetupManifest's narrower ENOENT-only
+      // fallback matches. Throwing a generic Error here would
+      // now propagate out of loadSetupManifest (the F-3 fix
+      // distinguishes ENOENT from other read errors) and break
+      // every integration test that runs without a staged
+      // manifest.
+      if (typeof p === "string" && p.endsWith("/.boop/setup.yaml")) {
+        throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+      }
       throw new Error(`unexpected read: ${p}`);
     },
     rm: async () => {},
     mkdir: async () => {},
     writeFile: async () => {},
     unlink: async () => {},
+    stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
   };
 }
 

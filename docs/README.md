@@ -60,6 +60,10 @@ The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,
 authoritative for component-level details; the docs in this directory are the
 cross-component, end-to-end view.
 
+Retrospectives for past BoopPr runs live in [`retros/`](./retros/README.md).
+A retro captures what BoopPr saw, what got fixed, what slipped through,
+and any contract or process change implied.
+
 ## Key concepts
 
 - **Two services, one pipeline.** `boop-receiver` validates GitHub webhooks

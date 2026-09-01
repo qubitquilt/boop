@@ -1,4 +1,4 @@
-// Git plumbing: credential file, gitconfig, shallow clone.
+// Git plumbing: credential file, gitconfig, shallow clone, LFS.
 //
 // `cloneRepo` is the side-effecting workhorse. It uses a
 // git-credential "store" file + gitconfig pair (both 0600 and
@@ -14,6 +14,7 @@
 // refnames have already been regex-validated by the caller.
 
 import { assertSafeRef, assertSafeSha } from "./security.ts";
+import { lfsPathsFromDiff, pullLfsPaths, pullLfsAll } from "./lfs.ts";
 import type { Ctx, CleanupRegistry, Deps, FsLike, ExecFileLike } from "../types.ts";
 
 export function createCleanupRegistry(opts: { errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void }): CleanupRegistry {
@@ -143,6 +144,38 @@ export async function cloneRepo(
     await postStatus("clone");
   }
 
+  // BOOP-200: register LFS smudge / clean filters scoped to this
+  // clone. `--local` writes to .git/config (the repo-local config)
+  // instead of touching the system or global gitconfig, so the
+  // filters cannot leak into the next Job's clone or the runner
+  // pod's other working trees. Runs after the clone so .git exists
+  // and `git lfs install` has somewhere to land the config entries.
+  //
+  // B-1 fix: guard the install call. The runtime image does not
+  // ship git-lfs (`apt-get install ... ca-certificates git libffi8
+  // libssl3 zlib1g` in apps/runner/Dockerfile:397), so
+  // `git lfs install --local` exits with `git: 'lfs' is not a git
+  // command`. The throw propagates out of cloneRepo and aborts
+  // every review before the BOOP-201 fallback path can fire. The
+  // scoped pull's catch block already anticipates "git lfs is not
+  // installed" — the install call must reach that fallback rather
+  // than abort the clone. We catch ENOENT-style failures and any
+  // spawn error, log a warning, and let the lfsPathsFromDiff
+  // fallback below decide whether to do a full pull.
+  log("clone", "registering LFS filters (--local)", { dir: paths.repoDir });
+  try {
+    await execFile(
+      "git",
+      ["lfs", "install", "--local"],
+      { env: gitEnv, cwd: paths.repoDir, timeout: 60_000 },
+    );
+  } catch (err) {
+    log("clone", "git lfs install --local failed (git-lfs likely missing); proceeding without LFS filters", {
+      dir: paths.repoDir,
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
+
   const fetchRefs: string[] = [baseRef, headSha];
   if (ctx.previousHeadSha) {
     fetchRefs.push(assertSafeSha("PR_PREVIOUS_HEAD_SHA", ctx.previousHeadSha));
@@ -166,4 +199,46 @@ export async function cloneRepo(
     ],
     { env: gitEnv, cwd: paths.repoDir },
   );
+
+  // BOOP-201: scope the LFS pull to the diff's LFS paths. The
+  // full pull from BOOP-200 wastes bandwidth on every review —
+  // a 15 GB LFS monorepo transferred its full object set even
+  // when the diff only touched ten paths.
+  //
+  // `lfsPathsFromDiff` enumerates `git diff --name-only <range>`
+  // and filters each path through `git lfs ls-files --`. If that
+  // lookup throws (typically because `git lfs` is not installed
+  // in the runner image, which is the case for non-LFS repos),
+  // fall back to a full pull. The fallback logs a warning so
+  // the operator notices.
+  log("clone", "enumerating LFS paths in diff", {
+    dir: paths.repoDir,
+    range: `${baseRef}...${headSha}`,
+  });
+  const lfsTimeoutMs = 10 * 60 * 1000;
+  let lfsPaths: string[];
+  try {
+    lfsPaths = await lfsPathsFromDiff(
+      paths.repoDir,
+      `${baseRef}...${headSha}`,
+      execFile,
+      { env: gitEnv, log },
+    );
+  } catch (err) {
+    log("clone", "LFS path lookup failed; falling back to full pull", {
+      dir: paths.repoDir,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    await pullLfsAll(paths.repoDir, execFile, { env: gitEnv, timeoutMs: lfsTimeoutMs, log, warn: log });
+    return;
+  }
+  if (lfsPaths.length === 0) {
+    log("clone", "skipping LFS pull (no LFS paths in diff)", { dir: paths.repoDir });
+    return;
+  }
+  await pullLfsPaths(paths.repoDir, lfsPaths, execFile, {
+    env: gitEnv,
+    timeoutMs: lfsTimeoutMs,
+    log,
+  });
 }

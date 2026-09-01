@@ -58,6 +58,13 @@ import {
   runExperts,
 } from "./experts.ts";
 import { cloneRepo } from "./git.ts";
+import {
+  availableTestsMessage,
+  loadSetupManifest,
+  runSetup,
+  type SetupManifest,
+} from "./setup.ts";
+import { stat as fsStat } from "node:fs/promises";
 import { killFilter } from "./kill_filter.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import { reconcileSummary } from "./summary_reconcile.ts";
@@ -685,6 +692,24 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
     dir: deps.paths.repoDir,
     sha: ctx.prHeadSha,
   });
+  // BOOP-202: read .boop/setup.yaml at clone time, then run the
+  // declared setup steps with cache invalidation on
+  // cache_key_files mtime+size. The manifest (and its test[]
+  // list) is attached to state so the narrate sub-stage can
+  // render the <available-tests> block the model picks from.
+  state.setupManifest = await loadSetupManifest(
+    deps.paths.repoDir,
+    deps.fs,
+    deps.errlog,
+  );
+  await runSetup(state.setupManifest, {
+    fs: deps.fs,
+    execFile: deps.execFile,
+    stat: deps.fs.stat ?? fsStat,
+    repoDir: deps.paths.repoDir,
+    log: deps.log,
+    errlog: deps.errlog,
+  });
 }
 
 async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
@@ -1017,12 +1042,23 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // refuse. The 2026-08-28 qubitquilt/boop#214 incident is the
   // canonical failure: narrator saw a 197-char apology, made 1–2
   // tool calls, and exited without the structured block.
-  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0 || walkthroughIsPlaceholder
+  //
+  // BOOP-202: also inject the pre-rendered <available-tests>
+  // block from the setup manifest. Empty string when the
+  // manifest declares no tests; non-empty -> the prompt builder
+  // inlines the block so the model knows which tests are wired
+  // up via run_command. The block lives on a copy of ctx (the
+  // shared Ctx is not mutated).
+  const availableTests = state.setupManifest
+    ? availableTestsMessage(state.setupManifest)
+    : "";
+  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0 || walkthroughIsPlaceholder || availableTests
     ? {
         ...ctx,
         priorFindingsBlock: priorBlock,
         coverageGaps,
         walkthroughIsPlaceholder,
+        availableTests,
       }
     : ctx;
   if (typeof overrides.runOpenCodeSkill === "function") {

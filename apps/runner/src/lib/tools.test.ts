@@ -450,6 +450,48 @@ test("read_file propagates ENOENT from fs.readFile", async () => {
   );
 });
 
+// --- read_file denylist (BOOP-202) -------------------------------------
+
+test("read_file rejects the setup manifest `.boop/setup.yaml` (BOOP-202)", async () => {
+  // The runner reads `.boop/setup.yaml` once at boot to derive
+  // setup steps + tests. The LLM tool surface must NOT be able
+  // to read the manifest back to the model — a prompt-injected
+  // PR could otherwise craft a follow-up payload that the
+  // runner has not seen, or read the runner's actual manifest
+  // to learn which setup steps fire. The denylist sits after
+  // the path-traversal guard so a `../.boop/setup.yaml` is
+  // caught by resolveInsideRepo first.
+  const fs = makeFsFake({
+    "/work/repo/.boop/setup.yaml": "version: 1\nsetup: []\ntest: []\n",
+  });
+  const tools = buildTools({ fs });
+  await assert.rejects(
+    () =>
+      findTool(tools, "read_file").execute({
+        path: ".boop/setup.yaml",
+      }),
+    /read_file denylist/,
+  );
+});
+
+test("read_file still allows other files under .boop/ (BOOP-202)", async () => {
+  // The denylist is scoped to exactly `.boop/setup.yaml`; a
+  // repo's other .boop/ files (config, prompts, fixtures) must
+  // remain readable. The isSetupManifestPath predicate
+  // normalises the path to the canonical `.boop/setup.yaml` so
+  // a sibling like `.boop/setup.yaml.bak` or a nested
+  // `.boop/sub/setup.yaml` does NOT match.
+  const fs = makeFsFake({
+    "/work/repo/.boop/prompts/foo.md": "hello",
+    "/work/repo/.boop/setup.yaml.bak": "version: 1\nsetup: []\ntest: []\n",
+  });
+  const tools = buildTools({ fs });
+  const out = await findTool(tools, "read_file").execute({
+    path: ".boop/prompts/foo.md",
+  });
+  assert.equal(out.content, "hello");
+});
+
 // --- git_diff execute ------------------------------------------------
 
 test("git_diff runs `git diff <range>` in repoDir", async () => {
