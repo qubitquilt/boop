@@ -20,16 +20,31 @@ The receiver serves three endpoints for the artifact pipeline:
   Wraps `minio-go` (RustFS is S3-compatible). Reads
   `RUSTFS_ENDPOINT`, `RUSTFS_ACCESS_KEY`, `RUSTFS_SECRET_KEY`
   from the env. The client is process-wide, lazily initialized
-  on first use.
+  on first use. Endpoint URL strips any trailing slash and
+  forces HTTPS-or-bare-HTTP per the env value; the receiver
+  does not negotiate TLS termination (Traefik handles that
+  upstream).
 - 221b: add `PresignPutUpload(ctx, key, ttl, retention)` and
   `PresignGetDownload(ctx, key, ttl)` in
   `apps/receiver/internal/artifacts/presign.go`. PUT URLs
-  carry the Object Lock headers (BOOP-220c). GET URLs have a
-  5-minute TTL by default; PUT URLs default to 15 minutes.
+  carry the Object Lock headers (`x-amz-object-lock-mode:
+  COMPLIANCE` and
+  `x-amz-object-lock-retain-until-date: <RFC3339>`) so each
+  uploaded artifact gets its own retention window, not the
+  bucket's default. GET URLs have a 5-minute TTL by default;
+  PUT URLs default to 15 minutes. The `retention` argument
+  defaults to the BOOP-220 bucket's default retention
+  (read from the same ConfigMap, surfaced as
+  `RUSTFS_BUCKET_RETENTION_DAYS` at receiver startup) but a
+  per-artifact override is allowed (the run detail page
+  can pin a longer retention for compliance audits).
 - 221c: add `apps/receiver/internal/webhook/artifacts.go`
   with the three handlers. All gate on `checkJobToken`
   (BOOP-213). Key naming convention:
   `<tenantID>/<owner>-<name>/<jobName>/<artifactKind>/<filename>`.
+  The `<tenantID>` segment is the BOOP-210 tenant slug;
+  `<artifactKind>` is one of `prompt`, `response`, `diff`,
+  `tool_invocation`, `telemetry`.
 - 221d: add the `artifacts` table to the store: `run_id`,
   `kind` (`prompt`, `response`, `diff`, `tool_invocation`,
   `telemetry`), `s3_key`, `size_bytes`, `sha256`,
@@ -49,7 +64,9 @@ The receiver serves three endpoints for the artifact pipeline:
 - `apps/receiver/internal/store/migrations.go` (artifacts
   table)
 - `apps/receiver/internal/store/artifacts.go` (new helpers)
-- `apps/receiver/cmd/receiver/main.go` (route registration)
+- `apps/receiver/cmd/receiver/main.go` (route registration
+  + read `RUSTFS_BUCKET_RETENTION_DAYS` from the same
+  ConfigMap BOOP-220 writes)
 
 ## Exit criterion
 
@@ -60,7 +77,8 @@ body to it; then POSTs to
 `/api/runs/<jobName>/artifacts/index` with the key + sha256.
 The row lands in the artifacts table.
 `mc stat local/boop-artifacts/<tenant>/<repo>/<jobName>/prompt.json`
-shows the object exists and has a retention date 90 days out.
+shows the object exists and has a retention date matching the
+bucket's default (or the per-artifact override when supplied).
 The presign-get endpoint returns a working URL that downloads
 the same bytes.
 
@@ -71,3 +89,21 @@ the same bytes.
 ## Stack slot
 
 13.
+
+## Note
+
+Object Lock retention is per-artifact, not just per-bucket.
+The receiver reads the bucket default from the BOOP-220
+ConfigMap (`RUSTFS_BUCKET_RETENTION_DAYS`) at startup and
+applies it to every presigned PUT URL. A per-artifact override
+is allowed (the run detail page may pin a longer retention
+for compliance audits); the override must be a multiple of
+24 hours (Compliance mode rejects non-multiple-day
+retentions). This is the same shape as BOOP-213's per-Job
+HMAC tokens — bucket-level default, per-call override,
+server-side enforcement.
+
+Key naming uses the BOOP-210 tenant slug (not the GitHub
+`installation_id`) because the dashboard groups artifacts by
+tenant. A tenant's slug is stable across installs and
+matches what the tenant UI shows.
