@@ -197,6 +197,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // BOOP-215: when the receiver has provisioned a tenant
+  // PVC for this repo (BOOP-214), tenantRepo is the
+  // "(tenant_id, owner, name)" triple and repoMountPath is
+  // the on-PVC subpath (e.g. "acme/alpha/boop"). The
+  // runner uses the PVC as a working-tree cache: the
+  // first review pays the clone cost (empty-PVC
+  // fallback), every subsequent review pays only the
+  // fetch + scoped LFS pull. Empty tenantRepo means the
+  // legacy clone-only path (a single-tenant cluster
+  // without BOOP-214 onboarded repos).
+  tenantRepo: string | null;
+  repoMountPath: string | null;
   // Per-call timeout overrides (Q1 2026 "let it fly"): the
   // defaults below are generous for production; operators
   // can tighten via the matching BOOP_*_TIMEOUT_MS env var.
@@ -306,6 +318,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     dashboardUrl: env.BOOP_DASHBOARD_URL || null,
     dashboardToken: env.BOOP_DASHBOARD_TOKEN || null,
     jobName: env.BOOP_JOB_NAME || null,
+    // BOOP-215: tenantRepo + repoMountPath. Empty when
+    // the receiver does not provision a tenant PVC (the
+    // single-tenant / dev-cluster path). A present
+    // tenantRepo switches cloneRepo to the cached
+    // branch; repoMountPath is the on-PVC subpath the
+    // runner `cd`s into before `git fetch`.
+    tenantRepo: env.BOOP_TENANT_REPO || null,
+    repoMountPath: env.BOOP_REPO_MOUNT_PATH || null,
     // QUB-110: parent-run id. Set by the receiver's
     // re-run jobbuilder when this Job is a re-run
     // of an earlier run. The runner uses it to

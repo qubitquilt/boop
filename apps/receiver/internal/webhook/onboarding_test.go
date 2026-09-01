@@ -3,6 +3,8 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -35,8 +37,9 @@ func newOnboardingHandler(t *testing.T) (*Handler, *fake.Clientset) {
 			JobImage:        "ghcr.io/qubitquilt/boop-runner:dev",
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		store: s,
-		kube:  kube,
+		store:  s,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 	}, kube
 }
 
