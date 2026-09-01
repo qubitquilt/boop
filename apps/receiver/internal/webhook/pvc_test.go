@@ -252,8 +252,10 @@ func TestBuildJob_LegacyEmptyDir(t *testing.T) {
 	}
 }
 
-// BOOP-215: resolveTenantPVC happy path — tenant + repo
-// row present + ready.
+// BOOP-215: resolveTenantPVCLease happy path — tenant
+// + repo row present + ready. BOOP-216 widened the
+// return shape to also carry the Lease name; the PVC +
+// subPath fields stay the same.
 func TestResolveTenantPVC_HappyPath(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
 	appID := int64(12345)
@@ -273,17 +275,21 @@ func TestResolveTenantPVC_HappyPath(t *testing.T) {
 	if err := h.store.MarkOnboardingState(ctx, "acme", "alpha", "boop", store.OnboardingReady); err != nil {
 		t.Fatalf("mark ready: %v", err)
 	}
-	pvc, subPath := h.resolveTenantPVC(ctx, 12345, "alpha", "boop")
+	pvc, subPath, lease := h.resolveTenantPVCLease(ctx, 12345, "alpha", "boop")
 	if pvc == "" {
 		t.Fatal("pvc empty; expected boop-acme-alpha-boop")
 	}
 	if subPath != "acme/alpha-boop" {
 		t.Errorf("subPath = %q, want acme/alpha-boop", subPath)
 	}
+	if lease != "boop-acme-alpha-boop-lock" {
+		t.Errorf("lease = %q, want boop-acme-alpha-boop-lock", lease)
+	}
 }
 
 // BOOP-215: a tenant_repo row exists but onboarding_state
-// is not "ready". resolveTenantPVC returns empty strings.
+// is not "ready". resolveTenantPVCLease returns empty
+// strings.
 func TestResolveTenantPVC_NotReady(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
 	appID := int64(12345)
@@ -300,11 +306,11 @@ func TestResolveTenantPVC_NotReady(t *testing.T) {
 	if _, err := h.OnboardTenantRepo(ctx, "acme", "alpha", "boop"); err != nil {
 		t.Fatalf("onboard: %v", err)
 	}
-	// onboarding_state is "provisioning" — resolveTenantPVC
+	// onboarding_state is "provisioning" — resolveTenantPVCLease
 	// must return empty.
-	pvc, subPath := h.resolveTenantPVC(ctx, 12345, "alpha", "boop")
-	if pvc != "" || subPath != "" {
-		t.Errorf("pvc = %q, subPath = %q; want both empty (state != ready)", pvc, subPath)
+	pvc, subPath, lease := h.resolveTenantPVCLease(ctx, 12345, "alpha", "boop")
+	if pvc != "" || subPath != "" || lease != "" {
+		t.Errorf("pvc = %q, subPath = %q, lease = %q; want all empty (state != ready)", pvc, subPath, lease)
 	}
 }
 
@@ -326,9 +332,9 @@ func TestResolveTenantPVC_TenantRepoMissing(t *testing.T) {
 	}
 	// No OnboardTenantRepo call — tenant_repo row does
 	// not exist.
-	pvc, subPath := h.resolveTenantPVC(ctx, 12345, "alpha", "boop")
-	if pvc != "" || subPath != "" {
-		t.Errorf("pvc = %q, subPath = %q; want both empty", pvc, subPath)
+	pvc, subPath, lease := h.resolveTenantPVCLease(ctx, 12345, "alpha", "boop")
+	if pvc != "" || subPath != "" || lease != "" {
+		t.Errorf("pvc = %q, subPath = %q, lease = %q; want all empty", pvc, subPath, lease)
 	}
 }
 
@@ -336,9 +342,9 @@ func TestResolveTenantPVC_TenantRepoMissing(t *testing.T) {
 func TestResolveTenantPVC_UnknownInstallation(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
 	ctx := context.Background()
-	pvc, subPath := h.resolveTenantPVC(ctx, 99999, "alpha", "boop")
-	if pvc != "" || subPath != "" {
-		t.Errorf("pvc = %q, subPath = %q; want both empty", pvc, subPath)
+	pvc, subPath, lease := h.resolveTenantPVCLease(ctx, 99999, "alpha", "boop")
+	if pvc != "" || subPath != "" || lease != "" {
+		t.Errorf("pvc = %q, subPath = %q, lease = %q; want all empty", pvc, subPath, lease)
 	}
 }
 
@@ -349,9 +355,9 @@ func TestResolveTenantPVC_StoreDisabled(t *testing.T) {
 		store:  nil,
 		logger: slogDiscard(),
 	}
-	pvc, subPath := h.resolveTenantPVC(context.Background(), 1, "alpha", "boop")
-	if pvc != "" || subPath != "" {
-		t.Errorf("pvc = %q, subPath = %q; want both empty", pvc, subPath)
+	pvc, subPath, lease := h.resolveTenantPVCLease(context.Background(), 1, "alpha", "boop")
+	if pvc != "" || subPath != "" || lease != "" {
+		t.Errorf("pvc = %q, subPath = %q, lease = %q; want all empty", pvc, subPath, lease)
 	}
 }
 

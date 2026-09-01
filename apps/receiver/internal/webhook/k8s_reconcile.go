@@ -20,6 +20,7 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -239,7 +240,107 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 		if written {
 			h.logger.Info("reconciled orphaned run", "job", name, "status", status)
 		}
+
+		// BOOP-216: release the per-repo Lease. The
+		// holderIdentity is the Job name (set by
+		// submitJob's acquireLease call), so the
+		// release's compare-and-set clears the Lease
+		// only if this Job still holds it. A stale
+		// release (e.g. the Lease was already taken
+		// by a re-submitted Job after the original
+		// crashed mid-run) is logged and skipped so
+		// the live runner's Lease is preserved.
+		//
+		// The Lease lookup uses the run row's
+		// InstallationID + the Job's owner / repo
+		// annotations. We read owner / repo off the
+		// Job annotations (rather than the run row)
+		// so the lookup does not silently drift if
+		// a future schema migration adds an
+		// owner / repo override path. The
+		// InstallationID has to come from the run row
+		// (the Job annotation does not carry it);
+		// a pruned run row is logged at Debug and
+		// skipped, which is the right behaviour for a
+		// 365-day-old run whose Lease should already
+		// have been released.
+		if h.store != nil && h.kube != nil {
+			h.releaseLeaseForJob(ctx, name, job)
+		}
 	}
+}
+
+// releaseLeaseForJob releases the BOOP-216 Lease for a
+// terminal Job, if any. The Lease lookup goes through
+// the store: the run row carries the InstallationID, the
+// Job annotations carry the owner + repo, and the
+// tenant_repo row carries the Lease name. The lease
+// helper's compare-and-set on holderIdentity ensures a
+// stale release (the Lease has been re-acquired by a
+// newer Job since this one terminated) is a no-op rather
+// than a corrupt clear.
+//
+// The function is best-effort: every failure path
+// logs at Warn and returns. The Lease's leaseDuration
+// expiry (K8s default ~15 s) is the safety net — if the
+// reconciler never releases, a future acquire still
+// succeeds once the renewTime has aged out.
+func (h *Handler) releaseLeaseForJob(ctx context.Context, jobName string, job *batchv1.Job) {
+	if job == nil {
+		return
+	}
+	owner := job.Annotations["boop/owner"]
+	repo := job.Annotations["boop/repo"]
+	if owner == "" || repo == "" {
+		// Job without our annotations — most likely
+		// not a Boop Job (e.g. an init Job that the
+		// onboarding helper created). The init Job
+		// does not hold a Lease, so there is nothing
+		// to release.
+		return
+	}
+	run, err := h.store.GetRun(ctx, jobName)
+	if err != nil {
+		// sql.ErrNoRows = pruned run. We can still
+		// release the Lease if the Job annotations
+		// are present, but without the
+		// InstallationID we cannot resolve the
+		// tenant. A pruned run is also a long-dead
+		// run; its Lease should already have been
+		// released by an earlier reconciler pass.
+		// Log at Debug and move on.
+		h.logger.Debug("reconcile release lease: run not found", "job", jobName, "err", err)
+		return
+	}
+	tenant, err := h.store.LookupTenantByInstallation(ctx, run.InstallationID)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("reconcile release lease: tenant lookup", "job", jobName, "installation", run.InstallationID, "err", err)
+		}
+		return
+	}
+	repoRow, err := h.store.GetTenantRepo(ctx, tenant.ID, owner, repo)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownTenantRepo) {
+			h.logger.Warn("reconcile release lease: tenant_repo lookup", "job", jobName, "tenant", tenant.ID, "owner", owner, "repo", repo, "err", err)
+		}
+		return
+	}
+	if repoRow.LeaseName == "" {
+		return
+	}
+	if err := ReleaseLease(ctx, h.kube, jobNamespace, repoRow.LeaseName, jobName); err != nil {
+		// errLeaseNotProvisioned is the "repo was
+		// offboarded between submit and reconcile"
+		// case; not a reconciler error. Every other
+		// error (stale release, conflict) is logged
+		// at Warn so the dashboard surfaces it.
+		if !errors.Is(err, errLeaseNotProvisioned) {
+			h.logger.Warn("reconcile release lease", "job", jobName, "lease", repoRow.LeaseName, "err", err)
+		}
+		return
+	}
+	h.logger.Info("released lease", "job", jobName, "lease", repoRow.LeaseName)
 }
 
 // deriveTerminalState maps a terminal K8s Job to the

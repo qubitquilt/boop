@@ -10,7 +10,9 @@ import (
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 
@@ -381,5 +383,269 @@ func TestFailureClassFromContainerState_Running(t *testing.T) {
 	})
 	if got != "" {
 		t.Errorf("got %q, want empty", got)
+	}
+}
+
+// BOOP-216: when a Job lands in a terminal state the
+// reconciler releases the BOOP-214 Lease the Job was
+// holding. The release uses holderIdentity
+// compare-and-set so a stale release from a re-submit
+// Job cannot drop the lock out from under a live
+// runner pod.
+func TestReconcileJobsOnce_ReleasesLeaseForTerminalJob(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+
+	st := openTestStore(t)
+	appID := int64(12345)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             "acme",
+		DisplayName:    "Acme",
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &appID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+
+	// Seed the Lease in the fake clientset, held by the
+	// Job we're about to reconcile.
+	runID := "boop-alpha-boop-1-aaaaaaa"
+	holder := runID
+	leaseObj := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "boop-acme-alpha-boop-lock",
+			Namespace: "dev-tools",
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: &holder,
+		},
+	}
+
+	// Seed the tenant_repo row so the reconciler's
+	// LookupTenantByInstallation + GetTenantRepo chain
+	// resolves to the Lease name.
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:  "acme",
+		Owner:     "alpha",
+		Name:      "boop",
+		PVCName:   "boop-acme-alpha-boop",
+		LeaseName: "boop-acme-alpha-boop-lock",
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	// Seed the run row so GetRun resolves to
+	// InstallationID.
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:             runID,
+		Owner:          "alpha",
+		Repo:           "boop",
+		PRNumber:       1,
+		CommitSHA:      "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: appID,
+		Status:         store.StatusRunning,
+		StartedAt:      now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "alpha", "boop", 1, "aaaaaaa", time.Hour)
+	job.Status.Succeeded = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	// Build the Handler against the seeded store +
+	// Lease. The Job object is also pre-seeded so
+	// reconcileJobsOnce's List picks it up.
+	objs := []runtime.Object{leaseObj, job}
+	kube := fake.NewSimpleClientset(objs...)
+	h := &Handler{
+		cfg:    Config{TargetNamespace: "dev-tools"},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+	h.reconcileJobsOnce(ctx)
+
+	// Lease holder is cleared.
+	got, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, "boop-acme-alpha-boop-lock", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if got.Spec.HolderIdentity != nil {
+		t.Errorf("holder = %v, want nil (Lease should be released)", got.Spec.HolderIdentity)
+	}
+}
+
+// BOOP-216: a stale release (the Lease has been
+// re-acquired by a different Job since this one
+// terminated) is a logged warning, NOT a Lease
+// mutation. The compare-and-set is the load-bearing
+// guard.
+func TestReconcileJobsOnce_StaleReleaseLeavesLeaseHeld(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+
+	st := openTestStore(t)
+	appID := int64(12345)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             "acme",
+		DisplayName:    "Acme",
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &appID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:  "acme",
+		Owner:     "alpha",
+		Name:      "boop",
+		PVCName:   "boop-acme-alpha-boop",
+		LeaseName: "boop-acme-alpha-boop-lock",
+	}); err != nil {
+		t.Fatalf("seed tenant_repo: %v", err)
+	}
+
+	runID := "boop-alpha-boop-1-stale-job"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:             runID,
+		Owner:          "alpha",
+		Repo:           "boop",
+		PRNumber:       1,
+		CommitSHA:      "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: appID,
+		Status:         store.StatusRunning,
+		StartedAt:      now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	// Lease is held by a different Job (a re-submit
+	// after the original crashed). The reconciler's
+	// release for runID must NOT mutate the Lease.
+	currentHolder := "boop-alpha-boop-2-fresher"
+	leaseObj := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "boop-acme-alpha-boop-lock",
+			Namespace: "dev-tools",
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: &currentHolder,
+		},
+	}
+
+	job := newJob(runID, "alpha", "boop", 1, "aaaaaaa", time.Hour)
+	job.Status.Failed = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:    batchv1.JobFailed,
+		Status:  corev1.ConditionTrue,
+		Reason:  "BackoffLimitExceeded",
+		Message: "exceeded",
+	}}
+
+	kube := fake.NewSimpleClientset([]runtime.Object{leaseObj, job}...)
+	h := &Handler{
+		cfg:    Config{TargetNamespace: "dev-tools"},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+	h.reconcileJobsOnce(ctx)
+
+	got, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, "boop-acme-alpha-boop-lock", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if got.Spec.HolderIdentity == nil || *got.Spec.HolderIdentity != currentHolder {
+		t.Errorf("holder = %v, want %s (Lease must not be mutated by stale release)", got.Spec.HolderIdentity, currentHolder)
+	}
+}
+
+// BOOP-216: the reconciler release path is a no-op
+// when the tenant_repo row is missing (a repo that was
+// offboarded between submit and reconcile). The Lease
+// is not in any tenant's namespace by the time the
+// reconciler sees it, so a release attempt would fail
+// anyway; the helper short-circuits to skip the
+// warning log.
+func TestReconcileJobsOnce_NoTenantRepoSkipsRelease(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+
+	st := openTestStore(t)
+	appID := int64(12345)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             "acme",
+		DisplayName:    "Acme",
+		Plan:           store.PlanSolo,
+		GitHubAppID:    &appID,
+		StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	// Note: NO UpsertTenantRepo call. The repo was
+	// offboarded before the Job finished.
+
+	runID := "boop-alpha-boop-1-offboarded"
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID:             runID,
+		Owner:          "alpha",
+		Repo:           "boop",
+		PRNumber:       1,
+		CommitSHA:      "aaaaaaa",
+		BaseRef:        "main",
+		InstallationID: appID,
+		Status:         store.StatusRunning,
+		StartedAt:      now.Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+
+	job := newJob(runID, "alpha", "boop", 1, "aaaaaaa", time.Hour)
+	job.Status.Succeeded = 1
+	job.Status.StartTime = ptrMeta(now.Add(-2 * time.Minute))
+	job.Status.CompletionTime = ptrMeta(now.Add(-30 * time.Second))
+	job.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	holder := runID
+	leaseObj := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "boop-acme-alpha-boop-lock",
+			Namespace: "dev-tools",
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity: &holder,
+		},
+	}
+
+	kube := fake.NewSimpleClientset([]runtime.Object{leaseObj, job}...)
+	h := &Handler{
+		cfg:    Config{TargetNamespace: "dev-tools"},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+	// Must not panic and must not mutate the Lease.
+	h.reconcileJobsOnce(ctx)
+
+	got, err := kube.CoordinationV1().Leases("dev-tools").Get(ctx, "boop-acme-alpha-boop-lock", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get lease: %v", err)
+	}
+	if got.Spec.HolderIdentity == nil || *got.Spec.HolderIdentity != holder {
+		t.Errorf("holder = %v, want %s (Lease must remain held when no tenant_repo row exists)", got.Spec.HolderIdentity, holder)
 	}
 }

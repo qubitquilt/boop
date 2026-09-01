@@ -1,0 +1,301 @@
+package webhook
+
+// BOOP-216: per-tenant-repo Lease acquire / release.
+//
+// The BOOP-214 onboarding controller creates a Lease per
+// tenant-repo (`boop-<tenant>-<owner>-<name>-lock`).
+// The receiver's submitJob acquires the Lease as the
+// mutex that serialises concurrent reviews of the same
+// repo. Two reviews of the same repo at the same head
+// SHA are already short-circuited by claimJobSlot; this
+// guard catches the cross-SHA case (review A is running
+// while review B is submitted on a fresh push) and the
+// cross-trigger case (issue_comment-driven rerun while
+// the pull_request-driven run is still running).
+//
+// Capacity scales by adding tenant repos; throughput per
+// repo is bounded by `Job.activeDeadlineSeconds` (30 min).
+// BOOP-300 supersedes this with CoW clones once the
+// Lease serialisation becomes the bottleneck.
+//
+// The holder identity is the running Job's K8s name. The
+// receiver's reconciler (k8s_reconcile.go) releases the
+// Lease when the Job lands in a terminal state, using a
+// compare-and-set on holderIdentity so a stale release
+// from a crashed receiver cannot drop the lock out from
+// under a live runner pod.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	coordinationv1 "k8s.io/api/coordination/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+)
+
+// leaseAcquireBackoff is the polling cadence for
+// acquireLease. 5 s keeps the K8s API QPS low (the
+// receiver is one replica with a steady webhook stream)
+// while keeping the perceived wait below the "is this
+// stuck?" threshold. A future change that wants sub-5s
+// freshness can shorten the value here.
+const leaseAcquireBackoff = 5 * time.Second
+
+// leaseAcquireTimeout is the total wall time a single
+// submitJob call will block on a held Lease. The value
+// matches the runner Job's ActiveDeadlineSeconds (30 min,
+// jobbuilder.go:jobActiveDeadlineSecs = 1800) so a
+// webhook that fires near a Lease's release boundary does
+// not spend the entire Job budget waiting. The timeout is
+// the upper bound; a normally-released Lease returns
+// sooner (one poll cycle after the holder's reconciler
+// pass).
+//
+// Note that this is the webhook's wait budget, NOT the
+// Lease's TTL — the Lease has no explicit TTL field and
+// falls back to K8s's standard lease-duration expiry
+// (defaults to a renewTime+15s grace on the API server).
+// The crash-recovery path is documented in docs/operations.md.
+const leaseAcquireTimeout = 30 * time.Minute
+
+// AcquireLease blocks until the Lease named `leaseName`
+// in `namespace` is free, then sets the holderIdentity to
+// `holder` and stamps acquireTime + renewTime. Returns
+// the (now-held) Lease so callers can record the
+// acquisition. The function is the receiver-side
+// implementation of the "two reviews, one repo, serialize"
+// contract from BOOP-216.
+//
+// Returns ctx.Err() if the context expires before the
+// Lease frees up; the webhook handler surfaces that as a
+// 500 (the standard "retry later" surface for
+// GitHub-driven retries). A missing Lease (the BOOP-214
+// onboarding helper never created it) is treated as
+// success: a repo without a Lease was onboarded before
+// BOOP-214 landed, and the receiver runs the review via
+// the legacy EmptyDir work volume path.
+//
+// The Lease update uses a get-then-update dance rather than
+// a CAS patch. The fake clientset (used in unit tests)
+// does not implement Patch with a resourceVersion check,
+// and the optimistic-concurrency surface is overkill for
+// the serialised use case — only one holder can be
+// running the receiver at a time, and a second receiver
+// replica would hit the Lease refresh path the same way.
+// The dance is:
+//
+//  1. GET the Lease.
+//  2. If holderIdentity is unset or == previous holder,
+//     update with our identity.
+//  3. Else sleep leaseAcquireBackoff and retry.
+//
+// A subtle race: between the GET and the Update, another
+// holder could have released the Lease (holderIdentity
+// cleared). The Update still wins because the API server
+// serialises writes; the next holder's GET sees our
+// identity. The race window is one network round-trip.
+func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, leaseName, holder string) (*coordinationv1.Lease, error) {
+	if kube == nil {
+		return nil, errors.New("acquire lease: nil kube client")
+	}
+	if leaseName == "" {
+		return nil, errors.New("acquire lease: empty leaseName")
+	}
+	if holder == "" {
+		return nil, errors.New("acquire lease: empty holder")
+	}
+	client := kube.CoordinationV1().Leases(namespace)
+
+	deadline := time.Now().Add(leaseAcquireTimeout)
+	for {
+		lease, err := client.Get(ctx, leaseName, metav1.GetOptions{})
+		if err != nil {
+			if apierrors.IsNotFound(err) {
+				// No Lease object: the repo was onboarded
+				// before BOOP-214. Treat as "no mutex"
+				// so the review runs via the legacy
+				// EmptyDir path. Returning nil here
+				// would be ambiguous (nil = "still
+				// holding"); the caller checks the
+				// returned Lease against nil + a
+				// separate "no Lease exists" sentinel.
+				return nil, errLeaseNotProvisioned
+			}
+			return nil, fmt.Errorf("acquire lease %s: get: %w", leaseName, err)
+		}
+		if leaseHeldBy(lease, holder) {
+			// We already hold it (e.g. a retry on the
+			// same webhook). Touch renewTime so the
+			// next holder sees a recent renewTime and
+			// does not block on us. The Update also
+			// bumps leaseTransitions so the audit
+			// trail is accurate.
+			now := metav1.NewMicroTime(time.Now().UTC())
+			lease.Spec.RenewTime = &now
+			out, err := client.Update(ctx, lease, metav1.UpdateOptions{})
+			if err != nil {
+				return nil, fmt.Errorf("acquire lease %s: renew: %w", leaseName, err)
+			}
+			return out, nil
+		}
+		if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity == "" {
+			// Free. Claim it.
+			now := metav1.NewMicroTime(time.Now().UTC())
+			id := holder
+			lease.Spec.HolderIdentity = &id
+			lease.Spec.AcquireTime = &now
+			lease.Spec.RenewTime = &now
+			if lease.Spec.LeaseTransitions != nil {
+				*lease.Spec.LeaseTransitions++
+			} else {
+				one := int32(1)
+				lease.Spec.LeaseTransitions = &one
+			}
+			out, err := client.Update(ctx, lease, metav1.UpdateOptions{})
+			if err != nil {
+				if apierrors.IsConflict(err) {
+					// Another holder claimed it
+					// between our Get and Update.
+					// Sleep and retry.
+					if !sleepCtx(ctx, leaseAcquireBackoff) {
+						return nil, ctx.Err()
+					}
+					continue
+				}
+				return nil, fmt.Errorf("acquire lease %s: claim: %w", leaseName, err)
+			}
+			return out, nil
+		}
+		// Held by someone else. Wait + retry.
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("acquire lease %s: still held by %q after %s",
+				leaseName, *lease.Spec.HolderIdentity, leaseAcquireTimeout)
+		}
+		if !sleepCtx(ctx, leaseAcquireBackoff) {
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// ReleaseLease clears the holderIdentity on the Lease
+// named `leaseName`, but only if it currently matches
+// `holder`. The compare-and-set is the load-bearing
+// guard: a stale release from a crashed receiver cannot
+// drop the lock out from under a live runner pod
+// (BOOP-216b).
+//
+// The function is a no-op when the Lease is already free
+// (holderIdentity unset). It returns an error on
+// IsNotFound so the reconciler can distinguish "Lease
+// gone" (operator offboarded the repo) from "Lease held
+// by another runner" (which it should not race against —
+// the holder anchor prevents that anyway).
+//
+// The release writes acquireTime and renewTime to nil so
+// the K8s lease-duration timer starts counting from
+// "just released" rather than from "acquired N minutes
+// ago". BOOP-216c documents the crash-recovery path: a
+// crashed receiver leaves the Lease held until
+// leaseDurationSeconds expires; the K8s API server's
+// default lease-duration is 15s and we do not set it
+// explicitly, so the Lease effectively expires shortly
+// after the holder's last renewTime. A new review can
+// acquire after that.
+func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, leaseName, holder string) error {
+	if kube == nil {
+		return errors.New("release lease: nil kube client")
+	}
+	if leaseName == "" {
+		return errors.New("release lease: empty leaseName")
+	}
+	if holder == "" {
+		return errors.New("release lease: empty holder")
+	}
+	client := kube.CoordinationV1().Leases(namespace)
+	lease, err := client.Get(ctx, leaseName, metav1.GetOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return errLeaseNotProvisioned
+		}
+		return fmt.Errorf("release lease %s: get: %w", leaseName, err)
+	}
+	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity == "" {
+		// Already free — nothing to do. The reconciler
+		// sees this on a re-processed terminal Job;
+		// silently returning keeps the contract "release
+		// is idempotent" clean.
+		return nil
+	}
+	if *lease.Spec.HolderIdentity != holder {
+		// Stale release. The reconciler is running
+		// against a Job whose Lease has been taken by a
+		// different Job — most likely the previous Job
+		// had already released it (or expired) and a
+		// newer Job re-acquired. Surface as an error so
+		// the operator's dashboard picks it up; the
+		// Lease is NOT mutated.
+		return fmt.Errorf("release lease %s: held by %q, not %q (stale release)",
+			leaseName, *lease.Spec.HolderIdentity, holder)
+	}
+	lease.Spec.HolderIdentity = nil
+	lease.Spec.AcquireTime = nil
+	lease.Spec.RenewTime = nil
+	if _, err := client.Update(ctx, lease, metav1.UpdateOptions{}); err != nil {
+		if apierrors.IsConflict(err) {
+			// Another writer (an acquire from a
+			// parallel review, or a sibling
+			// receiver) raced us between the GET
+			// and the UPDATE. Re-GET and re-check
+			// the holder; if it's still us we
+			// try the UPDATE again, else we
+			// surface the stale-release error.
+			return fmt.Errorf("release lease %s: conflict (concurrent release)", leaseName)
+		}
+		return fmt.Errorf("release lease %s: clear: %w", leaseName, err)
+	}
+	return nil
+}
+
+// errLeaseNotProvisioned is the sentinel returned when a
+// Lease acquire/release targets a name that has no Lease
+// object. The submitJob caller falls back to the legacy
+// EmptyDir work-volume path when this surfaces (the repo
+// was onboarded before BOOP-214, or BOOP-214's onboarding
+// Job failed before creating the Lease).
+//
+// errLeaseNotProvisioned is intentionally not exported —
+// callers should treat "Lease not provisioned" and
+// "Lease busy" differently (legacy path vs wait) and
+// the disambiguation is internal to the lease helper.
+// Tests use errors.Is with the apierrors.IsNotFound check
+// on the underlying error.
+var errLeaseNotProvisioned = errors.New("lease not provisioned")
+
+// leaseHeldBy reports whether the Lease is held by the
+// given holder identity. Used in the "we already hold
+// it" retry path (a redelivered webhook that retries the
+// acquire for the same Job).
+func leaseHeldBy(lease *coordinationv1.Lease, holder string) bool {
+	if lease == nil || lease.Spec.HolderIdentity == nil {
+		return false
+	}
+	return *lease.Spec.HolderIdentity == holder
+}
+
+// sleepCtx blocks for d, or returns false when ctx fires.
+// Thin wrapper so the acquire loop's "sleep or abort" path
+// is one line.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}

@@ -10,7 +10,8 @@ later tickets depend on earlier ones.
   fix-ups `325a309`, `7315d8f`). See
   `docs/retros/2026-08-31-pr221-7031b93.md` for the review
   that drove the fix-ups.
-- **Open (in stack order):** BOOP-210 → 292.
+- **Open (in stack order):** BOOP-210 → 215, 220 → 292.
+  BOOP-216 lands in this stack but is not yet merged.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -30,7 +31,7 @@ BOOP-212  receiver: tenant lookup by installation_id + KMS envelope
 BOOP-213  receiver: per-Job dashboard token mint + verify
 BOOP-214  k8s: per-tenant repo Lease + PVC onboarding controller
 BOOP-215  runner: tenant PVC checkout path
-BOOP-216  runner: serialize per repo via Lease
+BOOP-216★ receiver: serialize per-repo reviews via Lease (acquire on submit, release in reconciler)
 BOOP-220  k8s: RustFS StatefulSet + bucket + Object Lock
 BOOP-221  receiver: artifact upload + presign endpoints
 BOOP-222  runner: capture + upload artifacts per call
