@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 8
+const currentSchemaVersion = 9
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -252,6 +252,47 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v8: write user_version: %w", err)
 		}
 		v = 8
+	}
+	// v9 (BOOP-211) adds the user-membership and dashboard
+	// token tables. The membership table drives the
+	// RBAC middleware (BOOP-251) — every /api/tenants/*
+	// request hits ListMemberships(userID) to find which
+	// tenants the caller can act on. The dashboard-token
+	// table replaces the legacy shared RUNNER_TOKEN for
+	// dashboard access (BOOP-213); each row is one
+	// per-device token (a tenant's oncall laptop is a
+	// distinct row from their CI runner).
+	//
+	// tenant_memberships.key (tenant_id, user_id) is the
+	// natural key: a GitHub user is at most one member of
+	// a tenant. role is the RBAC primitive — the dashboard
+	// admin endpoints (BOOP-275) gate on `admin`; viewer
+	// reads gate on `member` or `admin`. The set is closed
+	// for now; a future BOOP-275 expansion to `viewer`
+	// adds it here as a third value with a check-constraint
+	// bump.
+	//
+	// tenant_dashboard_tokens.key (tenant_id, token_hash)
+	// is the natural key: a tenant can mint any number of
+	// tokens, but the hash collisions are the natural
+	// collision barrier. token_hash is SHA-256 of the raw
+	// token — the raw value is returned exactly once from
+	// MintDashboardToken and never persisted (the GitHub
+	// PAT mint shape). ValidateDashboardToken uses
+	// crypto/subtle.ConstantTimeCompare on the digest so
+	// a timing side-channel cannot leak the hash. label is
+	// the operator-friendly name (e.g. "oncall-laptop",
+	// "ci-runner"); the dashboard renders it on the
+	// tokens list page so a forgotten token can be
+	// identified without re-deriving it.
+	if v < 9 {
+		if err := migrateV9(ctx, db); err != nil {
+			return fmt.Errorf("migration v9: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 9); err != nil {
+			return fmt.Errorf("migration v9: write user_version: %w", err)
+		}
+		v = 9
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -729,7 +770,68 @@ func migrateV7(ctx context.Context, db *sql.DB) error {
 	return m.migrationError()
 }
 
-// migrateV8 (BOOP-210) adds the multi-tenant foundation.
+// migrateV9 (BOOP-211) adds the user-membership and
+// dashboard-token tables. See the v9 block in
+// applyMigrations for the rationale; this is the schema
+// half.
+//
+// tenant_memberships:
+//   tenant_id    TEXT — FK to tenants.id, ON DELETE CASCADE.
+//                        Removing a tenant removes every
+//                        membership row.
+//   user_id      INTEGER — GitHub user id.
+//   role         TEXT — 'admin' or 'member'.
+//   github_login TEXT — last-known login; the dashboard
+//                        renders this instead of the id.
+//   avatar_url   TEXT — nullable; GitHub returns null for
+//                        users with no avatar.
+//   created_at   TEXT — RFC3339Nano UTC.
+//   last_seen_at TEXT — nullable; stamped on every
+//                        authenticated dashboard request.
+//
+// tenant_dashboard_tokens:
+//   tenant_id   TEXT — FK to tenants.id, ON DELETE CASCADE.
+//   token_hash  BLOB — SHA-256 of the raw token, 32 bytes.
+//   label       TEXT — operator-friendly name.
+//   created_at  TEXT — RFC3339Nano UTC.
+//   last_used_at TEXT — nullable; stamped on every
+//                        successful ValidateDashboardToken.
+func migrateV9(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v9")
+	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_memberships (
+			tenant_id    TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			user_id      INTEGER NOT NULL,
+			role         TEXT NOT NULL,
+			github_login TEXT NOT NULL,
+			avatar_url   TEXT,
+			created_at   TEXT NOT NULL,
+			last_seen_at TEXT,
+			PRIMARY KEY (tenant_id, user_id)
+		)`)
+	// idx_tenant_memberships_user_id is BOOP-251's hot path:
+	// the RBAC middleware calls ListMemberships(userID)
+	// on every authenticated request. Without the index
+	// the lookup is a scan across every membership row
+	// in the system.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_memberships_user_id ON tenant_memberships(user_id)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_dashboard_tokens (
+			tenant_id    TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			token_hash   BLOB NOT NULL,
+			label        TEXT NOT NULL,
+			created_at   TEXT NOT NULL,
+			last_used_at TEXT,
+			PRIMARY KEY (tenant_id, token_hash)
+		)`)
+	// idx_tenant_dashboard_tokens_tenant is the
+	// ListDashboardTokens(tenantID) lookup the dashboard
+	// uses to render the tokens management page.
+	// The PK already covers tenant_id prefix scans, so the
+	// index is technically redundant; we add it so the
+	// query planner has an unambiguous choice when the
+	// table grows past the PK's natural selectivity.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_dashboard_tokens_tenant ON tenant_dashboard_tokens(tenant_id)`)
+	return m.migrationError()
+}
 // See the v8 block in applyMigrations for the column-by-
 // column rationale; this is the schema half.
 //
