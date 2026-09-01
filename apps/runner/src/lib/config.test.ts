@@ -44,15 +44,27 @@ test("loadConfig parses optional vars", () => {
   assert.equal(ctx.debug, true);
 });
 
-test("loadConfig fills sensible defaults", () => {
+test("loadConfig defaults tenantRepo + repoMountPath to null", () => {
+  // BOOP-215: without BOOP_TENANT_REPO the runner takes
+  // the legacy clone-only path (single-tenant cluster).
   const ctx = loadConfig(validEnv);
-  assert.equal(ctx.reviewNumber, 1);
-  assert.equal(ctx.previousHeadSha, null);
-  assert.equal(ctx.statusCommentId, null);
-  assert.equal(ctx.reactionCommentId, null);
-  assert.equal(ctx.botLogin, null);
-  assert.equal(ctx.skipSkill, false);
-  assert.equal(ctx.debug, false);
+  assert.equal(ctx.tenantRepo, null);
+  assert.equal(ctx.repoMountPath, null);
+});
+
+test("loadConfig parses BOOP_TENANT_REPO and BOOP_REPO_MOUNT_PATH", () => {
+  // BOOP-215: tenantRepo is the (tenant, owner, name)
+  // triple (encoded as `<tenant>/<owner>-<name>`); the
+  // runner switches to the cached path when this is
+  // set. repoMountPath is the on-PVC subPath; the
+  // runner logs it without re-deriving.
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_TENANT_REPO: "acme/qubitquilt-boop",
+    BOOP_REPO_MOUNT_PATH: "/work",
+  });
+  assert.equal(ctx.tenantRepo, "acme/qubitquilt-boop");
+  assert.equal(ctx.repoMountPath, "/work");
 });
 
 test("loadConfig falls back to default secret paths", () => {

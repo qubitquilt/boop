@@ -943,6 +943,15 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// consecutiveFallbackAlertAt uses in a row.
 	image, _ := h.resolveJobImageForSubmit(ctx)
 
+	// BOOP-215: tenant PVC lookup. The receiver resolves
+	// the per-tenant-repo PVC name from the tenant_repo
+	// row at submit time. A missing or non-ready row
+	// returns empty strings; the Job template then
+	// keeps the legacy EmptyDir work volume and the
+	// runner's cloneRepo falls through to the legacy
+	// clone path.
+	pvcName, pvcSubPath := h.resolveTenantPVC(ctx, installationID, owner, repo)
+
 	job, err := buildJob(templateVars{
 		Owner:             owner,
 		Repo:              repo,
@@ -970,6 +979,12 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		DashboardToken: h.cfg.RunnerToken,
 		JobTokenSecret: h.cfg.JobTokenSecret,
+		// BOOP-215: tenant PVC. Empty when the
+		// tenant_repo row is missing or not ready;
+		// the buildJob helper swaps in the legacy
+		// EmptyDir work volume automatically.
+		PVCName:    pvcName,
+		PVCSubPath: pvcSubPath,
 		// QUB-94 / QUB-98: forwarded into BOOP_USE_OPENROUTER_SDK.
 		// The runner's only invocation path is the in-process
 		// OpenRouter SDK; the flag is preserved for the QUB-N
@@ -1111,6 +1126,15 @@ type templateVars struct {
 	DashboardToken       string // BOOP-213: legacy shared secret kept for the migration window. New code reads JobTokenSecret instead and the receiver mints a per-Job token at submitJob time.
 	JobTokenSecret       string // BOOP-213: HMAC secret used by mintJobToken. Empty + DashboardToken empty disables telemetry capture.
 	JobName              string // the K8s Job name, which the runner reports back as the run id
+	// BOOP-215: tenant PVC. PVCName is the K8s PVC name
+	// minted by BOOP-214's OnboardTenantRepo (e.g.
+	// "boop-acme-alpha-boop"). SubPath is the
+	// on-PVC subpath the runner uses as its
+	// repoMountPath (e.g. "acme/alpha/boop"). When
+	// PVCName is empty, the legacy EmptyDir work
+	// volume applies.
+	PVCName  string
+	PVCSubPath string
 	OpenRouterSDKEnabled string // QUB-94: BOOP_USE_OPENROUTER_SDK value
 	// QUB-106: model id forwarded as OPENROUTER_MODEL. Sourced
 	// from the receiver's OPENROUTER_MODEL env var. The runner
@@ -1298,6 +1322,83 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 	}
 	return paused
 }
+
+// resolveTenantPVC looks up the per-tenant-repo PVC
+// the BOOP-214 onboarding controller provisioned for
+// the webhook's installation_id + (owner, repo).
+// Returns the PVC name + subPath. Missing tenant_repo
+// rows (the receiver was deployed without BOOP-214
+// onboarded repos, or the onboarding init Job is still
+// running) return an empty PVCName so the Job falls
+// back to the legacy EmptyDir work volume.
+//
+// A non-ready onboarding_state also returns empty
+// PVCName so a half-onboarded repo cannot leak the
+// legacy clone path through the cached one. The
+// receiver-side guard is the load-bearing seam: even
+// if the runner's cached-path code could tolerate a
+// stale .git, the onboarding controller's "init Job
+// succeeded" flip is the source of truth for "this
+// PVC has a working tree."
+//
+// The lookup is best-effort: a transient store error
+// is logged and treated as "no tenant PVC." A future
+// change that wants hard-fail behaviour (reject the
+// review until onboarding completes) is a one-line
+// edit here.
+func (h *Handler) resolveTenantPVC(ctx context.Context, installationID int64, owner, repo string) (pvcName, subPath string) {
+	if h.store == nil {
+		return "", ""
+	}
+	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
+	if err != nil {
+		// ErrUnknownTenant is the legacy single-tenant
+		// case (the receiver was deployed before
+		// BOOP-210). Logged at debug (not warn) so
+		// the receiver's normal startup log doesn't
+		// flood with "tenant not found."
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant lookup for PVC resolution failed", "installation", installationID, "err", err)
+		}
+		return "", ""
+	}
+	row, err := h.store.GetTenantRepo(ctx, tenant.ID, owner, repo)
+	if err != nil {
+		// ErrUnknownTenantRepo is the per-repo
+		// "not onboarded" case. The receiver still
+		// runs the review via the legacy clone
+		// path; the operator can onboard the repo
+		// later via the BOOP-214 admin route.
+		if !errors.Is(err, store.ErrUnknownTenantRepo) {
+			h.logger.Warn("tenant_repo lookup failed", "tenant", tenant.ID, "owner", owner, "repo", repo, "err", err)
+		}
+		return "", ""
+	}
+	if row.OnboardingState != store.OnboardingReady {
+		// The init Job has not finished yet. The
+		// receiver falls back to the legacy clone
+		// path for this review; the next review
+		// (after the init Job completes) hits the
+		// cached path.
+		h.logger.Info("tenant_repo onboarding not ready; falling back to legacy clone path", "tenant", tenant.ID, "owner", owner, "repo", repo, "state", row.OnboardingState)
+		return "", ""
+	}
+	if row.PVCName == "" {
+		// Defensive: a tenant_repo row exists with
+		// state=ready but no PVC name. Should not
+		// happen — BOOP-214's OnboardTenantRepo writes
+		// both atomically — but a future migration
+		// could leave rows in this shape.
+		h.logger.Warn("tenant_repo ready but PVCName empty", "tenant", tenant.ID, "owner", owner, "repo", repo)
+		return "", ""
+	}
+	return row.PVCName, tenantRepoSubPath(tenant.ID, owner, repo)
+}
+
+// tenantRepoSubPath lives in jobbuilder.go; this file
+// uses the same definition via the package-local
+// declaration order (jobbuilder.go is loaded before
+// handler.go).
 
 func verifySignature(header string, body []byte, secret string) bool {
 	if !strings.HasPrefix(header, "sha256=") {
