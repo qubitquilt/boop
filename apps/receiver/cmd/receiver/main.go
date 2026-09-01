@@ -309,6 +309,17 @@ func main() {
 	// regardless of which path the operator uses.
 	mux.HandleFunc("GET /api/runs/{id}/rerun-preview", h.RerunPreview)
 	mux.HandleFunc("POST /api/runs/{id}/rerun", h.Rerun)
+	// BOOP-214: tenant-repo onboarding. The admin
+	// route provisions the PVC + Lease + init Job for
+	// a (tenant, owner, name) triple. The internal
+	// "complete" route is the init Job's callback —
+	// it flips onboarding_state from "provisioning"
+	// to "ready" once the heavy clone finishes.
+	// Per-Job token gate on both routes (BOOP-213);
+	// BOOP-251 will replace it with RBAC middleware
+	// once the dashboard identity layer lands.
+	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", h.AdminOnboardTenantRepo)
+	mux.HandleFunc("POST /api/internal/onboarding/{tenant}/{owner}/{name}/complete", h.InternalOnboardingComplete)
 
 	// QUB-111: dashboard. The BOOP_DASHBOARD_TOKEN env
 	// var gates the /dashboard/* routes; an empty value

@@ -57,7 +57,10 @@ export function createCleanupRegistry(opts: { errlog: (stage: string, msg: strin
 // runner pod has no TTY -> "could not read Username". The
 // pre-existing QUB-116 regression test in git.test.ts already
 // encodes the URL format; this function finally agrees with it.
-async function writeCredentialFile(
+//
+// Exported so the BOOP-214 init mode (lib/init_mode.ts) can share
+// the credential dance with cloneRepo.
+export async function writeCredentialFile(
   token: string,
   fs: FsLike,
   cleanup: CleanupRegistry,
@@ -74,7 +77,13 @@ async function writeCredentialFile(
   });
 }
 
-async function writeGitconfig(
+// writeGitconfig is exported so the BOOP-214 init mode
+// (lib/init_mode.ts) can share the credential + gitconfig
+// dance with cloneRepo. The function lives here so a
+// future change to the runner's git plumbing (e.g.
+// switching to a system-level config) only touches one
+// place; both cloneRepo and runInitMode call into it.
+export async function writeGitconfig(
   fs: FsLike,
   cleanup: CleanupRegistry,
   paths: { netrc: string; gitconfig: string },

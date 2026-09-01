@@ -1,0 +1,690 @@
+package webhook
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// tenantRepoResourceNames centralises the K8s object
+// naming convention for per-tenant-repo resources. The
+// pattern is
+//
+//   pvcName    = boop-<tenant>-<owner>-<name>
+//   leaseName  = boop-<tenant>-<owner>-<name>-lock
+//   initJob    = boop-init-<tenant>-<owner>-<name>
+//
+// Centralised so the receiver-side handler tests, the
+// runner-side Lease acquire (BOOP-216), and the dashboard
+// (BOOP-282) all reference the same string. A future
+// change to the convention touches one place.
+//
+// The receiver rejects empty / missing fields because
+// each segment lands in a K8s object name (RFC 1123
+// subdomain), and an empty segment would either produce
+// "boop--" (allowed but ugly) or, worse, collide across
+// tenants if a future caller forgets to populate one.
+//
+// tenantID is the receiver's tenant slug; owner / name
+// are the GitHub owner / repo slugs.
+type tenantRepoResourceNames struct {
+	PVCName   string
+	LeaseName string
+	InitJob   string
+}
+
+func newTenantRepoResourceNames(tenantID, owner, name string) (tenantRepoResourceNames, error) {
+	if tenantID == "" || owner == "" || name == "" {
+		return tenantRepoResourceNames{}, fmt.Errorf("onboarding: empty segment (tenant=%q owner=%q name=%q)", tenantID, owner, name)
+	}
+	return tenantRepoResourceNames{
+		PVCName:   "boop-" + tenantID + "-" + owner + "-" + name,
+		LeaseName: "boop-" + tenantID + "-" + owner + "-" + name + "-lock",
+		InitJob:   "boop-init-" + tenantID + "-" + owner + "-" + name,
+	}, nil
+}
+
+// storageQuotaGi converts a tenant storage_quota_gb
+// value to a Kubernetes resource.Quantity. The receiver
+// uses GiB for consistency with the dashboard's quota
+// knob (BOOP-260) and the per-tenant display; a future
+// change to base-10 units would be a one-place edit
+// here.
+//
+// storageQuotaGB is a positive integer; a non-positive
+// value falls back to 1 GiB so a misconfigured tenant
+// still gets a usable PVC. The fallback is load-bearing
+// because a tenant with quota=0 would otherwise fail to
+// create any PVC and silently break onboarding.
+func storageQuotaGi(storageQuotaGB int) resource.Quantity {
+	if storageQuotaGB <= 0 {
+		storageQuotaGB = 1
+	}
+	return resource.MustParse(fmt.Sprintf("%dGi", storageQuotaGB))
+}
+
+// createPVCForTenantRepo creates the per-tenant-repo
+// persistent volume claim. The access mode is RWX so
+// multiple runner pods can attach — required even with
+// Lease serialization (BOOP-216) because the LFS cache
+// lives alongside the working tree and the controller
+// may schedule review Jobs on different nodes.
+//
+// Already-exists is treated as success so a re-onboard
+// (operator deletes the tenant_repo row, recreates it,
+// runs OnboardTenantRepo again) does not fail on the
+// PVC's lifetime. The Lease and init Job follow the same
+// pattern.
+func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames, storageQuotaGB int) error {
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      names.PVCName,
+			Namespace: jobNamespace,
+			Labels: map[string]string{
+				"app":               "boop",
+				"boop.qubit/role":   "tenant-repo-pvc",
+				"boop.qubit/tenant": extractTenantLabel(names.PVCName),
+			},
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceStorage: storageQuotaGi(storageQuotaGB),
+				},
+			},
+		},
+	}
+	_, err := kube.CoreV1().PersistentVolumeClaims(jobNamespace).Create(ctx, pvc, metav1.CreateOptions{})
+	if isAlreadyExists(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create pvc %s: %w", names.PVCName, err)
+	}
+	return nil
+}
+
+// createLeaseForTenantRepo creates the per-tenant-repo
+// Lease object. The Lease is empty at creation time;
+// the runner acquires it (BOOP-216) before reading the
+// working tree and releases it after.
+//
+// We initialise holderIdentity to an empty string and
+// acquireTime / renewTime to nil — the Lease object
+// exists for the runner's mutual-exclusion, not as a
+// holder-of-record. The empty initial state is the
+// right "no one holds it" representation; a future
+// observability pass that wants to know "when did the
+// last holder release?" can read the Lease's
+// Transitions field (Kubernetes populates it on every
+// acquire / release).
+func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, names tenantRepoResourceNames) error {
+	lease := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      names.LeaseName,
+			Namespace: jobNamespace,
+			Labels: map[string]string{
+				"app":               "boop",
+				"boop.qubit/role":   "tenant-repo-lock",
+				"boop.qubit/tenant": extractTenantLabel(names.PVCName),
+			},
+		},
+	}
+	_, err := kube.CoordinationV1().Leases(jobNamespace).Create(ctx, lease, metav1.CreateOptions{})
+	if isAlreadyExists(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create lease %s: %w", names.LeaseName, err)
+	}
+	return nil
+}
+
+// buildInitJobForTenantRepo builds the typed batchv1.Job
+// that runs the heavy clone. The Job is intentionally
+// narrow — it does not run any of the LLM stages; the
+// runner's BOOP_INIT_MODE early-exit path handles the
+// git dance and POSTs /api/internal/onboarding/.../complete
+// when the working tree is ready.
+//
+// Same pod security context as a review Job (read-only
+// root filesystem, runAsNonRoot, drop ALL capabilities,
+// seccomp RuntimeDefault). The init mode shares the
+// runner's image so a future change to the toolchain image
+// rolls the init path along with the review path.
+//
+// The volumeMount mounts the PVC at /work — the same path
+// the review Job uses, so the runner's working-tree code
+// paths do not branch between init and review modes.
+func buildInitJobForTenantRepo(
+	names tenantRepoResourceNames,
+	tenantID, owner, name, defaultBranch, dashboardURL, dashboardToken, image string,
+	storageQuotaGB int,
+) (*batchv1.Job, error) {
+	if dashboardToken == "" {
+		return nil, errors.New("build init job: empty dashboard token (BOOP-213 wiring gap)")
+	}
+	if image == "" {
+		return nil, errors.New("build init job: empty image")
+	}
+
+	ttl := int32(jobTTLSeconds)
+	backoff := int32(0)
+	// Init jobs have a tighter deadline than review Jobs:
+	// 30 min is the ceiling for a heavy clone (LFS pull
+	// for a >5 GB repo is the worst case). A future
+	// ceiling bump lives in one place.
+	deadline := int64(1800)
+	trueVal := true
+	falseVal := false
+
+	podSec := &corev1.PodSecurityContext{
+		RunAsUser:    ptrInt64(jobRunAsUser),
+		RunAsGroup:   ptrInt64(jobRunAsGroup),
+		RunAsNonRoot: &trueVal,
+		FSGroup:      ptrInt64(jobFSGroup),
+		SeccompProfile: &corev1.SeccompProfile{
+			Type: corev1.SeccompProfileTypeRuntimeDefault,
+		},
+	}
+	contSec := &corev1.SecurityContext{
+		ReadOnlyRootFilesystem:   &trueVal,
+		AllowPrivilegeEscalation: &falseVal,
+		Capabilities: &corev1.Capabilities{
+			Drop: []corev1.Capability{"ALL"},
+		},
+		SeccompProfile: &corev1.SeccompProfile{
+			Type: corev1.SeccompProfileTypeRuntimeDefault,
+		},
+	}
+
+	annotations := map[string]string{
+		"boop/owner":  owner,
+		"boop/repo":   name,
+		"boop/tenant": tenantID,
+	}
+
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      names.InitJob,
+			Namespace: jobNamespace,
+			Labels: map[string]string{
+				"app":                   "boop",
+				"boop.qubit/init":       "true",
+				"boop.qubit/role":       "tenant-repo-init",
+				"boop.qubit/tenant":     tenantID,
+				"boop.qubit/owner-repo": owner + "/" + name,
+			},
+			Annotations: annotations,
+		},
+		Spec: batchv1.JobSpec{
+			TTLSecondsAfterFinished: &ttl,
+			BackoffLimit:            &backoff,
+			ActiveDeadlineSeconds:   &deadline,
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: map[string]string{
+						"app":               "boop",
+						"boop.qubit/init":   "true",
+						"boop.qubit/role":   "tenant-repo-init",
+						"boop.qubit/tenant": tenantID,
+					},
+				},
+				Spec: corev1.PodSpec{
+					RestartPolicy:      corev1.RestartPolicyNever,
+					ServiceAccountName: boopJobServiceAccount,
+					SecurityContext:    podSec,
+					Containers: []corev1.Container{
+						{
+							Name:            "init",
+							Image:           image,
+							ImagePullPolicy: corev1.PullIfNotPresent,
+							Args: []string{
+								"--init-mode",
+							},
+							Env: []corev1.EnvVar{
+								// BOOP_INIT_MODE=1 is the load-bearing
+								// gate the runner's index.ts checks at
+								// startup. The --init-mode arg is a
+								// belt-and-suspenders duplicate so an
+								// operator running the binary locally
+								// (without the env var) still gets the
+								// init path.
+								{Name: "BOOP_INIT_MODE", Value: "1"},
+								{Name: "PR_OWNER", Value: owner},
+								{Name: "PR_REPO", Value: name},
+								{Name: "PR_DEFAULT_BRANCH", Value: defaultBranch},
+								{Name: "BOOP_TENANT_ID", Value: tenantID},
+								// The init path needs to post back
+								// the "complete" notification; the
+								// receiver's internal route accepts
+								// the same per-Job token shape (it
+								// runs inside the cluster and can be
+								// read off the receiver's
+								// internal-only endpoint).
+								{Name: "BOOP_DASHBOARD_URL", Value: dashboardURL},
+								{Name: "BOOP_DASHBOARD_TOKEN", Value: dashboardToken},
+								{Name: "BOOP_JOB_NAME", Value: names.InitJob},
+							},
+							SecurityContext: contSec,
+							Resources: corev1.ResourceRequirements{
+								Requests: corev1.ResourceList{
+									corev1.ResourceCPU:    resource.MustParse(jobCPURequest),
+									corev1.ResourceMemory: resource.MustParse(jobMemRequest),
+								},
+								Limits: corev1.ResourceList{
+									corev1.ResourceCPU:    resource.MustParse(jobCPULimit),
+									corev1.ResourceMemory: resource.MustParse(jobMemLimit),
+								},
+							},
+							VolumeMounts: []corev1.VolumeMount{
+								{
+									Name:      "tenant-repo",
+									MountPath: "/work",
+								},
+								{Name: tmpVolume, MountPath: tmpMountPath},
+							},
+						},
+					},
+					Volumes: []corev1.Volume{
+						{
+							Name: "tenant-repo",
+							VolumeSource: corev1.VolumeSource{
+								PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+									ClaimName: names.PVCName,
+								},
+							},
+						},
+						{
+							Name: tmpVolume,
+							VolumeSource: corev1.VolumeSource{
+								EmptyDir: &corev1.EmptyDirVolumeSource{},
+							},
+						},
+					},
+				},
+			},
+		},
+	}, nil
+}
+
+// createInitJobForTenantRepo submits the init Job to the
+// cluster. Already-exists is treated as success for the
+// same reason as the PVC / Lease helpers: re-onboarding
+// should not fail on a leftover Job from a prior attempt.
+func createInitJobForTenantRepo(
+	ctx context.Context,
+	kube kubernetes.Interface,
+	names tenantRepoResourceNames,
+	tenantID, owner, name, defaultBranch, dashboardURL, dashboardToken, image string,
+	storageQuotaGB int,
+) error {
+	job, err := buildInitJobForTenantRepo(names, tenantID, owner, name, defaultBranch, dashboardURL, dashboardToken, image, storageQuotaGB)
+	if err != nil {
+		return err
+	}
+	_, err = kube.BatchV1().Jobs(jobNamespace).Create(ctx, job, metav1.CreateOptions{})
+	if isAlreadyExists(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create init job %s: %w", names.InitJob, err)
+	}
+	return nil
+}
+
+// extractTenantLabel derives the tenant slug from a PVC
+// or Lease name. The receiver uses the segment between
+// the "boop-" prefix and the next "-" as the tenant id;
+// the K8s label is just for `kubectl get pvc -l
+// boop.qubit/tenant=acme` filters.
+//
+// The receiver is the only writer; the label is metadata
+// for operators, not a security boundary. The init Job
+// name (boop-init-<tenant>-<owner>-<name>) is a special
+// case — its first segment after "boop-" is "init", not
+// the tenant. We strip "boop-init-" first and then
+// split on the next "-".
+func extractTenantLabel(name string) string {
+	const (
+		pvcPrefix  = "boop-"
+		initPrefix = "boop-init-"
+	)
+	if strings.HasPrefix(name, initPrefix) {
+		rest := name[len(initPrefix):]
+		for i := 0; i < len(rest); i++ {
+			if rest[i] == '-' {
+				return rest[:i]
+			}
+		}
+		return rest
+	}
+	if !strings.HasPrefix(name, pvcPrefix) {
+		return ""
+	}
+	rest := name[len(pvcPrefix):]
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '-' {
+			return rest[:i]
+		}
+	}
+	return rest
+}
+
+// OnboardTenantRepo provisions the cluster-side
+// resources for a tenant-repo: PVC + Lease + init Job,
+// then writes the tenant_repos row with the assigned
+// names and onboarding_state=provisioning. The init Job
+// flips the state to "ready" when the working tree is
+// ready (via POST /api/internal/onboarding/.../complete).
+//
+// The function is idempotent on re-call: every K8s
+// resource creation is already-exists-tolerant, and the
+// tenant_repos row is upserted. A re-onboard is the
+// operator's recovery path when the init Job failed
+// and the PVC / Lease were never deleted.
+//
+// Returns the assigned PVC + Lease + Job names so the
+// HTTP layer can echo them back to the caller. A
+// partial failure (e.g. PVC succeeded but Lease failed)
+// leaves the cluster in a recoverable state but the
+// tenant_repos row in its old shape; the operator can
+// re-run OnboardTenantRepo to resume.
+func (h *Handler) OnboardTenantRepo(ctx context.Context, tenantID, owner, name string) (store.TenantRepo, error) {
+	if h.store == nil {
+		return store.TenantRepo{}, errors.New("onboarding: data layer disabled")
+	}
+	if h.kube == nil {
+		return store.TenantRepo{}, errors.New("onboarding: kube client not configured")
+	}
+	tenant, err := h.store.GetTenant(ctx, tenantID)
+	if err != nil {
+		return store.TenantRepo{}, fmt.Errorf("onboarding: load tenant: %w", err)
+	}
+	names, err := newTenantRepoResourceNames(tenantID, owner, name)
+	if err != nil {
+		return store.TenantRepo{}, err
+	}
+
+	if err := createPVCForTenantRepo(ctx, h.kube, names, tenant.StorageQuotaGB); err != nil {
+		return store.TenantRepo{}, err
+	}
+	if err := createLeaseForTenantRepo(ctx, h.kube, names); err != nil {
+		return store.TenantRepo{}, err
+	}
+
+	// Build the dashboard token using the same
+	// per-Job mint path as a review Job so the init
+	// Job's posts back to the receiver go through the
+	// same gate. The deadline is the init Job's
+	// ActiveDeadlineSeconds + 5-minute grace (the
+	// jobTokenGrace constant in dashboard.go).
+	dashboardURL := "http://boop-receiver.dev-tools.svc.cluster.local:8080"
+	initToken, err := mintJobToken(h.cfg.JobTokenSecret, names.InitJob, jobTokenDeadline(time.Now(), 30*time.Minute))
+	if err != nil {
+		return store.TenantRepo{}, fmt.Errorf("onboarding: mint init job token: %w", err)
+	}
+
+	if err := createInitJobForTenantRepo(
+		ctx, h.kube, names,
+		tenantID, owner, name, "main",
+		dashboardURL, initToken, h.cfg.JobImage, tenant.StorageQuotaGB,
+	); err != nil {
+		return store.TenantRepo{}, err
+	}
+
+	// Write the tenant_repos row. The PVC + Lease are
+	// created; onboarding_state stays at "provisioning"
+	// until the init Job POSTs the complete endpoint.
+	row := store.TenantRepo{
+		TenantID:        tenantID,
+		Owner:           owner,
+		Name:            name,
+		PVCName:         names.PVCName,
+		LeaseName:       names.LeaseName,
+		DefaultBranch:   "main",
+		OnboardingState: store.OnboardingProvisioning,
+	}
+	out, err := h.store.UpsertTenantRepo(ctx, row)
+	if err != nil {
+		return store.TenantRepo{}, fmt.Errorf("onboarding: upsert tenant_repo: %w", err)
+	}
+	return out, nil
+}
+
+// CompleteTenantRepoOnboarding flips the tenant_repo
+// row's onboarding_state from "provisioning" to "ready"
+// and stamps last_synced_at + last_synced_sha. Called by
+// the init Job's BOOP_INIT_MODE=1 path via POST
+// /api/internal/onboarding/{tenant}/{owner}/{name}/complete.
+//
+// The token check is the same per-Job gate as the runner
+// endpoints: the init Job's BOOP_DASHBOARD_TOKEN is the
+// token minted for the init Job's name, and the URL's
+// :tenant/:owner/:name segments must match the
+// token-bearing Job's tenant / owner / name (re-derived
+// from the init Job's K8s name).
+//
+// Returns the post-merge row. A missing tenant_repo row
+// is a no-op (the init Job may have raced an operator
+// delete); the init Job retries once and then exits
+// non-zero, which K8s surfaces as a failed init Job.
+//
+// The store call is split into two: MarkOnboardingState
+// for the load-bearing state flip, then a targeted
+// UPDATE for the timestamp / SHA. We avoid the
+// upsertTenantRepo path here because that helper
+// upserts every mutable field — including PVCName /
+// LeaseName — and a no-op upsert from this caller would
+// accidentally blank the PVC / Lease columns. The
+// dedicated UPDATE statement is one line of SQL and
+// keeps the data-layer contract: nothing else here
+// touches PVCName / LeaseName.
+func (h *Handler) CompleteTenantRepoOnboarding(ctx context.Context, tenantID, owner, name, headSHA string) error {
+	if h.store == nil {
+		return errors.New("complete onboarding: data layer disabled")
+	}
+	if err := h.store.MarkOnboardingState(ctx, tenantID, owner, name, store.OnboardingReady); err != nil {
+		return fmt.Errorf("complete onboarding: %w", err)
+	}
+	if headSHA != "" {
+		now := time.Now().UTC()
+		if _, err := h.store.DB().ExecContext(ctx, `
+			UPDATE tenant_repos
+			SET last_synced_at = ?, last_synced_sha = ?
+			WHERE tenant_id = ? AND owner = ? AND name = ?
+		`, now.Format(time.RFC3339Nano), headSHA, tenantID, owner, name); err != nil {
+			return fmt.Errorf("complete onboarding: stamp last_synced: %w", err)
+		}
+	}
+	return nil
+}
+
+// ptrInt64 is the int64 variant used by the buildJob
+// path; exported from jobbuilder.go. Re-declared here
+// would be a cycle, so the helpers above import what
+// they need from jobbuilder.go (buildInitJobForTenantRepo
+// uses ptrInt64 via the security-context block).
+//
+// (No actual conflict; ptrInt64 is already exported.)
+
+// OnboardTenantRepoRequest is the body of POST
+// /api/admin/tenants/{id}/repos. The receiver-side
+// helper accepts just owner + name today; future
+// fields (default_branch override, explicit storage
+// quota, etc.) land here as additive fields so the
+// wire shape stays backward-compatible.
+type OnboardTenantRepoRequest struct {
+	Owner string `json:"owner"`
+	Name  string `json:"name"`
+}
+
+// OnboardTenantRepoResponse is the load-bearing reply:
+// the caller (the platform admin UI, or a future
+// GitHub-app onboarding flow) gets back the assigned
+// K8s object names so a follow-up "show me the
+// resources" call is one SELECT away.
+type OnboardTenantRepoResponse struct {
+	TenantID        string `json:"tenant_id"`
+	Owner           string `json:"owner"`
+	Name            string `json:"name"`
+	PVCName         string `json:"pvc_name"`
+	LeaseName       string `json:"lease_name"`
+	OnboardingState string `json:"onboarding_state"`
+}
+
+// AdminOnboardTenantRepo handles POST
+// /api/admin/tenants/{id}/repos. The route is the
+// platform-admin path: until BOOP-241 lands the
+// per-tenant GitHub App onboarding, an admin onboard
+// repos by hand.
+//
+// BOOP-213: the auth gate is the per-Job token. The
+// admin client mints a per-Job token against the URL's
+// :id (the tenant slug) — the gate's jobName anchor is
+// the tenant slug because there is no Job to anchor on
+// (this call creates one). The check is best-effort:
+// the BOOP-251 RBAC middleware (which gates on a
+// platform_admin role on /api/admin/*) is the future
+// replacement; today every authenticated dashboard
+// caller can hit the admin route. main.go's
+// BOOP_JOB_TOKEN_SECRET env var is the only gate.
+//
+// Body shape: { "owner": "...", "name": "..." }.
+// Missing owner / name is a 400. The handler writes
+// the response as JSON for the admin UI; the test
+// fixture decodes the same shape.
+func (h *Handler) AdminOnboardTenantRepo(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	if tenantID == "" {
+		http.Error(w, "missing tenant id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: token gate against the tenant slug. A
+	// future BOOP-251 middleware moves this check up
+	// to a per-route middleware so admin routes share
+	// one gate instead of per-handler checks.
+	if !h.checkJobToken(r, tenantID) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var body OnboardTenantRepoRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if body.Owner == "" || body.Name == "" {
+		http.Error(w, "owner and name are required", http.StatusBadRequest)
+		return
+	}
+	out, err := h.OnboardTenantRepo(r.Context(), tenantID, body.Owner, body.Name)
+	if err != nil {
+		h.logger.Warn("onboard tenant repo", "tenant", tenantID, "owner", body.Owner, "name", body.Name, "err", err)
+		http.Error(w, "onboard failed", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, OnboardTenantRepoResponse{
+		TenantID:        out.TenantID,
+		Owner:           out.Owner,
+		Name:            out.Name,
+		PVCName:         out.PVCName,
+		LeaseName:       out.LeaseName,
+		OnboardingState: string(out.OnboardingState),
+	})
+}
+
+// CompleteOnboardingRequest is the body of POST
+// /api/internal/onboarding/{tenant}/{owner}/{name}/complete.
+// The init Job posts this after the heavy clone
+// completes; the receiver flips onboarding_state to
+// "ready" and stamps last_synced_at + last_synced_sha.
+//
+// The init Job is the only caller; the receiver
+// accepts the per-Job token minted for the init Job's
+// name (boop-init-<tenant>-<owner>-<name>), so a
+// leak in the runner-side env dump is scoped to one
+// tenant-repo.
+type CompleteOnboardingRequest struct {
+	HeadSHA string `json:"head_sha"`
+}
+
+// InternalOnboardingComplete handles POST
+// /api/internal/onboarding/{tenant}/{owner}/{name}/complete.
+// The init Job calls this after a successful clone +
+// LFS pull.
+//
+// The jobName for the per-Job token gate is derived
+// from the URL segments: "boop-init-<tenant>-<owner>-<name>"
+// matches the K8s Job name the onboarding helper created.
+// The init Job's BOOP_DASHBOARD_TOKEN is the token
+// minted for that Job, so the verify path is identical
+// to the runner endpoints.
+func (h *Handler) InternalOnboardingComplete(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("tenant")
+	owner := r.PathValue("owner")
+	name := r.PathValue("name")
+	if tenantID == "" || owner == "" || name == "" {
+		http.Error(w, "tenant/owner/name required", http.StatusBadRequest)
+		return
+	}
+	// The token gate anchors on the init Job's K8s
+	// name. The init Job mints the token at submitJob
+	// time and stamps it on BOOP_DASHBOARD_TOKEN;
+	// checkJobToken's URL-segment :id anchor is the
+	// K8s Job name, which we re-derive here.
+	jobName := "boop-init-" + tenantID + "-" + owner + "-" + name
+	if !h.checkJobToken(r, jobName) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var body CompleteOnboardingRequest
+	// Body is optional — older init Jobs may not
+	// forward head_sha. The decoder tolerates an
+	// empty body (json.Decode returns io.EOF); a
+	// malformed body still produces a 400. A failed
+	// decode still allows the state transition (with
+	// empty head_sha); the runner can re-post with
+	// head_sha in a follow-up if it has it.
+	if r.Body != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil && err.Error() != "EOF" {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+	}
+	if err := h.CompleteTenantRepoOnboarding(r.Context(), tenantID, owner, name, body.HeadSHA); err != nil {
+		h.logger.Warn("complete onboarding", "tenant", tenantID, "owner", owner, "name", name, "err", err)
+		http.Error(w, "complete failed", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Ensure writeJSON's strings-package import is not
+// flagged as unused — strings is used by
+// extractTenantLabel above. The blank import would
+// never appear, but the comment is the right place to
+// remind a future editor that the import is load-bearing
+// (rather than dropping it on a tidy pass).
+var _ = strings.HasPrefix
