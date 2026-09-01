@@ -124,7 +124,7 @@ Tickets form seven overlapping waves:
 
 1. **Runner core (landed)** (200-203) — make the existing
    runner production-grade before adding tenants.
-2. **Tenant foundation** (210-216) — schema + token split + per-
+2. **Tenant foundation (landed)** (210-216) — schema + token split + per-
    tenant PVC + Lease serialization. Replaces the shared
    `RUNNER_TOKEN` and the per-Job scratch clones.
 3. **Artifacts + tier** (220-231) — durable artifact storage and
@@ -149,7 +149,12 @@ Tickets form seven overlapping waves:
 
 ## Stack landing order
 
-- BOOP-200 → 201 → 202 → 203 are landed (runner core wave).
+- BOOP-200 → 201 → 202 → 203 landed (`d3afd81`) — runner core
+  wave.
+- BOOP-210 → 211 → 212 → 213 → 214 → 215 → 216 landed
+  (`fe55231`, PR #230) — tenant foundation wave: schema,
+  per-Job HMAC tokens, per-tenant PVC, Lease serialisation.
+  See `docs/operations.md` for the BOOP-216 Lease runbook.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.

@@ -66,3 +66,14 @@ times out.
 ## Stack slot
 
 12.
+
+## Note
+
+StorageClass: use the cluster's default StorageClass
+(no `storageClassName` field on the PVC). The 500 GB × 3
+replicas assumption gets verified at implementation time;
+if the default can't satisfy RWO 500 GB, fall back to the
+operator-tunable `apps/k8s/overlays/pugquilt/kustomization.yaml`
+override (a name field on the PVC). The ticket does NOT
+pin a specific StorageClass by name — that's the overlay's
+job.
