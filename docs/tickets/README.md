@@ -10,8 +10,11 @@ later tickets depend on earlier ones.
   fix-ups `325a309`, `7315d8f`). See
   `docs/retros/2026-08-31-pr221-7031b93.md` for the review
   that drove the fix-ups.
-- **Open (in stack order):** BOOP-210 → 215, 220 → 292.
-  BOOP-216 lands in this stack but is not yet merged.
+- **Landed:** BOOP-210, 211, 212, 213, 214, 215, 216
+  (`fe55231`, PR #230). Tenant foundation wave: schema +
+  per-Job HMAC tokens + per-tenant PVC + Lease serialisation.
+  See `docs/operations.md` for the BOOP-216 Lease runbook.
+- **Open (in stack order):** BOOP-220 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
