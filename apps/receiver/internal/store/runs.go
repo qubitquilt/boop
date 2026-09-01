@@ -893,3 +893,28 @@ func nullTimePtr(p *time.Time) any {
 	}
 	return p.UTC().Format(time.RFC3339Nano)
 }
+
+// nullBytes returns nil for an empty slice (which is what
+// callers usually mean by "no value here") and the slice
+// itself otherwise. Used for SQLite BLOB columns whose
+// zero value should land as NULL rather than an empty
+// blob. The driver accepts either []byte(nil) or a
+// non-empty []byte; empty bytes is the ambiguous case.
+func nullBytes(b []byte) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return b
+}
+
+// nullFloat64Ptr returns nil for a nil pointer (no value)
+// and the pointed-to value otherwise. Symmetric with
+// nullInt64Ptr; kept package-local because every nullable
+// numeric column has the same shape and there is no reason
+// to scatter the helper across files.
+func nullFloat64Ptr(p *float64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
