@@ -110,6 +110,13 @@ func main() {
 		RustFSSecretKey:       os.Getenv("RUSTFS_SECRET_KEY"),
 		RustFSBucket:          getenv("RUSTFS_BUCKET", "boop-artifacts"),
 		RustFSBucketRetention: parseIntEnv("RUSTFS_BUCKET_RETENTION_DAYS", 90),
+		// BOOP-221: PUT URL defaults to 15 minutes
+		// (per-artifact retention window); GET URL
+		// defaults to 5 minutes. Operators tighten
+		// either via the env vars; the defaults here
+		// are the ticket numbers.
+		RustFSPutTTLSeconds: 15 * 60,
+		RustFSGetTTLSeconds: 5 * 60,
 		// BOOP-213: per-Job HMAC secret. The receiver
 		// refuses to start without this; the legacy
 		// RUNNER_TOKEN env var is kept for the
@@ -346,6 +353,17 @@ func main() {
 	// once the dashboard identity layer lands.
 	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", h.AdminOnboardTenantRepo)
 	mux.HandleFunc("POST /api/internal/onboarding/{tenant}/{owner}/{name}/complete", h.InternalOnboardingComplete)
+	// BOOP-221: artifact upload + presign endpoints.
+	// All three are per-Job token gated; the runner
+	// calls them with the BOOP_DASHBOARD_TOKEN it
+	// received at submit time. The `presign`
+	// endpoint mints a PUT URL with Object Lock
+	// retention; `index` records the artifact once
+	// the PUT finished; `presign-get` mints a GET
+	// URL for the dashboard's run-detail page.
+	mux.HandleFunc("POST /api/runs/{id}/artifacts/presign", h.PresignUpload)
+	mux.HandleFunc("POST /api/runs/{id}/artifacts/index", h.IndexArtifact)
+	mux.HandleFunc("GET /api/runs/{id}/artifacts/presign-get", h.PresignGet)
 
 	// QUB-111: dashboard. The BOOP_DASHBOARD_TOKEN env
 	// var gates the /dashboard/* routes; an empty value

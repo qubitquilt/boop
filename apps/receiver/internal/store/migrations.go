@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 10
+const currentSchemaVersion = 11
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -333,6 +333,56 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v10: write user_version: %w", err)
 		}
 		v = 10
+	}
+	// v11 (BOOP-221) adds the `artifacts` table. The
+	// table backs the run-detail page's artifact list
+	// (BOOP-281d) and the dashboard's admin audit
+	// ("which runs produced which artifacts"). The
+	// schema is:
+	//
+	//   id         INTEGER PK autoincrement — stable
+	//                          row id; the runner never
+	//                          sees it (the runner keys
+	//                          off (run_id, s3_key) which
+	//                          is unique by the v11 index).
+	//   run_id     TEXT — FK to runs.id, ON DELETE
+	//                       CASCADE. Dropping a run drops
+	//                       its artifact rows.
+	//   kind       TEXT — one of: prompt, response, diff,
+	//                       tool_invocation, telemetry.
+	//                       Validated at handler time
+	//                       against an allow-list.
+	//   s3_key     TEXT — the RustFS object key the
+	//                      runner PUT'd. Stable across
+	//                      retries (`make` semantics).
+	//   size_bytes INTEGER — 0 if unknown; the runner
+	//                        fills this from the PUT
+	//                        response.
+	//   sha256     TEXT — hex digest from the runner.
+	//                     Empty when the runner did not
+	//                     hash.
+	//   created_at TEXT — RFC3339Nano UTC; the row's
+	//                       insert time.
+	//   uploaded_at TEXT — NULL until the runner POSTs
+	//                       to /artifacts/index. The
+	//                       NULL/!NULL split is the
+	//                       "presign issued but PUT
+	//                       didn't land" flag the
+	//                       dashboard renders.
+	//
+	// The unique index on (run_id, kind, s3_key) is the
+	// runner's at-least-once re-delivery safety: a
+	// re-POST lands on the same row, UPDATE sets
+	// uploaded_at, no duplicates. The (run_id, kind)
+	// index feeds the dashboard's listing query.
+	if v < 11 {
+		if err := migrateV11(ctx, db); err != nil {
+			return fmt.Errorf("migration v11: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 11); err != nil {
+			return fmt.Errorf("migration v11: write user_version: %w", err)
+		}
+		v = 11
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1038,6 +1088,26 @@ func migrateV10(ctx context.Context, db *sql.DB) error {
 		return m.migrationError()
 	}
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_tenant_created ON runs(tenant_id, created_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV11 (BOOP-221) creates the artifacts table.
+// See the v11 block in applyMigrations for the column
+// rationale.
+func migrateV11(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v11")
+	m.createTable(`CREATE TABLE IF NOT EXISTS artifacts (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			run_id      TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+			kind        TEXT NOT NULL,
+			s3_key      TEXT NOT NULL,
+			size_bytes  INTEGER NOT NULL DEFAULT 0,
+			sha256      TEXT NOT NULL DEFAULT '',
+			created_at  TEXT NOT NULL,
+			uploaded_at TEXT
+		)`)
+	m.createIndex(`CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_run_kind_key ON artifacts(run_id, kind, s3_key)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_artifacts_run_kind ON artifacts(run_id, kind)`)
 	return m.migrationError()
 }
 

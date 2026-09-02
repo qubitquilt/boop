@@ -32,7 +32,8 @@ import (
 	"golang.org/x/time/rate"
 	"k8s.io/client-go/kubernetes"
 
-	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/artifacts"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -166,6 +167,14 @@ type Config struct {
 	RustFSSecretKey       string
 	RustFSBucket          string
 	RustFSBucketRetention int
+
+	// BOOP-221: per-bucket default retention for the
+	// `<artifactKind>/<filename>` PUTs. The
+	// presign handlers surface this as the per-call
+	// default; a request can override the value with
+	// a per-artifact `retention_days` integer.
+	RustFSPutTTLSeconds     int
+	RustFSGetTTLSeconds     int
 }
 
 // ghClientAPI captures the GitHub client surface the webhook
@@ -246,6 +255,12 @@ type Handler struct {
 	// once at startup so a restart doesn't reset the time
 	// series to zero.
 	metrics *metricsCounters
+
+	// artifactsClient mints presigned URLs against
+	// RustFS. Built lazily by the receiver startup;
+	// nil-safe so older deployments that have not yet
+	// wired BOOP-220/221 still boot.
+	artifactsClient *artifacts.Client
 }
 
 // consecutiveFallbackAlertAt is the threshold at which the
@@ -335,6 +350,19 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		kmsProvider: cfg.KMSProvider,
 		dedup:       newDeliveryDedup(4096),
 		limiter:     limiter,
+		// BOOP-221: build the RustFS client from the
+		// receiver config. Lazily initialised; the
+		// first Presign* call dials. Empty endpoint /
+		// creds keep Configured() false so a fresh
+		// deployment without the Secret returns 503
+		// instead of a panic at handler time.
+		artifactsClient: artifacts.NewFromConfig(artifacts.Config{
+			Endpoint:  cfg.RustFSEndpoint,
+			AccessKey: cfg.RustFSAccessKey,
+			SecretKey: cfg.RustFSSecretKey,
+			Bucket:    cfg.RustFSBucket,
+			Region:    "us-east-1",
+		}),
 	}
 	if cfg.DBPath != "" {
 		s, err := store.Open(cfg.DBPath)
