@@ -30,7 +30,23 @@ later tickets depend on earlier ones.
   HS256 session JWT (BOOP_SESSION_JWT_SECRET) so the
   installer's browser lands on /t/<slug>/home
   authenticated.
-- **Open (in stack order):** BOOP-250 → 292.
+- **Landed:** BOOP-250 (`18097cf`). GitHub OAuth user
+  flow + session JWT wave: new `internal/auth` package
+  with `/auth/tenant/{slug}/login` +
+  `/auth/tenant/{slug}/callback` (CSRF nonce cookie,
+  code exchange via the KMS-decrypted per-tenant
+  `client_secret`, `tenant_memberships` gate with a 403
+  "not a member" page), the `boop_session` cookie
+  (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT
+  signed with BOOP_SESSION_JWT_SECRET), `/auth/logout`
+  with an in-memory jti revocation list, the
+  `RequireSession` middleware + `ClaimsFromContext`, and
+  refresh-on-use under 6h remaining. The webhook install
+  handler now mints through the same shared
+  SessionManager, so the install header and the OAuth
+  callback produce byte-identical claims; `/api/me`
+  echoes the verified claims.
+- **Open (in stack order):** BOOP-251 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -58,7 +74,7 @@ BOOP-230  k8s: PriorityClass definitions
 BOOP-231  receiver: tier enforcement (priority + daily cap)
 BOOP-240★ receiver: path-based webhook routing + IngressRoute controller
 BOOP-241★ receiver: per-tenant GitHub App onboarding
-BOOP-250  receiver: GitHub OAuth user flow + session JWT
+BOOP-250★ receiver: GitHub OAuth user flow + session JWT
 BOOP-251  receiver: RBAC middleware on /api/tenants/*
 BOOP-260  pricing: Solo / Power Solo / Team / Enterprise tier ladder
 BOOP-270  store: tenant_config schema
@@ -186,6 +202,14 @@ Tickets form seven overlapping waves:
   OnboardTenantRepo per repo, upsert the admin membership,
   and reply with X-Boop-Session-Setup so the installer
   lands on /t/<slug>/home authenticated.
+- BOOP-250 landed (`18097cf`) — GitHub OAuth user flow +
+  session JWT wave: new internal/auth package with the
+  per-tenant login/callback routes, the boop_session
+  cookie, logout + jti revocation, the RequireSession
+  middleware, and refresh-on-use. Install JWTs and OAuth
+  JWTs mint through one shared SessionManager
+  (BOOP_SESSION_JWT_SECRET), which is the contract
+  BOOP-251's RBAC middleware verifies.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
