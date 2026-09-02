@@ -27,17 +27,12 @@ package webhook
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
-	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-
+	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -451,104 +446,27 @@ func (h *Handler) syncInstallationRepositories(ctx context.Context, tenantID str
 	return nil
 }
 
-// SessionClaims is the BOOP-241 / BOOP-250 session JWT
-// shape. The fields are minimal — the dashboard reads
-// sub, tenants, exp, iat, and jti; everything else is
-// noise. The struct is shared with BOOP-250 (which
-// mints the same shape on /auth/tenant/<slug>/callback);
-// keeping the wire shape identical here means the
-// dashboard's auth middleware (BOOP-250d) can verify
-// the onboarding JWT without a second code path.
-//
-// jti is the random per-token identifier the revocation
-// list (BOOP-250c) keys on. We mint a fresh jti on every
-// issue so a replayed JWT (stolen from the installer's
-// browser session) can be revoked independently of the
-// signing secret.
-type SessionClaims struct {
-	Tenants []SessionTenantClaim `json:"tenants"`
-	jwt.RegisteredClaims
-}
+// SessionClaims and SessionTenantClaim are the BOOP-241 /
+// BOOP-250 session JWT shapes. The implementation moved to
+// internal/auth (BOOP-250) — the webhook package mints
+// through auth.SessionManager so the install header and the
+// OAuth callback produce byte-identical tokens — and the
+// aliases keep this package's public surface (and the
+// install-flow tests' decodeSessionJWT helper) stable.
+type (
+	SessionClaims      = auth.SessionClaims
+	SessionTenantClaim = auth.SessionTenantClaim
+)
 
-// SessionTenantClaim is the per-tenant entry inside the
-// session JWT. The dashboard's RBAC middleware (BOOP-251)
-// reads `role` and gates `/api/tenants/<id>/*` calls
-// accordingly.
-type SessionTenantClaim struct {
-	ID   string `json:"id"`
-	Role string `json:"role"`
-}
-
-// sessionJWTTTL is the lifetime of a session JWT minted
-// by the installation handler. 24 hours matches
-// BOOP-250's "24h expiry, refresh-on-use" contract. A
-// refresh pass is BOOP-250e's job; the install JWT is a
-// one-shot token that the onboarding page exchanges for
-// the cookie immediately.
-const sessionJWTTTL = 24 * time.Hour
-
-// mintSessionJWT issues a 24h HS256 JWT for the given
-// tenant + user pair. The signing secret is
-// cfg.SessionJWTSecret (sourced from
-// BOOP_SESSION_JWT_SECRET in main.go). The secret must
-// be non-empty — the receiver refuses to start without
-// it (a misconfigured cluster must not silently ship
-// un-signed JWTs).
-//
-// The role parameter is recorded on the tenant claim so
-// the dashboard's RBAC middleware (BOOP-251) does not
-// need a second DB lookup on the install JWT.
-//
-// jti is a 16-byte random hex string. The revocation
-// list (BOOP-250c) drops it from the in-memory allow
-// list on /auth/logout; a stolen install JWT can be
-// revoked by blacklisting the jti without rotating the
-// signing secret.
+// mintSessionJWT delegates to the shared auth.SessionManager.
+// See internal/auth/session.go for the claim shape, the 24h
+// TTL, and the jti semantics the revocation list (BOOP-250c)
+// keys on.
 func (h *Handler) mintSessionJWT(tenantID string, userID int64, role store.Role) (string, error) {
-	if h.cfg.SessionJWTSecret == "" {
-		return "", errors.New("mint session jwt: BOOP_SESSION_JWT_SECRET is unset")
+	if h.sessions == nil {
+		return "", errors.New("mint session jwt: session manager not configured")
 	}
-	if tenantID == "" {
-		return "", errors.New("mint session jwt: empty tenant_id")
-	}
-	if userID == 0 {
-		return "", errors.New("mint session jwt: zero user_id")
-	}
-	jti, err := randomHex(16)
-	if err != nil {
-		return "", fmt.Errorf("mint session jwt: jti: %w", err)
-	}
-	now := time.Now().UTC()
-	claims := SessionClaims{
-		Tenants: []SessionTenantClaim{{ID: tenantID, Role: string(role)}},
-		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   strconv.FormatInt(userID, 10),
-			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(sessionJWTTTL)),
-			ID:        jti,
-		},
-	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	signed, err := tok.SignedString([]byte(h.cfg.SessionJWTSecret))
-	if err != nil {
-		return "", fmt.Errorf("mint session jwt: sign: %w", err)
-	}
-	return signed, nil
-}
-
-// randomHex returns a random n-byte hex string. n is
-// the number of random bytes (the hex output is 2n
-// chars). Used to mint the per-token jti that the
-// session revocation list keys on.
-func randomHex(n int) (string, error) {
-	if n <= 0 {
-		return "", errors.New("randomHex: non-positive length")
-	}
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+	return h.sessions.Mint(tenantID, userID, role)
 }
 
 // GetID is a nil-safe getter for the payload's

@@ -14,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -231,7 +232,7 @@ func TestHandleInstallation_OnboardCreated(t *testing.T) {
 	h, kube := newOnboardingHandler(t)
 	h.store = st
 	h.kmsProvider = kms.NewNoop()
-	h.cfg.SessionJWTSecret = "test-session-jwt-secret"
+	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
 	h.cfg.TargetNamespace = "dev-tools"
 	w := httptest.NewRecorder()
@@ -317,8 +318,8 @@ func TestHandleInstallation_OnboardCreated(t *testing.T) {
 	if claims.ID == "" {
 		t.Error("jti is empty")
 	}
-	if claims.ExpiresAt == nil || claims.ExpiresAt.Time.Sub(claims.IssuedAt.Time) != sessionJWTTTL {
-		t.Errorf("exp-iat = %v, want %v", claims.ExpiresAt.Time.Sub(claims.IssuedAt.Time), sessionJWTTTL)
+	if claims.ExpiresAt == nil || claims.ExpiresAt.Time.Sub(claims.IssuedAt.Time) != auth.SessionJWTTTL {
+		t.Errorf("exp-iat = %v, want %v", claims.ExpiresAt.Time.Sub(claims.IssuedAt.Time), auth.SessionJWTTTL)
 	}
 }
 
@@ -330,7 +331,7 @@ func TestHandleInstallation_OnboardIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	h, kube := newOnboardingHandler(t)
 	h.kmsProvider = kms.NewNoop()
-	h.cfg.SessionJWTSecret = "test-session-jwt-secret"
+	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
 
 	w1 := httptest.NewRecorder()
@@ -372,7 +373,7 @@ func TestHandleInstallation_UpdatedDoesNotEmitJWT(t *testing.T) {
 	ctx := context.Background()
 	h, _ := newOnboardingHandler(t)
 	h.kmsProvider = kms.NewNoop()
-	h.cfg.SessionJWTSecret = "test-session-jwt-secret"
+	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
 
 	body := `{
@@ -407,7 +408,7 @@ func TestHandleInstallation_RejectsSlugMismatch(t *testing.T) {
 	ctx := context.Background()
 	h, _ := newOnboardingHandler(t)
 	h.kmsProvider = kms.NewNoop()
-	h.cfg.SessionJWTSecret = "test-session-jwt-secret"
+	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
 	w := httptest.NewRecorder()
 	h.handleInstallation(ctx, w, "delivery-004", "acme", "acme", []byte(sampleInstallationCreatedBody))
 	if w.Code != http.StatusBadRequest {
@@ -426,7 +427,7 @@ func TestHandleInstallation_RepositoriesAdded(t *testing.T) {
 	ctx := context.Background()
 	h, kube := newOnboardingHandler(t)
 	h.kmsProvider = kms.NewNoop()
-	h.cfg.SessionJWTSecret = "test-session-jwt-secret"
+	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
 
 	// First, onboard the tenant with one repo.
@@ -472,7 +473,7 @@ func TestHandleInstallation_RepositoriesRemoved(t *testing.T) {
 	ctx := context.Background()
 	h, _ := newOnboardingHandler(t)
 	h.kmsProvider = kms.NewNoop()
-	h.cfg.SessionJWTSecret = "test-session-jwt-secret"
+	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
 	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
 
 	w0 := httptest.NewRecorder()
@@ -508,12 +509,12 @@ func TestHandleInstallation_RepositoriesRemoved(t *testing.T) {
 	}
 }
 
-// BOOP-241: mintSessionJWT emits a signed HS256 JWT
-// with the right claim shape. The dashboard's auth
+// BOOP-241 / BOOP-250: mintSessionJWT emits a signed HS256
+// JWT with the right claim shape. The dashboard's auth
 // middleware (BOOP-250d) reads the same shape, so this
 // is the wire contract.
 func TestMintSessionJWT(t *testing.T) {
-	h := &Handler{cfg: Config{SessionJWTSecret: "the-secret"}}
+	h := &Handler{sessions: mustSessionManager(t, "the-secret")}
 	tok, err := h.mintSessionJWT("qubitquilt", 4242, store.RoleAdmin)
 	if err != nil {
 		t.Fatalf("mintSessionJWT: %v", err)
@@ -530,45 +531,20 @@ func TestMintSessionJWT(t *testing.T) {
 	}
 }
 
-// BOOP-241: mintSessionJWT rejects an empty secret
-// (the receiver refuses to start without one; this is
-// the boot guard's twin at handler time).
+// BOOP-241 / BOOP-250: the mint path rejects an empty
+// secret (the receiver refuses to start without one; this
+// is the boot guard's twin at handler time) plus the
+// empty-tenant / zero-user inputs.
 func TestMintSessionJWT_RejectsEmptySecret(t *testing.T) {
-	h := &Handler{cfg: Config{SessionJWTSecret: ""}}
-	if _, err := h.mintSessionJWT("qubitquilt", 4242, store.RoleAdmin); err == nil {
-		t.Error("empty secret should fail")
+	if _, err := auth.NewSessionManager(""); err == nil {
+		t.Error("empty secret should fail at manager construction")
 	}
-	h.cfg.SessionJWTSecret = "set"
+	h := &Handler{sessions: mustSessionManager(t, "set")}
 	if _, err := h.mintSessionJWT("", 4242, store.RoleAdmin); err == nil {
 		t.Error("empty tenant should fail")
 	}
 	if _, err := h.mintSessionJWT("qubitquilt", 0, store.RoleAdmin); err == nil {
 		t.Error("zero user should fail")
-	}
-}
-
-// BOOP-241: randomHex produces 2n chars of hex.
-func TestRandomHex(t *testing.T) {
-	for _, n := range []int{1, 8, 16, 32} {
-		got, err := randomHex(n)
-		if err != nil {
-			t.Fatalf("randomHex(%d): %v", n, err)
-		}
-		if len(got) != 2*n {
-			t.Errorf("randomHex(%d) len = %d, want %d", n, len(got), 2*n)
-		}
-		for _, r := range got {
-			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
-				t.Errorf("randomHex(%d) = %q, contains non-hex %q", n, got, r)
-				break
-			}
-		}
-	}
-	if _, err := randomHex(0); err == nil {
-		t.Error("randomHex(0) should fail")
-	}
-	if _, err := randomHex(-1); err == nil {
-		t.Error("randomHex(-1) should fail")
 	}
 }
 
@@ -580,7 +556,7 @@ func TestHandleInstallation_IgnoredDeleted(t *testing.T) {
 	ctx := context.Background()
 	h, _ := newOnboardingHandler(t)
 	h.kmsProvider = kms.NewNoop()
-	h.cfg.SessionJWTSecret = "test-session-jwt-secret"
+	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
 	body := `{
 		"action": "deleted",
 		"installation": {"id": 1, "account": {"login": "qubitquilt"}},
@@ -594,6 +570,20 @@ func TestHandleInstallation_IgnoredDeleted(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "ignored") {
 		t.Errorf("body = %q, want ignored ack", w.Body.String())
 	}
+}
+
+// mustSessionManager builds the shared auth.SessionManager
+// the BOOP-250 refactor moved JWT minting into. Tests set
+// h.sessions directly (the production wiring injects one
+// manager into both the webhook handler and the auth
+// routes).
+func mustSessionManager(t *testing.T, secret string) *auth.SessionManager {
+	t.Helper()
+	m, err := auth.NewSessionManager(secret)
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	return m
 }
 
 // decodeSessionJWT parses a session JWT with the given

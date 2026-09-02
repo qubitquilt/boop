@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/dashboard"
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
@@ -124,14 +125,16 @@ func main() {
 		// cannot anchor on a jobName because it
 		// creates one) but is otherwise inert.
 		JobTokenSecret:  os.Getenv("BOOP_JOB_TOKEN_SECRET"),
-		// BOOP-241 / BOOP-250: HS256 secret for the
-		// per-tenant session JWT minted at App install
-		// time (and on the OAuth callback). Required:
-		// the receiver refuses to start without it.
-		// Kept separate from BOOP_JOB_TOKEN_SECRET so
-		// a session rotation does not invalidate
-		// runner auth.
-		SessionJWTSecret: os.Getenv("BOOP_SESSION_JWT_SECRET"),
+		// BOOP-241 / BOOP-250: HS256 session-JWT signer.
+		// Built below from BOOP_SESSION_JWT_SECRET and
+		// injected into the webhook handler AND the auth
+		// routes, so the install header and the OAuth
+		// callback mint through the same manager (and
+		// logout's revocation list sees both). Kept
+		// separate from BOOP_JOB_TOKEN_SECRET so a session
+		// rotation does not invalidate runner auth.
+		// Wired after the boot checks.
+		Sessions: nil,
 		// BOOP-212: KMS provider. Wired below after
 		// NewFromEnv returns. KeepLegacyWebhookSecret is
 		// the migration-window toggle: while it is true,
@@ -201,17 +204,22 @@ func main() {
 		os.Exit(1)
 	}
 	// BOOP-241 / BOOP-250: session JWT secret is
-	// required for the App install flow. The
-	// X-Boop-Session-Setup response header carries a
-	// JWT signed with this secret; the dashboard's
-	// auth middleware (BOOP-250d) verifies the same
-	// secret on /auth/tenant/<slug>/callback. An
-	// empty secret would silently ship un-signed
-	// JWTs.
-	if cfg.SessionJWTSecret == "" {
+	// required for the App install flow and the OAuth
+	// callback. The X-Boop-Session-Setup response header
+	// carries a JWT signed with this secret; the auth
+	// middleware (BOOP-250d) verifies the same secret on
+	// every gated route. An empty secret would silently
+	// ship un-signed JWTs.
+	if os.Getenv("BOOP_SESSION_JWT_SECRET") == "" {
 		logger.Error("BOOP_SESSION_JWT_SECRET is required (HS256 secret for per-tenant session JWTs; see BOOP-241/250)")
 		os.Exit(1)
 	}
+	sessions, err := auth.NewSessionManager(os.Getenv("BOOP_SESSION_JWT_SECRET"))
+	if err != nil {
+		logger.Error("init session manager", "err", err)
+		os.Exit(1)
+	}
+	cfg.Sessions = sessions
 
 	// BOOP-212: KMS provider. The webhook handler refuses
 	// to start without one; the noop provider is the dev /
@@ -333,6 +341,28 @@ func main() {
 	mux.HandleFunc("POST /webhook/legacy", h.HandleWebhook)
 	mux.HandleFunc("GET /health", h.Health)
 	mux.HandleFunc("GET /metrics", h.Metrics)
+	// BOOP-250: dashboard identity layer. Login starts the
+	// per-tenant App's GitHub OAuth flow; callback exchanges
+	// the code, verifies the tenant_memberships row, and
+	// issues the boop_session cookie; logout revokes the
+	// jti; /api/me echoes the verified claims (the exit
+	// criterion's smoke path). RequireSession is the gate
+	// the tenant + admin API surfaces (BOOP-251+) wrap
+	// their handlers in.
+	authHandler, err := auth.NewHandler(auth.Config{
+		Sessions:      sessions,
+		Store:         h.Store(),
+		KMS:           kmsProvider,
+		PublicBaseURL: os.Getenv("PUBLIC_API_URL"),
+	}, logger)
+	if err != nil {
+		logger.Error("init auth handler", "err", err)
+		os.Exit(1)
+	}
+	mux.HandleFunc("GET /auth/tenant/{slug}/login", authHandler.Login)
+	mux.HandleFunc("GET /auth/tenant/{slug}/callback", authHandler.Callback)
+	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
+	mux.HandleFunc("GET /api/me", enforceJSONAccept(authHandler.RequireSession(authHandler.Me)))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))

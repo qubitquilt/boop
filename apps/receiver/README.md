@@ -42,11 +42,21 @@ and the session JWT secret (`BOOP_SESSION_JWT_SECRET`,
 BOOP-241/250) are required for the receiver to boot;
 both can be generated with `openssl rand -hex 32`.
 
+The OAuth flow (BOOP-250) builds its `redirect_uri` from
+`PUBLIC_API_URL` when set (`<base>/auth/tenant/<slug>/callback`);
+the value must match a callback URL registered on the
+per-tenant GitHub App. When unset the receiver derives it
+from the request host, honouring `X-Forwarded-Proto`.
+
 ## Endpoints
 
 - `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-240). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret. Handles `pull_request`, `issue_comment`, and the App-management events `installation` / `installation_repositories` (BOOP-241).
 - `POST /webhook/legacy` — legacy single-App webhook entry point. Reserved for the BOOP-240 → BOOP-241 migration window; BOOP-241e drops it once every tenant has migrated.
 - `GET /health` — liveness/readiness
+- `GET /auth/tenant/{slug}/login` — start the GitHub OAuth user flow for the tenant (BOOP-250). Seeds the CSRF nonce cookie and redirects to GitHub's authorize endpoint with the per-tenant App's `client_id`.
+- `GET /auth/tenant/{slug}/callback` — GitHub's OAuth redirect target (BOOP-250). Exchanges the code via the KMS-decrypted `client_secret`, verifies the `tenant_memberships` row (403 page for non-members), and issues the `boop_session` cookie (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT).
+- `POST /auth/logout` — clear the session cookie and revoke the JWT's `jti` in the in-memory revocation list (BOOP-250c). POST-only.
+- `GET /api/me` — the verified session claims, behind `RequireSession` (BOOP-250 exit criterion). 401 without a valid `boop_session` cookie.
 - `GET /api/reviews` — snapshot of in-flight and recent review Jobs
 - `GET /api/installations` — GitHub App installations (data layer)
 - `GET /api/runs` — paginated run history (data layer)

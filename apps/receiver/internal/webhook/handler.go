@@ -32,8 +32,9 @@ import (
 	"golang.org/x/time/rate"
 	"k8s.io/client-go/kubernetes"
 
-boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/artifacts"
+	"github.com/michaelruelas/boop-receiver/internal/auth"
+	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -82,15 +83,15 @@ type Config struct {
 	DBPath              string        // sqlite path; empty disables the data layer (legacy mode)
 	RunnerToken         string        // BOOP-213: legacy shared secret for the runner's POST endpoints. Deprecated — JobTokenSecret replaces it for per-Job tokens. Empty + JobTokenSecret empty rejects all runner posts.
 	JobTokenSecret      string        // BOOP-213: HMAC secret for mintJobToken / validateJobToken. The receiver refuses to start if this is unset; main.go maps BOOP_JOB_TOKEN_SECRET into it. Rotated independently of WebhookSecret.
-	// BOOP-241 / BOOP-250: HS256 secret for the
-	// per-tenant session JWT minted at App install
-	// time (and on /auth/tenant/<slug>/callback). The
-	// receiver refuses to start without it; main.go
-	// maps BOOP_SESSION_JWT_SECRET into it. Kept
-	// separate from JobTokenSecret so a session
-	// rotation does not invalidate runner auth and
-	// vice versa.
-	SessionJWTSecret    string
+	// BOOP-241 / BOOP-250: the HS256 session-JWT
+	// signer shared with /auth/tenant/<slug>/callback.
+	// main.go builds one auth.SessionManager from
+	// BOOP_SESSION_JWT_SECRET and injects it here and
+	// into the auth routes; the receiver refuses to
+	// start without it. Kept separate from
+	// JobTokenSecret so a session rotation does not
+	// invalidate runner auth and vice versa.
+	Sessions *auth.SessionManager
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
 	// KMSProvider is the envelope-encryption provider used
 	// to decrypt per-tenant webhook secrets stored in
@@ -215,6 +216,15 @@ type Handler struct {
 	kube     kubernetes.Interface
 	ghClient ghClientAPI
 	store    *store.Store // may be nil; nil disables the data layer (legacy mode)
+	// sessions mints the BOOP-241 / BOOP-250 session
+	// JWTs. Must be the same instance the auth package's
+	// handlers + middleware hold: the logout revocation
+	// list lives in the manager, so a logout only bites
+	// tokens minted and verified through this pointer.
+	// main.go injects one shared manager; nil disables
+	// the session-mint path (reachable only in tests that
+	// build a Handler by hand).
+	sessions *auth.SessionManager
 	// kmsProvider decrypts the per-tenant webhook secret
 	// for every incoming webhook that resolves to a known
 	// tenant. nil disables the tenant-aware path (the
@@ -345,6 +355,13 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 	if cfg.KMSProvider == nil {
 		return nil, fmt.Errorf("KMSProvider is required (set BOOP_KMS_PROVIDER=noop or wire a real provider)")
 	}
+	// BOOP-241 / BOOP-250: the shared session manager is
+	// required — the install flow mints a session JWT on
+	// every `installation.created`, and it must be the
+	// same manager the auth middleware verifies against.
+	if cfg.Sessions == nil {
+		return nil, fmt.Errorf("Sessions is required (build auth.NewSessionManager from BOOP_SESSION_JWT_SECRET)")
+	}
 	// 20 req/s sustained, 40 burst. The receiver is one
 	// replica, so a single rate limiter covers the whole
 	// process. The values are sized for a healthy steady state
@@ -357,6 +374,7 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		kube:        kube,
 		ghClient:    ghClient,
 		kmsProvider: cfg.KMSProvider,
+		sessions:    cfg.Sessions,
 		dedup:       newDeliveryDedup(4096),
 		limiter:     limiter,
 		// BOOP-221: build the RustFS client from the
