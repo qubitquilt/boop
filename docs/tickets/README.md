@@ -14,14 +14,20 @@ later tickets depend on earlier ones.
   (`fe55231`, PR #230). Tenant foundation wave: schema +
   per-Job HMAC tokens + per-tenant PVC + Lease serialisation.
   See `docs/operations.md` for the BOOP-216 Lease runbook.
-- **Open (in stack order):** BOOP-220 → 292.
+- **Landed:** BOOP-240 (`10014c6`). Path-based webhook
+  routing wave: per-tenant `/webhook/{slug>` entry point
+  with slug-first HMAC verify (no legacy fallback), Traefik
+  `IngressRoute` controller emitting one `boop-webhook-<slug>`
+  CR per tenant, legacy coexistence at `/webhook/legacy` for
+  the BOOP-241 migration window.
+- **Open (in stack order):** BOOP-241 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
 
 The stack reads bottom-up. Land the bottom ticket first; the
-chain rewires on the next `git stk export`. The four landed
-runner tickets are marked `★`; the rest are open.
+chain rewires on the next `git stk export`. The landed
+tickets are marked `★`; the rest are open.
 
 ```
 BOOP-200★ runners: LFS pull after checkout
@@ -40,7 +46,7 @@ BOOP-221  receiver: artifact upload + presign endpoints
 BOOP-222  runner: capture + upload artifacts per call
 BOOP-230  k8s: PriorityClass definitions
 BOOP-231  receiver: tier enforcement (priority + daily cap)
-BOOP-240  receiver: path-based webhook routing + IngressRoute controller
+BOOP-240★ receiver: path-based webhook routing + IngressRoute controller
 BOOP-241  receiver: per-tenant GitHub App onboarding
 BOOP-250  receiver: GitHub OAuth user flow + session JWT
 BOOP-251  receiver: RBAC middleware on /api/tenants/*
@@ -132,7 +138,10 @@ Tickets form seven overlapping waves:
    observable.
 4. **Multi-tenant wiring** (240-260) — per-tenant App onboarding,
    OAuth/RBAC, pricing ladder. The platform can now serve
-   outside users.
+   outside users. BOOP-240 (path-based webhook routing +
+   IngressRoute controller) is the wave's foundation: the
+   receiver must know how to answer `/webhook/<slug>` before
+   BOOP-241 can land the per-tenant App onboarding flow.
 5. **UI replacement** (270-288) — store schemas backing the UI,
    OpenAPI spec, monorepo, primitives, then admin and tenant
    screens, finally deleting the old Go dashboard.
@@ -155,6 +164,11 @@ Tickets form seven overlapping waves:
   (`fe55231`, PR #230) — tenant foundation wave: schema,
   per-Job HMAC tokens, per-tenant PVC, Lease serialisation.
   See `docs/operations.md` for the BOOP-216 Lease runbook.
+- BOOP-240 landed (`10014c6`) — path-based webhook routing
+  wave: per-tenant `/webhook/{slug>` entry point with
+  slug-first HMAC verify, Traefik `IngressRoute` controller
+  emitting one `boop-webhook-<slug>` CR per tenant, legacy
+  coexistence at `/webhook/legacy` for the migration window.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
