@@ -46,7 +46,20 @@ later tickets depend on earlier ones.
   SessionManager, so the install header and the OAuth
   callback produce byte-identical claims; `/api/me`
   echoes the verified claims.
-- **Open (in stack order):** BOOP-251 → 292.
+- **Landed:** BOOP-251 (`72dde2a`). RBAC wave:
+  `RequireTenantRole` gates every `/api/tenants/<id>/*`
+  route on a store-backed membership lookup cached 60s in
+  an LRU keyed by (user_id, tenant_id) — store is
+  authoritative, negatives cached, failures fail closed,
+  unknown tenant and insufficient role share one 403
+  shape. `RequirePlatformAdmin` gates `/api/admin/*` on a
+  `platform_admin` claim stamped at mint/refresh from
+  BOOP_PLATFORM_ADMIN_IDS. First endpoints on the surface:
+  `GET /api/tenants/{id}`, `GET /api/tenants/{id}/runs`
+  (store filter), `GET /api/admin/metrics`; BOOP-273/274/
+  275 hang the rest of the matrix off the same
+  middlewares.
+- **Open (in stack order):** BOOP-260 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -75,7 +88,7 @@ BOOP-231  receiver: tier enforcement (priority + daily cap)
 BOOP-240★ receiver: path-based webhook routing + IngressRoute controller
 BOOP-241★ receiver: per-tenant GitHub App onboarding
 BOOP-250★ receiver: GitHub OAuth user flow + session JWT
-BOOP-251  receiver: RBAC middleware on /api/tenants/*
+BOOP-251★ receiver: RBAC middleware on /api/tenants/*
 BOOP-260  pricing: Solo / Power Solo / Team / Enterprise tier ladder
 BOOP-270  store: tenant_config schema
 BOOP-271  store: review_feedback schema
@@ -210,6 +223,16 @@ Tickets form seven overlapping waves:
   JWTs mint through one shared SessionManager
   (BOOP_SESSION_JWT_SECRET), which is the contract
   BOOP-251's RBAC middleware verifies.
+- BOOP-251 landed (`72dde2a`) — RBAC wave:
+  RequireTenantRole (60s LRU membership cache, store
+  authoritative, fail-closed) and RequirePlatformAdmin
+  (platform_admin claim from BOOP_PLATFORM_ADMIN_IDS)
+  gate the tenant + admin API surfaces; the first three
+  endpoints — tenant summary, tenant-scoped runs, platform
+  metrics — are live, and the rest of the matrix arrives
+  with BOOP-273/274/275 on the same middlewares. The
+  Phase 6 OAuth + RBAC wave is complete; pricing
+  (BOOP-260) is next.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
