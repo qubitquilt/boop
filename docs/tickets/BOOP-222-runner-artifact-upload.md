@@ -18,36 +18,53 @@ end-of-run.
   3. PUTs the bytes to the returned URL,
   4. POSTs to `/api/runs/<jobName>/artifacts/index`.
 
-  Use the existing `BOOP_DASHBOARD_TOKEN` (now a per-Job
-  token from BOOP-213) for auth.
-- 222b: hook the SDK wrapper in
-  `apps/runner/src/lib/openrouter.ts` so every call captures
+  Auth: `BOOP_DASHBOARD_TOKEN` is the BOOP-213 per-Job HMAC
+  token the receiver minted for this Job. It is the single
+  shared secret between the runner and the receiver across
+  every endpoint (telemetry, status, findings, artifacts).
+
+- 222b: hook the SDK wrapper so every call captures
   prompt + response + token counts after the SDK returns.
-  Capture the `model` and the per-stage `temperature` so the
+  `apps/runner/src/lib/openrouter.ts` is a shim; the actual
+  hook lands in `apps/runner/src/lib/openrouter/sdk.ts`'s
+  `callOpenRouter` (after the SDK returns, before the
+  wrapper hands the response back to the caller). Capture
+  the `model` and the per-stage `temperature` so the
   artifact bundle is replayable.
+
 - 222c: capture the diff text on first read. Store at
   `<artifactBase>/diff.json` once per run. Skip on subsequent
   reads of the same diff.
+
 - 222d: capture `run_command` invocations in
   `apps/runner/src/lib/tools.ts` as they happen. Append one
   record per call to
   `<artifactBase>/tool-invocations.jsonl` (name, args, exit
   code, stdout + stderr truncated to 64 KB each, truncated
   flag).
+
 - 222e: at end-of-run, post the artifact index. Add the call
   to `postRunnerTelemetryIfAny` in
   `apps/runner/src/index.ts`. The index is the artifact list
   with byte counts and sha256s.
+
 - 222f: when artifact upload fails (network, presign expiry),
   record the failure in the runner's stderr log and continue.
   The review result still posts; artifacts are best-effort.
   This keeps a single RustFS outage from blocking reviews.
+  The threshold for "is RustFS down?" is three consecutive
+  presign failures within a single Job — above that, the
+  runner sets a per-run circuit-breaker flag and skips
+  subsequent presign calls (saving 5-10s per attempt on the
+  happy-path retry). The flag clears on the next Job.
 
 ## Files
 
 - `apps/runner/src/lib/artifacts.ts` (new)
-- `apps/runner/src/lib/openrouter.ts` (hook the SDK wrapper)
-- `apps/runner/src/lib/tools.ts` (capture run_command events)
+- `apps/runner/src/lib/openrouter/sdk.ts` (the actual hook
+  point — `openrouter.ts` is the shim)
+- `apps/runner/src/lib/tools.ts` (capture run_command
+  events)
 - `apps/runner/src/lib/git.ts` (capture diff text)
 - `apps/runner/src/index.ts` (post the index)
 - `apps/runner/src/lib/artifacts.test.ts` (new)
@@ -61,7 +78,10 @@ the tool-invocations JSONL. The bundle lives in RustFS. The
 `GET /api/runs/<jobName>/artifacts` dashboard endpoint lists
 the bundle. Killing RustFS mid-review does not block the
 review from completing; the missing artifacts show up in the
-runner stderr.
+runner stderr. After three consecutive presign failures the
+runner logs "RustFS circuit-breaker open, skipping artifacts
+for this run" and the review posts without an artifact
+bundle.
 
 ## Depends on
 

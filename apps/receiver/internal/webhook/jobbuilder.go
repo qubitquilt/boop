@@ -293,6 +293,25 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 					Labels: map[string]string{"app": "boop", "pr-number": v.Number},
 				},
 				Spec: corev1.PodSpec{
+					// BOOP-230: per-tenant PriorityClass.
+					// The receiver passes the tenant's
+					// `priority_class` column value
+					// here. An empty value means "leave
+					// the field off" so the Pod uses
+					// the cluster default — the same
+					// fallback the legacy single-tenant
+					// path applied. The three BOOP-230
+					// classes are `boop-low` (value
+					// -10), `boop-medium` (0),
+					// `boop-high` (100); the
+					// `priorityClassName: <name>`
+					// reference resolves at the API
+					// server and a non-existent class
+					// rejects the Pod with
+					// `InvalidPriorityClass`, so we
+					// only stamp a class name the
+					// operator can recognise.
+					PriorityClassName: priorityClassNameOrEmpty(v.PriorityClass),
 					RestartPolicy:      corev1.RestartPolicyNever,
 					ServiceAccountName: boopJobServiceAccount,
 					SecurityContext:    podSec,
@@ -419,7 +438,13 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// subPath is `<tenant>/<owner>-<name>`
 							// so the runner's Ctx can log which
 							// mount it is on without re-deriving.
-						}, tenantPVCJobEnvVars(v.PVCName, v.PVCSubPath)...),
+							// BOOP-231: BOOP_DAILY_REVIEW_LIMIT +
+							// BOOP_DAILY_REVIEW_USED land on
+							// the same Job env block so the
+							// runner's status summary can
+							// render "5/5 reviews today"
+							// without a separate API call.
+						}, append(tenantPVCJobEnvVars(v.PVCName, v.PVCSubPath), tenantPVCJobEnvVarsForCap(v.DailyLimit, v.DailyUsed)...)...),
 							SecurityContext: contSec,
 							Resources: corev1.ResourceRequirements{
 								Requests: corev1.ResourceList{
@@ -540,6 +565,29 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 func ptrInt32(v int32) *int32 { return &v }
 func ptrInt64(v int64) *int64 { return &v }
 
+// priorityClassNameOrEmpty returns the typed Job
+// PriorityClassName field for a BOOP-230 class.
+// Returns "" (the zero value) when the value is empty
+// so the field is OMITTED from the rendered Job, which
+// preserves the cluster-default priority for legacy
+// single-tenant clusters and for any future tenant
+// whose `priority_class` is unset.
+//
+// The Go typed Job struct uses a `string` (not *string)
+// for PriorityClassName; an empty string omits the
+// field at JSON serialise time. Returning the raw value
+// here keeps the buildJob function flat.
+//
+// Future BOOP-260 Enterprise tier adds
+// `boop-enterprise` (value 1000) — same shape, just a
+// bigger number on the same `priority_class` column.
+func priorityClassNameOrEmpty(s string) string {
+	if s == "" {
+		return ""
+	}
+	return s
+}
+
 // tenantRepoSubPath returns the on-PVC subPath for a
 // (tenant, owner, name) triple. BOOP-214's onboarding
 // controller provisioned the directory tree
@@ -651,5 +699,43 @@ func tenantPVCJobEnvVars(pvcName, pvcSubPath string) []corev1.EnvVar {
 		// repoDir diverges from the mount root
 		// (e.g. multi-repo on a single PVC).
 		{Name: "BOOP_REPO_MOUNT_PATH", Value: workMountPath},
+	}
+}
+
+// tenantPVCJobEnvVarsForCap returns the BOOP-231 env
+// vars the receiver stamps on the Job for the per-tenant
+// path. Both env vars come from v.DailyLimit /
+// v.DailyUsed; the runner reads them to render the
+// dashboard's "5/5 reviews today" surface without a
+// separate API call. Mirrored in BOOP-287 for the admin
+// UI.
+func tenantPVCJobEnvVarsForCap(dailyLimit, dailyUsed int) []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "BOOP_DAILY_REVIEW_LIMIT", Value: dailyLimitString(dailyLimit)},
+		{Name: "BOOP_DAILY_REVIEW_USED", Value: dailyLimitString(dailyUsed)},
+	}
+}
+
+// dailyLimitString renders an int as a base-10 string.
+// Standalone so the legacy + per-tenant paths share
+// one rendering helper; the runner-side loadConfig
+// always reads base-10 to keep K8s env semantics.
+func dailyLimitString(n int) string {
+	if n <= 0 {
+		return "0"
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+// dailyLimitJobEnvVars returns the BOOP-231 env vars
+// for the legacy single-tenant path (no PVC, no
+// tenant). Both env vars are "0" so the runner's
+// `dailyLimit > 0` branch in loadConfig is dead and
+// the dashboard renders "0/unlimited" as the
+// pre-BOOP-231 single-tenant placeholder.
+func dailyLimitJobEnvVars() []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "BOOP_DAILY_REVIEW_LIMIT", Value: "0"},
+		{Name: "BOOP_DAILY_REVIEW_USED", Value: "0"},
 	}
 }

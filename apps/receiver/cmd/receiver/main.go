@@ -94,6 +94,29 @@ func main() {
 		BotLogin:        os.Getenv("BOT_LOGIN"), // optional; if empty, the receiver ignores all issue_comment events with sender == self check
 		DBPath:          getenv("DB_PATH", "/data/boop.db"),
 		RunnerToken:     os.Getenv("RUNNER_TOKEN"),
+		// BOOP-220: RustFS endpoint + credentials. The bucket
+		// itself is provisioned by the standalone bootstrap-bucket
+		// Job (apps/k8s/base/rustfs/bootstrap-bucket-job.yaml);
+		// the receiver never owns the bucket. BOOP-221 reads
+		// these at handler time to mint presigned PUT / GET URLs;
+		// main.go surfaces them on Config so the handler does not
+		// need to re-read env at every call. Empty values are
+		// preserved (the handler refuses to issue a presigned
+		// URL when any of the three is unset, surfacing the
+		// misconfiguration as a 503 rather than a panicked
+		// dashboard load).
+		RustFSEndpoint:        getenv("RUSTFS_ENDPOINT", "http://rustfs.rustfs.svc.cluster.local:9000"),
+		RustFSAccessKey:       os.Getenv("RUSTFS_ACCESS_KEY"),
+		RustFSSecretKey:       os.Getenv("RUSTFS_SECRET_KEY"),
+		RustFSBucket:          getenv("RUSTFS_BUCKET", "boop-artifacts"),
+		RustFSBucketRetention: parseIntEnv("RUSTFS_BUCKET_RETENTION_DAYS", 90),
+		// BOOP-221: PUT URL defaults to 15 minutes
+		// (per-artifact retention window); GET URL
+		// defaults to 5 minutes. Operators tighten
+		// either via the env vars; the defaults here
+		// are the ticket numbers.
+		RustFSPutTTLSeconds: 15 * 60,
+		RustFSGetTTLSeconds: 5 * 60,
 		// BOOP-213: per-Job HMAC secret. The receiver
 		// refuses to start without this; the legacy
 		// RUNNER_TOKEN env var is kept for the
@@ -254,6 +277,16 @@ func main() {
 		logger.Info("public api", "url", "(unset — /api/* and /dashboard/* are in-cluster only; reach them via port-forward)")
 	}
 
+	// BOOP-220: log the RustFS config so an operator can spot a
+	// misconfiguration (missing Secret, unset endpoint) without
+	// firing a webhook. A blank AccessKey/SecretKey pair is the
+	// preset shape of a fresh deployment before the cluster
+	// operator has populated the Secret; BOOP-221's presign
+	// handlers refuse to issue a URL until both keys are set,
+	// so the visible-to-operator surface for that state is
+	// the /api/runs/{id}/artifacts/* 503.
+	logger.Info("rustfs", "endpoint", cfg.RustFSEndpoint, "bucket", cfg.RustFSBucket, "retention_days", cfg.RustFSBucketRetention, "credentials_set", cfg.RustFSAccessKey != "" && cfg.RustFSSecretKey != "")
+
 	// QUB-115: wrap the public API surface in a small
 	// middleware that enforces `Accept: application/json`
 	// on GETs. The CLI and a tailnet agent both send the
@@ -320,6 +353,17 @@ func main() {
 	// once the dashboard identity layer lands.
 	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", h.AdminOnboardTenantRepo)
 	mux.HandleFunc("POST /api/internal/onboarding/{tenant}/{owner}/{name}/complete", h.InternalOnboardingComplete)
+	// BOOP-221: artifact upload + presign endpoints.
+	// All three are per-Job token gated; the runner
+	// calls them with the BOOP_DASHBOARD_TOKEN it
+	// received at submit time. The `presign`
+	// endpoint mints a PUT URL with Object Lock
+	// retention; `index` records the artifact once
+	// the PUT finished; `presign-get` mints a GET
+	// URL for the dashboard's run-detail page.
+	mux.HandleFunc("POST /api/runs/{id}/artifacts/presign", h.PresignUpload)
+	mux.HandleFunc("POST /api/runs/{id}/artifacts/index", h.IndexArtifact)
+	mux.HandleFunc("GET /api/runs/{id}/artifacts/presign-get", h.PresignGet)
 
 	// QUB-111: dashboard. The BOOP_DASHBOARD_TOKEN env
 	// var gates the /dashboard/* routes; an empty value

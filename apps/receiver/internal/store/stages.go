@@ -162,6 +162,7 @@ func (s *Store) ListStuckRuns(ctx context.Context, olderThan time.Duration, limi
 			started_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
+			COALESCE(tenant_id, ''),
 			created_at, updated_at
 		FROM runs
 		WHERE status = 'running'

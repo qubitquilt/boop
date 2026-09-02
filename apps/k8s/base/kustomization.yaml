@@ -11,6 +11,8 @@ resources:
   - network-policy.yaml
   - deployment.yaml
   - config.yaml
+  - priority-class.yaml
+  - rustfs
 
 configMapGenerator:
   - name: boop-runner-config

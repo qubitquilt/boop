@@ -269,6 +269,49 @@ spec:
                   name: boop-config
                   key: OPENROUTER_APP_CATEGORIES
                   optional: true
+            # BOOP-220: RustFS endpoint + admin credentials.
+            # The bucket is provisioned by the standalone
+            # `bootstrap-bucket` Job in the rustfs namespace
+            # (apps/k8s/base/rustfs/bootstrap-bucket-job.yaml);
+            # the receiver only reads endpoint + credentials
+            # env vars at startup. Empty values fall back to
+            # the preset defaults inside main.go so a fresh
+            # deployment can be staged before the Secret is
+            # populated; BOOP-221 (artifact presign endpoints)
+            # refuses to issue a presigned URL when any of
+            # the three is unset at handler time.
+            - name: RUSTFS_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: rustfs-config
+                  key: BOOP_RUSTFS_ENDPOINT
+                  optional: true
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-admin
+                  key: RUSTFS_ACCESS_KEY
+                  optional: true
+            - name: RUSTFS_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-admin
+                  key: RUSTFS_SECRET_KEY
+                  optional: true
+            # BOOP-220: per-bucket default retention window.
+            # The receiver surfaces this as
+            # `RUSTFS_BUCKET_RETENTION_DAYS`; BOOP-221 attaches
+            # the value to every presigned PUT URL unless an
+            # explicit per-artifact override is supplied. Range
+            # validation lives at the bootstrap-bucket Job
+            # (1..3650 days); the receiver treats out-of-range
+            # values as 90d.
+            - name: RUSTFS_BUCKET_RETENTION_DAYS
+              valueFrom:
+                configMapKeyRef:
+                  name: rustfs-config
+                  key: BOOP_RUSTFS_BUCKET_RETENTION_DAYS
+                  optional: true
           volumeMounts:
             - name: data
               mountPath: /data

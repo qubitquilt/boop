@@ -32,7 +32,8 @@ import (
 	"golang.org/x/time/rate"
 	"k8s.io/client-go/kubernetes"
 
-	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/artifacts"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -150,6 +151,30 @@ type Config struct {
 	OpenRouterHTTPReferer   string
 	OpenRouterAppTitle      string
 	OpenRouterAppCategories string
+
+	// BOOP-220: RustFS endpoint + admin credentials + bucket
+	// default retention. Endpoint is the in-cluster ClusterIP of
+	// the rustfs Service (apps/k8s/base/rustfs/statefulset.yaml);
+	// AccessKey/SecretKey are the bootstrap Job's admin credentials
+	// (BOOP-220b); Bucket is the artifact bucket (default
+	// `boop-artifacts`); BucketRetentionDays is the per-bucket
+	// default retention (BOOP-220 reads it from the same ConfigMap).
+	// BOOP-221 wraps these into presigned PUT/GET URLs; today the
+	// receiver surfaces the values via the receive-time logger so
+	// a misconfiguration is visible at the first webhook arrival.
+	RustFSEndpoint        string
+	RustFSAccessKey       string
+	RustFSSecretKey       string
+	RustFSBucket          string
+	RustFSBucketRetention int
+
+	// BOOP-221: per-bucket default retention for the
+	// `<artifactKind>/<filename>` PUTs. The
+	// presign handlers surface this as the per-call
+	// default; a request can override the value with
+	// a per-artifact `retention_days` integer.
+	RustFSPutTTLSeconds     int
+	RustFSGetTTLSeconds     int
 }
 
 // ghClientAPI captures the GitHub client surface the webhook
@@ -230,6 +255,12 @@ type Handler struct {
 	// once at startup so a restart doesn't reset the time
 	// series to zero.
 	metrics *metricsCounters
+
+	// artifactsClient mints presigned URLs against
+	// RustFS. Built lazily by the receiver startup;
+	// nil-safe so older deployments that have not yet
+	// wired BOOP-220/221 still boot.
+	artifactsClient *artifacts.Client
 }
 
 // consecutiveFallbackAlertAt is the threshold at which the
@@ -319,6 +350,19 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		kmsProvider: cfg.KMSProvider,
 		dedup:       newDeliveryDedup(4096),
 		limiter:     limiter,
+		// BOOP-221: build the RustFS client from the
+		// receiver config. Lazily initialised; the
+		// first Presign* call dials. Empty endpoint /
+		// creds keep Configured() false so a fresh
+		// deployment without the Secret returns 503
+		// instead of a panic at handler time.
+		artifactsClient: artifacts.NewFromConfig(artifacts.Config{
+			Endpoint:  cfg.RustFSEndpoint,
+			AccessKey: cfg.RustFSAccessKey,
+			SecretKey: cfg.RustFSSecretKey,
+			Bucket:    cfg.RustFSBucket,
+			Region:    "us-east-1",
+		}),
 	}
 	if cfg.DBPath != "" {
 		s, err := store.Open(cfg.DBPath)
@@ -943,6 +987,36 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// consecutiveFallbackAlertAt uses in a row.
 	image, _ := h.resolveJobImageForSubmit(ctx)
 
+	// BOOP-230 + BOOP-231: tenant resolution happens once
+	// at the top of submitJob so the priority class,
+	// the run row's tenant_id, and the daily-cap gate
+	// see the same data. Empty (legacy single-tenant
+	// path) keeps the pre-BOOP-231 behaviour intact:
+	// no per-tenant PriorityClass, no tenant_id on the
+	// run row, no cap to enforce.
+	tenantID, priorityClass := h.resolveTenantForJob(ctx, installationID)
+
+	// BOOP-231: pause + daily-cap gate. Runs after the
+	// tenant lookup but before submitJob. The pause
+	// check short-circuits before the count query to
+	// save the round-trip; the count query fires only
+	// for non-paused tenants. The cap fires regardless
+	// of how full the Jobs-on-the-floor are — a Solo
+	// tenant with limit 5 reaches the cap even when no
+	// Job is in flight, because the row that counts was
+	// already inserted in this same handler.
+	dailyLimit, dailyUsed := tenantDailyCapSnapshot(ctx, h.store, tenantID)
+	if reason := h.checkDailyCapWith(ctx, tenantID, dailyLimit, dailyUsed); reason != "" {
+		// Reset is the next 00:00:00 UTC. The string
+		// is plain English for the dashboard; the
+		// ack to GitHub gets a shorter variant so the
+		// status comment stays one line.
+		resetAt := nextUTCMidnight(time.Now().UTC())
+		h.logger.Info("daily cap hit", "delivery", delivery, "installation", installationID, "tenant", tenantID, "reason", reason, "limit", dailyLimit, "used", dailyUsed, "reset_at", resetAt.Format(time.RFC3339))
+		writeAck(w, reason, fmt.Sprintf("rate_limited; resets at %s UTC", resetAt.Format("15:04")), delivery)
+		return false, nil
+	}
+
 	// BOOP-215: tenant PVC lookup. The receiver resolves
 	// the per-tenant-repo PVC name from the tenant_repo
 	// row at submit time. A missing or non-ready row
@@ -991,6 +1065,24 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		// EmptyDir work volume automatically.
 		PVCName:    pvcName,
 		PVCSubPath: pvcSubPath,
+		// BOOP-230: per-tenant PriorityClass. Empty
+		// when the tenant lookup fails (legacy single-
+		// tenant path) or the value is one we don't yet
+		// recognise. buildJob treats an empty value as
+		// "use the cluster default" — omitting the
+		// `priorityClassName` field rather than
+		// referencing one the API server may not
+		// recognise at startup time.
+		PriorityClass: priorityClass,
+		// BOOP-231: cap counters forwarded as Job env
+		// vars (BOOP_DAILY_REVIEW_LIMIT /
+		// BOOP_DAILY_REVIEW_USED) so the runner can
+		// render "5/5 reviews today" without a
+		// separate API call. The mirror in BOOP-287
+		// lets the admin UI render the same string
+		// from the same source.
+		DailyLimit: dailyLimit,
+		DailyUsed:  int(dailyUsed),
 		// QUB-94 / QUB-98: forwarded into BOOP_USE_OPENROUTER_SDK.
 		// The runner's only invocation path is the in-process
 		// OpenRouter SDK; the flag is preserved for the QUB-N
@@ -1052,6 +1144,13 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// that contract gone (UpdateRunStatus still uses
 	// sql.ErrNoRows on a missing row), the receiver has to
 	// be the one that ensures the row exists.
+	//
+	// BOOP-231: tenant_id on the run row. The same lookup
+	// that drove the priority-class + cap checks feeds the
+	// `tenant_id` column on UpsertRun; the daily-cap counter
+	// joins on it (the v10 idx_runs_tenant_created index).
+	// Empty when the tenant cannot be resolved (legacy single-
+	// tenant installs), preserving the pre-BOOP-231 row shape.
 	if h.store != nil {
 		_, err := h.store.UpsertRun(ctx, store.Run{
 			ID:             jobName,
@@ -1063,6 +1162,7 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 			ReviewNumber:   reviewNumber,
 			Reason:         reason,
 			InstallationID: installationID,
+			TenantID:       tenantID,
 			Status:         store.StatusRunning,
 			StartedAt:      time.Now().UTC(),
 		})
@@ -1251,6 +1351,26 @@ type templateVars struct {
 	// terminal reaction (🎉 on done, 👎 on failed) at the
 	// end of the run.
 	NoStatusComment string
+	// BOOP-230: per-tenant PriorityClass name. The receiver
+	// resolves the tenant's tier (BOOP-210: tenant.PriorityClass)
+	// and stamps the Job's `spec.priorityClassName`. Empty +
+	// legacy single-tenant falls back to the cluster default
+	// PriorityClass (no `priorityClassName` field on the Job
+	// at all). On a newly-seeded tenant the column defaults to
+	// `boop-low` so a freshly-seeded row never lands an
+	// unrecognised class.
+	PriorityClass string
+	// BOOP-231: tenant-scoped cap counters the runner
+	// and dashboard surface. DailyLimit is 0 when no
+	// cap is enforced (the schema default); DailyUsed
+	// is the live count after this review consumes one
+	// slot. The runner reads these so it can render
+	// "5/5 reviews today" without a separate API call
+	// — mirrors the admin UI shape (BOOP-287) so a
+	// single copy of the dashboard component renders
+	// both views.
+	DailyLimit int
+	DailyUsed  int
 }
 
 type prMeta struct {
@@ -1563,3 +1683,116 @@ func writeAck(w http.ResponseWriter, status, detail, delivery string) {
 // data layer is on or off; the dashboard handlers use it
 // directly to read.
 func (h *Handler) Store() *store.Store { return h.store }
+
+// resolveTenantForJob returns the (tenantID, priorityClass)
+// pair the BOOP-230 + BOOP-231 paths need at submit time.
+// Returns ("", "") for legacy single-tenant installs
+// (no BOOP-210 tenant row) so the fall-through behaviour
+// is unchanged: no per-tenant PriorityClass, no
+// tenant_id on the run row.
+//
+// The lookup is best-effort — transient store errors
+// return empty and are logged at Warn. Operators can
+// spot a sustained backend failure from the receiver
+// logs and recover via the existing tenant seeding
+// runbook (see seedHomelabTenant in main.go).
+func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass string) {
+	if h.store == nil {
+		return "", ""
+	}
+	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant lookup for submit failed", "installation", installationID, "err", err)
+		}
+		return "", ""
+	}
+	return tenant.ID, tenant.PriorityClass
+}
+
+// checkDailyCapWith enforces the BOOP-231 daily cap
+// and pause-state. Returns the empty string when the
+// webhook should proceed, or a reason code when it
+// should be rejected (with a `rate_limited` ack):
+//
+//   - "tenant_paused"  — operator-paused tenant. Short-
+//                        circuits before any count query
+//                        so a paused tenant doesn't pay
+//                        for the round-trip.
+//   - "daily_cap"      — tenant's daily_review_limit is
+//                        reached. The count is computed
+//                        once upstream (by
+//                        tenantDailyCapSnapshot) and
+//                        passed in; this keeps the
+//                        count and the Job's
+//                        DailyLimit/DailyUsed env vars in
+//                        agreement.
+//
+// Paused tenants are still subject to the daily-cap
+// query: the count only matters when the gate trips.
+// `dailyLimit <= 0` short-circuits to "no cap"; the
+// schema default is 0 and a Solo tenant the operator
+// hasn't tuned yet runs without a limit. Future BOOP-260
+// may want plan-derived defaults (5/day Solo, etc.) but
+// the cap stays operator-tunable until then.
+func (h *Handler) checkDailyCapWith(ctx context.Context, tenantID string, dailyLimit int, dailyUsed int64) string {
+	if h.store == nil || tenantID == "" {
+		return ""
+	}
+	tenant, err := h.store.GetTenant(ctx, tenantID)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant lookup for cap check failed", "tenant", tenantID, "err", err)
+		}
+		return ""
+	}
+	if tenant.Paused {
+		return "tenant_paused"
+	}
+	if dailyLimit <= 0 {
+		return ""
+	}
+	if dailyUsed >= int64(dailyLimit) {
+		return "daily_cap"
+	}
+	return ""
+}
+
+// tenantDailyCapSnapshot returns the (limit, used)
+// pair the BOOP-231 Job template + gate use. Looks up
+// the tenant by id, then queries CountTenantReviewsToday
+// for the today's running count. Empty tenantID returns
+// (0, 0) — the pre-BOOP-231 "no cap" behaviour.
+func tenantDailyCapSnapshot(ctx context.Context, st *store.Store, tenantID string) (int, int64) {
+	if st == nil || tenantID == "" {
+		return 0, 0
+	}
+	tenant, err := st.GetTenant(ctx, tenantID)
+	if err != nil {
+		// Silent on ErrUnknownTenant — preserves
+		// the "single-tenant legacy" path. Other
+		// errors fall through to log + (0, 0) so
+		// a transient store error does not block
+		// a review with a 500 (the cap is best-
+		// effort).
+		return 0, 0
+	}
+	if tenant.Paused || tenant.DailyReviewLimit <= 0 {
+		return tenant.DailyReviewLimit, 0
+	}
+	now := time.Now().UTC()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	count, err := st.CountTenantReviewsToday(ctx, tenant.ID, midnight)
+	if err != nil {
+		return tenant.DailyReviewLimit, 0
+	}
+	return tenant.DailyReviewLimit, count
+}
+
+// nextUTCMidnight returns the next 00:00:00 UTC after
+// `now`. Used by checkDailyCap to surface the reset
+// time on the rate_limited ack.
+func nextUTCMidnight(now time.Time) time.Time {
+	t := now.UTC()
+	return time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC)
+}

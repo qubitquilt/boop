@@ -1,0 +1,119 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Artifact is one row in the artifacts table (BOOP-221
+// migration v11). The shape mirrors the v11 schema;
+// size_bytes / sha256 are zero-valued defaults so the
+// runner can upsert before the PUT response carries
+// the sha256 back.
+//
+// The (RunID, Kind, S3Key) triple is the natural key:
+// the runner presigned the PUT against (S3Key), the
+// PUT URL is keyed on the same S3Key, and the dashboard
+// lists the bucket by (RunID, Kind, S3Key) to render the
+// run-detail page. The unique index on the triple makes
+// re-POST idempotent.
+type Artifact struct {
+	ID        int64     `json:"id"`
+	RunID     string    `json:"run_id"`
+	Kind      string    `json:"kind"`
+	S3Key     string    `json:"s3_key"`
+	SizeBytes int64     `json:"size_bytes"`
+	SHA256    string    `json:"sha256"`
+	Uploaded  bool      `json:"uploaded"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// RecordArtifact inserts (or updates, on re-POST) the
+// artifact row keyed by (run_id, kind, s3_key). The
+// runner's at-least-once re-delivery is the load-bearing
+// reason this is an upsert rather than an insert: a
+// network blip between the PUT and the index POST
+// triggers a retry that lands on the same row.
+//
+// Idempotency: ON CONFLICT updates uploaded_at + size
+// + sha256. The CreatedAt is preserved (it stays at
+// first-write time) so the dashboard's "when was this
+// artifact first captured" view is consistent across
+// retries.
+func (s *Store) RecordArtifact(ctx context.Context, a Artifact) error {
+	if a.RunID == "" {
+		return errors.New("store: RecordArtifact: empty run_id")
+	}
+	if a.Kind == "" {
+		return errors.New("store: RecordArtifact: empty kind")
+	}
+	if a.S3Key == "" {
+		return errors.New("store: RecordArtifact: empty s3_key")
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	var uploadedAt sql.NullString
+	if a.Uploaded {
+		uploadedAt.String = now
+		uploadedAt.Valid = true
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO artifacts (
+			run_id, kind, s3_key,
+			size_bytes, sha256,
+			created_at, uploaded_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(run_id, kind, s3_key) DO UPDATE SET
+			size_bytes  = excluded.size_bytes,
+			sha256      = excluded.sha256,
+			uploaded_at = excluded.uploaded_at
+	`,
+		a.RunID, a.Kind, a.S3Key,
+		a.SizeBytes, a.SHA256,
+		now, uploadedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("store: record artifact: %w", err)
+	}
+	return nil
+}
+
+// ListArtifacts returns every artifact row for a
+// run, ordered by (kind, created_at). The dashboard's
+// run-detail page (BOOP-281d) renders this directly.
+func (s *Store) ListArtifacts(ctx context.Context, runID string) ([]Artifact, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, run_id, kind, s3_key,
+			size_bytes, sha256,
+			uploaded_at, created_at
+		FROM artifacts
+		WHERE run_id = ?
+		ORDER BY kind ASC, created_at ASC
+	`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list artifacts: %w", err)
+	}
+	defer rows.Close()
+	var out []Artifact
+	for rows.Next() {
+		var a Artifact
+		var uploadedAt sql.NullString
+		var createdAt string
+		if err := rows.Scan(&a.ID, &a.RunID, &a.Kind, &a.S3Key,
+			&a.SizeBytes, &a.SHA256,
+			&uploadedAt, &createdAt); err != nil {
+			return nil, fmt.Errorf("store: scan artifact: %w", err)
+		}
+		a.Uploaded = uploadedAt.Valid
+		if t, err := time.Parse(time.RFC3339Nano, createdAt); err == nil {
+			a.CreatedAt = t
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list artifacts rows: %w", err)
+	}
+	return out, nil
+}

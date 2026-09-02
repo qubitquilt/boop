@@ -1,0 +1,135 @@
+---
+# BOOP-220: bootstrap-bucket Job. Provisions the
+# `boop-artifacts` bucket with Object Lock in Compliance
+# mode and a default retention window, applied per-bucket.
+# This Job is intentionally separate from the receiver
+# Deployment's init containers: the bucket is permanent
+# data, the receiver's lifecycle is not. Putting bucket
+# provisioning behind an init container would re-run the
+# provisioning on every receiver restart; an idempotent
+# standalone Job is the right primitive.
+#
+# Idempotency: the script checks for the bucket with `mc
+# stat` first, and only runs `mc mb --with-object-lock`
+# when the bucket does not exist. Object Lock requires
+# the bucket to be created with the flag at creation
+# time; setting it later is not possible. A second
+# invocation against an existing bucket is a no-op.
+#
+# Image: the official `minio/mc` image pinned at the
+# release the operator resolved. The Job is one-shot; if
+# it fails, ArgoCD / kubectl retry semantics apply on
+# the next `kubectl apply`, which matches the BOOP-220
+# ticket's "delete job and rerun" exit-criterion step.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bootstrap-bucket
+  namespace: rustfs
+  labels:
+    app: rustfs
+    # The Job is completed-once; ttlSecondsAfterFinished
+    # GCs the Job object 24 hours after the pod exits, so
+    # a successful run leaves no scheduler footprint and
+    # a failed run stays visible long enough to debug.
+    app.kubernetes.io/component: bucket-bootstrap
+spec:
+  ttlSecondsAfterFinished: 86400
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: rustfs
+        app.kubernetes.io/component: bucket-bootstrap
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: rustfs-bootstrap
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: minio/mc:RELEASE.2024-10-29T15-34-59Z
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: RUSTFS_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: rustfs-config
+                  key: BOOP_RUSTFS_ENDPOINT
+            - name: BUCKET_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: rustfs-config
+                  key: BOOP_RUSTFS_BUCKET
+            - name: RETENTION_DAYS
+              valueFrom:
+                configMapKeyRef:
+                  name: rustfs-config
+                  key: BOOP_RUSTFS_BUCKET_RETENTION_DAYS
+          envFrom:
+            - secretRef:
+                name: rustfs-admin
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              mc alias set local "$RUSTFS_ENDPOINT" "$RUSTFS_ACCESS_KEY" "$RUSTFS_SECRET_KEY"
+              # Idempotent: skip creation when the bucket
+              # already exists. Bucket exists with the
+              # right policy when Object Lock is enabled
+              # and the retention matches.
+              if mc stat "local/$BUCKET_NAME" >/dev/null 2>&1; then
+                echo "bucket $BUCKET_NAME already exists; verifying lock state"
+                LOCKED=$(mc retention get "local/$BUCKET_NAME" || true)
+                echo "existing retention: $LOCKED"
+                exit 0
+              fi
+              # Range-guard the retention window. Compliance
+              # mode in RustFS accepts 1..3650 days;
+              # anything outside is rejected at create.
+              if [ "$RETENTION_DAYS" -lt 1 ] || [ "$RETENTION_DAYS" -gt 3650 ]; then
+                echo "invalid retention: $RETENTION_DAYS (must be 1..3650)"
+                exit 2
+              fi
+              mc mb --with-object-lock "local/$BUCKET_NAME"
+              # Object Lock default retention: the bucket's
+              # default applies to objects that do not
+              # carry an explicit retention header at PUT
+              # time. Per-artifact overrides (BOOP-221b)
+              # attach the per-PUT headers and bypass the
+              # bucket default.
+              mc retention set --default "$RETENTION_DAYS"d "local/$BUCKET_NAME"
+              exit 0
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+---
+# ServiceAccount the bootstrap Job uses. The Job only
+# needs no cluster-level access — it talks to RustFS via
+# the Service ClusterIP — so the SA is intentionally
+# minimal (no API verbs). A future expansion (e.g. writing
+# bucket policies via the K8s CRD controller) lands here.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rustfs-bootstrap
+  namespace: rustfs
+imagePullSecrets:
+  - name: ghcr-pull

@@ -60,6 +60,16 @@ type Run struct {
 	ReviewNumber    int        `json:"review_number"`
 	Reason          string     `json:"reason,omitempty"`
 	InstallationID  int64      `json:"installation_id"`
+	// BOOP-231: tenant-scoped run identity. Set at
+	// UpsertRun time from the resolved tenant slug;
+	// nullable for legacy pre-BOOP-210 installs whose
+	// installation_id does not resolve to a tenant.
+	// The daily-cap counter joins on this column (the
+	// `idx_runs_tenant_created` index), not
+	// installation_id, because a tenant can own multiple
+	// installs (homelab + production under one slug)
+	// and the cap should be tenant-scoped.
+	TenantID        string     `json:"tenant_id,omitempty"`
 	Status          RunStatus  `json:"status"`
 	StartedAt       time.Time  `json:"started_at"`
 	EndedAt         *time.Time `json:"ended_at,omitempty"`
@@ -103,8 +113,9 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 			started_at, ended_at, duration_ms, error,
 			failure_class,
 			parent_run_id, superseded_by_id,
+			tenant_id,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			status           = excluded.status,
 			ended_at         = excluded.ended_at,
@@ -120,6 +131,7 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 		r.StartedAt.UTC().Format(time.RFC3339Nano), nullTimePtr(r.EndedAt), nullInt64Ptr(r.DurationMS), nullString(r.Error),
 		nullString(r.FailureClass),
 		nullString(r.ParentRunID), nullString(r.SupersededByID),
+		nullString(r.TenantID),
 		r.CreatedAt.UTC().Format(time.RFC3339Nano), r.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	)
 	if err != nil {
@@ -318,14 +330,16 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 			started_at, ended_at, duration_ms, error,
 			failure_class,
 			parent_run_id, superseded_by_id,
+			tenant_id,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		next.ID, next.Owner, next.Repo, next.PRNumber, next.CommitSHA, next.BaseRef,
 		next.ReviewNumber, nullString(next.Reason), nullInt64(next.InstallationID), string(next.Status),
 		next.StartedAt.UTC().Format(time.RFC3339Nano), nullTimePtr(next.EndedAt), nullInt64Ptr(next.DurationMS), nullString(next.Error),
 		nullString(next.FailureClass),
 		nullString(next.ParentRunID), nullString(next.SupersededByID),
+		nullString(next.TenantID),
 		next.CreatedAt.UTC().Format(time.RFC3339Nano), next.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	); err != nil {
 		if isUniqueConstraintError(err) {
@@ -492,6 +506,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 			started_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
+			COALESCE(tenant_id, ''),
 			created_at, updated_at
 		FROM runs WHERE id = ?
 	`, id)
@@ -739,6 +754,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 			started_at, ended_at, duration_ms, error,
 			failure_class, last_heartbeat_at,
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
+			COALESCE(tenant_id, ''),
 			created_at, updated_at
 		FROM runs
 		%s
@@ -817,6 +833,7 @@ func scanRun(r rowScanner) (Run, error) {
 		heartbeatPtr sql.NullString
 		parentID     string
 		supersededBy string
+		tenantID     string
 		createdStr   string
 		updatedStr   string
 	)
@@ -826,6 +843,7 @@ func scanRun(r rowScanner) (Run, error) {
 		&startedStr, &endedPtr, &durPtr, &errPtr,
 		&failureClass, &heartbeatPtr,
 		&parentID, &supersededBy,
+		&tenantID,
 		&createdStr, &updatedStr,
 	); err != nil {
 		return Run{}, err
@@ -836,6 +854,7 @@ func scanRun(r rowScanner) (Run, error) {
 	rr.FailureClass = failureClass.String
 	rr.ParentRunID = parentID
 	rr.SupersededByID = supersededBy
+	rr.TenantID = tenantID
 	if installID.Valid {
 		rr.InstallationID = installID.Int64
 	}

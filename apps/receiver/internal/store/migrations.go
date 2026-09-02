@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 9
+const currentSchemaVersion = 11
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -293,6 +293,96 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v9: write user_version: %w", err)
 		}
 		v = 9
+	}
+	// v10 (BOOP-231) adds the `tenant_id` column to `runs`
+	// so the daily-cap counter (BOOP-231c) joins on
+	// tenant rather than `installation_id`. Two reasons:
+	//
+	//   - A tenant can own multiple installations
+	//     (homelab + production under one BOOP slug);
+	//     the cap should be tenant-scoped, not install-scoped.
+	//   - The existing `idx_runs_installation` index covers
+	//     the legacy join, but its sort order is wrong for
+	//     the new "count today's reviews per tenant" query;
+	//     a dedicated `(tenant_id, created_at DESC)` index
+	//     keeps the lookup O(log n) as the runs table grows.
+	//
+	// Backfill: existing `runs` rows do not have a
+	// `tenant_id` populated. The migration joins
+	// `tenants.github_app_id` against `runs.installation_id`
+	// to fill the column where it can. Rows whose
+	// installation_id does not match any tenant (legacy
+	// pre-BOOP-210) stay NULL — the daily-cap counter
+	// silently skips them, matching the pre-BOOP-231
+	// "no cap" behaviour for legacy installs.
+	//
+	// ON DELETE CASCADE on the FK means deleting a tenant
+	// removes every run row. The retention loop already
+	// prunes rows older than the operator-configured
+	// DB_RETENTION; the cascade just shrinks the blast
+	// radius of "operator deletes a tenant" down to
+	// "delete the tenant + immediate cascade of run +
+	// telemetry rows." A paused tenant's `runs` rows are
+	// not deleted by the cascade — pause flips the
+	// `tenants.paused` column without touching `runs`.
+	if v < 10 {
+		if err := migrateV10(ctx, db); err != nil {
+			return fmt.Errorf("migration v10: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 10); err != nil {
+			return fmt.Errorf("migration v10: write user_version: %w", err)
+		}
+		v = 10
+	}
+	// v11 (BOOP-221) adds the `artifacts` table. The
+	// table backs the run-detail page's artifact list
+	// (BOOP-281d) and the dashboard's admin audit
+	// ("which runs produced which artifacts"). The
+	// schema is:
+	//
+	//   id         INTEGER PK autoincrement — stable
+	//                          row id; the runner never
+	//                          sees it (the runner keys
+	//                          off (run_id, s3_key) which
+	//                          is unique by the v11 index).
+	//   run_id     TEXT — FK to runs.id, ON DELETE
+	//                       CASCADE. Dropping a run drops
+	//                       its artifact rows.
+	//   kind       TEXT — one of: prompt, response, diff,
+	//                       tool_invocation, telemetry.
+	//                       Validated at handler time
+	//                       against an allow-list.
+	//   s3_key     TEXT — the RustFS object key the
+	//                      runner PUT'd. Stable across
+	//                      retries (`make` semantics).
+	//   size_bytes INTEGER — 0 if unknown; the runner
+	//                        fills this from the PUT
+	//                        response.
+	//   sha256     TEXT — hex digest from the runner.
+	//                     Empty when the runner did not
+	//                     hash.
+	//   created_at TEXT — RFC3339Nano UTC; the row's
+	//                       insert time.
+	//   uploaded_at TEXT — NULL until the runner POSTs
+	//                       to /artifacts/index. The
+	//                       NULL/!NULL split is the
+	//                       "presign issued but PUT
+	//                       didn't land" flag the
+	//                       dashboard renders.
+	//
+	// The unique index on (run_id, kind, s3_key) is the
+	// runner's at-least-once re-delivery safety: a
+	// re-POST lands on the same row, UPDATE sets
+	// uploaded_at, no duplicates. The (run_id, kind)
+	// index feeds the dashboard's listing query.
+	if v < 11 {
+		if err := migrateV11(ctx, db); err != nil {
+			return fmt.Errorf("migration v11: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 11); err != nil {
+			return fmt.Errorf("migration v11: write user_version: %w", err)
+		}
+		v = 11
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -953,6 +1043,71 @@ func migrateV8(ctx context.Context, db *sql.DB) error {
 	// controller's poll loop (BOOP-214): "give me every
 	// tenant_repo whose onboarding_state = 'pending'".
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_repos_state ON tenant_repos(onboarding_state)`)
+	return m.migrationError()
+}
+
+// migrateV10 (BOOP-231) adds the `tenant_id` column to
+// `runs` and backfills existing rows. The column is
+// nullable because not every row will resolve — legacy
+// installs predating BOOP-210 have `installation_id`
+// values that no tenant maps from. A NULL `tenant_id`
+// stays NULL; the daily-cap counter skips it (matching
+// the pre-BOOP-231 "no cap" behaviour for legacy
+// installs).
+//
+// The backfill joins `tenants.github_app_id` to
+// `runs.installation_id` for the rows that DO match. The
+// UPDATE uses `COALESCE(tenant_id, ...)` so re-running
+// the migration does not overwrite rows the receiver
+// has already populated post-BOOP-231.
+//
+// idx_runs_tenant_created is the BOOP-231 hot path:
+// CountTenantReviewsToday filters by
+// (tenant_id, created_at >= midnight_utc). Without
+// this index the count is a sequential scan over every
+// run row; with the B-tree on (tenant_id, created_at
+// DESC) it is O(log n).
+func migrateV10(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v10")
+	m.addColumn("runs", "tenant_id", "TEXT REFERENCES tenants(id) ON DELETE CASCADE")
+	// Backfill. COALESCE keeps future re-runs of this
+	// migration idempotent — the second run sees the
+	// receiver-populated rows and leaves them alone.
+	if _, err := db.ExecContext(ctx, `
+		UPDATE runs
+		SET tenant_id = (
+			SELECT t.id FROM tenants t
+			WHERE t.github_app_id = runs.installation_id
+			LIMIT 1
+		)
+		WHERE tenant_id IS NULL
+		  AND installation_id IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM tenants)
+	`); err != nil {
+		m.err = fmt.Errorf("v10 backfill: %w", err)
+		return m.migrationError()
+	}
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_tenant_created ON runs(tenant_id, created_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV11 (BOOP-221) creates the artifacts table.
+// See the v11 block in applyMigrations for the column
+// rationale.
+func migrateV11(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v11")
+	m.createTable(`CREATE TABLE IF NOT EXISTS artifacts (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			run_id      TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+			kind        TEXT NOT NULL,
+			s3_key      TEXT NOT NULL,
+			size_bytes  INTEGER NOT NULL DEFAULT 0,
+			sha256      TEXT NOT NULL DEFAULT '',
+			created_at  TEXT NOT NULL,
+			uploaded_at TEXT
+		)`)
+	m.createIndex(`CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_run_kind_key ON artifacts(run_id, kind, s3_key)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_artifacts_run_kind ON artifacts(run_id, kind)`)
 	return m.migrationError()
 }
 
