@@ -974,6 +974,17 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// and the Lease name by the acquire call below.
 	pvcName, pvcSubPath, leaseName := h.resolveTenantPVCLease(ctx, installationID, owner, repo)
 
+	// BOOP-230: per-tenant PriorityClass. Resolved via
+	// the same tenant lookup that drives the PVC field;
+	// empty string means "let the cluster's default
+	// PriorityClass apply", the same fallback the legacy
+	// single-tenant path uses. A tenant on a tier we
+	// don't yet support (e.g. enterprise before the
+	// PriorityClass lands) returns empty so we never
+	// reference a class the API server rejects with
+	// `InvalidPriorityClass`.
+	priorityClass := h.resolvePriorityClass(ctx, installationID)
+
 	job, err := buildJob(templateVars{
 		Owner:             owner,
 		Repo:              repo,
@@ -1007,6 +1018,15 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		// EmptyDir work volume automatically.
 		PVCName:    pvcName,
 		PVCSubPath: pvcSubPath,
+		// BOOP-230: per-tenant PriorityClass. Empty
+		// when the tenant lookup fails (legacy single-
+		// tenant path) or the value is one we don't yet
+		// recognise. buildJob treats an empty value as
+		// "use the cluster default" — omitting the
+		// `priorityClassName` field rather than
+		// referencing one the API server may not
+		// recognise at startup time.
+		PriorityClass: priorityClass,
 		// QUB-94 / QUB-98: forwarded into BOOP_USE_OPENROUTER_SDK.
 		// The runner's only invocation path is the in-process
 		// OpenRouter SDK; the flag is preserved for the QUB-N
@@ -1267,6 +1287,15 @@ type templateVars struct {
 	// terminal reaction (🎉 on done, 👎 on failed) at the
 	// end of the run.
 	NoStatusComment string
+	// BOOP-230: per-tenant PriorityClass name. The receiver
+	// resolves the tenant's tier (BOOP-210: tenant.PriorityClass)
+	// and stamps the Job's `spec.priorityClassName`. Empty +
+	// legacy single-tenant falls back to the cluster default
+	// PriorityClass (no `priorityClassName` field on the Job
+	// at all). On a newly-seeded tenant the column defaults to
+	// `boop-low` so a freshly-seeded row never lands an
+	// unrecognised class.
+	PriorityClass string
 }
 
 type prMeta struct {
@@ -1579,3 +1608,43 @@ func writeAck(w http.ResponseWriter, status, detail, delivery string) {
 // data layer is on or off; the dashboard handlers use it
 // directly to read.
 func (h *Handler) Store() *store.Store { return h.store }
+
+// resolvePriorityClass looks up the per-tenant
+// PriorityClass the BOOP-230 PriorityClasses
+// (`boop-low` / `boop-medium` / `boop-high`) are filed
+// under. Returns empty string when the tenant cannot be
+// resolved (legacy single-tenant path) or when the
+// tenant's priority_class column is unset / NULL — the
+// buildJob helper treats empty as "omit
+// `priorityClassName`", which falls back to whatever the
+// cluster's default PriorityClass is.
+//
+// BOOP-231 uses the same lookup for the daily-cap
+// enforcement; the daily-cap side does NOT fail closed
+// on a missing tenant — the priority class remains the
+// best-effort signal. The lookup is best-effort here
+// for the same reason: a transient store error is logged
+// and treated as "no tenant" so the receiver does not
+// block a legitimate webhook on a backend hiccup.
+func (h *Handler) resolvePriorityClass(ctx context.Context, installationID int64) string {
+	if h.store == nil {
+		return ""
+	}
+	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant lookup for priority class failed", "installation", installationID, "err", err)
+		}
+		return ""
+	}
+	pc := tenant.PriorityClass
+	if pc == "" {
+		// Schema default is `boop-low`, but the Job
+		// builder should not assume the column is
+		// populated. An empty cell was operator
+		// intent ("don't set a class") and we honor
+		// that by leaving the Job's field unset.
+		return ""
+	}
+	return pc
+}

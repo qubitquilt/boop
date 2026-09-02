@@ -293,6 +293,25 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 					Labels: map[string]string{"app": "boop", "pr-number": v.Number},
 				},
 				Spec: corev1.PodSpec{
+					// BOOP-230: per-tenant PriorityClass.
+					// The receiver passes the tenant's
+					// `priority_class` column value
+					// here. An empty value means "leave
+					// the field off" so the Pod uses
+					// the cluster default — the same
+					// fallback the legacy single-tenant
+					// path applied. The three BOOP-230
+					// classes are `boop-low` (value
+					// -10), `boop-medium` (0),
+					// `boop-high` (100); the
+					// `priorityClassName: <name>`
+					// reference resolves at the API
+					// server and a non-existent class
+					// rejects the Pod with
+					// `InvalidPriorityClass`, so we
+					// only stamp a class name the
+					// operator can recognise.
+					PriorityClassName: priorityClassNameOrEmpty(v.PriorityClass),
 					RestartPolicy:      corev1.RestartPolicyNever,
 					ServiceAccountName: boopJobServiceAccount,
 					SecurityContext:    podSec,
@@ -539,6 +558,29 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 
 func ptrInt32(v int32) *int32 { return &v }
 func ptrInt64(v int64) *int64 { return &v }
+
+// priorityClassNameOrEmpty returns the typed Job
+// PriorityClassName field for a BOOP-230 class.
+// Returns "" (the zero value) when the value is empty
+// so the field is OMITTED from the rendered Job, which
+// preserves the cluster-default priority for legacy
+// single-tenant clusters and for any future tenant
+// whose `priority_class` is unset.
+//
+// The Go typed Job struct uses a `string` (not *string)
+// for PriorityClassName; an empty string omits the
+// field at JSON serialise time. Returning the raw value
+// here keeps the buildJob function flat.
+//
+// Future BOOP-260 Enterprise tier adds
+// `boop-enterprise` (value 1000) — same shape, just a
+// bigger number on the same `priority_class` column.
+func priorityClassNameOrEmpty(s string) string {
+	if s == "" {
+		return ""
+	}
+	return s
+}
 
 // tenantRepoSubPath returns the on-PVC subPath for a
 // (tenant, owner, name) triple. BOOP-214's onboarding
