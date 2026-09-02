@@ -1,4 +1,12 @@
-# BOOP-230: k8s — PriorityClass definitions
+# BOOP-230: k8s — PriorityClass definitions ✓ landed
+
+## Status
+
+Landed as `b46a4cf` (squashed into PR #231, BOOP-220..231).
+File: `apps/k8s/base/priority-class.yaml`. The receiver-side
+jobbuilder wiring lives in `apps/receiver/internal/webhook/
+jobbuilder.go` and reads `tenant.priority_class` with the
+`boop-low` default-on-NULL fallback the ticket called for.
 
 ## Goal
 

@@ -1,4 +1,11 @@
-# BOOP-220: k8s — RustFS StatefulSet + bucket + Object Lock
+# BOOP-220: k8s — RustFS StatefulSet + bucket + Object Lock ✓ landed
+
+## Status
+
+Landed as `b46a4cf` (squashed into PR #231, BOOP-220..231).
+Image pin: `rustfs/rustfs:1.0.0`. No review feedback landed
+in this batch (BOOP-220 was part of a feature squash; the
+docs commit is the only reviewer-flagged item).
 
 ## Goal
 

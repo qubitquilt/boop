@@ -1,4 +1,16 @@
-# BOOP-231: receiver — tier enforcement (priority + daily cap)
+# BOOP-231: receiver — tier enforcement (priority + daily cap) ✓ landed
+
+## Status
+
+Landed as `b46a4cf` (squashed into PR #231, BOOP-220..231).
+Migration v10 adds the `tenant_id` column to `runs` with
+the backfill + `idx_runs_tenant_created` index the ticket
+described. The cap gate lives in
+`apps/receiver/internal/webhook/handler.go:1745-1759`
+(`tenantDailyCapReason`); the env vars
+(`BOOP_DAILY_REVIEW_LIMIT`, `BOOP_DAILY_REVIEW_USED`) ship
+on every Job via `jobbuilder.go:714-715`. No review
+feedback landed in this batch.
 
 ## Goal
 

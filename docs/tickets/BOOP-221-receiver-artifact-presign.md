@@ -1,4 +1,16 @@
-# BOOP-221: receiver — artifact upload + presign endpoints
+# BOOP-221: receiver — artifact upload + presign endpoints ✓ landed
+
+## Status
+
+Landed as `b46a4cf` (squashed into PR #231, BOOP-220..231).
+Files: `apps/receiver/internal/artifacts/{client,presign,
+presign_test}.go`, `apps/receiver/internal/webhook/artifacts.go`,
+`apps/receiver/internal/store/artifacts.go`,
+`apps/receiver/internal/store/migrations.go` (v9 adds the
+`artifacts` table). One review-flagged change landed in this
+batch: the key-safe regex (objectKeyRe) + `..` block in
+`safeObjectKey` — the previous shape was permissive and
+allowed path-traversal in the object key.
 
 ## Goal
 
