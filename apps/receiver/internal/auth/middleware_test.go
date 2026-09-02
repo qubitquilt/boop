@@ -4,11 +4,13 @@ package auth
 // refresh-on-use pass, /api/me, and logout.
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -272,5 +274,451 @@ func TestLogout_PostOnly(t *testing.T) {
 	}
 	if got := w.Header().Get("Allow"); got != http.MethodPost {
 		t.Errorf("Allow = %q, want POST", got)
+	}
+}
+
+// --- BOOP-251: RBAC middleware, membership cache, platform
+// --- admin claim. The RBAC fixture reuses the session
+// --- fixture's manager and adds a real store.
+
+// newRBACFixture seeds two tenants: acme (user 4242 admin,
+// user 777 member) and other (user 888 admin). User 999 is
+// in no tenant.
+func newRBACFixture(t *testing.T) (*Handler, *SessionManager, *store.Store) {
+	t.Helper()
+	h, sessions, _ := newMiddlewareFixture(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	h.cfg.Store = st
+	ctx := context.Background()
+	for _, tc := range []struct {
+		id, name string
+	}{
+		{"acme", "Acme Corp"},
+		{"other", "Other Inc"},
+	} {
+		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanSolo}); err != nil {
+			t.Fatalf("seed tenant %s: %v", tc.id, err)
+		}
+	}
+	for _, m := range []store.Membership{
+		{TenantID: "acme", UserID: 4242, Role: store.RoleAdmin, GitHubLogin: "alice"},
+		{TenantID: "acme", UserID: 777, Role: store.RoleMember, GitHubLogin: "bob"},
+		{TenantID: "other", UserID: 888, Role: store.RoleAdmin, GitHubLogin: "carol"},
+	} {
+		if _, err := st.UpsertMembership(ctx, m); err != nil {
+			t.Fatalf("seed membership %+v: %v", m, err)
+		}
+	}
+	return h, sessions, st
+}
+
+// rbacMatrix is the BOOP-251b matrix verbatim: every
+// /api/tenants/<id>/* shape and the minimum role it
+// admits. The middleware under test is the same one
+// main.go wraps the real endpoints in; the next handler is
+// a 200 stub because the payloads belong to BOOP-273/274.
+var rbacMatrix = []struct {
+	method  string
+	pattern string
+	min     store.Role
+}{
+	{http.MethodGet, "/api/tenants/{id}", store.RoleMember},
+	{http.MethodGet, "/api/tenants/{id}/runs", store.RoleMember},
+	{http.MethodGet, "/api/tenants/{id}/prs", store.RoleMember},
+	{http.MethodGet, "/api/tenants/{id}/reports", store.RoleMember},
+	{http.MethodPost, "/api/tenants/{id}/runs/{rid}/feedback", store.RoleMember},
+	{http.MethodPost, "/api/tenants/{id}/prs/{owner}/{name}/{pr}/review", store.RoleMember},
+	{http.MethodGet, "/api/tenants/{id}/config", store.RoleMember},
+	{http.MethodPatch, "/api/tenants/{id}/config/{field}", store.RoleAdmin},
+	{http.MethodPost, "/api/tenants/{id}/members", store.RoleAdmin},
+	{http.MethodPatch, "/api/tenants/{id}/members/{uid}", store.RoleAdmin},
+	{http.MethodDelete, "/api/tenants/{id}/members/{uid}", store.RoleAdmin},
+	{http.MethodPost, "/api/tenants/{id}/repos", store.RoleAdmin},
+	{http.MethodGet, "/api/tenants/{id}/audit", store.RoleMember},
+}
+
+// BOOP-251 exit criterion, row by row: a member sees the
+// tenant; only an admin mutates it; a non-member gets 403
+// everywhere; an unauthenticated caller gets 401 (from the
+// outer RequireSession the matrix test composes).
+func TestRequireTenantRole_RBACMatrix(t *testing.T) {
+	h, sessions, _ := newRBACFixture(t)
+
+	ok := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}
+	mux := http.NewServeMux()
+	for _, row := range rbacMatrix {
+		mux.HandleFunc(row.method+" "+row.pattern, h.RequireSession(h.RequireTenantRole(row.min, ok)))
+	}
+
+	adminTok, err := sessions.Mint("acme", 4242, store.RoleAdmin)
+	if err != nil {
+		t.Fatalf("mint admin: %v", err)
+	}
+	memberTok, err := sessions.Mint("acme", 777, store.RoleMember)
+	if err != nil {
+		t.Fatalf("mint member: %v", err)
+	}
+	outsiderTok, err := sessions.Mint("other", 999, store.RoleMember)
+	if err != nil {
+		t.Fatalf("mint outsider: %v", err)
+	}
+
+	// A concrete URL per pattern (values are irrelevant to
+	// the middleware; the {id} segment is what it reads).
+	paths := map[string]string{
+		"GET /api/tenants/{id}":                                 "/api/tenants/acme",
+		"GET /api/tenants/{id}/runs":                            "/api/tenants/acme/runs",
+		"GET /api/tenants/{id}/prs":                             "/api/tenants/acme/prs",
+		"GET /api/tenants/{id}/reports":                         "/api/tenants/acme/reports",
+		"POST /api/tenants/{id}/runs/{rid}/feedback":            "/api/tenants/acme/runs/run-1/feedback",
+		"POST /api/tenants/{id}/prs/{owner}/{name}/{pr}/review": "/api/tenants/acme/prs/acme/boop/7/review",
+		"GET /api/tenants/{id}/config":                          "/api/tenants/acme/config",
+		"PATCH /api/tenants/{id}/config/{field}":                "/api/tenants/acme/config/persona",
+		"POST /api/tenants/{id}/members":                        "/api/tenants/acme/members",
+		"PATCH /api/tenants/{id}/members/{uid}":                 "/api/tenants/acme/members/777",
+		"DELETE /api/tenants/{id}/members/{uid}":                "/api/tenants/acme/members/777",
+		"POST /api/tenants/{id}/repos":                          "/api/tenants/acme/repos",
+		"GET /api/tenants/{id}/audit":                           "/api/tenants/acme/audit",
+	}
+
+	for _, row := range rbacMatrix {
+		path := paths[row.method+" "+row.pattern]
+		req := func(tok string) *http.Request {
+			r := httptest.NewRequest(row.method, path, nil)
+			if tok != "" {
+				r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: tok})
+			}
+			return r
+		}
+		assert := func(name, tok string, want int) {
+			t.Helper()
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req(tok))
+			if w.Code != want {
+				t.Errorf("%s %s as %s: status = %d, want %d", row.method, path, name, w.Code, want)
+			}
+		}
+		assert("admin", adminTok, http.StatusOK)
+		if row.min == store.RoleMember {
+			assert("member", memberTok, http.StatusOK)
+		} else {
+			assert("member (insufficient)", memberTok, http.StatusForbidden)
+		}
+		assert("non-member", outsiderTok, http.StatusForbidden)
+		assert("no session", "", http.StatusUnauthorized)
+	}
+}
+
+// BOOP-251a: the 60s cache keeps an RBAC decision stable
+// across TTL — in both directions. A removed member keeps
+// access until expiry; a newly added member is rejected
+// until expiry. This is the documented trade, not a bug.
+func TestRequireTenantRole_CacheTTL(t *testing.T) {
+	h, sessions, st := newRBACFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	h.rbac.SetNow(func() time.Time { return now })
+
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tenants/{id}", h.RequireSession(h.RequireTenantRole(store.RoleMember, ok)))
+
+	call := func(tok string) int {
+		req := httptest.NewRequest(http.MethodGet, "/api/tenants/acme", nil)
+		req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: tok})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	// Member in good standing: 200, cached.
+	memberTok, err := sessions.Mint("acme", 777, store.RoleMember)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	if got := call(memberTok); got != http.StatusOK {
+		t.Fatalf("pre-removal: status = %d, want 200", got)
+	}
+
+	// Remove the membership. Within the TTL the cached
+	// decision still admits the caller.
+	ctx := context.Background()
+	if err := st.RemoveMembership(ctx, "acme", 777); err != nil {
+		t.Fatalf("remove membership: %v", err)
+	}
+	if got := call(memberTok); got != http.StatusOK {
+		t.Errorf("within TTL after removal: status = %d, want 200 (cached)", got)
+	}
+
+	// Past the TTL the removal is visible.
+	h.rbac.SetNow(func() time.Time { return now.Add(rbacCacheTTL + time.Second) })
+	if got := call(memberTok); got != http.StatusForbidden {
+		t.Errorf("past TTL after removal: status = %d, want 403", got)
+	}
+
+	// Negative caching: re-add the membership. The cached
+	// "no membership" answer still denies until expiry.
+	if _, err := st.UpsertMembership(ctx, store.Membership{
+		TenantID: "acme", UserID: 777, Role: store.RoleMember, GitHubLogin: "bob",
+	}); err != nil {
+		t.Fatalf("re-add membership: %v", err)
+	}
+	if got := call(memberTok); got != http.StatusForbidden {
+		t.Errorf("within TTL after re-add: status = %d, want 403 (cached negative)", got)
+	}
+	h.rbac.SetNow(func() time.Time { return now.Add(2*rbacCacheTTL + 2*time.Second) })
+	if got := call(memberTok); got != http.StatusOK {
+		t.Errorf("past TTL after re-add: status = %d, want 200", got)
+	}
+}
+
+// A non-member (and an unknown tenant) get the same 403 —
+// the endpoint surface must not reveal which tenant ids
+// exist.
+func TestRequireTenantRole_UnknownTenantUniform403(t *testing.T) {
+	h, sessions, _ := newRBACFixture(t)
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tenants/{id}", h.RequireSession(h.RequireTenantRole(store.RoleMember, ok)))
+
+	tok, err := sessions.Mint("other", 888, store.RoleAdmin)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	for _, path := range []string{"/api/tenants/ghost-tenant", "/api/tenants/acme"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: tok})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s: status = %d, want 403", path, w.Code)
+		}
+	}
+}
+
+// Store failure fails closed: after the store is closed the
+// middleware 403s instead of letting a lookup error open a
+// window.
+func TestRequireTenantRole_StoreFailureFailsClosed(t *testing.T) {
+	h, sessions, st := newRBACFixture(t)
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tenants/{id}", h.RequireSession(h.RequireTenantRole(store.RoleMember, ok)))
+
+	tok, err := sessions.Mint("acme", 4242, store.RoleAdmin)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/tenants/acme", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: tok})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403 (fail closed)", w.Code)
+	}
+}
+
+// BOOP-251a: the LRU evicts the least recently used entry
+// once the map is at capacity, and a recently used entry
+// survives.
+func TestRBACCache_LRUEviction(t *testing.T) {
+	c := newRBACCache()
+	now := time.Now().UTC()
+	c.SetNow(func() time.Time { return now })
+
+	for i := 0; i < rbacCacheMax; i++ {
+		c.put(rbacKey{userID: int64(i), tenantID: "t"}, store.RoleMember)
+	}
+	// Touch the oldest key so it becomes most recently used.
+	if _, ok := c.get(rbacKey{userID: 0, tenantID: "t"}); !ok {
+		t.Fatal("sanity: key 0 should be cached")
+	}
+	// One more insert: the LRU tail (key 1) is evicted.
+	c.put(rbacKey{userID: int64(rbacCacheMax), tenantID: "t"}, store.RoleMember)
+	if _, ok := c.get(rbacKey{userID: 1, tenantID: "t"}); ok {
+		t.Error("key 1 should have been evicted (LRU tail)")
+	}
+	if _, ok := c.get(rbacKey{userID: 0, tenantID: "t"}); !ok {
+		t.Error("key 0 was just used; it should survive eviction")
+	}
+	if _, ok := c.get(rbacKey{userID: int64(rbacCacheMax), tenantID: "t"}); !ok {
+		t.Error("the newest key should be cached")
+	}
+	if len(c.entries) > rbacCacheMax {
+		t.Errorf("cache size %d exceeds cap %d", len(c.entries), rbacCacheMax)
+	}
+}
+
+// Expired cache entries are dropped lazily: a read past the
+// TTL is a miss, and a later insert prunes dead keys rather
+// than evicting live ones.
+func TestRBACCache_Expiry(t *testing.T) {
+	c := newRBACCache()
+	now := time.Now().UTC()
+	c.SetNow(func() time.Time { return now })
+
+	c.put(rbacKey{userID: 1, tenantID: "t"}, store.RoleMember)
+	c.SetNow(func() time.Time { return now.Add(rbacCacheTTL + time.Second) })
+	if _, ok := c.get(rbacKey{userID: 1, tenantID: "t"}); ok {
+		t.Error("expired entry should read as a miss")
+	}
+	// Filling the cache now prunes the dead entry instead
+	// of evicting a live one.
+	for i := 0; i < rbacCacheMax; i++ {
+		c.put(rbacKey{userID: int64(100 + i), tenantID: "t"}, store.RoleAdmin)
+	}
+	if len(c.entries) != rbacCacheMax {
+		t.Errorf("cache size = %d, want %d", len(c.entries), rbacCacheMax)
+	}
+}
+
+// BOOP-251d: the platform_admin claim rides on the allow
+// list, and a user removed from the list loses the claim at
+// the next sign or refresh — not at expiry.
+func TestPlatformAdminClaim(t *testing.T) {
+	_, sessions, now := newMiddlewareFixture(t)
+	sessions.SetPlatformAdminIDs([]int64{4242, 9090})
+
+	adminTok, err := sessions.Mint("acme", 4242, store.RoleAdmin)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err := sessions.Verify(adminTok)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if !claims.PlatformAdmin {
+		t.Error("user on the allow list should carry platform_admin")
+	}
+	otherTok, err := sessions.Mint("acme", 777, store.RoleMember)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	claims, err = sessions.Verify(otherTok)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if claims.PlatformAdmin {
+		t.Error("user off the allow list must not carry platform_admin")
+	}
+
+	// Demotion propagates at refresh: drop the list, age
+	// the clock into the refresh window, then refresh the
+	// still-valid admin token.
+	sessions.SetPlatformAdminIDs(nil)
+	sessions.SetNow(func() time.Time { return now.Add(19 * time.Hour) })
+	fresh, refreshed, err := sessions.RefreshIfDue(claims)
+	if err != nil || !refreshed {
+		t.Fatalf("refresh: refreshed=%v err=%v, want true/nil", refreshed, err)
+	}
+	freshClaims, err := sessions.Verify(fresh)
+	if err != nil {
+		t.Fatalf("verify refreshed: %v", err)
+	}
+	if freshClaims.PlatformAdmin {
+		t.Error("refreshed token must drop the claim after demotion")
+	}
+}
+
+// BOOP-251d: /api/admin/* admits only platform admins; a
+// tenant member gets 403 and an unauthenticated caller gets
+// 401 from the outer RequireSession.
+func TestRequirePlatformAdmin(t *testing.T) {
+	h, sessions, _ := newMiddlewareFixture(t)
+	sessions.SetPlatformAdminIDs([]int64{4242})
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/admin/metrics", h.RequireSession(h.RequirePlatformAdmin(ok)))
+
+	adminTok, err := sessions.Mint("acme", 4242, store.RoleAdmin)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	memberTok, err := sessions.Mint("acme", 777, store.RoleMember)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/metrics", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: adminTok})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Errorf("platform admin: status = %d, want 200", w.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/admin/metrics", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: memberTok})
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("member: status = %d, want 403", w.Code)
+	}
+
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/admin/metrics", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("no session: status = %d, want 401", w.Code)
+	}
+}
+
+// BOOP-251d: /api/me surfaces the claim, and BOOP-251c's
+// no-tenant-filter rule holds: a session whose claims have
+// no tenants gets 200 with an empty tenants array (not
+// null) and platform_admin stays visible.
+func TestMe_PlatformAdminAndEmptyTenants(t *testing.T) {
+	h, sessions, _ := newMiddlewareFixture(t)
+	sessions.SetPlatformAdminIDs([]int64{4242})
+
+	// Platform admin in a tenant.
+	tok, err := sessions.Mint("acme", 4242, store.RoleAdmin)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	w := httptest.NewRecorder()
+	h.RequireSession(h.Me)(w, mintCookie(http.MethodGet, tok))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body["platform_admin"] != true {
+		t.Errorf("platform_admin = %v, want true", body["platform_admin"])
+	}
+
+	// A user in no tenant: 200, tenants == [] (not null).
+	// The token shape is what a future platform-admin-only
+	// login flow would mint — Sign accepts it, so the
+	// /api/me contract must render it.
+	var noTenant SessionClaims
+	noTenant.Subject = "4242"
+	bareTok, err := sessions.Sign(&noTenant)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	w = httptest.NewRecorder()
+	h.RequireSession(h.Me)(w, mintCookie(http.MethodGet, bareTok))
+	if w.Code != http.StatusOK {
+		t.Fatalf("no-tenant /api/me: status = %d, want 200", w.Code)
+	}
+	body = nil
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	tenants, ok := body["tenants"].([]any)
+	if !ok {
+		t.Errorf("tenants = %v (%T), want an empty JSON array", body["tenants"], body["tenants"])
+	} else if len(tenants) != 0 {
+		t.Errorf("tenants = %v, want empty", tenants)
 	}
 }

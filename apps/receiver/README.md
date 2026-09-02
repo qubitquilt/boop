@@ -48,6 +48,11 @@ the value must match a callback URL registered on the
 per-tenant GitHub App. When unset the receiver derives it
 from the request host, honouring `X-Forwarded-Proto`.
 
+The platform-admin surface (`/api/admin/*`, BOOP-251d) is
+gated on `BOOP_PLATFORM_ADMIN_IDS` — a comma-separated list
+of GitHub user ids that get the `platform_admin` claim at
+JWT mint. Unset, the admin surface 403s every caller.
+
 ## Endpoints
 
 - `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-240). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret. Handles `pull_request`, `issue_comment`, and the App-management events `installation` / `installation_repositories` (BOOP-241).
@@ -57,6 +62,9 @@ from the request host, honouring `X-Forwarded-Proto`.
 - `GET /auth/tenant/{slug}/callback` — GitHub's OAuth redirect target (BOOP-250). Exchanges the code via the KMS-decrypted `client_secret`, verifies the `tenant_memberships` row (403 page for non-members), and issues the `boop_session` cookie (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT).
 - `POST /auth/logout` — clear the session cookie and revoke the JWT's `jti` in the in-memory revocation list (BOOP-250c). POST-only.
 - `GET /api/me` — the verified session claims, behind `RequireSession` (BOOP-250 exit criterion). 401 without a valid `boop_session` cookie.
+- `GET /api/tenants/{id}` — tenant summary (BOOP-251b, member role). Behind `RequireSession` + `RequireTenantRole`: a non-member gets 403 whether or not the tenant exists.
+- `GET /api/tenants/{id}/runs` — tenant-scoped run list (BOOP-251b, member role). Same response shape as `GET /api/runs`.
+- `GET /api/admin/metrics` — platform-wide counts (BOOP-251d). Behind `RequirePlatformAdmin`: requires the `platform_admin` claim from `BOOP_PLATFORM_ADMIN_IDS`.
 - `GET /api/reviews` — snapshot of in-flight and recent review Jobs
 - `GET /api/installations` — GitHub App installations (data layer)
 - `GET /api/runs` — paginated run history (data layer)

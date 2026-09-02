@@ -327,6 +327,76 @@ func TestListRuns_FilterByOwnerRepo(t *testing.T) {
 	}
 }
 
+// BOOP-251: the TenantID filter scopes the page to one
+// tenant's runs and composes with the other filters. This
+// is the hard boundary behind /api/tenants/<id>/runs — the
+// RBAC middleware verifies the caller, this filter makes
+// sure a verified caller still sees only their tenant.
+func TestListRuns_FilterByTenant(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	// runs.tenant_id carries an FK into tenants, so both
+	// referenced tenants must exist; the tenant-less row
+	// (NULL tenant_id) is legal without one.
+	for _, tid := range []string{"acme", "other"} {
+		if _, err := s.UpsertTenant(ctx, Tenant{ID: tid, DisplayName: tid, Plan: PlanSolo}); err != nil {
+			t.Fatalf("seed tenant %s: %v", tid, err)
+		}
+	}
+	for i, tc := range []struct {
+		id       string
+		owner    string
+		tenantID string
+		at       time.Time
+	}{
+		{"boop-a-b-1-aaaaaaa", "a", "acme", base},
+		{"boop-a-b-2-bbbbbbb", "a", "acme", base.Add(time.Minute)},
+		{"boop-a-c-1-ccccccc", "a", "other", base.Add(2 * time.Minute)},
+		{"boop-x-y-1-ddddddd", "x", "", base.Add(3 * time.Minute)},
+	} {
+		r := sampleRun(tc.id, tc.owner, "b", 1, string(rune('a'+i))+"aaaaaaa", StatusSucceeded, tc.at)
+		r.TenantID = tc.tenantID
+		if _, err := s.UpsertRun(ctx, r); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+
+	// tenant=acme returns two runs, newest first; the
+	// tenant-less and other-tenant rows are excluded even
+	// though they are newer.
+	got, err := s.ListRuns(ctx, ListRunsFilter{TenantID: "acme", Limit: 10})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got.Runs) != 2 {
+		t.Fatalf("len = %d, want 2", len(got.Runs))
+	}
+	if got.Runs[0].ID != "boop-a-b-2-bbbbbbb" || got.Runs[1].ID != "boop-a-b-1-aaaaaaa" {
+		t.Errorf("order = [%s, %s], newest-first within acme", got.Runs[0].ID, got.Runs[1].ID)
+	}
+
+	// Composes with owner: acme + owner=x is empty.
+	got, err = s.ListRuns(ctx, ListRunsFilter{TenantID: "acme", Owner: "x", Limit: 10})
+	if err != nil {
+		t.Fatalf("list owner: %v", err)
+	}
+	if len(got.Runs) != 0 {
+		t.Errorf("len = %d, want 0", len(got.Runs))
+	}
+
+	// The operator dashboards' unfiltered shape still
+	// returns every row (four, newest first).
+	got, err = s.ListRuns(ctx, ListRunsFilter{Limit: 10})
+	if err != nil {
+		t.Fatalf("list unfiltered: %v", err)
+	}
+	if len(got.Runs) != 4 {
+		t.Errorf("unfiltered len = %d, want 4", len(got.Runs))
+	}
+}
+
 func TestListRuns_KeysetPagination(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

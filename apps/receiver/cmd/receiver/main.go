@@ -219,6 +219,21 @@ func main() {
 		logger.Error("init session manager", "err", err)
 		os.Exit(1)
 	}
+	// BOOP-251d: platform-admin allow list. Comma-separated
+	// GitHub user ids from BOOP_PLATFORM_ADMIN_IDS; every
+	// mint / refresh stamps the platform_admin claim when
+	// the subject is on the list, and RequirePlatformAdmin
+	// gates /api/admin/* on it. An empty list is legal but
+	// means the admin surface 403s every caller — warned
+	// at boot so the misconfiguration is visible before
+	// the first operator login.
+	platformAdminIDs := parseInt64List(os.Getenv("BOOP_PLATFORM_ADMIN_IDS"))
+	sessions.SetPlatformAdminIDs(platformAdminIDs)
+	if len(platformAdminIDs) == 0 {
+		logger.Warn("BOOP_PLATFORM_ADMIN_IDS is unset: /api/admin/* will return 403 for every caller (BOOP-251d)")
+	} else {
+		logger.Info("platform admins configured", "count", len(platformAdminIDs))
+	}
 	cfg.Sessions = sessions
 
 	// BOOP-212: KMS provider. The webhook handler refuses
@@ -363,6 +378,20 @@ func main() {
 	mux.HandleFunc("GET /auth/tenant/{slug}/callback", authHandler.Callback)
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
 	mux.HandleFunc("GET /api/me", enforceJSONAccept(authHandler.RequireSession(authHandler.Me)))
+	// BOOP-251: the RBAC-gated tenant + admin API surface.
+	// Composition order is load-bearing: RequireSession
+	// outermost (verifies the cookie, attaches claims),
+	// RequireTenantRole / RequirePlatformAdmin inside it
+	// (reads the claims, gates on role). The three
+	// endpoints are the BOOP-251 exit criterion's surface;
+	// BOOP-273/274/275 hang the rest of the matrix's
+	// endpoints off the same two middlewares.
+	mux.HandleFunc("GET /api/tenants/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantSummary))))
+	mux.HandleFunc("GET /api/tenants/{id}/runs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRuns))))
+	mux.HandleFunc("GET /api/admin/metrics", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminMetrics))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
@@ -648,6 +677,25 @@ func parseInt64(s string) (int64, error) {
 		return 0, fmt.Errorf("empty")
 	}
 	return strconv.ParseInt(s, 10, 64)
+}
+
+// parseInt64List parses a comma-separated list of base-10
+// integers ("4242,9090") into a slice. Blank entries and
+// non-numeric junk are skipped; an empty string returns
+// nil. Used for BOOP_PLATFORM_ADMIN_IDS (BOOP-251d) — the
+// platform-admin GitHub user id allow list.
+func parseInt64List(s string) []int64 {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]int64, 0, len(parts))
+	for _, p := range parts {
+		if n, err := strconv.ParseInt(strings.TrimSpace(p), 10, 64); err == nil && n > 0 {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func parseLevel(s string) slog.Level {

@@ -102,11 +102,19 @@ type Config struct {
 }
 
 // Handler serves the auth routes. main.go builds one and
-// registers Login / Callback / Logout / Me.
+// registers Login / Callback / Logout / Me plus the
+// RequireSession / RequireTenantRole / RequirePlatformAdmin
+// middleware chain the tenant + admin API routes wrap
+// themselves in.
 type Handler struct {
 	cfg    Config
 	logger *slog.Logger
 	gh     githubOAuthAPI
+	// rbac is the BOOP-251a membership cache behind
+	// RequireTenantRole: 60s TTL, LRU-bounded. Built
+	// unconditionally; a nil store still 503s before the
+	// cache is ever consulted.
+	rbac *rbacCache
 }
 
 // NewHandler wires the auth handlers. Sessions is required;
@@ -123,6 +131,7 @@ func NewHandler(cfg Config, logger *slog.Logger) (*Handler, error) {
 		cfg:    cfg,
 		logger: logger,
 		gh:     newGitHubOAuthClient(),
+		rbac:   newRBACCache(),
 	}, nil
 }
 

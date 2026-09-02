@@ -530,8 +530,17 @@ type ListRunsFilter struct {
 	From           time.Time
 	To             time.Time
 	InstallationID int64
-	Cursor         string
-	Limit          int
+	// TenantID scopes the page to one tenant's runs
+	// (BOOP-251: the tenant API's /api/tenants/<id>/runs
+	// is the only caller — the RBAC middleware above it
+	// has already verified the caller belongs to the
+	// tenant, so the filter is a hard boundary, not a
+	// convenience). Empty means "no tenant constraint",
+	// which keeps the operator dashboards' behavior
+	// unchanged.
+	TenantID string
+	Cursor   string
+	Limit    int
 }
 
 // ListRunsResult is the page returned by ListRuns.
@@ -719,6 +728,10 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	if f.InstallationID != 0 {
 		conds = append(conds, "installation_id = ?")
 		args = append(args, f.InstallationID)
+	}
+	if f.TenantID != "" {
+		conds = append(conds, "tenant_id = ?")
+		args = append(args, f.TenantID)
 	}
 	if !f.From.IsZero() {
 		conds = append(conds, "started_at >= ?")
