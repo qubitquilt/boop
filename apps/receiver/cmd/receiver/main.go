@@ -297,8 +297,20 @@ func main() {
 	// it). The /health path is internal liveness; it also
 	// does not require Accept (cluster probers usually omit
 	// it).
+	//
+	// BOOP-240: webhook routing splits the legacy single-App
+	// path from the per-tenant path. The legacy path stays
+	// at /webhook/legacy for the migration window
+	// (BOOP-240d, BOOP-241e). The per-tenant path is
+	// /webhook/{slug}; the slug is the tenant id and the
+	// Traefik IngressRoute routes the prefix here. A bare
+	// /webhook (no slug) returns 404 — the receiver
+	// deliberately does not accept un-routed webhooks so a
+	// misconfigured GitHub App cannot accidentally land on
+	// the legacy secret.
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /webhook", h.HandleWebhook)
+	mux.HandleFunc("POST /webhook/{slug}", h.HandleTenantWebhook)
+	mux.HandleFunc("POST /webhook/legacy", h.HandleWebhook)
 	mux.HandleFunc("GET /health", h.Health)
 	mux.HandleFunc("GET /metrics", h.Metrics)
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
@@ -437,6 +449,17 @@ func main() {
 	// tighter poll without rebuilding the image.
 	stopReconciler := h.StartJobReconciler(ctx, parseDurationEnv("RECONCILER_INTERVAL", 0))
 	defer stopReconciler()
+
+	// BOOP-240: Traefik IngressRoute controller. Polls the
+	// tenants table on a 30s cadence (default; tunable via
+	// INGRESS_ROUTE_INTERVAL for tests and clusters that
+	// want a tighter window) and reconciles one
+	// boop-webhook-<slug> IngressRoute per tenant. The
+	// receiver-side /webhook/{slug} handler is the
+	// consumer; without the CR the Traefik Ingress does not
+	// know to forward the prefix to the receiver Service.
+	stopRouter := h.StartIngressRouteController(ctx, parseDurationEnv("INGRESS_ROUTE_INTERVAL", 0))
+	defer stopRouter()
 
 	go func() {
 		logger.Info("receiver starting", "port", cfg.Port)

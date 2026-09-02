@@ -37,7 +37,8 @@ make run
 
 ## Endpoints
 
-- `POST /webhook` — entry point for the GitHub App webhook
+- `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-240). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret.
+- `POST /webhook/legacy` — legacy single-App webhook entry point. Reserved for the BOOP-240 → BOOP-241 migration window; BOOP-241e drops it once every tenant has migrated.
 - `GET /health` — liveness/readiness
 - `GET /api/reviews` — snapshot of in-flight and recent review Jobs
 - `GET /api/installations` — GitHub App installations (data layer)

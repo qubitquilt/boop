@@ -1827,3 +1827,96 @@ func TestAcquireLease_DerivesDeadlineFromContext(t *testing.T) {
 		t.Errorf("AcquireLease ran for %v, want <2s (should have honoured the 100ms ctx deadline)", elapsed)
 	}
 }
+
+// BOOP-240: HandleTenantWebhook resolves the tenant by
+// slug before HMAC verify. A webhook signed with the
+// tenant's secret on the /webhook/acme path gets past
+// HMAC; a webhook on the same path signed with the legacy
+// env-var secret is rejected with 401 because the slug
+// path does not fall back to cfg.WebhookSecret.
+func TestHandleTenantWebhook_UsesTenantSecretForVerify(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	appID := int64(42)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:               "acme",
+		DisplayName:      "Acme",
+		Plan:             store.PlanTeam,
+		GitHubAppID:      &appID,
+		WebhookSecretEnc: []byte("tenant-secret"),
+	}); err != nil {
+		t.Fatalf("upsert tenant: %v", err)
+	}
+	h := &Handler{
+		cfg:         Config{WebhookSecret: "legacy-secret"},
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:       st,
+		kmsProvider: kms.NewNoop(),
+		dedup:       newDeliveryDedup(16),
+		limiter:     rate.NewLimiter(rate.Limit(20), 40),
+	}
+	body := []byte(`{"action":"opened","installation":{"id":42},"repository":{"name":"r","owner":{"login":"o"}}}`)
+	deliver := func(deliveryID, sigSecret string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/webhook/acme", bytes.NewReader(body))
+		req.SetPathValue("slug", "acme")
+		req.Header.Set("X-GitHub-Delivery", deliveryID)
+		req.Header.Set("X-GitHub-Event", "pull_request")
+		req.Header.Set("X-Hub-Signature-256", signedPayload(sigSecret, body))
+		w := httptest.NewRecorder()
+		h.HandleTenantWebhook(w, req)
+		return w
+	}
+	// Legacy secret is rejected: the per-tenant path
+	// resolves the secret by slug, not from cfg.WebhookSecret.
+	if w := deliver("wrong-secret", "legacy-secret"); w.Code != http.StatusUnauthorized {
+		t.Errorf("wrong secret: code = %d, want 401; body=%s", w.Code, w.Body.String())
+	}
+	// Tenant secret gets past HMAC (then fails on the
+	// downstream K8s path because kube is nil — the
+	// assertion is "not 401").
+	if w := deliver("right-secret", "tenant-secret"); w.Code == http.StatusUnauthorized {
+		t.Errorf("right secret: code = 401, want !=401; body=%s", w.Body.String())
+	}
+}
+
+// BOOP-240: HandleTenantWebhook with an unknown slug
+// returns 404 before any cryptographic work happens.
+// The exit criterion locks this: a /webhook/<unknown>
+// delivery must not 401 (which would leak that the
+// secret is the issue) and must not fall through to the
+// legacy env-var path.
+func TestHandleTenantWebhook_UnknownSlugReturns404(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	h := &Handler{
+		cfg:         Config{WebhookSecret: "legacy-secret"},
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:       st,
+		kmsProvider: kms.NewNoop(),
+		dedup:       newDeliveryDedup(16),
+		limiter:     rate.NewLimiter(rate.Limit(20), 40),
+	}
+	body := []byte(`{"installation":{"id":1},"repository":{"name":"r","owner":{"login":"o"}}}`)
+	req := httptest.NewRequest(http.MethodPost, "/webhook/nonexistent", bytes.NewReader(body))
+	req.SetPathValue("slug", "nonexistent")
+	req.Header.Set("X-GitHub-Delivery", "unknown-slug")
+	req.Header.Set("X-GitHub-Event", "ping")
+	// Even with a "valid" legacy signature, an
+	// unknown slug must 404 — the per-tenant path
+	// does not fall back to cfg.WebhookSecret.
+	req.Header.Set("X-Hub-Signature-256", signedPayload("legacy-secret", body))
+	w := httptest.NewRecorder()
+	h.HandleTenantWebhook(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("unknown slug: code = %d, want 404; body=%s", w.Code, w.Body.String())
+	}
+}

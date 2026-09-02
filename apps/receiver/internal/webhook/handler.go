@@ -441,6 +441,56 @@ const (
 )
 
 func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
+	h.handleWebhookWithSlug(w, r, "")
+}
+
+// HandleTenantWebhook is the BOOP-240 per-tenant webhook
+// entry point. The Traefik IngressRoute routes every
+// /webhook/<slug> prefix here; the slug in the path is the
+// canonical tenant id the controller provisioned for the
+// tenant row. Resolving the tenant by slug before HMAC
+// verify means the receiver can decrypt the per-tenant
+// webhook secret without first trusting the X-GitHub-
+// Installation-ID header (a hostile proxy could forge
+// that). A missing or unknown slug is a 404 — we do not
+// fall through to the legacy single-App path; that lives
+// under /webhook/legacy for the duration of the migration
+// (BOOP-240d, BOOP-241e).
+func (h *Handler) HandleTenantWebhook(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if slug == "" {
+		// Path pattern requires {slug}, so an empty
+		// value is a routing bug, not a hostile
+		// request. 404 keeps the surface honest.
+		http.Error(w, "tenant slug required", http.StatusNotFound)
+		return
+	}
+	h.handleWebhookWithSlug(w, r, slug)
+}
+
+// handleWebhookWithSlug is the shared webhook pipeline
+// (BOOP-240 + BOOP-212 + QUB-113 + M3 + M4). The slug
+// argument selects the resolution path:
+//
+//   - slug == "": legacy /webhook/legacy path. The tenant
+//     is resolved from the body's installation.id after
+//     HMAC; no tenant match falls through to
+//     cfg.WebhookSecret when BOOP_KEEP_LEGACY_WEBHOOK_SECRET
+//     is on. This is the pre-BOOP-240 behavior.
+//   - slug != "": BOOP-240 per-tenant path. The tenant is
+//     resolved from the slug first; if no tenant matches
+//     the slug, the request is rejected with 404 before
+//     any cryptographic work happens. The HMAC secret
+//     comes from the slug's tenant row, never from the
+//     env-var fallback — a per-tenant App can never
+//     accidentally verify against the homelab secret.
+//
+// The split is the load-bearing change: the per-tenant
+// path trusts the URL prefix, not the body envelope, so
+// the verify secret is correctly scoped before the
+// HMAC check. A failure to find a slug → 404; a failure
+// to find a tenant in the legacy path → legacy fallback.
+func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, slug string) {
 	ctx, cancel := context.WithTimeout(r.Context(), webhookTimeout)
 	defer cancel()
 	deliveryID := r.Header.Get("X-GitHub-Delivery")
@@ -468,46 +518,67 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	// BOOP-212: tenant-aware HMAC verify. We resolve the
-	// installation id from the header (or fall back to the
-	// body's installation.id field) and look up the matching
-	// tenant in the store. If found, we decrypt its
-	// webhook_secret_enc via the KMS provider and verify
-	// with the plaintext. If no tenant matches, we fall
-	// back to cfg.WebhookSecret — the legacy path that keeps
-	// the homelab App working between BOOP-210 landing and
-	// the homelab-tenant seed catching up.
-	//
-	// resolveInstallationID runs against the body but only
-	// parses the envelope's installation.id field; a parse
-	// failure here is not a body-shape error but a
-	// "GitHub did not send an installation id" condition,
-	// which we treat the same as no tenant match.
+	// resolveInstallationID is body-bound: it pulls
+	// installation.id from the GitHub payload (or the
+	// X-GitHub-Installation-ID header a proxy may inject).
+	// We need it for the legacy path and for the audit
+	// log on the per-tenant path. A parse failure is
+	// 400 on the legacy path (we need it to look up the
+	// tenant) and 400 on the per-tenant path (a hostile
+	// body shouldn't get a free ack).
 	installationID, err := resolveInstallationID(r.Header.Get("X-GitHub-Installation-ID"), body)
 	if err != nil {
-		h.logger.Warn("invalid installation id", "delivery", deliveryID, "err", err)
+		h.logger.Warn("invalid installation id", "delivery", deliveryID, "slug", slug, "err", err)
 		http.Error(w, "invalid installation id", http.StatusBadRequest)
 		return
 	}
-	verifySecret, tenantID, lookupOK := h.resolveVerifySecret(ctx, installationID)
-	if !lookupOK {
-		// No tenant match. The migration window path is
-		// the legacy cfg.WebhookSecret (the homelab App
-		// before the homelab-tenant seed has run, or
-		// future legacy installs). main.go flips this
-		// off via BOOP_KEEP_LEGACY_WEBHOOK_SECRET on
-		// the rollout day; an empty legacy secret then
-		// fails closed below.
-		if h.cfg.WebhookSecret == "" {
-			h.logger.Warn("no verify secret", "delivery", deliveryID, "installation", installationID)
-			http.Error(w, "no verify secret", http.StatusUnauthorized)
+
+	// BOOP-240: slug-first resolve. When the slug is
+	// set (the /webhook/<slug> path), we resolve the
+	// tenant by id before HMAC. A missing tenant is a
+	// 404 — the receiver does not silently fall through
+	// to a different secret, because that would let a
+	// unknown slug verify against whatever the legacy
+	// path holds, which is exactly the cross-tenant
+	// confusion the routing is here to prevent.
+	var (
+		verifySecret string
+		tenantID     string
+		lookupOK     bool
+	)
+	if slug != "" {
+		secret, id, ok := h.resolveVerifySecretBySlug(ctx, slug)
+		if !ok {
+			h.logger.Warn("unknown tenant slug", "delivery", deliveryID, "slug", slug)
+			http.Error(w, "unknown tenant", http.StatusNotFound)
 			return
 		}
-		verifySecret = h.cfg.WebhookSecret
-		tenantID = ""
+		verifySecret, tenantID, lookupOK = secret, id, true
+	} else {
+		verifySecret, tenantID, lookupOK = h.resolveVerifySecret(ctx, installationID)
+		if !lookupOK {
+			// No tenant match. The migration
+			// window path is the legacy
+			// cfg.WebhookSecret (the homelab
+			// App before the homelab-tenant
+			// seed has run, or future legacy
+			// installs). main.go flips this
+			// off via BOOP_KEEP_LEGACY_WEBHOOK_SECRET
+			// on the rollout day; an empty
+			// legacy secret then fails
+			// closed below.
+			if h.cfg.WebhookSecret == "" {
+				h.logger.Warn("no verify secret", "delivery", deliveryID, "installation", installationID)
+				http.Error(w, "no verify secret", http.StatusUnauthorized)
+				return
+			}
+			verifySecret = h.cfg.WebhookSecret
+			tenantID = ""
+		}
 	}
+
 	if !verifySignature(sig, body, verifySecret) {
-		h.logger.Warn("invalid signature", "delivery", deliveryID, "installation", installationID, "tenant", tenantID)
+		h.logger.Warn("invalid signature", "delivery", deliveryID, "installation", installationID, "tenant", tenantID, "slug", slug)
 		// QUB-113: HMAC verification ledger. Every
 		// verification attempt — pass or fail — lands
 		// in audit_events so a future compliance audit
@@ -529,8 +600,9 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 					"event":           event,
 					"has_sig":         sig != "",
 					"tenant":          tenantID,
+					"slug":            slug,
 					"installation":    installationID,
-					"legacy_fallback": !lookupOK,
+					"legacy_fallback": slug == "" && !lookupOK,
 				}),
 			}); err != nil {
 				// Non-fatal: a failed audit row does
@@ -545,10 +617,11 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	// fail (legitimate traffic is bounded by GitHub's
 	// delivery rate), so the audit table stays small
 	// and the row is cheap. Stored with the actor as
-	// "github-webhook" — the BOOP-212 tenant lookup
-	// runs in resolveVerifySecret above and the result
-	// is captured in the details column for an
-	// operator's audit-trail walk.
+	// "github-webhook" — the BOOP-240 / BOOP-212
+	// tenant lookup runs in resolveVerifySecret
+	// above and the result is captured in the
+	// details column for an operator's audit-trail
+	// walk.
 	if h.store != nil {
 		if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 			Action:   "webhook.hmac.pass",
@@ -557,8 +630,9 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 			Details: store.MarshalDetails(map[string]any{
 				"event":           event,
 				"tenant":          tenantID,
+				"slug":            slug,
 				"installation":    installationID,
-				"legacy_fallback": !lookupOK,
+				"legacy_fallback": slug == "" && !lookupOK,
 			}),
 		}); err != nil {
 			h.logger.Warn("hmac pass audit", "err", err)
@@ -587,6 +661,46 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		h.logger.Debug("ignored event", "delivery", deliveryID, "event", event)
 		writeAck(w, "ignored", "event not handled", deliveryID)
 	}
+}
+
+// resolveVerifySecretBySlug is the BOOP-240 slug-first
+// variant of resolveVerifySecret. The lookup hits the
+// tenants.id primary key (an O(1) read) so the per-webhook
+// overhead is negligible. A missing tenant is treated as a
+// routing miss (lookupOK=false), not as "fall through to
+// the env-var secret" — the per-tenant path never falls
+// through, by design.
+//
+// The returned tuple matches resolveVerifySecret's
+// shape so callers can use either helper without
+// reshaping.
+func (h *Handler) resolveVerifySecretBySlug(ctx context.Context, slug string) (secret, tenantID string, lookupOK bool) {
+	if h.store == nil || h.kmsProvider == nil {
+		return "", "", false
+	}
+	tenant, err := h.store.LookupTenantBySlug(ctx, slug)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant lookup by slug failed", "slug", slug, "err", err)
+		}
+		return "", "", false
+	}
+	if len(tenant.WebhookSecretEnc) == 0 {
+		// Same shape as resolveVerifySecret: a
+		// tenant row exists but the encrypted
+		// secret is missing. Logged at Warn so an
+		// operator notices (the seed path is the
+		// only writer and writes both atomically;
+		// a missing blob is operator error).
+		h.logger.Warn("tenant has no webhook secret", "tenant", tenant.ID, "slug", slug)
+		return "", tenant.ID, false
+	}
+	plaintext, err := h.kmsProvider.Decrypt(ctx, tenant.WebhookSecretEnc)
+	if err != nil {
+		h.logger.Warn("tenant secret decrypt failed", "tenant", tenant.ID, "err", err)
+		return "", tenant.ID, false
+	}
+	return string(plaintext), tenant.ID, true
 }
 
 // resolveVerifySecret returns the plaintext secret to use
