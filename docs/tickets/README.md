@@ -20,7 +20,17 @@ later tickets depend on earlier ones.
   `IngressRoute` controller emitting one `boop-webhook-<slug>`
   CR per tenant, legacy coexistence at `/webhook/legacy` for
   the BOOP-241 migration window.
-- **Open (in stack order):** BOOP-241 → 292.
+- **Landed:** BOOP-241 (`a60e19f`). Per-tenant GitHub App
+  onboarding wave: `installation` /
+  `installation_repositories` events land on the same
+  `/webhook/{slug>` path, encrypt the per-tenant App
+  credentials via KMS, run `OnboardTenantRepo` for each
+  repo, upsert the admin `tenant_memberships` row, and
+  reply with `X-Boop-Session-Setup: <jwt>` carrying a 24h
+  HS256 session JWT (BOOP_SESSION_JWT_SECRET) so the
+  installer's browser lands on /t/<slug>/home
+  authenticated.
+- **Open (in stack order):** BOOP-250 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -47,7 +57,7 @@ BOOP-222  runner: capture + upload artifacts per call
 BOOP-230  k8s: PriorityClass definitions
 BOOP-231  receiver: tier enforcement (priority + daily cap)
 BOOP-240★ receiver: path-based webhook routing + IngressRoute controller
-BOOP-241  receiver: per-tenant GitHub App onboarding
+BOOP-241★ receiver: per-tenant GitHub App onboarding
 BOOP-250  receiver: GitHub OAuth user flow + session JWT
 BOOP-251  receiver: RBAC middleware on /api/tenants/*
 BOOP-260  pricing: Solo / Power Solo / Team / Enterprise tier ladder
@@ -165,10 +175,17 @@ Tickets form seven overlapping waves:
   per-Job HMAC tokens, per-tenant PVC, Lease serialisation.
   See `docs/operations.md` for the BOOP-216 Lease runbook.
 - BOOP-240 landed (`10014c6`) — path-based webhook routing
-  wave: per-tenant `/webhook/{slug>` entry point with
+  wave: per-tenant `/webhook/{slug}` entry point with
   slug-first HMAC verify, Traefik `IngressRoute` controller
   emitting one `boop-webhook-<slug>` CR per tenant, legacy
   coexistence at `/webhook/legacy` for the migration window.
+- BOOP-241 landed (`a60e19f`) — per-tenant GitHub App
+  onboarding wave: `installation` /
+  `installation_repositories` events land on the same
+  per-tenant path, encrypt credentials via KMS, run
+  OnboardTenantRepo per repo, upsert the admin membership,
+  and reply with X-Boop-Session-Setup so the installer
+  lands on /t/<slug>/home authenticated.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
