@@ -180,8 +180,8 @@ export type Deps = {
   cleanup: CleanupRegistry;
 
   // Logging
-  log: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
-  errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  log: LogFn;
+  errlog: LogFn;
   // Optional log accumulator. When set, every log call also
   // appends the JSON-encoded line to this array so the local
   // CLI can write a full run.jsonl artifact (Q1 2026 retro:
@@ -789,6 +789,16 @@ export type FetchLike = (
   text: () => Promise<string>;
   json: () => Promise<unknown>;
 }>;
+
+// LogFn is the structured-log signature Deps.log and
+// Deps.errlog share. Defined once as a named type so
+// lib modules can spell the parameter type without
+// re-deriving it (`stage`, `msg`, `extra`).
+export type LogFn = (
+  stage: string,
+  msg: string,
+  extra?: Record<string, unknown>,
+) => void;
 
 export type FsLike = {
   readFile: (path: string, encoding?: string) => Promise<string | Buffer>;
