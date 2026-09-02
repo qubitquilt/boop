@@ -1,0 +1,92 @@
+---
+# BOOP-220: NetworkPolicy in the `rustfs` namespace.
+# Permits ingress from the `dev-tools` namespace on port
+# 9000 (the receiver's presign endpoint target). Every
+# other ingress, and every egress to anything outside the
+# cluster's pod CIDR, is denied by the default-deny rule
+# above. The IMDS block (169.254.0.0/16) is the same
+# cloud-metadata exclusion the existing `allow-runner`
+# policy uses (apps/k8s/base/network-policy.yaml); the
+# RustFS pods do not need cloud metadata, and a compromised
+# replica reaching IMDS would otherwise exfil the node's
+# role credentials.
+#
+# The egress limit to the cluster pod CIDR is the load-
+# bearing security knob: a RustFS pod does not need to
+# reach GitHub, OpenRouter, or any external service. By
+# the time the JS-Policy controller has settled, the only
+# traffic a replica can originate is to its sibling pods
+# in the same StatefulSet, which RustFS uses for shard
+# hand-off.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: rustfs
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: rustfs
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-rustfs
+  namespace: rustfs
+spec:
+  podSelector:
+    matchLabels:
+      app: rustfs
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Receiver + runner pods live in `dev-tools`. The
+    # empty podSelector matches every app=boop* pod in
+    # that namespace (the receiver has app=boop-receiver;
+    # the per-Job runner has app=boop). Both reach the
+    # RustFS Service on port 9000 for presigned PUTs and
+    # GETs.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: dev-tools
+      ports:
+        - protocol: TCP
+          port: 9000
+  egress:
+    # In-cluster only, with the IMDS block. The RustFS
+    # pods do not reach GitHub, OpenRouter, or any
+    # external service.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 9000

@@ -1,0 +1,17 @@
+---
+# BOOP-220: dedicated namespace for RustFS. Tenanting it
+# off `dev-tools` means the NetworkPolicy rules below can
+# scope ingress tightly (only the receiver + runner pods in
+# `dev-tools` reach 9000) and the cluster-default deny does
+# not need a podSelector dance.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rustfs
+  labels:
+    app: rustfs
+    # The label the rustfs NetworkPolicy (below) uses to
+    # identify pods in this namespace. Re-stated here so a
+    # `kubectl apply` of the NetworkPolicy alone still has a
+    # matching label to anchor on.
+    app.kubernetes.io/name: rustfs

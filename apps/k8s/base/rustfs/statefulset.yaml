@@ -1,0 +1,133 @@
+---
+# BOOP-220: RustFS StatefulSet. Three replicas for HA; each
+# pod claims a numbered PVC via volumeClaimTemplates. The
+# image tag is pinned to the LTS release the operator
+# resolved at BOOP-220 implementation time; a future
+# image-signing ticket (BOOP-301) replaces the bare tag
+# with a digest + cosign signature verification on the
+# kubelet side.
+#
+# Resource sizing: 2 CPU / 4Gi mem requests are generous
+# for the object-store workload (the bottleneck is disk
+# IOPS, not CPU). The same numbers as defaults are mirrored
+# in chart/boop/values.yaml so a Helm install on a cluster
+# with a slightly different shape lands on the same
+# post-condition.
+#
+# Security context mirrors the receiver Deployment:
+# runAsNonRoot + runAsUser 1000 + readOnlyRootFilesystem +
+# capabilities drop + seccomp runtime/default. RustFS
+# ships a non-root user; the explicit runAsUser removes
+# the "did the upstream image change the uid" footgun.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rustfs
+  namespace: rustfs
+  labels:
+    app: rustfs
+spec:
+  serviceName: rustfs
+  replicas: 3
+  selector:
+    matchLabels:
+      app: rustfs
+  template:
+    metadata:
+      labels:
+        app: rustfs
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rustfs
+          # Pinned at implementation time. The ticket calls
+          # for the LTS build the operator chooses; the
+          # same value lives in chart/boop/values.yaml for
+          # the Helm path. A drift-detection check (compare
+          # the running image digest against the value the
+          # workflow tracks) is out of scope here — covered
+          # by BOOP-301's image-signing ticket.
+          image: rustfs/rustfs:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: api
+              containerPort: 9000
+          env:
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-admin
+                  key: RUSTFS_ACCESS_KEY
+            - name: RUSTFS_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rustfs-admin
+                  key: RUSTFS_SECRET_KEY
+          args:
+            - server
+            - /data
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: "2"
+              memory: "4Gi"
+            limits:
+              cpu: "4"
+              memory: "8Gi"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: api
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: api
+            initialDelaySeconds: 10
+            periodSeconds: 5
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 500Gi
+        # StorageClass intentionally omitted — the cluster
+        # default wins, and operators override via the
+        # overlay when the default cannot satisfy RWO
+        # 500 GB. See pvc.yaml above for the same rationale.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs
+  namespace: rustfs
+  labels:
+    app: rustfs
+spec:
+  type: ClusterIP
+  selector:
+    app: rustfs
+  ports:
+    - name: api
+      port: 9000
+      targetPort: api

@@ -150,6 +150,22 @@ type Config struct {
 	OpenRouterHTTPReferer   string
 	OpenRouterAppTitle      string
 	OpenRouterAppCategories string
+
+	// BOOP-220: RustFS endpoint + admin credentials + bucket
+	// default retention. Endpoint is the in-cluster ClusterIP of
+	// the rustfs Service (apps/k8s/base/rustfs/statefulset.yaml);
+	// AccessKey/SecretKey are the bootstrap Job's admin credentials
+	// (BOOP-220b); Bucket is the artifact bucket (default
+	// `boop-artifacts`); BucketRetentionDays is the per-bucket
+	// default retention (BOOP-220 reads it from the same ConfigMap).
+	// BOOP-221 wraps these into presigned PUT/GET URLs; today the
+	// receiver surfaces the values via the receive-time logger so
+	// a misconfiguration is visible at the first webhook arrival.
+	RustFSEndpoint        string
+	RustFSAccessKey       string
+	RustFSSecretKey       string
+	RustFSBucket          string
+	RustFSBucketRetention int
 }
 
 // ghClientAPI captures the GitHub client surface the webhook

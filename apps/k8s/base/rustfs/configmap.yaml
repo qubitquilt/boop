@@ -1,0 +1,19 @@
+---
+# BOOP-220: bucket name and retention period. The receiver
+# reads BOOP_RUSTFS_BUCKET and BOOP_RUSTFS_BUCKET_RETENTION_DAYS
+# from the receiver Deployment's env (BOOP-221 surfaces the
+# retention on every presigned PUT URL). The retention window
+# defaults to 90 days, the operator-tunable value defined in
+# the ticket. A range of 1..3650 is enforced server-side at the
+# bootstrap-bucket Job (below); the ConfigMap is intentionally
+# unvalidated so an operator can stage an unsupported value
+# without a startup failure.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rustfs-config
+  namespace: rustfs
+data:
+  BOOP_RUSTFS_BUCKET: "boop-artifacts"
+  BOOP_RUSTFS_BUCKET_RETENTION_DAYS: "90"
+  BOOP_RUSTFS_ENDPOINT: "http://rustfs.rustfs.svc.cluster.local:9000"
