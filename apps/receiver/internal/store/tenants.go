@@ -500,3 +500,39 @@ func (s *Store) MarkOnboardingState(ctx context.Context, tenantID, owner, name s
 	}
 	return nil
 }
+
+// CountTenantReviewsToday returns the number of run
+// rows for a tenant created since the given UTC
+// midnight. The query joins on `runs.tenant_id`
+// (the BOOP-231 column) and filters by `created_at`,
+// not `started_at`, because the cap fires before
+// submitJob — a webhook that lands at 23:59 UTC and
+// gets rate_limited never inserts a row, so it does
+// not count toward tomorrow's quota; a webhook that
+// lands at 00:00:01 UTC counts toward the new day.
+//
+// The query uses `idx_runs_tenant_created` (added in
+// migration v10) so the lookup is O(log n) as the
+// runs table grows. `tenant_id IS NOT NULL` keeps the
+// backfill window clean: pre-BOOP-210 rows do not
+// resolve, and a tenant-scoped counter that silently
+// counted them would either over-count or under-count
+// depending on which side of the join the backfill
+// happened to land on.
+//
+// Returns (count, nil) on success, (0, err) on
+// driver-level error.
+func (s *Store) CountTenantReviewsToday(ctx context.Context, tenantID string, midnightUTC time.Time) (int64, error) {
+	if tenantID == "" {
+		return 0, errors.New("store: CountTenantReviewsToday: empty tenant id")
+	}
+	var count int64
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM runs
+		WHERE tenant_id = ?
+		  AND created_at >= ?
+	`, tenantID, midnightUTC.UTC().Format(time.RFC3339Nano)).Scan(&count); err != nil {
+		return 0, fmt.Errorf("store: count tenant reviews today: %w", err)
+	}
+	return count, nil
+}

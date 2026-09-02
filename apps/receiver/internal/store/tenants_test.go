@@ -562,3 +562,67 @@ func TestOpen_IdempotentMigration_IncludesTenants(t *testing.T) {
 		t.Errorf("repo lost state on reopen: %+v", repo)
 	}
 }
+
+// BOOP-231: CountTenantReviewsToday counts today's
+// run rows for a tenant and ignores rows for other
+// tenants. The cap is reset at 00:00:00 UTC, not in
+// the PR author's local time.
+func TestCountTenantReviewsToday(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	tenant := sampleTenant("acme", "Acme", PlanSolo)
+	tenant.PriorityClass = "boop-medium"
+	if _, err := s.UpsertTenant(ctx, tenant); err != nil {
+		t.Fatalf("upsert tenant: %v", err)
+	}
+	now := time.Now().UTC()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	// Three runs today for `acme` and one for a
+	// different tenant id. The cap counter must
+	// count only the three matching rows.
+	for i := 0; i < 3; i++ {
+		r := Run{
+			ID:        "boop-acme-alpha-1-deadbe" + string(rune('0'+i)),
+			Owner:     "acme",
+			Repo:      "alpha",
+			PRNumber:  1,
+			CommitSHA: "deadbe",
+			Status:    StatusRunning,
+			StartedAt: now.Add(time.Duration(i) * time.Minute),
+			TenantID:  "acme",
+		}
+		if _, err := s.UpsertRun(ctx, r); err != nil {
+			t.Fatalf("upsert run %d: %v", i, err)
+		}
+	}
+	other := sampleTenant("beta", "Beta", PlanSolo)
+	if _, err := s.UpsertTenant(ctx, other); err != nil {
+		t.Fatalf("upsert beta: %v", err)
+	}
+	if _, err := s.UpsertRun(ctx, Run{
+		ID: "boop-beta-x-1-cafebabe", Owner: "beta", Repo: "x",
+		PRNumber: 1, CommitSHA: "cafebab", Status: StatusRunning,
+		StartedAt: now, TenantID: "beta",
+	}); err != nil {
+		t.Fatalf("upsert beta run: %v", err)
+	}
+
+	got, err := s.CountTenantReviewsToday(ctx, "acme", midnight)
+	if err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if got != 3 {
+		t.Errorf("count acme today = %d, want 3", got)
+	}
+	gotBeta, err := s.CountTenantReviewsToday(ctx, "beta", midnight)
+	if err != nil {
+		t.Fatalf("count beta: %v", err)
+	}
+	if gotBeta != 1 {
+		t.Errorf("count beta today = %d, want 1", gotBeta)
+	}
+	// Empty tenant id is rejected.
+	if _, err := s.CountTenantReviewsToday(ctx, "", midnight); err == nil {
+		t.Error("expected error for empty tenant id")
+	}
+}

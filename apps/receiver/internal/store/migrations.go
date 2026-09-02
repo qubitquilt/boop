@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 9
+const currentSchemaVersion = 10
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -293,6 +293,46 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v9: write user_version: %w", err)
 		}
 		v = 9
+	}
+	// v10 (BOOP-231) adds the `tenant_id` column to `runs`
+	// so the daily-cap counter (BOOP-231c) joins on
+	// tenant rather than `installation_id`. Two reasons:
+	//
+	//   - A tenant can own multiple installations
+	//     (homelab + production under one BOOP slug);
+	//     the cap should be tenant-scoped, not install-scoped.
+	//   - The existing `idx_runs_installation` index covers
+	//     the legacy join, but its sort order is wrong for
+	//     the new "count today's reviews per tenant" query;
+	//     a dedicated `(tenant_id, created_at DESC)` index
+	//     keeps the lookup O(log n) as the runs table grows.
+	//
+	// Backfill: existing `runs` rows do not have a
+	// `tenant_id` populated. The migration joins
+	// `tenants.github_app_id` against `runs.installation_id`
+	// to fill the column where it can. Rows whose
+	// installation_id does not match any tenant (legacy
+	// pre-BOOP-210) stay NULL — the daily-cap counter
+	// silently skips them, matching the pre-BOOP-231
+	// "no cap" behaviour for legacy installs.
+	//
+	// ON DELETE CASCADE on the FK means deleting a tenant
+	// removes every run row. The retention loop already
+	// prunes rows older than the operator-configured
+	// DB_RETENTION; the cascade just shrinks the blast
+	// radius of "operator deletes a tenant" down to
+	// "delete the tenant + immediate cascade of run +
+	// telemetry rows." A paused tenant's `runs` rows are
+	// not deleted by the cascade — pause flips the
+	// `tenants.paused` column without touching `runs`.
+	if v < 10 {
+		if err := migrateV10(ctx, db); err != nil {
+			return fmt.Errorf("migration v10: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 10); err != nil {
+			return fmt.Errorf("migration v10: write user_version: %w", err)
+		}
+		v = 10
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -953,6 +993,51 @@ func migrateV8(ctx context.Context, db *sql.DB) error {
 	// controller's poll loop (BOOP-214): "give me every
 	// tenant_repo whose onboarding_state = 'pending'".
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_repos_state ON tenant_repos(onboarding_state)`)
+	return m.migrationError()
+}
+
+// migrateV10 (BOOP-231) adds the `tenant_id` column to
+// `runs` and backfills existing rows. The column is
+// nullable because not every row will resolve — legacy
+// installs predating BOOP-210 have `installation_id`
+// values that no tenant maps from. A NULL `tenant_id`
+// stays NULL; the daily-cap counter skips it (matching
+// the pre-BOOP-231 "no cap" behaviour for legacy
+// installs).
+//
+// The backfill joins `tenants.github_app_id` to
+// `runs.installation_id` for the rows that DO match. The
+// UPDATE uses `COALESCE(tenant_id, ...)` so re-running
+// the migration does not overwrite rows the receiver
+// has already populated post-BOOP-231.
+//
+// idx_runs_tenant_created is the BOOP-231 hot path:
+// CountTenantReviewsToday filters by
+// (tenant_id, created_at >= midnight_utc). Without
+// this index the count is a sequential scan over every
+// run row; with the B-tree on (tenant_id, created_at
+// DESC) it is O(log n).
+func migrateV10(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v10")
+	m.addColumn("runs", "tenant_id", "TEXT REFERENCES tenants(id) ON DELETE CASCADE")
+	// Backfill. COALESCE keeps future re-runs of this
+	// migration idempotent — the second run sees the
+	// receiver-populated rows and leaves them alone.
+	if _, err := db.ExecContext(ctx, `
+		UPDATE runs
+		SET tenant_id = (
+			SELECT t.id FROM tenants t
+			WHERE t.github_app_id = runs.installation_id
+			LIMIT 1
+		)
+		WHERE tenant_id IS NULL
+		  AND installation_id IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM tenants)
+	`); err != nil {
+		m.err = fmt.Errorf("v10 backfill: %w", err)
+		return m.migrationError()
+	}
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_tenant_created ON runs(tenant_id, created_at DESC)`)
 	return m.migrationError()
 }
 

@@ -438,7 +438,13 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// subPath is `<tenant>/<owner>-<name>`
 							// so the runner's Ctx can log which
 							// mount it is on without re-deriving.
-						}, tenantPVCJobEnvVars(v.PVCName, v.PVCSubPath)...),
+							// BOOP-231: BOOP_DAILY_REVIEW_LIMIT +
+							// BOOP_DAILY_REVIEW_USED land on
+							// the same Job env block so the
+							// runner's status summary can
+							// render "5/5 reviews today"
+							// without a separate API call.
+						}, append(tenantPVCJobEnvVars(v.PVCName, v.PVCSubPath), tenantPVCJobEnvVarsForCap(v.DailyLimit, v.DailyUsed)...)...),
 							SecurityContext: contSec,
 							Resources: corev1.ResourceRequirements{
 								Requests: corev1.ResourceList{
@@ -693,5 +699,43 @@ func tenantPVCJobEnvVars(pvcName, pvcSubPath string) []corev1.EnvVar {
 		// repoDir diverges from the mount root
 		// (e.g. multi-repo on a single PVC).
 		{Name: "BOOP_REPO_MOUNT_PATH", Value: workMountPath},
+	}
+}
+
+// tenantPVCJobEnvVarsForCap returns the BOOP-231 env
+// vars the receiver stamps on the Job for the per-tenant
+// path. Both env vars come from v.DailyLimit /
+// v.DailyUsed; the runner reads them to render the
+// dashboard's "5/5 reviews today" surface without a
+// separate API call. Mirrored in BOOP-287 for the admin
+// UI.
+func tenantPVCJobEnvVarsForCap(dailyLimit, dailyUsed int) []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "BOOP_DAILY_REVIEW_LIMIT", Value: dailyLimitString(dailyLimit)},
+		{Name: "BOOP_DAILY_REVIEW_USED", Value: dailyLimitString(dailyUsed)},
+	}
+}
+
+// dailyLimitString renders an int as a base-10 string.
+// Standalone so the legacy + per-tenant paths share
+// one rendering helper; the runner-side loadConfig
+// always reads base-10 to keep K8s env semantics.
+func dailyLimitString(n int) string {
+	if n <= 0 {
+		return "0"
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+// dailyLimitJobEnvVars returns the BOOP-231 env vars
+// for the legacy single-tenant path (no PVC, no
+// tenant). Both env vars are "0" so the runner's
+// `dailyLimit > 0` branch in loadConfig is dead and
+// the dashboard renders "0/unlimited" as the
+// pre-BOOP-231 single-tenant placeholder.
+func dailyLimitJobEnvVars() []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "BOOP_DAILY_REVIEW_LIMIT", Value: "0"},
+		{Name: "BOOP_DAILY_REVIEW_USED", Value: "0"},
 	}
 }
