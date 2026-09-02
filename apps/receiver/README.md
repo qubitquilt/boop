@@ -31,13 +31,20 @@ Requires a kubeconfig and a real `WEBHOOK_SECRET`:
 
 ```
 export WEBHOOK_SECRET=$(openssl rand -hex 32)
+export BOOP_JOB_TOKEN_SECRET=$(openssl rand -hex 32)
+export BOOP_SESSION_JWT_SECRET=$(openssl rand -hex 32)
 export KUBECONFIG=~/.kube/config
 make run
 ```
 
+The per-Job HMAC secret (`BOOP_JOB_TOKEN_SECRET`, BOOP-213)
+and the session JWT secret (`BOOP_SESSION_JWT_SECRET`,
+BOOP-241/250) are required for the receiver to boot;
+both can be generated with `openssl rand -hex 32`.
+
 ## Endpoints
 
-- `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-240). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret.
+- `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-240). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret. Handles `pull_request`, `issue_comment`, and the App-management events `installation` / `installation_repositories` (BOOP-241).
 - `POST /webhook/legacy` — legacy single-App webhook entry point. Reserved for the BOOP-240 → BOOP-241 migration window; BOOP-241e drops it once every tenant has migrated.
 - `GET /health` — liveness/readiness
 - `GET /api/reviews` — snapshot of in-flight and recent review Jobs

@@ -124,6 +124,14 @@ func main() {
 		// cannot anchor on a jobName because it
 		// creates one) but is otherwise inert.
 		JobTokenSecret:  os.Getenv("BOOP_JOB_TOKEN_SECRET"),
+		// BOOP-241 / BOOP-250: HS256 secret for the
+		// per-tenant session JWT minted at App install
+		// time (and on the OAuth callback). Required:
+		// the receiver refuses to start without it.
+		// Kept separate from BOOP_JOB_TOKEN_SECRET so
+		// a session rotation does not invalidate
+		// runner auth.
+		SessionJWTSecret: os.Getenv("BOOP_SESSION_JWT_SECRET"),
 		// BOOP-212: KMS provider. Wired below after
 		// NewFromEnv returns. KeepLegacyWebhookSecret is
 		// the migration-window toggle: while it is true,
@@ -190,6 +198,18 @@ func main() {
 	// longer guards the runner POSTs.
 	if cfg.JobTokenSecret == "" {
 		logger.Error("BOOP_JOB_TOKEN_SECRET is required (per-Job HMAC secret; see BOOP-213)")
+		os.Exit(1)
+	}
+	// BOOP-241 / BOOP-250: session JWT secret is
+	// required for the App install flow. The
+	// X-Boop-Session-Setup response header carries a
+	// JWT signed with this secret; the dashboard's
+	// auth middleware (BOOP-250d) verifies the same
+	// secret on /auth/tenant/<slug>/callback. An
+	// empty secret would silently ship un-signed
+	// JWTs.
+	if cfg.SessionJWTSecret == "" {
+		logger.Error("BOOP_SESSION_JWT_SECRET is required (HS256 secret for per-tenant session JWTs; see BOOP-241/250)")
 		os.Exit(1)
 	}
 

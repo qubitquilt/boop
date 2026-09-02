@@ -505,6 +505,24 @@ func (s *Store) ListTenantRepos(ctx context.Context, tenantID string) ([]TenantR
 	return out, nil
 }
 
+// RemoveTenantRepo deletes the tenant_repo row matching the
+// composite (tenant_id, owner, name) triple. BOOP-241's
+// `installation.repositories` removed-list path; a missing
+// row is a no-op (the operator may have already deleted
+// the row directly via the dashboard).
+func (s *Store) RemoveTenantRepo(ctx context.Context, tenantID, owner, name string) error {
+	if tenantID == "" || owner == "" || name == "" {
+		return errors.New("store: RemoveTenantRepo: empty key")
+	}
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM tenant_repos WHERE tenant_id = ? AND owner = ? AND name = ?`,
+		tenantID, owner, name)
+	if err != nil {
+		return fmt.Errorf("store: remove tenant_repo: %w", err)
+	}
+	return nil
+}
+
 // MarkOnboardingState advances the onboarding_state column
 // for the matching tenant_repo. Used by the onboarding
 // controller (BOOP-214) to record its state-machine

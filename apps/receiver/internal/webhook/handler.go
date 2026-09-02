@@ -82,6 +82,15 @@ type Config struct {
 	DBPath              string        // sqlite path; empty disables the data layer (legacy mode)
 	RunnerToken         string        // BOOP-213: legacy shared secret for the runner's POST endpoints. Deprecated — JobTokenSecret replaces it for per-Job tokens. Empty + JobTokenSecret empty rejects all runner posts.
 	JobTokenSecret      string        // BOOP-213: HMAC secret for mintJobToken / validateJobToken. The receiver refuses to start if this is unset; main.go maps BOOP_JOB_TOKEN_SECRET into it. Rotated independently of WebhookSecret.
+	// BOOP-241 / BOOP-250: HS256 secret for the
+	// per-tenant session JWT minted at App install
+	// time (and on /auth/tenant/<slug>/callback). The
+	// receiver refuses to start without it; main.go
+	// maps BOOP_SESSION_JWT_SECRET into it. Kept
+	// separate from JobTokenSecret so a session
+	// rotation does not invalidate runner auth and
+	// vice versa.
+	SessionJWTSecret    string
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
 	// KMSProvider is the envelope-encryption provider used
 	// to decrypt per-tenant webhook secrets stored in
@@ -657,6 +666,28 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		h.handlePullRequest(ctx, w, deliveryID, installationID, body)
 	case "issue_comment":
 		h.handleIssueComment(ctx, w, deliveryID, installationID, body)
+	case "installation", "installation_repositories":
+		// BOOP-241: per-tenant GitHub App onboarding.
+		// The slug-first resolve above already matched
+		// this delivery to a tenant row; the HMAC
+		// verify ran against the tenant's decrypted
+		// webhook secret. The handler creates the
+		// tenant row if it does not yet exist (a fresh
+		// install), upserts the admin membership,
+		// runs OnboardTenantRepo for each repo, and
+		// replies with X-Boop-Session-Setup on
+		// `installation.created` so the installer's
+		// browser can land on /t/<slug>/home
+		// authenticated.
+		//
+		// The legacy /webhook/legacy path never
+		// reaches this switch — it lands in
+		// handleWebhookWithSlug with slug="" and the
+		// same `installation` event falls through to
+		// the ignored-event ack (the homelab App is
+		// pre-BOOP-241 and has its own onboarding
+		// story).
+		h.handleInstallation(ctx, w, deliveryID, slug, tenantID, body)
 	default:
 		h.logger.Debug("ignored event", "delivery", deliveryID, "event", event)
 		writeAck(w, "ignored", "event not handled", deliveryID)
