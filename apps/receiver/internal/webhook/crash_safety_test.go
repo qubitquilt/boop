@@ -164,7 +164,7 @@ func TestHandlePullRequest_NoStatusCommentFromReceiver_PinsQUB99(t *testing.T) {
 
 	body := pullRequestBody(t, owner, repo, number, sha, "main", "opened", nil)
 	w := httptest.NewRecorder()
-	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, []byte(body))
+	h.handlePullRequest(context.Background(), w, "delivery-1", 12345, "", []byte(body))
 
 	if w.Code != 202 {
 		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())

@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 13
+const currentSchemaVersion = 14
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -559,6 +559,53 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v13: write user_version: %w", err)
 		}
 		v = 13
+	}
+	// v14 (BOOP-272) adds the `tracked_prs` table: one row
+	// per PR the receiver has seen for a tenant, whether or
+	// not a review was triggered. It backs the tenant UI's
+	// PRs feed (BOOP-285b) and the on-demand "Review now"
+	// button.
+	//
+	//   tenant_id / owner / repo / pr_number — the composite
+	//       PK; the natural key. A PR exists at most once
+	//       per tenant (the same upstream PR can be tracked
+	//       by two tenants as two rows, same as tenant_repos).
+	//   head_sha / base_sha — last seen SHAs, updated on
+	//       every synchronize event. Nullable: the receiver
+	//       tracks from the payload fields it gets.
+	//   author_login / author_user_id — nullable, filled
+	//       when the webhook payload carries the author.
+	//       author_user_id is the "mine" filter's key.
+	//   title — last seen PR title (renames flow through).
+	//   state — open | closed | merged, CHECK-constrained.
+	//       The webhook maps (action, merged) to the state.
+	//   last_seen_at — RFC3339Nano UTC, stamped on every
+	//       upsert; the feed's sort key and the cursor's
+	//       first component.
+	//   last_review_run_id — nullable FK to runs.id, set by
+	//       MarkPRReviewStatus when a review goes in_flight.
+	//       ON DELETE SET NULL: a retention-pruned run must
+	//       not fail the delete, and the PR row survives it.
+	//       The reconciler's completion pass finds the PR
+	//       by this column, so a newer review re-pointing it
+	//       automatically shields the row from a stale
+	//       completion write.
+	//   review_status — none | in_flight | reviewed |
+	//       skipped | failed, default none. Owned by the
+	//       review pipeline (MarkPRReviewStatus) — the
+	//       webhook upsert deliberately leaves it alone so
+	//       a re-seen PR never resets its review state.
+	//
+	// The one index is the feed's read path: per-tenant,
+	// newest-first, which is also the cursor's shape.
+	if v < 14 {
+		if err := migrateV14(ctx, db); err != nil {
+			return fmt.Errorf("migration v14: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 14); err != nil {
+			return fmt.Errorf("migration v14: write user_version: %w", err)
+		}
+		v = 14
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1329,6 +1376,31 @@ func migrateV13(ctx context.Context, db *sql.DB) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_run ON review_feedback(run_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_tenant_created ON review_feedback(tenant_id, created_at DESC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_user_created ON review_feedback(submitted_by_user_id, created_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV14 (BOOP-272) creates the tracked_prs table.
+// See the v14 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV14(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v14")
+	m.createTable(`CREATE TABLE IF NOT EXISTS tracked_prs (
+			tenant_id          TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			owner              TEXT NOT NULL,
+			repo               TEXT NOT NULL,
+			pr_number          INTEGER NOT NULL,
+			head_sha           TEXT,
+			base_sha           TEXT,
+			author_login       TEXT,
+			author_user_id     INTEGER,
+			title              TEXT,
+			state              TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
+			last_seen_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			last_review_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+			review_status      TEXT NOT NULL DEFAULT 'none' CHECK (review_status IN ('none', 'in_flight', 'reviewed', 'skipped', 'failed')),
+			PRIMARY KEY (tenant_id, owner, repo, pr_number)
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tracked_prs_tenant_seen ON tracked_prs(tenant_id, last_seen_at DESC)`)
 	return m.migrationError()
 }
 

@@ -681,7 +681,10 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 
 	switch event {
 	case "pull_request":
-		h.handlePullRequest(ctx, w, deliveryID, installationID, body)
+		// BOOP-272: tenantID flows in so the tracked_prs
+		// upsert can attribute the PR even on actions the
+		// review pipeline ignores.
+		h.handlePullRequest(ctx, w, deliveryID, installationID, tenantID, body)
 	case "issue_comment":
 		h.handleIssueComment(ctx, w, deliveryID, installationID, body)
 	case "installation", "installation_repositories":
@@ -709,6 +712,26 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 	default:
 		h.logger.Debug("ignored event", "delivery", deliveryID, "event", event)
 		writeAck(w, "ignored", "event not handled", deliveryID)
+	}
+}
+
+// trackedPRStateFromPayload maps the pull_request payload's
+// (action, state, merged) triple to the tracked_prs state
+// enum. GitHub fires `closed` for both a plain close and a
+// merge; `merged` is the discriminator. Anything else
+// (opened, synchronize, reopened, edited…) is `open`.
+func trackedPRStateFromPayload(action, state string, merged bool) store.TrackedPRState {
+	switch {
+	case action == "closed" && merged:
+		return store.PRStateMerged
+	case action == "closed":
+		return store.PRStateClosed
+	case state == "merged":
+		return store.PRStateMerged
+	case state == "closed":
+		return store.PRStateClosed
+	default:
+		return store.PRStateOpen
 	}
 }
 
@@ -812,12 +835,40 @@ func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64)
 	return string(plaintext), tenant.ID, true
 }
 
-func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, body []byte) {
+func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, tenantID string, body []byte) {
 	pr, err := parsePullRequest(body)
 	if err != nil {
 		h.logger.Warn("parse pull_request", "delivery", delivery, "err", err)
 		http.Error(w, "parse pull_request", http.StatusBadRequest)
 		return
+	}
+	// BOOP-272: track the PR before any gate. Every
+	// pull_request event lands here regardless of action,
+	// label, or tenant pause — the PRs feed (BOOP-285b)
+	// wants the row whether or not a review was triggered.
+	// A reviewable action then flows on to the review
+	// pipeline below; the upsert never touches
+	// review_status (that is MarkPRReviewStatus's column).
+	// Unknown-tenant deliveries (legacy path, no slug
+	// match) have no tenant to attribute and stay
+	// untracked.
+	if tenantID != "" && h.store != nil {
+		if _, err := h.store.UpsertTrackedPR(ctx, store.TrackedPR{
+			TenantID:     tenantID,
+			Owner:        pr.Owner,
+			Repo:         pr.Repo,
+			PRNumber:     pr.Number,
+			HeadSHA:      pr.HeadSHA,
+			BaseSHA:      pr.BaseSHA,
+			AuthorLogin:  pr.AuthorLogin,
+			AuthorUserID: pr.AuthorUserID,
+			Title:        pr.Title,
+			State:        trackedPRStateFromPayload(pr.Action, pr.PRState, pr.Merged),
+		}); err != nil {
+			// Non-fatal: the PR feed lags, the review
+			// pipeline must not. Log and continue.
+			h.logger.Warn("track pr", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "err", err)
+		}
 	}
 	if !isReviewableAction(pr.Action) {
 		h.logger.Debug("ignored action", "delivery", delivery, "action", pr.Action)
@@ -1441,6 +1492,19 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		"review_number", reviewNumber,
 		"triggered_by", triggeredBy,
 	)
+	// BOOP-272: the review is now in flight on the tracked
+	// PR. The row exists if the PR webhook ever landed for
+	// this tenant (the upsert runs before the review gates
+	// in handlePullRequest); a PR reviewed via issue_comment
+	// whose webhook predates the table is the missing-row
+	// case — logged at Debug, never fatal: the review is
+	// already running and the feed catches up on the next
+	// PR event.
+	if tenantID != "" && h.store != nil {
+		if err := h.store.MarkPRReviewStatus(ctx, tenantID, owner, repo, number, store.PRReviewInFlight, jobName); err != nil {
+			h.logger.Debug("mark pr in_flight", "delivery", delivery, "job", jobName, "tenant", tenantID, "err", err)
+		}
+	}
 	writeAck(w, "accepted", jobName, delivery)
 	// B-1: success path owns the release via the reconciler's
 	// terminal-Job pass. Clear leaseAcquired so the defer
@@ -1543,7 +1607,19 @@ type prMeta struct {
 	Number  int
 	HeadSHA string
 	BaseRef string
-	Labels  []string
+	// BOOP-272: the fields the tracked_prs upsert needs.
+	// BaseSHA is the base branch's SHA (distinct from
+	// BaseRef, the branch name). AuthorLogin / AuthorUserID
+	// are the PR author (nullable on GitHub for ghost
+	// accounts). PRState is the payload's open/closed;
+	// Merged flips a closed PR to the merged state.
+	BaseSHA       string
+	AuthorLogin   string
+	AuthorUserID  int64
+	Title         string
+	PRState       string
+	Merged        bool
+	Labels        []string
 }
 
 // skipReviewLabel is the GitHub label that opts a PR out of Boop
@@ -1610,6 +1686,25 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	out.Number = pr.GetNumber()
 	out.HeadSHA = *pr.PullRequest.Head.SHA
 	out.BaseRef = *pr.PullRequest.Base.Ref
+	// BOOP-272: the tracked_prs projection. All optional —
+	// a payload missing them still tracks, with the column
+	// blank until the next event supplies it.
+	if pr.PullRequest.Base.SHA != nil {
+		out.BaseSHA = *pr.PullRequest.Base.SHA
+	}
+	if pr.PullRequest.Title != nil {
+		out.Title = *pr.PullRequest.Title
+	}
+	if pr.PullRequest.State != nil {
+		out.PRState = *pr.PullRequest.State
+	}
+	out.Merged = pr.PullRequest.GetMerged()
+	if u := pr.PullRequest.User; u != nil {
+		if u.Login != nil {
+			out.AuthorLogin = *u.Login
+		}
+		out.AuthorUserID = u.GetID()
+	}
 	for _, l := range pr.PullRequest.Labels {
 		if l != nil && l.Name != nil {
 			out.Labels = append(out.Labels, *l.Name)
