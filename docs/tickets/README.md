@@ -59,7 +59,18 @@ later tickets depend on earlier ones.
   (store filter), `GET /api/admin/metrics`; BOOP-273/274/
   275 hang the rest of the matrix off the same
   middlewares.
-- **Open (in stack order):** BOOP-260 → 292.
+- **Landed:** BOOP-260 (`eb32671`). Pricing ladder wave:
+  the four tiers (Solo $15 / Power Solo $100 / Team $400 /
+  Enterprise custom) live in one `PlanSpec` table
+  (`internal/store/pricing.go`) that docs/pricing.md
+  publishes and the code enforces — onboarding stamps the
+  Solo rung (1 GB PVC per repo, 5 reviews/day, boop-low),
+  the homelab seed stamps Power Solo (30 GB, 50/day,
+  boop-medium), and `GET /api/tenants/<id>` carries the
+  `plan_limits` block the billing page (BOOP-285c) will
+  render. The uncapped-by-default gap (BOOP-231 reads
+  limit<=0 as no cap) is closed for every self-serve tier.
+- **Open (in stack order):** BOOP-270 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -89,7 +100,7 @@ BOOP-240★ receiver: path-based webhook routing + IngressRoute controller
 BOOP-241★ receiver: per-tenant GitHub App onboarding
 BOOP-250★ receiver: GitHub OAuth user flow + session JWT
 BOOP-251★ receiver: RBAC middleware on /api/tenants/*
-BOOP-260  pricing: Solo / Power Solo / Team / Enterprise tier ladder
+BOOP-260★ pricing: Solo / Power Solo / Team / Enterprise tier ladder
 BOOP-270  store: tenant_config schema
 BOOP-271  store: review_feedback schema
 BOOP-272  store: tracked_prs schema
@@ -233,6 +244,13 @@ Tickets form seven overlapping waves:
   with BOOP-273/274/275 on the same middlewares. The
   Phase 6 OAuth + RBAC wave is complete; pricing
   (BOOP-260) is next.
+- BOOP-260 landed (`eb32671`) — pricing ladder wave: the
+  tiers are explicit in docs/pricing.md and in one
+  PlanSpec table the receiver enforces (onboarding =
+  Solo rung, homelab seed = Power Solo rung, billing
+  limits surfaced on the tenant summary endpoint). The
+  Phase 7 pricing wave is complete; the UI-data wave
+  (BOOP-270/271/272) is next.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
