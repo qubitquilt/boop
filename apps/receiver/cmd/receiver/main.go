@@ -640,7 +640,20 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	if _, err := st.UpsertTenant(ctx, tenant); err != nil {
 		return fmt.Errorf("upsert homelab tenant: %w", err)
 	}
-	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "daily_limit", tenant.DailyReviewLimit, "installation_id_set", tenant.GitHubAppID != nil)
+	// BOOP-270c: seed the homelab tenant's review config
+	// with the current persona (the Boop voice the runner
+	// ships) and the no-op defaults — empty override
+	// documents mean the runner's built-ins win until the
+	// settings pages (BOOP-282/283) change something. The
+	// config row keeps the homelab tenant working through
+	// the BOOP-290 migration window unchanged; a tenant
+	// without a config row is legal (GetTenantConfig
+	// returns the unknown sentinel), the seed just makes
+	// the canonical one explicit.
+	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig(tenantID)); err != nil {
+		return fmt.Errorf("seed homelab tenant config: %w", err)
+	}
+	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "daily_limit", tenant.DailyReviewLimit, "config_seeded", true, "installation_id_set", tenant.GitHubAppID != nil)
 	return nil
 }
 

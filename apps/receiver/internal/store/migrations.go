@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 11
+const currentSchemaVersion = 12
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -383,6 +383,89 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v11: write user_version: %w", err)
 		}
 		v = 11
+	}
+	// v12 (BOOP-270) adds the `tenant_config` table: the
+	// per-tenant review configuration the settings UI
+	// (BOOP-282/283) edits and the runner consumes. One
+	// row per tenant — the PK is the FK.
+	//
+	// The JSON columns are SQLite TEXT today. SQLite has
+	// no `jsonb` type; the json1 functions (json_patch)
+	// operate on TEXT and the driver keeps the documents
+	// valid on every write. The column type name is
+	// preserved (`TEXT` → `JSONB`), so the BOOP-290
+	// Postgres retarget is a sed-grade edit on the
+	// table-CREATE statement, not a data migration — the
+	// same trick the encrypted BLOB columns use.
+	//
+	// Column-by-column:
+	//
+	//   persona          TEXT JSON — {name, voice,
+	//                                signature, vocabulary,
+	//                                sample_lines}. {}
+	//                                means "runner's
+	//                                built-in persona".
+	//   models           TEXT JSON — the agents.yaml shape,
+	//                                one override per
+	//                                stage. {} = runner
+	//                                defaults.
+	//   default_lens_set TEXT JSON — array of lens names
+	//                                the runner runs. []
+	//                                = runner default set.
+	//   budget           TEXT JSON — {monthly_usd_cap,
+	//                                period_start,
+	//                                alert_threshold_pct,
+	//                                on_cap_behavior:
+	//                                pause | continue |
+	//                                continue_bill_overage}.
+	//                                {} = no tenant-level
+	//                                cap (the BOOP-231
+	//                                daily cap still
+	//                                applies).
+	//   runner_image     TEXT JSON — {repository, tag,
+	//                                digest}. {} = cluster
+	//                                default (the ConfigMap
+	//                                digest wins).
+	//   runner_resources TEXT JSON — {cpu_request,
+	//                                cpu_limit,
+	//                                memory_request,
+	//                                memory_limit,
+	//                                active_deadline_seconds,
+	//                                per_stage_timeouts}.
+	//   setup_manifest   TEXT JSON — parsed .boop/setup.yaml
+	//                                (BOOP-202). {} = repo's
+	//                                own manifest wins.
+	//   retention        TEXT JSON — {artifact_days,
+	//                                log_days,
+	//                                finding_days}. {}
+	//                                = cluster defaults.
+	//   allowed_repos    TEXT JSON — explicit allowlist of
+	//                                owner/name pairs.
+	//                                Default ["*"] = every
+	//                                repo in the install.
+	//   custom_lenses    TEXT JSON — array of {name, prompt,
+	//                                lens_set} overrides. []
+	//                                = none.
+	//   updated_at       TEXT — RFC3339Nano UTC; the
+	//                                 PATCH helpers stamp it
+	//                                 (SQL default is the
+	//                                 millisecond fallback).
+	//   updated_by       TEXT — the GitHub login from the
+	//                                session JWT (BOOP-250
+	//                                claims) for UI edits;
+	//                                "system" for the seed.
+	//
+	// ON DELETE CASCADE: deleting a tenant removes its
+	// config. No secondary indices — every read is a PK
+	// lookup.
+	if v < 12 {
+		if err := migrateV12(ctx, db); err != nil {
+			return fmt.Errorf("migration v12: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 12); err != nil {
+			return fmt.Errorf("migration v12: write user_version: %w", err)
+		}
+		v = 12
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1108,6 +1191,29 @@ func migrateV11(ctx context.Context, db *sql.DB) error {
 		)`)
 	m.createIndex(`CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_run_kind_key ON artifacts(run_id, kind, s3_key)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_artifacts_run_kind ON artifacts(run_id, kind)`)
+	return m.migrationError()
+}
+
+// migrateV12 (BOOP-270) creates the tenant_config table.
+// See the v12 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV12(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v12")
+	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_config (
+			tenant_id        TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+			persona          TEXT NOT NULL DEFAULT '{}',
+			models           TEXT NOT NULL DEFAULT '{}',
+			default_lens_set TEXT NOT NULL DEFAULT '[]',
+			budget           TEXT NOT NULL DEFAULT '{}',
+			runner_image     TEXT NOT NULL DEFAULT '{}',
+			runner_resources TEXT NOT NULL DEFAULT '{}',
+			setup_manifest   TEXT NOT NULL DEFAULT '{}',
+			retention        TEXT NOT NULL DEFAULT '{}',
+			allowed_repos    TEXT NOT NULL DEFAULT '["*"]',
+			custom_lenses    TEXT NOT NULL DEFAULT '[]',
+			updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			updated_by       TEXT NOT NULL DEFAULT ''
+		)`)
 	return m.migrationError()
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -174,6 +175,27 @@ func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 	}
 	if tenant.DailyReviewLimit != 50 {
 		t.Errorf("daily_review_limit = %d, want 50", tenant.DailyReviewLimit)
+	}
+
+	// BOOP-270c: the seed writes the tenant_config row with
+	// the current persona + no-op defaults. The row reads
+	// back through the same helper the tenant API (BOOP-273)
+	// will use.
+	cfg, err := st.GetTenantConfig(context.Background(), "qubitquilt")
+	if err != nil {
+		t.Fatalf("get tenant config: %v", err)
+	}
+	var persona struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(cfg.Persona, &persona); err != nil {
+		t.Fatalf("decode seeded persona: %v", err)
+	}
+	if persona.Name != "Boop" {
+		t.Errorf("seeded persona name = %q, want Boop", persona.Name)
+	}
+	if len(cfg.AllowedRepos) != 1 || cfg.AllowedRepos[0] != "*" {
+		t.Errorf("seeded allowed_repos = %v, want [\"*\"]", cfg.AllowedRepos)
 	}
 
 	// Idempotence: a non-empty tenants table skips the
