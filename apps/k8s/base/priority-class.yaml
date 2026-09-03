@@ -2,31 +2,32 @@
 # BOOP-230: three PriorityClass resources for the Boop
 # review Jobs. The receiver reads the tenant's
 # priority_class column (BOOP-210) and stamps the Job's
-# `spec.priorityClassName` accordingly — Solo lands at
-# `boop-low`, Power Solo at `boop-medium`, Team at
-# `boop-high`. A future Enterprise tier (BOOP-260) can
-# add `boop-enterprise` (value 1000) without disturbing
-# the existing numbers.
+# `spec.priorityClassName` accordingly. The BOOP-260 plan
+# ladder assigns the tiers: Solo lands at `boop-low`,
+# Power Solo and Team at `boop-medium`, Enterprise at
+# `boop-high`.
 #
 # Values explained:
 #   - boop-low    = -10  : Solo. Evicted first under node
 #                           pressure; cheapest tier, OK
 #                           with longer queue time.
-#   - boop-medium =   0  : Power Solo. Same as cluster
-#                           default; matching priority keeps
-#                           the load well-balanced for the
-#                           most common prod tier.
-#   - boop-high   = 100 : Team. Strongly preferred over
-#                           cluster-default pods; queued
-#                           behind nothing in our own stack.
+#   - boop-medium =   0  : Power Solo and Team. Same as
+#                           cluster default; matching
+#                           priority keeps the load
+#                           well-balanced for the most
+#                           common prod tiers.
+#   - boop-high   = 100 : Enterprise. Strongly preferred
+#                           over cluster-default pods;
+#                           queued behind nothing in our
+#                           own stack.
 #
 # All three have `globalDefault: false`. The cluster's
 # default PriorityClass (if any) remains the global
 # default so non-Boop pods are unaffected. The numeric
 # values leave headroom: lower than typical Kubernetes
-# system pods (which often use positive values), and a
-# full 9-order-of-magnitude headroom above `boop-high`
-# for the future `boop-enterprise` band.
+# system pods (which often use positive values), and
+# headroom above `boop-high` for a future band if the
+# ladder ever needs one.
 #
 # BOOP-231 reads `tenant.priority_class` and applies it
 # here; the resolver defaults to `boop-low` when the
@@ -51,9 +52,9 @@ metadata:
 value: 0
 globalDefault: false
 description: |
-  BOOP-230: Power Solo tier. Matches cluster-default
-  PriorityClass value; no eviction preference versus
-  non-Boop pods.
+  BOOP-230: Power Solo and Team tiers (BOOP-260 ladder).
+  Matches cluster-default PriorityClass value; no eviction
+  preference versus non-Boop pods.
 ---
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
@@ -62,6 +63,6 @@ metadata:
 value: 100
 globalDefault: false
 description: |
-  BOOP-230: Team tier. Highest priority in the Boop
-  review ladder; queued only behind future tiers
-  (Enterprise, BOOP-260).
+  BOOP-230: Enterprise tier (BOOP-260 ladder). Highest
+  priority in the Boop review ladder; queued behind
+  nothing in our own stack.

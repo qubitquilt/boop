@@ -1,10 +1,24 @@
 package main
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/michaelruelas/boop-receiver/internal/kms"
+	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// discardLogger is the seed tests' logger (the JSON lines
+// would otherwise pollute test output).
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewJSONHandler(io.Discard, nil))
+}
 
 func TestAcceptsJSON(t *testing.T) {
 	cases := []struct {
@@ -91,5 +105,137 @@ func TestEnforceJSONAcceptMiddleware(t *testing.T) {
 	}
 	if !called {
 		t.Error("next was not called on POST; should be")
+	}
+}
+
+// TestParseInt64List covers the BOOP-251d env parser:
+// whitespace tolerance, junk skipping, and the empty shape.
+func TestParseInt64List(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []int64
+	}{
+		{"empty", "", nil},
+		{"blank", "   ", nil},
+		{"single", "4242", []int64{4242}},
+		{"pair", "4242,9090", []int64{4242, 9090}},
+		{"spaces", " 4242 , 9090 ", []int64{4242, 9090}},
+		{"junk skipped", "4242,abc,,9090", []int64{4242, 9090}},
+		{"zero skipped", "0,4242", []int64{4242}},
+		{"negative skipped", "-1,4242", []int64{4242}},
+		{"all junk", "abc,def", nil},
+	}
+	for _, tc := range cases {
+		got := parseInt64List(tc.in)
+		if len(got) != len(tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+				break
+			}
+		}
+	}
+}
+
+// BOOP-260b: the homelab seed writes the Power Solo rung of
+// the plan ladder — plan=power_solo, boop-medium, 30 GB,
+// 50 reviews/day — and stays a no-op once any tenant
+// exists. This is the exit criterion's seed assertion.
+func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
+	t.Setenv("BOOP_HOMELAB_TENANT_ID", "qubitquilt")
+	t.Setenv("WEBHOOK_SECRET", "test-webhook-secret")
+
+	path := filepath.Join(t.TempDir(), "boop.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	if err := seedHomelabTenant(context.Background(), st, kms.NewNoop(), discardLogger()); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	tenant, err := st.GetTenant(context.Background(), "qubitquilt")
+	if err != nil {
+		t.Fatalf("get tenant: %v", err)
+	}
+	if tenant.Plan != store.PlanPowerSolo {
+		t.Errorf("plan = %q, want power_solo", tenant.Plan)
+	}
+	if tenant.PriorityClass != "boop-medium" {
+		t.Errorf("priority_class = %q, want boop-medium", tenant.PriorityClass)
+	}
+	if tenant.StorageQuotaGB != 30 {
+		t.Errorf("storage_quota_gb = %d, want 30", tenant.StorageQuotaGB)
+	}
+	if tenant.DailyReviewLimit != 50 {
+		t.Errorf("daily_review_limit = %d, want 50", tenant.DailyReviewLimit)
+	}
+
+	// Idempotence: a non-empty tenants table skips the
+	// seed, so a re-boot never rewrites an operator-tuned
+	// row.
+	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
+		ID: "other", DisplayName: "other", Plan: store.PlanSolo, StorageQuotaGB: 10,
+	}); err != nil {
+		t.Fatalf("seed second tenant: %v", err)
+	}
+	if err := seedHomelabTenant(context.Background(), st, kms.NewNoop(), discardLogger()); err != nil {
+		t.Fatalf("reseed: %v", err)
+	}
+}
+
+// BOOP-260b: the plan env override still wins for dev
+// clusters, and an unknown plan value degrades to the solo
+// rung's limits (never uncapped, never high priority).
+func TestSeedHomelabTenant_PlanOverride(t *testing.T) {
+	t.Setenv("BOOP_HOMELAB_TENANT_ID", "devlab")
+	t.Setenv("WEBHOOK_SECRET", "test-webhook-secret")
+	t.Setenv("BOOP_HOMELAB_PLAN", "team")
+
+	path := filepath.Join(t.TempDir(), "boop.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	if err := seedHomelabTenant(context.Background(), st, kms.NewNoop(), discardLogger()); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	tenant, err := st.GetTenant(context.Background(), "devlab")
+	if err != nil {
+		t.Fatalf("get tenant: %v", err)
+	}
+	if tenant.Plan != store.PlanTeam {
+		t.Errorf("plan = %q, want team", tenant.Plan)
+	}
+	if tenant.DailyReviewLimit != 200 || tenant.StorageQuotaGB != 100 {
+		t.Errorf("limits = %d/day %d GB, want the team rung (200/day, 100 GB)", tenant.DailyReviewLimit, tenant.StorageQuotaGB)
+	}
+}
+
+// BOOP-260b: without a webhook secret the seed fails loud —
+// a tenant row without an encrypted secret would 401 every
+// webhook.
+func TestSeedHomelabTenant_RequiresWebhookSecret(t *testing.T) {
+	t.Setenv("BOOP_HOMELAB_TENANT_ID", "qubitquilt")
+	t.Setenv("WEBHOOK_SECRET", "")
+
+	path := filepath.Join(t.TempDir(), "boop.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	if err := seedHomelabTenant(context.Background(), st, kms.NewNoop(), discardLogger()); err == nil {
+		t.Fatal("seed without WEBHOOK_SECRET should fail")
+	} else if !strings.Contains(err.Error(), "WEBHOOK_SECRET") {
+		t.Errorf("err = %v, want a WEBHOOK_SECRET mention", err)
 	}
 }

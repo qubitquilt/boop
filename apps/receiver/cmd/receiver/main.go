@@ -606,14 +606,27 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 		return fmt.Errorf("encrypt webhook secret: %w", err)
 	}
 	displayName := getenv("BOOP_HOMELAB_DISPLAY_NAME", tenantID)
-	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", "solo"))
+	// BOOP-260: the homelab tenant seeds on the Power Solo
+	// rung of the plan ladder (internal/store/pricing.go):
+	// boop-medium priority, 30 GB quota, 50 reviews/day.
+	// Before the ladder the seed wrote plan=solo / boop-low
+	// / 10 GB / no daily cap — the cap gap meant the
+	// homelab tenant (and any tenant the operator forgot
+	// to tune) ran uncapped. BOOP_HOMELAB_PLAN and
+	// BOOP_HOMELAB_PRIORITY_CLASS still override for dev
+	// clusters; the limits ride on the resolved spec so
+	// the row matches what docs/pricing.md publishes.
+	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", string(store.PlanPowerSolo)))
+	spec := store.PlanSpecFor(plan)
 	tenant := store.Tenant{
-		ID:               tenantID,
-		DisplayName:      displayName,
-		Plan:             plan,
-		WebhookSecretEnc: cipher,
-		PriorityClass:    getenv("BOOP_HOMELAB_PRIORITY_CLASS", "boop-low"),
-		StorageQuotaGB:   10,
+		ID:                 tenantID,
+		DisplayName:        displayName,
+		Plan:               spec.Plan,
+		WebhookSecretEnc:   cipher,
+		PriorityClass:      getenv("BOOP_HOMELAB_PRIORITY_CLASS", spec.PriorityClass),
+		StorageQuotaGB:     spec.StorageQuotaGB,
+		DailyReviewLimit:   spec.DailyReviewLimit,
+		MonthlyReviewLimit: spec.MonthlyReviewLimit,
 	}
 	if appIDRaw := os.Getenv("BOOP_HOMELAB_INSTALLATION_ID"); appIDRaw != "" {
 		appID, err := parseInt64(appIDRaw)
@@ -627,7 +640,7 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	if _, err := st.UpsertTenant(ctx, tenant); err != nil {
 		return fmt.Errorf("upsert homelab tenant: %w", err)
 	}
-	logger.Info("homelab tenant seeded", "id", tenantID, "plan", plan, "installation_id_set", tenant.GitHubAppID != nil)
+	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "daily_limit", tenant.DailyReviewLimit, "installation_id_set", tenant.GitHubAppID != nil)
 	return nil
 }
 

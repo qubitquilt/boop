@@ -37,14 +37,33 @@ const storeQueryTimeout = 5 * time.Second
 // read-side slice of the tenants row the settings pages
 // (BOOP-283/284) will edit; fields the caller cannot act on
 // at member level (encrypted blobs, budget) are
-// deliberately absent.
+// deliberately absent. The BOOP-260c plan-limit block
+// (priority class, quotas, caps) is what the billing page
+// (/t/<slug>/billing, BOOP-285c) renders — no separate
+// billing endpoint needed.
 type TenantSummaryResponse struct {
-	ID          string    `json:"id"`
-	DisplayName string    `json:"display_name"`
-	Plan        string    `json:"plan"`
-	Paused      bool      `json:"paused"`
-	RepoCount   int       `json:"repo_count"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          string     `json:"id"`
+	DisplayName string     `json:"display_name"`
+	Plan        string     `json:"plan"`
+	PlanLimits  PlanLimits `json:"plan_limits"`
+	Paused      bool       `json:"paused"`
+	RepoCount   int        `json:"repo_count"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+// PlanLimits is the BOOP-260c slice of the tenant row: the
+// per-plan limits the receiver enforces, verbatim from the
+// columns the plan ladder stamped at onboarding / seed
+// time. The billing page renders these against actual
+// usage; the numbers themselves come from
+// internal/store/pricing.go via the tenants row, so a plan
+// change made by the operator flows through without an API
+// change.
+type PlanLimits struct {
+	PriorityClass      string `json:"priority_class"`
+	StorageQuotaGB     int    `json:"storage_quota_gb"`
+	DailyReviewLimit   int    `json:"daily_review_limit"`
+	MonthlyReviewLimit int    `json:"monthly_review_limit"`
 }
 
 // TenantSummary handles GET /api/tenants/{id}. The RBAC
@@ -83,9 +102,15 @@ func (h *Handler) TenantSummary(w http.ResponseWriter, r *http.Request) {
 		ID:          t.ID,
 		DisplayName: t.DisplayName,
 		Plan:        string(t.Plan),
-		Paused:      t.Paused,
-		RepoCount:   len(repos),
-		CreatedAt:   t.CreatedAt,
+		PlanLimits: PlanLimits{
+			PriorityClass:      t.PriorityClass,
+			StorageQuotaGB:     t.StorageQuotaGB,
+			DailyReviewLimit:   t.DailyReviewLimit,
+			MonthlyReviewLimit: t.MonthlyReviewLimit,
+		},
+		Paused:    t.Paused,
+		RepoCount: len(repos),
+		CreatedAt: t.CreatedAt,
 	})
 }
 

@@ -348,23 +348,34 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	}
 
 	appID := meta.InstallationID
+	// BOOP-260: the new tenant's limits come from the plan
+	// ladder (internal/store/pricing.go) — the same table
+	// docs/pricing.md publishes — instead of the
+	// hardcoded solo/boop-low/10GB/uncapped shape this
+	// path carried before the ladder existed. New installs
+	// land on Solo (1 GB PVC per repo, 5 reviews/day,
+	// boop-low); a plan upgrade is the operator's move
+	// (BOOP-260's billing page surfaces the limits the
+	// tier buys).
+	spec := store.PlanSpecFor(store.PlanSolo)
 	tenant := store.Tenant{
 		ID:                       meta.AccountLogin,
 		DisplayName:              meta.AccountLogin,
-		Plan:                     store.PlanSolo,
+		Plan:                     spec.Plan,
 		GitHubAppID:              &appID,
 		GitHubAppClientID:        meta.ClientID,
 		GitHubAppClientSecretEnc: clientSecretEnc,
 		WebhookSecretEnc:         webhookSecretEnc,
-		// BOOP-241 onboarding lands new tenants on the
-		// `solo` plan by default. The plan ladder upgrade
-		// (BOOP-260) is the path to power_solo / team /
-		// enterprise. The display_name defaults to the
-		// account login so the dashboard's tenant list
-		// shows something useful until the admin lands
-		// on /t/<slug>/settings and renames it.
-		PriorityClass:  "boop-low",
-		StorageQuotaGB: 10,
+		// The spec's numbers ride onto the row so the
+		// BOOP-231 daily cap and the BOOP-214 PVC sizing
+		// enforce what the tier advertises. The display
+		// name defaults to the account login so the
+		// dashboard's tenant list shows something useful
+		// until the admin lands on /t/<slug>/settings and
+		// renames it.
+		PriorityClass:    spec.PriorityClass,
+		StorageQuotaGB:   spec.StorageQuotaGB,
+		DailyReviewLimit: spec.DailyReviewLimit,
 	}
 	if _, err := h.store.UpsertTenant(ctx, tenant); err != nil {
 		return fmt.Errorf("onboard: upsert tenant: %w", err)

@@ -132,7 +132,7 @@ func tenantAPIGet(t *testing.T, srv *httptest.Server, tok, path string) (int, st
 // platform admin reads /api/admin/metrics but is still not
 // a tenant member.
 func TestTenantAPI_EndToEnd(t *testing.T) {
-	srv, _ := newTenantAPIFixture(t)
+	srv, st := newTenantAPIFixture(t)
 	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
 	if err != nil {
 		t.Fatalf("session manager: %v", err)
@@ -158,6 +158,55 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		}
 		if got.RepoCount != 1 {
 			t.Errorf("repo_count = %d, want 1", got.RepoCount)
+		}
+		// BOOP-260c: the plan-limit block rides on the
+		// summary — the billing page (BOOP-285c) renders
+		// it without a second endpoint. The seeded row
+		// wrote the limits explicitly; the response must
+		// echo them verbatim.
+		if got.PlanLimits.StorageQuotaGB != 10 || got.PlanLimits.DailyReviewLimit != 0 {
+			t.Errorf("plan_limits = %+v, want the seeded row's values", got.PlanLimits)
+		}
+	})
+	t.Run("plan limits reflect the ladder on a power_solo row", func(t *testing.T) {
+		// The homelab seed (BOOP-260b) stamps the ladder's
+		// power_solo rung onto the row; the summary must
+		// surface it verbatim. Seed the row through the
+		// same spec the seed uses and put carol (an
+		// existing user) on it so the RBAC gate passes.
+		ctx := context.Background()
+		spec := store.PlanSpecFor(store.PlanPowerSolo)
+		if _, err := st.UpsertTenant(ctx, store.Tenant{
+			ID: "powers", DisplayName: "Powers", Plan: spec.Plan,
+			PriorityClass: spec.PriorityClass, StorageQuotaGB: spec.StorageQuotaGB,
+			DailyReviewLimit: spec.DailyReviewLimit, MonthlyReviewLimit: spec.MonthlyReviewLimit,
+		}); err != nil {
+			t.Fatalf("seed powers: %v", err)
+		}
+		if _, err := st.UpsertMembership(ctx, store.Membership{
+			TenantID: "powers", UserID: 888, Role: store.RoleAdmin, GitHubLogin: "carol",
+		}); err != nil {
+			t.Fatalf("seed powers membership: %v", err)
+		}
+		carol := sessionToken(t, sessions, "powers", 888, store.RoleAdmin)
+		code, body := tenantAPIGet(t, srv, carol, "/api/tenants/powers")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantSummaryResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.Plan != string(store.PlanPowerSolo) {
+			t.Errorf("plan = %q, want power_solo", got.Plan)
+		}
+		want := PlanLimits{
+			PriorityClass:    spec.PriorityClass,
+			StorageQuotaGB:   spec.StorageQuotaGB,
+			DailyReviewLimit: spec.DailyReviewLimit,
+		}
+		if got.PlanLimits != want {
+			t.Errorf("plan_limits = %+v, want %+v", got.PlanLimits, want)
 		}
 	})
 	t.Run("admin reads tenant summary too (member floor)", func(t *testing.T) {
@@ -212,8 +261,10 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if got.Tenants != 2 || got.Runs != 3 {
-			t.Errorf("metrics = %+v, want 2 tenants / 3 runs", got)
+		// 3 tenants: acme + other from the fixture plus
+		// the powers row the plan-limits subtest seeded.
+		if got.Tenants != 3 || got.Runs != 3 {
+			t.Errorf("metrics = %+v, want 3 tenants / 3 runs", got)
 		}
 		if code, _ := tenantAPIGet(t, srv, platformAdmin, "/api/tenants/acme"); code != http.StatusForbidden {
 			t.Errorf("platform admin without membership: status = %d, want 403", code)

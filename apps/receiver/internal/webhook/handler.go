@@ -1894,10 +1894,14 @@ func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64)
 // Paused tenants are still subject to the daily-cap
 // query: the count only matters when the gate trips.
 // `dailyLimit <= 0` short-circuits to "no cap"; the
-// schema default is 0 and a Solo tenant the operator
-// hasn't tuned yet runs without a limit. Future BOOP-260
-// may want plan-derived defaults (5/day Solo, etc.) but
-// the cap stays operator-tunable until then.
+// schema default is 0 and remains the escape hatch for
+// Enterprise's negotiated caps. BOOP-260 closed the
+// uncapped-by-default gap: the plan ladder
+// (internal/store/pricing.go) stamps a real cap onto
+// every self-serve tenant at onboarding and seed time,
+// and the store tests pin the paid tiers to nonzero
+// caps. The column stays operator-tunable on top of the
+// ladder.
 func (h *Handler) checkDailyCapWith(ctx context.Context, tenantID string, dailyLimit int, dailyUsed int64) string {
 	if h.store == nil || tenantID == "" {
 		return ""
