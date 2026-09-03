@@ -82,7 +82,19 @@ later tickets depend on earlier ones.
   the actor + old/new diff. The homelab seed writes the
   Boop-persona config row. JSON columns are SQLite TEXT
   until BOOP-290 retypes them JSONB.
-- **Open (in stack order):** BOOP-271 → 292.
+- **Landed:** BOOP-271 (`f9651f5`). Review-feedback wave:
+  migration v13 adds `review_feedback` (store-minted
+  UUID id, run + tenant FKs with CASCADE, rating 1..5,
+  five CHECK-constrained categories, nullable comment,
+  nullable `finding_pks` JSON array validated against
+  `findings.pk` at write). Helpers: `RecordFeedback`,
+  `ListFeedbackForRun`, `ListFeedbackByUser`
+  (keyset-paginated), `FeedbackRollupByLens` — the
+  lens-tuning dataset joining through
+  `json_each(finding_pks)` with distinct-event counting.
+  The POST endpoint lands in BOOP-274b behind session +
+  RBAC.
+- **Open (in stack order):** BOOP-272 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -114,7 +126,7 @@ BOOP-250★ receiver: GitHub OAuth user flow + session JWT
 BOOP-251★ receiver: RBAC middleware on /api/tenants/*
 BOOP-260★ pricing: Solo / Power Solo / Team / Enterprise tier ladder
 BOOP-270★ store: tenant_config schema
-BOOP-271  store: review_feedback schema
+BOOP-271★ store: review_feedback schema
 BOOP-272  store: tracked_prs schema
 BOOP-273  receiver: tenant config API endpoints
 BOOP-274  receiver: feedback + PRs + reports API endpoints
@@ -268,6 +280,10 @@ Tickets form seven overlapping waves:
   single-field patches with an audit trail. BOOP-271
   (review feedback) and BOOP-272 (tracked PRs) continue
   the UI-data wave on the same pattern.
+- BOOP-271 landed (`f9651f5`) — review-feedback wave:
+  the lens-tuning signal's table + helpers. BOOP-272
+  (tracked PRs) finishes the UI-data wave; BOOP-273/274
+  hang the API surface on all three.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
