@@ -388,6 +388,10 @@ func main() {
 	// endpoints off the same two middlewares.
 	mux.HandleFunc("GET /api/tenants/{id}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantSummary))))
+	mux.HandleFunc("GET /api/tenants/{id}/config", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.GetTenantConfig))))
+	mux.HandleFunc("PATCH /api/tenants/{id}/config/{field}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.PatchTenantConfigField))))
 	mux.HandleFunc("GET /api/tenants/{id}/runs", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRuns))))
 	mux.HandleFunc("GET /api/admin/metrics", enforceJSONAccept(

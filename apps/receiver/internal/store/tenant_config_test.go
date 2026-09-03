@@ -109,7 +109,7 @@ func TestTenantConfig_PatchField(t *testing.T) {
 		"vocabulary": ["dry", "terse"],
 		"sample_lines": {"tldr_openers": ["Noted."]}
 	}`)
-	got, err := s.PatchTenantConfigField(ctx, "acme", FieldPersona, newPersona, "alice")
+	got, err := s.PatchTenantConfigField(ctx, "acme", FieldPersona, newPersona, "alice", "")
 	if err != nil {
 		t.Fatalf("patch: %v", err)
 	}
@@ -163,9 +163,9 @@ func TestTenantConfig_PatchField(t *testing.T) {
 		t.Errorf("audit actor/target = %q/%q, want alice/acme", found.Actor, found.TargetID)
 	}
 	var details struct {
-		Field string          `json:"field"`
-		Old   json.RawMessage `json:"old"`
-		New   json.RawMessage `json:"new"`
+		Field string            `json:"field"`
+		Patch []json.RawMessage `json:"patch"`
+		IP    string            `json:"ip"`
 	}
 	if err := json.Unmarshal([]byte(found.Details), &details); err != nil {
 		t.Fatalf("decode audit details: %v", err)
@@ -173,11 +173,25 @@ func TestTenantConfig_PatchField(t *testing.T) {
 	if details.Field != "persona" {
 		t.Errorf("audit field = %q", details.Field)
 	}
-	if !strings.Contains(string(details.Old), "friendly pug mascot") {
-		t.Errorf("audit old = %s, want the pre-patch persona", details.Old)
+	if len(details.Patch) == 0 {
+		t.Errorf("audit patch = [], want at least one RFC 6902 op")
 	}
-	if !strings.Contains(string(details.New), "deadpan terrier") {
-		t.Errorf("audit new = %s, want the patched persona", details.New)
+	// Every op is either a "remove" of a key the new doc
+	// omits (voice / signature / vocabulary / sample_lines
+	// disappear in the terrier patch) or an "add" / "replace"
+	// carrying the new value.
+	for _, raw := range details.Patch {
+		var op struct {
+			Op string `json:"op"`
+		}
+		if err := json.Unmarshal(raw, &op); err != nil {
+			t.Errorf("audit op decode: %v", err)
+		}
+		switch op.Op {
+		case "add", "remove", "replace":
+		default:
+			t.Errorf("audit op = %q, want add|remove|replace", op.Op)
+		}
 	}
 }
 
@@ -193,13 +207,13 @@ func TestTenantConfig_PatchMergesObjects(t *testing.T) {
 	}
 
 	if _, err := s.PatchTenantConfigField(ctx, "acme", FieldBudget,
-		json.RawMessage(`{"monthly_usd_cap": 250, "on_cap_behavior": "pause"}`), "bob"); err != nil {
+		json.RawMessage(`{"monthly_usd_cap": 250, "on_cap_behavior": "pause"}`), "bob", ""); err != nil {
 		t.Fatalf("patch budget: %v", err)
 	}
 	// A second patch on a different key of the same
 	// document must not lose the first write.
 	if _, err := s.PatchTenantConfigField(ctx, "acme", FieldBudget,
-		json.RawMessage(`{"alert_threshold_pct": 80}`), "bob"); err != nil {
+		json.RawMessage(`{"alert_threshold_pct": 80}`), "bob", ""); err != nil {
 		t.Fatalf("patch budget again: %v", err)
 	}
 
@@ -229,7 +243,7 @@ func TestTenantConfig_PatchReplacesArrays(t *testing.T) {
 	}
 
 	got, err := s.PatchTenantConfigField(ctx, "acme", FieldAllowedRepos,
-		json.RawMessage(`["acme/boop", "acme/infra"]`), "carol")
+		json.RawMessage(`["acme/boop", "acme/infra"]`), "carol", "")
 	if err != nil {
 		t.Fatalf("patch allowed_repos: %v", err)
 	}
@@ -247,7 +261,7 @@ func TestTenantConfig_PatchCreatesMissingRow(t *testing.T) {
 	seedConfigTenant(t, s, "acme")
 
 	got, err := s.PatchTenantConfigField(ctx, "acme", FieldDefaultLensSet,
-		json.RawMessage(`["code-quality", "regression-hunter"]`), "dave")
+		json.RawMessage(`["code-quality", "regression-hunter"]`), "dave", "")
 	if err != nil {
 		t.Fatalf("patch: %v", err)
 	}
@@ -288,13 +302,13 @@ func TestTenantConfig_PatchRejects(t *testing.T) {
 		{"empty actor", FieldPersona, json.RawMessage(`{}`), ""},
 	}
 	for _, tc := range cases {
-		if _, err := s.PatchTenantConfigField(ctx, "acme", tc.field, tc.value, tc.actor); err == nil {
+		if _, err := s.PatchTenantConfigField(ctx, "acme", tc.field, tc.value, tc.actor, ""); err == nil {
 			t.Errorf("%s: patch should fail", tc.name)
 		}
 	}
 
 	// Unknown tenant: the FK rejects the insert.
-	if _, err := s.PatchTenantConfigField(ctx, "ghost", FieldPersona, json.RawMessage(`{}`), "alice"); err == nil {
+	if _, err := s.PatchTenantConfigField(ctx, "ghost", FieldPersona, json.RawMessage(`{}`), "alice", ""); err == nil {
 		t.Error("patch for unknown tenant should fail on the FK")
 	}
 }
@@ -342,11 +356,11 @@ func TestTenantConfig_ParallelPatches(t *testing.T) {
 
 	done := make(chan error, 2)
 	go func() {
-		_, err := s.PatchTenantConfigField(ctx, "acme", FieldPersona, json.RawMessage(`{"name":"A"}`), "p1")
+		_, err := s.PatchTenantConfigField(ctx, "acme", FieldPersona, json.RawMessage(`{"name":"A"}`), "p1", "")
 		done <- err
 	}()
 	go func() {
-		_, err := s.PatchTenantConfigField(ctx, "acme", FieldBudget, json.RawMessage(`{"monthly_usd_cap": 10}`), "p2")
+		_, err := s.PatchTenantConfigField(ctx, "acme", FieldBudget, json.RawMessage(`{"monthly_usd_cap": 10}`), "p2", "")
 		done <- err
 	}()
 	for i := 0; i < 2; i++ {

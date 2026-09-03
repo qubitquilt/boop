@@ -386,12 +386,13 @@ func (s *Store) UpsertTenantConfig(ctx context.Context, c TenantConfig) (TenantC
 // tenants (foreign_keys pragma is on).
 //
 // The update lands an audit_events row
-// (`config.<field>.update`) with the actor and the
-// old/new diff. An audit failure fails the call: a config
-// mutation without its audit row is the exact gap the
-// compliance view exists to catch, and the merge-patch is
-// idempotent so the caller's retry is safe.
-func (s *Store) PatchTenantConfigField(ctx context.Context, tenantID string, field TenantConfigField, value json.RawMessage, actor string) (TenantConfig, error) {
+// (`config.<field>.update`) with the actor, the old/new
+// diff (RFC 6902 patch ops describing the field-state
+// delta), and the request IP. An audit failure fails the
+// call: a config mutation without its audit row is the
+// exact gap the compliance view exists to catch, and the
+// merge-patch is idempotent so the caller's retry is safe.
+func (s *Store) PatchTenantConfigField(ctx context.Context, tenantID string, field TenantConfigField, value json.RawMessage, actor, ip string) (TenantConfig, error) {
 	if tenantID == "" {
 		return TenantConfig{}, errors.New("store: PatchTenantConfigField: empty tenant_id")
 	}
@@ -445,23 +446,134 @@ func (s *Store) PatchTenantConfigField(ctx context.Context, tenantID string, fie
 	).Scan(&newValue); err != nil {
 		return TenantConfig{}, fmt.Errorf("store: patch tenant config: read new: %w", err)
 	}
-	// SQL NULL (no pre-existing row) audits as JSON null —
-	// an empty RawMessage would corrupt the details blob.
-	oldJSON := "null"
+	// Build the RFC 6902 patch between old and new. A
+	// missing prior row audits "old": null and the diff is
+	// a single add of the new value at the field root.
+	var oldRaw json.RawMessage
 	if old.Valid {
-		oldJSON = old.String
+		oldRaw = json.RawMessage(old.String)
 	}
+	diff := diffRFC6902(oldRaw, json.RawMessage(newValue.String))
 	if _, err := s.RecordAuditEvent(ctx, AuditEvent{
 		Action:   "config." + string(field) + ".update",
 		Actor:    actor,
 		TargetID: tenantID,
 		Details: MarshalDetails(map[string]any{
 			"field": string(field),
-			"old":   json.RawMessage(oldJSON),
-			"new":   json.RawMessage(newValue.String),
+			"patch": diff,
+			"ip":    ip,
 		}),
 	}); err != nil {
 		return TenantConfig{}, fmt.Errorf("store: patch tenant config: audit: %w", err)
 	}
 	return s.GetTenantConfig(ctx, tenantID)
+}
+
+// diffRFC6902 produces an RFC 6902 patch list describing the
+// change from old to new. Object keys are recursed; arrays
+// are replaced wholesale (the UI's array semantics are
+// "save this list", not a series of add/remove operations).
+// Empty old + non-empty new collapses to a single add of
+// the new value at the root path.
+func diffRFC6902(oldRaw, newRaw json.RawMessage) []map[string]any {
+	if string(oldRaw) == string(newRaw) {
+		return nil
+	}
+	var oldDoc, newDoc any
+	if len(oldRaw) > 0 {
+		_ = json.Unmarshal(oldRaw, &oldDoc)
+	}
+	if len(newRaw) > 0 {
+		_ = json.Unmarshal(newRaw, &newDoc)
+	}
+	var ops []map[string]any
+	walkDiff("", oldDoc, newDoc, &ops)
+	if oldDoc == nil && len(newRaw) > 0 {
+		// No prior row: surface the whole new value as one
+		// add so the audit viewer sees what was written.
+		return []map[string]any{{
+			"op":    "add",
+			"path":  "",
+			"value": json.RawMessage(newRaw),
+		}}
+	}
+	return ops
+}
+
+// walkDiff is the RFC 6902 walker. The path convention
+// matches the spec: "/" separates segments, "~0" / "~1"
+// escape the value-bearing chars. Arrays are replaced
+// wholesale because the underlying merge-patch replaces
+// arrays; per-element ops would mislead.
+func walkDiff(path string, oldDoc, newDoc any, ops *[]map[string]any) {
+	if equalJSONValue(oldDoc, newDoc) {
+		return
+	}
+	oldMap, oldOK := oldDoc.(map[string]any)
+	newMap, newOK := newDoc.(map[string]any)
+	if oldOK && newOK {
+		for k, oldV := range oldMap {
+			newV, present := newMap[k]
+			if !present {
+				*ops = append(*ops, map[string]any{"op": "remove", "path": joinDiffPath(path, k)})
+				continue
+			}
+			walkDiff(joinDiffPath(path, k), oldV, newV, ops)
+		}
+		for k, newV := range newMap {
+			if _, present := oldMap[k]; !present {
+				val, err := json.Marshal(newV)
+				if err != nil {
+					val = []byte("null")
+				}
+				*ops = append(*ops, map[string]any{"op": "add", "path": joinDiffPath(path, k), "value": json.RawMessage(val)})
+			}
+		}
+		return
+	}
+	val, err := json.Marshal(newDoc)
+	if err != nil {
+		val = []byte("null")
+	}
+	*ops = append(*ops, map[string]any{"op": "replace", "path": path, "value": json.RawMessage(val)})
+}
+
+// joinDiffPath returns the RFC 6901 path formed by appending
+// segment to base (with "/" between). The base "/" + segment
+// short-circuit avoids a double slash for the root.
+func joinDiffPath(base, segment string) string {
+	if base == "" {
+		return "/" + escapeDiffSegment(segment)
+	}
+	if base == "/" {
+		return "/" + escapeDiffSegment(segment)
+	}
+	return base + "/" + escapeDiffSegment(segment)
+}
+
+// escapeDiffSegment applies the two RFC 6901 escapes (~ and
+// "/"), with ~ escaped first so "~1" → "~01" doesn't
+// reverse-trip the second pass.
+func escapeDiffSegment(s string) string {
+	r := ""
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '~' {
+			r += "~0"
+		} else if c == '/' {
+			r += "~1"
+		} else {
+			r += string(c)
+		}
+	}
+	return r
+}
+
+// equalJSONValue marshals both sides and compares the bytes
+// — a robust equality check that handles map / array / scalar
+// types uniformly without reflect.
+func equalJSONValue(a, b any) bool {
+	ab, _ := json.Marshal(a)
+	bb, _ := json.Marshal(b)
+	return string(ab) == string(bb)
 }

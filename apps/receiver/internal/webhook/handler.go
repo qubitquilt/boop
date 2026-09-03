@@ -1230,6 +1230,14 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		writeAck(w, reason, fmt.Sprintf("rate_limited; resets at %s UTC", resetAt.Format("15:04")), delivery)
 		return false, nil
 	}
+	// BOOP-273d: per-tenant config inline. The ticket's
+	// "last thing the handler does before submitJob" —
+	// after the cap check so a rate-limited review
+	// never reads the row. Empty inline fields when
+	// the row is missing or the column is the table
+	// default; the Job builder omits the env var and
+	// the runner uses its built-in defaults.
+	inline := h.resolveTenantConfigInline(ctx, tenantID)
 
 	// BOOP-215: tenant PVC lookup. The receiver resolves
 	// the per-tenant-repo PVC name from the tenant_repo
@@ -1328,6 +1336,16 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		OpenRouterHTTPReferer:   h.cfg.OpenRouterHTTPReferer,
 		OpenRouterAppTitle:      h.cfg.OpenRouterAppTitle,
 		OpenRouterAppCategories: h.cfg.OpenRouterAppCategories,
+		// BOOP-273d: per-tenant config inline. The
+		// resolver returns nil for a missing row and
+		// empty strings for table-default documents;
+		// jobbuilder skips the env vars on empty so the
+		// runner's built-in defaults apply when the
+		// operator has not tuned anything.
+		PersonaConfig: inlinePersona(inline),
+		ModelsConfig:  inlineModels(inline),
+		BudgetConfig:  inlineBudget(inline),
+		RunnerImage:   inlineRunnerImage(inline),
 	})
 	if err != nil {
 		// Base-ref or installation-id validation failure: this is a
@@ -1598,6 +1616,18 @@ type templateVars struct {
 	// both views.
 	DailyLimit int
 	DailyUsed  int
+	// BOOP-273d: per-tenant config inline. The receiver
+	// reads the live tenant_config row at submit time
+	// (after the BOOP-231 cap check) and inlines the
+	// documents as Job env vars. Empty when the row is
+	// missing or the column is the table default — the
+	// runner then uses its own built-in defaults. The
+	// strings are the JSON documents verbatim (the
+	// runner parses them via json_loads).
+	PersonaConfig string // BOOP_PERSONA_JSON
+	ModelsConfig  string // BOOP_MODELS_JSON
+	BudgetConfig  string // BOOP_BUDGET_JSON
+	RunnerImage   string // BOOP_RUNNER_IMAGE_JSON
 }
 
 type prMeta struct {
