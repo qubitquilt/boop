@@ -94,7 +94,22 @@ later tickets depend on earlier ones.
   `json_each(finding_pks)` with distinct-event counting.
   The POST endpoint lands in BOOP-274b behind session +
   RBAC.
-- **Open (in stack order):** BOOP-272 → 292.
+- **Landed:** BOOP-272 (`3b24061`). Tracked-PRs wave:
+  migration v14 adds `tracked_prs` (composite
+  `(tenant_id, owner, repo, pr_number)` PK; state + review
+  status CHECK-constrained; `last_review_run_id` anchors
+  the in-flight review, SET NULL on run prune). The
+  webhook upserts on EVERY `pull_request` event before the
+  review gates (never touching `review_status`); submitJob
+  marks `in_flight` anchored on the Job name; the
+  reconciler's terminal pass completes `reviewed` /
+  `failed` by the run anchor, which a newer review
+  re-pointing the anchor shields from stale writes.
+  Helpers: `UpsertTrackedPR`, `GetTrackedPR`,
+  `MarkPRReviewStatus(+ByRun)`, `ListTrackedPRs` (repo /
+  mine / status / window filters, keyset cursor). The
+  UI-data wave (270/271/272) is complete.
+- **Open (in stack order):** BOOP-273 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -127,7 +142,7 @@ BOOP-251★ receiver: RBAC middleware on /api/tenants/*
 BOOP-260★ pricing: Solo / Power Solo / Team / Enterprise tier ladder
 BOOP-270★ store: tenant_config schema
 BOOP-271★ store: review_feedback schema
-BOOP-272  store: tracked_prs schema
+BOOP-272★ store: tracked_prs schema
 BOOP-273  receiver: tenant config API endpoints
 BOOP-274  receiver: feedback + PRs + reports API endpoints
 BOOP-275  receiver: admin metrics + audit + billing API endpoints
@@ -284,6 +299,12 @@ Tickets form seven overlapping waves:
   the lens-tuning signal's table + helpers. BOOP-272
   (tracked PRs) finishes the UI-data wave; BOOP-273/274
   hang the API surface on all three.
+- BOOP-272 landed (`3b24061`) — tracked-PRs wave: the
+  receiver now tracks every PR it sees, and the review
+  pipeline owns the status transitions through the run
+  anchor. The UI-data store wave (BOOP-270/271/272) is
+  complete; the API surface wave (BOOP-273/274/275/276)
+  reads these tables next.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
