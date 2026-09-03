@@ -109,7 +109,23 @@ later tickets depend on earlier ones.
   `MarkPRReviewStatus(+ByRun)`, `ListTrackedPRs` (repo /
   mine / status / window filters, keyset cursor). The
   UI-data wave (270/271/272) is complete.
-- **Open (in stack order):** BOOP-273 → 292.
+- **Landed:** BOOP-273 (`8a3e3c4`). Tenant-config API
+  wave: `GET /api/tenants/<id>/config` returns the full
+  `tenant_config` row; `PATCH /api/tenants/<id>/config/<field>`
+  applies a schema-validated, RFC-7396-merged update to
+  one field, audited with actor + RFC 6902 patch + IP.
+  Both behind `RequireSession` + `RequireTenantRole(admin)`
+  (member PATCHing the same path returns 403 — the exit
+  criterion's RBAC check). The new `internal/tenantconfig`
+  package owns the per-field validators (one file per
+  field, the ticket's `schemas/` split); `budget.on_cap_behavior`
+  outside `pause|continue|continue_bill_overage` returns
+  422 with the field + reason. `submitJob` reads the live
+  tenant_config row AFTER the BOOP-231 cap check and
+  inlines persona / models / budget / runner image as
+  `BOOP_*_JSON` env vars on the next Job, so a UI edit
+  reaches the runner without a deploy.
+- **Open (in stack order):** BOOP-274 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -143,7 +159,7 @@ BOOP-260★ pricing: Solo / Power Solo / Team / Enterprise tier ladder
 BOOP-270★ store: tenant_config schema
 BOOP-271★ store: review_feedback schema
 BOOP-272★ store: tracked_prs schema
-BOOP-273  receiver: tenant config API endpoints
+BOOP-273★ receiver: tenant config API endpoints
 BOOP-274  receiver: feedback + PRs + reports API endpoints
 BOOP-275  receiver: admin metrics + audit + billing API endpoints
 BOOP-276  api: OpenAPI spec for the tenant + admin surface
@@ -305,6 +321,16 @@ Tickets form seven overlapping waves:
   anchor. The UI-data store wave (BOOP-270/271/272) is
   complete; the API surface wave (BOOP-273/274/275/276)
   reads these tables next.
+- BOOP-273 landed (`8a3e3c4`) — tenant-config API wave:
+  `GET /api/tenants/<id>/config` and
+  `PATCH /api/tenants/<id>/config/<field>` behind the
+  BOOP-251 RBAC middlewares; per-field validators in
+  `internal/tenantconfig` (422 with field + reason);
+  `submitJob` inlines persona / models / budget / runner
+  image as `BOOP_*_JSON` env vars after the BOOP-231 cap
+  check, so the runner picks up UI edits without a
+  deploy. BOOP-274/275 hang their endpoints on the same
+  store tables + middlewares.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
