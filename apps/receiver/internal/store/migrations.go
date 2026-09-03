@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 12
+const currentSchemaVersion = 13
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -466,6 +466,99 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v12: write user_version: %w", err)
 		}
 		v = 12
+	}
+	// v13 (BOOP-271) adds the `review_feedback` table:
+	// the "this was a poor review" signal from the run
+	// detail page (BOOP-281's feedback form lands the POST
+	// in BOOP-274b). One row per feedback event; zero or
+	// more rows may reference the findings the feedback is
+	// about.
+	//
+	//   id                   TEXT — UUIDv4 (google/uuid),
+	//                                  minted by the store
+	//                                  helper, never by the
+	//                                  client. TEXT here;
+	//                                  BOOP-290 keeps TEXT
+	//                                  (Postgres uuid is a
+	//                                  text-compatible
+	//                                  canonical form).
+	//   run_id               TEXT — FK to runs.id (the Job
+	//                                 name string, not a
+	//                                 UUID — the runs table
+	//                                 keys on the Job name),
+	//                                 ON DELETE CASCADE.
+	//                                 Feedback is a
+	//                                 derivative of the run,
+	//                                 same as findings
+	//                                 (v7's CASCADE shape).
+	//   tenant_id            TEXT — denormalized from runs
+	//                                  so the per-tenant
+	//                                  queries (the rollup,
+	//                                  the billing page's
+	//                                  feedback tab) do not
+	//                                  join. Same
+	//                                  denormalization the
+	//                                  runs table made in
+	//                                  v10; CASCADE matches
+	//                                  the tenant's blast
+	//                                  radius.
+	//   submitted_by_user_id INTEGER — GitHub user id. No
+	//                                          FK: the
+	//                                          author must
+	//                                          be a member
+	//                                          to reach the
+	//                                          endpoint
+	//                                          (BOOP-251
+	//                                          gates the
+	//                                          POST), but
+	//                                          the
+	//                                          membership
+	//                                          row is not
+	//                                          the identity
+	//                                          source.
+	//   rating               INTEGER — 1..5. CHECK
+	//                                    constraint + helper
+	//                                    validation.
+	//   category             TEXT — wrong | noisy | missed
+	//                                 | outdated | other.
+	//                                 CHECK-constrained; the
+	//                                 Go constants in
+	//                                 feedback.go mirror the
+	//                                 list.
+	//   comment              TEXT — nullable free text.
+	//   finding_pks          TEXT — nullable JSON array of
+	//                                  findings.pk integers.
+	//                                  SQLite has no int[]
+	//                                  (BOOP-290 retypes to
+	//                                  integer[]); the
+	//                                  helper validates the
+	//                                  array and that every
+	//                                  referenced pk exists,
+	//                                  which is what makes
+	//                                  the by-index FK real
+	//                                  (SQLite cannot express
+	//                                  an element-level FK).
+	//                                  The rollup joins it
+	//                                  back through
+	//                                  json_each.
+	//   created_at           TEXT — RFC3339Nano UTC;
+	//                                  Go-stamped by the
+	//                                  helper, millisecond
+	//                                  SQL default.
+	//
+	// The three indices are the read paths: per-run
+	// feedback lists (run detail page), per-tenant rollups
+	// (tenant_id, created_at DESC), and per-user history
+	// ("show me everything I flagged", the moderation
+	// view).
+	if v < 13 {
+		if err := migrateV13(ctx, db); err != nil {
+			return fmt.Errorf("migration v13: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 13); err != nil {
+			return fmt.Errorf("migration v13: write user_version: %w", err)
+		}
+		v = 13
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1214,6 +1307,28 @@ func migrateV12(ctx context.Context, db *sql.DB) error {
 			updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
 			updated_by       TEXT NOT NULL DEFAULT ''
 		)`)
+	return m.migrationError()
+}
+
+// migrateV13 (BOOP-271) creates the review_feedback table.
+// See the v13 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV13(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v13")
+	m.createTable(`CREATE TABLE IF NOT EXISTS review_feedback (
+			id                   TEXT PRIMARY KEY,
+			run_id               TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+			tenant_id            TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			submitted_by_user_id INTEGER NOT NULL,
+			rating               INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+			category             TEXT NOT NULL CHECK (category IN ('wrong', 'noisy', 'missed', 'outdated', 'other')),
+			comment              TEXT,
+			finding_pks          TEXT,
+			created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_run ON review_feedback(run_id)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_tenant_created ON review_feedback(tenant_id, created_at DESC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_user_created ON review_feedback(submitted_by_user_id, created_at DESC)`)
 	return m.migrationError()
 }
 
