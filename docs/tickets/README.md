@@ -70,7 +70,19 @@ later tickets depend on earlier ones.
   `plan_limits` block the billing page (BOOP-285c) will
   render. The uncapped-by-default gap (BOOP-231 reads
   limit<=0 as no cap) is closed for every self-serve tier.
-- **Open (in stack order):** BOOP-270 → 292.
+- **Landed:** BOOP-270 (`86d9ba2`). Tenant-config wave:
+  migration v12 adds `tenant_config` (one row per tenant;
+  persona, models, default lens set, budget, runner
+  image/resources, setup manifest, retention, repo
+  allowlist, custom lenses as JSON documents). Store
+  helpers: `GetTenantConfig`, `UpsertTenantConfig`,
+  `PatchTenantConfigField` — an atomic
+  `json_patch` merge-patch per field with an
+  `audit_events` row (`config.<field>.update`) carrying
+  the actor + old/new diff. The homelab seed writes the
+  Boop-persona config row. JSON columns are SQLite TEXT
+  until BOOP-290 retypes them JSONB.
+- **Open (in stack order):** BOOP-271 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -101,7 +113,7 @@ BOOP-241★ receiver: per-tenant GitHub App onboarding
 BOOP-250★ receiver: GitHub OAuth user flow + session JWT
 BOOP-251★ receiver: RBAC middleware on /api/tenants/*
 BOOP-260★ pricing: Solo / Power Solo / Team / Enterprise tier ladder
-BOOP-270  store: tenant_config schema
+BOOP-270★ store: tenant_config schema
 BOOP-271  store: review_feedback schema
 BOOP-272  store: tracked_prs schema
 BOOP-273  receiver: tenant config API endpoints
@@ -251,6 +263,11 @@ Tickets form seven overlapping waves:
   limits surfaced on the tenant summary endpoint). The
   Phase 7 pricing wave is complete; the UI-data wave
   (BOOP-270/271/272) is next.
+- BOOP-270 landed (`86d9ba2`) — tenant-config wave: the
+  settings surfaces' backing table plus atomic
+  single-field patches with an audit trail. BOOP-271
+  (review feedback) and BOOP-272 (tracked PRs) continue
+  the UI-data wave on the same pattern.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
