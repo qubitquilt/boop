@@ -422,6 +422,41 @@ commit) is **not** modified.
 If the combined body exceeds 60 KB, the older timeline is trimmed and
 the new entry is appended.
 
+### Progress checklist (`updateStatusChecklist`)
+
+Above the timeline, the comment carries a task-list section between
+`<!-- boop-checklist -->` and `<!-- /boop-checklist -->` markers. The
+rows mirror the review pipeline (adapted from The Enforcer's workflow):
+
+```markdown
+- [x] Gather context (diff, files, walkthrough)
+- [x] Check prior findings — none (first review)
+- [x] Requirements gate — 5 findings kept, 1 rejected
+- [x] Pattern + hierarchy check — design-pattern, readability
+- [ ] ~~Correctness / safety / surface area review~~ — skipped (no expert dispatched)
+- [ ] Post inline findings — 3 posted
+- [ ] Final summary — 👀 running
+```
+
+State lives in the comment body, not in runner memory: every update
+parses the section back out of the current comment, merges the new
+row states, and skips the PATCH when nothing changed. A resumed run
+therefore picks up the exact checklist state the dead pod left
+behind. Transitions are monotonic (`pending → in_progress → done`,
+`skipped` terminal) so a late or out-of-order stage completion can
+never un-check a row; details (the text after " — ") may be rewritten
+as the run learns more.
+
+Rows advance from the `onPass` hooks of the macro stages
+(`runStages`) and the sniff sub-workflow (`runSubWorkflow`) via
+`checklistUpdatesForStage` — fire-and-forget, best-effort (failures
+are logged, never thrown), and skipped entirely in reaction mode
+(`BOOP_NO_STATUS_COMMENT=1`). Expert rows split the dispatched
+experts into pattern (`design-pattern`, `readability`) and
+correctness (`regression-hunter`, `error-handling`, `test-quality`)
+buckets; a bucket with no expert dispatched renders as skipped
+rather than claiming a check the review never earned.
+
 Status stages and emojis (must match the receiver's vocabulary):
 
 | Stage | Emoji | Short label | Body |

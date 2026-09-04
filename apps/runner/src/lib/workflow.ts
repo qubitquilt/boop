@@ -83,7 +83,13 @@ import {
   mintInstallationToken,
   postReview,
   postInlineComments,
+  updateStatusChecklist,
 } from "./github.ts";
+import {
+  CORRECTNESS_EXPERTS,
+  PATTERN_EXPERTS,
+  type ChecklistUpdates,
+} from "./checklist.ts";
 import { inlineLocationKey } from "./github/markers.ts";
 import { readSecretFile } from "./security.ts";
 import {
@@ -328,6 +334,133 @@ export function statusStageFor(id: string): string | null {
   return stage ? stage.statusStage : null;
 }
 
+// --- status-comment checklist --------------------------------------------
+
+// checklistUpdatesForStage translates a completed stage (onPass
+// fires only for successful stage runs) into the status-comment
+// checklist rows it advances. The stage pipeline order differs
+// from the checklist display order — that is fine: rows are
+// checked when their work actually completes, and the merge is
+// monotonic so out-of-order completions stay honest.
+export function checklistUpdatesForStage(
+  ctx: Ctx,
+  state: State,
+  stageId: string,
+): ChecklistUpdates {
+  switch (stageId) {
+    case "handshake":
+    case "fetch":
+      return { gather: { state: "in_progress" } };
+    case "walkthrough":
+      return { gather: { state: "done" } };
+    case "classify": {
+      const c = state.classification;
+      return {
+        gate: {
+          state: "done",
+          ...(c
+            ? { detail: `classified as ${c.type} (${c.confidence} confidence)` }
+            : {}),
+        },
+      };
+    }
+    case "dispatch": {
+      // The expert rows split the dispatched experts into the
+      // pattern and correctness buckets. A bucket with no
+      // expert dispatched (or one that failed) renders as
+      // skipped rather than checked — the row must not claim a
+      // check the review never earned.
+      const ran = new Set(
+        (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean),
+      );
+      const failed = new Set(
+        (state.failedExperts || []).map((f) => f?.name).filter(Boolean),
+      );
+      const bucket = (experts: readonly string[]) => {
+        const okRan = experts.filter((n) => ran.has(n));
+        if (okRan.length > 0) {
+          return { state: "done" as const, detail: okRan.join(", ") };
+        }
+        if (experts.some((n) => failed.has(n))) {
+          return { state: "skipped" as const, detail: "expert failed" };
+        }
+        return { state: "skipped" as const, detail: "no expert dispatched" };
+      };
+      return {
+        pattern: bucket(PATTERN_EXPERTS),
+        correctness: bucket(CORRECTNESS_EXPERTS),
+      };
+    }
+    case "kill-filter": {
+      const kept = (state.findings || []).length;
+      const rejected = (state.rejectedFindings || []).length;
+      return {
+        gate: {
+          state: "done",
+          detail: `${kept} finding${kept === 1 ? "" : "s"} kept, ${rejected} rejected`,
+        },
+      };
+    }
+    case "prior-findings": {
+      if (ctx.reviewNumber <= 1) {
+        return { prior: { state: "done", detail: "none (first review)" } };
+      }
+      const s = state.priorFindingsSummary;
+      if (!s || s.total === 0) {
+        return { prior: { state: "done", detail: "none found" } };
+      }
+      // Triage mirrors The Enforcer's contract: every prior
+      // finding is fixed, still open, or not verifiable from
+      // the current code.
+      const parts = [`${s.fixed} fixed`, `${s.stillOpen} still open`];
+      if (s.notVerifiable > 0) parts.push(`${s.notVerifiable} not verifiable`);
+      return {
+        prior: {
+          state: "done",
+          detail: `${s.total} prior — ${parts.join(", ")}`,
+        },
+      };
+    }
+    case "narrate":
+      return { summary: { state: "in_progress" } };
+    case "summary":
+      return { summary: { state: "done" } };
+    case "inlines": {
+      const n = (state.review?.inlineComments || []).length;
+      return {
+        inlines: {
+          state: "done",
+          detail: n === 0 ? "none" : `${n} posted`,
+        },
+      };
+    }
+    default:
+      // meta-review, ste-lint-*, cleanup: no checklist row of
+      // their own (cleanup is post-review housekeeping).
+      return {};
+  }
+}
+
+// updateChecklistForStage fires the checklist PATCH for a
+// completed stage. Fire-and-forget: the comment update must
+// never sit on the review's critical path (the same contract
+// as the dashboard postStage hook). updateStatusChecklist
+// swallows its own errors and no-ops in reaction mode.
+function updateChecklistForStage(
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+  stageId: string,
+): void {
+  const updates = checklistUpdatesForStage(ctx, state, stageId);
+  if (Object.keys(updates).length === 0) return;
+  void updateStatusChecklist(
+    ctx,
+    { octokit: state.octokit ?? null, log: deps.log, errlog: deps.errlog },
+    updates,
+  );
+}
+
 type WalkStagesConfig = {
   skipList?: () => Promise<string[]>;
   onSkip?: (
@@ -462,6 +595,9 @@ export async function runStages(
     onPass: async (stage) => {
       state.passed = state.passed || [];
       if (!state.passed.includes(stage.id)) state.passed.push(stage.id);
+      // Fire-and-forget checklist update — the status comment's
+      // task list moves as stages pass (see checklistUpdatesForStage).
+      updateChecklistForStage(ctx, deps, state, stage.id);
       await onStagePassed(stage.id, state);
     },
   });
@@ -497,6 +633,9 @@ export async function runSubWorkflow(
           (state.sub[macroId] as string[]).push(stage.id);
         }
       }
+      // Fire-and-forget checklist update for the sniff
+      // sub-workflow stages (dispatch, kill-filter, narrate, …).
+      updateChecklistForStage(ctx, deps, state, stage.id);
     },
   });
 }

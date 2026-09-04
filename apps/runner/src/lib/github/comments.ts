@@ -27,6 +27,14 @@ import { shortSha } from "../security.ts";
 import { reviewHeader } from "../../review-header.ts";
 import { SHORT, STATUS } from "../config.ts";
 import {
+  applyChecklistToBody,
+  initialChecklistRows,
+  mergeChecklist,
+  parseChecklist,
+  renderChecklist,
+  type ChecklistUpdates,
+} from "../checklist.ts";
+import {
   REVIEW_ID_MARKER_PREFIX,
   HEAD_SHA_MARKER_PREFIX,
   HTML_COMMENT_CLOSE,
@@ -97,7 +105,61 @@ export function renderInitialStatusBody(ctx: Ctx, opts: { by?: string } = {}): s
   const short = shortSha(ctx.prHeadSha);
   const label = ctx.reviewNumber > 1 ? `re-review #${ctx.reviewNumber}` : "review";
   const byLine = opts.by ? `Triggered by @${opts.by}\n\n` : "";
-  return `🐾 **Boop's on the case!** (${label})\n\n${byLine}Last commit: \`${short}\`. Digging in now — updates will appear here.\n\n<!-- boop-timeline -->`;
+  // The checklist renders unchecked on the first body so the
+  // author sees the full plan from second zero; postStatus's
+  // timeline appends below it and the checklist section itself
+  // is spliced in place by updateStatusChecklist as stages pass.
+  const checklist = renderChecklist(initialChecklistRows());
+  return `🐾 **Boop's on the case!** (${label})\n\n${byLine}Last commit: \`${short}\`. Digging in now — updates will appear here.\n\n${checklist}\n\n<!-- boop-timeline -->`;
+}
+
+// updateStatusChecklist folds a stage's checklist updates into
+// the status comment's checklist section and PATCHes the comment.
+// Best-effort like postStatus: failures are logged, never thrown
+// — a stuck checklist must not fail a review. Fire-and-forget
+// from the stage hooks (the caller does not await it); the merge
+// is monotonic, so a rare interleaved update can only move rows
+// forward. The no-change case (all rows already in the target
+// state with the same detail) skips the PATCH entirely.
+export async function updateStatusChecklist(
+  ctx: Ctx,
+  deps: { octokit: OctokitLike | null; log: Deps["log"]; errlog: Deps["errlog"] },
+  updates: ChecklistUpdates,
+): Promise<void> {
+  const { octokit, log, errlog } = deps;
+  if (Object.keys(updates).length === 0) return;
+  if (ctx.noStatusComment) {
+    log("status", "checklist skip (reaction mode)", {});
+    return;
+  }
+  if (!octokit || !ctx.statusCommentId) {
+    log("status", "checklist skip (no client or comment id)", {});
+    return;
+  }
+  try {
+    const { data: current } = await octokit.rest.issues.getComment({
+      owner: ctx.prOwner,
+      repo: ctx.prRepo,
+      comment_id: ctx.statusCommentId,
+    });
+    const merged = mergeChecklist(parseChecklist(current.body), updates);
+    const body = applyChecklistToBody(current.body, merged);
+    if (body === current.body) return;
+    await octokit.rest.issues.updateComment({
+      owner: ctx.prOwner,
+      repo: ctx.prRepo,
+      comment_id: ctx.statusCommentId,
+      body,
+    });
+    log("status", "checklist updated", {
+      comment_id: ctx.statusCommentId,
+      rows: Object.keys(updates),
+    });
+  } catch (err) {
+    errlog("status", "checklist update failed", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
 }
 
 export async function ensureStatusComment(

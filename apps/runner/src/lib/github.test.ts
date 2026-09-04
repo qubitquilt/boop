@@ -7,6 +7,7 @@ import {
   postReview,
   postInlineComments,
   dropUnreferencedPathLineRefs,
+  updateStatusChecklist,
 } from "./github/comments.ts";
 import {
   mintInstallationToken,
@@ -406,6 +407,100 @@ test("postStatus swallows errors (best-effort)", async () => {
   });
   await postStatus("auth", undefined, ctx, { octokit, ...log });
   assert.ok(log.out.some((l) => l.level === "ERROR" && /comment update failed/.test(l.msg)));
+});
+
+// --- updateStatusChecklist ----------------------------------------------
+
+test("updateStatusChecklist: inserts the unchecked checklist into the status comment", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    getComment: async () => ({
+      data: { body: "🐾 **Boop's on the case!** (review)\n\n<!-- boop-timeline -->" },
+    }),
+    updateComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await updateStatusChecklist(
+    ctx,
+    { octokit, log: () => {}, errlog: () => {} },
+    { gather: { state: "in_progress" } },
+  );
+  assert.match(captured.body, /<!-- boop-checklist -->/);
+  assert.match(captured.body, /- \[ \] Gather context/);
+  assert.match(captured.body, /- \[ \] Final summary/);
+  // The timeline is preserved.
+  assert.match(captured.body, /<!-- boop-timeline -->/);
+});
+
+test("updateStatusChecklist: checks rows off and merges into the existing section", async () => {
+  let served =
+    "header\n<!-- boop-checklist -->\n### Progress\n\n- [ ] Gather context (diff, files, walkthrough)\n- [ ] Check prior findings\n- [ ] Requirements gate\n- [ ] Pattern + hierarchy check\n- [ ] Correctness / safety / surface area review\n- [ ] Post inline findings\n- [ ] Final summary\n<!-- /boop-checklist -->\n<!-- boop-timeline -->\n";
+  const updates = [];
+  const octokit = makeFakeOctokit({
+    getComment: async () => ({ data: { body: served } }),
+    updateComment: async (args) => {
+      updates.push(args);
+      // Mirror GitHub: the next read sees the PATCHed body.
+      served = args.body;
+      return { data: {} };
+    },
+  });
+  const deps = { octokit, log: () => {}, errlog: () => {} };
+  await updateStatusChecklist(ctx, deps, { gather: { state: "done" } });
+  await updateStatusChecklist(ctx, deps, {
+    gate: { state: "done", detail: "3 findings kept, 1 rejected" },
+  });
+  assert.equal(updates.length, 2);
+  assert.match(updates[0].body, /- \[x\] Gather context \(diff, files, walkthrough\)/);
+  assert.match(updates[1].body, /- \[x\] Requirements gate — 3 findings kept, 1 rejected/);
+  // First update persisted — second body still shows gather done.
+  assert.match(updates[1].body, /- \[x\] Gather context/);
+});
+
+test("updateStatusChecklist: skips the PATCH when the merged checklist is unchanged", async () => {
+  const body = "header\n<!-- boop-checklist -->\n### Progress\n\n- [x] Gather context (diff, files, walkthrough)\n- [ ] Check prior findings\n- [ ] Requirements gate\n- [ ] Pattern + hierarchy check\n- [ ] Correctness / safety / surface area review\n- [ ] Post inline findings\n- [ ] Final summary\n<!-- /boop-checklist -->\n<!-- boop-timeline -->";
+  const octokit = makeFakeOctokit({
+    getComment: async () => ({ data: { body } }),
+    updateComment: async () => { throw new Error("must not PATCH"); },
+  });
+  await updateStatusChecklist(
+    ctx,
+    { octokit, log: () => {}, errlog: () => {} },
+    { gather: { state: "done" } },
+  );
+});
+
+test("updateStatusChecklist: skips in reaction mode and without a comment id", async () => {
+  let read = 0;
+  const octokit = makeFakeOctokit({
+    getComment: async () => { read += 1; return { data: { body: "x" } }; },
+    updateComment: async () => { throw new Error("must not PATCH"); },
+  });
+  const deps = { octokit, ...recordingLogger(), errlog: () => {} };
+  await updateStatusChecklist(
+    { ...ctx, noStatusComment: true },
+    deps,
+    { gather: { state: "done" } },
+  );
+  await updateStatusChecklist(
+    { ...ctx, statusCommentId: null },
+    deps,
+    { gather: { state: "done" } },
+  );
+  await updateStatusChecklist(ctx, deps, {});
+  assert.equal(read, 0, "must not read the comment in skip cases");
+});
+
+test("updateStatusChecklist: swallows GitHub errors (best-effort)", async () => {
+  const log = recordingLogger();
+  const octokit = makeFakeOctokit({
+    getComment: async () => { throw new Error("rate limited"); },
+  });
+  await updateStatusChecklist(
+    ctx,
+    { octokit, ...log },
+    { gather: { state: "done" } },
+  );
+  assert.ok(log.out.some((l) => l.level === "ERROR" && /checklist update failed/.test(l.msg)));
 });
 
 // --- postReview --------------------------------------------------------
