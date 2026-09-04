@@ -320,6 +320,19 @@ The parser:
 
 The runner then:
 
+- Reconciles the summary's `## Findings` table against the canonical
+  kill-filter findings (`lib/summary_reconcile.ts`). Rows are matched
+  by id, patched to the canonical severity + path:line, and dropped
+  when the id maps to nothing canonical (the boop-210 incident: the
+  summary's B1 row pointed at the wrong line). When the table ends up
+  with zero kept rows while inline comments exist — every narrator row
+  dropped, or no table at all — the reconciler synthesizes rows from
+  the inline comments so the posted summary never carries an empty
+  Findings section next to posted inlines. A tagged inline
+  (`findingId`) that maps to a canonical finding inherits that
+  finding's tier; unknown or unmapped ids fall back to the Info tier.
+  The `table_reconcile` log row carries `rowsSeen` / `rowsPatched` /
+  `rowsDropped` / `rowsSynthesized`.
 - Posts the summary as a single `POST /repos/{owner}/{repo}/issues/{n}/comments`
   with the `## 🐾 Boop's review` (or `re-review #N`) header, the body,
   and the standard footer.
@@ -361,11 +374,23 @@ The loop's stop conditions:
   strict).
 - Two consecutive iterations return the same drift count (no
   improvement plateau).
+- Two consecutive iterations fail (SDK abort, timeout, parse
+  error — the consecutive-failure stop). One failure still
+  retries, so a single transient OpenRouter blip never shortens
+  the loop; two in a row means the model is not producing usable
+  output for this run.
 - The polisher emits a `# ste-polisher: no improvement available`
   marker (a no-improvement signal the runner detects in the
   response tail).
 - The iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is
   exhausted. The runner keeps the best version seen, not the last.
+
+Every stop path returns the best version seen — the input draft
+when nothing improved — so a partially polished review ships
+rather than the run failing. (The 2026-09-04 review-all batch:
+46 aborted polisher calls across 12 runs; before the
+consecutive-failure stop, 7 of those runs burned the full budget
+for zero improvement.)
 
 Skipped entirely when `BOOP_STE_LINT_ENABLED=0`. The mechanical
 stage still runs and emits drift telemetry on the dashboard's

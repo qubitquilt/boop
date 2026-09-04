@@ -1,12 +1,15 @@
 // STE polisher loop runner.
 //
 // Drives the dedicated STE polisher agent in an adaptive
-// loop. The loop runs until one of three conditions:
+// loop. The loop runs until one of these conditions:
 //
 //   1. The drift count drops to or below the threshold.
 //   2. Two consecutive *successful* iterations return the same
 //      drift count (no improvement plateau).
-//   3. The iteration budget (steMaxIterations) is exhausted.
+//   3. Two consecutive iterations fail (SDK abort, timeout,
+//      parse error — the consecutive-failure stop below).
+//   4. The polisher explicitly signals no improvement.
+//   5. The iteration budget (steMaxIterations) is exhausted.
 //
 // On every iteration the runner keeps the best draft seen so
 // far (lowest drift count) — when the budget runs out the
@@ -16,17 +19,25 @@
 // review unchanged with the failure recorded in telemetry —
 // a partial-failure run is more useful than no review at all.
 //
-// Failed iterations (parse error, SDK abort, timeout) do
-// NOT count toward the plateau counter: a model call that
-// died before returning is not "the polisher tried and the
-// prose didn't improve" — it is "we don't know what the
-// polisher would have done." Two consecutive failed
-// iterations keep retrying up to the budget rather than
-// short-circuiting on a phantom plateau. The boop-214-v2-10
-// incident: every polisher call aborted with the timeout
-// flag; under the pre-fix logic the loop exited after 2
-// iterations on a phantom plateau and never used the full
-// budget.
+// The polisher is best-effort. When the loop stops for any
+// reason (threshold, plateau, no-improvement marker, repeated
+// failures, budget) the runner returns the best draft seen —
+// a partially polished review is more useful than a failure.
+//
+// Failed iterations (parse error, SDK abort, timeout) do not
+// count toward the plateau counter — a model call that died
+// before returning is not "the polisher tried and the prose
+// didn't improve" — but they DO count toward a separate
+// consecutive-failure stop. Two consecutive failed iterations
+// stop the loop early: the 2026-09-04 review-all batch saw 46
+// aborted polisher calls across 12 runs, 7 of which burned the
+// full budget for zero improvement (minimax-m3 consistently
+// timed out at the per-call cap). The owner's policy: stop and
+// ship the unpolished draft rather than spend the budget on a
+// model that is not returning parseable output. A single
+// failure still retries (1 failure < 2), so one transient
+// OpenRouter blip never shortens the loop; that preserves the
+// boop-214-v2-10 fix's intent while capping the worst case.
 //
 // The polisher is single-shot (no agent tools). The loop is
 // bounded, deterministic, and emits audit telemetry
@@ -49,6 +60,13 @@ import type { Ctx, Deps, Review } from "../types.ts";
 
 export const POLISHER_NO_IMPROVEMENT_MARKER =
   "# ste-polisher: no improvement available on this iteration";
+
+// Consecutive failed iterations (SDK abort, timeout, parse
+// error) after which the loop stops early and ships the best
+// draft seen. See the module header: the 2026-09-04 review-all
+// batch showed the full-budget retry burning 5 minutes per run
+// on a model that never returned parseable output.
+export const POLISHER_MAX_CONSECUTIVE_FAILURES = 2;
 
 export type SteLintRunResult = {
   // The best review seen across the loop. Always populated
@@ -230,6 +248,7 @@ export async function runSteLint(
   let bestDrift = countDrift(review);
   let prevDrift = bestDrift;
   let plateau = 0;
+  let consecutiveFailures = 0;
   const iterations: SteLintIteration[] = [];
 
   // Skip the loop entirely when the draft is already under
@@ -312,6 +331,28 @@ export async function runSteLint(
       parseFailed,
     });
 
+    // Consecutive-failure stop. A parse failure and an SDK
+    // throw both mean "the polisher returned nothing usable";
+    // two in a row means the model is not producing usable
+    // output for this run, so further iterations only burn
+    // the budget. Stop and ship the best draft seen (the
+    // input review when nothing improved). One failure still
+    // retries — see the module header for the policy and the
+    // evidence behind it.
+    if (parseFailed) {
+      consecutiveFailures += 1;
+    } else {
+      consecutiveFailures = 0;
+    }
+    if (consecutiveFailures >= POLISHER_MAX_CONSECUTIVE_FAILURES) {
+      deps.log?.("ste-polisher", "polisher failing repeatedly; stopping loop", {
+        iteration: i,
+        consecutiveFailures,
+        drift: bestDrift,
+      });
+      break;
+    }
+
     if (next && after < bestDrift) {
       // Strict `<` so the FIRST iteration to reach bestDrift
       // wins any later tie. Drift count is an integer count of
@@ -345,9 +386,9 @@ export async function runSteLint(
     // a "did not improve" signal, it produced no signal at
     // all. The boop-214-v2-10 incident: every polisher call
     // aborted; under the pre-fix rule the loop exited after
-    // 2 iterations on a phantom plateau and never used the
-    // full budget, so transient OpenRouter failures shortened
-    // the loop instead of being retried.
+    // 2 iterations on a phantom plateau. Failed iterations
+    // are handled separately now — see the
+    // consecutive-failure stop above.
     if (next && !parseFailed && after >= before) {
       plateau += 1;
     } else if (next && !parseFailed && after < before) {

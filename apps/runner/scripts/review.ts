@@ -51,7 +51,7 @@ import {
   makeArtifactRecorder,
   type ArtifactRecorder,
 } from "./artifact-octokit.ts";
-import { writeArtifact } from "./artifact-writer.ts";
+import { verifyArtifact, writeArtifact } from "./artifact-writer.ts";
 
 const execFile = promisify(execFileCb);
 
@@ -713,6 +713,20 @@ async function main() {
       rawLlmOutput: review?._rawLlmOutput ?? null,
     },
   );
+
+  // Verify the artifact actually landed. The 2026-09-04
+  // artifact audit found 6 of 18 runs with an empty output
+  // dir — the process died between dir creation and the
+  // writes, or a write threw, and nothing surfaced it. The
+  // review itself is already posted at this point, so this
+  // must not change the exit code; it names the gap loudly so
+  // the operator (and the review-all summary) sees it.
+  const verification = await verifyArtifact(outDir);
+  if (verification.missing.length > 0 || verification.empty.length > 0) {
+    console.error(
+      `[review] ARTIFACT INCOMPLETE in ${outDir}: missing [${verification.missing.join(", ")}], empty [${verification.empty.join(", ")}]`,
+    );
+  }
 
   console.log("");
   console.log(`[review] artifact written to ${outDir}`);

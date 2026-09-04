@@ -657,3 +657,49 @@ async function listArtifactFiles(outDir: string): Promise<string[]> {
   out.sort();
   return out;
 }
+
+// The files every completed writeArtifact call must leave on
+// disk. run.jsonl / timing.json / expert-failures.json are
+// conditional (empty runLog / stage list / no failures skip
+// them), so they stay out of the core set. The 2026-09-04
+// artifact audit: 6 of 18 review runs left an empty output
+// dir — the run died (timeout SIGKILL, or a throw between dir
+// creation and the first write) with no on-disk trace of the
+// review, and "[review] artifact written to ..." printed on a
+// dir that held nothing. writeArtifact now verifies after the
+// second pass so an incomplete artifact is named, not silent.
+export const CORE_ARTIFACT_FILES = [
+  "manifest.json",
+  "summary.md",
+  "inlines.json",
+  "findings.json",
+  "kill-filter.json",
+  "coverage.json",
+  "telemetry.json",
+  "artifact.manifest.json",
+] as const;
+
+export type ArtifactVerification = {
+  missing: string[];
+  empty: string[];
+};
+
+// verifyArtifact stats every core artifact file in outDir and
+// reports the ones that are missing or zero bytes. Read-only —
+// never repairs, never throws for a missing file (a fully
+// absent outDir yields every file in `missing`).
+export async function verifyArtifact(
+  outDir: string,
+): Promise<ArtifactVerification> {
+  const missing: string[] = [];
+  const empty: string[] = [];
+  for (const name of CORE_ARTIFACT_FILES) {
+    try {
+      const st = await fs.stat(path.join(outDir, name));
+      if (!st.isFile() || st.size === 0) empty.push(name);
+    } catch {
+      missing.push(name);
+    }
+  }
+  return { missing, empty };
+}

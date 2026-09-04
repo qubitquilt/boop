@@ -38,7 +38,10 @@ PR. Invoked as a Kubernetes Job by the boop-receiver when a
       dedicated STE polisher agent
       (`skills/boop/agents/ste-polisher.md`) until the drift
       count drops to the threshold (default 0), the loop
-      plateaus, or the iteration budget is exhausted.
+      plateaus, two consecutive iterations fail, or the
+      iteration budget is exhausted. Every stop path returns
+      the best draft seen — a partially polished review ships,
+      the loop never fails the run.
       Skipped when `BOOP_STE_LINT_ENABLED=0`.
  6. Posts the summary as a single PR comment and the inline
     comments as line-pinned review comments.
