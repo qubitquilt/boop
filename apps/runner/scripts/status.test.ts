@@ -1,0 +1,167 @@
+// Tests for the preflight status (scripts/status.ts).
+//
+// Contract:
+//   - keys reflect what's on disk / in env (OPENROUTER_API_KEY,
+//     SKILL.md, agents.yaml presence)
+//   - model rows resolve through the runner's real loader, and
+//     source attribution is correct: env > agents.yaml > default
+//   - the expert pool lists registry experts plus any
+//     env-introduced expert keys
+//   - the classifier row is informational (global model, no
+//     per-agent override)
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import { collectPreflight, formatPreflight } from "./status.ts";
+
+async function fakeConfigSrc(withAgents: string | null): Promise<string> {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "boop-status-"));
+  const boopDir = path.join(root, "skills", "boop");
+  await fs.mkdir(boopDir, { recursive: true });
+  await fs.writeFile(path.join(boopDir, "SKILL.md"), "# skill");
+  if (withAgents !== null) {
+    await fs.writeFile(path.join(boopDir, "agents.yaml"), withAgents);
+  }
+  return root;
+}
+
+const GLOBAL = "minimax/minimax-m3";
+
+import type { PreflightStatus } from "./status.ts";
+const keyRow = (s: PreflightStatus, name: string) => s.keys.find((k) => k.name === name);
+const modelRow = (s: PreflightStatus, site: string) => s.modelRows.find((r) => r.site === site);
+
+test("preflight: bare mount, no env overrides — everything resolves to the global default", async () => {
+  const configSrc = await fakeConfigSrc(null);
+  const status = await collectPreflight({ configSrc, env: { OPENROUTER_API_KEY: "k" }, globalModel: GLOBAL });
+
+  assert.equal(keyRow(status, "OPENROUTER_API_KEY")?.ok, true);
+  assert.equal(keyRow(status, "skill mount (SKILL.md)")?.ok, true);
+  assert.match(keyRow(status, "agents.yaml")?.detail ?? "", /absent/);
+  assert.equal(status.agentsFile.present, false);
+
+  for (const site of ["walkthrough", "narrator", "ste_polisher"]) {
+    const r = status.modelRows.find((x) => x.site === site);
+    assert.equal(r?.model, GLOBAL);
+    assert.equal(r?.modelSource, "default");
+    assert.equal(r?.temperature, null);
+    assert.equal(r?.temperatureSource, "default");
+  }
+  // All six registry experts listed.
+  const expertSites = status.modelRows.filter((r) => r.site.startsWith("expert:")).map((r) => r.site);
+  assert.equal(expertSites.length, 6);
+  assert.ok(expertSites.includes("expert:regression-hunter"));
+  await fs.rm(configSrc, { recursive: true, force: true });
+});
+
+test("preflight: agents.yaml values attribute to the file layer", async () => {
+  const yaml = [
+    "walkthrough:",
+    "  model: deepseek/deepseek-v4-flash-0731",
+    "  temperature: 0.2",
+    "experts:",
+    "  regression-hunter:",
+    "    model: z-ai/glm-5.2",
+  ].join("\n");
+  const configSrc = await fakeConfigSrc(yaml);
+  const status = await collectPreflight({ configSrc, env: { OPENROUTER_API_KEY: "k" }, globalModel: GLOBAL });
+
+  const wt = status.modelRows.find((r) => r.site === "walkthrough");
+  assert.equal(wt?.model, "deepseek/deepseek-v4-flash-0731");
+  assert.equal(wt?.modelSource, "agents.yaml");
+  assert.equal(wt?.temperature, 0.2);
+  assert.equal(wt?.temperatureSource, "agents.yaml");
+
+  const rh = status.modelRows.find((r) => r.site === "expert:regression-hunter");
+  assert.equal(rh?.model, "z-ai/glm-5.2");
+  assert.equal(rh?.modelSource, "agents.yaml");
+  assert.equal(rh?.temperature, null, "unset temp falls to model default");
+  assert.equal(rh?.temperatureSource, "default");
+
+  // Narrator untouched by the file → global default.
+  const narrator = status.modelRows.find((r) => r.site === "narrator");
+  assert.equal(narrator?.modelSource, "default");
+  await fs.rm(configSrc, { recursive: true, force: true });
+});
+
+test("preflight: BOOP_AGENT_* env vars win over agents.yaml", async () => {
+  const yaml = [
+    "narrator:",
+    "  model: z-ai/glm-5.2",
+    "  temperature: 0.3",
+    "experts:",
+    "  test-quality:",
+    "    model: tencent/hy3",
+  ].join("\n");
+  const configSrc = await fakeConfigSrc(yaml);
+  const status = await collectPreflight({
+    configSrc,
+    env: {
+      OPENROUTER_API_KEY: "k",
+      BOOP_AGENT_NARRATOR_MODEL: "anthropic/claude-3.5-sonnet",
+      BOOP_AGENT_EXPERT_TEST_QUALITY_TEMPERATURE: "0.5",
+    },
+    globalModel: GLOBAL,
+  });
+
+  const narrator = status.modelRows.find((r) => r.site === "narrator");
+  assert.equal(narrator?.model, "anthropic/claude-3.5-sonnet");
+  assert.equal(narrator?.modelSource, "env");
+  assert.equal(narrator?.temperature, 0.3, "file temp survives when env only overrides model");
+  assert.equal(narrator?.temperatureSource, "agents.yaml");
+
+  const tq = status.modelRows.find((r) => r.site === "expert:test-quality");
+  assert.equal(tq?.model, "tencent/hy3", "file model survives when env only overrides temp");
+  assert.equal(tq?.modelSource, "agents.yaml");
+  assert.equal(tq?.temperature, 0.5);
+  assert.equal(tq?.temperatureSource, "env");
+  await fs.rm(configSrc, { recursive: true, force: true });
+});
+
+test("preflight: env can introduce an expert key that is not in agents.yaml or the registry", async () => {
+  const configSrc = await fakeConfigSrc(null);
+  const status = await collectPreflight({
+    configSrc,
+    env: {
+      OPENROUTER_API_KEY: "k",
+      BOOP_AGENT_EXPERT_SECURITY_AUDIT_MODEL: "openai/gpt-5-mini",
+    },
+    globalModel: GLOBAL,
+  });
+  const rowX = status.modelRows.find((r) => r.site === "expert:security-audit");
+  assert.ok(rowX, "env-introduced expert listed");
+  assert.equal(rowX?.model, "openai/gpt-5-mini");
+  assert.equal(rowX?.modelSource, "env");
+  await fs.rm(configSrc, { recursive: true, force: true });
+});
+
+test("preflight: missing key + classifier row shape", async () => {
+  const configSrc = await fakeConfigSrc(null);
+  const status = await collectPreflight({ configSrc, env: {}, globalModel: GLOBAL });
+  assert.equal(keyRow(status, "OPENROUTER_API_KEY")?.ok, false);
+  assert.match(keyRow(status, "OPENROUTER_API_KEY")?.detail ?? "", /MISSING/);
+  assert.equal(status.keys.every((k) => k.ok === false ? k.name === "OPENROUTER_API_KEY" : true), true);
+
+  const cls = status.modelRows.find((r) => r.site === "classifier");
+  assert.equal(cls?.model, GLOBAL);
+  assert.equal(cls?.modelSource, "default");
+  assert.equal(cls?.temperature, null);
+  await fs.rm(configSrc, { recursive: true, force: true });
+});
+
+test("formatPreflight: stable, aligned lines", async () => {
+  const configSrc = await fakeConfigSrc(null);
+  const status = await collectPreflight({ configSrc, env: { OPENROUTER_API_KEY: "k" }, globalModel: GLOBAL });
+  const lines = formatPreflight(status);
+  assert.ok(lines[0].startsWith("ok  OPENROUTER_API_KEY"));
+  assert.ok(lines.some((l) => l.includes("resolved models")));
+  // The models section aligns site names with padEnd.
+  const rowLine = lines.find((l) => l.includes("walkthrough"));
+  assert.match(rowLine ?? "", /minimax\/minimax-m3 \(default\)/);
+  assert.match(rowLine ?? "", /temp=model default/);
+  await fs.rm(configSrc, { recursive: true, force: true });
+});

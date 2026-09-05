@@ -9,6 +9,7 @@
     "dev": "bun src/index.ts",
     "local-run": "bun scripts/local-run.ts",
     "review": "bun scripts/review.ts",
+    "review-all": "bun scripts/review-all.ts",
     "typecheck": "bun x tsc --noEmit",
     "build": "bun x tsc",
     "test": "bun test src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts",

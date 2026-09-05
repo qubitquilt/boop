@@ -620,7 +620,20 @@ async function writeDispatchSnapshot(deps: Deps, snapshot: DispatchSnapshot): Pr
   const path = deps.dispatchSnapshotPath;
   if (!path) return;
   try {
-    await deps.fs.writeFile(path, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+    // Errors don't survive JSON.stringify (message/stack are
+    // non-enumerable → the file records `err: {}` and the
+    // retry-triage reads back "[object Object]"). Replacer
+    // flattens Error instances into `{name, message, stack}`
+    // so the failure evidence stays actionable on disk.
+    await deps.fs.writeFile(
+      path,
+      JSON.stringify(snapshot, (_k, v) =>
+        v instanceof Error
+          ? { name: v.name, message: v.message, stack: v.stack }
+          : v,
+      ),
+      { mode: 0o600 },
+    );
   } catch (err) {
     // A failed snapshot write must not abort the dispatch.
     // The log line is enough — an operator can re-run if

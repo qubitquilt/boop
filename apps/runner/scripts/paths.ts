@@ -1,0 +1,102 @@
+// BOOP_HOME path convention for local runs (`bun run review`).
+//
+// Convention (no manual configuration):
+//   $BOOP_HOME (default ~/.boop) is the boop home dir. Every local
+//   review run of a given PR at a given head SHA resolves to one
+//   stable directory pair:
+//
+//     $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<commit-hash>/workdir
+//     $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<commit-hash>/output
+//
+// Re-running `bun run review owner/repo#N` resolves the same dirs
+// (the head SHA comes from `gh pr view`), which makes local runs
+// idempotent: the clone is fetched/checked out in place instead of
+// re-cloned, and the expert-progress snapshot inside workdir lets
+// the runner skip experts a previous attempt finished.
+//
+// The only override is BOOP_HOME. --workdir / --out flags still
+// win over the convention when an operator explicitly passes them.
+
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+export type ReviewRef = {
+  owner: string;
+  repo: string;
+  number: number;
+  headSha: string;
+};
+
+export type ReviewRunDirs = {
+  home: string;
+  runDir: string;
+  workdir: string;
+  output: string;
+};
+
+// Expand a leading `~` to the operator's home dir. Paths without
+// the prefix pass through untouched (so absolute and relative
+// overrides work as written).
+export function expandTilde(p: string, home: string = os.homedir()): string {
+  if (p === "~") return home;
+  if (p.startsWith("~/")) return path.join(home, p.slice(2));
+  return p;
+}
+
+// Boop home dir: $BOOP_HOME (tilde-expanded) or ~/.boop. Empty /
+// whitespace-only values fall back to the default so `BOOP_HOME=`
+// never resolves to a relative "" path.
+export function boopHome(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = os.homedir(),
+): string {
+  const raw = env.BOOP_HOME?.trim();
+  return raw ? expandTilde(raw, home) : path.join(home, ".boop");
+}
+
+// Resolve the stable per-PR run directories:
+//   <home>/reviews/<org>-<repo>/<pr#>/<sha>/{workdir,output}
+export function reviewRunDirs(
+  ref: ReviewRef,
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = os.homedir(),
+): ReviewRunDirs {
+  const homeDir = boopHome(env, home);
+  const runDir = path.join(
+    homeDir,
+    "reviews",
+    `${ref.owner}-${ref.repo}`,
+    String(ref.number),
+    ref.headSha,
+  );
+  return {
+    home: homeDir,
+    runDir,
+    workdir: path.join(runDir, "workdir"),
+    output: path.join(runDir, "output"),
+  };
+}
+
+// Create the run dirs up front. Idempotent: recursive mkdir, and
+// existing dirs (from a previous run of the same PR + SHA) are
+// left as-is — that is what preserves the clone and the expert
+// progress snapshot across re-runs.
+export async function ensureReviewDirs(dirs: ReviewRunDirs): Promise<void> {
+  await fs.mkdir(dirs.workdir, { recursive: true });
+  await fs.mkdir(dirs.output, { recursive: true });
+}
+
+// Shared object store for the repo convention:
+//   <home>/repos/<org>-<repo>
+// One bare partial clone per repo; per-PR workdir/repos are git
+// worktrees of it (see scripts/repo-cache.ts), so a batch of
+// reviews of the same repo fetches the tree once instead of
+// once per PR.
+export function repoCachePath(
+  ref: { owner: string; repo: string },
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = os.homedir(),
+): string {
+  return path.join(boopHome(env, home), "repos", `${ref.owner}-${ref.repo}`);
+}
