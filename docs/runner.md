@@ -455,7 +455,18 @@ are logged, never thrown), and skipped entirely in reaction mode
 experts into pattern (`design-pattern`, `readability`) and
 correctness (`regression-hunter`, `error-handling`, `test-quality`)
 buckets; a bucket with no expert dispatched renders as skipped
-rather than claiming a check the review never earned.
+rather than claiming a check the review never earned. The
+"Post inline findings" row renders from what actually landed
+(`postInlineComments`'s posted/skipped/attempted counts), not the
+attempted count.
+
+When the run fails, `postStatus("failed")` sweeps the checklist:
+rows still pending or in progress move to
+`~~row~~ — skipped (run failed)`, so the comment never shows a
+permanently "👀 running" row under the ❌ entry. Rows already done
+keep their state and detail. The 60KB timeline trim keeps the
+checklist section (it sits above the timeline marker, inside the
+kept prefix), so completed rows survive even on long-running PRs.
 
 Status stages and emojis (must match the receiver's vocabulary):
 

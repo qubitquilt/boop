@@ -426,13 +426,23 @@ export function checklistUpdatesForStage(
     case "summary":
       return { summary: { state: "done" } };
     case "inlines": {
-      const n = (state.review?.inlineComments || []).length;
-      return {
-        inlines: {
-          state: "done",
-          detail: n === 0 ? "none" : `${n} posted`,
-        },
-      };
+      // Prefer the landed counts the inlines stage recorded;
+      // fall back to the attempted count only when the stage
+      // never populated them (older resume paths).
+      const counts = state.inlinePostCounts;
+      const attempted = counts
+        ? counts.attempted
+        : (state.review?.inlineComments || []).length;
+      if (attempted === 0) {
+        return { inlines: { state: "done", detail: "none" } };
+      }
+      const posted = counts ? counts.posted : attempted;
+      const skipped = counts ? counts.skipped : 0;
+      const detail =
+        posted === attempted
+          ? `${posted} posted`
+          : `${posted}/${attempted} posted${skipped > 0 ? `, ${skipped} skipped` : ""}`;
+      return { inlines: { state: "done", detail } };
     }
     default:
       // meta-review, ste-lint-*, cleanup: no checklist row of
@@ -892,10 +902,18 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   if (!state.review || !state.octokit) {
     throw new Error("inlinesStage: missing review or octokit (gate should have caught this)");
   }
-  await postInlineComments(state.octokit, state.review.inlineComments, ctx, {
+  const result = await postInlineComments(state.octokit, state.review.inlineComments, ctx, {
     log: deps.log,
     errlog: deps.errlog,
   });
+  // The checklist's "Post inline findings" row renders from what
+  // actually landed, not the attempted count — duplicates are
+  // skipped and individual posts can fail without failing the run.
+  state.inlinePostCounts = {
+    posted: result.posted,
+    skipped: result.skipped,
+    attempted: result.attempted,
+  };
 }
 
 async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {

@@ -15,7 +15,10 @@ later tickets depend on earlier ones.
   per-Job HMAC tokens + per-tenant PVC + Lease serialisation.
   See `docs/operations.md` for the BOOP-216 Lease runbook.
 - **Open (in stack order):** BOOP-220 → 292.
-- **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
+- **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
+  305 (305: runner LLM-call retries — classifier empty-text and
+  expert-failure fallbacks; from the 2026-09-04 review-all
+  audit).
 
 ## Stack order
 

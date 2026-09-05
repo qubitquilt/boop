@@ -28,6 +28,7 @@ import { reviewHeader } from "../../review-header.ts";
 import { SHORT, STATUS } from "../config.ts";
 import {
   applyChecklistToBody,
+  failureSweep,
   initialChecklistRows,
   mergeChecklist,
   parseChecklist,
@@ -86,8 +87,32 @@ export async function postStatus(
       body = `${header}\n\n${sep}\n${entry}`;
     }
     if (body.length > 60000) {
+      // The trim keeps the prefix through the timeline marker
+      // (header + checklist section) plus the newest timeline
+      // tail; only old entries between the marker and the tail
+      // are dropped. The checklist lives ABOVE the marker, so it
+      // survives the cut — the next updateStatusChecklist still
+      // parses the completed rows (monotonic-state guarantee).
+      // github.test.ts pins this with a >60KB timeline.
       const cutAt = body.indexOf(sep) + sep.length + 2;
       body = body.slice(0, cutAt) + "_(earlier entries trimmed)_\n" + body.slice(body.length - 58000);
+    }
+    if (stage === "failed") {
+      // Close out the checklist on the failure path: rows still
+      // pending or in progress move to "skipped (run failed)" so
+      // the author never sees a permanently "👀 running" row
+      // under the ❌ entry. Done rows keep their state. The
+      // checklist sits above the timeline marker, inside the
+      // kept prefix of the 60KB trim, so it is still present
+      // here; when the comment carries no section (older runs),
+      // there is nothing to sweep.
+      const rows = parseChecklist(body);
+      if (rows) {
+        body = applyChecklistToBody(
+          body,
+          mergeChecklist(rows, failureSweep(rows)),
+        );
+      }
     }
     await octokit.rest.issues.updateComment({
       owner: ctx.prOwner,
@@ -327,12 +352,27 @@ async function postInlineComment(
   });
 }
 
+export type InlinePostResult = {
+  // Keys of comments that already existed OR were just posted —
+  // the placement-check input postReview's inline-only rule is
+  // defined against.
+  keys: ReadonlySet<string>;
+  // What actually landed. attempted counts the comments the
+  // review carried; skipped counts duplicates detected via the
+  // inline-key markers; failed counts posts that rejected. The
+  // status-comment checklist renders from these — "N posted"
+  // must reflect landed comments, not attempted ones.
+  posted: number;
+  skipped: number;
+  attempted: number;
+};
+
 export async function postInlineComments(
   octokit: OctokitLike,
   comments: Review["inlineComments"],
   ctx: Ctx,
   deps: { log: Deps["log"]; errlog: Deps["errlog"] },
-): Promise<ReadonlySet<string>> {
+): Promise<InlinePostResult> {
   const { log, errlog } = deps;
   let existingKeys = new Set<string>();
   if (comments.length > 0) {
@@ -379,12 +419,18 @@ export async function postInlineComments(
     const tail = skipped > 0 ? ` (${skipped} skipped as duplicates)` : "";
     log("done", `posted ${ok}/${comments.length} inline comments${tail}`);
   }
-  // Return the keys of comments that already existed OR
-  // were just posted. postReview uses this set to enforce
-  // "summary may only reference inline findings".
   const allKeys = new Set<string>(existingKeys);
   for (const { key } of enriched) allKeys.add(key);
-  return allKeys;
+  // Return the keys of comments that already existed OR
+  // were just posted (the placement-check input), plus what
+  // actually landed vs was skipped or failed — the status
+  // checklist's "Post inline findings" row renders from that.
+  return {
+    keys: allKeys,
+    posted: ok,
+    skipped,
+    attempted: comments.length,
+  };
 }
 
 function confidenceBadgeLocal(c: string): string {

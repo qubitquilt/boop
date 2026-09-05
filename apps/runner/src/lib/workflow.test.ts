@@ -7,6 +7,7 @@ import {
   statusStageFor,
   runStages,
   runSubWorkflow,
+  checklistUpdatesForStage,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_MAX_MS,
@@ -2329,4 +2330,213 @@ test("ste-lint-mechanical sub-stage records zero drift on a clean review", async
   // The polisher loop was still called but returned 0
   // iterations (drift already under threshold).
   assert.equal(state.stePolisherIterations, 0);
+});
+// --- checklistUpdatesForStage (status-comment checklist) ----------------
+
+// Table-driven: every stage → checklist-row mapping, including
+// the dispatch bucket decision (done / skipped-no-expert /
+// skipped-expert-failed), the prior-findings triage detail, and
+// the kill-filter + inlines counts. runStages tests fire this
+// incidentally; these tests pin the mapping itself.
+test("checklistUpdatesForStage: stage → row mapping table", () => {
+  const rowsFor = (stageId, ctx, state) =>
+    checklistUpdatesForStage(ctx || fakeCtx, state || {}, stageId);
+
+  const cases = [
+    {
+      name: "handshake starts gather",
+      stageId: "handshake",
+      state: {},
+      expected: { gather: { state: "in_progress" } },
+    },
+    {
+      name: "fetch keeps gather in progress",
+      stageId: "fetch",
+      state: {},
+      expected: { gather: { state: "in_progress" } },
+    },
+    {
+      name: "walkthrough completes gather",
+      stageId: "walkthrough",
+      state: {},
+      expected: { gather: { state: "done" } },
+    },
+    {
+      name: "classify completes the gate with the classification detail",
+      stageId: "classify",
+      state: { classification: { type: "feature", confidence: "high" } },
+      expected: {
+        gate: { state: "done", detail: "classified as feature (high confidence)" },
+      },
+    },
+    {
+      name: "classify without a classification still completes the gate",
+      stageId: "classify",
+      state: {},
+      expected: { gate: { state: "done" } },
+    },
+    {
+      name: "kill-filter completes the gate with kept/rejected counts",
+      stageId: "kill-filter",
+      state: { findings: [ {}, {} ], rejectedFindings: [ {} ] },
+      expected: { gate: { state: "done", detail: "2 findings kept, 1 rejected" } },
+    },
+    {
+      name: "singular finding wording",
+      stageId: "kill-filter",
+      state: { findings: [ {} ], rejectedFindings: [] },
+      expected: { gate: { state: "done", detail: "1 finding kept, 0 rejected" } },
+    },
+    {
+      name: "prior-findings on a first review",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 1 },
+      state: {},
+      expected: { prior: { state: "done", detail: "none (first review)" } },
+    },
+    {
+      name: "prior-findings with no prior findings on a re-review",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: {},
+      expected: { prior: { state: "done", detail: "none found" } },
+    },
+    {
+      name: "prior-findings triage includes not-verifiable when nonzero",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: {
+        priorFindingsSummary: { total: 5, fixed: 2, stillOpen: 2, notVerifiable: 1 },
+      },
+      expected: {
+        prior: {
+          state: "done",
+          detail: "5 prior — 2 fixed, 2 still open, 1 not verifiable",
+        },
+      },
+    },
+    {
+      name: "prior-findings triage omits not-verifiable when zero",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: {
+        priorFindingsSummary: { total: 3, fixed: 3, stillOpen: 0, notVerifiable: 0 },
+      },
+      expected: { prior: { state: "done", detail: "3 prior — 3 fixed, 0 still open" } },
+    },
+    {
+      name: "narrate starts the summary row",
+      stageId: "narrate",
+      state: {},
+      expected: { summary: { state: "in_progress" } },
+    },
+    {
+      name: "summary stage completes the summary row",
+      stageId: "summary",
+      state: {},
+      expected: { summary: { state: "done" } },
+    },
+    {
+      name: "meta-review maps to no row",
+      stageId: "meta-review",
+      state: {},
+      expected: {},
+    },
+    {
+      name: "ste-lint-mechanical maps to no row",
+      stageId: "ste-lint-mechanical",
+      state: {},
+      expected: {},
+    },
+    {
+      name: "ste-lint-polisher maps to no row",
+      stageId: "ste-lint-polisher",
+      state: {},
+      expected: {},
+    },
+    {
+      name: "cleanup maps to no row",
+      stageId: "cleanup",
+      state: {},
+      expected: {},
+    },
+  ];
+  for (const c of cases) {
+    const got = rowsFor(c.stageId, c.ctxOverride, c.state);
+    assert.deepEqual(got, c.expected, `case: ${c.name}`);
+  }
+});
+
+test("checklistUpdatesForStage: dispatch buckets split the dispatched experts", () => {
+  // Both buckets ran → both done with the expert names as detail.
+  const bothRan = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [
+      { lens: "design-pattern" },
+      { lens: "readability" },
+      { lens: "test-quality" },
+    ],
+    failedExperts: [],
+  }, "dispatch");
+  assert.deepEqual(bothRan.pattern, { state: "done", detail: "design-pattern, readability" });
+  assert.deepEqual(bothRan.correctness, { state: "done", detail: "test-quality" });
+
+  // No expert dispatched at all → both rows skipped.
+  const noneRan = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [],
+    failedExperts: [],
+  }, "dispatch");
+  assert.deepEqual(noneRan.pattern, { state: "skipped", detail: "no expert dispatched" });
+  assert.deepEqual(noneRan.correctness, { state: "skipped", detail: "no expert dispatched" });
+
+  // A bucket whose only expert failed → skipped with the
+  // failure reason, not a check the review never earned.
+  const oneFailed = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [{ lens: "readability" }],
+    failedExperts: [{ name: "error-handling", err: new Error("Response failed") }],
+  }, "dispatch");
+  assert.deepEqual(oneFailed.pattern, { state: "done", detail: "readability" });
+  assert.deepEqual(oneFailed.correctness, { state: "skipped", detail: "expert failed" });
+
+  // A failed expert alongside a successful one in the same
+  // bucket still checks the row (the bucket ran; the detail
+  // names what succeeded).
+  const partial = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [{ lens: "design-pattern" }, { lens: "test-quality" }],
+    failedExperts: [{ name: "error-handling", err: new Error("boom") }],
+  }, "dispatch");
+  assert.deepEqual(partial.pattern, { state: "done", detail: "design-pattern" });
+  assert.deepEqual(partial.correctness, { state: "done", detail: "test-quality" });
+});
+
+test("checklistUpdatesForStage: inlines row renders landed counts, not attempted", () => {
+  // All posted: simple detail.
+  const allPosted = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 3, skipped: 0, attempted: 3 },
+    review: { inlineComments: [{}, {}, {}] },
+  }, "inlines");
+  assert.deepEqual(allPosted.inlines, { state: "done", detail: "3 posted" });
+
+  // Duplicates skipped: N/M form.
+  const someSkipped = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 2, skipped: 1, attempted: 3 },
+    review: { inlineComments: [{}, {}, {}] },
+  }, "inlines");
+  assert.deepEqual(someSkipped.inlines, {
+    state: "done",
+    detail: "2/3 posted, 1 skipped",
+  });
+
+  // No comments at all.
+  const none = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 0, skipped: 0, attempted: 0 },
+    review: { inlineComments: [] },
+  }, "inlines");
+  assert.deepEqual(none.inlines, { state: "done", detail: "none" });
+
+  // Fallback when the inlines stage never recorded counts
+  // (older resume paths): attempted count from the review.
+  const fallback = checklistUpdatesForStage(fakeCtx, {
+    review: { inlineComments: [{}, {}] },
+  }, "inlines");
+  assert.deepEqual(fallback.inlines, { state: "done", detail: "2 posted" });
 });

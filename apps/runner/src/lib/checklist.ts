@@ -203,6 +203,24 @@ export function mergeChecklist(
   return rows;
 }
 
+// failureSweep builds the updates that close out a FAILED run:
+// every row still pending or in progress moves to skipped with a
+// "run failed" detail, so the comment never shows a permanently
+// "👀 running" row next to the ❌ failure entry. Rows already
+// done stay done — completed work is not retroactively failed.
+export function failureSweep(
+  rows: RenderedChecklistRow[] | null,
+  detail = "run failed",
+): ChecklistUpdates {
+  const out: ChecklistUpdates = {};
+  for (const r of rows || initialChecklistRows()) {
+    if (r.state === "pending" || r.state === "in_progress") {
+      out[r.id] = { state: "skipped", detail };
+    }
+  }
+  return out;
+}
+
 // applyChecklistToBody splices the rendered section into a
 // comment body: replacing the existing section, or inserting
 // one before the timeline marker (or appending) when the body

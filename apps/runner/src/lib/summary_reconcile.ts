@@ -341,9 +341,16 @@ const SYNTH_TABLE_SEPARATOR = "|----|------|--------------|---------|";
 // inlineCellSummary flattens an inline body into one table cell:
 // first line, trimmed, capped so a long comment can't blow out
 // the table's column width.
+// inlineCellSummary flattens an inline body into one table cell:
+// first line, trimmed, capped so a long comment can't blow out
+// the table's column width. Pipes are escaped AFTER the cap so a
+// body like "use `a | b` here" cannot split the synthesized row's
+// cell structure — the row must stay a valid 4-cell GFM row
+// regardless of what the inline comment contains.
 function inlineCellSummary(body: string): string {
   const first = ((body || "").split("\n")[0] ?? "").trim();
-  return first.length > 120 ? `${first.slice(0, 119)}…` : first;
+  const capped = first.length > 120 ? `${first.slice(0, 119)}…` : first;
+  return capped.replace(/\|/g, "\\|");
 }
 
 // synthesizeRowsFromInlines builds Findings-table data rows from
@@ -453,7 +460,12 @@ export function reconcileSummary(
   // Position in `out` just after the first table that kept zero
   // rows — where synthesized rows go when the whole table came
   // up empty (step 6). Null when every table kept a row.
+  // hadSeparator records whether that table carried a `|---|`
+  // row: a header-only table (a shape the walk explicitly
+  // anticipates) needs the separator inserted with the
+  // synthesized rows, or the table renders as plain text.
   let firstEmptyTableInsertAt: number | null = null;
+  let firstEmptyTableHadSeparator = false;
 
   while (i < lines.length) {
     const line = lines[i] ?? "";
@@ -563,6 +575,7 @@ export function reconcileSummary(
         }
         if (keptThisTable === 0 && firstEmptyTableInsertAt === null) {
           firstEmptyTableInsertAt = tableInsertAt;
+          firstEmptyTableHadSeparator = isSeparatorLine;
         }
         i = j;
         continue;
@@ -583,7 +596,15 @@ export function reconcileSummary(
     if (rows.length > 0) {
       rowsSynthesized = rows.length;
       if (firstEmptyTableInsertAt != null) {
-        out.splice(firstEmptyTableInsertAt, 0, ...rows);
+        out.splice(
+          firstEmptyTableInsertAt,
+          0,
+          // A walked table without a `|---|` row would leave the
+          // synthesized data rows floating under a bare header —
+          // invalid GFM. Insert the canonical separator with them.
+          ...(firstEmptyTableHadSeparator ? [] : [SYNTH_TABLE_SEPARATOR]),
+          ...rows,
+        );
       } else {
         const headingAt = out.findIndex((l) => /^##\s+Findings\s*$/.test(l.trim()));
         if (headingAt >= 0) {

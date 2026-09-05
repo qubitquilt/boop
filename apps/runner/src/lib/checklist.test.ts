@@ -10,6 +10,7 @@ import {
   CHECKLIST_END,
   CHECKLIST_ROWS,
   CHECKLIST_START,
+  failureSweep,
   initialChecklistRows,
   mergeChecklist,
   parseChecklist,
@@ -154,6 +155,33 @@ test("applyChecklistToBody: replaces an existing section in place", () => {
   assert.equal(out.indexOf(CHECKLIST_START), body.indexOf(CHECKLIST_START));
   assert.match(out, /- \[x\] Gather context/);
   assert.match(out, /<!-- boop-timeline -->/);
+});
+
+test("failureSweep: closes out only pending and in-progress rows", () => {
+  // A failed run must not show "👀 running" forever, and must
+  // not retroactively fail completed rows.
+  const rows: RenderedChecklistRow[] = allPending().map((r) => {
+    if (r.id === "gather") return { ...r, state: "done" as const, detail: undefined };
+    if (r.id === "prior") return { ...r, state: "done" as const, detail: "none (first review)" };
+    if (r.id === "gate") return { ...r, state: "in_progress" as const };
+    return r;
+  });
+  const sweep = failureSweep(rows);
+  // Terminal rows get no update — done rows keep state + detail.
+  // gate is in_progress in this fixture, so it is swept too.
+  assert.equal(
+    Object.keys(sweep).sort().join(","),
+    "correctness,gate,inlines,pattern,summary",
+  );
+  assert.deepEqual(sweep.summary, { state: "skipped", detail: "run failed" });
+  // null current → sweep every row (fresh comment, nothing done).
+  const fresh = failureSweep(null);
+  assert.equal(Object.keys(fresh).length, CHECKLIST_ROWS.length);
+  // Rendering a swept row shows the failure, not a fake check.
+  const merged = mergeChecklist(rows, sweep);
+  const out = renderChecklist(merged);
+  assert.match(out, /- \[x\] Check prior findings — none \(first review\)/);
+  assert.match(out, /- \[ \] ~~Final summary~~ — skipped \(run failed\)/);
 });
 
 test("applyChecklistToBody: returns the same string when nothing changed (skip-the-PATCH guard)", () => {

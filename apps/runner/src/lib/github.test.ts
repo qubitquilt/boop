@@ -400,6 +400,90 @@ test("postStatus trims older entries when body exceeds 60KB", async () => {
   assert.ok(captured.body.length <= 60000);
 });
 
+test("postStatus 60KB trim preserves the checklist section", async () => {
+  // The checklist sits ABOVE the timeline marker, inside the
+  // kept prefix of the trim — completed rows must survive, or
+  // the next updateStatusChecklist would re-render them as
+  // pending (breaking the monotonic-state guarantee). This test
+  // pins the invariant: a >60KB timeline plus a checked-off
+  // checklist still yields a checked-off checklist.
+  let captured;
+  const checklist = [
+    "<!-- boop-checklist -->",
+    "### Progress",
+    "",
+    "- [x] Gather context (diff, files, walkthrough)",
+    "- [x] Requirements gate — 5 findings kept, 1 rejected",
+    "- [ ] Final summary",
+    "<!-- /boop-checklist -->",
+  ].join("\n");
+  const longBody = `header\n\n${checklist}\n\n<!-- boop-timeline -->\n` + "y".repeat(200).repeat(500);
+  const octokit = makeFakeOctokit({
+    getComment: async () => ({ data: { body: longBody } }),
+    updateComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postStatus("review", undefined, ctx, { octokit, log: () => {}, errlog: () => {} });
+  assert.ok(captured.body.includes("earlier entries trimmed"));
+  assert.match(captured.body, /- \[x\] Gather context \(diff, files, walkthrough\)/);
+  assert.match(captured.body, /- \[x\] Requirements gate — 5 findings kept, 1 rejected/);
+  assert.match(captured.body, /- \[ \] Final summary/);
+});
+
+test("postStatus on failed sweeps pending/in-progress checklist rows", async () => {
+  // A failed run must not leave "👀 running" rows under the ❌
+  // entry. Pending/in-progress rows move to "skipped (run
+  // failed)"; done rows keep their state and detail.
+  let captured;
+  const checklist = [
+    "<!-- boop-checklist -->",
+    "### Progress",
+    "",
+    "- [x] Gather context (diff, files, walkthrough)",
+    "- [x] Check prior findings — none (first review)",
+    "- [ ] Requirements gate — 👀 running",
+    "- [ ] Pattern + hierarchy check",
+    "- [ ] Final summary",
+    "<!-- /boop-checklist -->",
+  ].join("\n");
+  const octokit = makeFakeOctokit({
+    getComment: async () => ({
+      data: { body: `header\n\n${checklist}\n\n<!-- boop-timeline -->\n- 👃 sniffing` },
+    }),
+    updateComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postStatus("failed", "summary parse failed", ctx, {
+    octokit, log: () => {}, errlog: () => {},
+  });
+  // Done rows untouched.
+  assert.match(captured.body, /- \[x\] Gather context \(diff, files, walkthrough\)/);
+  assert.match(captured.body, /- \[x\] Check prior findings — none \(first review\)/);
+  // In-progress + pending rows closed out.
+  assert.match(captured.body, /- \[ \] ~~Requirements gate~~ — skipped \(run failed\)/);
+  assert.match(captured.body, /- \[ \] ~~Pattern \+ hierarchy check~~ — skipped \(run failed\)/);
+  assert.match(captured.body, /- \[ \] ~~Final summary~~ — skipped \(run failed\)/);
+  // The failure timeline entry still lands.
+  assert.match(captured.body, /- ❌ lost the bone/);
+});
+
+test("postStatus on a non-failed stage leaves the checklist rows alone", async () => {
+  let captured;
+  const checklist = [
+    "<!-- boop-checklist -->",
+    "### Progress",
+    "",
+    "- [ ] Requirements gate — 👀 running",
+    "<!-- /boop-checklist -->",
+  ].join("\n");
+  const octokit = makeFakeOctokit({
+    getComment: async () => ({
+      data: { body: `header\n\n${checklist}\n\n<!-- boop-timeline -->` },
+    }),
+    updateComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postStatus("done", undefined, ctx, { octokit, log: () => {}, errlog: () => {} });
+  assert.match(captured.body, /- \[ \] Requirements gate — 👀 running/);
+});
+
 test("postStatus swallows errors (best-effort)", async () => {
   const log = recordingLogger();
   const octokit = makeFakeOctokit({
@@ -819,6 +903,66 @@ test("postInlineComments keeps going on individual failures", async () => {
   );
   assert.ok(log.out.some((l) => /posted 2\/3/.test(l.msg)));
   assert.ok(log.out.some((l) => l.level === "ERROR" && /failed to post inline comment/.test(l.msg)));
+});
+
+test("postInlineComments returns landed counts, not just keys", async () => {
+  // The status-comment checklist's "Post inline findings" row
+  // renders from these — "N posted" must reflect landed
+  // comments, not attempted ones.
+  const octokit = makeFakeOctokit({
+    createReviewComment: async (args) => {
+      if (args.path === "b.ts") throw new Error("rate-limited");
+      return { data: {} };
+    },
+  });
+  const result = await postInlineComments(
+    octokit,
+    [
+      { path: "a.ts", line: 1, body: "x" },
+      { path: "b.ts", line: 2, body: "y" },
+      { path: "c.ts", line: 3, body: "z" },
+    ],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.posted, 2);
+  assert.equal(result.skipped, 0);
+  assert.equal(result.attempted, 3);
+  // keys still carries every comment (posted + attempted) for
+  // the placement check.
+  assert.equal(result.keys.size, 3);
+});
+
+test("postInlineComments counts skipped duplicates in the result", async () => {
+  // QUB-103 dedup: the duplicate candidate is skipped, not
+  // posted. The result must say posted=2, skipped=1 — the
+  // checklist's "N posted" renders from that.
+  const octokit = makeFakeOctokit({
+    listReviewComments: async () => {
+      const hashAlpha = await shaShort("alpha");
+      return {
+        data: [
+          { id: 100, body: `old\n<!-- boop-inline: a.ts:1:${hashAlpha} -->\n` },
+        ],
+      };
+    },
+    createReviewComment: async () => ({ data: {} }),
+  });
+  const result = await postInlineComments(
+    octokit,
+    [
+      { path: "a.ts", line: 1, body: "alpha" },
+      { path: "b.ts", line: 2, body: "beta" },
+      { path: "c.ts", line: 3, body: "gamma" },
+    ],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(result.posted, 2);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.attempted, 3);
+  // keys still includes the skipped comment (it exists on the PR).
+  assert.equal(result.keys.size, 3);
 });
 
 test("postInlineComments does nothing on empty list", async () => {

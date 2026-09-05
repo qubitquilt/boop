@@ -349,6 +349,13 @@ export type State = {
   // Cleanup result
   cleanup?: { resolved: number; minimized: number; errors: number } | null;
 
+  // What the inlines stage actually landed (the postInlineComments
+  // result). The status-comment checklist renders "N posted" from
+  // this — the attempted count alone would overstate the row when
+  // duplicates are skipped or posts fail. Absent on runs that
+  // never reached the inlines stage.
+  inlinePostCounts?: { posted: number; skipped: number; attempted: number };
+
   // QUB-92 resume: list of macro stage ids that have already
   // passed in a prior pod.
   passed?: string[];

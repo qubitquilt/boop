@@ -488,3 +488,49 @@ test("reconcileSummary: synthesis caps long inline bodies in the Summary cell", 
   assert.match(out, /x{119}…/);
   assert.doesNotMatch(out, /x{120}/);
 });
+
+test("reconcileSummary: synthesis escapes pipes in inline bodies", () => {
+  // A body containing an unescaped pipe would split the
+  // synthesized row's cell structure. The runner escapes pipes
+  // so the row stays a valid 4-cell GFM row.
+  const summary = ["## Findings", "", ...TABLE_HEADER].join("\n");
+  const inlines = [
+    { path: "lib/a.ts", line: 1, body: "use `a | b` here", findingId: "F1" },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  const rowLine = out.split("\n").find((l) => l.includes("lib/a.ts:1"));
+  assert.ok(rowLine, "synthesized row present");
+  // Exactly 4 unescaped pipes (the row's cell separators,
+  // including the leading/trailing ones) — the body's pipe is
+  // escaped to \|, so splitting on unescaped pipes yields
+  // 4-cell structure.
+  assert.equal(rowLine.replace(/\\\|/g, "").split("|").length, 6);
+  assert.match(rowLine, /use `a \\\| b` here/);
+});
+
+test("reconcileSummary: separator-less empty table gets the separator synthesized", () => {
+  // The walk anticipates a table header without a `|---|` row.
+  // When every row of such a table drops, the synthesized rows
+  // must arrive with the canonical separator — bare header +
+  // data rows render as plain text, not a table.
+  const summary = [
+    "## Findings",
+    "",
+    "| ID   | Tier            | File : Line                                       | Summary |",
+    "| Q1 | ℹ️ Info | `lib/jobs/ingest.go:42` | queue depth unchecked |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "lib/jobs/ingest.go",
+      line: 42,
+      body: "Is the queue depth checked before the read?",
+      findingId: "Q1",
+    },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(
+    out,
+    /\| ID   \| Tier            \| File : Line +\| Summary \|\n\|----\|------\|--------------\|---------\|\n\| Q1 \| ℹ️ Info \|/,
+  );
+});
