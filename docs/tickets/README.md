@@ -125,7 +125,21 @@ later tickets depend on earlier ones.
   inlines persona / models / budget / runner image as
   `BOOP_*_JSON` env vars on the next Job, so a UI edit
   reaches the runner without a deploy.
-- **Open (in stack order):** BOOP-274 → 292.
+- **Landed:** BOOP-274 (this commit). Feedback + PRs +
+  reports + audit + KPI API wave: eight endpoints hang
+  off the BOOP-251 RBAC middlewares. The store grows a
+  v15 migration adding `tracked_prs.triggered_by_user_id`
+  + `triggered_by_login` (and the by-user report index),
+  a tenant-scoped audit listing helper, the four
+  dimension reports, and the KPI block; the receiver
+  pulls `submitJobCore` out of `submitJob` so the
+  webhook path and the BOOP-274c on-demand POST share
+  one write-free core and render their own wire shape
+  (a single handler now answers the cross-tenant +
+  rate-limit-after-validation + `claimJobSlot`-before-submit
+  + `errBuildJobSpec`→400 concerns without re-introducing
+  them in the other).
+- **Open (in stack order):** BOOP-275 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
 
 ## Stack order
@@ -160,7 +174,7 @@ BOOP-270★ store: tenant_config schema
 BOOP-271★ store: review_feedback schema
 BOOP-272★ store: tracked_prs schema
 BOOP-273★ receiver: tenant config API endpoints
-BOOP-274  receiver: feedback + PRs + reports API endpoints
+BOOP-274★ receiver: feedback + PRs + reports API endpoints
 BOOP-275  receiver: admin metrics + audit + billing API endpoints
 BOOP-276  api: OpenAPI spec for the tenant + admin surface
 BOOP-277  web: Next.js monorepo scaffold
@@ -331,6 +345,30 @@ Tickets form seven overlapping waves:
   check, so the runner picks up UI edits without a
   deploy. BOOP-274/275 hang their endpoints on the same
   store tables + middlewares.
+- BOOP-274 landed (this commit) — feedback + PRs +
+  reports + audit + KPI API wave: eight endpoints under
+  `RequireSession` + `RequireTenantRole(member)` hang
+  off the BOOP-251 RBAC middlewares. The store adds a
+  v15 migration (`tracked_prs.triggered_by_user_id` +
+  `triggered_by_login`, the by-user report index), a
+  tenant-scoped audit listing helper, the four
+  dimension report series (by-model / by-lens /
+  by-user / by-repo), and the six-number tenant KPI
+  block. The receiver pulls `submitJobCore` out of
+  `submitJob` so the webhook path and the BOOP-274c
+  on-demand POST share one write-free core (no
+  double-response) and render their own wire shape.
+  The on-demand POST checks the rate-limit token only
+  after in-store + GitHub checks so a GitHub outage
+  cannot burn the tenant's 10/hr quota. Feedback uses
+  `assertRunInTenant` + `validateFindingPKsInRun` so
+  cross-tenant feedback is rejected with 404 and a
+  cross-run finding_pk is rejected with 422
+  (positively proven by `TestBOOP274_FindingPKsScopedToRun`).
+  The PR list joins on `AuthorUserID` (mine) and
+  `TriggeredByUserID` (triggered_by) on
+  `tracked_prs`. BOOP-275/276 hang their endpoints on
+  the same store + middleware composition.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
