@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -115,7 +116,8 @@ func (h *Handler) TenantSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 // TenantRuns handles GET /api/tenants/{id}/runs (BOOP-251b
-// matrix row 2, member role). The tenant filter is not a
+// matrix row 2, member role; BOOP-274a adds the from/to/
+// mine/triggered_by filters). The tenant filter is not a
 // query param the caller can influence — the {id} segment
 // flows straight into ListRunsFilter.TenantID, so a member
 // of tenant A cannot widen the page with ?tenant=b (and the
@@ -144,6 +146,52 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		if n, err := strconv.Atoi(s); err == nil {
 			f.Limit = n
 		}
+	}
+	if s := q.Get("from"); s != "" {
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			http.Error(w, "from must be RFC3339", http.StatusBadRequest)
+			return
+		}
+		f.From = t
+	}
+	if s := q.Get("to"); s != "" {
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			http.Error(w, "to must be RFC3339", http.StatusBadRequest)
+			return
+		}
+		f.To = t
+	}
+	if !f.To.IsZero() && !f.From.IsZero() && f.To.Before(f.From) {
+		http.Error(w, "to < from", http.StatusBadRequest)
+		return
+	}
+	if s := q.Get("mine"); s == "true" || s == "1" {
+		claims, ok := auth.ClaimsFromContext(r.Context())
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		uid, err := strconv.ParseInt(claims.Subject, 10, 64)
+		if err != nil || uid == 0 {
+			http.Error(w, "invalid subject", http.StatusUnauthorized)
+			return
+		}
+		f.AuthorUserID = uid
+	}
+	if s := q.Get("triggered_by"); s == "true" || s == "1" {
+		claims, ok := auth.ClaimsFromContext(r.Context())
+		if !ok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		uid, err := strconv.ParseInt(claims.Subject, 10, 64)
+		if err != nil || uid == 0 {
+			http.Error(w, "invalid subject", http.StatusUnauthorized)
+			return
+		}
+		f.TriggeredByUserID = uid
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()

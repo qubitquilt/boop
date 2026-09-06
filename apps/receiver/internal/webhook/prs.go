@@ -1,0 +1,417 @@
+package webhook
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/auth"
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// PRsResponse is the body of GET /api/tenants/<id>/prs
+// (BOOP-274c). The handler delegates to store.ListTrackedPRs
+// — the BOOP-272 table already carries every column the
+// feed needs. next_cursor is the same opaque keyset
+// token the runs list returns.
+type PRsResponse struct {
+	PRs        []store.TrackedPR `json:"prs"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+}
+
+// TenantPRs serves GET /api/tenants/<id>/prs (BOOP-274c).
+// RBAC: tenant member (BOOP-251b matrix row 10). The
+// supported query parameters are `repo`, `status`,
+// `from`, `to`, `mine`, `triggered_by`, `cursor`,
+// and `limit`. A malformed from/to (non-RFC3339) is
+// rejected with 400 — silent drops hide typos.
+func (h *Handler) TenantPRs(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	q := r.URL.Query()
+	f := store.TrackedPRFilter{
+		Repo: q.Get("repo"),
+	}
+	if s := q.Get("status"); s != "" {
+		f.ReviewStatus = store.TrackedPRReviewStatus(s)
+		if !store.ValidTrackedPRReviewStatus(f.ReviewStatus) {
+			http.Error(w, "invalid status", http.StatusBadRequest)
+			return
+		}
+	}
+	if s := q.Get("mine"); s == "true" || s == "1" {
+		uid, ok := tenantSubjectUserID(r)
+		if !ok {
+			http.Error(w, "invalid subject", http.StatusUnauthorized)
+			return
+		}
+		f.AuthorUserID = uid
+	}
+	if s := q.Get("triggered_by"); s == "true" || s == "1" {
+		uid, ok := tenantSubjectUserID(r)
+		if !ok {
+			http.Error(w, "invalid subject", http.StatusUnauthorized)
+			return
+		}
+		f.TriggeredByUserID = uid
+	}
+	if s := q.Get("from"); s != "" {
+		t, err := parseRFC3339(s)
+		if err != nil {
+			http.Error(w, "from must be RFC3339", http.StatusBadRequest)
+			return
+		}
+		f.From = t
+	}
+	if s := q.Get("to"); s != "" {
+		t, err := parseRFC3339(s)
+		if err != nil {
+			http.Error(w, "to must be RFC3339", http.StatusBadRequest)
+			return
+		}
+		f.To = t
+	}
+	if !f.To.IsZero() && !f.From.IsZero() && f.To.Before(f.From) {
+		http.Error(w, "to < from", http.StatusBadRequest)
+		return
+	}
+	limit := 50
+	if s := q.Get("limit"); s != "" {
+		if n, err := strconv.Atoi(s); err == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	prs, next, err := h.store.ListTrackedPRs(ctx, id, f, q.Get("cursor"), limit)
+	if err != nil {
+		h.logger.Warn("tenant prs", "tenant", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if prs == nil {
+		prs = []store.TrackedPR{}
+	}
+	writeJSON(w, http.StatusOK, PRsResponse{PRs: prs, NextCursor: next})
+}
+
+// onDemandReviewResponse is the body of the 202 the
+// POST returns. The response carries the Job name so
+// the dashboard can poll /api/runs/{id} immediately.
+type onDemandReviewResponse struct {
+	RunID  string `json:"run_id"`
+	Status string `json:"status"`
+}
+
+// TenantOnDemandReview serves POST
+// /api/tenants/<id>/prs/<owner>/<repo>/<number>/review
+// (BOOP-274c). RBAC: tenant member.
+//
+// The handler resolves the tenant from the path id
+// (RBAC middleware above has verified membership),
+// resolves the PR's current head SHA + base ref from
+// GitHub, ensures a tracked_prs row exists for the
+// "triggered_by" attribution, then submits a review
+// Job via submitJobCore directly so this endpoint can
+// render its own wire shape (the on-demand POST is
+// the documented 202 + JSON; the webhook path renders
+// the `{"status":"accepted",...}` ack).
+//
+// Rate limit: 10 reviews / hour / tenant. The token
+// is consumed AFTER the cheap in-store checks
+// (tenant exists, not paused, has installation id,
+// caller is a member) AND the GitHub fetch — so a
+// GitHub outage, an unknown tenant, or a paused
+// tenant does not eat the tenant's 10/hr quota. Only
+// a request that reaches submitJobCore consumes a
+// token, which matches the rate-limit's intent
+// ("reviews the dashboard actually triggered"). The
+// cap prevents a misbehaving dashboard from pinning a
+// tenant at its daily review limit; a human clicking
+// "Review now" lands at most a handful per day.
+//
+// A tenant without a GitHub App installation id
+// cannot be reviewed on-demand — the handler returns
+// 404 so the dashboard can surface "this tenant has
+// not been onboarded yet" (the recovery path is
+// BOOP-241 re-onboarding). The same 404 is returned
+// when the tenant is paused (409 here would imply
+// the tenant can be re-enabled by the user, which
+// only the admin can do).
+func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	owner := r.PathValue("owner")
+	repo := r.PathValue("repo")
+	numberStr := r.PathValue("number")
+	if tenantID == "" || owner == "" || repo == "" || numberStr == "" {
+		http.Error(w, "missing path params", http.StatusBadRequest)
+		return
+	}
+	number, err := strconv.Atoi(numberStr)
+	if err != nil || number <= 0 {
+		http.Error(w, "invalid PR number", http.StatusBadRequest)
+		return
+	}
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	userID, err := strconv.ParseInt(claims.Subject, 10, 64)
+	if err != nil || userID == 0 {
+		http.Error(w, "invalid subject", http.StatusUnauthorized)
+		return
+	}
+
+	// Resolve the tenant row first so we can fail
+	// fast on unknown / paused / uninstalled tenants
+	// without spending a GitHub API call or burning a
+	// rate-limit token.
+	tenant, err := h.store.GetTenant(r.Context(), tenantID)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownTenant) {
+			http.Error(w, "unknown tenant", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("on-demand tenant lookup", "tenant", tenantID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if tenant.Paused {
+		http.Error(w, "tenant paused", http.StatusConflict)
+		return
+	}
+	installID := tenant.GitHubAppID
+	if installID == nil {
+		http.Error(w, "tenant has no GitHub installation", http.StatusNotFound)
+		return
+	}
+
+	// Resolve the membership row so we know the
+	// triggering user's GitHub login for the
+	// "triggered_by" attribution. The login is
+	// what the dashboard's "Triggered by @user"
+	// cell renders; the numeric user id is the
+	// join key. A missing membership row is
+	// authoritative for the rate-limit claim
+	// (the middleware above has already verified
+	// the caller is a member; this lookup is a
+	// data fetch for the audit/UI shape).
+	membership, err := h.store.GetMembership(r.Context(), tenantID, userID)
+	if err != nil {
+		h.logger.Warn("on-demand membership lookup", "tenant", tenantID, "user", userID, "err", err)
+		http.Error(w, "membership lookup failed", http.StatusInternalServerError)
+		return
+	}
+	triggerLogin := membership.GitHubLogin
+
+	if h.ghClient == nil {
+		http.Error(w, "github client not configured", http.StatusServiceUnavailable)
+		return
+	}
+	client := h.ghClient.ClientFor(*installID)
+	// Single FetchPullRequest — both head SHA and
+	// base ref come from one round-trip. A failure
+	// here (GitHub outage, PR not found, etc.) does
+	// NOT consume a rate-limit token: the next
+	// request can retry once the outage clears.
+	pr, ferr := client.FetchPullRequest(r.Context(), owner, repo, number)
+	if ferr != nil {
+		h.logger.Warn("on-demand fetch pr", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", ferr)
+		http.Error(w, "fetch pull request: "+ferr.Error(), http.StatusBadGateway)
+		return
+	}
+	headSHA := pr.HeadSHA
+	baseRef := pr.BaseRef
+
+	// All cheap validation has passed and the GitHub
+	// fetch succeeded — we are committed to spawning
+	// a Job. Consume the rate-limit token here so a
+	// GitHub outage (which would 502 above) doesn't
+	// burn the tenant's 10/hr quota on retries.
+	if !h.allowOnDemandReview(tenantID) {
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "on-demand review rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
+
+	// Ensure the tracked_prs row exists so the
+	// "triggered_by" attribution lands. The webhook
+	// path is the canonical creator (its upsert
+	// overwrites the descriptive columns); the
+	// on-demand POST only fills the row in if it
+	// is missing — a re-existing row keeps its
+	// title/state/author intact so the "mine" filter
+	// doesn't lose its subject. ON CONFLICT in the
+	// store upserts the title/state from the PR
+	// payload, so we set them from the GitHub fetch
+	// to keep the row consistent with what the
+	// dashboard's PR feed would show.
+	if existing, gerr := h.store.GetTrackedPR(r.Context(), tenantID, owner, repo, number); gerr != nil {
+		if !errors.Is(gerr, store.ErrUnknownTrackedPR) {
+			h.logger.Warn("on-demand tracked_pr lookup", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", gerr)
+		}
+		// Missing or errored: insert a fresh row from
+		// what we just fetched from GitHub. The
+		// MarkPRTriggeredBy call inside submitJobCore
+		// still stamps the attribution either way.
+		if _, uerr := h.store.UpsertTrackedPR(r.Context(), store.TrackedPR{
+			TenantID:          tenantID,
+			Owner:             owner,
+			Repo:              repo,
+			PRNumber:          number,
+			HeadSHA:           headSHA,
+			Title:             pr.Title,
+			State:             store.PRStateOpen,
+			TriggeredByUserID: userID,
+			TriggeredByLogin:  triggerLogin,
+		}); uerr != nil {
+			h.logger.Warn("on-demand upsert tracked_pr", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", uerr)
+		}
+	} else {
+		_ = existing // the row exists; submitJobCore's MarkPRTriggeredBy handles the attribution
+	}
+
+	// Review number = prior count + 1. Best-effort: a
+	// transient GitHub hiccup falls back to 1 so the
+	// user gets a Job without waiting on the API.
+	reviewNumber := 1
+	previousHeadSHA := ""
+	if n, lastSHA, ferr := client.CountPriorReviews(r.Context(), owner, repo, number); ferr == nil {
+		reviewNumber = n + 1
+		previousHeadSHA = lastSHA
+	} else {
+		h.logger.Warn("on-demand count prior", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", ferr)
+	}
+
+	// checkJobSlot first: a Job whose head SHA
+	// already exists in the K8s namespace is a
+	// duplicate and we 409 without touching the
+	// run row (the webhook path's
+	// UpsertRun-then-createJob order would otherwise
+	// reset ended_at / error / status=running on
+	// every on-demand POST). checkJobSlot is the
+	// non-writing sibling of claimJobSlot — it
+	// returns the slot status so this handler
+	// renders its own 409 shape.
+	delivery := fmt.Sprintf("on-demand-%s-%s-%s-%d-%d", tenantID, owner, repo, number, userID)
+	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	switch h.checkJobSlot(r.Context(), jobName) {
+	case jobSlotActive, jobSlotSucceeded:
+		writeJSON(w, http.StatusConflict, onDemandReviewResponse{
+			RunID:  jobName,
+			Status: "duplicate",
+		})
+		return
+	case jobSlotError:
+		http.Error(w, "kube error", http.StatusInternalServerError)
+		return
+	}
+
+	res, submitErr := h.submitJobCore(r.Context(), submitJobArgs{
+		delivery:          delivery,
+		owner:             owner,
+		repo:              repo,
+		number:            number,
+		headSHA:           headSHA,
+		baseRef:           baseRef,
+		previousHeadSHA:   previousHeadSHA,
+		reason:            fmt.Sprintf("on_demand_review.by=%s", triggerLogin),
+		reactionCommentID: 0,
+		statusCommentID:   0,
+		triggeredBy:       triggerLogin,
+		triggeredByUserID: userID,
+		installationID:    *installID,
+		reviewNumber:      reviewNumber,
+		labels:            nil,
+		noStatusComment:   true,
+	})
+	if submitErr != nil {
+		h.logger.Warn("on-demand submit failed", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", submitErr)
+		// buildJob validation errors (bad base ref,
+		// malformed installation id) are caller-fault
+		// — the GitHub fetch must have returned
+		// something we cannot use. Map to 400 to match
+		// the webhook wrapper's behaviour.
+		if errors.Is(submitErr, errBuildJobSpec) {
+			http.Error(w, "submit job: "+submitErr.Error(), http.StatusBadRequest)
+			return
+		}
+		http.Error(w, "submit job: "+submitErr.Error(), http.StatusInternalServerError)
+		return
+	}
+	switch res.Outcome {
+	case outcomeDuplicate:
+		// A duplicate fired between claimJobSlot and
+		// createJob. The webhook ack shape is the
+		// wrong one here (the dashboard expects JSON),
+		// so render a 409 instead.
+		writeJSON(w, http.StatusConflict, onDemandReviewResponse{
+			RunID:  res.JobName,
+			Status: "duplicate",
+		})
+		return
+	case outcomeRateLimited:
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusTooManyRequests, onDemandReviewResponse{
+			RunID:  res.JobName,
+			Status: res.ResetReason,
+		})
+		return
+	}
+	// Audit row for the on-demand action. Same
+	// shape as BOOP-273 (actor + ip + payload).
+	if h.store != nil {
+		_, _ = h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
+			Action:   "pr.review_now",
+			Actor:    "github:" + claims.Subject,
+			TargetID: fmt.Sprintf("%s/%s#%d", owner, repo, number),
+			Details: store.MarshalDetails(map[string]any{
+				"tenant_id":  tenantID,
+				"head_sha":   headSHA,
+				"review_run": res.JobName,
+			}),
+		})
+	}
+	writeJSON(w, http.StatusAccepted, onDemandReviewResponse{
+		RunID:  res.JobName,
+		Status: "queued",
+	})
+}
+
+// tenantSubjectUserID is the small helper shared by
+// TenantRuns + TenantPRs: extract the GitHub user id
+// from the verified session JWT's sub claim. ok=false
+// means the claims context is missing (a wiring bug,
+// the middleware above must have attached it) or the
+// subject is not a valid numeric id.
+func tenantSubjectUserID(r *http.Request) (int64, bool) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		return 0, false
+	}
+	uid, err := strconv.ParseInt(claims.Subject, 10, 64)
+	if err != nil || uid == 0 {
+		return 0, false
+	}
+	return uid, true
+}
+
+// parseRFC3339 is a tolerant RFC3339 parser used by the
+// runs / prs filter handlers. Accepts both RFC3339
+// (with timezone) and RFC3339Nano (the timestamp shape
+// the dashboard renders). Empty input is not an error
+// — the filter simply does not constrain that bound.
+func parseRFC3339(s string) (time.Time, error) {
+	return time.Parse(time.RFC3339Nano, s)
+}

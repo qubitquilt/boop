@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 14
+const currentSchemaVersion = 15
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -606,6 +606,43 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v14: write user_version: %w", err)
 		}
 		v = 14
+	}
+	// v15 (BOOP-274) extends `tracked_prs` with the
+	// "who triggered a review on this PR" attribution the
+	// tenant UI's "triggered_by" filter joins against.
+	// Without these columns the BOOP-274c on-demand
+	// "Review now" POST cannot answer "show me the runs I
+	// asked for" — the user's signal of intent is the
+	// issue_comment sender login on @BoopPr review
+	// requests, and the PR author on the pull_request
+	// that opened the PR.
+	//
+	// Both columns are nullable: a tracked_prs row created
+	// before v15 (the BOOP-272 webhook upsert never wrote
+	// them) stays NULL, and a fresh webhook that lands
+	// before the PR author / sender are known stays NULL
+	// until a later event fills them in. The "mine" /
+	// "triggered_by" filters' join keeps the unmapped rows
+	// out of the filtered page (the BOOP-274c "Review now"
+	// POST is the recovery path that fills them in).
+	//
+	//   triggered_by_user_id INTEGER — nullable; the
+	//       GitHub user id of the user who triggered the
+	//       most recent review on this PR. Stamped by
+	//       MarkPRTriggeredBy on every successful
+	//       submitJob + on every BOOP-274c on-demand review
+	//       POST.
+	//   triggered_by_login   TEXT — nullable; the
+	//       corresponding GitHub login (for the dashboard's
+	//       "triggered by @user" cell).
+	if v < 15 {
+		if err := migrateV15(ctx, db); err != nil {
+			return fmt.Errorf("migration v15: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 15); err != nil {
+			return fmt.Errorf("migration v15: write user_version: %w", err)
+		}
+		v = 15
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1401,6 +1438,26 @@ func migrateV14(ctx context.Context, db *sql.DB) error {
 			PRIMARY KEY (tenant_id, owner, repo, pr_number)
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tracked_prs_tenant_seen ON tracked_prs(tenant_id, last_seen_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV15 (BOOP-274) extends the tracked_prs table with
+// the "who triggered a review on this PR" attribution. See
+// the v15 block in applyMigrations for the rationale; this
+// is the schema half. Both columns are nullable and
+// indexed for the (tenant_id, triggered_by_user_id,
+// last_seen_at DESC) lookup the BOOP-274c on-demand review
+// POST + the BOOP-274a runs-list "triggered_by" filter run.
+func migrateV15(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v15")
+	m.addColumn("tracked_prs", "triggered_by_user_id", "INTEGER")
+	m.addColumn("tracked_prs", "triggered_by_login", "TEXT")
+	// The "triggered_by" filter joins on
+	// (tenant_id, triggered_by_user_id, last_seen_at DESC).
+	// Without the index the filter is a full scan; with it
+	// the dashboard's "runs I asked for" page is one
+	// B-tree descent per query.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tracked_prs_tenant_triggered ON tracked_prs(tenant_id, triggered_by_user_id, last_seen_at DESC)`)
 	return m.migrationError()
 }
 

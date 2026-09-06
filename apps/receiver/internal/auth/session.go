@@ -380,6 +380,35 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// MeTenants is the GET /api/me/tenants handler
+// (BOOP-274h). Behind RequireSession it returns the
+// verified JWT's tenants[] claim, scoped to the
+// lightweight `{id, role}` shape the dashboard's
+// TenantSwitcher (BOOP-280b) needs. The full /api/me
+// body is unchanged — this endpoint is the cheap
+// sidebar-fetch the switcher uses on every page
+// load, so it lands without a session-refresh round
+// trip. A user with no tenant claims gets a 200 with
+// an empty array (not null) — the switcher renders
+// the no-tenant empty state.
+func (h *Handler) MeTenants(w http.ResponseWriter, r *http.Request) {
+	claims, ok := ClaimsFromContext(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	tenants := claims.Tenants
+	if tenants == nil {
+		tenants = []SessionTenantClaim{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(map[string]any{
+		"tenants": tenants,
+	}); err != nil {
+		h.logger.Error("encode /api/me/tenants", "err", err)
+	}
+}
+
 // randomHex returns a random n-byte hex string (2n chars).
 // Used for the per-token jti and the OAuth CSRF nonce.
 func randomHex(n int) (string, error) {

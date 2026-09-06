@@ -70,36 +70,58 @@ func validTrackedPRReviewStatus(s TrackedPRReviewStatus) bool {
 	return false
 }
 
+// ValidTrackedPRReviewStatus is the exported mirror of
+// validTrackedPRReviewStatus. The BOOP-274c PR feed
+// handler uses it to short-circuit a 400 on an invalid
+// status before the store round-trip.
+func ValidTrackedPRReviewStatus(s TrackedPRReviewStatus) bool {
+	return validTrackedPRReviewStatus(s)
+}
+
 // TrackedPR is one row of tracked_prs. AuthorLogin /
 // AuthorUserID / HeadSHA / BaseSHA / Title carry "" or 0
 // when the webhook payload did not supply them; the upsert
 // overwrites them on the next sighting rather than
 // preserving stale values.
+//
+// TriggeredByUserID / TriggeredLogin (BOOP-274) carry the
+// GitHub user id / login of the user who triggered the
+// most recent review on this PR. The webhook path stamps
+// them on every successful submitJob; the BOOP-274c
+// on-demand review POST stamps them on every accept. The
+// "triggered_by" filter on the tenant runs list joins
+// against triggered_by_user_id.
 type TrackedPR struct {
-	TenantID        string                `json:"tenant_id"`
-	Owner           string                `json:"owner"`
-	Repo            string                `json:"repo"`
-	PRNumber        int                   `json:"pr_number"`
-	HeadSHA         string                `json:"head_sha,omitempty"`
-	BaseSHA         string                `json:"base_sha,omitempty"`
-	AuthorLogin     string                `json:"author_login,omitempty"`
-	AuthorUserID    int64                 `json:"author_user_id,omitempty"`
-	Title           string                `json:"title,omitempty"`
-	State           TrackedPRState        `json:"state"`
-	LastSeenAt      time.Time             `json:"last_seen_at"`
-	LastReviewRunID string                `json:"last_review_run_id,omitempty"`
-	ReviewStatus    TrackedPRReviewStatus `json:"review_status"`
+	TenantID          string                `json:"tenant_id"`
+	Owner             string                `json:"owner"`
+	Repo              string                `json:"repo"`
+	PRNumber          int                   `json:"pr_number"`
+	HeadSHA           string                `json:"head_sha,omitempty"`
+	BaseSHA           string                `json:"base_sha,omitempty"`
+	AuthorLogin       string                `json:"author_login,omitempty"`
+	AuthorUserID      int64                 `json:"author_user_id,omitempty"`
+	Title             string                `json:"title,omitempty"`
+	State             TrackedPRState        `json:"state"`
+	LastSeenAt        time.Time             `json:"last_seen_at"`
+	LastReviewRunID   string                `json:"last_review_run_id,omitempty"`
+	ReviewStatus      TrackedPRReviewStatus `json:"review_status"`
+	TriggeredByUserID int64                 `json:"triggered_by_user_id,omitempty"`
+	TriggeredByLogin  string                `json:"triggered_by_login,omitempty"`
 }
 
 // TrackedPRFilter is the ListTrackedPRs filter set. The
 // tenant UI's feed passes repo / ReviewStatus / From / To;
-// the "mine" toggle is AuthorUserID (zero = everyone).
+// the "mine" toggle is AuthorUserID (zero = everyone);
+// the "triggered_by" toggle is TriggeredByUserID (zero =
+// no filter). BOOP-274 adds the triggered_by column on
+// the tracked_prs table.
 type TrackedPRFilter struct {
-	Repo         string
-	AuthorUserID int64
-	ReviewStatus TrackedPRReviewStatus
-	From         time.Time
-	To           time.Time
+	Repo              string
+	AuthorUserID      int64
+	ReviewStatus      TrackedPRReviewStatus
+	TriggeredByUserID int64
+	From              time.Time
+	To                time.Time
 }
 
 // UpsertTrackedPR writes the row keyed by the natural
@@ -108,7 +130,11 @@ type TrackedPRFilter struct {
 // stamped (the caller-supplied value wins when set; the
 // webhook path leaves it zero and gets "now"). The review
 // columns are deliberately NOT touched — they belong to
-// MarkPRReviewStatus.
+// MarkPRReviewStatus. The triggered_by_* columns (v15,
+// BOOP-274) are written only on insert; an empty value
+// from the caller preserves the prior row's columns (a
+// re-seen PR after the initial trigger should not lose
+// its attribution).
 func (s *Store) UpsertTrackedPR(ctx context.Context, p TrackedPR) (TrackedPR, error) {
 	if p.TenantID == "" || p.Owner == "" || p.Repo == "" {
 		return TrackedPR{}, errors.New("store: UpsertTrackedPR: empty key")
@@ -128,8 +154,9 @@ func (s *Store) UpsertTrackedPR(ctx context.Context, p TrackedPR) (TrackedPR, er
 		INSERT INTO tracked_prs (
 			tenant_id, owner, repo, pr_number,
 			head_sha, base_sha, author_login, author_user_id,
-			title, state, last_seen_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			title, state, last_seen_at,
+			triggered_by_user_id, triggered_by_login
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, owner, repo, pr_number) DO UPDATE SET
 			head_sha       = excluded.head_sha,
 			base_sha       = excluded.base_sha,
@@ -143,6 +170,7 @@ func (s *Store) UpsertTrackedPR(ctx context.Context, p TrackedPR) (TrackedPR, er
 		nullString(p.HeadSHA), nullString(p.BaseSHA),
 		nullString(p.AuthorLogin), nullInt64Ptr(zeroToNil(p.AuthorUserID)),
 		nullString(p.Title), string(p.State), lastSeenStr,
+		nullInt64Ptr(zeroToNil(p.TriggeredByUserID)), nullString(p.TriggeredByLogin),
 	)
 	if err != nil {
 		return TrackedPR{}, fmt.Errorf("store: upsert tracked_pr: %w", err)
@@ -169,7 +197,8 @@ func (s *Store) GetTrackedPR(ctx context.Context, tenantID, owner, repo string, 
 			COALESCE(head_sha, ''), COALESCE(base_sha, ''),
 			COALESCE(author_login, ''), COALESCE(author_user_id, 0),
 			COALESCE(title, ''), state, last_seen_at,
-			COALESCE(last_review_run_id, ''), review_status
+			COALESCE(last_review_run_id, ''), review_status,
+			COALESCE(triggered_by_user_id, 0), COALESCE(triggered_by_login, '')
 		FROM tracked_prs
 		WHERE tenant_id = ? AND owner = ? AND repo = ? AND pr_number = ?
 	`, tenantID, owner, repo, prNumber)
@@ -179,14 +208,16 @@ func (s *Store) GetTrackedPR(ctx context.Context, tenantID, owner, repo string, 
 // scanTrackedPR reads one row from a positioned scanner.
 func scanTrackedPR(row rowScanner) (TrackedPR, error) {
 	var (
-		p          TrackedPR
-		seen       string
-		lastRunRun sql.NullString
+		p                TrackedPR
+		seen             string
+		lastRunRun       sql.NullString
+		triggeredByLogin sql.NullString
 	)
 	if err := row.Scan(
 		&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber,
 		&p.HeadSHA, &p.BaseSHA, &p.AuthorLogin, &p.AuthorUserID,
 		&p.Title, &p.State, &seen, &lastRunRun, &p.ReviewStatus,
+		&p.TriggeredByUserID, &triggeredByLogin,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TrackedPR{}, ErrUnknownTrackedPR
@@ -199,6 +230,7 @@ func scanTrackedPR(row rowScanner) (TrackedPR, error) {
 		return TrackedPR{}, fmt.Errorf("store: parse tracked_pr last_seen_at: %w", err)
 	}
 	p.LastReviewRunID = lastRunRun.String
+	p.TriggeredByLogin = triggeredByLogin.String
 	if !validTrackedPRState(p.State) {
 		return TrackedPR{}, fmt.Errorf("store: scan tracked_pr: unknown state %q", p.State)
 	}
@@ -259,6 +291,43 @@ func (s *Store) MarkPRReviewStatusByRun(ctx context.Context, runID string, statu
 	return n, nil
 }
 
+// MarkPRTriggeredBy stamps the (user_id, login) pair that
+// triggered the most recent review on this PR. Called from
+// the BOOP-274c on-demand review POST and from the
+// webhook's submitJob path (issue_comment sender on
+// @BoopPr review, PR author on the pull_request that
+// opened the PR). The PR row must exist (the upsert ran
+// first); a missing row is ErrUnknownTrackedPR so the
+// caller can decide whether to retry on a fresh
+// webhook-driven upsert or surface the error.
+//
+// A zero userID clears the columns (the BOOP-274c POST
+// might be anonymous if the GitHub OAuth flow lands the
+// sender without a verified id; treating that as "no
+// attribution" is the right shape for the dashboard's
+// "Triggered by @user" cell).
+func (s *Store) MarkPRTriggeredBy(ctx context.Context, tenantID, owner, repo string, prNumber int, userID int64, login string) error {
+	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 {
+		return ErrUnknownTrackedPR
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tracked_prs
+		SET triggered_by_user_id = ?, triggered_by_login = ?
+		WHERE tenant_id = ? AND owner = ? AND repo = ? AND pr_number = ?
+	`, nullInt64Ptr(zeroToNil(userID)), nullString(login), tenantID, owner, repo, prNumber)
+	if err != nil {
+		return fmt.Errorf("store: mark pr triggered by: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: mark pr triggered by rows: %w", err)
+	}
+	if n == 0 {
+		return ErrUnknownTrackedPR
+	}
+	return nil
+}
+
 // ListTrackedPRs returns the tenant's tracked PRs,
 // newest-first by (last_seen_at, pr_number), keyset-paginated
 // with the same opaque cursor contract as the runs list.
@@ -283,6 +352,15 @@ func (s *Store) ListTrackedPRs(ctx context.Context, tenantID string, f TrackedPR
 	if f.AuthorUserID != 0 {
 		conds = append(conds, "author_user_id = ?")
 		args = append(args, f.AuthorUserID)
+	}
+	// BOOP-274: the "triggered_by" filter joins on
+	// triggered_by_user_id. The handler maps the
+	// JWT subject through this filter so the
+	// dashboard's "runs I asked for" view is a
+	// single-store call. Zero value means no filter.
+	if f.TriggeredByUserID != 0 {
+		conds = append(conds, "triggered_by_user_id = ?")
+		args = append(args, f.TriggeredByUserID)
 	}
 	if f.ReviewStatus != "" {
 		if !validTrackedPRReviewStatus(f.ReviewStatus) {
@@ -318,7 +396,8 @@ func (s *Store) ListTrackedPRs(ctx context.Context, tenantID string, f TrackedPR
 			COALESCE(head_sha, ''), COALESCE(base_sha, ''),
 			COALESCE(author_login, ''), COALESCE(author_user_id, 0),
 			COALESCE(title, ''), state, last_seen_at,
-			COALESCE(last_review_run_id, ''), review_status
+			COALESCE(last_review_run_id, ''), review_status,
+			COALESCE(triggered_by_user_id, 0), COALESCE(triggered_by_login, '')
 		FROM tracked_prs
 		WHERE `+strings.Join(conds, " AND ")+`
 		ORDER BY last_seen_at DESC, pr_number DESC

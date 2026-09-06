@@ -935,6 +935,7 @@ func TestSubmitJob_FallsBackOnConfigMapReadFailure(t *testing.T) {
 		0,          // reactionCommentID
 		5153677875, // statusCommentID (validates the Job runs the status thread)
 		"",         // triggeredBy (empty for pull_request)
+		0,          // triggeredByUserID (BOOP-274: not stamped for legacy fixture path)
 		12345,      // installationID
 		1,          // reviewNumber
 		nil,        // labels (no per-PR SDK opt-in)
@@ -1007,7 +1008,8 @@ func TestSubmitJob_UsesLiveConfigMapWhenAvailable(t *testing.T) {
 		"pull_request.opened",
 		0,          // reactionCommentID
 		5153677875, // statusCommentID
-		"",         // triggeredBy (empty for pull_request)
+		"", // triggeredBy (empty for pull_request)
+		0,  // triggeredByUserID (BOOP-274)
 		12345,
 		1,
 		nil,
@@ -1410,7 +1412,7 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobFailure(t *testing.T) {
 		"main",
 		"", // previousHeadSHA
 		"pull_request.opened",
-		0, 0, "", // reactionCommentID, statusCommentID, triggeredBy
+		0, 0, "", 0, // reactionCommentID, statusCommentID, triggeredBy, triggeredByUserID (BOOP-274)
 		installID,
 		1,     // reviewNumber
 		nil,   // labels
@@ -1518,7 +1520,7 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
 		"main",
 		"",
 		"pull_request.opened",
-		0, 0, "",
+		0, 0, "", 0, // reactionCommentID, statusCommentID, triggeredBy, triggeredByUserID (BOOP-274)
 		installID,
 		1,
 		nil,
@@ -1614,7 +1616,7 @@ func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
 		"main",
 		"",
 		"pull_request.opened",
-		0, 0, "",
+		0, 0, "", 0, // reactionCommentID, statusCommentID, triggeredBy, triggeredByUserID (BOOP-274)
 		installID,
 		1,
 		nil,

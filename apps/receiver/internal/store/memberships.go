@@ -190,6 +190,40 @@ func (s *Store) RemoveMembership(ctx context.Context, tenantID string, userID in
 	return nil
 }
 
+// ListTenantMemberIDs returns every user_id that is a
+// current member of the tenant. BOOP-274f uses this as
+// the actor-IN-list for the tenant-scoped audit query;
+// the BOOP-274g KPI block reads it for the
+// active_members count. Distinct membership rows (no
+// duplicates from re-upsert), ordered by user_id
+// ascending for stable cursors.
+func (s *Store) ListTenantMemberIDs(ctx context.Context, tenantID string) ([]int64, error) {
+	if tenantID == "" {
+		return nil, errors.New("store: ListTenantMemberIDs: empty tenant_id")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT user_id FROM tenant_memberships
+		WHERE tenant_id = ?
+		ORDER BY user_id ASC
+	`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list tenant member ids: %w", err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: scan tenant member id: %w", err)
+		}
+		out = append(out, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: tenant member ids rows: %w", err)
+	}
+	return out, nil
+}
+
 // TouchMembershipLastSeen stamps last_seen_at = now() on
 // the matching membership row. Called by the dashboard
 // auth middleware on every authenticated request so the

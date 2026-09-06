@@ -378,6 +378,7 @@ func main() {
 	mux.HandleFunc("GET /auth/tenant/{slug}/callback", authHandler.Callback)
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
 	mux.HandleFunc("GET /api/me", enforceJSONAccept(authHandler.RequireSession(authHandler.Me)))
+	mux.HandleFunc("GET /api/me/tenants", enforceJSONAccept(authHandler.RequireSession(authHandler.MeTenants)))
 	// BOOP-251: the RBAC-gated tenant + admin API surface.
 	// Composition order is load-bearing: RequireSession
 	// outermost (verifies the cookie, attaches claims),
@@ -394,6 +395,30 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.PatchTenantConfigField))))
 	mux.HandleFunc("GET /api/tenants/{id}/runs", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRuns))))
+	mux.HandleFunc("GET /api/tenants/{id}/prs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRs))))
+	mux.HandleFunc("POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantOnDemandReview)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifacts))))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts/{kind}/download",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifactsDownload)))
+	mux.HandleFunc("POST /api/tenants/{id}/runs/{runID}/feedback",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedback)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/feedback", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedbackList))))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-model", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByModel))))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-lens", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByLens))))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-user", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByUser))))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-repo", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByRepo))))
+	mux.HandleFunc("GET /api/tenants/{id}/audit", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantAudit))))
+	mux.HandleFunc("GET /api/tenants/{id}/kpis", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantKPIs))))
 	mux.HandleFunc("GET /api/admin/metrics", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminMetrics))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))

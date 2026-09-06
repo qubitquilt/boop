@@ -120,6 +120,42 @@ func (s *Store) validateFindingPKsExist(ctx context.Context, pks []int64) error 
 	return nil
 }
 
+// validateFindingPKsInRun is the run-scoped sibling of
+// validateFindingPKsExist. It is the load-bearing check
+// the BOOP-274b feedback endpoint needs: a tenant
+// member's feedback must not cite a finding_pks that
+// belongs to a different tenant's run, and a stray
+// tenant-id check is not enough (the findings table
+// is global). The run_id scope is the additional
+// gate. pks that exist in the global findings table
+// but on a different run are rejected with the same
+// "N of M do not exist" error so the handler can
+// render a 422 without leaking tenant data.
+func (s *Store) validateFindingPKsInRun(ctx context.Context, runID string, pks []int64) error {
+	if len(pks) == 0 {
+		return nil
+	}
+	if runID == "" {
+		return errors.New("store: validateFindingPKsInRun: empty run_id")
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(pks)), ",")
+	args := make([]any, len(pks)+1)
+	for i, pk := range pks {
+		args[i] = pk
+	}
+	args[len(pks)] = runID
+	var found int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM findings WHERE pk IN (`+placeholders+`) AND run_id = ?`, args...,
+	).Scan(&found); err != nil {
+		return fmt.Errorf("store: validate finding pks in run: %w", err)
+	}
+	if found != len(pks) {
+		return fmt.Errorf("store: record feedback: %d of %d finding pks do not exist on run %s", len(pks)-found, len(pks), runID)
+	}
+	return nil
+}
+
 const reviewFeedbackColumns = `
 	id, run_id, tenant_id, submitted_by_user_id, rating,
 	category, COALESCE(comment, ''), finding_pks, created_at
@@ -158,6 +194,14 @@ func scanReviewFeedback(rows rowScanner) (ReviewFeedback, error) {
 	return f, nil
 }
 
+// ErrFeedbackInvalidInput is returned by RecordFeedback
+// when the inputs are well-formed but a schema
+// constraint fails (rating out of range, unknown
+// category, finding_pks reference rows the table
+// does not have). The handler maps this to 422;
+// other store errors (sql failures) map to 500.
+var ErrFeedbackInvalidInput = errors.New("store: invalid feedback input")
+
 // RecordFeedback inserts one feedback event. The store mints
 // the id (UUIDv4) and stamps created_at — the client never
 // contributes identity or time. The run and tenant must
@@ -165,22 +209,22 @@ func scanReviewFeedback(rows rowScanner) (ReviewFeedback, error) {
 // the five, and every linked finding pk must exist.
 func (s *Store) RecordFeedback(ctx context.Context, f ReviewFeedback) (ReviewFeedback, error) {
 	if f.RunID == "" {
-		return ReviewFeedback{}, errors.New("store: RecordFeedback: empty run_id")
+		return ReviewFeedback{}, fmt.Errorf("%w: empty run_id", ErrFeedbackInvalidInput)
 	}
 	if f.TenantID == "" {
-		return ReviewFeedback{}, errors.New("store: RecordFeedback: empty tenant_id")
+		return ReviewFeedback{}, fmt.Errorf("%w: empty tenant_id", ErrFeedbackInvalidInput)
 	}
 	if f.SubmittedByUserID == 0 {
-		return ReviewFeedback{}, errors.New("store: RecordFeedback: zero submitted_by_user_id")
+		return ReviewFeedback{}, fmt.Errorf("%w: zero submitted_by_user_id", ErrFeedbackInvalidInput)
 	}
 	if f.Rating < 1 || f.Rating > 5 {
-		return ReviewFeedback{}, fmt.Errorf("store: RecordFeedback: rating %d outside 1..5", f.Rating)
+		return ReviewFeedback{}, fmt.Errorf("%w: rating %d outside 1..5", ErrFeedbackInvalidInput, f.Rating)
 	}
 	if !validFeedbackCategory(f.Category) {
-		return ReviewFeedback{}, fmt.Errorf("store: RecordFeedback: unknown category %q", f.Category)
+		return ReviewFeedback{}, fmt.Errorf("%w: unknown category %q", ErrFeedbackInvalidInput, f.Category)
 	}
-	if err := s.validateFindingPKsExist(ctx, f.FindingPKs); err != nil {
-		return ReviewFeedback{}, err
+	if err := s.validateFindingPKsInRun(ctx, f.RunID, f.FindingPKs); err != nil {
+		return ReviewFeedback{}, fmt.Errorf("%w: %v", ErrFeedbackInvalidInput, err)
 	}
 	id := uuid.NewString()
 	pks, err := encodeFindingPKs(f.FindingPKs)
