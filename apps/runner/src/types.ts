@@ -755,12 +755,21 @@ export type CallDeps = {
    // reason. Omit for the walkthrough / experts / narrator
    // (they benefit from full reasoning). See
    // https://openrouter.ai/docs/best-practices/reasoning-tokens
-   reasoning?: {
-     effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "none";
-     max_tokens?: number;
-     exclude?: boolean;
-     enabled?: boolean;
-   };
+reasoning?: {
+    effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "none";
+    max_tokens?: number;
+    exclude?: boolean;
+    enabled?: boolean;
+  };
+  // BOOP-312: model fallback array. OpenRouter tries the
+  // primary, then each entry in order on error / moderation /
+  // rate-limit / downtime. Verified to be a passthrough on
+  // `ResponsesRequest` (works on Chat AND Responses).
+  models?: string[];
+  // BOOP-312: provider-routing preferences. Forwarded to
+  // OpenRouter verbatim. Operators set these via env
+  // (BOOP_OPENROUTER_PROVIDER_*) or per-call via deps.
+  provider?: ProviderPreferences;
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
@@ -779,6 +788,27 @@ export type AggregateUsage = {
   reasoningTokens?: number;
   cost?: number;
   modelCalls?: number;
+  [key: string]: unknown;
+};
+
+// BOOP-312: provider-routing preferences. The agent SDK
+// forwards `provider` on `ResponsesRequest` to OpenRouter
+// unchanged; we only re-declare the fields operators will pin
+// from env. See
+// `node_modules/@openrouter/sdk/esm/models/providerpreferences.d.ts`
+// for the full surface.
+export type ProviderPreferences = {
+  order?: string[];
+  only?: string[];
+  ignore?: string[];
+  quantizations?: Array<"int4" | "int8" | "fp4" | "fp6" | "fp8" | "fp16" | "bf16" | string>;
+  sort?: "price" | "throughput" | "latency" | string;
+  allowFallbacks?: boolean;
+  requireParameters?: boolean;
+  dataCollection?: "allow" | "deny";
+  preferredMinThroughput?: number;
+  preferredMaxLatency?: number;
+  maxPrice?: { prompt?: number; completion?: number };
   [key: string]: unknown;
 };
 

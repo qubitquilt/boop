@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { loadConfig } from "./config.ts";
+import {
+  loadConfig,
+  parseCsvList,
+  parseProviderPreferences,
+} from "./config.ts";
 
 const validEnv = {
   PR_OWNER: "qubitquilt",
@@ -379,6 +383,86 @@ test("loadConfig honours BOOP_OPENROUTER_RETRY_BACKOFF_* overrides", () => {
   });
   assert.equal(ctx.openrouterRetryBackoffMinMs, 100);
   assert.equal(ctx.openrouterRetryBackoffMaxMs, 5_000);
+});
+
+// --- BOOP-312: provider routing + model fallback arrays -----------------
+
+test("parseCsvList returns [] for empty / unset input", () => {
+  assert.deepEqual(parseCsvList(undefined), []);
+  assert.deepEqual(parseCsvList(""), []);
+  assert.deepEqual(parseCsvList(","), []);
+  assert.deepEqual(parseCsvList("  ,  ,"), []);
+});
+
+test("parseCsvList splits on comma and trims whitespace", () => {
+  assert.deepEqual(parseCsvList("a,b,c"), ["a", "b", "c"]);
+  assert.deepEqual(parseCsvList(" a , b , c "), ["a", "b", "c"]);
+});
+
+test("parseProviderPreferences returns null when every var is unset", () => {
+  assert.equal(parseProviderPreferences({}), null);
+  assert.equal(parseProviderPreferences({ BOOP_OPENROUTER_PROVIDER_SORT: "" }), null);
+});
+
+test("parseProviderPreferences parses a full provider block", () => {
+  const out = parseProviderPreferences({
+    BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax",
+    BOOP_OPENROUTER_PROVIDER_ONLY: "anthropic",
+    BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS: "fp8,int4",
+    BOOP_OPENROUTER_PROVIDER_SORT: "price",
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "true",
+    BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION: "deny",
+  });
+  assert.deepEqual(out?.order, ["anthropic", "minimax"]);
+  assert.deepEqual(out?.only, ["anthropic"]);
+  assert.deepEqual(out?.quantizations, ["fp8", "int4"]);
+  assert.equal(out?.sort, "price");
+  assert.equal(out?.requireParameters, true);
+  assert.equal(out?.dataCollection, "deny");
+});
+
+test("parseProviderPreferences ignores non-true requireParameters", () => {
+  // Only "true" enables the gate. "1" / "yes" / "True" / etc
+  // leave the field unset; requireParameters is an opt-in
+  // (typoing the value silently flips behavior).
+  const out = parseProviderPreferences({
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "1",
+  });
+  assert.equal(out, null);
+});
+
+test("loadConfig defaults openrouterModelFallbacks to [] (BOOP-312)", () => {
+  const ctx = loadConfig(validEnv);
+  assert.deepEqual(ctx.openrouterModelFallbacks, []);
+});
+
+test("loadConfig parses BOOP_OPENROUTER_MODEL_FALLBACKS into openrouterModelFallbacks (BOOP-312)", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_OPENROUTER_MODEL_FALLBACKS:
+      "minimax/minimax-m3,anthropic/claude-sonnet-4.5",
+  });
+  assert.deepEqual(ctx.openrouterModelFallbacks, [
+    "minimax/minimax-m3",
+    "anthropic/claude-sonnet-4.5",
+  ]);
+});
+
+test("loadConfig defaults openrouterProvider to null (BOOP-312)", () => {
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.openrouterProvider, null);
+});
+
+test("loadConfig parses BOOP_OPENROUTER_PROVIDER_* into openrouterProvider (BOOP-312)", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax",
+    BOOP_OPENROUTER_PROVIDER_SORT: "throughput",
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "true",
+  });
+  assert.deepEqual(ctx.openrouterProvider?.order, ["anthropic", "minimax"]);
+  assert.equal(ctx.openrouterProvider?.sort, "throughput");
+  assert.equal(ctx.openrouterProvider?.requireParameters, true);
 });
 
 // --- Meta-review challenge/refine loop knobs -----------------------------

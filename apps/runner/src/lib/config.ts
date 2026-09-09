@@ -1,3 +1,5 @@
+import type { ProviderPreferences } from "../types.ts";
+
 // Path constants, defaults, and `loadConfig` for the runner.
 //
 // The config object is the single source of truth threaded through
@@ -157,6 +159,18 @@ export const DEFAULT_OPENROUTER_MAX_RETRIES = 3;
 export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS = 500;
 export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS = 120_000;
 
+// BOOP-312: provider-routing defaults. Operators pin them
+// without code changes by setting BOOP_OPENROUTER_*
+// env vars on the Job. The runner forwards them on every
+// callModel request as the `provider` field, where OpenRouter
+// applies them at routing time. See
+// https://openrouter.ai/docs/guides/routing/provider-selection.
+//
+// All four are optional and independent — an unset env var
+// leaves the field absent on the request (OpenRouter uses its
+// own default for that knob).
+export const DEFAULT_OPENROUTER_MODEL_FALLBACKS: string[] = [];
+
 // Meta-review challenge/refine loop knobs. The loop
 // (challenge → apply verdicts → bounded re-pass) iterates at
 // most DEFAULT_META_REVIEW_PASSES times. Fail-forward: the
@@ -244,6 +258,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS / _MAX_MS.
   openrouterRetryBackoffMinMs: number;
   openrouterRetryBackoffMaxMs: number;
+  // BOOP-312: model fallback list forwarded to the SDK
+  // wrapper. Empty when the operator hasn't pinned a
+  // chain via BOOP_OPENROUTER_MODEL_FALLBACKS.
+  openrouterModelFallbacks: string[];
+  // BOOP-312: provider-routing preferences forwarded to
+  // the SDK wrapper. Null when every field is unset
+  // (OpenRouter uses its own defaults in that case).
+  openrouterProvider: ProviderPreferences | null;
 } {
   const required = [
     "PR_OWNER",
@@ -441,7 +463,71 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_OPENROUTER_RETRY_BACKOFF_MAX_MS,
       DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS,
     ),
+    // BOOP-312: model fallback list. Operators pin a fallback
+    // chain on the Job via BOOP_OPENROUTER_MODEL_FALLBACKS
+    // (comma-separated full model ids, e.g.
+    // "anthropic/claude-sonnet-4.5,openai/gpt-5-mini").
+    // Empty by default; an entry is added only when the env
+    // var is set.
+    openrouterModelFallbacks: parseCsvList(
+      env.BOOP_OPENROUTER_MODEL_FALLBACKS,
+    ),
+    // BOOP-312: provider-routing preferences. Operators pin
+    // them on the Job via BOOP_OPENROUTER_PROVIDER_*. Each
+    // field is independent; unset means "use OpenRouter's
+    // default". See openrouter.ai/docs/guides/routing/provider-selection.
+    openrouterProvider: parseProviderPreferences(env),
   };
+}
+
+/**
+ * Parse a comma-separated list of non-empty strings. Empty
+ * input (undefined / "" / ",") yields an empty array. Whitespace
+ * around each entry is trimmed. Used for model fallback lists
+ * and provider quantization lists (BOOP-312).
+ */
+export function parseCsvList(v: string | undefined | null): string[] {
+  if (typeof v !== "string" || v === "") return [];
+  return v
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+/**
+ * Parse BOOP_OPENROUTER_PROVIDER_* env vars into the
+ * `provider` field on `ResponsesRequest`. Each var is optional
+ * and independent; an unset var leaves the field absent.
+ * Returns null when every field is unset so callers can skip
+ * the wire field entirely.
+ */
+export function parseProviderPreferences(
+  env: NodeJS.ProcessEnv,
+): ProviderPreferences | null {
+  const out: ProviderPreferences = {};
+  const order = parseCsvList(env.BOOP_OPENROUTER_PROVIDER_ORDER);
+  if (order.length > 0) out.order = order;
+  const only = parseCsvList(env.BOOP_OPENROUTER_PROVIDER_ONLY);
+  if (only.length > 0) out.only = only;
+  const ignore = parseCsvList(env.BOOP_OPENROUTER_PROVIDER_IGNORE);
+  if (ignore.length > 0) out.ignore = ignore;
+  const quantizations = parseCsvList(
+    env.BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS,
+  );
+  if (quantizations.length > 0) out.quantizations = quantizations;
+  if (
+    typeof env.BOOP_OPENROUTER_PROVIDER_SORT === "string" &&
+    env.BOOP_OPENROUTER_PROVIDER_SORT !== ""
+  ) {
+    out.sort = env.BOOP_OPENROUTER_PROVIDER_SORT;
+  }
+  if (env.BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS === "true") {
+    out.requireParameters = true;
+  }
+  if (env.BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION === "deny") {
+    out.dataCollection = "deny";
+  }
+  return Object.keys(out).length === 0 ? null : out;
 }
 
 function parsePositiveInt(v: string | undefined | null): number | null {

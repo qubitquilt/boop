@@ -11,6 +11,7 @@ import {
   runNarrator,
   parseReviewOutput,
   buildBoopPrompt,
+  parseEnvProvider,
   stripOpenRouterPrefix,
 } from "./openrouter.ts";
 import { loadConfig } from "./config.ts";
@@ -319,6 +320,45 @@ test("extractAggregateUsage maps SessionUsageTotals onto the snake_case contract
   assert.equal(out.cached_tokens, 20);
   assert.equal(out.reasoning_tokens, 10);
   assert.equal(out.cost, 0.01);
+});
+
+test("parseEnvProvider returns null when no BOOP_OPENROUTER_PROVIDER_* vars are set (BOOP-312)", () => {
+  assert.equal(parseEnvProvider({}), null);
+  assert.equal(parseEnvProvider({ OPENROUTER_API_KEY: "x" }), null);
+});
+
+test("parseEnvProvider parses BOOP_OPENROUTER_PROVIDER_ORDER as a CSV list (BOOP-312)", () => {
+  const out = parseEnvProvider({
+    BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax,openai",
+  });
+  assert.deepEqual(out?.order, ["anthropic", "minimax", "openai"]);
+});
+
+test("parseEnvProvider parses sort + requireParameters + dataCollection (BOOP-312)", () => {
+  const out = parseEnvProvider({
+    BOOP_OPENROUTER_PROVIDER_SORT: "price",
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "true",
+    BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION: "deny",
+  });
+  assert.equal(out?.sort, "price");
+  assert.equal(out?.requireParameters, true);
+  assert.equal(out?.dataCollection, "deny");
+});
+
+test("parseEnvProvider omits unset fields and treats non-true requireParameters as unset (BOOP-312)", () => {
+  const out = parseEnvProvider({
+    BOOP_OPENROUTER_PROVIDER_SORT: "price",
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "1",
+    BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION: "allow",
+  });
+  assert.deepEqual(out, { sort: "price" });
+});
+
+test("parseEnvProvider trims whitespace and skips empty entries (BOOP-312)", () => {
+  const out = parseEnvProvider({
+    BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS: " fp8 , int4 , , fp16 ",
+  });
+  assert.deepEqual(out?.quantizations, ["fp8", "int4", "fp16"]);
 });
 
 test("callOpenRouter surfaces cached and reasoning tokens when present", async () => {
@@ -813,6 +853,116 @@ test("callOpenRouter sends maxOutputTokens + max_tokens on the request", async (
   const req = sent.calls[0].request;
   assert.equal(req.maxOutputTokens, 100_000);
   assert.equal(req.max_tokens, 100_000);
+});
+
+test("callOpenRouter forwards `models` fallback array on the request (BOOP-312)", async () => {
+  // Primary + at least one fallback entry. The agent SDK
+  // forwards `models` on ResponsesRequest unchanged.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    models: ["minimax/minimax-m3", "anthropic/claude-sonnet-4.5"],
+  });
+  const req = sent.calls[0].request;
+  assert.deepEqual(req.models, ["minimax/minimax-m3", "anthropic/claude-sonnet-4.5"]);
+});
+
+test("callOpenRouter omits `models` when the array is empty (BOOP-312)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel, models: [] });
+  const req = sent.calls[0].request;
+  assert.equal("models" in req, false);
+});
+
+test("callOpenRouter omits `models` when the array has one entry (BOOP-312)", async () => {
+  // A single-entry array is equivalent to `model`; the
+  // wrapper omits the field to save wire bytes.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    models: ["minimax/minimax-m3"],
+  });
+  const req = sent.calls[0].request;
+  assert.equal("models" in req, false);
+});
+
+test("callOpenRouter forwards `provider` preferences on the request (BOOP-312)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    provider: {
+      order: ["anthropic", "minimax"],
+      quantizations: ["fp8"],
+      sort: "price",
+      requireParameters: true,
+    },
+  });
+  const req = sent.calls[0].request;
+  assert.deepEqual(req.provider.order, ["anthropic", "minimax"]);
+  assert.deepEqual(req.provider.quantizations, ["fp8"]);
+  assert.equal(req.provider.sort, "price");
+  assert.equal(req.provider.requireParameters, true);
+});
+
+test("callOpenRouter reads BOOP_OPENROUTER_MODEL_FALLBACKS env (BOOP-312)", async () => {
+  // Operator pins a fallback chain on the Job. The runner
+  // applies it to every call unless the caller overrides
+  // via `models` in deps.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...{
+      env: {
+        OPENROUTER_API_KEY: "test-key",
+        BOOP_OPENROUTER_MODEL_FALLBACKS: "minimax/minimax-m3,anthropic/claude-sonnet-4.5",
+      },
+      model: "minimax/minimax-m3",
+      log: () => {},
+      errlog: () => {},
+    },
+    callModel,
+  });
+  const req = sent.calls[0].request;
+  assert.deepEqual(req.models, [
+    "minimax/minimax-m3",
+    "anthropic/claude-sonnet-4.5",
+  ]);
+});
+
+test("callOpenRouter reads BOOP_OPENROUTER_PROVIDER_* env (BOOP-312)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    env: {
+      OPENROUTER_API_KEY: "test-key",
+      BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax",
+      BOOP_OPENROUTER_PROVIDER_SORT: "price",
+      BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "true",
+    },
+    model: "minimax/minimax-m3",
+    log: () => {},
+    errlog: () => {},
+    callModel,
+  });
+  const req = sent.calls[0].request;
+  assert.deepEqual(req.provider.order, ["anthropic", "minimax"]);
+  assert.equal(req.provider.sort, "price");
+  assert.equal(req.provider.requireParameters, true);
+});
+
+test("callOpenRouter does not set `provider` when no env var is set (BOOP-312)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const req = sent.calls[0].request;
+  assert.equal("provider" in req, false);
 });
 
 test("callOpenRouter honours an explicit maxOutputTokens override", async () => {

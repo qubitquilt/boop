@@ -24,6 +24,7 @@ export {
   STEP_CAP,
   callOpenRouter,
   extractAssistantText,
+  parseEnvProvider,
 } from "./openrouter/sdk.ts";
 export { extractUsage, extractAggregateUsage } from "./openrouter/usage.ts";
 export {

@@ -48,7 +48,7 @@ import {
 import { extractUsage, extractAggregateUsage, type AggregateUsage } from "./usage.ts";
 import { stampErrorContext } from "./telemetry.ts";
 import { estimatePromptTokensWithMeta } from "./tokens.ts";
-import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult } from "../../types.ts";
+import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult, ProviderPreferences } from "../../types.ts";
 
 // STEP_CAP is the default step cap when ctx doesn't carry
 // one. The agent SDK uses stepCountIs(STEP_CAP) as the
@@ -102,6 +102,15 @@ export async function callOpenRouter(
     // { effort: "low", exclude: true } so a reasoning model
     // doesn't spend the whole timeout thinking.
     reasoning,
+    // BOOP-312: model fallback array. OpenRouter tries each
+    // entry in order on error / moderation / rate-limit /
+    // downtime before surfacing the failure. Both `model` and
+    // `models` are valid on `ResponsesRequest`; we forward
+    // `models` when present and leave `model` as the primary.
+    models,
+    // BOOP-312: provider-routing preferences. Forwarded
+    // verbatim — OpenRouter applies them at routing time.
+    provider,
     log = () => {},
     errlog = () => {},
   } = deps;
@@ -117,6 +126,27 @@ export async function callOpenRouter(
   if (!apiKey) {
     throw new Error("callOpenRouter: OPENROUTER_API_KEY is not set");
   }
+
+  // BOOP-312: env-driven routing defaults. The runner-wide
+  // BOOP_OPENROUTER_MODEL_FALLBACKS / BOOP_OPENROUTER_PROVIDER_*
+  // env vars (parsed by loadConfig + parseProviderPreferences)
+  // become the default for every call unless the caller passes
+  // `models` / `provider` explicitly in deps. An explicit
+  // per-call `models` / `provider` overrides the env. The env
+  // path is what an operator pins on the Job; the deps path is
+  // what a test (or a future per-expert override) uses.
+  const envFallbacks = Array.isArray(env.BOOP_OPENROUTER_MODEL_FALLBACKS)
+    ? (env.BOOP_OPENROUTER_MODEL_FALLBACKS as unknown as string[])
+    : typeof env.BOOP_OPENROUTER_MODEL_FALLBACKS === "string" &&
+        env.BOOP_OPENROUTER_MODEL_FALLBACKS !== ""
+      ? env.BOOP_OPENROUTER_MODEL_FALLBACKS.split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      : [];
+  const resolvedModels =
+    Array.isArray(models) && models.length > 0 ? models : envFallbacks;
+  const envProvider = parseEnvProvider(env);
+  const resolvedProvider = provider ?? envProvider ?? undefined;
 
   // App identity sent on every outbound OpenRouter call as the
   // HTTP-Referer / X-Title / X-App-Categories headers (the
@@ -194,6 +224,17 @@ export async function callOpenRouter(
 
   const request = {
     model,
+    // BOOP-312: only set `models` when there is more than one
+    // entry — a single-entry array is equivalent to `model`
+    // and just adds bytes. The fallback chain after the primary.
+    ...(Array.isArray(resolvedModels) && resolvedModels.length > 1
+      ? { models: resolvedModels }
+      : {}),
+    // BOOP-312: provider-routing preferences (order / only /
+    // ignore / quantizations / sort / maxPrice / etc). Resolved
+    // from deps.provider, then from BOOP_OPENROUTER_PROVIDER_*
+    // env vars parsed by parseEnvProvider below.
+    ...(resolvedProvider ? { provider: resolvedProvider } : {}),
     input: [{ role: "user", content: prompt }],
     ...(system ? { instructions: system } : {}),
     // Q3 2026: cap the per-call output budget. The 2026-08-29
@@ -693,4 +734,57 @@ export function buildAppIdentity(env: Record<string, string | undefined>): {
     out.appCategories = env.OPENROUTER_APP_CATEGORIES;
   }
   return out;
+}
+
+/**
+ * Parse BOOP_OPENROUTER_PROVIDER_* env vars into the
+ * `provider` field on `ResponsesRequest`. Mirrors
+ * `config.ts` `parseProviderPreferences` but reads the env
+ * directly — `callOpenRouter` is the runtime path and
+ * receives the env as a `deps.env` fixture, not the
+ * pre-built loadConfig return value.
+ *
+ * Returns null when every field is unset so the request
+ * omits the `provider` key entirely (OpenRouter uses its
+ * own default).
+ *
+ * BOOP-312.
+ */
+export function parseEnvProvider(
+  env: Record<string, unknown>,
+): ProviderPreferences | null {
+  const csv = (v: unknown): string[] => {
+    if (Array.isArray(v)) {
+      return v.filter((s): s is string => typeof s === "string");
+    }
+    if (typeof v === "string" && v !== "") {
+      return v
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+    }
+    return [];
+  };
+  const out: ProviderPreferences = {};
+  const order = csv(env.BOOP_OPENROUTER_PROVIDER_ORDER);
+  if (order.length > 0) out.order = order;
+  const only = csv(env.BOOP_OPENROUTER_PROVIDER_ONLY);
+  if (only.length > 0) out.only = only;
+  const ignore = csv(env.BOOP_OPENROUTER_PROVIDER_IGNORE);
+  if (ignore.length > 0) out.ignore = ignore;
+  const quantizations = csv(env.BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS);
+  if (quantizations.length > 0) out.quantizations = quantizations;
+  if (
+    typeof env.BOOP_OPENROUTER_PROVIDER_SORT === "string" &&
+    env.BOOP_OPENROUTER_PROVIDER_SORT !== ""
+  ) {
+    out.sort = env.BOOP_OPENROUTER_PROVIDER_SORT;
+  }
+  if (env.BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS === "true") {
+    out.requireParameters = true;
+  }
+  if (env.BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION === "deny") {
+    out.dataCollection = "deny";
+  }
+  return Object.keys(out).length === 0 ? null : out;
 }
