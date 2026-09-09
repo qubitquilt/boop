@@ -30,6 +30,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { serializeExpertFailure } from "../src/lib/openrouter/sdk.ts";
 import type {
   ArtifactRecorder,
   ArtifactSummary,
@@ -334,23 +335,37 @@ export async function writeArtifact(
   // string the SDK returned. The placeholder summary
   // already surfaces these in the body; the artifact gives
   // the same data without re-running.
+  //
+  // BOOP-313: two-file split. `expert-failures.json` stays
+  // the lightweight dashboard-facing summary (additive
+  // fields only — backward compatible with the pre-BOOP-313
+  // shape). `expert-failures-detail.json` carries the full
+  // structured payload from serializeExpertFailure:
+  // statusCode, contentType, body (≤2 KB), raw (≤4 KB),
+  // durationMs, stackDetail, retryAfterMs. The dashboard
+  // reads the summary file; an operator chasing a failure
+  // opens the detail file.
   if (
     Array.isArray(meta.expertFailures) &&
     meta.expertFailures.length > 0
   ) {
+    const summaries = meta.expertFailures.map((f) => ({
+      name: f?.name || "(unnamed)",
+      error:
+        f?.err instanceof Error
+          ? { message: f.err.message, name: f.err.name }
+          : String(f?.err ?? "(unknown)"),
+    }));
     await writeJson(
       path.join(outDir, "expert-failures.json"),
-      meta.expertFailures.map((f) => ({
-        name: f?.name || "(unnamed)",
-        // Serialize the error so the artifact is JSON-readable.
-        // Errors carry a non-enumerable message + stack; capture
-        // both into the artifact but keep the JSON shape
-        // machine-readable.
-        error:
-          f?.err instanceof Error
-            ? { message: f.err.message, name: f.err.name }
-            : String(f?.err ?? "(unknown)"),
-      })),
+      summaries,
+    );
+    const details = meta.expertFailures.map((f) =>
+      serializeExpertFailure(f?.name || "(unnamed)", f?.err),
+    );
+    await writeJson(
+      path.join(outDir, "expert-failures-detail.json"),
+      details,
     );
   }
 

@@ -570,6 +570,155 @@ function wrapSdkError(err: unknown, startedAt: number): Error & {
   return wrappedErr;
 }
 
+// BOOP-313: stable, JSON-safe shape for the on-disk artifact.
+// Every field is optional except message + name; the wrapped
+// SDK Error from wrapSdkError carries the full set, a plain
+// Error carries only message + name + stack, and a non-Error
+// throw (string or arbitrary value) coerces to message.
+// The schema version pin lets the dashboard ingest the file
+// without coordination when the shape evolves.
+export type SerializedExpertFailure = {
+  schema: "boop-expert-failure/v1";
+  name: string;
+  error: {
+    message: string;
+    name: string;
+    statusCode?: number;
+    contentType?: string;
+    body?: string;
+    durationMs?: number;
+    raw?: string;
+    stackDetail?: string;
+    retryAfterMs?: number;
+  };
+};
+
+const SERIALIZED_BODY_CAP = 2_000;
+const SERIALIZED_RAW_CAP = 4_000;
+
+/**
+ * Parse the SDK's `headers` field for `Retry-After` /
+ * `retry-after-ms` and return ms. The SDK attaches a real
+ * Headers instance to its PaymentRequiredResponseError,
+ * TooManyRequestsResponseError, and the OpenRouterError base
+ * class; `wrapSdkError` does not currently read headers, so
+ * the helper pulls them from the raw thrown value here.
+ */
+function parseRetryAfterMs(headers: unknown): number | null {
+  if (
+    !headers ||
+    typeof headers !== "object" ||
+    typeof (headers as { get?: unknown }).get !== "function"
+  ) {
+    return null;
+  }
+  const h = headers as { get(name: string): string | null };
+  const ms = h.get("retry-after-ms");
+  if (ms) {
+    const n = Number(ms);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  const sec = h.get("retry-after");
+  if (sec) {
+    const n = Number(sec);
+    if (Number.isFinite(n) && n >= 0) return Math.ceil(n * 1000);
+    const d = Date.parse(sec);
+    if (Number.isFinite(d)) {
+      const delta = d - Date.now();
+      if (delta > 0) return delta;
+    }
+  }
+  return null;
+}
+
+/**
+ * Serialize a thrown value from a failed expert (or any SDK
+ * call) into a JSON-safe object the runner writes to the
+ * on-disk artifact.
+ *
+ * Handles three shapes:
+ *   - The wrapped SDK Error from wrapSdkError (carries
+ *     statusCode, errorContentType, errorBody, durationMs,
+ *     raw, stackDetail, and the SDK's `headers`).
+ *   - A plain Error (only message + name + stack).
+ *   - A non-Error throw (string or arbitrary value, coerced).
+ *
+ * Truncation caps (body ≤ 2 KB, raw ≤ 4 KB) keep the artifact
+ * bounded; a 1 MB+ raw SDK error string is rare but possible
+ * (the streaming SDK sometimes embeds the full request body).
+ *
+ * BOOP-313.
+ */
+export function serializeExpertFailure(
+  expertName: string,
+  thrown: unknown,
+): SerializedExpertFailure {
+  const out: SerializedExpertFailure = {
+    schema: "boop-expert-failure/v1",
+    name: expertName,
+    error: { message: "(unknown error)", name: "Error" },
+  };
+  // An Error (the wrapped SDK shape, or a plain Error) — pull
+  // every known field off it. The `instanceof Error` check
+  // matches both the wrapped SDK Error from wrapSdkError and
+  // a plain Error thrown by third-party overrides.
+  if (thrown instanceof Error) {
+    out.error.message = thrown.message;
+    out.error.name = thrown.name;
+    const t = thrown as unknown as {
+      statusCode?: unknown;
+      contentType?: unknown;
+      errorBody?: unknown;
+      errorContentType?: unknown;
+      durationMs?: unknown;
+      raw?: unknown;
+      stackDetail?: unknown;
+      headers?: unknown;
+    };
+    if (typeof t.statusCode === "number") out.error.statusCode = t.statusCode;
+    if (typeof t.contentType === "string") out.error.contentType = t.contentType;
+    else if (typeof t.errorContentType === "string") {
+      out.error.contentType = t.errorContentType;
+    }
+    if (typeof t.errorBody === "string") {
+      out.error.body =
+        t.errorBody.length > SERIALIZED_BODY_CAP
+          ? t.errorBody.slice(0, SERIALIZED_BODY_CAP) + "...(truncated)"
+          : t.errorBody;
+    }
+    if (typeof t.durationMs === "number") out.error.durationMs = t.durationMs;
+    if (typeof t.raw === "string") {
+      out.error.raw =
+        t.raw.length > SERIALIZED_RAW_CAP
+          ? t.raw.slice(0, SERIALIZED_RAW_CAP) + "...(truncated)"
+          : t.raw;
+    }
+    if (typeof t.stackDetail === "string") out.error.stackDetail = t.stackDetail;
+    else if (typeof t.stack === "string") {
+      out.error.stackDetail = t.stack.split("\n").slice(0, 5).join("\n");
+    }
+    const retryAfter = parseRetryAfterMs(t.headers);
+    if (retryAfter !== null) out.error.retryAfterMs = retryAfter;
+  } else if (typeof thrown === "string") {
+    out.error.message = thrown;
+  } else if (thrown && typeof thrown === "object") {
+    // Non-Error objects (e.g. `{ reason: ... }`). JSON is more
+    // useful than String(x) which returns "[object Object]".
+    try {
+      const json = JSON.stringify(thrown);
+      out.error.message =
+        json && json.length > SERIALIZED_BODY_CAP
+          ? json.slice(0, SERIALIZED_BODY_CAP) + "...(truncated)"
+          : json;
+    } catch {
+      out.error.message = "[unserialisable object]";
+    }
+  } else if (thrown !== null && thrown !== undefined) {
+    out.error.message = String(thrown);
+  }
+  return out;
+}
+
 /**
  * Pull the assistant text out of the SDK response.
  *

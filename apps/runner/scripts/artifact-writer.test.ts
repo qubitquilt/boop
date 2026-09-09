@@ -194,6 +194,147 @@ test("writeArtifact: emits expert-failures.json when meta.expertFailures is non-
   }
 });
 
+// BOOP-313: expert-failures.json is the lightweight dashboard
+// view (kept backward-compatible). The full structured payload
+// — statusCode, body, contentType, raw, durationMs, retryAfterMs,
+// stackDetail — lands in expert-failures-detail.json so an
+// operator chasing a 402/5xx failure can see the upstream
+// provider's actual error string.
+test("writeArtifact: emits expert-failures-detail.json with full SDK structured detail (BOOP-313)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    const wrapped = Object.assign(
+      new Error("OpenRouter completion failed (402): in_flight_budget_exhausted"),
+      {
+        statusCode: 402,
+        errorContentType: "application/json",
+        errorBody: '{"error":{"message":"in_flight_budget_exhausted"},"retryAfterMs":120000}',
+        durationMs: 30_123,
+        raw: '{"id":"req-abc","error":{"code":"in_flight_budget_exhausted"}}',
+        stackDetail:
+          "Error: OpenRouter completion failed (402)\n    at sdk.ts:443\n    at orchestrator.ts:84",
+      },
+    );
+    wrapped.name = "PaymentRequiredResponseError";
+    const headers = new Headers();
+    headers.set("retry-after", "120");
+    (wrapped as { headers?: Headers }).headers = headers;
+    const expertFailures = [
+      { name: "scenario-walk", err: wrapped },
+    ];
+    await writeArtifact(
+      fixtureMeta(outDir, { expertFailures }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const detail = JSON.parse(
+      await fs.readFile(path.join(outDir, "expert-failures-detail.json"), "utf8"),
+    );
+    assert.equal(detail.length, 1);
+    assert.equal(detail[0].schema, "boop-expert-failure/v1");
+    assert.equal(detail[0].name, "scenario-walk");
+    assert.equal(detail[0].error.statusCode, 402);
+    assert.equal(detail[0].error.contentType, "application/json");
+    assert.equal(
+      detail[0].error.body,
+      '{"error":{"message":"in_flight_budget_exhausted"},"retryAfterMs":120000}',
+    );
+    assert.equal(detail[0].error.durationMs, 30_123);
+    assert.match(detail[0].error.raw, /in_flight_budget_exhausted/);
+    assert.equal(detail[0].error.retryAfterMs, 120_000);
+    assert.equal(detail[0].error.name, "PaymentRequiredResponseError");
+    assert.match(detail[0].error.stackDetail, /sdk\.ts:443/);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: expert-failures-detail.json handles non-Error throws (BOOP-313)", async () => {
+  // The dispatch code uses `instanceof Error` checks on thrown
+  // values, but JS allows `throw "string"` and `throw { ... }`.
+  // serializeExpertFailure must not throw on these — it
+  // coerces to {message: String(x), name: "Error"}.
+  const outDir = await freshOutDir();
+  try {
+    const expertFailures = [
+      { name: "string-thrower", err: "just a string" },
+      { name: "obj-thrower", err: { reason: "no error class here" } },
+      { name: "num-thrower", err: 42 },
+      { name: "null-thrower", err: null },
+    ];
+    await writeArtifact(
+      fixtureMeta(outDir, { expertFailures }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const detail = JSON.parse(
+      await fs.readFile(path.join(outDir, "expert-failures-detail.json"), "utf8"),
+    );
+    assert.equal(detail.length, 4);
+    assert.equal(detail[0].error.message, "just a string");
+    // Non-Error objects serialize via JSON.stringify so the
+    // shape survives into the artifact (was "[object Object]"
+    // pre-BOOP-313).
+    assert.equal(detail[1].error.message, '{"reason":"no error class here"}');
+    assert.equal(detail[2].error.message, "42");
+    assert.equal(detail[3].error.message, "(unknown error)");
+    // No SDK fields on a non-Error throw.
+    for (const d of detail) {
+      assert.equal(d.error.statusCode, undefined);
+      assert.equal(d.error.body, undefined);
+    }
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: omits expert-failures-detail.json when meta.expertFailures is empty (BOOP-313)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, { expertFailures: [] }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    await assert.rejects(
+      fs.readFile(path.join(outDir, "expert-failures-detail.json"), "utf8"),
+      /ENOENT/,
+    );
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
 test("writeArtifact: omits expert-failures.json when meta.expertFailures is empty", async () => {
   const outDir = await freshOutDir();
   try {

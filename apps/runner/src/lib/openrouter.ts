@@ -25,6 +25,8 @@ export {
   callOpenRouter,
   extractAssistantText,
   parseEnvProvider,
+  serializeExpertFailure,
+  type SerializedExpertFailure,
 } from "./openrouter/sdk.ts";
 export { extractUsage, extractAggregateUsage } from "./openrouter/usage.ts";
 export {

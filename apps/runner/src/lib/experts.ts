@@ -34,6 +34,7 @@
 import {
   callOpenRouter,
   emptyTelemetry,
+  serializeExpertFailure,
   stripOpenRouterPrefix,
   readWithRetry,
 } from "./openrouter.ts";
@@ -684,15 +685,18 @@ async function writeDispatchSnapshot(deps: Deps, snapshot: DispatchSnapshot): Pr
     // Errors don't survive JSON.stringify (message/stack are
     // non-enumerable → the file records `err: {}` and the
     // retry-triage reads back "[object Object]"). Replacer
-    // flattens Error instances into `{name, message, stack}`
-    // so the failure evidence stays actionable on disk.
+    // flattens every Error in the snapshot via
+    // serializeExpertFailure (BOOP-313) so the full SDK
+    // structured detail — statusCode, body, contentType,
+    // raw, durationMs, retryAfterMs — survives to disk.
+    // A retried run sees the same shape it would have seen
+    // on the fresh attempt, so triage stays consistent.
     await deps.fs.writeFile(
       path,
-      JSON.stringify(snapshot, (_k, v) =>
-        v instanceof Error
-          ? { name: v.name, message: v.message, stack: v.stack }
-          : v,
-      ),
+      JSON.stringify(snapshot, (_k, v) => {
+        if (v instanceof Error) return serializeExpertFailure("(snapshot)", v).error;
+        return v;
+      }),
       { mode: 0o600 },
     );
   } catch (err) {
