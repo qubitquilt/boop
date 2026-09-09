@@ -263,6 +263,23 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
             "writing the review. The walkthrough + findings are still your source " +
             "material for synthesis; the tools are for verification, not discovery.",
           "",
+          // BOOP-316: the 2026-09-09 higharc/canon#1 run measured the
+          // narrator at 23 tool calls / 420 s re-reading the same
+          // files the experts had already grounded (35% of the run's
+          // wall time). The finding bodies carry the experts' own
+          // verification evidence; reconciliation needs spot-checks,
+          // not a re-run.
+          "The skill findings were produced by experts who already " +
+            "verified them with tool calls — each finding's body " +
+            "carries that evidence (build/test output, probes, " +
+            "upstream citations). Do NOT re-run their verification: " +
+            "no test suites, builds, or live probes of claims that " +
+            "already cite results. Spot-check only what you must to " +
+            "reconcile — a finding's line numbers against the " +
+            "post-diff file, and any two findings that contradict " +
+            "each other. Spend your tool budget on reconciliation, " +
+            "then write the review.",
+          "",
         ].join("\n"),
     "",
     "---",

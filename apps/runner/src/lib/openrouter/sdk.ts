@@ -874,8 +874,8 @@ export { callModel };
 // shape.
 
 /**
- * Pull the BoopPr app identity (HTTP-Referer, X-Title,
- * X-App-Categories) out of the env the runner Job was launched
+ * Pull the BoopPr app identity (HTTP-Referer, X-OpenRouter-Title,
+ * X-OpenRouter-Categories) out of the env the runner Job was launched
  * with and shape it into the SDKOptions the @openrouter/sdk
  * constructor expects.
  *
@@ -886,7 +886,7 @@ export { callModel };
  *
  * Empty / unset values are dropped so a half-configured
  * cluster (e.g. one that overrode the title but not the
- * referer) does not ship a blank `X-Title` header — the
+ * referer) does not ship a blank `X-OpenRouter-Title` header — the
  * SDK treats "" and undefined differently for these fields
  * (`encodeSimple` will still emit an empty HTTP-Referer
  * header, which OpenRouter flags as malformed in some

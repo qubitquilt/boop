@@ -3428,3 +3428,21 @@ test("callOpenRouter omits the reasoning key when deps.reasoning is unset", asyn
   const request = fake.sent.calls[0].request;
   assert.equal("reasoning" in request, false);
 });
+
+test("buildBoopPrompt carries the reconcile-don't-re-run guidance (BOOP-316)", async () => {
+  // The 2026-09-09 higharc/canon#1 run measured the narrator at 23
+  // tool calls / 420 s re-reading files the experts had already
+  // grounded. The tools-on prompt must pin the narrator to
+  // spot-checks over re-verification.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
+  for (const marker of [
+    "Do NOT re-run their verification",
+    "no test suites, builds, or live probes",
+    "Spot-check only what you must",
+  ]) {
+    assert.ok(prompt.includes(marker), `prompt missing BOOP-316 marker: ${marker}`);
+  }
+});

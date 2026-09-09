@@ -535,6 +535,20 @@ async function main() {
   if (!env.OPENROUTER_MODEL) env.OPENROUTER_MODEL = "minimax/minimax-m3";
   if (args.model) env.OPENROUTER_MODEL = args.model;
 
+  // App identity defaults (mirror the chart's values.yaml). A
+  // local shell exports none of the OPENROUTER_* identity vars —
+  // only the cluster's boop-config pins them — so without these
+  // buildAppIdentity drops the headers and OpenRouter records
+  // the run with app_id: null (anonymous, invisible in
+  // rankings). The env wins when the operator overrides.
+  if (!env.OPENROUTER_HTTP_REFERER) {
+    env.OPENROUTER_HTTP_REFERER = "https://qubitquilt.dev/boop";
+  }
+  if (!env.OPENROUTER_APP_TITLE) env.OPENROUTER_APP_TITLE = "BoopPr";
+  if (!env.OPENROUTER_APP_CATEGORIES) {
+    env.OPENROUTER_APP_CATEGORIES = "cloud-agent";
+  }
+
   // Preflight (status.ts): confirm keys + skill mount, and show
   // the model + temperature each call site resolved to, with the
   // layer that decided it (env > agents.yaml > global default).

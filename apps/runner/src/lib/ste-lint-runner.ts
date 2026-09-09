@@ -68,6 +68,15 @@ export const POLISHER_NO_IMPROVEMENT_MARKER =
 // on a model that never returned parseable output.
 export const POLISHER_MAX_CONSECUTIVE_FAILURES = 2;
 
+// BOOP-316: small-drift budget. When the draft starts at ≤ 2
+// violations the loop gets 2 iterations, not ctx.steMaxIterations.
+// The 2026-09-09 higharc/canon#1 run spent 4 polisher calls (one a
+// full 60s timeout) to end at the same drift it started with —
+// for a one-surface rewrite, two attempts is the useful signal;
+// beyond that the model is rewriting the same prose.
+export const POLISHER_SMALL_DRIFT = 2;
+export const POLISHER_SMALL_DRIFT_MAX_ITERATIONS = 2;
+
 export type SteLintRunResult = {
   // The best review seen across the loop. Always populated
   // when the loop ran at least once; when the loop skipped
@@ -253,6 +262,14 @@ export async function runSteLint(
   let current = review;
   let bestReview = review;
   let bestDrift = countDrift(review);
+  // BOOP-316: the loop budget. Small-drift drafts (≤ 2 violations)
+  // get at most POLISHER_SMALL_DRIFT_MAX_ITERATIONS attempts —
+  // see the constant's comment for the measured evidence. Normal
+  // drift keeps the operator's steMaxIterations.
+  const loopBudget =
+    bestDrift <= POLISHER_SMALL_DRIFT
+      ? Math.min(POLISHER_SMALL_DRIFT_MAX_ITERATIONS, maxIterations)
+      : maxIterations;
   let prevDrift = bestDrift;
   let plateau = 0;
   let consecutiveFailures = 0;
@@ -274,7 +291,7 @@ export async function runSteLint(
     };
   }
 
-  for (let i = 1; i <= maxIterations; i++) {
+  for (let i = 1; i <= loopBudget; i++) {
     // Use the same surface prefix the mechanical stage uses
     // ("narrate") so a finding at "narrate.summary" stays
     // pinned to the same label across the run log + the

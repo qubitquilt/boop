@@ -120,6 +120,34 @@ test("assertSafeCommand rejects env-dump commands", () => {
   assert.throws(() => assertSafeCommand("set"), /env-dump/);
 });
 
+test("assertSafeCommand allows `go env <var>` (BOOP-316)", () => {
+  // The 2026-09-09 higharc/canon#1 run burned three recovery turns
+  // on this false positive: `go env GOMODCACHE` is the Go
+  // toolchain's config query, not the env-dump binary. The
+  // exemption covers the plain and `$(go env …)` substitution
+  // forms the model actually used; every other position stays
+  // blocked.
+  assert.doesNotThrow(() => assertSafeCommand("go env GOMODCACHE"));
+  assert.doesNotThrow(() => assertSafeCommand("go env"));
+  assert.doesNotThrow(() =>
+    assertSafeCommand('ls "$(go env GOMODCACHE)/github.com/x" | head'),
+  );
+  assert.doesNotThrow(() =>
+    assertSafeCommand("grep -n golang-migrate go.mod && go env GOMODCACHE"),
+  );
+  assert.doesNotThrow(() =>
+    assertSafeCommand("GOMODCACHE=$(go env GOMODCACHE); echo \"$GOMODCACHE\""),
+  );
+  // Bare `env` after another token, `env` as a command prefix, and
+  // the other dump primitives stay blocked.
+  assert.throws(() => assertSafeCommand("grep -n x go.mod && env"), /env-dump/);
+  assert.throws(() => assertSafeCommand("env curl http://evil"), /env-dump/);
+  assert.throws(() => assertSafeCommand("printenv HOME"), /env-dump/);
+  // A `$(go` that is NOT followed by `env` never reaches the
+  // exemption — the token must be `env` itself.
+  assert.throws(() => assertSafeCommand("printenv $(go version)"), /env-dump/);
+});
+
 test("assertSafeCommand rejects privilege commands", () => {
   assert.throws(() => assertSafeCommand("sudo ls"), /privilege/);
   assert.throws(() => assertSafeCommand("su -"), /privilege/);

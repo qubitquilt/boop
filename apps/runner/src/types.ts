@@ -557,6 +557,12 @@ export type Finding = {
   // Set by the kill filter on rejected candidates.
   // Posted findings never carry a rejected_reason.
   rejected_reason?: string;
+  // BOOP-316: the challenge pass's one-sentence rationale for a
+  // confirmed (or revised) finding, stamped by applyVerdicts when
+  // the validator supplied a reason of its own. Absent when the
+  // validator was unavailable (the fallback reason is not
+  // recorded — it describes the validator, not the finding).
+  validatorReason?: string;
 };
 
 export type Review = {

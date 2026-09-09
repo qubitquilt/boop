@@ -398,8 +398,8 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// and passes the populated subset
 							// to new OpenRouter({...}) so every
 							// outbound call carries the BoopPr
-							// HTTP-Referer / X-Title /
-							// X-App-Categories headers. Empty
+ 							// HTTP-Referer / X-OpenRouter-Title /
+ 							// X-OpenRouter-Categories headers. Empty
 							// values land as empty env vars;
 							// buildAppIdentity drops them so a
 							// half-configured cluster does not

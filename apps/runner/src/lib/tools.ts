@@ -139,7 +139,8 @@ function assertSafeCommand(cmd: unknown): void {
   }
   const tokens = tokenizeForGuard(cmd);
   const lower = cmd.toLowerCase();
-  for (const t of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
     const blockedNetwork = tokenMatchesDenylist(t, NETWORK_TOKENS);
     if (blockedNetwork) {
       throw new Error(`run_command: blocked network primitive '${blockedNetwork}'`);
@@ -148,7 +149,20 @@ function assertSafeCommand(cmd: unknown): void {
     if (SECRET_TOKENS.some((s) => l.includes(s.toLowerCase()))) {
       throw new Error(`run_command: blocked secret reference '${t}'`);
     }
-    const blockedEnv = tokenMatchesDenylist(t, ENV_DUMP_TOKENS);
+    // BOOP-316: `go env <var>` is the Go toolchain's config query,
+    // not the env-dump binary. The 2026-09-09 higharc/canon#1 run
+    // burned three recovery turns on this false positive (the model
+    // needed GOMODCACHE to inspect an upstream dependency, in
+    // `go env X` and `$(go env X)` substitution forms). The child
+    // env execFile passes carries only PATH/HOME/NODE_ENV, so `env`
+    // anywhere reveals nothing anyway — the exemption stays narrow
+    // regardless: the token `env` whose predecessor is `go` (plain
+    // or closing a `$(go` substitution). Bare `env`, `env <cmd>`,
+    // and every other position stay blocked.
+    const prev = i > 0 ? (tokens[i - 1] ?? "").toLowerCase() : "";
+    const envMatch = tokenMatchesDenylist(t, ENV_DUMP_TOKENS);
+    const goEnvExempt = prev === "go" || prev.endsWith("$(go");
+    const blockedEnv = envMatch && !goEnvExempt ? envMatch : null;
     if (blockedEnv) {
       throw new Error(`run_command: blocked env-dump command '${blockedEnv}'`);
     }

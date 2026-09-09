@@ -33,15 +33,12 @@
 # changes that ArgoCD should sync.
 
 walkthrough:
-  model: deepseek/deepseek-v4-flash-0731
   temperature: 0.2
 
 narrator:
-  model: z-ai/glm-5.2
   temperature: 0.3
 
 ste_polisher:
-  model: deepseek/deepseek-v4-flash-0731
   temperature: 0.1
 
 experts:
@@ -50,32 +47,26 @@ experts:
   # the roster) and earns the per-call cost on the bug-scenario
   # trace work.
   regression-hunter:
-    model: z-ai/glm-5.2
     temperature: 0.2
 
   # Reasoning-class but ~3x cheaper than GLM-5.2. Reads fixtures
   # and reports against the actual scenario; structured reasoning
   # matters more than synthesis quality here.
   test-quality:
-    model: tencent/hy3
     temperature: 0.2
 
   # Same profile as test-quality: threading + race conditions
   # + silent-fallback audit.
   error-handling:
-    model: tencent/hy3
     temperature: 0.2
 
   # Mechanical lenses — naming, structure, idioms. Cheapest
   # model is fine; reasoning burns tokens for no quality gain.
   design-pattern:
-    model: deepseek/deepseek-v4-flash-0731
     temperature: 0.3
 
   api-design:
-    model: deepseek/deepseek-v4-flash-0731
     temperature: 0.3
 
   readability:
-    model: deepseek/deepseek-v4-flash-0731
     temperature: 0.3

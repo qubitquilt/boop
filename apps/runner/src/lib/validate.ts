@@ -40,6 +40,16 @@ const VALIDATE_TIMEOUT_MS = 120_000;
 const VALIDATE_MAX_FINDINGS = 40;
 const VALIDATE_MAX_BODY_CHARS = 500;
 
+// BOOP-316: per-expert stream-digest evidence caps. The digests
+// live at <streamsDir>/<expert>/<expert>.summary.md (BOOP-315);
+// the validator gets the head of each (tool calls + their results)
+// so its verdicts ground in the expert's actual tool results
+// instead of rubber-stamping well-written bodies. The 2026-09-09
+// higharc/canon#1 run: 10/10 unconditional confirms = 378 events
+// of spend with zero recorded rationale.
+const VALIDATE_EVIDENCE_CHARS = 2_000;
+const VALIDATE_EVIDENCE_MAX_EXPERTS = 3;
+
 export const VALIDATOR_FALLBACK_REASON = "validator unavailable";
 
 // validateFindings is the production validator. Mechanical
@@ -107,6 +117,41 @@ async function mechanicalPass(
   return { kept, mechanicallyRejected };
 }
 
+// loadExpertEvidence reads the dispatched experts' stream digests
+// (BOOP-315 artifacts) for the challenge prompt. Best-effort: any
+// read failure (streams disabled, missing file, corrupt bytes)
+// contributes nothing — the challenge runs on bodies alone, the
+// pre-BOOP-316 behaviour.
+async function loadExpertEvidence(
+  experts: readonly string[],
+  deps: Deps,
+): Promise<Record<string, string>> {
+  const streamsDir = (deps as { streamsDir?: string }).streamsDir;
+  const runId = (deps as { runId?: string }).runId;
+  const fs = deps.fs;
+  if (!streamsDir || !runId || !fs || typeof fs.readFile !== "function") {
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const expert of experts.slice(0, VALIDATE_EVIDENCE_MAX_EXPERTS)) {
+    if (!expert) continue;
+    try {
+      const raw = await fs.readFile(
+        `${streamsDir}/${expert}/${expert}.summary.md`,
+        "utf8",
+      );
+      const text = String(raw || "");
+      if (text.trim()) {
+        out[expert] = text.slice(0, VALIDATE_EVIDENCE_CHARS);
+      }
+    } catch {
+      // Digest missing (stage didn't stream, or the run is on an
+      // older artifact) — skip silently.
+    }
+  }
+  return out;
+}
+
 // llmPass challenges the surviving findings in one chat
 // completion. Any failure → all confirmed (fail forward).
 async function llmPass(
@@ -124,7 +169,11 @@ async function llmPass(
   const callOpenRouterFn =
     deps.callOpenRouter ||
     (await import("./openrouter.ts")).callOpenRouter;
-  const prompt = buildValidatePrompt(findings);
+  // BOOP-316: ground the challenge in the experts' own tool
+  // results when their stream digests are on disk.
+  const experts = [...new Set(findings.map((f) => f.expert).filter(Boolean))];
+  const evidence = await loadExpertEvidence(experts, deps);
+  const prompt = buildValidatePrompt(findings, evidence);
   let text = "";
   try {
     const callResult = await callOpenRouterFn(prompt, {
@@ -168,7 +217,10 @@ async function llmPass(
   return [...parsed, ...defaults];
 }
 
-export function buildValidatePrompt(findings: Finding[]): string {
+export function buildValidatePrompt(
+  findings: Finding[],
+  evidence: Record<string, string> = {},
+): string {
   const rows = findings
     .slice(0, VALIDATE_MAX_FINDINGS)
     .map((f, i) => {
@@ -185,6 +237,13 @@ export function buildValidatePrompt(findings: Finding[]): string {
         `body: ${body}`,
       ].join("\n");
     })
+    .join("\n\n");
+  // BOOP-316: the dispatched experts' stream digests. Each shows
+  // what the expert actually did (tool calls, results, reasoning)
+  // — use it to judge whether a finding's claim is grounded, not
+  // just well-written.
+  const evidenceBlocks = Object.entries(evidence)
+    .map(([expert, digest]) => `### ${expert}\n\n${digest}`)
     .join("\n\n");
   return [
     "# Task",
@@ -223,6 +282,9 @@ export function buildValidatePrompt(findings: Finding[]): string {
     "- One verdict per finding id. Do not invent ids.",
     "- Use \"revised\" only when the finding is real but the",
     "  severity changes; include the new severity.",
+    "- Always give a reason: it is recorded on the finding",
+    "  (BOOP-316), so an operator can audit WHY the challenge",
+    "  pass confirmed it. Challenge, do not rubber-stamp.",
     "- Be skeptical but fair: an empty verdict list is worse",
     "  than a wrong one — challenge, do not rubber-stamp.",
     "- The JSON object is the entire response. No preamble.",
@@ -230,6 +292,9 @@ export function buildValidatePrompt(findings: Finding[]): string {
     "# Findings",
     "",
     rows,
+    ...(evidenceBlocks
+      ? ["", "# Expert verification evidence (BOOP-315 stream digests)", "", evidenceBlocks]
+      : []),
   ].join("\n");
 }
 
@@ -303,7 +368,15 @@ export function applyVerdicts(
     const f = raw as Finding;
     const v = byId.get(f.id);
     if (!v || v.verdict === "confirmed") {
-      kept.push(f);
+      // BOOP-316: record the challenge pass's own rationale on
+      // confirmed findings so findings.json shows WHY each one
+      // survived. The fallback reason describes the validator
+      // (unavailable), not the finding — never record it.
+      kept.push(
+        v?.reason && v.reason !== VALIDATOR_FALLBACK_REASON
+          ? { ...f, validatorReason: v.reason }
+          : f,
+      );
       continue;
     }
     if (v.verdict === "rejected") {
@@ -320,9 +393,14 @@ export function applyVerdicts(
         ...f,
         severity: v.severity,
         body: `${f.body}\n\n(severity revised by challenge pass: ${f.severity} → ${v.severity}${v.reason ? ` — ${v.reason}` : ""})`,
+        ...(v.reason ? { validatorReason: v.reason } : {}),
       });
     } else {
-      kept.push(f);
+      kept.push(
+        v.reason && v.reason !== VALIDATOR_FALLBACK_REASON
+          ? { ...f, validatorReason: v.reason }
+          : f,
+      );
     }
   }
   return { kept, rejected, revised };

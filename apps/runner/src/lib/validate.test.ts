@@ -228,3 +228,89 @@ test("defaultValidateFindings returns [] for an empty findings list", async () =
   const verdicts = await defaultValidateFindings([], baseCtx(), { log: () => {} });
   assert.deepEqual(verdicts, []);
 });
+
+// --- BOOP-316: validator evidence feed + rationale recording -------------
+
+test("buildValidatePrompt appends expert stream digests when evidence is given", () => {
+  const prompt = buildValidatePrompt([finding()], {
+    "error-handling": "# error-handling — stream summary\n\n### `go test` — 401ms",
+  });
+  assert.match(prompt, /Expert verification evidence/);
+  assert.match(prompt, /### error-handling/);
+  assert.match(prompt, /`go test` — 401ms/);
+  // No evidence → the section is omitted entirely (pre-BOOP-316 shape).
+  const bare = buildValidatePrompt([finding()]);
+  assert.equal(bare.includes("Expert verification evidence"), false);
+});
+
+test("applyVerdicts records validatorReason on confirmed findings, never the fallback", () => {
+  const f1 = finding({ id: "F-1" });
+  const f2 = finding({ id: "F-2" });
+  const f3 = finding({ id: "F-3" });
+  const out = applyVerdicts([f1, f2, f3], [
+    { id: "F-1", verdict: "confirmed", reason: "matches the guard's own test at line 88" },
+    { id: "F-2", verdict: "confirmed", reason: VALIDATOR_FALLBACK_REASON },
+    { id: "F-3", verdict: "confirmed" },
+  ]);
+  const byId = new Map(out.kept.map((f) => [f.id, f]));
+  assert.equal(byId.get("F-1")?.validatorReason, "matches the guard's own test at line 88");
+  assert.equal(byId.get("F-2")?.validatorReason, undefined, "fallback reason must not be recorded");
+  assert.equal(byId.get("F-3")?.validatorReason, undefined, "no reason → no field");
+});
+
+test("applyVerdicts stamps validatorReason on revised findings alongside the body note", () => {
+  const out = applyVerdicts([finding({ id: "F-1", severity: "blocking" })], [
+    { id: "F-1", verdict: "revised", severity: "follow-up", reason: "CLI exit code, not a merge gate" },
+  ]);
+  assert.equal(out.revised, 1);
+  assert.equal(out.kept[0]?.validatorReason, "CLI exit code, not a merge gate");
+  assert.match(out.kept[0]?.body || "", /severity revised by challenge pass/);
+});
+
+test("defaultValidateFindings includes expert digests from deps.streamsDir in the challenge prompt", async () => {
+  // Wire the streams dep the same way the runtime does (BOOP-315)
+  // and capture the prompt the fake callModel receives.
+  const prompts: string[] = [];
+  const deps = {
+    env: { OPENROUTER_API_KEY: "k" } as { OPENROUTER_API_KEY: string },
+    log: () => {},
+    errlog: () => {},
+    callOpenRouter: async (prompt: string) => {
+      prompts.push(prompt);
+      return { text: JSON.stringify({ verdicts: [] }), usage: {}, model: "m", durationMs: 1, stepCount: 1 };
+    },
+    streamsDir: "/tmp/boop-streams-test",
+    runId: "run-1",
+    fs: {
+      readFile: async (p: string) => {
+        if (p === "/tmp/boop-streams-test/error-handling/error-handling.summary.md") {
+          return "### `run_command` — 120ms\n- args: ```{\"command\": \"go test ./...\"}```";
+        }
+        throw new Error("ENOENT");
+      },
+    },
+  };
+  await defaultValidateFindings([finding()], { openrouterModel: "m" } as never, deps as never);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /Expert verification evidence/);
+  assert.match(prompts[0], /go test \.\/\.\.\./);
+});
+
+test("defaultValidateFindings skips the evidence section silently when digests are missing", async () => {
+  const prompts: string[] = [];
+  const deps = {
+    env: { OPENROUTER_API_KEY: "k" } as { OPENROUTER_API_KEY: string },
+    log: () => {},
+    errlog: () => {},
+    callOpenRouter: async (prompt: string) => {
+      prompts.push(prompt);
+      return { text: JSON.stringify({ verdicts: [] }), usage: {}, model: "m", durationMs: 1, stepCount: 1 };
+    },
+    streamsDir: "/tmp/boop-streams-test",
+    runId: "run-1",
+    fs: { readFile: async () => { throw new Error("ENOENT"); } },
+  };
+  await defaultValidateFindings([finding()], { openrouterModel: "m" } as never, deps as never);
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].includes("Expert verification evidence"), false);
+});

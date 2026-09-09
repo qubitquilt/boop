@@ -11,10 +11,13 @@ data:
   # OpenRouter app identity. The receiver reads these from its
   # own env and forwards them to every runner Job; the runner's
   # sdk.ts passes them to new OpenRouter({...}) so every
-  # outbound call carries the BoopPr HTTP-Referer / X-Title /
-  # X-App-Categories headers. Optional; an unset key drops the
+  # outbound call carries the BoopPr HTTP-Referer /
+  # X-OpenRouter-Title / X-OpenRouter-Categories headers. Optional; an unset key drops the
   # corresponding header (see buildAppIdentity in
   # apps/runner/src/lib/openrouter/sdk.ts).
   OPENROUTER_HTTP_REFERER: "https://qubitquilt.dev/boop"
   OPENROUTER_APP_TITLE: "BoopPr"
-  OPENROUTER_APP_CATEGORIES: "Developer tools"
+  # Lowercase, hyphen-separated, from OpenRouter's recognized
+  # category list (max 2 per request); unrecognized values are
+  # dropped silently.
+  OPENROUTER_APP_CATEGORIES: "cloud-agent"

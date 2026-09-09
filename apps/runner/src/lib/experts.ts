@@ -221,6 +221,14 @@ function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: string): s
     "Rules:",
     "- One finding per bullet. Do not combine unrelated concerns.",
     "- Cite exact file paths and line numbers when you have them.",
+    // BOOP-316: the 2026-09-09 higharc/canon#1 run's F1 quoted the
+    // right mechanism but understated its own blast radius (titled
+    // "one-step revert"; the branch actually taken,
+    // `steps=0 → m.Down()`, reverts every migration). Impact claims
+    // must quote the exact branch that executes.
+    "- When stating impact, name the exact code path that executes",
+    "  (e.g. `steps=0 → m.Down() reverts every migration`) — never",
+    "  summarize impact more favorably than that path implies.",
     "- Use severity = blocking only for things that would survive",
     "  an honest 'I disagree' from the author.",
     "- Return an empty `findings: []` array when the lens has nothing",
