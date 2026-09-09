@@ -653,186 +653,126 @@ test("callOpenRouter throws when the SDK returns a 4xx", async () => {
 // its own (its internal retryCodes is "5XX" only). These tests
 // pin the runner's always-on Retry-After-aware retry loop.
 
-function makeHeadersWithRetryAfter(retryAfter: string): Headers {
-  // Node's Headers class accepts a plain object via the
-  // init dict. We construct one and append a Retry-After
-  // header that the retry loop will parse.
-  const h = new Headers();
-  h.set("retry-after", retryAfter);
-  return h;
-}
+// BOOP-307: retries delegate to the SDK via RequestOptions.
+// We assert on the captured `options` (the contract the runner
+// sends to callModel); the SDK's retry engine owns the actual
+// retry behavior. The runner tests that the contract is right;
+// the SDK tests the engine itself.
 
-function make402Error(retryAfter?: string): Error {
-  // The SDK's PaymentRequiredResponseError has a real
-  // Headers instance attached via the base OpenRouterError
-  // class. We synthesise a minimal error object with the
-  // statusCode + headers fields the retry loop reads.
-  const err = Object.assign(new Error("in_flight_budget_exhausted"), {
-    name: "PaymentRequiredResponseError",
-    statusCode: 402,
-    headers: retryAfter ? makeHeadersWithRetryAfter(retryAfter) : new Headers(),
+test("callOpenRouter forwards retryCodes for 402 / 429 / 5XX (BOOP-307)", async () => {
+  // The 2026-08-29 boop-214 cascade produced 402
+  // in_flight_budget_exhausted; 429 is the standard
+  // Too-Many-Requests; 5XX is the SDK default. We want all
+  // three on the wire so the SDK retries the whole family.
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
   });
-  return err;
-}
-
-test("callOpenRouter retries on 402 in_flight_budget_exhausted (Retry-After honoured)", async () => {
-  // First call: 402 with Retry-After: 3 (3000ms). Second
-  // call: success. The retry must happen, the call must
-  // succeed, and the fake should have been invoked exactly
-  // twice.
-  //
-  // We pin backoffMax high enough that the exponential
-  // fallback (~1000ms ±25% jitter on attempt 0) and the
-  // Retry-After path (3000ms) produce distinctly different
-  // waits, then assert on the logged waitMs so deleting
-  // the Retry-After parsing would actually fail this test.
-  let calls = 0;
-  const response = makeAssistantResponse({ content: "after retry" });
-  const callModel = async () => {
-    calls++;
-    if (calls === 1) throw make402Error("3");
-    return makeFakeCallModel({ response }).fn({}, {});
-  };
-  const logged: Array<{ stage: string; msg: string; fields: Record<string, unknown> }> = [];
-  const result = await callOpenRouter("p", {
-    ...baseDeps(),
-    callModel: callModel as unknown as typeof callModel,
-    maxRetries: 3,
-    retryBackoffMinMs: 0,
-    retryBackoffMaxMs: 5000,
-    log: (stage, msg, fields) => {
-      logged.push({
-        stage,
-        msg,
-        fields: (fields || {}) as Record<string, unknown>,
-      });
-    },
-  });
-  assert.equal(calls, 2, "retried once after 402 then succeeded");
-  assert.equal(result.text, "after retry");
-  // The Retry-After path returns 3000ms (only floored by
-  // retryBackoffMinMs, not clamped to retryBackoffMaxMs — see
-  // F-4 in the boop-214-v2-12 review). The exponential
-  // fallback would yield ~1000ms ±25% jitter, capped at
-  // 5000ms. The retry-after log line is the only way to
-  // observe the chosen wait, so we filter on msg.
-  const retryLog = logged.find((l) => l.msg === "retry-after backoff");
-  assert.ok(retryLog, "expected a 'retry-after backoff' log line");
-  assert.equal(retryLog!.stage, "openrouter");
-  assert.equal(
-    retryLog!.fields.retryAfterMs,
-    3000,
-    "retry-after header should parse to 3000ms (3 seconds)",
-  );
-  assert.equal(
-    retryLog!.fields.waitMs,
-    3000,
-    "computeBackoffMs should honor the server's 3000ms wait verbatim",
-  );
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const opts = sent.calls[0].options;
+  assert.deepEqual(opts.retryCodes, ["402", "429", "5XX"]);
 });
 
-test("callOpenRouter retries on 429 too (not just 402)", async () => {
-  // 429 is the standard "Too Many Requests" — the SDK's
-  // retryCodes default doesn't cover it either. The retry
-  // loop covers both 402 and 429 because they share the
-  // same shape (Retry-After + transient budget pressure).
-  let calls = 0;
-  const response = makeAssistantResponse({ content: "after 429" });
-  const callModel = async () => {
-    calls++;
-    if (calls === 1) {
-      const err = Object.assign(new Error("rate limited"), {
-        name: "TooManyRequestsResponseError",
-        statusCode: 429,
-        headers: makeHeadersWithRetryAfter("1"),
-      });
-      throw err;
-    }
-    return makeFakeCallModel({ response }).fn({}, {});
-  };
-  const result = await callOpenRouter("p", {
-    ...baseDeps(),
-    callModel: callModel as unknown as typeof callModel,
-    maxRetries: 3,
-    retryBackoffMinMs: 0,
-    retryBackoffMaxMs: 100,
+test("callOpenRouter forwards bounded RetryConfig on RequestOptions (BOOP-307)", async () => {
+  // The runner pins initialInterval (500ms), maxInterval
+  // (60s), exponent (1.5) — these match OpenRouter's
+  // documented default so a missed override inherits the
+  // upstream policy. maxElapsedTime is the BOOP-307 knob
+  // (replaces the pre-BOOP-307 attempt-count knob).
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
   });
-  assert.equal(calls, 2);
-  assert.equal(result.text, "after 429");
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const opts = sent.calls[0].options;
+  assert.equal(opts.retries.strategy, "backoff");
+  assert.equal(opts.retries.backoff.initialInterval, 500);
+  assert.equal(opts.retries.backoff.maxInterval, 60_000);
+  assert.equal(opts.retries.backoff.exponent, 1.5);
+  // Default 6-min retry window (DEFAULT_OPENROUTER_RETRY_WINDOW_MS).
+  assert.equal(opts.retries.backoff.maxElapsedTime, 6 * 60 * 1000);
 });
 
-test("callOpenRouter does NOT retry on 400 (non-retryable client error)", async () => {
-  // 400 means the request itself is wrong; retrying won't
-  // help. The retry loop must fall through and surface the
-  // wrapped error.
-  let calls = 0;
-  const callModel = async () => {
-    calls++;
-    throw Object.assign(new Error("Bad Request"), { statusCode: 400 });
-  };
+test("callOpenRouter honours openrouterRetryWindowMs override (BOOP-307)", async () => {
+  // Operators tighten the retry window via
+  // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. The override
+  // flows through deps.openrouterRetryWindowMs and pins
+  // maxElapsedTime on the wire.
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
+  });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    openrouterRetryWindowMs: 30_000,
+  });
+  const opts = sent.calls[0].options;
+  assert.equal(opts.retries.backoff.maxElapsedTime, 30_000);
+});
+
+test("callOpenRouter disables retries when openrouterRetryWindowMs=0 (BOOP-307)", async () => {
+  // 0 → strategy: "none". Operators can fully opt out
+  // (e.g. for tests, or for cost-sensitive clusters that
+  // want a single-shot call with no retry cost).
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
+  });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    openrouterRetryWindowMs: 0,
+  });
+  const opts = sent.calls[0].options;
+  assert.equal(opts.retries.strategy, "none");
+  // retryCodes is irrelevant when retries are off, but
+  // we still send it for consistency. Pin to undefined
+  // /absent to confirm we don't accidentally double-set.
+  assert.equal(opts.retryCodes, undefined);
+});
+
+test("callOpenRouter does NOT include 4xx client errors in retryCodes (BOOP-307)", async () => {
+  // 400/401/403/404 are caller errors; retrying won't help.
+  // Pin the list so a future PR can't accidentally add 400
+  // (which would create infinite retry loops on a malformed
+  // request).
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
+  });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const opts = sent.calls[0].options;
+  for (const code of ["400", "401", "403", "404"]) {
+    assert.ok(
+      !opts.retryCodes.includes(code),
+      `retryCodes must not include ${code}`,
+    );
+  }
+});
+
+test("callOpenRouter wraps non-retryable errors (BOOP-307)", async () => {
+  // 400 from a fake callModel — the SDK doesn't retry it
+  // (not in retryCodes), the SDK throws after one attempt,
+  // and the runner wraps the throw into the standard
+  // "OpenRouter completion failed (400): <msg>" shape.
+  const { fn: callModel } = makeFakeCallModel({
+    error: Object.assign(new Error("Bad Request"), { statusCode: 400 }),
+  });
   await assert.rejects(
-    () =>
-      callOpenRouter("p", {
-        ...baseDeps(),
-        callModel: callModel as unknown as typeof callModel,
-        maxRetries: 3,
-      }),
+    () => callOpenRouter("p", { ...baseDeps(), callModel }),
     /OpenRouter completion failed \(400\)/,
   );
-  assert.equal(calls, 1, "no retry on 400");
 });
 
-test("callOpenRouter respects maxRetries and surfaces the last error", async () => {
-  // 402 every time, maxRetries=2 → 3 total attempts, then
-  // throw. The fake's call count is the assertion.
-  let calls = 0;
-  const callModel = async () => {
-    calls++;
-    throw make402Error("1");
-  };
-  await assert.rejects(
-    () =>
-      callOpenRouter("p", {
-        ...baseDeps(),
-        callModel: callModel as unknown as typeof callModel,
-        maxRetries: 2,
-        retryBackoffMinMs: 0,
-        retryBackoffMaxMs: 100,
-      }),
-    /OpenRouter completion failed \(402\)/,
-  );
-  assert.equal(calls, 3, "3 attempts total (initial + 2 retries)");
-});
-
-test("callOpenRouter retries on 5xx (the SDK also retries, but ours is uniform)", async () => {
-  // The SDK's internal retryCodes includes "5XX", so a 5xx
-  // might already have been retried before our loop sees
-  // it. We exercise the path with a fake that always
-  // throws 503 to confirm the runner's loop also catches
-  // the family — important when the SDK is misconfigured
-  // or when the error leaks past its retry layer.
-  let calls = 0;
-  const callModel = async () => {
-    calls++;
-    if (calls === 1) {
-      const err = Object.assign(new Error("upstream unavailable"), {
-        name: "InternalServerResponseError",
-        statusCode: 503,
-        headers: new Headers(),
-      });
-      throw err;
-    }
-    return makeFakeCallModel({ response: makeAssistantResponse() }).fn({}, {});
-  };
-  const result = await callOpenRouter("p", {
-    ...baseDeps(),
-    callModel: callModel as unknown as typeof callModel,
-    maxRetries: 3,
-    retryBackoffMinMs: 0,
-    retryBackoffMaxMs: 100,
+test("callOpenRouter preserves AbortError without wrapping (BOOP-307)", async () => {
+  // AbortError (timeout kill) must propagate unchanged so
+  // the orchestrator's "timeoutMs" branch recognises it.
+  const { fn: callModel } = makeFakeCallModel({
+    error: Object.assign(new Error("aborted"), { name: "AbortError" }),
   });
-  assert.equal(calls, 2);
-  assert.match(result.text, /hello from the model/);
+  await assert.rejects(
+    () => callOpenRouter("p", { ...baseDeps(), callModel }),
+    (err: unknown) =>
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "AbortError",
+  );
 });
 
 test("callOpenRouter sends maxOutputTokens + max_tokens on the request", async () => {

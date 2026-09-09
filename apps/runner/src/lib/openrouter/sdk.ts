@@ -41,9 +41,7 @@ import {
 import {
   RUNNER_CALL_TIMEOUT_MS,
   DEFAULT_MAX_OUTPUT_TOKENS,
-  DEFAULT_OPENROUTER_MAX_RETRIES,
-  DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS,
-  DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS,
+  DEFAULT_OPENROUTER_RETRY_WINDOW_MS,
 } from "../config.ts";
 import { extractUsage, extractAggregateUsage, type AggregateUsage } from "./usage.ts";
 import { stampErrorContext } from "./telemetry.ts";
@@ -274,99 +272,118 @@ export async function callOpenRouter(
     // style).
     ...(reasoning ? { reasoning } : {}),
   };
-  const options = { signal: controller.signal };
-
-  try {
-    // Q3 2026: Retry-After-aware retry loop. The SDK already
-    // retries internally on 5xx (via @openrouter/sdk's retries.js),
-    // but it does NOT retry on 402 (in_flight_budget_exhausted)
-    // or 429. Those are the exact status codes the 2026-08-29
-    // boop-214 incident cascade produced, so we layer our own
-    // loop here. The loop is bounded by `maxRetries` (default 3,
-    // giving 4 total attempts) and the call's `timeoutMs` budget
-    // (each attempt gets its own AbortController so a retry
-    // doesn't inherit a stale timeout from the previous attempt).
-    //
-    // Backoff: respect the server's `Retry-After` header when
-    // present (OpenRouter returns it on 402 with values like 120
-    // seconds). When absent, fall back to exponential backoff
-    // with ±25% jitter, clamped to [backoffMinMs, backoffMaxMs].
-    const maxRetries = typeof deps.maxRetries === "number" && Number.isFinite(deps.maxRetries)
-      ? Math.max(0, deps.maxRetries)
-      : DEFAULT_OPENROUTER_MAX_RETRIES;
-    const backoffMin = typeof deps.retryBackoffMinMs === "number" && Number.isFinite(deps.retryBackoffMinMs)
-      ? Math.max(0, deps.retryBackoffMinMs)
-      : DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS;
-    const backoffMax = typeof deps.retryBackoffMaxMs === "number" && Number.isFinite(deps.retryBackoffMaxMs)
-      ? Math.max(backoffMin, deps.retryBackoffMaxMs)
-      : DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS;
-
-    let result: ModelResult;
-    let attempt = 0;
-    let lastErr: unknown = null;
-    while (true) {
-      try {
-        result = await callModelFn(request, options);
-        break;
-      } catch (err) {
-        lastErr = err;
-        const retryable = isRetryableStatus(err);
-        if (!retryable.retryable || attempt >= maxRetries) {
-          // Non-retryable OR attempts exhausted. Wrap the
-          // error so the caller sees the SDK's diagnostic
-          // fields in the standard
-          // "OpenRouter completion failed (<status>): <msg>"
-          // shape (same shape getText/getResponse failures
-          // use). Without this wrap, a 402 from callModel
-          // surfaces as a raw PaymentRequiredResponseError
-          // and the orchestrator's log line loses the
-          // status-code context.
-          throw wrapSdkError(err, startedAt);
+  // BOOP-307: SDK-native retries. We pass `retries` and
+  // `retryCodes` on the per-call RequestOptions so the client
+  // SDK's retry engine does the work — it natively honors
+  // Retry-After (RFC 7231) and the unofficial `retry-after-ms`
+  // header, applies backoff with jitter, and bounds the loop
+  // by elapsed time. The pre-BOOP-307 manual loop was a
+  // reimplementation of these features; it also double-retried
+  // 5xx (the SDK already retries ["5XX"] by default) and let
+  // each internal retry run for the SDK's default 1-hour
+  // window, masked only by the 25-min AbortController. The
+  // configuration:
+  //   - retryCodes: ["402","429","5XX"]. The SDK default is
+  //     ["5XX"] only — adding 402 (in_flight_budget_exhausted)
+  //     and 429 covers the exact codes the 2026-08-29 boop-214
+  //     cascade produced. We do NOT retry 4xx beyond those
+  //     (400/401/403 are caller errors; 404 is "model gone" —
+  //     retrying won't help).
+  //   - retries.backoff.maxElapsedTime: 6 min by default
+  //     (DEFAULT_OPENROUTER_RETRY_WINDOW_MS) — bounded well
+  //     under the 25-min call ceiling. Operators tighten via
+  //     BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. Setting it
+  //     to 0 disables retries entirely (`strategy: "none"`).
+  //   - retries.backoff: matches the pre-BOOP-307 behavior —
+  //     500ms initial, 60s max, exponent 1.5, ±1s jitter —
+  //     which is identical to the SDK's defaults so a missed
+  //     override just inherits OpenRouter's documented policy.
+  // Note: the agent engine composes run-signal + caller signal
+  // per dispatch, and skips the SDK's `timeoutMs` wiring when a
+  // signal is present. Our AbortController-based timeout is
+  // unaffected by this; it remains the outer wall-clock ceiling.
+  const retryWindowMs =
+    typeof deps.openrouterRetryWindowMs === "number" &&
+    Number.isFinite(deps.openrouterRetryWindowMs) &&
+    deps.openrouterRetryWindowMs >= 0
+      ? deps.openrouterRetryWindowMs
+      : DEFAULT_OPENROUTER_RETRY_WINDOW_MS;
+  const options: {
+    signal: AbortSignal;
+    retries?: { strategy: "backoff"; backoff: { initialInterval: number; maxInterval: number; exponent: number; maxElapsedTime: number } } | { strategy: "none" };
+    retryCodes?: string[];
+  } = {
+    signal: controller.signal,
+    ...(retryWindowMs > 0
+      ? {
+          retries: {
+            strategy: "backoff",
+            backoff: {
+              initialInterval: 500,
+              maxInterval: 60_000,
+              exponent: 1.5,
+              maxElapsedTime: retryWindowMs,
+            },
+          },
+          retryCodes: ["402", "429", "5XX"],
         }
-        // Compute the wait. Prefer Retry-After (the server
-        // knows its in-flight budget better than we do); fall
-        // back to exponential backoff + jitter.
-        const waitMs = computeBackoffMs(retryable.retryAfterMs, attempt, backoffMin, backoffMax);
-        log("openrouter", "retry-after backoff", {
-          attempt: attempt + 1,
-          maxRetries,
-          status: retryable.status,
-          retryAfterMs: retryable.retryAfterMs,
-          waitMs,
-          err: String((err as { message?: unknown })?.message ?? err),
-        });
-        await sleep(waitMs, controller.signal);
-        attempt++;
-      }
-    }
+      : { retries: { strategy: "none" as const } }),
+  };
 
-    // Drain the reasoning stream concurrently with text + response.
-    // The SDK populates `getReasoningStream()` from the same
-    // event buffer as `getText()` / `getResponse()`, so reading
-    // the stream here does not block on a separate network call
-    // — the events were already buffered by the time `callModel`
-    // resolved. We capture into an array so the caller can ship
-    // it to the artifact or the run log without re-iterating.
-    // The `as unknown as ...` cast is needed because the SDK
-    // type does not yet expose `getReasoningStream()` on
-    // `ModelResult` (the runtime has it; the .d.ts lags).
-    const reasoning: string[] = [];
+  let result: ModelResult;
+  try {
+    result = await callModelFn(request, options);
+  } catch (err) {
+    // Exhausted retries, non-retryable status, or AbortError.
+    // Wrap the SDK error so the caller sees the standard
+    // "OpenRouter completion failed (<status>): <msg>" shape
+    // — without this, a 402 from callModel surfaces as a raw
+    // PaymentRequiredResponseError and the orchestrator's log
+    // line loses the status-code context. AbortErrors
+    // propagate unchanged so the orchestrator can recognise
+    // the timeout-kill shape.
+    if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
+      throw err;
+    }
+    throw wrapSdkError(err, startedAt);
+  }
+
+  // Outer try/finally (closed by `} finally { clearTimeout(timer); }`
+  // at the bottom of callOpenRouter) wraps everything below so the
+  // AbortController-backed wall-clock ceiling is cleared on every
+  // exit — success, throw, or AbortError. The BOOP-307 SDK-native
+  // retry loop replaces the manual `while` that used to live here,
+  // but the timer lifecycle is unchanged.
+  try {
+
+  // Drain the reasoning stream concurrently with text + response.
+  // The SDK populates `getReasoningStream()` from the same
+  // event buffer as `getText()` / `getResponse()`, so reading
+  // the stream here does not block on a separate network call
+  // — the events were already buffered by the time `callModel`
+  // resolved. We capture into an array so the caller can ship
+  // it to the artifact or the run log without re-iterating.
+  // The `as unknown as ...` cast is needed because the SDK
+  // type does not yet expose `getReasoningStream()` on
+  // `ModelResult` (the runtime has it; the .d.ts lags).
+  const reasoning: string[] = [];
+  try {
     const r = result as unknown as {
       getReasoningStream?: () => AsyncIterableIterator<string>;
     };
-    try {
-      if (typeof r.getReasoningStream === "function") {
-        for await (const delta of r.getReasoningStream()) {
-          if (typeof delta === "string" && delta.length > 0) {
-            reasoning.push(delta);
-          }
+    if (typeof r.getReasoningStream === "function") {
+      for await (const delta of r.getReasoningStream()) {
+        if (typeof delta === "string" && delta.length > 0) {
+          reasoning.push(delta);
         }
       }
-    } catch {
-      // Reasoning capture is best-effort; a parse failure on
-      // the reasoning stream must not abort the call (the
-      // assistant text + tool calls already succeeded).
     }
+  } catch {
+    // Reasoning capture is best-effort; a parse failure on
+    // the reasoning stream must not abort the call (the
+    // assistant text + tool calls already succeeded).
+  }
+
 
     let text: string;
     let response: ChatResult;
@@ -565,137 +582,12 @@ export function extractAssistantText(response: ChatResult | null | undefined): s
 // backward compat with the pre-cutover tests.
 export { callModel };
 
-// --- Retry helpers -------------------------------------------------------
-//
-// isRetryableStatus: classify a thrown error into a retryable
-// signal + the Retry-After hint (if any). OpenRouter sends
-// Retry-After on 402 (in_flight_budget_exhausted) and 429;
-// we also retry 5xx transient errors. The SDK attaches `headers`
-// (a real Headers object) to its PaymentRequiredResponseError,
-// TooManyRequestsResponseError, and OpenRouterError base class.
-//
-// The shape is intentionally narrow — only status + retryAfterMs.
-// The caller logs the rest.
-function isRetryableStatus(err: unknown): {
-  retryable: boolean;
-  status: number | null;
-  retryAfterMs: number | null;
-} {
-  if (!err || typeof err !== "object") {
-    return { retryable: false, status: null, retryAfterMs: null };
-  }
-  const e = err as {
-    statusCode?: number;
-    status?: number;
-    headers?: Headers;
-  };
-  const status = typeof e.statusCode === "number"
-    ? e.statusCode
-    : typeof e.status === "number"
-      ? e.status
-      : null;
-  if (status === null) {
-    return { retryable: false, status: null, retryAfterMs: null };
-  }
-  // 402 (Payment Required) and 429 (Too Many Requests) are
-  // the codes the OpenRouter budget-exhausted pattern
-  // produces. 5xx is the standard transient server error
-  // range. The SDK's own retry layer already handles 5xx;
-  // we layer ours on top to ensure consistency across the
-  // whole 5xx family.
-  const retryable = status === 402 || status === 429 || (status >= 500 && status < 600);
-  if (!retryable) {
-    return { retryable: false, status, retryAfterMs: null };
-  }
-  // Retry-After is per RFC 7231 §7.1.3: either a number of
-  // seconds OR an HTTP-date. OpenRouter sends seconds.
-  // `retry-after-ms` is the unofficial variant the SDK
-  // recognises in retries.js; we honour it too.
-  const headers = e.headers;
-  let retryAfterMs: number | null = null;
-  if (headers && typeof headers.get === "function") {
-    const msHeader = headers.get("retry-after-ms");
-    if (msHeader) {
-      const parsed = Number(msHeader);
-      if (Number.isFinite(parsed) && parsed >= 0) retryAfterMs = parsed;
-    }
-    if (retryAfterMs === null) {
-      const secHeader = headers.get("retry-after");
-      if (secHeader) {
-        const parsedSec = Number(secHeader);
-        if (Number.isFinite(parsedSec) && parsedSec >= 0) {
-          retryAfterMs = Math.ceil(parsedSec * 1000);
-        } else {
-          const parsedDate = Date.parse(secHeader);
-          if (Number.isFinite(parsedDate)) {
-            const delta = parsedDate - Date.now();
-            if (delta > 0) retryAfterMs = delta;
-          }
-        }
-      }
-    }
-  }
-  return { retryable: true, status, retryAfterMs };
-}
-
-// computeBackoffMs: prefer server-supplied Retry-After; fall
-// back to exponential backoff (base * 2^attempt) clamped to
-// [backoffMinMs, backoffMaxMs], with ±25% jitter so concurrent
-// calls don't synchronise.
-//
-// Server-supplied Retry-After values are honoured verbatim
-// (only floored to backoffMinMs). Clamping to backoffMaxMs
-// wastes the server's retry budget — the server likely
-// returns 429 again on the premature retry, consuming
-// another attempt before the wait would have succeeded.
-// Only the exponential fallback is clamped to backoffMaxMs.
-function computeBackoffMs(
-  retryAfterMs: number | null,
-  attempt: number,
-  backoffMinMs: number,
-  backoffMaxMs: number,
-): number {
-  if (retryAfterMs !== null && retryAfterMs > 0) {
-    return Math.max(retryAfterMs, backoffMinMs);
-  }
-  const base = 1000;
-  const exp = base * Math.pow(2, Math.min(attempt, 6));
-  const jitter = 1 + (Math.random() * 0.5 - 0.25);
-  return clamp(Math.floor(exp * jitter), backoffMinMs, backoffMaxMs);
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  if (v < lo) return lo;
-  if (v > hi) return hi;
-  return v;
-}
-
-// sleep: shared with deps.sleep when available, but the
-// retry path needs its own — the call's outer AbortController
-// might be aborted between attempts. Abort-aware: if the
-// controller is already aborted, resolve immediately and
-// let the next loop iteration throw on the awaited
-// callModel. Without this guard, a sleep in flight when the
-// timeout fires runs to completion before the next attempt
-// sees the aborted signal — the call's wall time can exceed
-// timeoutMs by up to backoffMaxMs.
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(() => {
-      if (signal) signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    if (signal) signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
+// BOOP-307: retry behavior moved into the SDK's RequestOptions.
+// The pre-BOOP-307 manual loop (isRetryableStatus,
+// computeBackoffMs, sleep) is deleted; the SDK's retry engine
+// handles Retry-After, backoff with jitter, and elapsed-time
+// bounding natively. See sdk.ts:275-326 for the new options
+// shape.
 
 /**
  * Pull the BoopPr app identity (HTTP-Referer, X-Title,

@@ -730,20 +730,11 @@ export type CallDeps = {
   // default applies. Sourced from agents.yaml per-agent overrides
   // or from explicit deps overrides.
   temperature?: number;
-  // Q3 2026: per-call output-token cap. The ResponsesRequest
-  // surfaces this as `maxOutputTokens` (camelCase) on the top
-  // level. `null` disables the cap; a number caps it. Default
-  // lives in DEFAULT_MAX_OUTPUT_TOKENS (100k).
-  maxOutputTokens?: number | null;
-   // Q3 2026: Retry-After-aware retry loop. The SDK retries
-   // 5xx internally but does NOT retry 402 / 429, which are
-   // the exact codes the 2026-08-29 boop-214 cascade produced. The
-   // loop honours the server's Retry-After header when present.
-   // maxRetries = total retries AFTER the initial attempt
-   // (default 3 → 4 attempts total).
-   maxRetries?: number;
-   retryBackoffMinMs?: number;
-   retryBackoffMaxMs?: number;
+// Q3 2026: per-call output-token cap. The ResponsesRequest
+    // surfaces this as `maxOutputTokens` (camelCase) on the top
+    // level. `null` disables the cap; a number caps it. Default
+    // lives in DEFAULT_MAX_OUTPUT_TOKENS (100k).
+    maxOutputTokens?: number | null;
    // OpenRouter `reasoning` parameter, passed through to the
    // SDK request verbatim. Cheap one-shot calls (classifier,
    // findings validator, STE polisher) set
@@ -769,8 +760,15 @@ reasoning?: {
   // BOOP-312: provider-routing preferences. Forwarded to
   // OpenRouter verbatim. Operators set these via env
   // (BOOP_OPENROUTER_PROVIDER_*) or per-call via deps.
-  provider?: ProviderPreferences;
-  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+provider?: ProviderPreferences;
+    // BOOP-307: per-call override of the retry window (ms). The
+    // SDK's `RequestOptions.retries` is bounded by elapsed time,
+    // not attempt count. The default lives in
+    // DEFAULT_OPENROUTER_RETRY_WINDOW_MS; operators tighten via
+    // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. A value of 0
+    // disables retries entirely for the call (`strategy: "none"`).
+    openrouterRetryWindowMs?: number;
+    log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
 

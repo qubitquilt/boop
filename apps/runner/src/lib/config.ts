@@ -143,21 +143,15 @@ export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
 // cost-sensitive setups or relax further when budget allows.
 export const DEFAULT_MAX_OUTPUT_TOKENS = 100_000;
 
-// Retry budget for the callOpenRouter retry loop. The loop fires
-// on 402 / 429 / 5xx (Retry-After is honoured when the server
-// sends it). 3 attempts is enough to ride out a transient
-// in-flight-budget slot without blowing the call's wall-clock
-// budget — a 100k-token narrate call already takes 30-60s on
-// the slow model, so doubling/tripling it via retry is fine.
-export const DEFAULT_OPENROUTER_MAX_RETRIES = 3;
-
-// Backoff bounds for the Retry-After-aware retry loop. The
-// floor protects against a server sending "retry-after: 0"; the
-// ceiling caps the worst-case server-specified wait (OpenRouter
-// has been seen to return retry-after: 120). Jitter is ±25% so
-// concurrent calls don't synchronise.
-export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS = 500;
-export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS = 120_000;
+// BOOP-307: total retry window for `RequestOptions.retries`.
+// The client SDK bounds its retry loop by elapsed time, not
+// attempt count. 6 minutes is enough to ride out a transient
+// 402 in_flight_budget_exhausted (OpenRouter has been seen to
+// return retry-after: 120) without blowing the call's
+// 25-min wall-clock ceiling. Operators tighten via
+// BOOP_OPENROUTER_RETRY_WINDOW_MS. Setting to 0 disables
+// retries entirely (`strategy: "none"`).
+export const DEFAULT_OPENROUTER_RETRY_WINDOW_MS = 6 * 60 * 1000;
 
 // BOOP-312: provider-routing defaults. Operators pin them
 // without code changes by setting BOOP_OPENROUTER_*
@@ -251,13 +245,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // 3 (initial attempt + 3 retries = 4 attempts total). The
   // loop honours Retry-After from 402/429/5xx responses, so
   // most of these retries resolve in under a minute each.
-  openrouterMaxRetries: number;
-  // Backoff bounds. Default 500ms floor (server may send
-  // retry-after: 0), 120s ceiling (matches OpenRouter's
-  // observed upper bound). Operators tighten via
-  // BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS / _MAX_MS.
-  openrouterRetryBackoffMinMs: number;
-  openrouterRetryBackoffMaxMs: number;
+  // BOOP-307: total retry window for `RequestOptions.retries`.
+  // Default 6 min (DEFAULT_OPENROUTER_RETRY_WINDOW_MS) — enough
+  // to ride out a transient 402 in_flight_budget_exhausted
+  // without exceeding the 25-min call ceiling. Operators tighten
+  // via BOOP_OPENROUTER_RETRY_WINDOW_MS; setting 0 disables
+  // retries entirely (`strategy: "none"`).
+  openrouterRetryWindowMs: number;
   // BOOP-312: model fallback list forwarded to the SDK
   // wrapper. Empty when the operator hasn't pinned a
   // chain via BOOP_OPENROUTER_MODEL_FALLBACKS.
@@ -444,24 +438,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_MAX_OUTPUT_TOKENS,
       DEFAULT_MAX_OUTPUT_TOKENS,
     ),
-    // Retry-after-aware retry loop. Always-on inside
-    // callOpenRouter (not opt-in). The retry path catches
-    // 402 in_flight_budget_exhausted, 429, and 5xx;
-    // everything else falls through. MAX_RETRIES=3 gives
-    // 4 total attempts, which rides out a transient
-    // in-flight-budget slot without burning the call's
-    // wall-clock budget.
-    openrouterMaxRetries: parseNonNegativeInt(
-      env.BOOP_OPENROUTER_MAX_RETRIES,
-      DEFAULT_OPENROUTER_MAX_RETRIES,
-    ),
-    openrouterRetryBackoffMinMs: parsePositiveIntWithDefault(
-      env.BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS,
-      DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS,
-    ),
-    openrouterRetryBackoffMaxMs: parsePositiveIntWithDefault(
-      env.BOOP_OPENROUTER_RETRY_BACKOFF_MAX_MS,
-      DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS,
+    // BOOP-307: retry window for `RequestOptions.retries`. The
+    // SDK's retry engine bounds its loop by elapsed time
+    // (default 1 hour — far too long for the runner's 25-min
+    // call ceiling, so we pin a 6-min default). Setting 0
+    // disables retries (`strategy: "none"`).
+    openrouterRetryWindowMs: parseNonNegativeInt(
+      env.BOOP_OPENROUTER_RETRY_WINDOW_MS,
+      DEFAULT_OPENROUTER_RETRY_WINDOW_MS,
     ),
     // BOOP-312: model fallback list. Operators pin a fallback
     // chain on the Job via BOOP_OPENROUTER_MODEL_FALLBACKS

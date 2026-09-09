@@ -348,41 +348,34 @@ test("loadConfig honours BOOP_MAX_OUTPUT_TOKENS override", () => {
   assert.equal(ctx.maxOutputTokens, 20_000);
 });
 
-test("loadConfig defaults openrouterMaxRetries to 3 (Q3 2026)", () => {
-  // 3 retries → 4 total attempts. Enough to ride out a
-  // transient in-flight-budget slot without burning the
-  // call's wall-clock budget.
+test("loadConfig defaults openrouterRetryWindowMs to 6 min (BOOP-307)", () => {
+  // 6 min is enough to ride out a transient 402
+  // in_flight_budget_exhausted (OpenRouter has been seen to
+  // return retry-after: 120) without exceeding the 25-min
+  // call ceiling. Operators tighten via
+  // BOOP_OPENROUTER_RETRY_WINDOW_MS.
   const ctx = loadConfig(validEnv);
-  assert.equal(ctx.openrouterMaxRetries, 3);
+  assert.equal(ctx.openrouterRetryWindowMs, 6 * 60 * 1000);
 });
 
-test("loadConfig honours BOOP_OPENROUTER_MAX_RETRIES override (zero = no retries)", () => {
-  // BOOP_OPENROUTER_MAX_RETRIES=0 disables the retry loop.
-  // Useful for tests / smoke checks where the operator wants
-  // a single attempt with no backoff surprises.
+test("loadConfig honours BOOP_OPENROUTER_RETRY_WINDOW_MS override (BOOP-307)", () => {
+  // 0 disables retries entirely (strategy: "none"); a
+  // positive number bounds maxElapsedTime on RequestOptions.retries.
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_OPENROUTER_MAX_RETRIES: "0",
+    BOOP_OPENROUTER_RETRY_WINDOW_MS: "30000",
   });
-  assert.equal(ctx.openrouterMaxRetries, 0);
+  assert.equal(ctx.openrouterRetryWindowMs, 30_000);
 });
 
-test("loadConfig defaults retry backoff bounds (min 500ms, max 120s)", () => {
-  // Floor protects against a server sending retry-after: 0;
-  // ceiling matches OpenRouter's observed upper bound.
-  const ctx = loadConfig(validEnv);
-  assert.equal(ctx.openrouterRetryBackoffMinMs, 500);
-  assert.equal(ctx.openrouterRetryBackoffMaxMs, 120_000);
-});
-
-test("loadConfig honours BOOP_OPENROUTER_RETRY_BACKOFF_* overrides", () => {
+test("loadConfig allows BOOP_OPENROUTER_RETRY_WINDOW_MS=0 to disable retries (BOOP-307)", () => {
+  // Tests / smoke checks want a single attempt with no
+  // backoff surprises.
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS: "100",
-    BOOP_OPENROUTER_RETRY_BACKOFF_MAX_MS: "5000",
+    BOOP_OPENROUTER_RETRY_WINDOW_MS: "0",
   });
-  assert.equal(ctx.openrouterRetryBackoffMinMs, 100);
-  assert.equal(ctx.openrouterRetryBackoffMaxMs, 5_000);
+  assert.equal(ctx.openrouterRetryWindowMs, 0);
 });
 
 // --- BOOP-312: provider routing + model fallback arrays -----------------
