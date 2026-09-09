@@ -202,7 +202,10 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   }
 
   const ctx: Ctx = loadConfig(env);
-  ctx.reviewId = randomUUID();
+  // BOOP-315: the caller may pin the run id (the local review CLI
+  // mints one up-front so the artifact manifest and the stream
+  // dirs reference the same id); a fresh UUID otherwise.
+  ctx.reviewId = env.BOOP_REVIEW_ID || randomUUID();
   const log = makeLogger(ctx);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
 
@@ -257,6 +260,14 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     // prefix. Operators disable caching with
     // BOOP_OPENROUTER_PROMPT_CACHE_KEY="" on the Job.
     promptCacheKey: `boop-${ctx.jobName ?? "ad-hoc"}`,
+    // BOOP-315: run id + stream root. When BOOP_STREAMS_DIR is
+    // set (the local review CLI points it at
+    // <outDir>/streams/<reviewId>), every dispatch stage's SDK
+    // call streams its raw events + summary digest there.
+    // Unset on production K8s runs today — the sinks disable
+    // themselves and nothing is written.
+    runId: ctx.reviewId,
+    ...(env.BOOP_STREAMS_DIR ? { streamsDir: env.BOOP_STREAMS_DIR } : {}),
   };
   // Wire the default STE polisher loop into overrides so
   // tests can inject a stub the same way they override

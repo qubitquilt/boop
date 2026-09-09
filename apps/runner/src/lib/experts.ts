@@ -41,6 +41,7 @@ import {
 import { safeJsonParse } from "./json_shape.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
+import { withStreamSink } from "./streams.ts";
 import {
   pickExpertModel,
   pickExpertTemperature,
@@ -519,7 +520,11 @@ export async function runExperts(
     }
     deps.log?.("expert", "starting", { expert: name, snapshotCompleted: snapshot.completed.length });
     try {
-      const result = await fn(ctx, deps, shared);
+      // BOOP-315: each expert streams to its own
+      // streams/<runId>/<expert-name>/ dir. Appended across
+      // workflow retries and meta-review refine re-passes so the
+      // earlier attempt's partial stream survives.
+      const result = await fn(ctx, withStreamSink(deps, name), shared);
       results.push({ name, ok: true, result });
       // Collect findings + telemetry from this expert's
       // result, then snapshot. Doing the snapshot after

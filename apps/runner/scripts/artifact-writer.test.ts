@@ -616,3 +616,113 @@ test("verifyArtifact: names missing and empty core files", async () => {
     await fs.rm(outDir, { recursive: true, force: true });
   }
 });
+// --- BOOP-315: streams block in artifact.manifest.json -------------------
+
+test("writeArtifact: manifest carries a streams block when stages streamed", async () => {
+  const outDir = await freshOutDir();
+  try {
+    // A stage that streamed to completion (meta.json present) and
+    // one that was killed before the sink closed (no meta.json —
+    // the manifest scanner must fall back to counting lines).
+    const stageDir = path.join(outDir, "streams", "run-abc", "walkthrough");
+    await fs.mkdir(stageDir, { recursive: true });
+    await fs.writeFile(
+      path.join(stageDir, "walkthrough.jsonl"),
+      [
+        JSON.stringify({ t: 0, event: { type: "response.created", sequenceNumber: 0 } }),
+        JSON.stringify({ t: 4, event: { type: "response.output_text.delta", delta: "hello" } }),
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(stageDir, "walkthrough.summary.md"),
+      "# walkthrough — stream summary\n",
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(stageDir, "meta.json"),
+      JSON.stringify({
+        schema: "boop-stream-meta/v1",
+        runId: "run-abc",
+        startedAt: "2026-09-09T20:00:00.000Z",
+        finishedAt: "2026-09-09T20:00:04.000Z",
+        stage: "walkthrough",
+        events: 2,
+        bytes: 150,
+        summaryBytes: 32,
+      }),
+      "utf8",
+    );
+    const killedDir = path.join(outDir, "streams", "run-abc", "scenario-walk");
+    await fs.mkdir(killedDir, { recursive: true });
+    await fs.writeFile(
+      path.join(killedDir, "scenario-walk.jsonl"),
+      [
+        JSON.stringify({ t: 0, event: { type: "response.created" } }),
+        JSON.stringify({ t: 2, event: { type: "response.output_text.delta", delta: "partial" } }),
+        "", // torn trailing line from a hard kill
+      ].join("\n"),
+      "utf8",
+    );
+    await writeArtifact(
+      fixtureMeta(outDir, { reviewId: "run-abc" }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    ) as { streams?: { dir: string; stages: Array<{ stage: string; events: number; bytes: number; summaryBytes: number }> } };
+    assert.ok(manifest.streams, "streams block present when stages emitted");
+    assert.equal(manifest.streams.dir, "streams/run-abc/");
+    const walkthrough = manifest.streams.stages.find((s) => s.stage === "walkthrough");
+    assert.deepEqual(walkthrough, {
+      stage: "walkthrough",
+      events: 2,
+      bytes: 150,
+      summaryBytes: 32,
+    });
+    const killed = manifest.streams.stages.find((s) => s.stage === "scenario-walk");
+    assert.ok(killed, "killed stage still reported via the scan fallback");
+    assert.equal(killed.events, 2, "line-count fallback counts non-empty lines");
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: manifest omits the streams block when nothing streamed", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    ) as { streams?: unknown };
+    assert.equal(manifest.streams, undefined, "no streams block when no stage streamed");
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});

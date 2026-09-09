@@ -20,7 +20,15 @@
 //   diff/files-changed.json       — list of changed paths
 //   diff/snippets/<path>          — post-diff file content (only for files ≤ cap)
 //   prometheus-snapshot.txt       — boop_* metrics plain-text dump
+//   streams/<runId>/<stage>/      — per-stage SDK event streams
+//                                   (<stage>.jsonl raw events,
+//                                   <stage>.summary.md digest,
+//                                   meta.json) written by the
+//                                   runner when BOOP_STREAMS_DIR
+//                                   is set (BOOP-315)
 //   artifact.manifest.json        — file index of the artifact
+//                                   (carries a `streams` block
+//                                   when any stage streamed)
 //
 // What is NOT captured: the codebase itself. Only changed
 // surface (per-file post-diff content for small files) plus the
@@ -427,13 +435,123 @@ export async function writeArtifact(
 
   // artifact.manifest.json — index of every file we wrote.
   const files = await listArtifactFiles(outDir);
+  // BOOP-315: the streams block. Walked from disk (not threaded
+  // through meta) so it is accurate even when the runner crashed
+  // mid-stage: whatever stream files landed is what gets
+  // reported. Omitted entirely when no stage streamed.
+  const streams = await buildStreamsManifest(outDir);
   await writeJson(path.join(outDir, "artifact.manifest.json"), {
     schema: "boop-artifact/v1",
     generatedAt: new Date().toISOString(),
     rootPath: path.relative(process.cwd(), outDir) || ".",
     fileCount: files.length,
     files: files.map((f) => path.relative(outDir, f)),
+    ...(streams ? { streams } : {}),
   });
+}
+
+// buildStreamsManifest walks <outDir>/streams/<runId>/<stage>/
+// and renders the manifest's streams block (BOOP-315):
+//   { dir: "streams/<runId>/", stages: [{ stage, events, bytes,
+//     summaryBytes, summaryTruncated?, overCap? }] }
+//
+// Per-stage stats come from the sink's meta.json when present
+// (authoritative, includes the soft-warning flags); the fallback
+// re-derives events/bytes from the files so a run killed between
+// the last event and the sink close still reports the stage.
+// Returns null when the streams root is absent or no stage has a
+// JSONL file.
+export type StreamsManifest = {
+  dir: string;
+  stages: Array<{
+    stage: string;
+    events: number;
+    bytes: number;
+    summaryBytes: number;
+    summaryTruncated?: boolean;
+    overCap?: boolean;
+    error?: string;
+  }>;
+};
+
+export async function buildStreamsManifest(
+  outDir: string,
+): Promise<StreamsManifest | null> {
+  const streamsRoot = path.join(outDir, "streams");
+  let runIds: string[] = [];
+  try {
+    const entries = await fs.readdir(streamsRoot, { withFileTypes: true });
+    runIds = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return null;
+  }
+  const stages: StreamsManifest["stages"] = [];
+  for (const runId of runIds) {
+    const runDir = path.join(streamsRoot, runId);
+    let stageDirs: string[] = [];
+    try {
+      const entries = await fs.readdir(runDir, { withFileTypes: true });
+      stageDirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+    } catch {
+      continue;
+    }
+    for (const stage of stageDirs.sort()) {
+      const stageDir = path.join(runDir, stage);
+      const jsonl = path.join(stageDir, `${stage}.jsonl`);
+      let stat: { size: number } | null = null;
+      try {
+        stat = await fs.stat(jsonl);
+      } catch {
+        continue;
+      }
+      // meta.json is the sink's own record — prefer it.
+      try {
+        const raw = await fs.readFile(path.join(stageDir, "meta.json"), "utf8");
+        const meta = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8")) as Partial<StreamsManifest["stages"][number]>;
+        if (
+          typeof meta.events === "number" &&
+          typeof meta.bytes === "number" &&
+          typeof meta.summaryBytes === "number"
+        ) {
+          stages.push({
+            stage,
+            events: meta.events,
+            bytes: meta.bytes,
+            summaryBytes: meta.summaryBytes,
+            ...(meta.summaryTruncated ? { summaryTruncated: true } : {}),
+            ...(meta.overCap ? { overCap: true } : {}),
+            ...(typeof meta.error === "string" ? { error: meta.error } : {}),
+          });
+          continue;
+        }
+      } catch {
+        // Missing/corrupt meta — fall through to the scan.
+      }
+      // Fallback: count JSONL lines + stat the summary. A torn
+      // final line (hard kill mid-write) still counts as a line —
+      // close enough for the manifest's purposes.
+      let events = 0;
+      try {
+        const raw = await fs.readFile(jsonl, "utf8");
+        events = raw.split("\n").filter((l) => l.trim().length > 0).length;
+      } catch {
+        events = 0;
+      }
+      let summaryBytes = 0;
+      try {
+        const st = await fs.stat(path.join(stageDir, `${stage}.summary.md`));
+        summaryBytes = st.size;
+      } catch {
+        summaryBytes = 0;
+      }
+      stages.push({ stage, events, bytes: stat.size, summaryBytes });
+    }
+  }
+  if (stages.length === 0) return null;
+  return {
+    dir: `streams/${runIds[0] ?? ""}/`,
+    stages,
+  };
 }
 
 function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown {

@@ -451,6 +451,11 @@ async function main() {
   // the App-required fields when the gate sees local mode).
   const headShort = headSha.slice(0, 7);
   const outDir = outputDir;
+  // BOOP-315: mint the run id here (not inside run()) so the
+  // artifact manifest, the runner's ctx.reviewId, and the
+  // streams dir all reference the same id.
+  const reviewId = randomUUID();
+  const streamsDir = path.join(outDir, "streams", reviewId);
 
   // Stage the OpenRouter key into the runner's secret path
   // (the runner reads it from a file, not env, via
@@ -500,6 +505,11 @@ async function main() {
     // fresh review override via BOOP_DISPATCH_SNAPSHOT_PATH=
     // or by changing --workdir.
     BOOP_DISPATCH_SNAPSHOT_PATH: path.join(workdir, "expert-progress.json"),
+    // BOOP-315: stream sinks. Every dispatch stage's SDK call
+    // appends its raw event stream + summary digest under
+    // <outDir>/streams/<reviewId>/<stage>/.
+    BOOP_REVIEW_ID: reviewId,
+    BOOP_STREAMS_DIR: streamsDir,
   };
   // GITHUB_APP_ID and friends stay unset; the local-mode
   // exemption in loadConfig relaxes the throws.
@@ -568,13 +578,13 @@ async function main() {
   console.log("");
 
   const startedAt = new Date().toISOString();
-  let reviewId: string | null = null;
   let finalState: Awaited<ReturnType<typeof run>> | null = null;
 
   try {
-    const runnerCtx = loadConfig(env);
-    runnerCtx.reviewId = randomUUID();
-    reviewId = runnerCtx.reviewId;
+    // loadConfig here is a pre-flight (surface config errors before
+    // the run starts). The runner mints/adopts its own ctx.reviewId
+    // from BOOP_REVIEW_ID, which this script set above.
+    loadConfig(env);
     // Local mode: skip the runner's cloneRepo (the script
     // pre-cloned above with `gh auth`). runner-clone mode:
     // omit the override so the runner's real cloneRepo(token,

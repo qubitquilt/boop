@@ -101,6 +101,7 @@ import {
   applyVerdicts,
   defaultValidateFindings,
 } from "./validate.ts";
+import { withStreamSink } from "./streams.ts";
 import type {
   Ctx,
   Deps,
@@ -959,7 +960,10 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 
 async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const gen = overrides.generateWalkthrough || defaultGenerateWalkthrough;
-  const { walkthrough, telemetry } = await gen(ctx, deps);
+  // BOOP-315: the walkthrough's SDK call streams to
+  // streams/<runId>/walkthrough/ when the run has an artifact
+  // dir (deps.streamsDir + deps.runId); a no-op otherwise.
+  const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
   state.walkthrough = walkthrough;
   state.walkthroughTelemetry = telemetry;
   deps.log("walkthrough", "walkthrough generated", {
@@ -977,7 +981,8 @@ async function classifyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateR
 
 async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const classifyFn = overrides.classify || defaultClassify;
-  const classification = await classifyFn(ctx, deps);
+  // BOOP-315: classify's SDK call streams to streams/<runId>/classify/.
+  const classification = await classifyFn(ctx, withStreamSink(deps, "classify"));
   state.classification = classification;
   // Degraded-coverage flag: a low-confidence classification
   // means the dispatch ran the light fallback panel (the
@@ -1172,7 +1177,9 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
     // QUB-96 override hooks stay honoured.
     if (validateOn && findings.length === 0) break;
     if (validateOn) {
-      const verdicts = await validateFn(findings, ctx, deps);
+      // BOOP-315: the validator's SDK call streams to
+      // streams/<runId>/validator/.
+      const verdicts = await validateFn(findings, ctx, withStreamSink(deps, "validator"));
       const result = applyVerdicts(findings, verdicts);
       state.findings = result.kept;
       if (result.rejected.length > 0) {
@@ -1326,7 +1333,12 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     state.failedExperts && state.failedExperts.length > 0
       ? ({ ...deps, failedExperts: state.failedExperts } as Deps)
       : deps;
-  const coverageGaps = [...walkthroughCoverageGaps(ctx, depsForNarrate)];
+  // BOOP-315: the narrator's SDK call streams to
+  // streams/<runId>/narrate/. Applies to every narrator path
+  // below (override, default, placeholder) since they all read
+  // the sink off deps.
+  const narrateDeps = withStreamSink(depsForNarrate, "narrate");
+  const coverageGaps = [...walkthroughCoverageGaps(ctx, narrateDeps)];
   // Degraded classifier → tell the author the panel was the
   // fallback light pool. Without this, a review that ran
   // design-pattern + readability instead of the deep lens
@@ -1398,10 +1410,10 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     state.review = await skillFn(
       state.openrouterApiKey || "",
       narrateCtx,
-      depsForNarrate,
+      narrateDeps,
     );
   } else if (typeof overrides.narrate === "function") {
-    state.review = await overrides.narrate(findings, narrateCtx, depsForNarrate);
+    state.review = await overrides.narrate(findings, narrateCtx, narrateDeps);
   } else if (findings.length === 0) {
     const failedExpertCount = state.failedExperts?.length ?? 0;
     deps.log("narrate", "placeholder used (0 findings)", {
@@ -1422,7 +1434,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       walkthrough,
       walkthroughIsPlaceholder,
       narrateCtx,
-      depsForNarrate,
+      narrateDeps,
     );
   } else {
     // Durable-review path. The narrator's SDK call can fail
@@ -1472,7 +1484,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       state.review = await defaultRunNarrator(
         state.openrouterApiKey || "",
         narrateCtx,
-        depsForNarrate,
+        narrateDeps,
       );
       const returned = state.review;
       if (returned && (returned.parseError || !returned.summary)) {
@@ -1688,7 +1700,10 @@ async function steLintPolisherSubStage(
     typeof overrides.runSteLint === "function"
       ? overrides.runSteLint
       : defaultRunSteLint;
-  const result = await runSteLintFn(review, ctx, deps);
+  // BOOP-315: every polisher iteration's SDK call appends to
+  // streams/<runId>/ste-polisher/ (the loop runs inside
+  // ste-lint-runner; it inherits the sink through deps).
+  const result = await runSteLintFn(review, ctx, withStreamSink(deps, "ste-polisher"));
   // Always replace state.review when the loop improved it.
   // The runner keeps the best version seen, so even on
   // budget exhaustion state.review may improve.

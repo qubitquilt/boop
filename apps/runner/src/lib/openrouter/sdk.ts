@@ -46,6 +46,7 @@ import {
 import { extractUsage, extractAggregateUsage, type AggregateUsage } from "./usage.ts";
 import { stampErrorContext } from "./telemetry.ts";
 import { estimatePromptTokensWithMeta } from "./tokens.ts";
+import { openStreamSink, type StreamSinkWriter } from "../streams.ts";
 import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult, ProviderPreferences } from "../../types.ts";
 
 // STEP_CAP is the default step cap when ctx doesn't carry
@@ -116,6 +117,10 @@ export async function callOpenRouter(
     // on top. An empty string is treated as absent — never
     // sends `promptCacheKey: ""` on the wire.
     promptCacheKey,
+    // BOOP-315: per-stage stream sink (see types.ts CallDeps).
+    // Absent on runs without an artifact dir — the drain and
+    // the disk writes are skipped entirely.
+    streamSink,
     log = () => {},
     errlog = () => {},
   } = deps;
@@ -369,158 +374,256 @@ const resolvedPromptCacheKey =
       : { retries: { strategy: "none" as const } }),
   };
 
-  let result: ModelResult;
-  try {
-    result = await callModelFn(request, options);
-  } catch (err) {
-    // Exhausted retries, non-retryable status, or AbortError.
-    // Wrap the SDK error so the caller sees the standard
-    // "OpenRouter completion failed (<status>): <msg>" shape
-    // — without this, a 402 from callModel surfaces as a raw
-    // PaymentRequiredResponseError and the orchestrator's log
-    // line loses the status-code context. AbortErrors
-    // propagate unchanged so the orchestrator can recognise
-    // the timeout-kill shape.
-    if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
-      throw err;
+  // BOOP-315: open the stream sink BEFORE the call (ticket scope
+  // 3). The file is opened here and closed in the matching finally
+  // below, so the catch blocks stay stream-agnostic: any throw —
+  // SDK error, AbortError, maxCost / maxTokensUsed stop — leaves
+  // the partial stream on disk. A call that fails before the SDK
+  // yields any event leaves a 0-event file, which is itself the
+  // honest record of "the expert never got to think".
+  let sinkWriter: StreamSinkWriter | null = null;
+  if (streamSink) {
+    try {
+      sinkWriter = await openStreamSink(streamSink, startedAt, { log, errlog });
+    } catch (err) {
+      errlog("openrouter", "stream sink open failed; continuing without sink", {
+        stage: streamSink.stage,
+        path: streamSink.path,
+        err: String(err instanceof Error ? err.message : err),
+      });
+      sinkWriter = null;
     }
-    throw wrapSdkError(err, startedAt);
   }
+  // The concurrent drain promise. Started as soon as the ModelResult
+  // exists; awaited in the finally before the sink closes so every
+  // event the SDK produced (including the ones buffered after
+  // getText() resolved) lands in the JSONL.
+  let drainPromise: Promise<void> | null = null;
 
-  // Drain the reasoning stream concurrently with text + response.
-  // The SDK populates `getReasoningStream()` from the same
-  // event buffer as `getText()` / `getResponse()`, so reading
-  // the stream here does not block on a separate network call
-  // — the events were already buffered by the time `callModel`
-  // resolved. We capture into an array so the caller can ship
-  // it to the artifact or the run log without re-iterating.
-  // The getter is typed in the local `ModelResult` (verified in
-  // the installed 0.9.0 .d.ts) — no `as unknown as` cast.
-  // Named `reasoningChunks` to avoid shadowing the request-side
-  // `reasoning` control destructured from deps above.
-  const reasoningChunks: string[] = [];
   try {
-    if (typeof result.getReasoningStream === "function") {
-      for await (const delta of result.getReasoningStream()) {
-        if (typeof delta === "string" && delta.length > 0) {
-          reasoningChunks.push(delta);
+    let result: ModelResult;
+    try {
+      result = await callModelFn(request, options);
+    } catch (err) {
+      // Exhausted retries, non-retryable status, or AbortError.
+      // Wrap the SDK error so the caller sees the standard
+      // "OpenRouter completion failed (<status>): <msg>" shape
+      // — without this, a 402 from callModel surfaces as a raw
+      // PaymentRequiredResponseError and the orchestrator's log
+      // line loses the status-code context. AbortErrors
+      // propagate unchanged so the orchestrator can recognise
+      // the timeout-kill shape.
+      if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
+        throw err;
+      }
+      throw wrapSdkError(err, startedAt);
+    }
+
+    // BOOP-315: drain the full SDK event stream concurrently with
+    // getText/getResponse. The SDK documents that multiple
+    // consumers may iterate the stream concurrently, so this does
+    // not extend wall time — the events were paid for by the same
+    // network round-trip. One JSON line per event, raw SDK shape
+    // plus a `t` offset-from-call-start in ms (ticket scope 2).
+    if (sinkWriter && typeof result.getFullResponsesStream === "function") {
+      drainPromise = drainResponseStream(result, sinkWriter);
+    }
+
+    // Drain the reasoning stream concurrently with text + response.
+    // The SDK populates `getReasoningStream()` from the same
+    // event buffer as `getText()` / `getResponse()`, so reading
+    // the stream here does not block on a separate network call
+    // — the events were already buffered by the time `callModel`
+    // resolved. We capture into an array so the caller can ship
+    // it to the artifact or the run log without re-iterating.
+    // The getter is typed in the local `ModelResult` (verified in
+    // the installed 0.9.0 .d.ts) — no `as unknown as` cast.
+    // Named `reasoningChunks` to avoid shadowing the request-side
+    // `reasoning` control destructured from deps above.
+    const reasoningChunks: string[] = [];
+    try {
+      if (typeof result.getReasoningStream === "function") {
+        for await (const delta of result.getReasoningStream()) {
+          if (typeof delta === "string" && delta.length > 0) {
+            reasoningChunks.push(delta);
+          }
         }
       }
+    } catch {
+      // Reasoning capture is best-effort; a parse failure on
+      // the reasoning stream must not abort the call (the
+      // assistant text + tool calls already succeeded).
+    }
+
+
+    let text: string;
+    let response: ChatResult;
+    // BOOP-306: consume `getUsage()` (aggregate across every
+    // model call in the loop) in parallel with the per-round
+    // text + response. `getUsage()` never rejects; on a failed
+    // run it returns the totals accrued so far. The aggregate
+    // holds token/cost totals and the true model-call count,
+    // but no per-round detail (costDetails breakdown,
+    // serverToolUseDetails, request_id) — those come from
+    // `getResponse().usage` (final round). We consume both.
+    // The local ModelResult type does not yet declare
+    // getUsage(); runtime + upstream .d.ts do.
+    let aggregate: AggregateUsage | null = null;
+    try {
+      text = await result.getText();
+      response = await result.getResponse();
+      const ru = result as unknown as {
+        getUsage?: () => Promise<AggregateUsage>;
+      };
+      if (typeof ru.getUsage === "function") {
+        aggregate = await ru.getUsage();
+      }
+    } catch (err) {
+      if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
+        throw err;
+      }
+      const wrappedErr = wrapSdkError(err, startedAt);
+      errlog("openrouter", "sdk call failed", {
+        status: wrappedErr.statusCode,
+        message: String((err as { message?: unknown })?.message ?? err),
+        wrappedMessage: wrappedErr.message,
+        errorName: (err as { name?: string })?.name,
+        contentType: wrappedErr.errorContentType,
+        body: wrappedErr.errorBody,
+        raw: wrappedErr.raw,
+        stack: wrappedErr.stackDetail,
+      });
+      throw wrappedErr;
+    }
+
+    // BOOP-308: empty-text guard moved to `strictFinalResponse: true`
+    // on the request. The SDK throws on empty `output` even after
+    // tool rounds; without the flag it retries once internally and
+    // accepts empty text. The throw is now SDK-shaped (caught by the
+    // getText/getResponse catch above) and surfaces as
+    // `OpenRouter completion failed (<status>): <msg>` via
+    // wrapSdkError. Tests that exercised the old "returned no
+    // assistant text" message now expect the wrapped shape.
+
+    // The reasoning stream drained before/during getText(); log a
+    // summary line so an operator scanning the run log sees the
+    // reasoning count without opening the artifact. The full
+    // content is captured into CallResult.reasoning and shipped
+    // to the artifact under BOOP_DEBUG=1 (the artifact writer
+    // decides whether to materialize it).
+    if (reasoningChunks.length > 0) {
+      log("openrouter", "reasoning captured", {
+        chunks: reasoningChunks.length,
+        chars: reasoningChunks.reduce((n, s) => n + s.length, 0),
+      });
+    }
+
+    let stepCount = 1;
+    // BOOP-306: prefer the aggregate's true model-call count
+    // over the old toolCalls.length + 1 derivation. A turn with
+    // N parallel tool calls reports N+1 with the old derivation
+    // — modelCalls is the actual number of model dispatches.
+    // Falls back to the old derivation when the aggregate is
+    // absent (older SDKs, future regressions).
+    if (typeof aggregate?.modelCalls === "number" && aggregate.modelCalls > 0) {
+      stepCount = aggregate.modelCalls;
+    } else {
+      try {
+        if (typeof result.getToolCalls === "function") {
+          const toolCalls = await result.getToolCalls();
+          stepCount = (Array.isArray(toolCalls) ? toolCalls.length : 0) + 1;
+        }
+      } catch {
+        // fall back to 1
+      }
+    }
+
+    const finishedAt = Date.now();
+    // BOOP-306: merge aggregate totals + per-round detail.
+    // When `getUsage()` returns a non-null aggregate, the totals
+    // (tokens/cost) come from the aggregate so the dashboard sees
+    // every turn's spend, not just the last. When the aggregate
+    // is null (older SDK, future regression), fall back to the
+    // per-round response — preserves pre-BOOP-306 behavior.
+    const perRound = extractUsage(response);
+    const usage: import("../../types.ts").UsageLike = aggregate
+      ? {
+          ...perRound,
+          // Aggregate totals override per-round totals.
+          ...extractAggregateUsage(aggregate),
+        }
+      : perRound;
+    return {
+      text,
+      usage,
+      model: response?.model || model,
+      requestId: typeof response?.id === "string" ? response.id : undefined,
+      durationMs: finishedAt - startedAt,
+      stepCount,
+      promptTokens: totalPromptTokens,
+      ...(reasoningChunks.length > 0 ? { reasoning: reasoningChunks } : {}),
+    };
+  } finally {
+    // BOOP-315: close the sink no matter how the call ended. The
+    // drain is awaited first so events still buffered when
+    // getText()/getResponse() resolved (or when the body threw)
+    // land in the JSONL before the file handle closes. finish()
+    // regenerates the summary digest from the JSONL and writes
+    // meta.json; both are best-effort — a sink failure must not
+    // mask the call's own result or error.
+    if (sinkWriter) {
+      if (drainPromise) {
+        try {
+          await drainPromise;
+        } catch {
+          // drainResponseStream never rejects; belt-and-suspenders
+          // so a close-path throw can't mask the call's outcome.
+        }
+      }
+      try {
+        const stats = await sinkWriter.finish();
+        const sinkLog = stats.error ? errlog : log;
+        sinkLog("openrouter", "stream sink closed", {
+          stage: streamSink?.stage,
+          path: streamSink?.path,
+          events: stats.events,
+          bytes: stats.bytes,
+          summaryBytes: stats.summaryBytes,
+          ...(stats.summaryTruncated ? { summaryTruncated: true } : {}),
+          ...(stats.overCap ? { overCap: true } : {}),
+          ...(stats.error ? { err: stats.error } : {}),
+        });
+      } catch (err) {
+        errlog("openrouter", "stream sink close failed", {
+          stage: streamSink?.stage,
+          path: streamSink?.path,
+          err: String(err instanceof Error ? err.message : err),
+        });
+      }
+    }
+  }
+}
+
+// drainResponseStream consumes the SDK's full event stream and
+// appends one JSON line per event to the sink. Never rejects: the
+// stream can legitimately die mid-flight (AbortError on timeout,
+// 402 mid-loop, parse failure) — the events received so far are
+// exactly the partial stream the ticket wants preserved, and the
+// throw that killed the stream is the caller's error to surface.
+async function drainResponseStream(
+  result: ModelResult,
+  sinkWriter: StreamSinkWriter,
+): Promise<void> {
+  try {
+    const stream = result.getFullResponsesStream?.();
+    if (!stream) return;
+    for await (const event of stream) {
+      await sinkWriter.writeEvent(event);
     }
   } catch {
-    // Reasoning capture is best-effort; a parse failure on
-    // the reasoning stream must not abort the call (the
-    // assistant text + tool calls already succeeded).
+    // Partial stream stands; the sink's meta records the write
+    // errors (if any) via writeEvent's own guard.
   }
-
-
-  let text: string;
-  let response: ChatResult;
-  // BOOP-306: consume `getUsage()` (aggregate across every
-  // model call in the loop) in parallel with the per-round
-  // text + response. `getUsage()` never rejects; on a failed
-  // run it returns the totals accrued so far. The aggregate
-  // holds token/cost totals and the true model-call count,
-  // but no per-round detail (costDetails breakdown,
-  // serverToolUseDetails, request_id) — those come from
-  // `getResponse().usage` (final round). We consume both.
-  // The local ModelResult type does not yet declare
-  // getUsage(); runtime + upstream .d.ts do.
-  let aggregate: AggregateUsage | null = null;
-  try {
-    text = await result.getText();
-    response = await result.getResponse();
-    const ru = result as unknown as {
-      getUsage?: () => Promise<AggregateUsage>;
-    };
-    if (typeof ru.getUsage === "function") {
-      aggregate = await ru.getUsage();
-    }
-  } catch (err) {
-    if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
-      throw err;
-    }
-    const wrappedErr = wrapSdkError(err, startedAt);
-    errlog("openrouter", "sdk call failed", {
-      status: wrappedErr.statusCode,
-      message: String((err as { message?: unknown })?.message ?? err),
-      wrappedMessage: wrappedErr.message,
-      errorName: (err as { name?: string })?.name,
-      contentType: wrappedErr.errorContentType,
-      body: wrappedErr.errorBody,
-      raw: wrappedErr.raw,
-      stack: wrappedErr.stackDetail,
-    });
-    throw wrappedErr;
-  }
-
-  // BOOP-308: empty-text guard moved to `strictFinalResponse: true`
-  // on the request. The SDK throws on empty `output` even after
-  // tool rounds; without the flag it retries once internally and
-  // accepts empty text. The throw is now SDK-shaped (caught by the
-  // getText/getResponse catch above) and surfaces as
-  // `OpenRouter completion failed (<status>): <msg>` via
-  // wrapSdkError. Tests that exercised the old "returned no
-  // assistant text" message now expect the wrapped shape.
-
-  // The reasoning stream drained before/during getText(); log a
-  // summary line so an operator scanning the run log sees the
-  // reasoning count without opening the artifact. The full
-  // content is captured into CallResult.reasoning and shipped
-  // to the artifact under BOOP_DEBUG=1 (the artifact writer
-  // decides whether to materialize it).
-  if (reasoningChunks.length > 0) {
-    log("openrouter", "reasoning captured", {
-      chunks: reasoningChunks.length,
-      chars: reasoningChunks.reduce((n, s) => n + s.length, 0),
-    });
-  }
-
-  let stepCount = 1;
-  // BOOP-306: prefer the aggregate's true model-call count
-  // over the old toolCalls.length + 1 derivation. A turn with
-  // N parallel tool calls reports N+1 with the old derivation
-  // — modelCalls is the actual number of model dispatches.
-  // Falls back to the old derivation when the aggregate is
-  // absent (older SDKs, future regressions).
-  if (typeof aggregate?.modelCalls === "number" && aggregate.modelCalls > 0) {
-    stepCount = aggregate.modelCalls;
-  } else {
-    try {
-      if (typeof result.getToolCalls === "function") {
-        const toolCalls = await result.getToolCalls();
-        stepCount = (Array.isArray(toolCalls) ? toolCalls.length : 0) + 1;
-      }
-    } catch {
-      // fall back to 1
-    }
-  }
-
-  const finishedAt = Date.now();
-  // BOOP-306: merge aggregate totals + per-round detail.
-  // When `getUsage()` returns a non-null aggregate, the totals
-  // (tokens/cost) come from the aggregate so the dashboard sees
-  // every turn's spend, not just the last. When the aggregate
-  // is null (older SDK, future regression), fall back to the
-  // per-round response — preserves pre-BOOP-306 behavior.
-  const perRound = extractUsage(response);
-  const usage: import("../../types.ts").UsageLike = aggregate
-    ? {
-        ...perRound,
-        // Aggregate totals override per-round totals.
-        ...extractAggregateUsage(aggregate),
-      }
-    : perRound;
-  return {
-    text,
-    usage,
-    model: response?.model || model,
-    requestId: typeof response?.id === "string" ? response.id : undefined,
-    durationMs: finishedAt - startedAt,
-    stepCount,
-    promptTokens: totalPromptTokens,
-...(reasoningChunks.length > 0 ? { reasoning: reasoningChunks } : {}),
-    };
 }
 
 function wrapSdkError(err: unknown, startedAt: number): Error & {

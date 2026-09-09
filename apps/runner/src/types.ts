@@ -266,14 +266,30 @@ export type Deps = {
   // an operator can force a specific model for the walkthrough via
   // this dep.
   walkthroughModel?: string;
-  // BOOP-309: per-Job prompt-cache key. workflow.ts pins this
-  // to `boop-<jobName>` once per run so every dispatch stage
-  // (walkthrough, classify, expert, narrator, ste polisher,
-  // validator) shares the same cache prefix. Per-stage keys
-  // are layered on top when the stage's prefix shape diverges
-  // enough to warrant a separate cache. The key flows to
-  // `ResponsesRequest.promptCacheKey` via callOpenRouter.
-  promptCacheKey?: string;
+   // BOOP-309: per-Job prompt-cache key. workflow.ts pins this
+   // to `boop-<jobName>` once per run so every dispatch stage
+   // (walkthrough, classify, expert, narrator, ste polisher,
+   // validator) shares the same cache prefix. Per-stage keys
+   // are layered on top when the stage's prefix shape diverges
+   // enough to warrant a separate cache. The key flows to
+   // `ResponsesRequest.promptCacheKey` via callOpenRouter.
+   promptCacheKey?: string;
+   // BOOP-315: the run id (ctx.reviewId) stamped onto every
+   // stream sink's meta.json + the artifact manifest's streams
+   // block. Threaded by index.ts alongside streamsDir.
+   runId?: string;
+   // BOOP-315: the `<outDir>/streams/<runId>` directory the
+   // per-stage stream sinks write into. Unset on runs without
+   // an artifact dir (production K8s today) — the sinks are
+   // disabled and no stream files are written. The local
+   // review CLI sets it to <outputDir>/streams/<reviewId>.
+   streamsDir?: string;
+   // BOOP-315: the per-stage sink built by `withStreamSink`
+   // (lib/streams.ts) and consumed by callOpenRouter via the
+   // CallDeps spread. Stage functions receive a deps copy with
+   // this field set for their stage; the shared runtime deps
+   // object itself never carries one.
+   streamSink?: StreamSink;
   // Underlying fetch. The graphQL helper in github/auth
   // accepts either `fetch` (the default) or `fetchImpl`
   // (the override); production wires the global fetch and
@@ -724,6 +740,18 @@ export type CleanupResult = { resolved: number; minimized: number; errors: numbe
 
 // --- OpenRouter SDK call shape ------------------------------------------
 
+// BOOP-315: the per-stage stream sink descriptor. `path` is the
+// `<stage>.jsonl` file callOpenRouter appends to; `runId` + `stage`
+// are metadata carried onto the sink's meta.json and the artifact
+// manifest's streams block. Built once per dispatch stage by
+// `withStreamSink` (lib/streams.ts) from `deps.streamsDir` +
+// `deps.runId`.
+export type StreamSink = {
+  path: string;
+  runId: string;
+  stage: string;
+};
+
 export type CallDeps = {
   model: string;
   env: { OPENROUTER_API_KEY: string } & Record<string, string>;
@@ -775,16 +803,25 @@ reasoning?: {
   // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. A value of 0
   // disables retries entirely for the call (`strategy: "none"`).
   openrouterRetryWindowMs?: number;
-  // BOOP-309: per-call prompt-cache key. Forwarded verbatim
-  // to `ResponsesRequest.promptCacheKey`. OpenRouter uses the
-  // key to (a) reuse cached prompt prefixes across turns and
-  // (b) sticky-route the same provider after a cache hit to
-  // protect the cache. The workflow pins a per-run default
-  // (`boop-<jobName>`) so all dispatch stages in a Job share
-  // the same cache prefix. Per-stage keys (e.g. narrator
-  // vs. expert) are layered on top so the cache granularity
-  // matches the cache-stability of each stage's prefix.
-  promptCacheKey?: string;
+   // BOOP-309: per-call prompt-cache key. Forwarded verbatim
+   // to `ResponsesRequest.promptCacheKey`. OpenRouter uses the
+   // key to (a) reuse cached prompt prefixes across turns and
+   // (b) sticky-route the same provider after a cache hit to
+   // protect the cache. The workflow pins a per-run default
+   // (`boop-<jobName>`) so all dispatch stages in a Job share
+   // the same cache prefix. Per-stage keys (e.g. narrator
+   // vs. expert) are layered on top so the cache granularity
+   // matches the cache-stability of each stage's prefix.
+   promptCacheKey?: string;
+   // BOOP-315: per-stage stream sink. When present, callOpenRouter
+   // drains `getFullResponsesStream()` concurrently with
+   // getText/getResponse and appends one JSON line per SDK event to
+   // `path`, then writes `<stage>.summary.md` + `meta.json` next to
+   // it on close. Opened in the call's try block, closed in the
+   // corresponding finally — a thrown SDK error, AbortError,
+   // maxCost stop, or maxTokensUsed stop leaves the partial stream
+   // on disk (the Failure-4 smoking-gun case).
+   streamSink?: StreamSink;
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
@@ -837,6 +874,18 @@ export type ModelResult = {
   // `esm/lib/model-result.d.ts:1160`. The local type catches
   // up so call sites don't need `as unknown as` casts.
   getReasoningStream?: () => AsyncIterableIterator<string>;
+  // BOOP-315: full SDK event stream (response.created,
+  // response.output_item.added, response.output_text.delta,
+  // tool.call_output, turn.start/end, response.completed, …).
+  // Verified present in the installed `@openrouter/agent`
+  // 0.11.0 type at `esm/lib/model-result.d.ts:1120`. The SDK
+  // documents that multiple consumers may iterate it
+  // concurrently, so the sink drain runs alongside
+  // getText/getResponse without extending wall time. Kept
+  // `unknown`-shaped here: the events are persisted raw
+  // (no schema invention) and the digest reads them
+  // defensively.
+  getFullResponsesStream?: () => AsyncIterableIterator<unknown>;
 };
 
 export type ChatResult = {
