@@ -775,13 +775,15 @@ test("callOpenRouter preserves AbortError without wrapping (BOOP-307)", async ()
   );
 });
 
-test("callOpenRouter sends maxOutputTokens + max_tokens on the request", async () => {
+test("callOpenRouter sends only maxOutputTokens on the request (BOOP-310)", async () => {
   // The 2026-08-29 402 cascade was triggered by a 65k
   // max_tokens request against a 31k in-flight budget. The
   // runner's defaults are now 100k (well above the typical
   // review output) so the SDK doesn't reject the request
-  // shape up front. This test pins both `maxOutputTokens`
-  // (new spec) and `max_tokens` (older spec) on the wire.
+  // shape up front. BOOP-310 pins camelCase only — the
+  // pre-0.9 belt-and-suspenders (sending both `maxOutputTokens`
+  // and `max_tokens`) is no longer needed; the SDK only
+  // carries camelCase forward.
   const response = makeAssistantResponse();
   const { fn: callModel, sent } = makeFakeCallModel({ response });
   await callOpenRouter("p", {
@@ -792,7 +794,7 @@ test("callOpenRouter sends maxOutputTokens + max_tokens on the request", async (
   assert.equal(sent.calls.length, 1);
   const req = sent.calls[0].request;
   assert.equal(req.maxOutputTokens, 100_000);
-  assert.equal(req.max_tokens, 100_000);
+  assert.equal("max_tokens" in req, false);
 });
 
 test("callOpenRouter forwards `models` fallback array on the request (BOOP-312)", async () => {
@@ -905,8 +907,10 @@ test("callOpenRouter does not set `provider` when no env var is set (BOOP-312)",
   assert.equal("provider" in req, false);
 });
 
-test("callOpenRouter honours an explicit maxOutputTokens override", async () => {
-  // A tighter cap for cost-sensitive setups.
+test("callOpenRouter honours an explicit maxOutputTokens override (BOOP-310)", async () => {
+  // A tighter cap for cost-sensitive setups. Post-BOOP-310
+  // we send camelCase only — the older snake_case alias
+  // is no longer needed.
   const response = makeAssistantResponse();
   const { fn: callModel, sent } = makeFakeCallModel({ response });
   await callOpenRouter("p", {
@@ -916,7 +920,7 @@ test("callOpenRouter honours an explicit maxOutputTokens override", async () => 
   });
   const req = sent.calls[0].request;
   assert.equal(req.maxOutputTokens, 5_000);
-  assert.equal(req.max_tokens, 5_000);
+  assert.equal("max_tokens" in req, false);
 });
 
 test("callOpenRouter omits max_tokens fields when maxOutputTokens is null", async () => {

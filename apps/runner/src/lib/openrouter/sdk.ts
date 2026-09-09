@@ -146,14 +146,15 @@ export async function callOpenRouter(
   const resolvedProvider = provider ?? envProvider ?? undefined;
 
   // App identity sent on every outbound OpenRouter call as the
-  // HTTP-Referer / X-Title / X-App-Categories headers (the
-  // @openrouter/sdk maps `httpReferer` / `appTitle` /
-  // `appCategories` onto those). All three are optional in
-  // SDKOptions; explicit values win over the OPENROUTER_*
-  // env-var fallbacks inside `fillGlobals`. The values come
-  // from the Job container env (forwarded by the receiver's
-  // jobbuilder from the receiver's own env, which the chart
-  // pins). Empty strings are dropped via `Object.fromEntries`
+  // HTTP-Referer / X-OpenRouter-Title / X-OpenRouter-Categories
+  // headers (the @openrouter/sdk maps `httpReferer` / `appTitle` /
+  // `appCategories` onto those — verified in
+  // `node_modules/@openrouter/sdk/esm/funcs/{chat,betaResponses}Send.js`).
+  // All three are optional in SDKOptions; explicit values win over
+  // the OPENROUTER_* env-var fallbacks inside `fillGlobals`. The
+  // values come from the Job container env (forwarded by the
+  // receiver's jobbuilder from the receiver's own env, which the
+  // chart pins). Empty strings are dropped via `Object.fromEntries`
   // so a half-configured cluster doesn't ship empty headers.
   const client =
     injectedClient ??
@@ -240,11 +241,12 @@ export async function callOpenRouter(
     // Q3 2026: cap the per-call output budget. The 2026-08-29
     // boop-214 incident cascade had OpenRouter returning 402
     // in_flight_budget_exhausted for a 65k request against a
-    // 31k budget. The SDK takes `maxOutputTokens` on the
-    // top-level request (the older `max_tokens` snake_case
-    // alias is normalised by OpenRouter — sending both was
-    // belt-and-suspenders against a pre-0.9 SDK validation
-    // gap that no longer exists).
+    // 31k budget. The SDK takes `maxOutputTokens` (camelCase)
+    // on the top-level `ResponsesRequest`. BOOP-310: we send
+    // camelCase only — the older snake_case `max_tokens` alias
+    // is normalised by OpenRouter but the SDK only carries
+    // camelCase forward, so the belt-and-suspenders fallback
+    // the pre-0.9 code shipped with is unnecessary post-0.9.
     ...(typeof maxOutputTokens === "number" && Number.isFinite(maxOutputTokens) && maxOutputTokens > 0
       ? { maxOutputTokens }
       : {}),
@@ -309,10 +311,11 @@ export async function callOpenRouter(
   //     500ms initial, 60s max, exponent 1.5, ±1s jitter —
   //     which is identical to the SDK's defaults so a missed
   //     override just inherits OpenRouter's documented policy.
-  // Note: the agent engine composes run-signal + caller signal
-  // per dispatch, and skips the SDK's `timeoutMs` wiring when a
-  // signal is present. Our AbortController-based timeout is
-  // unaffected by this; it remains the outer wall-clock ceiling.
+// Note: the agent engine composes run-signal + caller signal
+// per dispatch, and skips the SDK's `timeoutMs` wiring when a
+// signal is present. Our `AbortSignal.timeout`-based timeout
+// (BOOP-308) is unaffected by this; it remains the outer
+// wall-clock ceiling.
   const retryWindowMs =
     typeof deps.openrouterRetryWindowMs === "number" &&
     Number.isFinite(deps.openrouterRetryWindowMs) &&
