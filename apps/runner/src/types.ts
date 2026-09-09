@@ -765,10 +765,28 @@ export type CallDeps = {
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
 
+// BOOP-306: aggregate usage across every model call in the
+// agent loop. Available on `@openrouter/agent` 0.9.0+ via
+// `ModelResult.getUsage()`. The local type catches up with
+// the SDK .d.ts so call sites don't need `as unknown as` casts.
+// Verified against `SessionUsageTotals` Zod schema in
+// `node_modules/@openrouter/agent/esm/lib/hooks-schemas.d.ts:87-95`.
+export type AggregateUsage = {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cachedTokens?: number;
+  reasoningTokens?: number;
+  cost?: number;
+  modelCalls?: number;
+  [key: string]: unknown;
+};
+
 export type ModelResult = {
   getText: () => Promise<string>;
   getResponse: () => Promise<ChatResult>;
   getToolCalls?: () => Promise<unknown[]>;
+  getUsage?: () => Promise<AggregateUsage>;
 };
 
 export type ChatResult = {

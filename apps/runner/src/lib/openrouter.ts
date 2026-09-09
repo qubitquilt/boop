@@ -25,7 +25,7 @@ export {
   callOpenRouter,
   extractAssistantText,
 } from "./openrouter/sdk.ts";
-export { extractUsage } from "./openrouter/usage.ts";
+export { extractUsage, extractAggregateUsage } from "./openrouter/usage.ts";
 export {
   buildTelemetry,
   emptyTelemetry,

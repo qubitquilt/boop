@@ -40,6 +40,7 @@ function makeFakeCallModel({
   abortable = false,
   toolCalls = [],
   reasoning = [],
+  usage = null,
 } = {}) {
   let captured = null;
   const sent = { calls: [] };
@@ -103,6 +104,15 @@ function makeFakeCallModel({
       // getToolCalls() and reports stepCount = toolCalls.length
       // + 1 (the final text response is one more turn).
       getToolCalls: async () => toolCalls,
+      // BOOP-306: aggregate usage across every model call in the
+      // loop. When `usage` is null (the default for fixtures that
+      // pre-date getUsage), the runner falls back to the
+      // toolCalls.length + 1 stepCount derivation.
+      ...(usage
+        ? {
+            getUsage: async () => usage,
+          }
+        : {}),
       // Reasoning deltas. When the fake is constructed with a
       // `reasoning` array, getReasoningStream() yields each
       // entry as a separate string delta (matching the SDK's
@@ -245,6 +255,70 @@ test("callOpenRouter falls back to stepCount 1 when getToolCalls throws", async 
   };
   const result = await callOpenRouter("p", { ...baseDeps(), callModel });
   assert.equal(result.stepCount, 1);
+});
+
+// BOOP-306: when the SDK reports an aggregate getUsage(), the
+// runner uses it for the token/cost totals and the stepCount.
+// The per-round detail (cost breakdown, request_id) is still
+// sourced from the final-round response.
+test("callOpenRouter uses getUsage() aggregate for tokens and stepCount (BOOP-306)", async () => {
+  // Final round says 12/34 tokens; aggregate says 60/120 across
+  // 3 turns. Aggregate wins.
+  const value = makeAssistantResponse({
+    promptTokens: 12,
+    completionTokens: 34,
+  });
+  const { fn: callModel } = makeFakeCallModel({
+    response: value,
+    usage: {
+      inputTokens: 60,
+      outputTokens: 120,
+      totalTokens: 180,
+      cachedTokens: 0,
+      reasoningTokens: 15,
+      cost: 0.0042,
+      modelCalls: 3,
+    },
+  });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.equal(result.usage.prompt_tokens, 60);
+  assert.equal(result.usage.completion_tokens, 120);
+  assert.equal(result.usage.total_tokens, 180);
+  assert.equal(result.usage.reasoning_tokens, 15);
+  assert.equal(result.usage.cost, 0.0042);
+  assert.equal(result.stepCount, 3);
+  // request_id comes from the final-round response, not the
+  // aggregate.
+  assert.equal(result.requestId, "resp-1");
+});
+
+test("callOpenRouter falls back to toolCalls derivation when getUsage absent (BOOP-306)", async () => {
+  // Pre-0.9 SDK or future regression — aggregate absent.
+  const { fn: callModel } = makeFakeCallModel({
+    response: makeAssistantResponse(),
+    toolCalls: [{ id: "c1" }, { id: "c2" }, { id: "c3" }, { id: "c4" }],
+  });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.equal(result.stepCount, 5);
+});
+
+test("extractAggregateUsage maps SessionUsageTotals onto the snake_case contract", async () => {
+  const { extractAggregateUsage } = await import("./openrouter/usage.ts");
+  const out = extractAggregateUsage({
+    inputTokens: 100,
+    outputTokens: 50,
+    totalTokens: 150,
+    cachedTokens: 20,
+    reasoningTokens: 10,
+    cost: 0.01,
+    modelCalls: 2,
+  });
+  assert.equal(out.prompt_tokens, 100);
+  assert.equal(out.completion_tokens, 50);
+  assert.equal(out.total_tokens, 150);
+  assert.equal(out.cached_tokens, 20);
+  assert.equal(out.reasoning_tokens, 10);
+  assert.equal(out.cost, 0.01);
 });
 
 test("callOpenRouter surfaces cached and reasoning tokens when present", async () => {

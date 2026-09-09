@@ -45,7 +45,7 @@ import {
   DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS,
   DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS,
 } from "../config.ts";
-import { extractUsage } from "./usage.ts";
+import { extractUsage, extractAggregateUsage, type AggregateUsage } from "./usage.ts";
 import { stampErrorContext } from "./telemetry.ts";
 import { estimatePromptTokensWithMeta } from "./tokens.ts";
 import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult } from "../../types.ts";
@@ -329,9 +329,26 @@ export async function callOpenRouter(
 
     let text: string;
     let response: ChatResult;
+    // BOOP-306: consume `getUsage()` (aggregate across every
+    // model call in the loop) in parallel with the per-round
+    // text + response. `getUsage()` never rejects; on a failed
+    // run it returns the totals accrued so far. The aggregate
+    // holds token/cost totals and the true model-call count,
+    // but no per-round detail (costDetails breakdown,
+    // serverToolUseDetails, request_id) — those come from
+    // `getResponse().usage` (final round). We consume both.
+    // The local ModelResult type does not yet declare
+    // getUsage(); runtime + upstream .d.ts do.
+    let aggregate: AggregateUsage | null = null;
     try {
       text = await result.getText();
       response = await result.getResponse();
+      const ru = result as unknown as {
+        getUsage?: () => Promise<AggregateUsage>;
+      };
+      if (typeof ru.getUsage === "function") {
+        aggregate = await ru.getUsage();
+      }
     } catch (err) {
       if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
         throw err;
@@ -368,19 +385,43 @@ export async function callOpenRouter(
     }
 
     let stepCount = 1;
-    try {
-      if (typeof result.getToolCalls === "function") {
-        const toolCalls = await result.getToolCalls();
-        stepCount = (Array.isArray(toolCalls) ? toolCalls.length : 0) + 1;
+    // BOOP-306: prefer the aggregate's true model-call count
+    // over the old toolCalls.length + 1 derivation. A turn with
+    // N parallel tool calls reports N+1 with the old derivation
+    // — modelCalls is the actual number of model dispatches.
+    // Falls back to the old derivation when the aggregate is
+    // absent (older SDKs, future regressions).
+    if (typeof aggregate?.modelCalls === "number" && aggregate.modelCalls > 0) {
+      stepCount = aggregate.modelCalls;
+    } else {
+      try {
+        if (typeof result.getToolCalls === "function") {
+          const toolCalls = await result.getToolCalls();
+          stepCount = (Array.isArray(toolCalls) ? toolCalls.length : 0) + 1;
+        }
+      } catch {
+        // fall back to 1
       }
-    } catch {
-      // fall back to 1
     }
 
     const finishedAt = Date.now();
+    // BOOP-306: merge aggregate totals + per-round detail.
+    // When `getUsage()` returns a non-null aggregate, the totals
+    // (tokens/cost) come from the aggregate so the dashboard sees
+    // every turn's spend, not just the last. When the aggregate
+    // is null (older SDK, future regression), fall back to the
+    // per-round response — preserves pre-BOOP-306 behavior.
+    const perRound = extractUsage(response);
+    const usage: import("../../types.ts").UsageLike = aggregate
+      ? {
+          ...perRound,
+          // Aggregate totals override per-round totals.
+          ...extractAggregateUsage(aggregate),
+        }
+      : perRound;
     return {
       text,
-      usage: extractUsage(response),
+      usage,
       model: response?.model || model,
       requestId: typeof response?.id === "string" ? response.id : undefined,
       durationMs: finishedAt - startedAt,
