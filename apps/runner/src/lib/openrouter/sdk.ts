@@ -674,6 +674,7 @@ export function serializeExpertFailure(
       raw?: unknown;
       stackDetail?: unknown;
       headers?: unknown;
+      stack?: unknown;
     };
     if (typeof t.statusCode === "number") out.error.statusCode = t.statusCode;
     if (typeof t.contentType === "string") out.error.contentType = t.contentType;
