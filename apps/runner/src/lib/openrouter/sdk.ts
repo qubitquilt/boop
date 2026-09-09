@@ -108,6 +108,14 @@ export async function callOpenRouter(
     // BOOP-312: provider-routing preferences. Forwarded
     // verbatim — OpenRouter applies them at routing time.
     provider,
+    // BOOP-309: per-call prompt-cache key. OpenRouter uses
+    // the key to reuse cached prompt prefixes across turns
+    // and to sticky-route the same provider after a cache
+    // hit (protects the cache). The workflow sets a per-run
+    // default (`boop-<jobName>`); per-stage keys are layered
+    // on top. An empty string is treated as absent — never
+    // sends `promptCacheKey: ""` on the wire.
+    promptCacheKey,
     log = () => {},
     errlog = () => {},
   } = deps;
@@ -142,8 +150,15 @@ export async function callOpenRouter(
       : [];
   const resolvedModels =
     Array.isArray(models) && models.length > 0 ? models : envFallbacks;
-  const envProvider = parseEnvProvider(env);
-  const resolvedProvider = provider ?? envProvider ?? undefined;
+const envProvider = parseEnvProvider(env);
+const resolvedProvider = provider ?? envProvider ?? undefined;
+const resolvedPromptCacheKey =
+  typeof promptCacheKey === "string" && promptCacheKey !== ""
+    ? promptCacheKey
+    : typeof env.BOOP_OPENROUTER_PROMPT_CACHE_KEY === "string" &&
+        env.BOOP_OPENROUTER_PROMPT_CACHE_KEY !== ""
+      ? env.BOOP_OPENROUTER_PROMPT_CACHE_KEY
+      : undefined;
 
   // App identity sent on every outbound OpenRouter call as the
   // HTTP-Referer / X-OpenRouter-Title / X-OpenRouter-Categories
@@ -236,6 +251,16 @@ export async function callOpenRouter(
     // from deps.provider, then from BOOP_OPENROUTER_PROVIDER_*
     // env vars parsed by parseEnvProvider below.
     ...(resolvedProvider ? { provider: resolvedProvider } : {}),
+    // BOOP-309: prompt-cache key. OpenRouter uses this to
+    // reuse cached prompt prefixes across turns and
+    // sticky-route the same provider after a cache hit.
+    // Resolved from deps.promptCacheKey, then
+    // BOOP_OPENROUTER_PROMPT_CACHE_KEY env var. Omitted when
+    // both are empty so we never send `promptCacheKey: ""`
+    // on the wire.
+    ...(resolvedPromptCacheKey
+      ? { promptCacheKey: resolvedPromptCacheKey }
+      : {}),
     input: [{ role: "user", content: prompt }],
     ...(system ? { instructions: system } : {}),
     // Q3 2026: cap the per-call output budget. The 2026-08-29

@@ -907,6 +907,68 @@ test("callOpenRouter does not set `provider` when no env var is set (BOOP-312)",
   assert.equal("provider" in req, false);
 });
 
+test("callOpenRouter forwards promptCacheKey on the request (BOOP-309)", async () => {
+  // The agent SDK forwards promptCacheKey on
+  // ResponsesRequest unchanged. The workflow pins a
+  // per-run default (boop-<jobName>); per-stage keys are
+  // layered on top. Pin the wire contract.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    promptCacheKey: "boop-job-12345",
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.promptCacheKey, "boop-job-12345");
+});
+
+test("callOpenRouter reads BOOP_OPENROUTER_PROMPT_CACHE_KEY env (BOOP-309)", async () => {
+  // Operator override on the Job. The deps path wins
+  // when both are set; env wins when deps is absent.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    env: {
+      OPENROUTER_API_KEY: "test-key",
+      BOOP_OPENROUTER_PROMPT_CACHE_KEY: "boop-cluster-wide",
+    },
+    model: "minimax/minimax-m3",
+    log: () => {},
+    errlog: () => {},
+    callModel,
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.promptCacheKey, "boop-cluster-wide");
+});
+
+test("callOpenRouter does NOT set promptCacheKey when neither deps nor env is set (BOOP-309)", async () => {
+  // An empty/unset cache key means "do not cache"; the
+  // wrapper omits the field entirely so OpenRouter's
+  // default caching behaviour applies.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const req = sent.calls[0].request;
+  assert.equal("promptCacheKey" in req, false);
+});
+
+test("callOpenRouter omits promptCacheKey when deps value is empty string (BOOP-309)", async () => {
+  // Operators disable caching with BOOP_OPENROUTER_PROMPT_CACHE_KEY=""
+  // (or callOpenRouter deps.promptCacheKey=""). Empty
+  // string is treated as absent — never sends
+  // `promptCacheKey: ""` on the wire.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    promptCacheKey: "",
+  });
+  const req = sent.calls[0].request;
+  assert.equal("promptCacheKey" in req, false);
+});
+
 test("callOpenRouter honours an explicit maxOutputTokens override (BOOP-310)", async () => {
   // A tighter cap for cost-sensitive setups. Post-BOOP-310
   // we send camelCase only — the older snake_case alias

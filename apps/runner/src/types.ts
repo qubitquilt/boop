@@ -266,6 +266,14 @@ export type Deps = {
   // an operator can force a specific model for the walkthrough via
   // this dep.
   walkthroughModel?: string;
+  // BOOP-309: per-Job prompt-cache key. workflow.ts pins this
+  // to `boop-<jobName>` once per run so every dispatch stage
+  // (walkthrough, classify, expert, narrator, ste polisher,
+  // validator) shares the same cache prefix. Per-stage keys
+  // are layered on top when the stage's prefix shape diverges
+  // enough to warrant a separate cache. The key flows to
+  // `ResponsesRequest.promptCacheKey` via callOpenRouter.
+  promptCacheKey?: string;
   // Underlying fetch. The graphQL helper in github/auth
   // accepts either `fetch` (the default) or `fetchImpl`
   // (the override); production wires the global fetch and
@@ -759,15 +767,25 @@ reasoning?: {
   // BOOP-312: provider-routing preferences. Forwarded to
   // OpenRouter verbatim. Operators set these via env
   // (BOOP_OPENROUTER_PROVIDER_*) or per-call via deps.
-provider?: ProviderPreferences;
-    // BOOP-307: per-call override of the retry window (ms). The
-    // SDK's `RequestOptions.retries` is bounded by elapsed time,
-    // not attempt count. The default lives in
-    // DEFAULT_OPENROUTER_RETRY_WINDOW_MS; operators tighten via
-    // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. A value of 0
-    // disables retries entirely for the call (`strategy: "none"`).
-    openrouterRetryWindowMs?: number;
-    log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  provider?: ProviderPreferences;
+  // BOOP-307: per-call override of the retry window (ms). The
+  // SDK's `RequestOptions.retries` is bounded by elapsed time,
+  // not attempt count. The default lives in
+  // DEFAULT_OPENROUTER_RETRY_WINDOW_MS; operators tighten via
+  // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. A value of 0
+  // disables retries entirely for the call (`strategy: "none"`).
+  openrouterRetryWindowMs?: number;
+  // BOOP-309: per-call prompt-cache key. Forwarded verbatim
+  // to `ResponsesRequest.promptCacheKey`. OpenRouter uses the
+  // key to (a) reuse cached prompt prefixes across turns and
+  // (b) sticky-route the same provider after a cache hit to
+  // protect the cache. The workflow pins a per-run default
+  // (`boop-<jobName>`) so all dispatch stages in a Job share
+  // the same cache prefix. Per-stage keys (e.g. narrator
+  // vs. expert) are layered on top so the cache granularity
+  // matches the cache-stability of each stage's prefix.
+  promptCacheKey?: string;
+  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
 

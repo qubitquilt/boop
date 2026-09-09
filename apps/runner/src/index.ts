@@ -249,6 +249,14 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     stepCap: ctx.stepCap,
     timeoutMs: ctx.runnerCallTimeoutMs,
     rtk: rtkAdapter,
+    // BOOP-309: per-Job prompt-cache key. workflow stages
+    // spread `...deps` into their callOpenRouter args, so
+    // setting this once on the runtime deps gives every
+    // dispatch stage (walkthrough, classify, expert,
+    // narrator, ste polisher, validator) the same cache
+    // prefix. Operators disable caching with
+    // BOOP_OPENROUTER_PROMPT_CACHE_KEY="" on the Job.
+    promptCacheKey: `boop-${ctx.jobName ?? "ad-hoc"}`,
   };
   // Wire the default STE polisher loop into overrides so
   // tests can inject a stub the same way they override
