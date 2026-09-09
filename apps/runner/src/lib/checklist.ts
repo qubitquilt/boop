@@ -11,8 +11,8 @@
 //   - [x] Gather context (diff, files, walkthrough)
 //   - [x] Check prior findings — none (first review)
 //   - [ ] Requirements gate — 👀 running
-//   - [x] Pattern + hierarchy check — design-pattern
-//   - [ ] ~~Correctness / safety / surface area review~~ — skipped (no expert dispatched)
+//   - [x] Pattern + hierarchy check — cross-module-coupling
+//   - [ ] ~~Correctness / safety / surface area review~~ — skipped (no skill dispatched)
 //   - [ ] Post inline findings
 //   - [ ] Final summary
 //
@@ -28,6 +28,8 @@
 // rewritten as the run learns more — e.g. the Requirements
 // gate row's detail moves from the classification to the
 // kill-filter counts.
+
+import { skillsForBucket } from "./experts/registry.ts";
 
 export const CHECKLIST_START = "<!-- boop-checklist -->";
 export const CHECKLIST_END = "<!-- /boop-checklist -->";
@@ -49,18 +51,14 @@ export const CHECKLIST_ROWS = [
 
 export type ChecklistRowId = (typeof CHECKLIST_ROWS)[number]["id"];
 
-// Expert → checklist-row buckets. The dispatch stage picks a
-// subset of the expert pool; a row with no expert dispatched
-// renders as skipped instead of pretending the check happened.
-export const PATTERN_EXPERTS: readonly string[] = [
-  "design-pattern",
-  "readability",
-];
-export const CORRECTNESS_EXPERTS: readonly string[] = [
-  "regression-hunter",
-  "error-handling",
-  "test-quality",
-];
+// Skill → checklist-row buckets, derived from the skill
+// registry's frontmatter (`bucket: correctness | pattern`). The
+// dispatch stage picks up to 3 skills; a row with no skill
+// dispatched renders as skipped instead of pretending the check
+// happened. (Test-audit skills carry bucket `correctness`: they
+// audit whether the suite protects the changed code.)
+export const PATTERN_EXPERTS: readonly string[] = skillsForBucket("pattern");
+export const CORRECTNESS_EXPERTS: readonly string[] = skillsForBucket("correctness");
 
 export type RenderedChecklistRow = {
   id: ChecklistRowId;

@@ -10,7 +10,7 @@
 // runSubWorkflow. The sub-stages land incrementally:
 //
 //   - QUB-89: one placeholder sub-stage that calls the current
-//     runOpenCodeSkill, so the sub-workflow is structurally
+//     runNarrator, so the sub-workflow is structurally
 //     present but behavior is unchanged.
 //   - QUB-94: classify (identify PR type)
 //   - QUB-95: dispatch + gather + narrate (parallel experts)
@@ -56,6 +56,7 @@ import {
   placeholderNarrate,
   buildNarratorFailureReview,
   runExperts,
+  EXPERT_POOL,
 } from "./experts.ts";
 import { cloneRepo } from "./git.ts";
 import {
@@ -68,7 +69,7 @@ import { stat as fsStat } from "node:fs/promises";
 import { killFilter } from "./kill_filter.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import { reconcileSummary } from "./summary_reconcile.ts";
-import { runOpenCodeSkill as defaultRunOpenCodeSkill } from "./openrouter.ts";
+import { runNarrator as defaultRunNarrator } from "./openrouter.ts";
 import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
 import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
 import {
@@ -96,6 +97,10 @@ import {
   generateWalkthrough as defaultGenerateWalkthrough,
 } from "./walkthrough.ts";
 import { postStage as defaultPostStage } from "./dashboard.ts";
+import {
+  applyVerdicts,
+  defaultValidateFindings,
+} from "./validate.ts";
 import type {
   Ctx,
   Deps,
@@ -160,7 +165,7 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
     id: "sniff",
     statusStage: "review",
     description:
-      "Run the review sub-workflow. Today a single sub-stage (sniff-legacy) that calls the existing runOpenCodeSkill; QUB-94 through QUB-96 expand it into classify / dispatch / gather / meta-review / narrate.",
+      "Run the review sub-workflow. Today a single sub-stage (sniff-legacy) that calls the existing runNarrator; QUB-94 through QUB-96 expand it into classify / dispatch / gather / meta-review / narrate.",
     input: "ctx, state.openrouterApiKey, /work/repo",
     output: "state.review (and state.findings, state.classification as the sub-stages land)",
     idempotent: false,
@@ -974,9 +979,23 @@ async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
   const classifyFn = overrides.classify || defaultClassify;
   const classification = await classifyFn(ctx, deps);
   state.classification = classification;
+  // Degraded-coverage flag: a low-confidence classification
+  // means the dispatch ran the light fallback panel (the
+  // unknown-type default pool — the two cheapest lenses).
+  // The narrate sub-stage reads this to add a coverage gap
+  // and cap review confidence at "medium", so a review that
+  // never saw the deep lens never reads as a confident
+  // approval (extension of the QUB-1 contract from failed
+  // experts to a failed classifier).
+  state.classifierDegraded =
+    classification.degraded === true ||
+    classification.type === "unknown" ||
+    classification.confidence === "low";
   deps.log("classify", "classified PR", {
     type: classification.type,
     confidence: classification.confidence,
+    ranked: classification.ranked ?? null,
+    degraded: state.classifierDegraded,
   });
 }
 
@@ -991,6 +1010,7 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
   deps.log("dispatch", "picked experts", { names });
   const shared = {
     classification: state.classification,
+    ranked: state.classification?.ranked,
     walkthrough: state.walkthrough,
     findings: [],
   };
@@ -1124,40 +1144,165 @@ async function metaReviewGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 
 async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const metaReviewFn = overrides.metaReview || defaultMetaReview;
-  const review = await metaReviewFn(
-    state.findings || [],
-    state.classification || { type: "unknown", confidence: "low" },
-    ctx,
-    deps,
-  );
-  const reDispatch = Array.isArray(review.reDispatch) ? review.reDispatch : [];
-  if (reDispatch.length === 0) {
-    deps.log("meta-review", "no re-pass requested", {
-      findings: (state.findings || []).length,
-    });
-    return;
+  const validateFn = overrides.validateFindings || defaultValidateFindings;
+  const passes = Math.max(1, ctx.metaReviewPasses ?? 2);
+  const validateOn = ctx.validateEnabled !== false && !overrides.metaReview;
+  const reDispatchedAll = new Set<string>();
+  let totalRejected = 0;
+  let totalRevised = 0;
+
+  // Challenge → refine loop. Each pass:
+  //   1. challenge: the validator issues per-finding verdicts
+  //      (confirmed / rejected / revised). Fail-forward: any
+  //      validator failure confirms everything and the loop
+  //      exits on the next "nothing changed" check.
+  //   2. apply: rejected findings move to state.rejectedFindings
+  //      (never reach the narrator); revised severities fold in.
+  //   3. refine: when pass 1 of N rejected or revised findings,
+  //      the affected experts get one bounded re-pass (the
+  //      pre-loop meta-review contract) and their findings
+  //      merge in before the next challenge.
+  // After the pass budget is spent the loop exits with
+  // whatever survived — the run always posts a review.
+  for (let pass = 1; pass <= passes; pass++) {
+    const findings = state.findings || [];
+    // Validator on + no findings → nothing to challenge. The
+    // validator-off path keeps the pre-loop contract (the
+    // meta-review override runs even on an empty list) so the
+    // QUB-96 override hooks stay honoured.
+    if (validateOn && findings.length === 0) break;
+    if (validateOn) {
+      const verdicts = await validateFn(findings, ctx, deps);
+      const result = applyVerdicts(findings, verdicts);
+      state.findings = result.kept;
+      if (result.rejected.length > 0) {
+        // De-dupe by id: a refine re-pass can re-produce a
+        // finding id the earlier pass already rejected; the
+        // audit trail keeps one rejected entry per id.
+        const priorIds = new Set(
+          (state.rejectedFindings || []).map((f) => f?.id).filter(Boolean),
+        );
+        const fresh = result.rejected.filter((f) => !priorIds.has(f?.id));
+        if (fresh.length > 0) {
+          state.rejectedFindings = [
+            ...(state.rejectedFindings || []),
+            ...fresh,
+          ];
+        }
+      }
+      totalRejected += result.rejected.length;
+      totalRevised += result.revised;
+      deps.log("meta-review", "challenge pass applied", {
+        pass,
+        confirmed: result.kept.length,
+        rejected: result.rejected.length,
+        revised: result.revised,
+      });
+      if (result.rejected.length === 0 && result.revised === 0) {
+        // Nothing changed — the findings stood up to the
+        // challenge. Approve and exit.
+        deps.log("meta-review", "findings approved by challenge pass", { pass });
+        break;
+      }
+      if (pass === passes) break;
+      // Refine: one bounded re-pass of the experts whose
+      // findings the validator rejected or revised, then
+      // the next challenge pass judges the merged set.
+      const affected = [
+        ...new Set(
+          [
+            ...result.rejected.map((f) => f.expert),
+            ...(result.revised > 0
+              ? (result.kept || [])
+                  .filter((f) => (f.body || "").includes("severity revised by challenge pass"))
+                  .map((f) => f.expert)
+              : []),
+          ].filter(Boolean),
+        ),
+      ].filter((name) => Object.prototype.hasOwnProperty.call(EXPERT_POOL, name));
+      if (affected.length === 0) break;
+      const reRun = (await (overrides.runExperts || runExperts)(affected, ctx, deps, {
+        classification: state.classification,
+        ranked: state.classification?.ranked,
+      })) as
+        | { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] }
+        | State["findings"]
+        | undefined;
+      const newFindings = Array.isArray(reRun) ? reRun : (reRun?.findings || []);
+      const newLensRows = Array.isArray(reRun) ? [] : (reRun?.lensTelemetry || []);
+      state.findings = mergeByExpert(
+        state.findings || [],
+        newFindings,
+        new Set(affected),
+      );
+      const affectedSet = new Set(affected);
+      const keptLens = (state.lensTelemetry || []).filter(
+        (l) => !affectedSet.has(l.lens),
+      );
+      state.lensTelemetry = [...keptLens, ...newLensRows];
+      for (const name of affected) reDispatchedAll.add(name);
+      deps.log("meta-review", "refine re-pass merged", {
+        pass,
+        affected,
+        total: state.findings.length,
+      });
+    } else {
+      // Validator disabled (BOOP_VALIDATE_ENABLED=0): the
+      // pre-loop behaviour — one optional meta-review
+      // re-pass, no challenge. Bounded to the pass budget
+      // for symmetry; in practice it fires once.
+      const review = await metaReviewFn(
+        findings,
+        state.classification || { type: "unknown", confidence: "low" },
+        ctx,
+        deps,
+      );
+      const reDispatch = Array.isArray(review.reDispatch) ? review.reDispatch : [];
+      if (reDispatch.length === 0) {
+        deps.log("meta-review", "no re-pass requested", {
+          findings: findings.length,
+        });
+        break;
+      }
+      deps.log("meta-review", "re-dispatching experts", { reDispatch });
+      const run = overrides.runExperts || runExperts;
+      const reRun = (await run(reDispatch, ctx, deps, {
+        classification: state.classification,
+        ranked: state.classification?.ranked,
+      })) as { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] } | State["findings"] | undefined;
+      const newFindings = Array.isArray(reRun) ? reRun : (reRun?.findings || []);
+      const newLensRows = Array.isArray(reRun) ? [] : (reRun?.lensTelemetry || []);
+      state.findings = mergeByExpert(
+        state.findings || [],
+        newFindings,
+        new Set(reDispatch),
+      );
+      const reDispatchSet = new Set(reDispatch);
+      const keptLens = (state.lensTelemetry || []).filter(
+        (l) => !reDispatchSet.has(l.lens),
+      );
+      state.lensTelemetry = [...keptLens, ...newLensRows];
+      for (const name of reDispatch) reDispatchedAll.add(name);
+      deps.log("meta-review", "re-pass merged", {
+        reDispatched: reDispatch,
+        total: state.findings.length,
+        lensRows: state.lensTelemetry.length,
+      });
+      break;
+    }
   }
-  deps.log("meta-review", "re-dispatching experts", { reDispatch });
-  const run = overrides.runExperts || runExperts;
-  const reRun = (await run(reDispatch, ctx, deps, {
-    classification: state.classification,
-  })) as { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] } | State["findings"] | undefined;
-  const newFindings = Array.isArray(reRun) ? reRun : (reRun?.findings || []);
-  const newLensRows = Array.isArray(reRun) ? [] : (reRun?.lensTelemetry || []);
-  state.findings = mergeByExpert(
-    state.findings || [],
-    newFindings,
-    new Set(reDispatch),
-  );
-  const reDispatchSet = new Set(reDispatch);
-  const keptLens = (state.lensTelemetry || []).filter(
-    (l) => !reDispatchSet.has(l.lens),
-  );
-  state.lensTelemetry = [...keptLens, ...newLensRows];
-  deps.log("meta-review", "re-pass merged", {
-    reDispatched: reDispatch,
-    total: state.findings.length,
-    lensRows: state.lensTelemetry.length,
+  state.metaReviewSummary = {
+    passes: passes,
+    reDispatched: [...reDispatchedAll],
+    rejected: totalRejected,
+    revised: totalRevised,
+  };
+  deps.log("meta-review", "loop finished", {
+    passes: passes,
+    reDispatched: reDispatchedAll.size,
+    rejected: totalRejected,
+    revised: totalRevised,
+    total: (state.findings || []).length,
   });
 }
 
@@ -1181,7 +1326,23 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     state.failedExperts && state.failedExperts.length > 0
       ? ({ ...deps, failedExperts: state.failedExperts } as Deps)
       : deps;
-  const coverageGaps = walkthroughCoverageGaps(ctx, depsForNarrate);
+  const coverageGaps = [...walkthroughCoverageGaps(ctx, depsForNarrate)];
+  // Degraded classifier → tell the author the panel was the
+  // fallback light pool. Without this, a review that ran
+  // design-pattern + readability instead of the deep lens
+  // reads as a full-coverage approval (the 2026-09-08 local
+  // run: classify aborted, the panel collapsed, and the
+  // summary still posted confidence "high").
+  if (state.classifierDegraded) {
+    const panel = (state.lensTelemetry || [])
+      .map((l) => l.lens)
+      .filter(Boolean)
+      .join(", ");
+    coverageGaps.push(
+      `classifier failed; the review ran the fallback expert panel` +
+        ` (${panel || "none dispatched"}) — deeper lenses did not run`,
+    );
+  }
   // Mirror the computed gaps on state so the artifact writer
   // (and any future consumer of finalState) sees what the
   // narrator was told. The boop-210-5 retro: the in-run
@@ -1209,17 +1370,31 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const availableTests = state.setupManifest
     ? availableTestsMessage(state.setupManifest)
     : "";
-  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0 || walkthroughIsPlaceholder || availableTests
-    ? {
-        ...ctx,
-        priorFindingsBlock: priorBlock,
-        coverageGaps,
-        walkthroughIsPlaceholder,
-        availableTests,
-      }
-    : ctx;
-  if (typeof overrides.runOpenCodeSkill === "function") {
-    const skillFn = overrides.runOpenCodeSkill;
+  // CRITICAL: the narrate ctx must carry the walkthrough, the
+  // findings, and the dispatched skill list. Pre-2026-09 this
+  // ctx never did — buildBoopPrompt saw an empty
+  // ctx.walkthrough, flipped to single-LLM mode, and inlined
+  // ALL lens files while the experts' findings never reached
+  // the narrator at all (the 2026-09-08 runs: 94,624-byte
+  // narrator prompt = SKILL + persona + 7 lenses, zero
+  // walkthrough, zero findings — the narrator silently
+  // re-reviewed the diff itself). Always spread; never mutate
+  // the shared ctx.
+  const dispatchedSkills = (state.lensTelemetry || [])
+    .map((l) => l.lens)
+    .filter(Boolean);
+  const narrateCtx: Ctx = {
+    ...ctx,
+    walkthrough: state.walkthrough || "",
+    findings: state.findings || [],
+    dispatchedSkills,
+    priorFindingsBlock: priorBlock,
+    coverageGaps,
+    walkthroughIsPlaceholder,
+    availableTests,
+  };
+  if (typeof overrides.runNarrator === "function") {
+    const skillFn = overrides.runNarrator;
     state.review = await skillFn(
       state.openrouterApiKey || "",
       narrateCtx,
@@ -1294,7 +1469,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     //      alongside a summary that names the failure
     //      mode and a low confidence rating.
     try {
-      state.review = await defaultRunOpenCodeSkill(
+      state.review = await defaultRunNarrator(
         state.openrouterApiKey || "",
         narrateCtx,
         depsForNarrate,
@@ -1352,7 +1527,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const review = state.review;
   if (!review) {
     // The narrate stage always assigns state.review (placeholder,
-    // defaultRunOpenCodeSkill, or buildNarratorFailureReview). If
+    // defaultRunNarrator, or buildNarratorFailureReview). If
     // we land here something upstream bypassed those paths — bail
     // with a parseFailed so the runner refuses to post a half-baked
     // summary.
@@ -1367,6 +1542,18 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   );
   if (reconciliation.summary !== review.summary) {
     state.review = { ...review, summary: reconciliation.summary };
+  }
+  // Degraded-classifier confidence cap. The narrator posted
+  // before knowing the panel was the fallback light pool;
+  // demote a high rating to medium so the author reads the
+  // review at its real coverage. "low" stays "low" (failed
+  // experts / narrator failure paths already set it).
+  if (state.classifierDegraded && state.review.confidence === "high") {
+    state.review = { ...state.review, confidence: "medium" };
+    deps.log("narrate", "confidence capped (classifier degraded)", {
+      from: "high",
+      to: "medium",
+    });
   }
   deps.log("narrate", "narrator returned", {
     summaryBytes: state.review?.summary ? state.review.summary.length : 0,

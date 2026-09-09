@@ -27,7 +27,7 @@ import {
   _INTERNAL,
   type AgentSettings,
 } from "../src/lib/agents_config.ts";
-import { EXPERTS } from "../src/lib/experts/registry.ts";
+import { SKILL_NAMES } from "../src/lib/experts/registry.ts";
 import type { Ctx, Deps } from "../src/types.ts";
 
 export type ConfigSource = "env" | "agents.yaml" | "default";
@@ -126,8 +126,8 @@ export async function collectPreflight(opts: {
   // The expert pool: registry names first (stable order), then
   // any env-introduced expert keys the loader picked up.
   const expertNames = [
-    ...Object.keys(EXPERTS),
-    ...Object.keys(merged.experts).filter((n) => !n || !(n in EXPERTS)),
+    ...SKILL_NAMES,
+    ...Object.keys(merged.experts).filter((n) => !n || !SKILL_NAMES.includes(n)),
   ];
   const seen = new Set<string>();
   for (const name of expertNames) {

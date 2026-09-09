@@ -194,7 +194,7 @@ test("loadConfig parses BOOP_NO_STATUS_COMMENT=1", () => {
 // the agent tool set. Default `true` so tool execution is on
 // by default; setting the env var to "0" disables it. The flag
 // is read once at loadConfig and threaded through to the
-// runOpenCodeSkill + experts paths via ctx.toolsEnabled.
+// runNarrator + experts paths via ctx.toolsEnabled.
 test("loadConfig defaults toolsEnabled to true", () => {
   const ctx = loadConfig(validEnv);
   assert.equal(ctx.toolsEnabled, true);
@@ -226,9 +226,9 @@ test("loadConfig reads BOOP_REPO_DIR into repoDir", () => {
   assert.equal(ctx.repoDir, "/tmp/repo");
 });
 
-test("loadConfig defaults configSrc to /home/opencode/.config/opencode", () => {
+test("loadConfig defaults configSrc to /home/runner/.config/runner", () => {
   const ctx = loadConfig(validEnv);
-  assert.equal(ctx.configSrc, "/home/opencode/.config/opencode");
+  assert.equal(ctx.configSrc, "/home/runner/.config/runner");
 });
 
 test("loadConfig reads BOOP_CONFIG_SRC into configSrc", () => {
@@ -241,31 +241,31 @@ test("loadConfig reads BOOP_CONFIG_SRC into configSrc", () => {
 
 // --- Q1 2026 "let it fly" timeouts --------------------------------------
 
-test("loadConfig defaults opencodeTimeoutMs to the 25-min ceiling", () => {
+test("loadConfig defaults runnerCallTimeoutMs to the 25-min ceiling", () => {
   // Historical default (predates the Q1 2026 "let it fly"
   // expansion). Held for back-compat; operators who want a
-  // smaller budget set BOOP_OPENCODE_TIMEOUT_MS explicitly.
+  // smaller budget set BOOP_RUNNER_CALL_TIMEOUT_MS explicitly.
   const ctx = loadConfig(validEnv);
-  assert.equal(ctx.opencodeTimeoutMs, 25 * 60 * 1000);
+  assert.equal(ctx.runnerCallTimeoutMs, 25 * 60 * 1000);
 });
 
-test("loadConfig honours BOOP_OPENCODE_TIMEOUT_MS override", () => {
+test("loadConfig honours BOOP_RUNNER_CALL_TIMEOUT_MS override", () => {
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_OPENCODE_TIMEOUT_MS: "120000",
+    BOOP_RUNNER_CALL_TIMEOUT_MS: "120000",
   });
-  assert.equal(ctx.opencodeTimeoutMs, 120_000);
+  assert.equal(ctx.runnerCallTimeoutMs, 120_000);
 });
 
-test("loadConfig falls back to the default when BOOP_OPENCODE_TIMEOUT_MS is malformed", () => {
+test("loadConfig falls back to the default when BOOP_RUNNER_CALL_TIMEOUT_MS is malformed", () => {
   // loadConfig floors at 1_000 ms (parsePositiveIntWithDefault)
   // so a fat-fingered "0" or "abc" doesn't silently kill the
   // run with a 0 ms timeout.
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_OPENCODE_TIMEOUT_MS: "abc",
+    BOOP_RUNNER_CALL_TIMEOUT_MS: "abc",
   });
-  assert.equal(ctx.opencodeTimeoutMs, 25 * 60 * 1000);
+  assert.equal(ctx.runnerCallTimeoutMs, 25 * 60 * 1000);
 });
 
 test("loadConfig defaults expertTimeoutMs to 15 min (Q1 2026)", () => {
@@ -379,4 +379,27 @@ test("loadConfig honours BOOP_OPENROUTER_RETRY_BACKOFF_* overrides", () => {
   });
   assert.equal(ctx.openrouterRetryBackoffMinMs, 100);
   assert.equal(ctx.openrouterRetryBackoffMaxMs, 5_000);
+});
+
+// --- Meta-review challenge/refine loop knobs -----------------------------
+
+test("loadConfig defaults the challenge loop (validate on, 2 passes)", () => {
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.validateEnabled, true);
+  assert.equal(ctx.metaReviewPasses, 2);
+});
+
+test("loadConfig honours BOOP_VALIDATE_ENABLED=0 (validator off)", () => {
+  const ctx = loadConfig({ ...validEnv, BOOP_VALIDATE_ENABLED: "0" });
+  assert.equal(ctx.validateEnabled, false);
+});
+
+test("loadConfig honours BOOP_META_REVIEW_PASSES (floored at 1)", () => {
+  const ctx = loadConfig({ ...validEnv, BOOP_META_REVIEW_PASSES: "3" });
+  assert.equal(ctx.metaReviewPasses, 3);
+  const floored = loadConfig({
+    ...validEnv,
+    BOOP_META_REVIEW_PASSES: "0",
+  });
+  assert.equal(floored.metaReviewPasses, 1);
 });

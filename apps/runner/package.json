@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "BoopPr runner: clones a PR, runs the multi-lens review via OpenCode, and posts a friendly summary with inline comments",
+  "description": "BoopPr runner: clones a PR, runs the multi-lens review via the OpenRouter SDK, and posts a friendly summary with inline comments",
   "scripts": {
     "start": "node dist/index.js",
     "dev": "bun src/index.ts",

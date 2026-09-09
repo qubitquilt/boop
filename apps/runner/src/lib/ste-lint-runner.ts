@@ -107,7 +107,7 @@ async function loadPolisherSystem(
   ctx: Ctx,
   deps: Deps,
 ): Promise<string> {
-  const cfgSrc = deps.paths?.configSrc || ctx.configSrc || "/home/opencode/.config/opencode";
+  const cfgSrc = deps.paths?.configSrc || ctx.configSrc || "/home/runner/.config/runner";
   const path = `${cfgSrc}/skills/boop/${STE_POLISHER_FILE}`;
   const rtk = deps.rtk;
   const reader: (p: string) => Promise<string> = rtk && typeof rtk.readFile === "function"
@@ -156,7 +156,7 @@ function renderDraft(review: Review): string {
 // runner, not the SDK.
 //
 // timeoutMs is passed explicitly so the polisher cannot
-// inherit the 25-min OPENCODE_TIMEOUT_MS. Worst-case
+// inherit the 25-min RUNNER_CALL_TIMEOUT_MS. Worst-case
 // wall time for the loop is bounded by
 // STE_MAX_ITERATIONS * STE_POLISHER_TIMEOUT_MS, which keeps
 // the polisher inside the Job's 30-min activeDeadlineSeconds
@@ -184,6 +184,13 @@ async function callPolisher(
     tools: undefined,
     stepCap: 1,
     timeoutMs: STE_POLISHER_TIMEOUT_MS,
+    // Prose rewrite, not analysis. Default reasoning effort
+    // made reasoning models burn the 60s budget on thinking —
+    // the 2026-09-04 batch saw 46 aborted polisher calls, and
+    // the 2026-09-08 local run aborted twice at 60s before the
+    // loop gave up with drift unpolished. Low effort keeps the
+    // rewrite inside the per-iteration timeout.
+    reasoning: { effort: "low", exclude: true },
     ...(typeof polisherTemperature === "number" ? { temperature: polisherTemperature } : {}),
   });
   return {

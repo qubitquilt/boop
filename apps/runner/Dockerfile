@@ -339,12 +339,12 @@ RUN set -eux; \
     /opt/toolchains/bin/rustc --version
 
 # Stage 3: bun install + tsc + trust the rtk filter bundle.
-# HOME=/home/opencode so the trust store lands at the path the k8s
+# HOME=/home/runner so the trust store lands at the path the k8s
 # pod expects. Runs as `ubuntu` (uid 1000) so the trust store is
 # owned by the same user the runner uses at runtime.
 FROM node AS build
 ARG TARGETARCH
-ENV HOME=/home/opencode
+ENV HOME=/home/runner
 COPY --from=rtk /out/rtk /usr/local/bin/rtk
 COPY --from=bun /out/bun /usr/local/bin/bun
 WORKDIR /app
@@ -380,13 +380,13 @@ RUN npm prune --production --ignore-scripts
 # rtk config + filter bundle (QUB-85). Baked into the image so every
 # pod starts with the same rtk environment; the filter is trusted at
 # build time (next RUN) so the trust store is present before the
-# runner ever spawns. Pre-create /home/opencode owned by ubuntu so
+# runner ever spawns. Pre-create /home/runner owned by ubuntu so
 # the trust step (USER ubuntu) can write into ~/.local.
-RUN mkdir -p /home/opencode/.config/rtk \
- && chown -R ubuntu:ubuntu /home/opencode
-COPY --chown=ubuntu:ubuntu rtk/ /home/opencode/.config/rtk/
+RUN mkdir -p /home/runner/.config/rtk \
+ && chown -R ubuntu:ubuntu /home/runner
+COPY --chown=ubuntu:ubuntu rtk/ /home/runner/.config/rtk/
 USER ubuntu
-RUN mkdir -p /home/opencode/.local/share/rtk \
+RUN mkdir -p /home/runner/.local/share/rtk \
  && /usr/local/bin/rtk trust --yes \
  && /usr/local/bin/rtk trust --list
 
@@ -413,22 +413,22 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 COPY --from=node  /opt/node /opt/node
 COPY --from=rtk   /out/rtk  /usr/local/bin/rtk
 COPY --from=build /app      /app
-COPY --from=build --chown=ubuntu:ubuntu /home/opencode/.config/rtk /home/opencode/.config/rtk
-COPY --from=build --chown=ubuntu:ubuntu /home/opencode/.local/share/rtk /home/opencode/.local/share/rtk
+COPY --from=build --chown=ubuntu:ubuntu /home/runner/.config/rtk /home/runner/.config/rtk
+COPY --from=build --chown=ubuntu:ubuntu /home/runner/.local/share/rtk /home/runner/.local/share/rtk
 COPY --from=toolchains /opt/toolchains /opt/toolchains
 
-# /home/opencode/.config/opencode is the mount point for the
+# /home/runner/.config/runner is the mount point for the
 # boop-runner-config ConfigMap (skill files). The kubelet needs
 # the parent dirs to exist; the leaf dir is overlaid by the
 # mount at runtime, so we only chown the parts that the runner
 # actually writes to (the home itself, the /work clone target,
 # the rtk tee target). The trust store + rtk config dirs are
 # already chowned via the COPY --chown above.
-RUN mkdir -p /home/opencode/.config/opencode /work/rtk-tee /work \
- && chown -R ubuntu:ubuntu /home/opencode /work /opt/toolchains \
- && chmod 0755 /home/opencode /home/opencode/.config /home/opencode/.config/opencode
+RUN mkdir -p /home/runner/.config/runner /work/rtk-tee /work \
+ && chown -R ubuntu:ubuntu /home/runner /work /opt/toolchains \
+ && chmod 0755 /home/runner /home/runner/.config /home/runner/.config/runner
 
-ENV HOME=/home/opencode \
+ENV HOME=/home/runner \
     NODE_ENV=production \
     # BOOP-203: /opt/toolchains/bin is the single PATH entry
     # covering every per-language entrypoint (python3, go,

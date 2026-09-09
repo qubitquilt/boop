@@ -267,7 +267,7 @@ The template wires:
   `BOOP_REACTION_COMMENT_ID`, `BOOP_REVIEW_NUMBER` (from the request);
   `BOOP_SKIP_SKILL=0` (debug-only escape hatch).
 - **Volume mount:** `boop-runner-config` ConfigMap at
-  `/home/opencode/.config/opencode` (read-only).
+  `/home/runner/.config/runner` (read-only).
 - **Security context:** `runAsUser=1000`, `runAsNonRoot=true`,
   `fsGroup=1000`. Matches the `ubuntu` user baked into the runner image.
 - **Resource requests/limits:** 1 CPU / 2 GiB → 4 CPU / 6 GiB.

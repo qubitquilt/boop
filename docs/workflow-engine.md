@@ -43,9 +43,9 @@ Each has bounded retry. Each is individually resumable.
 | `inlines`   | _(silent)_ | Post the inline comments. |
 | `cleanup`   | _(silent)_ | Resolve / minimize prior Boop artifacts on re-reviews. |
 
-`runOpenCodeSkill` in the macro `sniff` stage is no longer a single
+`runNarrator` in the macro `sniff` stage is no longer a single
 LLM call; it is the sub-workflow executor (the `narrate` sub-stage
-that calls `runOpenCodeSkill` for the boop prompt). The "review"
+that calls `runNarrator` for the boop prompt). The "review"
 status line is posted once at the start of the macro `sniff` stage
 and covers the whole sub-workflow (so the user-visible surface stays
 the same; see QUB-93).
@@ -192,7 +192,7 @@ and the existing test suite passes end-to-end at every step.
    `apps/runner/src/lib/workflow.ts` exports the macro list and the
    executor. The `sniff` macro-stage is a thin wrapper around the
    sub-workflow (initially a single-step sub-workflow that calls the
-   current `runOpenCodeSkill` — same behavior as before).
+   current `runNarrator` — same behavior as before).
 3. **QUB-90 — add gates.** Each macro stage gets a gate that checks
    its output. Gate failures are logged and surface in the status
    thread. No behavior change on the happy path; the new code path

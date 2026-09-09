@@ -13,7 +13,7 @@
 //   - `./openrouter/telemetry.ts`   buildTelemetry, emptyTelemetry, stripOpenRouterPrefix
 //   - `./openrouter/prompt.ts`      buildBoopPrompt
 //   - `./openrouter/parser.ts`      parseReviewOutput
-//   - `./openrouter/orchestrator.ts` runOpenCodeSkill
+//   - `./openrouter/orchestrator.ts` runNarrator
 //   - `./openrouter/read.ts`        readWithRetry
 //
 // readWithRetry is also re-exported from this shim so
@@ -33,5 +33,5 @@ export {
 } from "./openrouter/telemetry.ts";
 export { buildBoopPrompt } from "./openrouter/prompt.ts";
 export { parseReviewOutput } from "./openrouter/parser.ts";
-export { runOpenCodeSkill } from "./openrouter/orchestrator.ts";
+export { runNarrator } from "./openrouter/orchestrator.ts";
 export { readWithRetry } from "./openrouter/read.ts";

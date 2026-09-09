@@ -1,30 +1,29 @@
 # runner-config
 
-Mounted read-only into the runner pod at `/home/opencode/.config/opencode`.
+Mounted read-only into the runner pod at `/home/runner/.config/runner`.
 
 The whole tree is packed into a single `boop-runner-config` ConfigMap by the
 `configMapGenerator` in `base/kustomization.yaml`. Kustomize walks this directory
 recursively and uses each file's relative path as its key. Mounted as a volume,
 the directory structure is preserved verbatim.
 
-QUB-98 dropped `opencode.json` from the ConfigMap (and the opencode CLI
-itself). The runner now reads the model name from `OPENROUTER_MODEL` and
-calls the OpenRouter SDK in-process. Only the skill files mount here.
+Only skill files mount here. The runner reads the model name from
+`OPENROUTER_MODEL` and calls the OpenRouter SDK in-process — there is
+no LLM CLI in the runner image.
 
 ## Layout
 
 | Path | Purpose |
 |------|---------|
 | `skills/boop/SKILL.md` | Boop orchestrator: persona, voice contract, output spec |
-| `skills/boop/agents/review-*.md` | Seven review lenses the orchestrator walks |
+| `skills/boop/review/*.md` | Review-skill catalog (28 narrow skills + `_contract.md`, the shared contract) |
 | `skills/boop/resources/persona.md` | Curated pool of pug flourishes the narrator samples (one per review) |
 | `skills/boop/resources/output-format.md` | The exact `=== SUMMARY === / === INLINE COMMENTS === / === END ===` block the narrator emits |
-| `skills/boop/resources/lens-template.md` | Shared template every lens file is built from |
 
-The runner reads `skills/boop/SKILL.md` and inlines the lens files and
+The runner reads `skills/boop/SKILL.md`; the narrate stage inlines the dispatched skills' files and
 the persona resource into the prompt as the multi-expert pipeline walks
 each stage. Boop does one walkthrough LLM call, then N parallel
-expert calls (one per lens), then one final narrator call. The
+skill calls (up to 3 dispatched), then one final narrator call. The
 narrator synthesises the walkthrough and gathered findings into the
 structured block the runner parses and posts to the PR.
 

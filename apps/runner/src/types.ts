@@ -76,7 +76,7 @@ export type Ctx = {
   // or negative value falls back to the default — the
   // loadConfig parser floors at 1_000 ms to avoid silent
   // zero-timeout kills.
-  opencodeTimeoutMs: number;
+  runnerCallTimeoutMs: number;
   expertTimeoutMs: number;
   walkthroughTimeoutMs: number;
   // stepCap → @openrouter/agent SDK stepCountIs() bound.
@@ -88,6 +88,14 @@ export type Ctx = {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // Meta-review challenge/refine loop knobs. metaReviewPasses
+  // bounds the challenge → refine iterations (default 2);
+  // validateEnabled toggles the validator LLM call (default
+  // on; BOOP_VALIDATE_ENABLED=0 disables). The loop always
+  // exits fail-forward: after the pass budget is spent the
+  // run continues with whatever findings survived.
+  metaReviewPasses?: number;
+  validateEnabled?: boolean;
   reviewId?: string;
   // Narration augmentation: the narrate sub-stage injects the
   // walkthrough + findings so the LLM prompt can consume them
@@ -131,6 +139,12 @@ export type Ctx = {
   // sees each test's name + command and can pick which to run
   // via run_command.
   availableTests?: string;
+  // The skills the dispatch stage ran this review (lens names
+  // from state.lensTelemetry). The narrator prompt inlines ONLY
+  // these skills' markdown — a 28-skill catalog inlined
+  // wholesale would balloon the prompt with checklists that
+  // never ran.
+  dispatchedSkills?: string[];
   // BOOP-215: when the receiver has provisioned a tenant PVC
   // (BOOP-214), tenantRepo is the "(tenant, owner, name)"
   // triple and repoMountPath is the on-PVC subPath. cloneRepo
@@ -245,7 +259,7 @@ export type Deps = {
   // the per-call ceiling in ms. Surfaced as Deps fields so
   // a test can inject lower values without rebuilding the
   // env. Production wires them from ctx.stepCap /
-  // ctx.opencodeTimeoutMs in index.ts.
+  // ctx.runnerCallTimeoutMs in index.ts.
   stepCap?: number;
   timeoutMs?: number;
   // Walkthrough model override. Production uses ctx.openrouterModel;
@@ -292,7 +306,7 @@ export type State = {
   walkthroughTelemetry?: Telemetry | null;
 
   // Classification
-  classification?: { type: string; confidence: string };
+  classification?: Classification;
   classificationTelemetry?: Telemetry | null;
 
   // Prior findings (re-review deltas). Populated by the
@@ -310,6 +324,21 @@ export type State = {
   // rejectedFindings to the receiver so the dashboard's
   // "kill filter ratio" panel sees both.
   rejectedFindings?: Finding[];
+  // Summary of the meta-review challenge/refine loop,
+  // populated by the meta-review sub-stage for telemetry
+  // and the dashboard.
+  metaReviewSummary?: {
+    passes: number;
+    reDispatched: string[];
+    rejected: number;
+    revised: number;
+  };
+  // True when the classifier fell back (LLM failure, empty
+  // reply, unknown type). Set by the classify sub-stage; the
+  // narrate sub-stage reads it to add a coverage gap and cap
+  // confidence at "medium" so a degraded-coverage review
+  // never reads as a confident approval.
+  classifierDegraded?: boolean;
   lensTelemetry?: LensTelemetry[];
   // Failed experts from the dispatch stage. Populated by
   // runExperts when one or more experts threw (missing lens
@@ -413,7 +442,7 @@ export type StageTimingRow = {
  */
 export type Overrides = {
   makeOctokit?: (token: string) => OctokitLike;
-  runOpenCodeSkill?: RunOpenCodeSkillFn;
+  runNarrator?: RunNarratorFn;
   classify?: (ctx: Ctx, deps: Deps) => Promise<Classification>;
   narrate?: (
     findings: Finding[],
@@ -422,6 +451,10 @@ export type Overrides = {
   ) => Promise<Review>;
   gather?: (findings: Finding[]) => Finding[];
   metaReview?: MetaReviewFn;
+  // Validator override for the meta-review challenge pass.
+  // Tests inject a canned verdict list; production wires
+  // defaultValidateFindings (lib/validate.ts).
+  validateFindings?: ValidateFindingsFn;
   pickExperts?: (classification: Classification) => string[];
   runExperts?: (
     names: string[],
@@ -552,7 +585,27 @@ export type InlineComment = {
   findingId?: string;
 };
 
-export type Classification = { type: string; confidence: string };
+// Classification carries the PR type plus the ranked expert
+// list the classifier proposes (most important first). The
+// dispatcher packs experts from this list against a 5-point
+// effort budget (registry effort costs: deep=4 … simple=1)
+// with a hard cap of 3 experts — the budget, not the cap, is
+// often the binding limit (deep 4 + simple 1 = a 2-expert
+// panel). Ranked order feeds per-expert prompt emphasis
+// ("you are priority #N"); it is never a token or wall-clock
+// cap. Absent on legacy runs — every consumer must treat a
+// missing ranked list as "use the PR-type default pool".
+export type Classification = {
+  type: string;
+  confidence: string;
+  ranked?: string[];
+  // True when the classifier fell back (LLM failure, empty
+  // reply, unknown type): the dispatch ran the light default
+  // panel and the review's coverage is materially narrower
+  // than a classified run. The narrate stage turns this into
+  // a coverage gap + a confidence cap (high → medium).
+  degraded?: boolean;
+};
 
 // --- Telemetry ----------------------------------------------------------
 
@@ -617,8 +670,34 @@ export type ExpertFn = (
 
 export type ExpertShared = {
   classification?: Classification;
+  // Ranked expert list from the classify sub-stage (most
+  // important first). Prompt emphasis only; see
+  // Classification.ranked.
+  ranked?: string[];
   walkthrough?: string;
   findings?: Finding[];
+};
+
+// Validator verdict per finding. Produced by the meta-review
+// challenge pass (lib/validate.ts). "revised" replaces the
+// expert's severity with the validator's severity.
+export type FindingVerdict = {
+  id: string;
+  verdict: "confirmed" | "rejected" | "revised";
+  severity?: Finding["severity"];
+  reason?: string;
+};
+
+export type ValidateFindingsFn = (
+  findings: Finding[],
+  ctx: Ctx,
+  deps: Deps,
+) => Promise<FindingVerdict[]>;
+
+export type ApplyVerdictsResult = {
+  kept: Finding[];
+  rejected: Finding[];
+  revised: number;
 };
 
 export type ExpertResult = {
@@ -656,15 +735,32 @@ export type CallDeps = {
   // level. `null` disables the cap; a number caps it. Default
   // lives in DEFAULT_MAX_OUTPUT_TOKENS (100k).
   maxOutputTokens?: number | null;
-  // Q3 2026: Retry-After-aware retry loop. The SDK retries
-  // 5xx internally but does NOT retry 402 / 429, which are the
-  // exact codes the 2026-08-29 boop-214 cascade produced. The
-  // loop honours the server's Retry-After header when present.
-  // maxRetries = total retries AFTER the initial attempt
-  // (default 3 → 4 attempts total).
-  maxRetries?: number;
-  retryBackoffMinMs?: number;
-  retryBackoffMaxMs?: number;
+   // Q3 2026: Retry-After-aware retry loop. The SDK retries
+   // 5xx internally but does NOT retry 402 / 429, which are
+   // the exact codes the 2026-08-29 boop-214 cascade produced. The
+   // loop honours the server's Retry-After header when present.
+   // maxRetries = total retries AFTER the initial attempt
+   // (default 3 → 4 attempts total).
+   maxRetries?: number;
+   retryBackoffMinMs?: number;
+   retryBackoffMaxMs?: number;
+   // OpenRouter `reasoning` parameter, passed through to the
+   // SDK request verbatim. Cheap one-shot calls (classifier,
+   // findings validator, STE polisher) set
+   // `{ effort: "low", exclude: true }` so a reasoning model
+   // (deepseek-v4-flash et al.) does not burn the call's whole
+   // timeout emitting thinking tokens for a job that needs
+   // almost none — the 2026-09-08 run saw classify abort at
+   // 30s and the polisher abort twice at 60s for exactly this
+   // reason. Omit for the walkthrough / experts / narrator
+   // (they benefit from full reasoning). See
+   // https://openrouter.ai/docs/best-practices/reasoning-tokens
+   reasoning?: {
+     effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "none";
+     max_tokens?: number;
+     exclude?: boolean;
+     enabled?: boolean;
+   };
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
@@ -751,7 +847,7 @@ export type CallResult = {
 
 // --- OpenRouter orchestrator result -------------------------------------
 
-export type RunOpenCodeSkillFn = (
+export type RunNarratorFn = (
   openrouterApiKey: string,
   ctx: Ctx,
   deps: Deps,

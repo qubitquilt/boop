@@ -437,16 +437,16 @@ function detectCrossProviderRouting(
   // Use the same resolution path the call sites use: pickModel
   // walks role → settings → ctx.openrouterModel. Mirroring it
   // here means the warning reflects the effective model at
-  // run time, not the opencoded "settings.walkthrough.model"
+  // run time, not the inline "settings.walkthrough.model"
   // which may be null.
   const walkthroughModel = pickModel(merged, "walkthrough", ctx);
   const narratorModel = pickModel(merged, "narrator", ctx);
   // Strip the openrouter/ prefix before extracting the
   // provider. ctx.openrouterModel is allowed to carry the
-  // `openrouter/<id>` form (the historical opencode shape, see
-  // QUB-98); without this strip, every walkthrough falls into
-  // the `openrouter` provider and the warning never fires for
-  // cross-provider routing.
+  // `openrouter/<id>` form (some operators + the receiver
+  // forward it); without this strip, every walkthrough falls
+  // into the `openrouter` provider and the warning never fires
+  // for cross-provider routing.
   const walkthroughProvider = modelProvider(stripProviderPrefix(walkthroughModel));
   const narratorProvider = modelProvider(stripProviderPrefix(narratorModel));
   if (
@@ -471,12 +471,12 @@ function detectCrossProviderRouting(
 }
 
 // stripProviderPrefix drops the leading `openrouter/` from a
-// model id when present (the historical opencode shape). It is
-// the detector-side equivalent of `stripOpenRouterPrefix` in
-// openrouter.ts; importing that helper would create a circular
-// dep, so the detector keeps its own copy. The set of prefixes
-// is intentionally narrow — anything beyond `openrouter/` would
-// be a real OpenRouter id and we must not strip it.
+// model id when present. It is the detector-side equivalent of
+// `stripOpenRouterPrefix` in openrouter.ts; importing that
+// helper would create a circular dep, so the detector keeps its
+// own copy. The set of prefixes is intentionally narrow —
+// anything beyond `openrouter/` would be a real OpenRouter id
+// and we must not strip it.
 function stripProviderPrefix(model: string | null | undefined): string | null {
   if (!model || typeof model !== "string") return null;
   if (model.startsWith("openrouter/")) return model.slice("openrouter/".length);

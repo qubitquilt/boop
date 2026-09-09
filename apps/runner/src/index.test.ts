@@ -14,7 +14,7 @@ import { createCleanupRegistry } from "./lib/git.ts";
 //   3. mint installation token
 //   4. postStatus("auth")
 //   5. cloneRepo → postStatus("clone") (🥎 fetched)
-//   6. runOpenCodeSkill → review → postStatus("review")
+//   6. runNarrator → review → postStatus("review")
 //   7. postReview + postInlineComments
 //   8. cleanupPriorReview (re-review only)
 //   9. postStatus("done") — or ("failed", err) on error
@@ -47,7 +47,7 @@ const fakeSecrets = {
 // fixture's fakeFs returns a stub body so the polisher's
 // loadPolisherSystem read succeeds and the runner skips
 // the loop on its own terms (or runs the loop, depending
-// on what the test's runOpenCodeSkill override returns).
+// on what the test's runNarrator override returns).
 // Tests that want to drive the polisher loop pass their
 // own runSteLint override on the test call.
 const fakePolisherSystemPrompt =
@@ -59,6 +59,18 @@ function fakeFs() {
       if (fakeSecrets[p] !== undefined) return fakeSecrets[p];
       if (typeof p === "string" && p.endsWith("/agents/ste-polisher.md")) {
         return fakePolisherSystemPrompt;
+      }
+      // Review-skill mount: the shared contract + every skill
+      // body under skills/boop/review/. A generic stub body is
+      // fine — the system prompt content is not asserted here,
+      // only that the dispatch reads succeed (one stub per
+      // skill file keeps the expert pool's reads green).
+      if (
+        typeof p === "string" &&
+        p.includes("/skills/boop/review/") &&
+        p.endsWith(".md")
+      ) {
+        return "---\nname: skill-stub\n---\nSkill stub body.";
       }
       // F-3 fix: the integration-test mock now mirrors the
       // "manifest not staged" boot state with a real ENOENT
@@ -159,7 +171,7 @@ function fakeReview() {
 }
 
 // Standard overrides bundle for integration tests. Each test can
-// override individual fields on top of this. The runOpenCodeSkill
+// override individual fields on top of this. The runNarrator
 // stub mimics the real one by calling deps.postStatus("review")
 // before returning the canned review — without that, the postStatus
 // pipeline within the review step is never exercised. The
@@ -188,7 +200,7 @@ function standardOverrides(extra = {}) {
     cloneRepo: async (_token, _ctx, deps) => {
       await deps.postStatus("clone");
     },
-    runOpenCodeSkill: async (apiKey, ctx, deps) => {
+    runNarrator: async (apiKey, ctx, deps) => {
       await deps.postStatus("review");
       return fakeReview();
     },
@@ -198,7 +210,7 @@ function standardOverrides(extra = {}) {
     // real OpenRouter calls. The integration tests stub
     // both. The walkthrough override returns a canned
     // string so the narrate stage can consume it; the
-    // expert override returns no findings (the runOpenCodeSkill
+    // expert override returns no findings (the runNarrator
     // override on the narrate stage owns the final review).
     generateWalkthrough: async () => ({
       walkthrough: "(test fixture walkthrough)",
@@ -277,7 +289,7 @@ test("run: env-var seams on deps.env see every BOOP_* var the caller passed (rev
     // Force local mode so handshakeStage actually consults
     // deps.env.BOOP_LOCAL_INSTALLATION_TOKEN (production App-mint
     // path bypasses it).
-    runOpenCodeSkill: async () => null,
+    runNarrator: async () => null,
     pickExperts: () => [],
     runExperts: async () => ({ findings: [] }),
   });
@@ -339,7 +351,7 @@ test("run: review-skill failure → postStatus failed + rethrows", async () => {
   const octokit = fakeOctokit();
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => { throw new Error("review-skill blew up"); },
+    runNarrator: async () => { throw new Error("review-skill blew up"); },
   });
   await assert.rejects(() => run(env, overrides), /review-skill blew up/);
   const failedStatus = octokit.calls.updateComment.find(
@@ -431,7 +443,7 @@ test("run: reaction mode (BOOP_NO_STATUS_COMMENT=1) posts no status comment + ad
 });
 
 test("run: cleanup hooks run even on failure", async () => {
-  // Use the real runOpenCodeSkill (not the stub) so the SDK call
+  // Use the real runNarrator (not the stub) so the SDK call
   // runs and we can force a failure past the handshake stage. Then
   // verify the cleanup-failure path: the run rejects, the finally
   // block runs. The test's actual assertion is just "the run
@@ -443,19 +455,19 @@ test("run: cleanup hooks run even on failure", async () => {
   // SKILL.md (the fakeFs rejects every read) and returns a prompt
   // with an empty skill body, so the failure is forced at the SDK
   // call itself via deps.callOpenRouter. The injected throw is
-  // not an AbortError, so runOpenCodeSkill returns an empty review
+  // not an AbortError, so runNarrator returns an empty review
   // (not a thrown error) — meaning the run only "fails" if the
   // summary gate rejects the empty summary. We exercise the
   // hard-throw path by making callOpenRouter reject with a
   // message that propagates as a thrown error to the gate.
   const cleanupFs = {
     ...fakeFs(),
-    readFile: async () => { throw new Error("opencode-pipeline-failed"); },
+    readFile: async () => { throw new Error("narrator-pipeline-failed"); },
   };
   const overrides = standardOverrides({
     fs: cleanupFs,
-    runOpenCodeSkill: async () => {
-      throw new Error("opencode-pipeline-failed");
+    runNarrator: async () => {
+      throw new Error("narrator-pipeline-failed");
     },
   });
   // Track every fs.unlink the cleanup registry triggers. The
@@ -463,7 +475,7 @@ test("run: cleanup hooks run even on failure", async () => {
   // errored, so the post-failure cleanup path is exercised.
   let unlinkCount = 0;
   cleanupFs.unlink = async () => { unlinkCount++; };
-  await assert.rejects(() => run(env, overrides), /opencode-pipeline-failed/);
+  await assert.rejects(() => run(env, overrides), /narrator-pipeline-failed/);
   // The actual hook registration is exercised by the lib/git.test.ts
   // unit tests; this integration test only proves the finally
   // block runs and the run rejects with the expected error.
@@ -598,7 +610,7 @@ test("run: parse failure skips postReview + postInlineComments + cleanupPriorRev
   let cleanupCalled = false;
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => ({
+    runNarrator: async () => ({
       summary: "",
       inlineComments: [],
       confidence: "low",
@@ -639,7 +651,7 @@ test("run: parse failure on first review also skips the post (no cleanup either 
   const octokit = fakeOctokit();
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => ({
+    runNarrator: async () => ({
       summary: "",
       inlineComments: [],
       confidence: "low",
@@ -785,7 +797,7 @@ function statefulOctokit({
 test("run: pod-1-fails-mid-sniff + pod-2-starts -> no duplicate posts (QUB-102)", async () => {
   // A stateful Octokit so pod 2's readWorkflowState sees pod
   // 1's writeWorkflowState output. The first pod is wired to
-  // fail mid-sniff (runOpenCodeSkill throws); the second pod
+  // fail mid-sniff (runNarrator throws); the second pod
   // is wired to succeed (same shape as the happy-path
   // stub). If the abort path is missing, pod 2 would post a
   // summary comment + inline review threads — exactly the
@@ -795,7 +807,7 @@ test("run: pod-1-fails-mid-sniff + pod-2-starts -> no duplicate posts (QUB-102)"
   const makeOctokit = () => octokit;
   const overrides = standardOverrides({
     makeOctokit,
-    runOpenCodeSkill: async () => {
+    runNarrator: async () => {
       sniffCalls++;
       if (sniffCalls === 1) {
         // Pod 1: transient git-fetch failure mid-sniff.
@@ -891,14 +903,14 @@ test("run: pod-1-fails-mid-sniff + pod-2-starts -> no duplicate posts (QUB-102)"
 // sibling pod 2 starts. The runner guard must prevent pod 2
 // from posting duplicate summary + inline comments even
 // though pod 1 already did so. Without the guard, this test
-// fails (pod 2 would happily re-post via its runOpenCodeSkill
+// fails (pod 2 would happily re-post via its runNarrator
 // override). The pre-summary-pod-1 case is weaker: deleting
 // the guard there would still pass because pod 1 died before
 // posting anything.
 test("run: pod-1-posted-summary-and-inlines + pod-2-starts -> no duplicate posts (QUB-102)", async () => {
   // Seed the comment body with a state line that says pod 1
   // finished through inlines (and thus posted both summary
-  // + inline review threads). runOpenCodeSkill returns a
+  // + inline review threads). runNarrator returns a
   // real review, so a guard-less pod 2 would happily
   // re-post both.
   const octokit = statefulOctokit({
@@ -906,10 +918,10 @@ test("run: pod-1-posted-summary-and-inlines + pod-2-starts -> no duplicate posts
   });
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   });
   await run(env, overrides);
-  // Headline assertion: even with runOpenCodeSkill ready to
+  // Headline assertion: even with runNarrator ready to
   // post a real review, pod 2 posted zero summary comments
   // and zero inline review threads.
   assert.equal(
@@ -946,7 +958,7 @@ test("run: pod-1-posted-summary + pod-2-starts -> no duplicate posts (QUB-102)",
   });
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   });
   await run(env, overrides);
   assert.equal(octokit.calls.createComment.length, 0);
@@ -1031,7 +1043,7 @@ test("run: state-PATCH-502 + pod-2-starts -> no duplicate posts (QUB-103)", asyn
   });
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   });
   await run(env, overrides);
   // Headline: zero new summary comments (pod 1's was PATCHed).
@@ -1099,7 +1111,7 @@ test("run: partial-inlines-mid-pod-1-kill + pod-2-starts -> only missing inlines
   // cannot accidentally re-post a successful inline.
   //
   // To exercise this with the canned fakeReview (one inline
-  // comment), we swap the override for a runOpenCodeSkill that
+  // comment), we swap the override for a runNarrator that
   // returns multiple inlines. Two of three match seeded
   // review comments; the third is fresh.
   const { createHash } = await import("node:crypto");
@@ -1126,7 +1138,7 @@ test("run: partial-inlines-mid-pod-1-kill + pod-2-starts -> only missing inlines
   });
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => ({
+    runNarrator: async () => ({
       summary: "## TL;DR\nMulti-inline review.",
       // Three inlines: two duplicate pod 1's, one fresh.
       inlineComments: [
@@ -1273,7 +1285,7 @@ test("run: parseFailed (summary empty) posts telemetry + lens_telemetry (QUB-131
   const fetch = recordingFetch();
   const overrides = standardOverrides({
     fetchImpl: fetch,
-    runOpenCodeSkill: async () => parseFailedReview(),
+    runNarrator: async () => parseFailedReview(),
   });
   await run(dashboardEnv(), overrides);
 
@@ -1308,7 +1320,7 @@ test("run: parseFailed without telemetry is a no-op for the telemetry POST (QUB-
   const fetch = recordingFetch();
   const overrides = standardOverrides({
     fetchImpl: fetch,
-    runOpenCodeSkill: async () => ({
+    runNarrator: async () => ({
       // No summary, no telemetry — pre-narrator failure shape.
       summary: "",
       inlineComments: [],
@@ -1351,7 +1363,7 @@ test("run: parseFailed posts orchestrator lens row alongside telemetry (QUB-131)
   const fetch = recordingFetch();
   const overrides = standardOverrides({
     fetchImpl: fetch,
-    runOpenCodeSkill: async () => parseFailedReview(),
+    runNarrator: async () => parseFailedReview(),
   });
   await run(dashboardEnv(), overrides);
   const lensPost = fetch.calls.find((c) =>
@@ -1385,17 +1397,15 @@ test("run: lens_telemetry is posted per expert (one row per expert)", async () =
   const fetch = recordingFetch();
   const overrides = standardOverrides({
     fetchImpl: fetch,
-    runOpenCodeSkill: async () => reviewWithLensTelemetry(),
+    runNarrator: async () => reviewWithLensTelemetry(),
     // Override the default (empty) expert telemetry so the
-    // dispatch's per-expert rows are non-empty. design-pattern
-    // and readability are the two experts the QUB-95 default
-    // pool picks for a "feature" PR.
+    // dispatch's per-expert rows are non-empty. mixed-
+    // responsibilities and naming-clarity carry telemetry; the
+    // third dispatched skill, silent-fallbacks, gets a
+    // telemetry-less stub (its row is absent from the batch).
     expertOverrides: {
-      "regression-hunter": async () => ({ findings: [], telemetry: null }),
-      "test-quality": async () => ({ findings: [], telemetry: null }),
-      "api-design": async () => ({ findings: [], telemetry: null }),
-      "error-handling": async () => ({ findings: [], telemetry: null }),
-      "design-pattern": async () => ({
+      "silent-fallbacks": async () => ({ findings: [], telemetry: null }),
+      "mixed-responsibilities": async () => ({
         findings: [],
         telemetry: {
           model: "test/expert-model",
@@ -1408,7 +1418,7 @@ test("run: lens_telemetry is posted per expert (one row per expert)", async () =
           stepCount: 1,
         },
       }),
-      "readability": async () => ({
+      "naming-clarity": async () => ({
         findings: [],
         telemetry: {
           model: "test/expert-model",
@@ -1430,11 +1440,12 @@ test("run: lens_telemetry is posted per expert (one row per expert)", async () =
   assert.ok(lensPost, "expected a lens_telemetry POST in the happy path");
   const body = JSON.parse(lensPost.opts.body);
   assert.ok(Array.isArray(body.lenses), "lens_telemetry body must have a lenses array");
-  // The standard fixture dispatches two experts
-  // (design-pattern, readability) per the QUB-95 default
-  // pool; verify the array has one row per expert.
+  // The standard fixture dispatches the unknown-type default
+  // ranking's skills; verify the array has one row per skill.
   const lensNames = body.lenses.map((l) => l.lens).sort();
-  assert.deepEqual(lensNames, ["design-pattern", "readability"]);
+  // silent-fallbacks' stub returns telemetry: null, so only the
+  // two skills with real telemetry rows land in the batch.
+  assert.deepEqual(lensNames, ["mixed-responsibilities", "naming-clarity"]);
   // Each row carries the per-expert cost + tokens.
   for (const l of body.lenses) {
     assert.equal(l.model, "test/expert-model");
@@ -1447,13 +1458,13 @@ test("run: lens_telemetry is posted per expert (one row per expert)", async () =
 test("run: stage throw before narrator posts status=failed and skips telemetry (QUB-131)", async () => {
   // The top-level catch must (a) post status=failed with the
   // thrown error as the reason, and (b) skip the telemetry POST
-  // because state.review was never populated. runOpenCodeSkill
+  // because state.review was never populated. runNarrator
   // throws before assigning to state.review, so the helper
   // no-ops on undefined telemetry and only the status POST lands.
   const fetch = recordingFetch();
   const overrides = standardOverrides({
     fetchImpl: fetch,
-    runOpenCodeSkill: async () => { throw new Error("review-skill blew up"); },
+    runNarrator: async () => { throw new Error("review-skill blew up"); },
   });
   await assert.rejects(() => run(dashboardEnv(), overrides), /review-skill blew up/);
   const statusPosts = fetch.calls.filter((c) => c.url.includes("/status"));

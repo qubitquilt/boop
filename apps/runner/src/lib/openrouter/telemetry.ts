@@ -128,15 +128,11 @@ export function emptyTelemetry(): Telemetry {
 }
 
 /**
- * Strip the opencode-internal `openrouter/` prefix from a model
- * ID so the value is acceptable to OpenRouter's own API. The
- * opencode.json ConfigMap used to store models as `openrouter/<id>`
- * because opencode uses the leading segment to pick the provider.
- * The SDK calls OpenRouter directly, so the prefix must go. After
- * QUB-98 the ConfigMap is gone and the runner sources the model
- * name from OPENROUTER_MODEL; this normalization is still useful
- * because some operators (and the receiver) keep carrying the
- * prefixed form forward.
+ * Strip the `openrouter/` prefix from a model ID so the value
+ * is acceptable to OpenRouter's own API. Model IDs sometimes
+ * arrive in the prefixed form (e.g. `openrouter/minimax-m3`)
+ * when forwarded by operators or the receiver — the SDK
+ * calls OpenRouter directly, so the prefix must go.
  *
  * Returns "" for an empty input (the caller treats that as a
  * misconfiguration and throws).

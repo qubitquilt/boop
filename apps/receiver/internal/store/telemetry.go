@@ -28,9 +28,9 @@ var ErrUnknownRun = errors.New("store: unknown run")
 // without it the dashboard can only show "a review happened", not
 // what the review cost.
 //
-// Field names mirror the OpenCode step_finish event shape so the
-// JSON the runner POSTs maps 1:1 onto the struct. The runner is
-// the only writer.
+// Field names mirror the runner's OpenRouter SDK telemetry
+// shape so the JSON the runner POSTs maps 1:1 onto the struct.
+// The runner is the only writer.
 // Field names mirror the receiver's wire format (snake_case JSON
 // tags) so the CLI and other API consumers get stable keys.
 //

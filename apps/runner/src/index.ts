@@ -247,7 +247,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     // an operator's BOOP_*_TIMEOUT_MS change reaches every
     // call site without the per-call wiring chasing it.
     stepCap: ctx.stepCap,
-    timeoutMs: ctx.opencodeTimeoutMs,
+    timeoutMs: ctx.runnerCallTimeoutMs,
     rtk: rtkAdapter,
   };
   // Wire the default STE polisher loop into overrides so

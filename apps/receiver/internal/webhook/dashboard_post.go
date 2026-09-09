@@ -22,9 +22,9 @@ import (
 )
 
 // telemetryRequest is the body of POST /api/runs/:id/telemetry.
-// Field names mirror the OpenCode step_finish event shape so
-// the runner's JSON unmarshals into this struct without a
-// hand-written adapter.
+// Field names mirror the runner's OpenRouter SDK telemetry
+// shape so the runner's JSON unmarshals into this struct
+// without a hand-written adapter.
 //
 // QUB-105: every new field the runner forwards is optional on
 // the wire (the runner's pre-QUB-105 contract did not include

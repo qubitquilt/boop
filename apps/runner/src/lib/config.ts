@@ -15,7 +15,7 @@
 
 // QUB-<next> Option A local-run support: production runs on a
 // K8s Job that mounts the cloned repo at /work/repo and the
-// runner-config ConfigMap at /home/opencode/.config/opencode.
+// runner-config ConfigMap at /home/runner/.config/runner.
 // Both paths are sealed on macOS workstations, so the runner
 // accepts BOOP_REPO_DIR / BOOP_CONFIG_SRC env overrides for
 // local dev. Defaults preserve the production contract.
@@ -41,15 +41,15 @@ export const DEFAULT_OPENROUTER_KEY_PATH = "/secrets/openrouter-api-key";
 //
 // The default is now the runner's worst-case per-call ceiling.
 // Operators who want a smaller budget (or a larger one) can
-// override via BOOP_OPENCODE_TIMEOUT_MS. The receiver-side
+// override via BOOP_RUNNER_CALL_TIMEOUT_MS. The receiver-side
 // Job spec still sets activeDeadlineSeconds = 30min so the
 // absolute wall time is bounded regardless of this knob.
 //
 // Back-compat alias. The orchestrator and SDK wrapper import
-// `OPENCODE_TIMEOUT_MS` directly. Keep that name live so
+// `RUNNER_CALL_TIMEOUT_MS` directly. Keep that name live so
 // callers don't have to update.
-export const OPENCODE_TIMEOUT_MS = 25 * 60 * 1000;
-export const DEFAULT_OPENCODE_TIMEOUT_MS = OPENCODE_TIMEOUT_MS;
+export const RUNNER_CALL_TIMEOUT_MS = 25 * 60 * 1000;
+export const DEFAULT_RUNNER_CALL_TIMEOUT_MS = RUNNER_CALL_TIMEOUT_MS;
 
 // Default STEP_CAP. The @openrouter/agent SDK uses
 // stepCountIs(STEP_CAP) as the agent-loop bound: a model that
@@ -96,23 +96,20 @@ export const SHORT: Record<string, string> = {
   failed: "❌ lost the bone",
 };
 
-// Lens files inlined into the prompt. Order matches the order the
-// orchestrator tells the model to walk them. Read from the config
-// mount (ctx.configSrc)/skills/boop/.
-export const LENS_FILES = [
-  "agents/review-code-quality.md",
-  "agents/review-design-pattern.md",
-  "agents/review-error-handling.md",
-  "agents/review-readability.md",
-  "agents/review-solid-principles.md",
-  "agents/review-test-quality.md",
-  "agents/review-deep.md",
-] as const;
+// The narrator no longer inlines a fixed lens list. In
+// multi-skill mode it loads ONLY the dispatched skills'
+// markdown (via ctx.dispatchedSkills, set by the narrate
+// sub-stage from state.lensTelemetry) — a 28-skill catalog
+// inlined wholesale would balloon the narrator prompt by
+// ~40KB of checklists that never ran (the 2026-09-08 local
+// run: 7 lens files for a 2-skill panel, 51k tokens_in against
+// a 22.8k estimate).
+export const REVIEW_SKILLS_DIR = "review" as const;
 
 // STE polisher file. Loaded by the ste-lint-agent module and used as
-// the system prompt for the dedicated STE polisher LLM call. Not in
-// LENS_FILES because the narrator must not see it — the polisher is a
-// separate agent with a separate context.
+// the system prompt for the dedicated STE polisher LLM call. Not a
+// review skill — the polisher is a separate agent with a separate
+// context.
 export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
 
 // Defaults for the STE polish loop. The runner exposes both knobs as
@@ -124,7 +121,7 @@ export const DEFAULT_STE_MAX_ITERATIONS = 5;
 // Per-iteration timeout for the STE polisher. The polisher is
 // single-shot (no tools, no agent loop) and writes prose, so
 // 60s is generous for a normal call. The default
-// OPENCODE_TIMEOUT_MS is 25 min — letting the polisher inherit
+// RUNNER_CALL_TIMEOUT_MS is 25 min — letting the polisher inherit
 // that would let 5 iterations × 25 min = 125 min blow past the
 // Job's 30-min activeDeadlineSeconds. The polisher's outer
 // loop is bounded by STE_MAX_ITERATIONS * this number, which
@@ -159,6 +156,14 @@ export const DEFAULT_OPENROUTER_MAX_RETRIES = 3;
 // concurrent calls don't synchronise.
 export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS = 500;
 export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS = 120_000;
+
+// Meta-review challenge/refine loop knobs. The loop
+// (challenge → apply verdicts → bounded re-pass) iterates at
+// most DEFAULT_META_REVIEW_PASSES times. Fail-forward: the
+// loop always exits with whatever findings survived — a
+// disputed finding is capped, never blocks the post.
+// Disable the validator LLM call via BOOP_VALIDATE_ENABLED=0.
+export const DEFAULT_META_REVIEW_PASSES = 2;
 
 // --- loadConfig ----------------------------------------------------------
 
@@ -197,6 +202,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // Meta-review challenge/refine loop. validateEnabled gates
+  // the validator LLM call (default on); metaReviewPasses
+  // caps the challenge→refine iterations (default 2).
+  validateEnabled: boolean;
+  metaReviewPasses: number;
   // BOOP-215: when the receiver has provisioned a tenant
   // PVC for this repo (BOOP-214), tenantRepo is the
   // "(tenant_id, owner, name)" triple and repoMountPath is
@@ -212,7 +222,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // Per-call timeout overrides (Q1 2026 "let it fly"): the
   // defaults below are generous for production; operators
   // can tighten via the matching BOOP_*_TIMEOUT_MS env var.
-  opencodeTimeoutMs: number;
+  runnerCallTimeoutMs: number;
   expertTimeoutMs: number;
   walkthroughTimeoutMs: number;
   stepCap: number;
@@ -271,10 +281,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     previousHeadSha: env.PR_PREVIOUS_HEAD_SHA || null,
     // Local-run override (Option A): the clone mount and the
     // config mount are /work/repo and
-    // /home/opencode/.config/opencode in production; the env
+    // /home/runner/.config/runner in production; the env
     // overrides unseal them on macOS workstations.
     repoDir: env.BOOP_REPO_DIR || "/work/repo",
-    configSrc: env.BOOP_CONFIG_SRC || "/home/opencode/.config/opencode",
+    configSrc: env.BOOP_CONFIG_SRC || "/home/runner/.config/runner",
     githubAppId: env.GITHUB_APP_ID as string,
     githubAppInstallationId: env.GITHUB_APP_INSTALLATION_ID as string,
     privateKeyPath:
@@ -295,7 +305,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     triggeredBy: env.BOOP_SENDER_LOGIN || null,
     skipSkill: env.BOOP_SKIP_SKILL === "1",
     debug: !!env.BOOP_DEBUG,
-    home: env.HOME || "/home/opencode",
+    home: env.HOME || "/home/runner",
     cwd: env.CWD || "/app",
     // QUB-114: when an issue_comment triggers a review, the
     // receiver already reacts with 👀 to the trigger comment.
@@ -334,10 +344,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // and should not re-flag issues already addressed.
     // Empty on the first review of a PR.
     parentRunId: env.BOOP_PARENT_RUN_ID || null,
-    // Model name forwarded to the OpenRouter SDK. The QUB-94
-    // cutover used opencode.json's `model` field as the
-    // fallback; QUB-98 deleted the opencode.json ConfigMap so
-    // this env var is now the only source of the model name.
+    // Model name forwarded to the OpenRouter SDK. OPENROUTER_MODEL
+    // is the single source of the model name; the receiver
+    // mints it per Job.
     openrouterModel: env.OPENROUTER_MODEL || null,
     // QUB-132: agent tool-set kill switch. The QUB-132 SDK
     // swap gave the reviewer a tool set (run_command, read_file,
@@ -365,14 +374,28 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_STE_MAX_ITERATIONS,
       DEFAULT_STE_MAX_ITERATIONS,
     ),
+    // Meta-review challenge/refine loop. Default on + 2
+    // passes: challenge the findings, apply verdicts, one
+    // bounded refine re-pass, challenge again, then post
+    // regardless (fail-forward). BOOP_VALIDATE_ENABLED=0
+    // skips the validator LLM call entirely; the loop
+    // collapses to the pre-loop single meta-review pass.
+    validateEnabled: env.BOOP_VALIDATE_ENABLED !== "0",
+    metaReviewPasses: Math.max(
+      1,
+      parseNonNegativeInt(
+        env.BOOP_META_REVIEW_PASSES,
+        DEFAULT_META_REVIEW_PASSES,
+      ),
+    ),
     // Per-call timeouts. Defaults are generous (Q1 2026
     // "let it fly"); operators tighten via BOOP_*_TIMEOUT_MS.
     // The parsePositiveInt-with-default helper caps at 1
     // floor; we floor at 1_000 ms so a fat-fingered value
     // doesn't silently kill the run with a 0 ms timeout.
-    opencodeTimeoutMs: parsePositiveIntWithDefault(
-      env.BOOP_OPENCODE_TIMEOUT_MS,
-      OPENCODE_TIMEOUT_MS,
+    runnerCallTimeoutMs: parsePositiveIntWithDefault(
+      env.BOOP_RUNNER_CALL_TIMEOUT_MS,
+      RUNNER_CALL_TIMEOUT_MS,
     ),
     expertTimeoutMs: parsePositiveIntWithDefault(
       env.BOOP_EXPERT_TIMEOUT_MS,

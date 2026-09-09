@@ -40,6 +40,11 @@
 import type { Ctx, Deps, Classification } from "../types.ts";
 import { reviewRange, assertSafeRef, assertSafeSha } from "./security.ts";
 import { stripOpenRouterPrefix } from "./openrouter.ts";
+import {
+  SKILLS,
+  SKILL_NAMES,
+  MAX_DISPATCH_SKILLS,
+} from "./experts/registry.ts";
 
 // The PR type vocabulary. The dispatch sub-stage (QUB-95)
 // maps a type to a set of experts. Adding a new type means
@@ -55,6 +60,117 @@ export const PR_TYPES = [
 ] as const;
 
 export type PrType = (typeof PR_TYPES)[number];
+
+// Known skill names the ranked list may reference. The
+// vocabulary is the registry (single source of truth for the
+// skill catalog).
+const KNOWN_EXPERTS: readonly string[] = SKILL_NAMES;
+
+// defaultRankedForType derives the skill priority list from the
+// PR-type default rankings. The classifier's ranked list wins
+// when present; this is the mechanical fallback (same
+// "never block the run" contract as the unknown-type fallback).
+// Order = dispatch priority: pickExperts takes the top
+// MAX_DISPATCH_SKILLS (3) entries, so three names is the
+// useful length.
+export function defaultRankedForType(type: string): string[] {
+  const pool = PR_TYPE_DEFAULT_POOLS[type] ?? PR_TYPE_DEFAULT_POOLS["unknown"]!;
+  return [...pool];
+}
+
+// PR-type → default skill ranking. Each list names the three
+// most relevant skills for the type; every entry must exist in
+// the registry (classify.test.ts asserts this so a rename that
+// misses the pool fails CI).
+export const PR_TYPE_DEFAULT_POOLS: Record<string, string[]> = {
+  // A fix to broken behaviour: did the fix reintroduce the bug
+  // via a fallback, does the end-to-end scenario work, and does
+  // a test actually protect the regression.
+  "bug-fix": ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"],
+  // A new capability: consumer-facing surface, failure paths,
+  // and the tests protecting it.
+  "feature": ["api-surface", "unhandled-failures", "test-gap-taxonomy"],
+  // A non-functional restructuring: responsibilities, size and
+  // branching, and how the next reader experiences the code.
+  "refactor": ["mixed-responsibilities", "complexity-hotspots", "naming-clarity"],
+  // Prose changes: light passes only.
+  "docs": ["naming-clarity", "clarity-patterns", "magic-values"],
+  // Tests-only: are the assertions real, are the gaps
+  // categorised, do skips hide unverified paths.
+  "test-only": ["assertion-intent", "test-gap-taxonomy", "conditional-test-absence"],
+  // Build / CI / deploy / dependency changes: resilience of the
+  // touched wiring, dispatch change cost, and how testable the
+  // new wiring is.
+  "infra": ["recovery-resilience", "conditional-dispatch", "dependency-testability"],
+  // Conservative default when the type is unknown.
+  "unknown": ["mixed-responsibilities", "silent-fallbacks", "naming-clarity"],
+};
+
+// normalizeRanked coerces the classifier's ranked expert list
+// into a safe shape:
+//   - entries snap to known expert names (fuzzy matches like
+//     "regression hunter" or "errorhandling" map to the
+//     registry name; unknown entries are dropped)
+//   - duplicates are removed (first occurrence = highest
+//     priority), order preserved
+// Returns null when the raw value is not a usable array.
+export function normalizeRanked(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const name = snapExpertName(entry);
+    if (!name || out.includes(name)) continue;
+    out.push(name);
+    if (out.length >= KNOWN_EXPERTS.length) break;
+  }
+  return out.length > 0 ? out : null;
+}
+
+function snapExpertName(key: string): string | null {
+  const v = key.trim().toLowerCase().replace(/[\s_-]+/g, "-");
+  if ((KNOWN_EXPERTS as readonly string[]).includes(v)) return v;
+  // Fuzzy pass: compare with all separators stripped so LLM
+  // spellings like "errorhandling" or "regressionhunter"
+  // still map to the registry name.
+  const flat = v.replace(/-/g, "");
+  for (const name of KNOWN_EXPERTS) {
+    if (v.includes(name) || name.includes(v)) return name;
+    if (name.replace(/-/g, "") === flat) return name;
+  }
+  return null;
+}
+
+// parseClassifyReply extracts `{ type, experts }` from the
+// model's reply. The reply is asked to be a one-line JSON
+// object, but a bare PR-type word (the pre-budget format)
+// is still accepted so a model that ignored the JSON
+// instruction degrades to the old behavior instead of
+// falling to "unknown".
+export function parseClassifyReply(
+  text: string,
+): { type: PrType; ranked: string[] | null } {
+  const trimmed = (text || "").trim();
+  const jsonMatch = trimmed.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]) as {
+        type?: unknown;
+        experts?: unknown;
+      };
+      const type = normalizeClassification(
+        typeof parsed.type === "string" ? parsed.type : "",
+      );
+      const ranked = normalizeRanked(parsed.experts);
+      if (type !== "unknown" || ranked) {
+        return { type, ranked };
+      }
+    } catch {
+      // fall through to the bare-word path
+    }
+  }
+  return { type: normalizeClassification(trimmed), ranked: null };
+}
 
 // Classifier-specific knobs. The classifier is a single
 // chat completion; 30s is enough for a 1-shot prompt + a
@@ -96,15 +212,15 @@ export async function defaultClassify(
   // narrative default; that's the right choice here.
   const model = stripOpenRouterPrefix(ctx.openrouterModel || "");
   if (!model) {
-    return { type: "unknown", confidence: "low" };
+    return { type: "unknown", confidence: "low", degraded: true };
   }
   const range = reviewRange(ctx);
   if (!range) {
-    return { type: "unknown", confidence: "low" };
+    return { type: "unknown", confidence: "low", degraded: true };
   }
   const fingerprint = await readDiffFingerprint(ctx, deps, range);
   if (!fingerprint) {
-    return { type: "unknown", confidence: "low" };
+    return { type: "unknown", confidence: "low", degraded: true };
   }
   const prompt = buildClassifyPrompt(fingerprint);
   const callOpenRouterFn = deps.callOpenRouter || ((await import("./openrouter.ts")).callOpenRouter);
@@ -114,19 +230,27 @@ export async function defaultClassify(
       ...deps,
       model,
       timeoutMs: CLASSIFY_TIMEOUT_MS,
+      // Routing decision, not deep analysis. A reasoning model
+      // left at default effort burns the entire 30s budget on
+      // thinking tokens for a 500-token prompt (the 2026-09-08
+      // local run: classify aborted at 30s → unknown fallback →
+      // the whole review collapsed to the light expert panel).
+      // Low effort + excluded reasoning keeps the call inside
+      // the timeout; the classifier must stay fast.
+      reasoning: { effort: "low", exclude: true },
     });
     text = (callResult?.text || "").trim();
   } catch (err) {
     deps.log?.("classify", "llm call failed; defaulting to unknown", {
       err: String(err instanceof Error ? err.message : err),
     });
-    return { type: "unknown", confidence: "low" };
+    return { type: "unknown", confidence: "low", degraded: true };
   }
   if (!text) {
     deps.log?.("classify", "empty response; defaulting to unknown");
-    return { type: "unknown", confidence: "low" };
+    return { type: "unknown", confidence: "low", degraded: true };
   }
-  const type = normalizeClassification(text);
+  const { type, ranked } = parseClassifyReply(text);
   // Confidence heuristic:
   //   - verbatim from PR_TYPES (LLM returned the exact word
   //     we asked for): high
@@ -135,7 +259,16 @@ export async function defaultClassify(
   //   - "unknown" (no signal): low
   const verbatim = (PR_TYPES as readonly string[]).includes(text.trim().toLowerCase());
   const confidence = type === "unknown" ? "low" : (verbatim ? "high" : "medium");
-  return { type, confidence };
+  // Any low-confidence classification means the dispatch ran
+  // the light fallback panel — mark the classification
+  // degraded so the narrate stage can say so and cap
+  // confidence.
+  const degraded = confidence === "low";
+  const effectiveRanked =
+    ranked ||
+    (type !== "unknown" ? defaultRankedForType(type) : null) ||
+    defaultRankedForType("unknown");
+  return { type, confidence, ranked: effectiveRanked, degraded };
 }
 
 // DiffFingerprint is the cheap summary of the diff the
@@ -314,24 +447,52 @@ export function buildClassifyPrompt(fp: DiffFingerprint): string {
   // does not blow up the prompt. The classifier only needs
   // the filenames + a count summary to make a routing
   // decision; full diff content is the experts' job.
+  // The skill menu is one line per skill from the registry:
+  // `name (effort) — description`. Dozens of skills at ~15
+  // tokens each is ~500 tokens — cheap, and it lets the model
+  // rank the 3 most relevant narrow skills instead of choosing
+  // among a few broad ones.
+  const menu = SKILL_NAMES.map((name) => {
+    const s = SKILLS[name]!;
+    return `- ${name} (${s.effort}) — ${s.description}`;
+  }).join("\n");
   return [
     "# Task",
     "",
     "You are routing a pull-request review. Read the title,",
     "the changed files, and the shortstat summary, then",
-    "respond with EXACTLY ONE WORD — one of:",
+    "respond with ONE LINE OF JSON with two keys:",
     "",
-    "  feature    a new capability (new endpoint, new env",
-    "             var, new export, new UI surface)",
-    "  bug-fix    a fix to broken or unsafe existing behaviour",
-    "  refactor   a non-functional restructuring of existing code",
-    "  docs       documentation or comment-only changes",
-    "  test-only  adds or changes tests only; no production code",
-    "  infra      build / CI / deploy / dependency changes",
-    "  unknown    none of the above; you are not confident",
+    "  type    one PR-type word:",
     "",
-    "Reply with the single word. No prose, no punctuation,",
-    "no JSON, no quotes. Just the word.",
+    '            "feature"    a new capability (new endpoint,',
+    "                         new env var, new export, new UI",
+    "                         surface)",
+    '            "bug-fix"    a fix to broken or unsafe existing',
+    "                         behaviour",
+    '            "refactor"   a non-functional restructuring of',
+    "                         existing code",
+    '            "docs"       documentation or comment-only changes',
+    '            "test-only"  adds or changes tests only; no',
+    "                         production code",
+    '            "infra"      build / CI / deploy / dependency changes',
+    '            "unknown"    none of the above; you are not confident',
+    "",
+    `  experts ranked skill names, MOST IMPORTANT FIRST, up to`,
+    `          ${MAX_DISPATCH_SKILLS}. The dispatcher runs the top`,
+    `          ${MAX_DISPATCH_SKILLS} skills from your list. Each skill is a`,
+    "          narrow checklist; pick the skills this PR cannot",
+    "          be reviewed without. Effort (in parens) is the",
+    "          skill's depth: spend high-effort slots on the",
+    "          concerns that matter most for THIS PR.",
+    "",
+    "          The menu:",
+    "",
+    menu,
+    "",
+    'Reply with exactly one JSON object like',
+    '  {"type": "bug-fix", "experts": ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"]}',
+    "No prose, no markdown fences.",
     "",
     "# PR title",
     "",

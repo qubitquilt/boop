@@ -151,7 +151,7 @@ and any contract or process change implied.
 │   │   └── README.md
 │   └── k8s/
 │       ├── base/              # cluster-agnostic manifests
-│       │   └── runner-config/ # OpenCode config + skills (ConfigMap)
+│       │   └── runner-config/ # skill files mounted into the runner pod (ConfigMap)
 │       │       #   skills/boop/{SKILL.md, agents/*.md, resources/*.md}
 │       └── overlays/
 │           └── pugquilt/      # home cluster overlay

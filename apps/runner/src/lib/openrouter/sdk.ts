@@ -8,7 +8,7 @@
 // Three call sites fan in through this module:
 //   - the walkthrough (walkthrough.ts) — no tools, single-shot
 //   - the experts (experts.ts defaultExpert) — tools enabled
-//   - the narrator (orchestrator.ts runOpenCodeSkill) — tools enabled
+//   - the narrator (orchestrator.ts runNarrator) — tools enabled
 //
 // The walkthrough stays single-shot (no tools, no loop) because it
 // is a small structured request that does not benefit from the
@@ -31,9 +31,15 @@
 //   for the network round-trip. Models that do not produce
 //   reasoning produce an empty array.
 
-import { OpenRouter, stepCountIs, callModel } from "@openrouter/agent";
 import {
-  OPENCODE_TIMEOUT_MS,
+  OpenRouter,
+  stepCountIs,
+  maxCost,
+  maxTokensUsed,
+  callModel,
+} from "@openrouter/agent";
+import {
+  RUNNER_CALL_TIMEOUT_MS,
   DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_OPENROUTER_MAX_RETRIES,
   DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS,
@@ -52,6 +58,17 @@ import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult } from "../../t
 // from BOOP_STEP_CAP) wins when supplied.
 export const STEP_CAP = 10;
 
+// Per-call runaway guards, layered on top of stepCountIs. The
+// agent SDK's built-in stop conditions replace the runner's
+// hand-rolled arithmetic: maxCost caps the call's spend at the
+// OpenRouter level (the model's own usage.cost), maxTokensUsed
+// caps total tokens across the loop. A model that stops
+// mid-tool-call on one of these conditions still gets its final
+// turn — the parser's missing-END recovery handles the same
+// shapes stopWhen produced pre-guard.
+const CALL_MAX_COST_USD = 0.5;
+const CALL_MAX_TOKENS_USED = 400_000;
+
 type AnyTool = Parameters<typeof stepCountIs>[0] extends never ? never : unknown;
 
 export async function callOpenRouter(
@@ -67,7 +84,7 @@ export async function callOpenRouter(
     system,
     stepCap = STEP_CAP,
     AbortControllerCtor = globalThis.AbortController,
-    timeoutMs = OPENCODE_TIMEOUT_MS,
+    timeoutMs = RUNNER_CALL_TIMEOUT_MS,
     temperature,
     // Q3 2026: per-call output-token cap. Defaults to
     // DEFAULT_MAX_OUTPUT_TOKENS (100k) when the caller doesn't
@@ -78,6 +95,13 @@ export async function callOpenRouter(
     // accepts the older `max_tokens` snake_case form. We send
     // both so the SDK doesn't strip either when validating.
     maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+    // OpenRouter reasoning control. Omitted (undefined) → the
+    // request carries no reasoning key and the model's default
+    // thinking behaviour applies (right for walkthrough /
+    // experts / narrator). Cheap one-shot callers pass
+    // { effort: "low", exclude: true } so a reasoning model
+    // doesn't spend the whole timeout thinking.
+    reasoning,
     log = () => {},
     errlog = () => {},
   } = deps;
@@ -175,22 +199,39 @@ export async function callOpenRouter(
     // Q3 2026: cap the per-call output budget. The 2026-08-29
     // boop-214 incident cascade had OpenRouter returning 402
     // in_flight_budget_exhausted for a 65k request against a
-    // 31k budget. We send both `maxOutputTokens` (current
-    // spec) and `max_tokens` (older spec) so the request
-    // shape stays valid regardless of which the SDK /
-    // OpenRouter normalises. The retry loop (below) catches
-    // a 402 even if a request is too big and bumps the cap
-    // down on retry, but sending the right number up front
-    // avoids that path entirely.
+    // 31k budget. The SDK takes `maxOutputTokens` on the
+    // top-level request (the older `max_tokens` snake_case
+    // alias is normalised by OpenRouter — sending both was
+    // belt-and-suspenders against a pre-0.9 SDK validation
+    // gap that no longer exists).
     ...(typeof maxOutputTokens === "number" && Number.isFinite(maxOutputTokens) && maxOutputTokens > 0
-      ? { maxOutputTokens, max_tokens: maxOutputTokens }
+      ? { maxOutputTokens }
       : {}),
     ...(Array.isArray(tools) && tools.length > 0
-      ? { tools, stopWhen: stepCountIs(stepCap) as AnyTool }
+      ? {
+          tools,
+          // Layered stop conditions (agent SDK built-ins): step
+          // cap bounds tool turns; maxCost bounds the call's
+          // spend; maxTokensUsed bounds the loop's total token
+          // burn. Any one of them halts the loop and grants a
+          // final turn, so the parser sees the same shapes the
+          // step cap alone produced pre-guard.
+          stopWhen: [
+            stepCountIs(stepCap),
+            maxCost(CALL_MAX_COST_USD),
+            maxTokensUsed(CALL_MAX_TOKENS_USED),
+          ] as AnyTool,
+        }
       : {}),
     ...(typeof temperature === "number" && Number.isFinite(temperature)
       ? { temperature }
       : {}),
+    // OpenRouter reasoning control (see CallDeps.reasoning).
+    // Passed through verbatim; OpenRouter normalises the shape
+    // per model family (effort → reasoning_effort for OpenAI-
+    // style, enabled:false → thinking disabled for Anthropic-
+    // style).
+    ...(reasoning ? { reasoning } : {}),
   };
   const options = { signal: controller.signal };
 

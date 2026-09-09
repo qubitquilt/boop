@@ -83,7 +83,19 @@ BOOP-301  prebuilt Ruby toolchain + image signing + SBOM
 BOOP-302  multi-cluster rollout + per-cluster KMS
 BOOP-303  templated TL;DR fallback for narrator failures
 BOOP-304  build-time URL liveness check for toolchain pins
+BOOP-306  runner: aggregate usage + true step count via getUsage()
+BOOP-307  runner: SDK-native retries (delete manual 402/429/5xx loop)
+BOOP-308  runner: SDK-native call simplifications in sdk.ts
+BOOP-309  runner: prompt caching via promptCacheKey
+BOOP-310  runner: OpenRouter module hygiene (dead code + stale comments)
+BOOP-311  runner: agent SDK 0.11 upgrade + per-tool hardening
 ```
+
+BOOP-306 → 311 come from the 2026-09-09 OpenRouter SDK audit
+(`@openrouter/agent` 0.9.0 + `@openrouter/sdk` 0.13.7 verified
+against the installed tarballs). Suggested order: 306 → 307 →
+310 → 308 → 309 → 311; 306/307 fix telemetry accuracy and retry
+correctness, the rest adopt SDK built-ins over hand-rolled code.
 
 ## Conventions
 

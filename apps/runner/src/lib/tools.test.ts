@@ -3,7 +3,7 @@
 // The tools module is the security-sensitive boundary between the
 // agent SDK and the runner pod: the denylist, the path-traversal
 // guard, the output cap, and the timeout all live here. The
-// runner-level tests (runOpenCodeSkill / experts / walkthrough)
+// runner-level tests (runNarrator / experts / walkthrough)
 // inject fakes at `deps.callOpenRouter` so they never construct
 // or execute a real tool; this file exercises the tools directly
 // to pin the security contract.

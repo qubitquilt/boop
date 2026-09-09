@@ -1,0 +1,230 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  buildValidatePrompt,
+  parseVerdicts,
+  defaultValidateFindings,
+  applyVerdicts,
+  VALIDATOR_FALLBACK_REASON,
+} from "./validate.ts";
+import type { Finding, FindingVerdict } from "../types.ts";
+
+function finding(over: Partial<Finding> = {}): Finding {
+  return {
+    id: "F-1",
+    expert: "error-handling",
+    severity: "follow-up",
+    title: "Unguarded parse",
+    body: "This JSON.parse call can throw on malformed input from the API.",
+    ...over,
+  };
+}
+
+// --- buildValidatePrompt -------------------------------------------------
+
+test("buildValidatePrompt lists every finding id and the verdict vocabulary", () => {
+  const prompt = buildValidatePrompt([
+    finding({ id: "A-1" }),
+    finding({ id: "B-2", severity: "blocking" }),
+  ]);
+  assert.ok(prompt.includes("A-1"));
+  assert.ok(prompt.includes("B-2"));
+  assert.match(prompt, /confirmed \| rejected \| revised/);
+  assert.match(prompt, /"verdicts"/);
+});
+
+test("buildValidatePrompt truncates oversized bodies and caps the finding count", () => {
+  const big = "x".repeat(10_000);
+  const findings = Array.from({ length: 60 }, (_, i) =>
+    finding({ id: `F-${i}`, body: big }),
+  );
+  const prompt = buildValidatePrompt(findings);
+  assert.ok(prompt.length < 500_000, "prompt should stay bounded");
+  for (let i = 40; i < 60; i++) {
+    assert.ok(!prompt.includes(`F-${i}\n`), `finding F-${i} should be capped`);
+  }
+});
+
+// --- parseVerdicts -------------------------------------------------------
+
+test("parseVerdicts accepts a well-formed verdict object", () => {
+  const verdicts = parseVerdicts(
+    JSON.stringify({
+      verdicts: [
+        { id: "F-1", verdict: "confirmed", reason: "real bug" },
+        { id: "F-2", verdict: "rejected", reason: "misread the diff" },
+        { id: "F-3", verdict: "revised", severity: "info", reason: "downgraded" },
+      ],
+    }),
+  );
+  assert.equal(verdicts.length, 3);
+  assert.equal(verdicts[0].verdict, "confirmed");
+  assert.equal(verdicts[1].verdict, "rejected");
+  assert.equal(verdicts[2].verdict, "revised");
+  assert.equal(verdicts[2].severity, "info");
+});
+
+test("parseVerdicts drops invalid verdict shapes", () => {
+  assert.deepEqual(
+    parseVerdicts(
+      JSON.stringify({
+        verdicts: [
+          null,
+          { verdict: "confirmed" }, // no id
+          { id: "X", verdict: "maybe" }, // bad verdict
+          { id: "Y", verdict: "revised" }, // revised without severity
+          { id: "Z", verdict: "rejected", reason: 42 },
+        ],
+      }),
+    ).map((v) => v.id),
+    ["Z"],
+  );
+});
+
+test("parseVerdicts returns [] on garbage input", () => {
+  assert.deepEqual(parseVerdicts("not json at all"), []);
+  assert.deepEqual(parseVerdicts(""), []);
+  assert.deepEqual(parseVerdicts('{"verdicts": "nope"}'), []);
+});
+
+// --- applyVerdicts -------------------------------------------------------
+
+test("applyVerdicts keeps confirmed, moves rejected, folds revised severity", () => {
+  const findings = [
+    finding({ id: "A", severity: "blocking" }),
+    finding({ id: "B", severity: "blocking" }),
+    finding({ id: "C", severity: "follow-up" }),
+  ];
+  const verdicts: FindingVerdict[] = [
+    { id: "A", verdict: "confirmed" },
+    { id: "B", verdict: "rejected", reason: "works as intended" },
+    { id: "C", verdict: "revised", severity: "info", reason: "cosmetic" },
+  ];
+  const result = applyVerdicts(findings, verdicts);
+  assert.deepEqual(result.kept.map((f) => f.id), ["A", "C"]);
+  assert.equal(result.rejected.length, 1);
+  assert.match(result.rejected[0].rejected_reason ?? "", /validator: works as intended/);
+  assert.equal(result.revised, 1);
+  const revised = result.kept.find((f) => f.id === "C");
+  assert.equal(revised?.severity, "info");
+  assert.match(revised?.body ?? "", /severity revised by challenge pass: follow-up → info/);
+});
+
+test("applyVerdicts passes findings through when no verdict matches", () => {
+  const findings = [finding({ id: "A" }), finding({ id: "B" })];
+  const result = applyVerdicts(findings, []);
+  assert.equal(result.kept.length, 2);
+  assert.equal(result.rejected.length, 0);
+  assert.equal(result.revised, 0);
+});
+
+test("applyVerdicts tolerates null/undefined findings in the input", () => {
+  const result = applyVerdicts(
+    [null as unknown as Finding, finding({ id: "A" })],
+    [{ id: "A", verdict: "rejected", reason: "nope" }],
+  );
+  assert.equal(result.kept.length, 0);
+  assert.equal(result.rejected.length, 1);
+});
+
+// --- defaultValidateFindings ---------------------------------------------
+
+function baseCtx() {
+  return {
+    prOwner: "qubitquilt",
+    prRepo: "boop",
+    prNumber: 1,
+    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
+    prBaseRef: "main",
+    openrouterModel: "test-model",
+  };
+}
+
+test("defaultValidateFindings confirms everything when the LLM call fails (fail-forward)", async () => {
+  const findings = [finding({ id: "A" }), finding({ id: "B" })];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    callOpenRouter: async () => {
+      throw new Error("503 upstream");
+    },
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts.length, 2);
+  for (const v of verdicts) {
+    assert.equal(v.verdict, "confirmed");
+    assert.equal(v.reason, VALIDATOR_FALLBACK_REASON);
+  }
+});
+
+test("defaultValidateFindings confirms everything on an empty or unparseable reply", async () => {
+  const findings = [finding({ id: "A" })];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    callOpenRouter: async () => ({ text: "  " }),
+  };
+  let verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts.length, 1);
+  assert.equal(verdicts[0].verdict, "confirmed");
+
+  deps.callOpenRouter = async () => ({ text: "I refuse to answer in JSON" });
+  verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts.length, 1);
+  assert.equal(verdicts[0].verdict, "confirmed");
+});
+
+test("defaultValidateFindings rejects findings whose path is not in the diff without an LLM call", async () => {
+  const findings = [
+    finding({ id: "A", path: "src/in-diff.ts" }),
+    finding({ id: "B", path: "src/not-in-diff.ts" }),
+  ];
+  let llmCalled = 0;
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    paths: { repoDir: "/work/repo" },
+    execFile: async (_bin: string, args: string[]) => {
+      if (args[0] !== "diff" || args[1] !== "--name-only") {
+        throw new Error(`unexpected call: ${args.join(" ")}`);
+      }
+      return { stdout: "src/in-diff.ts\nsrc/other.ts\n" };
+    },
+    callOpenRouter: async () => {
+      llmCalled += 1;
+      return {
+        text: JSON.stringify({ verdicts: [{ id: "A", verdict: "confirmed", reason: "ok" }] }),
+      };
+    },
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(llmCalled, 1, "only the surviving finding goes to the LLM");
+  const b = verdicts.find((v) => v.id === "B");
+  assert.equal(b?.verdict, "rejected");
+  assert.match(b?.reason ?? "", /path not in diff/);
+  const a = verdicts.find((v) => v.id === "A");
+  assert.equal(a?.verdict, "confirmed");
+});
+
+test("defaultValidateFindings defaults skipped ids to confirmed", async () => {
+  const findings = [finding({ id: "A" }), finding({ id: "B" })];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    callOpenRouter: async () => ({
+      text: JSON.stringify({
+        verdicts: [{ id: "A", verdict: "rejected", reason: "hallucination" }],
+      }),
+    }),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  const b = verdicts.find((v) => v.id === "B");
+  assert.equal(b?.verdict, "confirmed");
+  assert.equal(b?.reason, VALIDATOR_FALLBACK_REASON);
+});
+
+test("defaultValidateFindings returns [] for an empty findings list", async () => {
+  const verdicts = await defaultValidateFindings([], baseCtx(), { log: () => {} });
+  assert.deepEqual(verdicts, []);
+});

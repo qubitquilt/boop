@@ -8,12 +8,17 @@ import {
   callOpenRouter,
   emptyTelemetry,
   extractUsage,
-  runOpenCodeSkill,
+  runNarrator,
   parseReviewOutput,
   buildBoopPrompt,
   stripOpenRouterPrefix,
 } from "./openrouter.ts";
-import { LENS_FILES, loadConfig } from "./config.ts";
+import { loadConfig } from "./config.ts";
+import {
+  SKILL_NAMES,
+  skillFile,
+  SHARED_CONTRACT_MOUNT,
+} from "./experts/registry.ts";
 
 // A fake callModel standalone function. Mirrors the shape of the
 // real `@openrouter/agent` SDK's `client.callModel(request,
@@ -832,7 +837,7 @@ test("callOpenRouter logs statusCode, body, contentType on error (QUB-124)", asy
 });
 
 // SDK cutover: when callModel throws an AbortError (the timeout
-// fires), callOpenRouter must re-throw it so runOpenCodeSkill's
+// fires), callOpenRouter must re-throw it so runNarrator's
 // handler can distinguish timeouts from genuine SDK failures.
 // The agent SDK surfaces AbortError via `throw result.error`
 // inside getText/getResponse (the client.callModel call returns
@@ -901,7 +906,7 @@ test("callOpenRouter aborts the SDK call after the timeout", async () => {
   // The fake callModel hands back a ModelResult whose getText
   // listens on the request's `signal` and rejects with
   // AbortError once the timer fires. callOpenRouter should
-  // forward that abort to the caller so runOpenCodeSkill's
+  // forward that abort to the caller so runNarrator's
   // handler can distinguish timeouts from genuine SDK failures.
   const { fn: callModel } = makeFakeCallModel({ abortable: true });
   await assert.rejects(
@@ -1072,7 +1077,7 @@ test("buildTelemetry falls back to zero for missing cost_details split", () => {
 test("buildTelemetry drops provider ambiguity and pins stepCount to 1", () => {
   // QUB-95 acceptance #3: capture `model`, drop `provider` since
   // OpenRouter is the single provider. stepCount is always 1 — the
-  // SDK does one round-trip, vs. the opencode TUI's multi-step run.
+  // SDK does one round-trip per call.
   const t = buildTelemetry({
     model: "anthropic/claude-3.5-sonnet",
     usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0001 },
@@ -1167,12 +1172,10 @@ test("buildTelemetry leaves error absent on a successful call", () => {
 
 // --- stripOpenRouterPrefix ---------------------------------------------
 
-// The smoke test on PR #33 surfaced a real bug: opencode.json
-// stored models as `openrouter/<id>`, which OpenRouter's own API
-// does not accept. The SDK path strips the prefix. After QUB-98
-// the opencode.json ConfigMap is gone, but the receiver still
-// forwards OPENROUTER_MODEL and operators may keep using the
-// prefixed form; the helper stays as a defense.
+// Some operators and the receiver forward OPENROUTER_MODEL with
+// the `openrouter/<id>` prefix that OpenRouter's own API does not
+// accept. The SDK path strips the prefix; the helper stays as a
+// defense for any caller that lands a prefixed id.
 
 test("stripOpenRouterPrefix drops the openrouter/ prefix", () => {
   assert.equal(stripOpenRouterPrefix("openrouter/minimax/minimax-m3"), "minimax/minimax-m3");
@@ -1364,14 +1367,14 @@ test("parseReviewOutput rejects build header + shell transcript combo (PR #89)",
 });
 
 test("parseReviewOutput rejects tool-call hallucination (PR #180)", () => {
-  // The narrator LLM sometimes hallucinates a tool call (opencode
-  // / Claude / OpenAI shapes) as the "summary" body. The narrator
+  // The narrator LLM sometimes hallucinates a tool call
+  // (Claude / OpenAI shapes) as the "summary" body. The narrator
   // is a single chat completion with no tools enabled, so any
   // tool call is a hallucination. The runner must refuse to post
   // it. Pin all four observed wrapper shapes so the runner does
   // not regress to posting a tool call to the PR.
   const cases = [
-    // opencode / Claude bare JSON
+    // Claude / OpenAI bare JSON
     [
       "=== SUMMARY ===",
       '{"name": "execute_command", "arguments": {"command": "ls -la /work/repo"}}',
@@ -1879,7 +1882,7 @@ const baseCtx = {
 };
 
 const paths = {
-  configSrc: "/home/opencode/.config/opencode",
+  configSrc: "/home/runner/.config/runner",
   repoDir: "/work/repo",
 };
 
@@ -1950,38 +1953,73 @@ test("buildBoopPrompt places SYSTEM INSTRUCTIONS before DATA", async () => {
   );
 });
 
-test("buildBoopPrompt inlines lenses in the order they appear in LENS_FILES", async () => {
-  // Use markers that are unique substrings of the lens label, so
-  // we don't match a different lens's prefix (e.g. "lens-d" was a
-  // prefix of "lens-dp").
+test("buildBoopPrompt inlines ONLY the dispatched skills in multi-skill mode", async () => {
+  // The narrate ctx carries ctx.dispatchedSkills (the top-3 the
+  // classifier ranked). Inlining the whole 28-skill catalog for a
+  // 3-skill panel was the 2026-09-08 failure: ~40KB of dead
+  // checklists in a 94KB prompt. The builder must load exactly
+  // the dispatched skills, in ranked order.
+  const dispatched = ["silent-fallbacks", "naming-clarity"];
   const fakeFs = makeFakeFs({
     [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
-    [`${paths.configSrc}/skills/boop/agents/review-code-quality.md`]: "MARKER-cq\n",
-    [`${paths.configSrc}/skills/boop/agents/review-design-pattern.md`]: "MARKER-dp\n",
-    [`${paths.configSrc}/skills/boop/agents/review-error-handling.md`]: "MARKER-eh\n",
-    [`${paths.configSrc}/skills/boop/agents/review-readability.md`]: "MARKER-rb\n",
-    [`${paths.configSrc}/skills/boop/agents/review-solid-principles.md`]: "MARKER-sp\n",
-    [`${paths.configSrc}/skills/boop/agents/review-test-quality.md`]: "MARKER-tq\n",
-    [`${paths.configSrc}/skills/boop/agents/review-deep.md`]: "MARKER-dp-deep\n",
+    ...Object.fromEntries(
+      dispatched.map((n) => [
+        `${paths.configSrc}/skills/boop/${skillFile(n)}`,
+        `MARKER-${n}\n`,
+      ]),
+    ),
+    // A skill that did NOT run — must never appear.
+    [`${paths.configSrc}/skills/boop/${skillFile("api-surface")}`]:
+      "MARKER-api-surface\n",
   });
-  const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
-  const positions = [
-    "MARKER-cq",
-    "MARKER-dp", // first lens whose label starts with "review-design-pattern"
-    "MARKER-eh",
-    "MARKER-rb",
-    "MARKER-sp",
-    "MARKER-tq",
-    "MARKER-dp-deep", // distinct from design-pattern's MARKER-dp
-  ].map((s) => prompt.indexOf(s));
-  for (const p of positions) assert.ok(p > -1, "missing lens marker in prompt");
+  const prompt = await buildBoopPrompt(
+    { ...baseCtx, walkthrough: "wt", dispatchedSkills: dispatched },
+    { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries },
+  );
+  const first = prompt.indexOf("MARKER-silent-fallbacks");
+  const second = prompt.indexOf("MARKER-naming-clarity");
+  for (const p of [first, second]) assert.ok(p > -1, "missing dispatched skill marker");
+  assert.ok(first < second, "dispatched skills must appear in ranked order");
+  assert.ok(
+    !prompt.includes("MARKER-api-surface"),
+    "a skill that did not run must not be inlined",
+  );
+});
+
+test("buildBoopPrompt falls back to the full catalog in single-LLM mode", async () => {
+  // No walkthrough, no findings → the single-LLM fallback. The
+  // long list IS the checklist: shared contract + every skill in
+  // registry order.
+  const skillPaths = [
+    SHARED_CONTRACT_MOUNT,
+    ...SKILL_NAMES.map((n) => skillFile(n)),
+  ];
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
+    ...Object.fromEntries(
+      skillPaths.map((rel) => [
+        `${paths.configSrc}/skills/boop/${rel}`,
+        `MARKER-${rel}\n`,
+      ]),
+    ),
+  });
+  const prompt = await buildBoopPrompt(baseCtx, {
+    fs: fakeFs,
+    execFile: () => {},
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  const positions = skillPaths.map((rel) => prompt.indexOf(`MARKER-${rel}`));
+  for (const p of positions) assert.ok(p > -1, "missing skill marker in prompt");
   // Strictly increasing — order preserved.
   for (let i = 1; i < positions.length; i++) {
     assert.ok(
       positions[i] > positions[i - 1],
-      `lenses out of order at index ${i}: ${positions.join(",")}`,
+      `skills out of order at index ${i}: ${positions.join(",")}`,
     );
   }
+  assert.match(prompt, /## Skills \(read each/);
 });
 
 test("buildBoopPrompt uses PR_PREVIOUS_HEAD_SHA on re-reviews (reviewNumber > 1)", async () => {
@@ -2012,18 +2050,18 @@ test("buildBoopPrompt tolerates missing SKILL.md (continues without)", async () 
   assert.match(prompt, /## SYSTEM INSTRUCTIONS/);
 });
 
-test("buildBoopPrompt strips YAML frontmatter from skill and lenses", async () => {
+test("buildBoopPrompt strips YAML frontmatter from skill and review skills", async () => {
   const fakeFs = makeFakeFs({
     [`${paths.configSrc}/skills/boop/SKILL.md`]:
       "---\nname: boop\ndescription: x\n---\nactual body\n",
-    [`${paths.configSrc}/skills/boop/agents/review-code-quality.md`]:
-      "---\nname: cq\ndescription: y\n---\nlens body\n",
+    [`${paths.configSrc}/skills/boop/${SHARED_CONTRACT_MOUNT}`]:
+      "---\nname: _contract\ndescription: y\n---\ncontract body\n",
   });
   const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
   assert.doesNotMatch(prompt, /name: boop/);
-  assert.doesNotMatch(prompt, /name: cq/);
+  assert.doesNotMatch(prompt, /name: _contract/);
   assert.match(prompt, /actual body/);
-  assert.match(prompt, /lens body/);
+  assert.match(prompt, /contract body/);
 });
 
 test("buildBoopPrompt source preserves H5 ordering invariant", () => {
@@ -2053,7 +2091,7 @@ test("buildBoopPrompt source preserves H5 ordering invariant", () => {
 // read source (rtk vs fs) by counting calls on each — if the
 // adapter is bypassed, fs.readFile is called instead and the test
 // fails.
-test("buildBoopPrompt routes SKILL.md and lens reads through deps.rtk when present", async () => {
+test("buildBoopPrompt routes SKILL.md and skill reads through deps.rtk when present", async () => {
   const fakeFs = makeFakeFs({
     // The fs is intentionally empty for the read paths — if
     // buildBoopPrompt ever falls back to it, the read throws
@@ -2061,7 +2099,13 @@ test("buildBoopPrompt routes SKILL.md and lens reads through deps.rtk when prese
   });
   const skillPath = `${paths.configSrc}/skills/boop/SKILL.md`;
   const personaPath = `${paths.configSrc}/skills/boop/resources/persona.md`;
-  const lensPaths = LENS_FILES.map(
+  // Single-LLM fallback mode: the shared contract + every skill
+  // body, in registry order.
+  const skillRels = [
+    SHARED_CONTRACT_MOUNT,
+    ...SKILL_NAMES.map((n) => skillFile(n)),
+  ];
+  const skillPaths = skillRels.map(
     (rel) => `${paths.configSrc}/skills/boop/${rel}`,
   );
   const rtkCalls = [];
@@ -2070,7 +2114,7 @@ test("buildBoopPrompt routes SKILL.md and lens reads through deps.rtk when prese
       rtkCalls.push(p);
       if (p === skillPath) return "skill body\n";
       if (p === personaPath) return "persona body\n";
-      if (lensPaths.includes(p)) return `lens body for ${p.split("/").pop()}\n`;
+      if (skillPaths.includes(p)) return `skill body for ${p.split("/").pop()}\n`;
       throw new Error(`unexpected rtk read: ${p}`);
     },
   };
@@ -2081,15 +2125,15 @@ test("buildBoopPrompt routes SKILL.md and lens reads through deps.rtk when prese
     log: () => {},
     ...fastRetries,
   });
-  // SKILL.md + the persona file + every lens file. Order is
-  // the read order (the SKILL first, then the persona, then
-  // the lens files in LENS_FILES order).
-  assert.deepEqual(rtkCalls, [skillPath, personaPath, ...lensPaths]);
+  // SKILL.md + the persona file + the contract + every skill
+  // file. Order is the read order (SKILL first, then persona,
+  // then the review skills in registry order).
+  assert.deepEqual(rtkCalls, [skillPath, personaPath, ...skillPaths]);
   // The prompt is built from the adapter output, not from the fs.
   assert.match(prompt, /skill body/);
   assert.match(prompt, /persona body/);
-  for (const lensPath of lensPaths) {
-    const marker = `lens body for ${lensPath.split("/").pop()}`;
+  for (const skillPathEntry of skillPaths) {
+    const marker = `skill body for ${skillPathEntry.split("/").pop()}`;
     assert.ok(
       prompt.includes(marker),
       `prompt missing marker ${JSON.stringify(marker)}`,
@@ -2209,7 +2253,7 @@ test("loadConfig defaults parentRunId to null", () => {
 // QUB-<next: BOOP_TOOLS_ENABLED is the operator kill switch for
 // the agent tool set. The default is `true` so tool execution
 // is on by default; setting the env var to "0" disables it. The
-// flag is consumed by runOpenCodeSkill (`ctx.toolsEnabled !==
+// flag is consumed by runNarrator (`ctx.toolsEnabled !==
 // false`) and surfaces in the buildBoopPrompt prompt variant.
 test("loadConfig defaults toolsEnabled to true", () => {
   const env = {
@@ -2240,7 +2284,7 @@ test("loadConfig reads BOOP_TOOLS_ENABLED=0 into toolsEnabled: false", () => {
   assert.equal(ctx.toolsEnabled, false);
 });
 
-// --- runOpenCodeSkill ---------------------------------------------------
+// --- runNarrator ---------------------------------------------------
 //
 // The orchestrator over buildBoopPrompt + the OpenRouter SDK call.
 // Tests inject deps.callOpenRouter to avoid the network. The SDK
@@ -2307,13 +2351,13 @@ const SDK_BASE_CTX = {
   dashboardToken: null,
 };
 
-test("runOpenCodeSkill returns the parsed review + telemetry on success", async () => {
+test("runNarrator returns the parsed review + telemetry on success", async () => {
   const deps = makeSdkDeps({
     text: SDK_REVIEW_BODY,
     usage: { prompt_tokens: 100, completion_tokens: 50, cost: 0.002 },
     model: "minimax/minimax-m3",
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.equal(review.summary.includes("Looks good overall"), true);
   assert.equal(review.confidence, "medium");
   assert.equal(review.inlineComments.length, 1);
@@ -2327,18 +2371,18 @@ test("runOpenCodeSkill returns the parsed review + telemetry on success", async 
   assert.equal(review.telemetry.stepCount, 1);
 });
 
-test("runOpenCodeSkill posts status review and logs the SDK path", async () => {
+test("runNarrator posts status review and logs the SDK path", async () => {
   const deps = makeSdkDeps({
     text: SDK_REVIEW_BODY,
     usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0001 },
     model: "minimax/minimax-m3",
   });
-  await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.deepEqual(deps._statusCalls, ["review"]);
   const startLog = deps._logCalls.find(
-    (l) => l.tag === "opencode" && l.msg === "starting",
+    (l) => l.tag === "narrator" && l.msg === "starting",
   );
-  assert.ok(startLog, "expected an opencode/starting log line");
+  assert.ok(startLog, "expected a narrator/starting log line");
   assert.equal(startLog.meta.path, "openrouter-agent");
   assert.equal(startLog.meta.model, "minimax/minimax-m3");
   // QUB-<next: makeSdkDeps does not inject execFile/fs, so
@@ -2348,7 +2392,7 @@ test("runOpenCodeSkill posts status review and logs the SDK path", async () => {
   assert.equal(startLog.meta.toolCount, 0);
 });
 
-test("runOpenCodeSkill throws on non-Abort SDK errors (workflow's try/catch synthesises partial-failure review)", async () => {
+test("runNarrator throws on non-Abort SDK errors (workflow's try/catch synthesises partial-failure review)", async () => {
   // Q1 2026: pre-fix the orchestrator returned an empty Review
   // with parseError set, which the summaryGate then rejected,
   // killing the run before inlinesStage could post the experts'
@@ -2361,34 +2405,33 @@ test("runOpenCodeSkill throws on non-Abort SDK errors (workflow's try/catch synt
   // findings.
   const deps = makeSdkDeps(null, new Error("network blip"));
   await assert.rejects(
-    () => runOpenCodeSkill("api-key", SDK_BASE_CTX, deps),
+    () => runNarrator("api-key", SDK_BASE_CTX, deps),
     /network blip/,
     "non-Abort SDK errors must propagate so the workflow can synthesise a partial-failure Review",
   );
 });
 
-test("runOpenCodeSkill throws when the SDK call is aborted (timeout)", async () => {
+test("runNarrator throws when the SDK call is aborted (timeout)", async () => {
   const aborted = Object.assign(new Error("aborted"), { name: "AbortError" });
   const deps = makeSdkDeps(null, aborted);
   await assert.rejects(
-    () => runOpenCodeSkill("api-key", SDK_BASE_CTX, deps),
+    () => runNarrator("api-key", SDK_BASE_CTX, deps),
     /exceeded 25-min timeout/,
   );
 });
 
-test("runOpenCodeSkill throws when OPENROUTER_MODEL is unset", async () => {
-  // QUB-98 AC: the SDK path requires a model name. Without the
-  // opencode.json ConfigMap fallback, the env var is the only
-  // source; an unset value must fail fast with a clear error so
-  // the Job surfaces a useful "failed" status to the dashboard.
+test("runNarrator throws when OPENROUTER_MODEL is unset", async () => {
+  // The SDK path requires a model name. OPENROUTER_MODEL is
+  // the only source; an unset value must fail fast with a clear
+  // error so the Job surfaces a useful "failed" status to the dashboard.
   const deps = makeSdkDeps(null, new Error("should not reach callOpenRouter"));
   await assert.rejects(
-    () => runOpenCodeSkill("api-key", { ...SDK_BASE_CTX, openrouterModel: "" }, deps),
+    () => runNarrator("api-key", { ...SDK_BASE_CTX, openrouterModel: "" }, deps),
     /OPENROUTER_MODEL is unset or empty/,
   );
 });
 
-test("runOpenCodeSkill strips the openrouter/ prefix from the model", async () => {
+test("runNarrator strips the openrouter/ prefix from the model", async () => {
   // The receiver (or an operator) may still forward the prefixed
   // form. The SDK path normalizes it before the call.
   const deps = makeSdkDeps({
@@ -2396,38 +2439,38 @@ test("runOpenCodeSkill strips the openrouter/ prefix from the model", async () =
     usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0001 },
     model: "minimax/minimax-m3", // SDK normalizes the prefix BEFORE the call
   });
-  const review = await runOpenCodeSkill("api-key", {
+  const review = await runNarrator("api-key", {
     ...SDK_BASE_CTX,
     openrouterModel: "openrouter/minimax/minimax-m3",
   }, deps);
   assert.equal(review.telemetry.model, "minimax/minimax-m3");
 });
 
-test("runOpenCodeSkill passes bare model IDs through unchanged", async () => {
+test("runNarrator passes bare model IDs through unchanged", async () => {
   const deps = makeSdkDeps({
     text: "ok",
     usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0001 },
     model: "anthropic/claude-3.5-sonnet",
   });
-  const review = await runOpenCodeSkill("api-key", {
+  const review = await runNarrator("api-key", {
     ...SDK_BASE_CTX,
     openrouterModel: "anthropic/claude-3.5-sonnet",
   }, deps);
   assert.equal(review.telemetry.model, "anthropic/claude-3.5-sonnet");
 });
 
-test("runOpenCodeSkill throws when the stripped model is empty", async () => {
+test("runNarrator throws when the stripped model is empty", async () => {
   // Defensive: a misconfigured OPENROUTER_MODEL with just the
   // prefix and no ID must fail fast, not silently call OpenRouter
   // with an empty model.
   const deps = makeSdkDeps(null, new Error("should not reach"));
   await assert.rejects(
-    () => runOpenCodeSkill("api-key", { ...SDK_BASE_CTX, openrouterModel: "openrouter/" }, deps),
+    () => runNarrator("api-key", { ...SDK_BASE_CTX, openrouterModel: "openrouter/" }, deps),
     /OPENROUTER_MODEL is unset or empty/,
   );
 });
 
-test("runOpenCodeSkill augments parseError with stdout + reasoning sizes when reasoning dominates stdout", async () => {
+test("runNarrator augments parseError with stdout + reasoning sizes when reasoning dominates stdout", async () => {
   // Q3 2026: minimax/minimax-m3 on qubitquilt/boop#214 (run
   // boop-214-v2-9) emitted 23K chars of reasoning and a 92-byte
   // mid-thought stdout before stopping. The base parser reports
@@ -2452,7 +2495,7 @@ test("runOpenCodeSkill augments parseError with stdout + reasoning sizes when re
     durationMs: 1000,
     reasoning,
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.ok(review.parseError, "expected a parseError on the returned Review");
   assert.match(
     review.parseError,
@@ -2463,7 +2506,7 @@ test("runOpenCodeSkill augments parseError with stdout + reasoning sizes when re
   assert.match(review.parseError, /reasoning=\d+ chars/);
 });
 
-test("runOpenCodeSkill augments parseError when reasoning dominates a multi-KB stdout (output-budget exhaustion)", async () => {
+test("runNarrator augments parseError when reasoning dominates a multi-KB stdout (output-budget exhaustion)", async () => {
   // The v2-10 incident: the model emitted an 8334-byte
   // summary wrapped in [TOOL_CALL] markers plus 29K chars of
   // reasoning. The parse failed (tool-call wrapper) but
@@ -2482,7 +2525,7 @@ test("runOpenCodeSkill augments parseError when reasoning dominates a multi-KB s
     durationMs: 5000,
     reasoning,
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.ok(review.parseError);
   assert.match(
     review.parseError,
@@ -2491,7 +2534,7 @@ test("runOpenCodeSkill augments parseError when reasoning dominates a multi-KB s
   );
 });
 
-test("runOpenCodeSkill does NOT augment parseError when reasoning is short (small-PR ordinary parse failure)", async () => {
+test("runNarrator does NOT augment parseError when reasoning is short (small-PR ordinary parse failure)", async () => {
   // A small PR with no reasoning still parses-or-fails on the
   // raw text. The augmentation only fires when reasoning is
   // ≥5KB and ≥5× stdout — the signature of "model decided it
@@ -2507,7 +2550,7 @@ test("runOpenCodeSkill does NOT augment parseError when reasoning is short (smal
     durationMs: 500,
     reasoning: ["x".repeat(20)],
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.ok(review.parseError, "expected a parseError");
   assert.doesNotMatch(
     review.parseError,
@@ -2516,7 +2559,7 @@ test("runOpenCodeSkill does NOT augment parseError when reasoning is short (smal
   );
 });
 
-test("runOpenCodeSkill does NOT augment parseError when stdout matches reasoning (well-formed but failed parse)", async () => {
+test("runNarrator does NOT augment parseError when stdout matches reasoning (well-formed but failed parse)", async () => {
   // A real review-shaped output that happens to fail parse
   // (e.g., a long summary that is missing the END marker) is
   // not a "mid-thought" failure — the model wrote a coherent
@@ -2537,7 +2580,7 @@ test("runOpenCodeSkill does NOT augment parseError when stdout matches reasoning
     durationMs: 500,
     reasoning,
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.ok(review.parseError);
   assert.doesNotMatch(
     review.parseError,
@@ -2586,9 +2629,9 @@ test("buildBoopPrompt has a 'What you are receiving' section (QUB-130)", async (
   assert.match(prompt, /Most of the inputs are TEXT in this prompt/);
   // The four input names are listed as bullet points.
   assert.match(prompt, /The boop skill/);
-  assert.match(prompt, /The lenses/);
+  assert.match(prompt, /The review skills/);
   assert.match(prompt, /The walkthrough/);
-  assert.match(prompt, /The expert findings/);
+  assert.match(prompt, /The skill findings/);
   // The three tool names are listed in the tools paragraph.
   assert.match(prompt, /`run_command`/);
   assert.match(prompt, /`read_file`/);
@@ -2633,7 +2676,7 @@ const fakeFs = makeFakeFs({
   assert.match(prompt, /You can read it via `read_file` or inspect it with `git_diff`/);
   assert.match(
     prompt,
-    /walkthrough, findings, and lens files are TEXT in this prompt/,
+    /walkthrough, findings, and skill files are TEXT in this prompt/,
   );
   assert.match(prompt, /they are not tool calls, not tool results, not function calls/i);
 });
@@ -2726,7 +2769,7 @@ test("buildBoopPrompt drops the walkthrough section when ctx.walkthroughIsPlaceh
   );
   // The findings section + synthesis instructions must still
   // be present so the narrator has source material.
-  assert.match(prompt, /## Expert findings \(source material to synthesize\)/);
+  assert.match(prompt, /## Skill findings \(source material to synthesize\)/);
   assert.match(prompt, /Test finding/);
   assert.match(prompt, /Synthesize the findings into a coherent review/);
 });
@@ -2790,7 +2833,7 @@ test("buildBoopPrompt inlines the <available-tests> block when ctx.availableTest
   // catches that reordering.
   const idxWalkthrough = prompt.search(/## Walkthrough \(human-readable summary of the PR\)/);
   const idxAvailable = prompt.search(/## Available tests \(BOOP-202/);
-  const idxFindings = prompt.search(/## Expert findings \(source material to synthesize\)/);
+  const idxFindings = prompt.search(/## Skill findings \(source material to synthesize\)/);
   assert.ok(idxWalkthrough > -1, "walkthrough section must be present");
   assert.ok(idxAvailable > -1, "available-tests section must be present");
   assert.ok(idxFindings > -1, "expert findings section must be present");
@@ -3069,4 +3112,43 @@ test("parseReviewOutput's missing-END recovery does NOT match SUMMARY+INLINE alo
   // to "no structured block". The shape guard never runs.
   assert.equal(r.summary, "");
   assert.equal(r.parseError, "no structured block");
+});
+
+// --- reasoning passthrough (cheap one-shot calls) ------------------------
+
+test("callOpenRouter forwards the reasoning parameter into the SDK request", async () => {
+  // Cheap one-shot calls (classifier, validator, polisher) pass
+  // { effort: "low", exclude: true } so a reasoning model does
+  // not burn the call's timeout on thinking tokens. The wrapper
+  // must forward the object verbatim into the request body —
+  // dropping it silently restores the over-thinking behaviour
+  // the 2026-09-08 local run hit (classify aborted at 30s).
+  const fake = makeFakeCallModel({ text: "ok" });
+  const logged = () => {};
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    model: "deepseek/deepseek-v4-flash",
+    callModel: fake.fn,
+    log: logged,
+    reasoning: { effort: "low", exclude: true },
+  });
+  assert.equal(fake.sent.calls.length, 1);
+  const request = fake.sent.calls[0].request;
+  assert.deepEqual(request.reasoning, { effort: "low", exclude: true });
+});
+
+test("callOpenRouter omits the reasoning key when deps.reasoning is unset", async () => {
+  // Walkthrough / experts / narrator rely on the model's
+  // default thinking behaviour; the request must not carry a
+  // reasoning key at all (an explicit default could change
+  // provider routing for non-reasoning models).
+  const fake = makeFakeCallModel({ text: "ok" });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    model: "deepseek/deepseek-v4-flash",
+    callModel: fake.fn,
+    log: () => {},
+  });
+  const request = fake.sent.calls[0].request;
+  assert.equal("reasoning" in request, false);
 });

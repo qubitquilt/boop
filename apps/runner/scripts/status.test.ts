@@ -53,8 +53,8 @@ test("preflight: bare mount, no env overrides — everything resolves to the glo
   }
   // All six registry experts listed.
   const expertSites = status.modelRows.filter((r) => r.site.startsWith("expert:")).map((r) => r.site);
-  assert.equal(expertSites.length, 6);
-  assert.ok(expertSites.includes("expert:regression-hunter"));
+  assert.equal(expertSites.length, 28); // one row per skill in the registry
+  assert.ok(expertSites.includes("expert:silent-fallbacks"));
   await fs.rm(configSrc, { recursive: true, force: true });
 });
 
@@ -64,7 +64,7 @@ test("preflight: agents.yaml values attribute to the file layer", async () => {
     "  model: deepseek/deepseek-v4-flash-0731",
     "  temperature: 0.2",
     "experts:",
-    "  regression-hunter:",
+    "  silent-fallbacks:",
     "    model: z-ai/glm-5.2",
   ].join("\n");
   const configSrc = await fakeConfigSrc(yaml);
@@ -76,7 +76,7 @@ test("preflight: agents.yaml values attribute to the file layer", async () => {
   assert.equal(wt?.temperature, 0.2);
   assert.equal(wt?.temperatureSource, "agents.yaml");
 
-  const rh = status.modelRows.find((r) => r.site === "expert:regression-hunter");
+  const rh = status.modelRows.find((r) => r.site === "expert:silent-fallbacks");
   assert.equal(rh?.model, "z-ai/glm-5.2");
   assert.equal(rh?.modelSource, "agents.yaml");
   assert.equal(rh?.temperature, null, "unset temp falls to model default");
@@ -94,7 +94,7 @@ test("preflight: BOOP_AGENT_* env vars win over agents.yaml", async () => {
     "  model: z-ai/glm-5.2",
     "  temperature: 0.3",
     "experts:",
-    "  test-quality:",
+    "  assertion-intent:",
     "    model: tencent/hy3",
   ].join("\n");
   const configSrc = await fakeConfigSrc(yaml);
@@ -103,7 +103,7 @@ test("preflight: BOOP_AGENT_* env vars win over agents.yaml", async () => {
     env: {
       OPENROUTER_API_KEY: "k",
       BOOP_AGENT_NARRATOR_MODEL: "anthropic/claude-3.5-sonnet",
-      BOOP_AGENT_EXPERT_TEST_QUALITY_TEMPERATURE: "0.5",
+      BOOP_AGENT_EXPERT_ASSERTION_INTENT_TEMPERATURE: "0.5",
     },
     globalModel: GLOBAL,
   });
@@ -114,7 +114,7 @@ test("preflight: BOOP_AGENT_* env vars win over agents.yaml", async () => {
   assert.equal(narrator?.temperature, 0.3, "file temp survives when env only overrides model");
   assert.equal(narrator?.temperatureSource, "agents.yaml");
 
-  const tq = status.modelRows.find((r) => r.site === "expert:test-quality");
+  const tq = status.modelRows.find((r) => r.site === "expert:assertion-intent");
   assert.equal(tq?.model, "tencent/hy3", "file model survives when env only overrides temp");
   assert.equal(tq?.modelSource, "agents.yaml");
   assert.equal(tq?.temperature, 0.5);

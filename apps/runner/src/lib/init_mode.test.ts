@@ -45,7 +45,7 @@ function makeInitOpts(overrides: Partial<InitModeOpts> = {}): InitModeOpts & { e
       prRepo: "boop",
       prBaseRef: "main",
       prHeadSha: "",
-      home: "/home/opencode",
+      home: "/home/runner",
       tenantId: "acme",
       ...overrides.ctx,
     },
