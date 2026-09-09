@@ -81,7 +81,6 @@ export async function callOpenRouter(
     tools,
     system,
     stepCap = STEP_CAP,
-    AbortControllerCtor = globalThis.AbortController,
     timeoutMs = RUNNER_CALL_TIMEOUT_MS,
     temperature,
     // Q3 2026: per-call output-token cap. Defaults to
@@ -188,10 +187,13 @@ export async function callOpenRouter(
         opts,
       ));
 
-  const controller = new AbortControllerCtor();
-  const timer = setTimeout(() => {
-    controller.abort();
-  }, timeoutMs);
+  // BOOP-308: AbortSignal.timeout replaces the manual
+  // AbortController + setTimeout + clearTimeout dance. Same
+  // semantics (signal aborts after timeoutMs); no event-loop
+  // leak because the timer is unref'd. The agent engine
+  // composes its own per-dispatch signal on top, so the
+  // run-wide ceiling still applies.
+  const controllerSignal = AbortSignal.timeout(timeoutMs);
   // Pre-call token estimate. The model's authoritative
   // count lands in `usage.inputTokens` after the call; this
   // pre-flight count is approximate (o200k_base BPE for every
@@ -271,6 +273,15 @@ export async function callOpenRouter(
     // style, enabled:false → thinking disabled for Anthropic-
     // style).
     ...(reasoning ? { reasoning } : {}),
+    // BOOP-308: throw on empty final output instead of
+    // surfacing empty assistant text. The SDK's
+    // `strictFinalResponse: true` is the documented way to
+    // reject empty `output` even after tool rounds; without
+    // the flag the SDK retries once internally and accepts
+    // empty text. We surface the failure as an SDK error
+    // that `wrapSdkError` formats into the standard
+    // "OpenRouter completion failed (<status>): <msg>" shape.
+    strictFinalResponse: true,
   };
   // BOOP-307: SDK-native retries. We pass `retries` and
   // `retryCodes` on the per-call RequestOptions so the client
@@ -313,7 +324,7 @@ export async function callOpenRouter(
     retries?: { strategy: "backoff"; backoff: { initialInterval: number; maxInterval: number; exponent: number; maxElapsedTime: number } } | { strategy: "none" };
     retryCodes?: string[];
   } = {
-    signal: controller.signal,
+    signal: controllerSignal,
     ...(retryWindowMs > 0
       ? {
           retries: {
@@ -348,14 +359,6 @@ export async function callOpenRouter(
     throw wrapSdkError(err, startedAt);
   }
 
-  // Outer try/finally (closed by `} finally { clearTimeout(timer); }`
-  // at the bottom of callOpenRouter) wraps everything below so the
-  // AbortController-backed wall-clock ceiling is cleared on every
-  // exit — success, throw, or AbortError. The BOOP-307 SDK-native
-  // retry loop replaces the manual `while` that used to live here,
-  // but the timer lifecycle is unchanged.
-  try {
-
   // Drain the reasoning stream concurrently with text + response.
   // The SDK populates `getReasoningStream()` from the same
   // event buffer as `getText()` / `getResponse()`, so reading
@@ -363,18 +366,16 @@ export async function callOpenRouter(
   // — the events were already buffered by the time `callModel`
   // resolved. We capture into an array so the caller can ship
   // it to the artifact or the run log without re-iterating.
-  // The `as unknown as ...` cast is needed because the SDK
-  // type does not yet expose `getReasoningStream()` on
-  // `ModelResult` (the runtime has it; the .d.ts lags).
-  const reasoning: string[] = [];
+  // The getter is typed in the local `ModelResult` (verified in
+  // the installed 0.9.0 .d.ts) — no `as unknown as` cast.
+  // Named `reasoningChunks` to avoid shadowing the request-side
+  // `reasoning` control destructured from deps above.
+  const reasoningChunks: string[] = [];
   try {
-    const r = result as unknown as {
-      getReasoningStream?: () => AsyncIterableIterator<string>;
-    };
-    if (typeof r.getReasoningStream === "function") {
-      for await (const delta of r.getReasoningStream()) {
+    if (typeof result.getReasoningStream === "function") {
+      for await (const delta of result.getReasoningStream()) {
         if (typeof delta === "string" && delta.length > 0) {
-          reasoning.push(delta);
+          reasoningChunks.push(delta);
         }
       }
     }
@@ -385,111 +386,113 @@ export async function callOpenRouter(
   }
 
 
-    let text: string;
-    let response: ChatResult;
-    // BOOP-306: consume `getUsage()` (aggregate across every
-    // model call in the loop) in parallel with the per-round
-    // text + response. `getUsage()` never rejects; on a failed
-    // run it returns the totals accrued so far. The aggregate
-    // holds token/cost totals and the true model-call count,
-    // but no per-round detail (costDetails breakdown,
-    // serverToolUseDetails, request_id) — those come from
-    // `getResponse().usage` (final round). We consume both.
-    // The local ModelResult type does not yet declare
-    // getUsage(); runtime + upstream .d.ts do.
-    let aggregate: AggregateUsage | null = null;
-    try {
-      text = await result.getText();
-      response = await result.getResponse();
-      const ru = result as unknown as {
-        getUsage?: () => Promise<AggregateUsage>;
-      };
-      if (typeof ru.getUsage === "function") {
-        aggregate = await ru.getUsage();
-      }
-    } catch (err) {
-      if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
-        throw err;
-      }
-      const wrappedErr = wrapSdkError(err, startedAt);
-      errlog("openrouter", "sdk call failed", {
-        status: wrappedErr.statusCode,
-        message: String((err as { message?: unknown })?.message ?? err),
-        wrappedMessage: wrappedErr.message,
-        errorName: (err as { name?: string })?.name,
-        contentType: wrappedErr.errorContentType,
-        body: wrappedErr.errorBody,
-        raw: wrappedErr.raw,
-        stack: wrappedErr.stackDetail,
-      });
-      throw wrappedErr;
-    }
-
-    if (!text) {
-      throw new Error("OpenRouter completion returned no assistant text");
-    }
-
-    // The reasoning stream drained before/during getText(); log a
-    // summary line so an operator scanning the run log sees the
-    // reasoning count without opening the artifact. The full
-    // content is captured into CallResult.reasoning and shipped
-    // to the artifact under BOOP_DEBUG=1 (the artifact writer
-    // decides whether to materialize it).
-    if (reasoning.length > 0) {
-      log("openrouter", "reasoning captured", {
-        chunks: reasoning.length,
-        chars: reasoning.reduce((n, s) => n + s.length, 0),
-      });
-    }
-
-    let stepCount = 1;
-    // BOOP-306: prefer the aggregate's true model-call count
-    // over the old toolCalls.length + 1 derivation. A turn with
-    // N parallel tool calls reports N+1 with the old derivation
-    // — modelCalls is the actual number of model dispatches.
-    // Falls back to the old derivation when the aggregate is
-    // absent (older SDKs, future regressions).
-    if (typeof aggregate?.modelCalls === "number" && aggregate.modelCalls > 0) {
-      stepCount = aggregate.modelCalls;
-    } else {
-      try {
-        if (typeof result.getToolCalls === "function") {
-          const toolCalls = await result.getToolCalls();
-          stepCount = (Array.isArray(toolCalls) ? toolCalls.length : 0) + 1;
-        }
-      } catch {
-        // fall back to 1
-      }
-    }
-
-    const finishedAt = Date.now();
-    // BOOP-306: merge aggregate totals + per-round detail.
-    // When `getUsage()` returns a non-null aggregate, the totals
-    // (tokens/cost) come from the aggregate so the dashboard sees
-    // every turn's spend, not just the last. When the aggregate
-    // is null (older SDK, future regression), fall back to the
-    // per-round response — preserves pre-BOOP-306 behavior.
-    const perRound = extractUsage(response);
-    const usage: import("../../types.ts").UsageLike = aggregate
-      ? {
-          ...perRound,
-          // Aggregate totals override per-round totals.
-          ...extractAggregateUsage(aggregate),
-        }
-      : perRound;
-    return {
-      text,
-      usage,
-      model: response?.model || model,
-      requestId: typeof response?.id === "string" ? response.id : undefined,
-      durationMs: finishedAt - startedAt,
-      stepCount,
-      promptTokens: totalPromptTokens,
-      ...(reasoning.length > 0 ? { reasoning } : {}),
+  let text: string;
+  let response: ChatResult;
+  // BOOP-306: consume `getUsage()` (aggregate across every
+  // model call in the loop) in parallel with the per-round
+  // text + response. `getUsage()` never rejects; on a failed
+  // run it returns the totals accrued so far. The aggregate
+  // holds token/cost totals and the true model-call count,
+  // but no per-round detail (costDetails breakdown,
+  // serverToolUseDetails, request_id) — those come from
+  // `getResponse().usage` (final round). We consume both.
+  // The local ModelResult type does not yet declare
+  // getUsage(); runtime + upstream .d.ts do.
+  let aggregate: AggregateUsage | null = null;
+  try {
+    text = await result.getText();
+    response = await result.getResponse();
+    const ru = result as unknown as {
+      getUsage?: () => Promise<AggregateUsage>;
     };
-  } finally {
-    clearTimeout(timer);
+    if (typeof ru.getUsage === "function") {
+      aggregate = await ru.getUsage();
+    }
+  } catch (err) {
+    if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
+      throw err;
+    }
+    const wrappedErr = wrapSdkError(err, startedAt);
+    errlog("openrouter", "sdk call failed", {
+      status: wrappedErr.statusCode,
+      message: String((err as { message?: unknown })?.message ?? err),
+      wrappedMessage: wrappedErr.message,
+      errorName: (err as { name?: string })?.name,
+      contentType: wrappedErr.errorContentType,
+      body: wrappedErr.errorBody,
+      raw: wrappedErr.raw,
+      stack: wrappedErr.stackDetail,
+    });
+    throw wrappedErr;
   }
+
+  // BOOP-308: empty-text guard moved to `strictFinalResponse: true`
+  // on the request. The SDK throws on empty `output` even after
+  // tool rounds; without the flag it retries once internally and
+  // accepts empty text. The throw is now SDK-shaped (caught by the
+  // getText/getResponse catch above) and surfaces as
+  // `OpenRouter completion failed (<status>): <msg>` via
+  // wrapSdkError. Tests that exercised the old "returned no
+  // assistant text" message now expect the wrapped shape.
+
+  // The reasoning stream drained before/during getText(); log a
+  // summary line so an operator scanning the run log sees the
+  // reasoning count without opening the artifact. The full
+  // content is captured into CallResult.reasoning and shipped
+  // to the artifact under BOOP_DEBUG=1 (the artifact writer
+  // decides whether to materialize it).
+  if (reasoningChunks.length > 0) {
+    log("openrouter", "reasoning captured", {
+      chunks: reasoningChunks.length,
+      chars: reasoningChunks.reduce((n, s) => n + s.length, 0),
+    });
+  }
+
+  let stepCount = 1;
+  // BOOP-306: prefer the aggregate's true model-call count
+  // over the old toolCalls.length + 1 derivation. A turn with
+  // N parallel tool calls reports N+1 with the old derivation
+  // — modelCalls is the actual number of model dispatches.
+  // Falls back to the old derivation when the aggregate is
+  // absent (older SDKs, future regressions).
+  if (typeof aggregate?.modelCalls === "number" && aggregate.modelCalls > 0) {
+    stepCount = aggregate.modelCalls;
+  } else {
+    try {
+      if (typeof result.getToolCalls === "function") {
+        const toolCalls = await result.getToolCalls();
+        stepCount = (Array.isArray(toolCalls) ? toolCalls.length : 0) + 1;
+      }
+    } catch {
+      // fall back to 1
+    }
+  }
+
+  const finishedAt = Date.now();
+  // BOOP-306: merge aggregate totals + per-round detail.
+  // When `getUsage()` returns a non-null aggregate, the totals
+  // (tokens/cost) come from the aggregate so the dashboard sees
+  // every turn's spend, not just the last. When the aggregate
+  // is null (older SDK, future regression), fall back to the
+  // per-round response — preserves pre-BOOP-306 behavior.
+  const perRound = extractUsage(response);
+  const usage: import("../../types.ts").UsageLike = aggregate
+    ? {
+        ...perRound,
+        // Aggregate totals override per-round totals.
+        ...extractAggregateUsage(aggregate),
+      }
+    : perRound;
+  return {
+    text,
+    usage,
+    model: response?.model || model,
+    requestId: typeof response?.id === "string" ? response.id : undefined,
+    durationMs: finishedAt - startedAt,
+    stepCount,
+    promptTokens: totalPromptTokens,
+...(reasoningChunks.length > 0 ? { reasoning: reasoningChunks } : {}),
+    };
 }
 
 function wrapSdkError(err: unknown, startedAt: number): Error & {

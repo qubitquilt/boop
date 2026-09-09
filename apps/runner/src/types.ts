@@ -724,7 +724,6 @@ export type CallDeps = {
   tools?: unknown[];
   system?: string;
   stepCap?: number;
-  AbortControllerCtor?: typeof AbortController;
   timeoutMs?: number;
   // Per-call sampling temperature (0-2). When unset, the SDK's
   // default applies. Sourced from agents.yaml per-agent overrides
@@ -815,6 +814,11 @@ export type ModelResult = {
   getResponse: () => Promise<ChatResult>;
   getToolCalls?: () => Promise<unknown[]>;
   getUsage?: () => Promise<AggregateUsage>;
+  // BOOP-308: reasoning stream. Verified present in the
+  // installed `@openrouter/agent` 0.9.0 type at
+  // `esm/lib/model-result.d.ts:1160`. The local type catches
+  // up so call sites don't need `as unknown as` casts.
+  getReasoningStream?: () => AsyncIterableIterator<string>;
 };
 
 export type ChatResult = {

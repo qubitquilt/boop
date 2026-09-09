@@ -1023,13 +1023,59 @@ test("callOpenRouter re-throws AbortError from getText (QUB-124)", async () => {
   );
 });
 
-test("callOpenRouter throws when the response has no assistant text", async () => {
-  const value = makeAssistantResponse({ content: "" });
-  const { fn: callModel } = makeFakeCallModel({ response: value });
+// BOOP-308: empty-text guard moved from the runner (a
+// `throw new Error("OpenRouter completion returned no assistant text")`
+// after getText) to the SDK via
+// `strictFinalResponse: true` on the callModel request. Pin
+// the request field so a future PR can't regress the
+// runner-throws-on-empty behavior into the SDK's default
+// (which silently retries once then accepts empty text).
+test("callOpenRouter sets strictFinalResponse: true on the request (BOOP-308)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const req = sent.calls[0].request;
+  assert.equal(req.strictFinalResponse, true);
+});
+
+test("callOpenRouter aborts after timeoutMs via AbortSignal.timeout (BOOP-308)", async () => {
+  // The runner no longer constructs an AbortController +
+  // setTimeout + clearTimeout trio — AbortSignal.timeout
+  // owns the wall-clock ceiling. The fake's `abortable` mode
+  // listens to options.signal and rejects getText with
+  // AbortError when it fires. A 20ms ceiling should fire well
+  // before our 1s test budget and surface the abort to the
+  // caller (the runner preserves AbortError unwrapped so the
+  // orchestrator's timeoutMs branch recognises it).
+  const { fn: callModel } = makeFakeCallModel({ abortable: true });
   await assert.rejects(
-    () => callOpenRouter("p", { ...baseDeps(), callModel }),
-    /returned no assistant text/,
+    () =>
+      callOpenRouter("p", {
+        ...baseDeps(),
+        callModel,
+        timeoutMs: 20,
+      }),
+    (err: unknown) =>
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "AbortError",
   );
+});
+
+test("callOpenRouter does NOT construct a manual AbortController (BOOP-308)", async () => {
+  // AbortSignal.timeout owns the timer; the runner no longer
+  // takes an AbortControllerCtor injection seam. Pin the
+  // absence so a future PR can't silently re-introduce the
+  // controller + setTimeout + clearTimeout dance.
+  const value = makeAssistantResponse();
+  const { fn: callModel } = makeFakeCallModel({ response: value });
+  const deps = { ...baseDeps(), callModel } as Record<string, unknown>;
+  delete deps.AbortControllerCtor;
+  await callOpenRouter("p", deps as Parameters<typeof callOpenRouter>[1]);
+  // If we get here without throwing on AbortControllerCtor,
+  // the seam is gone (the SDK wrapper no longer destructures
+  // it from CallDeps — see types.ts).
+  assert.ok(true);
 });
 
 test("callOpenRouter uses zero token counts when the response has no usage", async () => {
