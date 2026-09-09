@@ -690,6 +690,47 @@ test("buildAgentTools returns three tools when deps is complete", () => {
   assert.deepEqual(names, ["run_command", "read_file", "git_diff"]);
 });
 
+// BOOP-311: the agent SDK attaches per-tool timeoutMs /
+// maxConcurrency on the inner function descriptor (the
+// return value of `tool()`, before `convertToolsToAPIFormat`
+// wraps it as `{ type: "function", function: ... }`). The
+// SDK uses timeoutMs to bound the round's WAIT on the tool
+// body and maxConcurrency to FIFO-queue calls beyond the
+// per-tool parallel ceiling. Pin both on every tool so a
+// future PR can't silently drop either guard.
+test("buildAgentTools sets timeoutMs + maxConcurrency on every tool (BOOP-311)", () => {
+  const tools = buildTools();
+  for (const t of tools) {
+    const fn = t.function?.name;
+    assert.equal(
+      typeof t.function?.timeoutMs === "number" &&
+        Number.isFinite(t.function.timeoutMs) &&
+        t.function.timeoutMs > 0,
+      true,
+      `${fn} missing timeoutMs`,
+    );
+    assert.equal(
+      typeof t.function?.maxConcurrency === "number" &&
+        Number.isFinite(t.function.maxConcurrency) &&
+        t.function.maxConcurrency > 0,
+      true,
+      `${fn} missing maxConcurrency`,
+    );
+  }
+});
+
+test("buildAgentTools pins per-tool timeouts to the existing caps (BOOP-311)", () => {
+  const tools = buildTools();
+  const run = tools.find((t) => t.function?.name === "run_command");
+  const diff = tools.find((t) => t.function?.name === "git_diff");
+  // run_command mirrors RUN_COMMAND_TIMEOUT_MS so the SDK's
+  // engine-side deadline and the execFile timeout stay
+  // aligned (defense in depth).
+  assert.equal(run?.function?.timeoutMs, RUN_COMMAND_TIMEOUT_MS);
+  // git_diff mirrors GIT_DIFF_TIMEOUT_MS.
+  assert.equal(diff?.function?.timeoutMs, GIT_DIFF_TIMEOUT_MS);
+});
+
 test("buildAgentTools applies deps.caps overrides to per-tool budgets", async () => {
   const { fn: execFile, calls } = makeExecFileFake({
     result: { stdout: "", stderr: "", exitCode: 0 },
