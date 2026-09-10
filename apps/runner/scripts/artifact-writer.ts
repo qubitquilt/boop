@@ -99,11 +99,16 @@ export type ArtifactMeta = {
   // already surfaces these in the body; the artifact gives
   // the same data without re-running.
   expertFailures?: Array<{ name: string; err: unknown }>;
-  // Q3 2026 in-flight dispatch snapshot path. When set,
-  // the artifact writer copies the snapshot file to
-  // <outDir>/expert-progress.json so an operator can
-  // inspect which experts completed mid-dispatch.
-  dispatchSnapshotPath?: string;
+   // Q3 2026 in-flight dispatch snapshot path. When set,
+   // the artifact writer copies the snapshot file to
+   // <outDir>/expert-progress.json so an operator can
+   // inspect which experts completed mid-dispatch.
+   dispatchSnapshotPath?: string;
+  // BOOP-PR-META provenance: the head SHA the grounding
+  // narrative was authored/amended against (when the run was
+  // narrative-grounded). Recorded in manifest.json so an
+  // artifact is auditable against the narrative base it used.
+  narrativeSha?: string | null;
   // Output dir (so the manifest is self-describing)
   outDir: string;
   // Run id (randomUUID from run())
@@ -564,6 +569,9 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
       model: meta.model,
       toolsEnabled: meta.toolsEnabled,
       reviewId: meta.reviewId,
+      // BOOP-PR-META provenance (null when the run was not
+      // narrative-grounded).
+      narrativeSha: meta.narrativeSha ?? null,
     },
     pr: {
       owner: meta.prOwner,

@@ -207,3 +207,17 @@ export async function addWorktree(
   }
   return "added";
 }
+
+// pruneWorktree clears a worktree's registration from the shared
+// store AFTER the worktree directory was deleted. `worktree prune`
+// drops every stale registration; without it the store's
+// .git/worktrees metadata accumulates one dead entry per deleted
+// review workdir. Non-fatal on failure (prune is bookkeeping — a
+// failed call costs a stale entry, not a broken store).
+export async function pruneWorktree(cachePath: string): Promise<void> {
+  try {
+    await git(cachePath, ["worktree", "prune"]);
+  } catch {
+    // Bookkeeping only; ignore.
+  }
+}

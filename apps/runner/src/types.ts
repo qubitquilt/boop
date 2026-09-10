@@ -38,6 +38,11 @@ export type Ctx = {
   prNumber: string | number;
   prHeadSha: string;
   prBaseRef: string;
+  // Local-flow only (BOOP_PR_META_DIR): the per-PR meta dir
+  // above the head-SHA run dir, holding the grounding
+  // narrative + runs.jsonl index. Unset in production K8s runs
+  // — the pr-narrative sub-stage degrades to a no-op.
+  prMetaDir?: string;
   previousHeadSha: string | null;
   repoDir: string;
   configSrc: string;
@@ -115,6 +120,13 @@ export type Ctx = {
   // to the narrator's data section so the narrator sees
   // the prior-finding classification as source material.
   priorFindingsBlock?: string;
+  // Pre-rendered "PR narrative (established analysis)" block.
+  // Set by the pr-narrative sub-stage when a grounding
+  // narrative exists (authored fresh or reused from the PR's
+  // meta dir). The narrator + experts read it as the common
+  // base so every re-review starts from the same analysis
+  // instead of re-deriving intent from scratch.
+  prNarrativeBlock?: string;
   // Coverage gaps the walkthrough surfaced (rtk disabled,
   // file too large, language unknown). The prompt
   // builder passes them to the narrator so the TL;DR
@@ -128,6 +140,11 @@ export type Ctx = {
   // // prompt writes "(no title)" and the filename + diff
   // // stats alone are the signal.
   prTitle?: string;
+  // Optional: PR description body (local review flow passes it
+  // from `gh pr view`; the K8s webhook path may add it later).
+  // The pr-narrative author prompt uses it as the intent
+  // signal; when absent the prompt writes "(no PR description)".
+  prBody?: string;
   // Optional: paths is sometimes attached by test fixtures
   // (production wires paths through deps, not ctx). Accept the
   // shape defensively.
@@ -328,6 +345,17 @@ export type State = {
   // Walkthrough
   walkthrough?: string;
   walkthroughTelemetry?: Telemetry | null;
+
+  // PR grounding narrative (BOOP-PR-META). Populated by the
+  // pr-narrative sub-stage: the narrative text plus the head
+  // SHA it was authored/amended against. When authoredAgainstSha
+  // matches the current head SHA the narrative is reused
+  // verbatim and the classify sub-stage short-circuits.
+  prNarrative?: {
+    text: string;
+    authoredAgainstSha: string;
+    classification?: Classification;
+  };
 
   // Classification
   classification?: Classification;

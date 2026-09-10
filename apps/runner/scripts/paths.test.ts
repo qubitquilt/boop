@@ -52,7 +52,7 @@ test("expandTilde: ~, ~/x, and prefix-free passthrough", async () => {
   assert.equal(expandTilde("rel/~weird", home), "rel/~weird");
 });
 
-test("reviewRunDirs: convention layout <home>/reviews/<org>-<repo>/<pr#>/<sha>/{workdir,output}", async () => {
+test("reviewRunDirs: convention layout <home>/reviews/<org>-<repo>/<pr#>/<sha>/{workdir,output} + <pr#>/meta", async () => {
   const home = await fakeHome();
   const dirs = reviewRunDirs(
     { owner: "acme", repo: "test", number: 123, headSha: "abc123" },
@@ -67,6 +67,15 @@ test("reviewRunDirs: convention layout <home>/reviews/<org>-<repo>/<pr#>/<sha>/{
   );
   assert.equal(dirs.workdir, path.join(dirs.runDir, "workdir"));
   assert.equal(dirs.output, path.join(dirs.runDir, "output"));
+  // meta is shared across all runs of the PR: it lives above the
+  // SHA dir, so a different head SHA keeps the same meta dir.
+  assert.equal(dirs.metaDir, path.join(boopHomeDir, "reviews", "acme-test", "123", "meta"));
+  const other = reviewRunDirs(
+    { owner: "acme", repo: "test", number: 123, headSha: "def456" },
+    {},
+    home,
+  );
+  assert.equal(other.metaDir, dirs.metaDir);
   await fs.rm(home, { recursive: true, force: true });
 });
 
@@ -77,13 +86,14 @@ test("reviewRunDirs: same inputs resolve the same dirs (idempotency contract)", 
   const b = reviewRunDirs(ref, {}, home);
   assert.equal(a.workdir, b.workdir);
   assert.equal(a.output, b.output);
+  assert.equal(a.metaDir, b.metaDir);
   // A different head SHA gets a different run dir.
   const c = reviewRunDirs({ ...ref, headSha: "def456" }, {}, home);
   assert.notEqual(a.runDir, c.runDir);
   await fs.rm(home, { recursive: true, force: true });
 });
 
-test("ensureReviewDirs: creates both dirs, idempotent on re-run", async () => {
+test("ensureReviewDirs: creates all dirs, idempotent on re-run", async () => {
   const home = await fakeHome();
   const dirs = reviewRunDirs(
     { owner: "acme", repo: "test", number: 123, headSha: "abc123" },
@@ -94,12 +104,18 @@ test("ensureReviewDirs: creates both dirs, idempotent on re-run", async () => {
   const stat = async (p: string) => (await fs.stat(p)).isDirectory();
   assert.ok(await stat(dirs.workdir));
   assert.ok(await stat(dirs.output));
+  assert.ok(await stat(dirs.metaDir));
   // Second call must not throw (no EEXIST) and must not wipe
   // pre-existing content — that content is what makes re-runs
   // resumable.
   const marker = path.join(dirs.workdir, "expert-progress.json");
   await fs.writeFile(marker, "{}");
+  const narrative = path.join(dirs.metaDir, "pr-narrative.md");
+  await fs.writeFile(narrative, "prior narrative");
   await ensureReviewDirs(dirs);
   assert.equal(await fs.readFile(marker, "utf8"), "{}");
+  // The meta dir's existing content survives — it is shared
+  // across runs and never wiped by dir setup.
+  assert.equal(await fs.readFile(narrative, "utf8"), "prior narrative");
   await fs.rm(home, { recursive: true, force: true });
 });

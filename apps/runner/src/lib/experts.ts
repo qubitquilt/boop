@@ -165,6 +165,14 @@ function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: string): s
     "find; do not re-state what the PR does. The brief is for",
     "orientation; the diff is the ground truth.",
     "",
+    ...(ctx.prNarrativeBlock
+      ? [
+          "# Established PR narrative (grounding)",
+          "",
+          ctx.prNarrativeBlock,
+          "",
+        ]
+      : []),
     "# Brief (facet handoff)",
     "",
     brief,

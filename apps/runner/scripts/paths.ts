@@ -33,6 +33,10 @@ export type ReviewRunDirs = {
   runDir: string;
   workdir: string;
   output: string;
+  // Shared across every run of the same PR (lives above the head
+  // SHA dir): the grounding narrative + runs.jsonl index. Authored
+  // once, amended on re-reviews; GC never deletes it.
+  metaDir?: string;
 };
 
 // Expand a leading `~` to the operator's home dir. Paths without
@@ -63,28 +67,37 @@ export function reviewRunDirs(
   home: string = os.homedir(),
 ): ReviewRunDirs {
   const homeDir = boopHome(env, home);
-  const runDir = path.join(
+  const prDir = path.join(
     homeDir,
     "reviews",
     `${ref.owner}-${ref.repo}`,
     String(ref.number),
-    ref.headSha,
   );
+  const runDir = path.join(prDir, ref.headSha);
   return {
     home: homeDir,
     runDir,
     workdir: path.join(runDir, "workdir"),
     output: path.join(runDir, "output"),
+    metaDir: path.join(prDir, "meta"),
   };
 }
 
 // Create the run dirs up front. Idempotent: recursive mkdir, and
 // existing dirs (from a previous run of the same PR + SHA) are
-// left as-is — that is what preserves the clone and the expert
-// progress snapshot across re-runs.
+// left as-is — that content is what preserves the clone and the
+// expert progress snapshot across re-runs. The meta dir is shared
+// across every run of the PR; existing narrative/index content is
+// never wiped here.
 export async function ensureReviewDirs(dirs: ReviewRunDirs): Promise<void> {
   await fs.mkdir(dirs.workdir, { recursive: true });
   await fs.mkdir(dirs.output, { recursive: true });
+  // metaDir is optional: explicit --workdir/--out overrides
+  // leave it unset, and the run degrades to pre-narrative
+  // behavior instead of crashing on dir setup.
+  if (dirs.metaDir) {
+    await fs.mkdir(dirs.metaDir, { recursive: true });
+  }
 }
 
 // Shared object store for the repo convention:

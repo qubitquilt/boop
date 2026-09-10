@@ -79,6 +79,7 @@ import {
   fetchSha,
   fetchRef,
   addWorktree,
+  pruneWorktree,
   gitEnvNoLfs,
 } from "./repo-cache.ts";
 import { collectPreflight, formatPreflight } from "./status.ts";
@@ -277,6 +278,7 @@ async function main() {
     headRefOid?: string;
     baseRefOid?: string;
     title?: string;
+    body?: string;
     state?: string;
   };
   try {
@@ -289,7 +291,7 @@ async function main() {
         "--repo",
         `${pr.owner}/${pr.repo}`,
         "--json",
-        "headRefName,baseRefName,headRefOid,baseRefOid,title,state",
+        "headRefName,baseRefName,headRefOid,baseRefOid,title,body,state",
       ],
       { maxBuffer: 1 << 20 },
     );
@@ -341,6 +343,10 @@ async function main() {
     runDir: path.dirname(workdir),
     workdir,
     output: args.outDir || dirs.output,
+    // The meta dir is a convention-path concept; an explicit
+    // --workdir/--out override leaves it unset (and the runner
+    // degrades to pre-narrative behavior).
+    metaDir: args.workdir || args.outDir ? undefined : dirs.metaDir,
   });
   console.log(`[review] home:       ${dirs.home}`);
   console.log(`[review] staging in ${workdir}`);
@@ -485,6 +491,14 @@ async function main() {
     PR_HEAD_SHA: headSha,
     PR_BASE_REF: baseRef,
     PR_PREVIOUS_HEAD_SHA: "",
+    // BOOP-PR-META: the per-PR meta dir above the head-SHA run
+    // dir (grounding narrative + runs index). Only set on the
+    // convention path — explicit --workdir/--out overrides leave
+    // it unset so the runner degrades to its pre-meta behavior.
+    ...(args.workdir || args.outDir ? {} : { BOOP_PR_META_DIR: dirs.metaDir }),
+    // PR intent signal for the classifier + narrative prompts.
+    PR_TITLE: ghJson.title || "",
+    PR_BODY: ghJson.body || "",
     BOOP_REPO_DIR: repoDir,
     BOOP_CONFIG_SRC: configSrc,
     BOOP_LOCAL_REVIEW: "1",
@@ -758,6 +772,9 @@ async function main() {
       // maintained it during dispatch; the artifact writer
       // copies it as expert-progress.json.
       dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH,
+      // BOOP-PR-META provenance: which head the narrative the
+      // run was grounded against was authored/amended at.
+      narrativeSha: finalState?.prNarrative?.authoredAgainstSha ?? null,
     },
     recorder,
     walkthrough,
@@ -861,6 +878,7 @@ async function main() {
       stageTiming,
       expertFailures,
       dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH,
+      narrativeSha: finalState?.prNarrative?.authoredAgainstSha ?? null,
     },
     recorder,
     walkthrough,
@@ -900,11 +918,100 @@ async function main() {
       console.log(`[review] runner FAILED: ${failureReason}`);
     }
     console.log(`[review] see ${outDir}/summary.md for the failure reason`);
+    // A failed run keeps its workdir: the expert-progress
+    // snapshot inside it is the resume evidence for the retry.
     process.exit(1);
   }
+  await postRunBookkeeping({
+    succeeded: true,
+    runSucceeded: true,
+    prMetaDir: args.workdir || args.outDir ? null : dirs.metaDir,
+    runIndexRow: {
+      reviewId,
+      headSha,
+      startedAt,
+      finishedAt,
+      model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+      parseFailed: false,
+      expertsCompleted: finalState?.expertProgressSnapshot
+        ? Object.keys(finalState.expertProgressSnapshot).length
+        : 0,
+      expertsFailed: expertFailures.length,
+    },
+    workdir: args.workdir ? null : workdir,
+    repoCachePath: repoCachePath(pr, process.env),
+  });
   console.log(
     `[review] summary: 1, inlines: ${recorder.inlines.length}, status PATCHes: ${recorder.calls.updateComment}`,
   );
+}
+
+// RunIndexRow is one line of the per-PR meta dir's runs.jsonl.
+// Append-only; failed runs are recorded too (flagged), so "what
+// state did the last attempt leave?" is answerable from disk.
+export type RunIndexRow = {
+  reviewId: string;
+  headSha: string;
+  startedAt: string;
+  finishedAt: string;
+  model: string;
+  parseFailed: boolean;
+  expertsCompleted: number;
+  expertsFailed: number;
+};
+
+// appendRunIndex appends a row to <prMetaDir>/runs.jsonl. Best
+// effort: an index write failure is logged, never fatal — the
+// review already completed.
+export async function appendRunIndex(
+  prMetaDir: string,
+  row: RunIndexRow,
+): Promise<void> {
+  try {
+    await fs.mkdir(prMetaDir, { recursive: true });
+    await fs.appendFile(
+      path.join(prMetaDir, "runs.jsonl"),
+      `${JSON.stringify(row)}\n`,
+    );
+  } catch (err) {
+    console.warn(
+      `[review] runs.jsonl append failed (non-fatal): ${String(err instanceof Error ? err.message : err)}`,
+    );
+  }
+}
+
+// postRunBookkeeping runs after a successful review:
+//   1. Append the run-index row (BOOP-PR-META).
+//   2. Delete the run's workdir (repo worktree, skill mount,
+//      key file, snapshot copy) — output/ is the canonical
+//      record and it verified complete above. This reclaims the
+//      largest disk cost per run (a full checkout). A failed run
+//      keeps its workdir (resume evidence).
+//   3. Prune the shared repo store's worktree registration so
+//      deleted workdirs don't leave dead entries.
+async function postRunBookkeeping(opts: {
+  succeeded: boolean;
+  runSucceeded: boolean;
+  prMetaDir: string | null;
+  runIndexRow: RunIndexRow;
+  workdir: string | null;
+  repoCachePath: string | null;
+}): Promise<void> {
+  if (opts.prMetaDir) {
+    await appendRunIndex(opts.prMetaDir, opts.runIndexRow);
+  }
+  if (!opts.workdir) return;
+  try {
+    await fs.rm(opts.workdir, { recursive: true, force: true });
+    console.log(`[review] workdir cleaned: ${opts.workdir}`);
+    if (opts.repoCachePath) {
+      await pruneWorktree(opts.repoCachePath);
+    }
+  } catch (err) {
+    console.warn(
+      `[review] workdir cleanup failed (non-fatal, ${opts.workdir}): ${String(err instanceof Error ? err.message : err)}`,
+    );
+  }
 }
 
 async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha: string | undefined, repoDir: string) {

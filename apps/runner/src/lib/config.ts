@@ -184,6 +184,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   prHeadSha: string;
   prBaseRef: string;
   previousHeadSha: string | null;
+  prMetaDir?: string;
+  prTitle?: string;
+  prBody?: string;
   repoDir: string;
   configSrc: string;
   githubAppId: string;
@@ -295,6 +298,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     prHeadSha: env.PR_HEAD_SHA as string,
     prBaseRef: env.PR_BASE_REF as string,
     previousHeadSha: env.PR_PREVIOUS_HEAD_SHA || null,
+    // BOOP-PR-META: the per-PR meta dir above the head-SHA run
+    // dir (grounding narrative + runs index). Local flow only —
+    // unset in production K8s runs, where the pr-narrative
+    // sub-stage degrades to a no-op.
+    prMetaDir: env.BOOP_PR_META_DIR || undefined,
+    // PR title/body forwarded by the local review flow (gh pr
+    // view). The classifier + pr-narrative prompts use them as
+    // the intent signal; production's webhook path may add
+    // them later.
+    prTitle: env.PR_TITLE || undefined,
+    prBody: env.PR_BODY || undefined,
     // Local-run override (Option A): the clone mount and the
     // config mount are /work/repo and
     // /home/runner/.config/runner in production; the env

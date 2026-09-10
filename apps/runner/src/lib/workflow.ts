@@ -79,6 +79,12 @@ import {
 } from "./prior_findings.ts";
 import { walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
+  readNarrative,
+  writeNarrative,
+  generateNarrative,
+  renderNarrativeBlock,
+} from "./pr_narrative.ts";
+import {
   cleanupPriorReview as defaultCleanupPriorReview,
   makeOctokit,
   mintInstallationToken,
@@ -125,6 +131,7 @@ type MacroStageId =
   | "cleanup";
 
 type SubStageId =
+  | "pr-narrative"
   | "walkthrough"
   | "classify"
   | "dispatch"
@@ -213,6 +220,18 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
 ] as const satisfies readonly Stage[];
 
 export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
+  {
+    id: "pr-narrative",
+    statusStage: null,
+    description:
+      "Load or author the PR grounding narrative (BOOP-PR-META, local flow only). Reuses the narrative in the PR's meta dir verbatim when the head SHA is unchanged; amends it when the head moved; authors it on first review. Sets state.prNarrative + ctx.prNarrativeBlock so walkthrough, experts, and narrator all start from the same analysis base. No-op when ctx.prMetaDir is unset (production).",
+    input: "ctx.prMetaDir, ctx.prHeadSha, state.openrouterApiKey, /work/repo",
+    output: "state.prNarrative; ctx.prNarrativeBlock",
+    idempotent: false,
+    retryable: true,
+    gate: prNarrativeGate,
+    run: prNarrativeSubStage,
+  },
   {
     id: "walkthrough",
     statusStage: null,
@@ -951,6 +970,65 @@ async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: S
 
 // --- sub-stage gate + function -----------------------------------------
 
+async function prNarrativeGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.openrouterApiKey) {
+    return { ok: false, reason: "no openrouter api key" };
+  }
+  return { ok: true };
+}
+
+// prNarrativeSubStage implements the BOOP-PR-META grounding
+// lifecycle:
+//   - narrative exists AND authoredAgainstSha === head  → reuse
+//     verbatim (zero LLM cost; classify later short-circuits off
+//     the stored classification)
+//   - narrative exists, head moved                      → amend
+//   - no narrative                                      → author
+// Failure (LLM error, no diff context) is non-fatal: the run
+// proceeds exactly as it did before this stage existed. A corrupt
+// narrative file is treated as absent (readNarrative returns
+// null), which re-authors it.
+async function prNarrativeSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  const metaDir = ctx.prMetaDir;
+  if (!metaDir) return;
+  const prior = await readNarrative(metaDir);
+  if (prior && prior.authoredAgainstSha === ctx.prHeadSha) {
+    state.prNarrative = prior;
+    deps.log("pr-narrative", "reused narrative (head unchanged)", {
+      authoredAgainstSha: prior.authoredAgainstSha.slice(0, 12),
+      chars: prior.text.length,
+      hasClassification: !!prior.classification,
+    });
+  } else {
+    const mode = prior ? "amend" : "author";
+    try {
+      const result = await generateNarrative(ctx, deps, prior);
+      if (!result) {
+        deps.log("pr-narrative", `${mode} failed (no diff context or empty reply); proceeding without narrative`);
+        return;
+      }
+      // Carry the stored classification forward on amend; it is
+      // still the routing decision for the PR as a whole.
+      if (result.mode === "amended" && prior?.classification) {
+        result.narrative.classification = prior.classification;
+      }
+      result.narrative.reviewId = ctx.reviewId ?? undefined;
+      await writeNarrative(metaDir, result.narrative);
+      state.prNarrative = result.narrative;
+      deps.log("pr-narrative", `narrative ${result.mode}`, {
+        authoredAgainstSha: result.narrative.authoredAgainstSha.slice(0, 12),
+        chars: result.narrative.text.length,
+      });
+    } catch (err) {
+      deps.log("pr-narrative", `${mode} threw; proceeding without narrative`, {
+        err: String(err instanceof Error ? err.message : err),
+      });
+      return;
+    }
+  }
+  ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative);
+}
+
 async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   if (!state.openrouterApiKey) {
     return { ok: false, reason: "no openrouter api key" };
@@ -980,10 +1058,49 @@ async function classifyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateR
 }
 
 async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // BOOP-PR-META short-circuit: when the narrative is fresh
+  // (authored against the current head SHA) and already carries
+  // a classification, reuse it. Classification is a routing
+  // decision that only changes when the code does; re-running it
+  // per re-review would burn an LLM call and risk flipping the
+  // expert panel between reviews of identical code. "Classify
+  // only once" per head SHA.
+  const narrative = state.prNarrative;
+  if (
+    narrative?.classification &&
+    narrative.authoredAgainstSha === ctx.prHeadSha
+  ) {
+    const classification = narrative.classification;
+    state.classification = classification;
+    state.classifierDegraded =
+      classification.degraded === true ||
+      classification.type === "unknown" ||
+      classification.confidence === "low";
+    deps.log("classify", "reused classification from narrative", {
+      type: classification.type,
+      confidence: classification.confidence,
+      degraded: state.classifierDegraded,
+    });
+    return;
+  }
   const classifyFn = overrides.classify || defaultClassify;
   // BOOP-315: classify's SDK call streams to streams/<runId>/classify/.
   const classification = await classifyFn(ctx, withStreamSink(deps, "classify"));
   state.classification = classification;
+  // Persist the classification into the narrative's frontmatter
+  // when the narrative exists but predates it (authored earlier
+  // this run, or a legacy narrative). Next review at this head
+  // short-circuits off the stored value.
+  if (narrative && !narrative.classification && ctx.prMetaDir) {
+    narrative.classification = classification;
+    try {
+      await writeNarrative(ctx.prMetaDir, narrative);
+    } catch (err) {
+      deps.log("classify", "narrative classification write-back failed (non-fatal)", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+    }
+  }
   // Degraded-coverage flag: a low-confidence classification
   // means the dispatch ran the light fallback panel (the
   // unknown-type default pool — the two cheapest lenses).

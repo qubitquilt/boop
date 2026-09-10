@@ -429,6 +429,18 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
                 walkthrough,
                 "",
               ]),
+          ctx.prNarrativeBlock
+            ? [
+                "## Established PR narrative (grounding)",
+                "",
+                ctx.prNarrativeBlock,
+                "",
+                "This is the analysis base established across reviews of this PR. " +
+                  "Keep the summary consistent with it; contradict it only when the " +
+                  "current diff justifies the contradiction, and say so explicitly.",
+                "",
+              ].join("\n")
+            : "",
           ctx.coverageGaps && ctx.coverageGaps.length > 0
             ? [
                 "## Coverage gaps (audit could not cover)",

@@ -69,7 +69,11 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
 test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
   // Pinned by QUB-96 + multi-expert + STE polish. The
   // sub-workflow is structurally present. Today the list has
-  // ten sub-stages:
+  // eleven sub-stages:
+  //   - pr-narrative (BOOP-PR-META): load or author the PR
+  //     grounding narrative from the PR's meta dir; reuse
+  //     verbatim when the head SHA is unchanged. No-op in
+  //     production (ctx.prMetaDir unset).
   //   - walkthrough: independent LLM call that produces
   //     a human-readable summary of the PR; every expert
   //     consumes it as shared context.
@@ -94,6 +98,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   assert.deepEqual(
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
+      "pr-narrative",
       "walkthrough",
       "classify",
       "dispatch",
@@ -1615,13 +1620,14 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-  // QUB-96 + STE polish: the sub-workflow now has ten
-  // sub-stages (walkthrough, classify, dispatch, gather,
-  // kill-filter, prior-findings, meta-review, narrate,
-  // ste-lint-mechanical, ste-lint-polisher). All ten are
-  // recorded in state.sub.sniff on a clean run.
+  // QUB-96 + STE polish + BOOP-PR-META: the sub-workflow now
+  // has eleven sub-stages (pr-narrative, walkthrough, classify,
+  // dispatch, gather, kill-filter, prior-findings, meta-review,
+  // narrate, ste-lint-mechanical, ste-lint-polisher). All
+  // eleven are recorded in state.sub.sniff on a clean run.
   assert.deepEqual(state.sub, {
     sniff: [
+      "pr-narrative",
       "walkthrough",
       "classify",
       "dispatch",
