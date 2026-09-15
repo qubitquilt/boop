@@ -530,8 +530,29 @@ type ListRunsFilter struct {
 	From           time.Time
 	To             time.Time
 	InstallationID int64
-	Cursor         string
-	Limit          int
+	// TenantID scopes the page to one tenant's runs
+	// (BOOP-251: the tenant API's /api/tenants/<id>/runs
+	// is the only caller — the RBAC middleware above it
+	// has already verified the caller belongs to the
+	// tenant, so the filter is a hard boundary, not a
+	// convenience). Empty means "no tenant constraint",
+	// which keeps the operator dashboards' behavior
+	// unchanged.
+	TenantID string
+	Cursor   string
+	Limit    int
+	// BOOP-274a: the "mine" + "triggered_by" filters the
+	// tenant runs list adds. Both are evaluated as joins
+	// against tracked_prs (the BOOP-272 projection of
+	// every PR the tenant has seen). AuthorUserID matches
+	// the PR's author_user_id — the "I authored this PR"
+	// view. TriggeredByUserID matches tracked_prs's
+	// triggered_by_user_id — the "I triggered a review on
+	// this PR" view (the sender of the issue_comment, or
+	// the PR author on the pull_request that opened it).
+	// Both zero values mean "no filter".
+	AuthorUserID       int64
+	TriggeredByUserID  int64
 }
 
 // ListRunsResult is the page returned by ListRuns.
@@ -719,6 +740,43 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	if f.InstallationID != 0 {
 		conds = append(conds, "installation_id = ?")
 		args = append(args, f.InstallationID)
+	}
+	if f.TenantID != "" {
+		conds = append(conds, "tenant_id = ?")
+		args = append(args, f.TenantID)
+	}
+	// BOOP-274a: the "mine" + "triggered_by" filters the
+	// tenant runs list exposes. The "mine" filter joins
+	// against tracked_prs.author_user_id (the PR author),
+	// and the "triggered_by" filter joins against
+	// tracked_prs.triggered_by_user_id (the user who asked
+	// for the review — the issue_comment sender on
+	// issue_comment triggers, the PR author on the
+	// pull_request that opened it). Both filters narrow on
+	// the (tenant_id, owner, repo, pr_number) tuple,
+	// matching the PR's natural key on runs. A run row
+	// without a tracked_prs row (a review of a PR that
+	// predates the tracked_prs table) drops out of the
+	// "mine" + "triggered_by" pages; the unfiltered page
+	// still returns it. The default behaviour for an
+	// unmapped run is preserved — the BOOP-274c "Review
+	// now" POST is the recovery path (it creates the
+	// tracked_prs row as a side effect).
+	if f.AuthorUserID != 0 || f.TriggeredByUserID != 0 {
+		var joinConds []string
+		joinConds = append(joinConds, "tp.tenant_id = runs.tenant_id")
+		joinConds = append(joinConds, "tp.owner = runs.owner")
+		joinConds = append(joinConds, "tp.repo = runs.repo")
+		joinConds = append(joinConds, "tp.pr_number = runs.pr_number")
+		if f.AuthorUserID != 0 {
+			joinConds = append(joinConds, "tp.author_user_id = ?")
+			args = append(args, f.AuthorUserID)
+		}
+		if f.TriggeredByUserID != 0 {
+			joinConds = append(joinConds, "tp.triggered_by_user_id = ?")
+			args = append(args, f.TriggeredByUserID)
+		}
+		conds = append(conds, "EXISTS (SELECT 1 FROM tracked_prs tp WHERE "+strings.Join(joinConds, " AND ")+")")
 	}
 	if !f.From.IsZero() {
 		conds = append(conds, "started_at >= ?")

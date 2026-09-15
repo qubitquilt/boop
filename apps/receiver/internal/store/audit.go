@@ -20,7 +20,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -130,6 +133,142 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 		return nil, fmt.Errorf("store: audit events rows: %w", err)
 	}
 	return out, nil
+}
+
+// ListAuditEventsForTenant returns the most recent audit
+// events for a tenant, scoped to rows where the actor
+// belongs to the tenant. BOOP-274f: the tenant UI's audit
+// page renders this directly.
+//
+// The scoping predicate is "actor matches a tenant
+// member." Every audit row stamped through the
+// RequireSession middleware carries `github:<user_id>`
+// as its actor (tenant_config.go:sessionActor), and the
+// IN-list over the tenant's member user ids is the
+// canonical filter. A tenant with no members returns an
+// empty page (the 1=0 conds short-circuits the query).
+//
+// The target-side scoping (target_id is a row the tenant
+// owns) is intentionally out of scope: a single-table
+// query against audit_events cannot join the runs +
+// tenant_repos tables to compute that, and a false
+// negative on the actor side is recoverable by
+// surfacing events tagged with `runner:` or `github:`
+// prefixes that a future BOOP-275 ticket might promote
+// to per-tenant rows.
+//
+// Cursor is the opaque (occurred_at, id) keyset the
+// runs list uses. Filter keys: actor (substring match),
+// action (exact), target_id (exact), from/to
+// (occurred_at bounds).
+func (s *Store) ListAuditEventsForTenant(ctx context.Context, tenantID string, f ListAuditEventsFilter, cursor string, limit int) ([]AuditEvent, string, error) {
+	if tenantID == "" {
+		return nil, "", errors.New("store: ListAuditEventsForTenant: empty tenant_id")
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+
+	memberIDs, err := s.ListTenantMemberIDs(ctx, tenantID)
+	if err != nil {
+		return nil, "", fmt.Errorf("store: list audit events for tenant members: %w", err)
+	}
+
+	// A tenant with zero members returns no events.
+	if len(memberIDs) == 0 {
+		return nil, "", nil
+	}
+
+	conds := []string{}
+	args := []any{}
+	placeholders := make([]string, len(memberIDs))
+	for i, id := range memberIDs {
+		placeholders[i] = "?"
+		args = append(args, "github:"+strconv.FormatInt(id, 10))
+	}
+	conds = append(conds, "actor IN ("+strings.Join(placeholders, ",")+")")
+	if f.Actor != "" {
+		conds = append(conds, "actor LIKE ?")
+		args = append(args, "%"+f.Actor+"%")
+	}
+	if f.Action != "" {
+		conds = append(conds, "action = ?")
+		args = append(args, f.Action)
+	}
+	if f.TargetID != "" {
+		conds = append(conds, "target_id = ?")
+		args = append(args, f.TargetID)
+	}
+	if !f.From.IsZero() {
+		conds = append(conds, "occurred_at >= ?")
+		args = append(args, f.From.UTC().Format(time.RFC3339Nano))
+	}
+	if !f.To.IsZero() {
+		conds = append(conds, "occurred_at <= ?")
+		args = append(args, f.To.UTC().Format(time.RFC3339Nano))
+	}
+	if cursor != "" {
+		at, id, ok := decodeCursor(cursor)
+		if !ok {
+			return nil, "", errors.New("store: malformed audit cursor")
+		}
+		atStr := at.UTC().Format(time.RFC3339Nano)
+		conds = append(conds, "(occurred_at < ? OR (occurred_at = ? AND id < ?))")
+		args = append(args, atStr, atStr, id)
+	}
+	args = append(args, limit+1)
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, action, actor, COALESCE(target_id, ''),
+			occurred_at, COALESCE(details, '')
+		FROM audit_events
+		WHERE `+strings.Join(conds, " AND ")+`
+		ORDER BY occurred_at DESC, id DESC
+		LIMIT ?
+	`, args...)
+	if err != nil {
+		return nil, "", fmt.Errorf("store: list audit events for tenant: %w", err)
+	}
+	defer rows.Close()
+	var out []AuditEvent
+	for rows.Next() {
+		var (
+			ev AuditEvent
+			t  string
+		)
+		if err := rows.Scan(&ev.ID, &ev.Action, &ev.Actor, &ev.TargetID, &t, &ev.Details); err != nil {
+			return nil, "", err
+		}
+		if tt, err := time.Parse(time.RFC3339Nano, t); err == nil {
+			ev.OccurredAt = tt
+		}
+		out = append(out, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("store: tenant audit rows: %w", err)
+	}
+	next := ""
+	if len(out) > limit {
+		last := out[limit-1]
+		next = encodeCursor(last.OccurredAt, strconv.FormatInt(last.ID, 10))
+		out = out[:limit]
+	}
+	return out, next, nil
+}
+
+// ListAuditEventsFilter is the BOOP-274f filter set. All
+// fields are optional. The cursor + limit arguments are
+// positional (the same shape ListRuns takes) so the
+// handler can re-use the existing keyset convention.
+type ListAuditEventsFilter struct {
+	Actor    string
+	Action   string
+	TargetID string
+	From     time.Time
+	To       time.Time
 }
 
 // RetentionRow is one row in the "what is the

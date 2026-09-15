@@ -31,14 +31,42 @@ Requires a kubeconfig and a real `WEBHOOK_SECRET`:
 
 ```
 export WEBHOOK_SECRET=$(openssl rand -hex 32)
+export BOOP_JOB_TOKEN_SECRET=$(openssl rand -hex 32)
+export BOOP_SESSION_JWT_SECRET=$(openssl rand -hex 32)
 export KUBECONFIG=~/.kube/config
 make run
 ```
 
+The per-Job HMAC secret (`BOOP_JOB_TOKEN_SECRET`, BOOP-213)
+and the session JWT secret (`BOOP_SESSION_JWT_SECRET`,
+BOOP-241/250) are required for the receiver to boot;
+both can be generated with `openssl rand -hex 32`.
+
+The OAuth flow (BOOP-250) builds its `redirect_uri` from
+`PUBLIC_API_URL` when set (`<base>/auth/tenant/<slug>/callback`);
+the value must match a callback URL registered on the
+per-tenant GitHub App. When unset the receiver derives it
+from the request host, honouring `X-Forwarded-Proto`.
+
+The platform-admin surface (`/api/admin/*`, BOOP-251d) is
+gated on `BOOP_PLATFORM_ADMIN_IDS` — a comma-separated list
+of GitHub user ids that get the `platform_admin` claim at
+JWT mint. Unset, the admin surface 403s every caller.
+
 ## Endpoints
 
-- `POST /webhook` — entry point for the GitHub App webhook
+- `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-240). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret. Handles `pull_request`, `issue_comment`, and the App-management events `installation` / `installation_repositories` (BOOP-241).
+- `POST /webhook/legacy` — legacy single-App webhook entry point. Reserved for the BOOP-240 → BOOP-241 migration window; BOOP-241e drops it once every tenant has migrated.
 - `GET /health` — liveness/readiness
+- `GET /auth/tenant/{slug}/login` — start the GitHub OAuth user flow for the tenant (BOOP-250). Seeds the CSRF nonce cookie and redirects to GitHub's authorize endpoint with the per-tenant App's `client_id`.
+- `GET /auth/tenant/{slug}/callback` — GitHub's OAuth redirect target (BOOP-250). Exchanges the code via the KMS-decrypted `client_secret`, verifies the `tenant_memberships` row (403 page for non-members), and issues the `boop_session` cookie (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT).
+- `POST /auth/logout` — clear the session cookie and revoke the JWT's `jti` in the in-memory revocation list (BOOP-250c). POST-only.
+- `GET /api/me` — the verified session claims, behind `RequireSession` (BOOP-250 exit criterion). 401 without a valid `boop_session` cookie.
+- `GET /api/tenants/{id}` — tenant summary + plan limits (BOOP-251b / BOOP-260c, member role). Behind `RequireSession` + `RequireTenantRole`: a non-member gets 403 whether or not the tenant exists. The `plan_limits` block is what the billing page (BOOP-285c) renders; the limits themselves come from the plan ladder (`internal/store/pricing.go`, documented in `docs/pricing.md`).
+- `GET /api/tenants/{id}/config` — full `tenant_config` row (BOOP-273). Behind `RequireSession` + `RequireTenantRole(admin)`; an unknown tenant 403 and a missing row 404. The fields are the per-tenant persona, models, budget, runner image/resources, retention, allowlist, custom lenses.
+- `PATCH /api/tenants/{id}/config/{field}` — single-field update (BOOP-273). Behind `RequireTenantRole(admin)`. Validates against `internal/tenantconfig.Schema`; an invalid `budget.on_cap_behavior`, an unknown key, or a bad type returns 422 with the field + reason in the body. Each successful write lands an `audit_events` row (`config.<field>.update`) carrying the actor (from JWT claims), the RFC 6902 diff, and the request IP.
+- `GET /api/tenants/{id}/runs` — tenant-scoped run list (BOOP-251b, member role). Same response shape as `GET /api/runs`.
+- `GET /api/admin/metrics` — platform-wide counts (BOOP-251d). Behind `RequirePlatformAdmin`: requires the `platform_admin` claim from `BOOP_PLATFORM_ADMIN_IDS`.
 - `GET /api/reviews` — snapshot of in-flight and recent review Jobs
 - `GET /api/installations` — GitHub App installations (data layer)
 - `GET /api/runs` — paginated run history (data layer)

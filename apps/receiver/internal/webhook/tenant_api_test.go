@@ -1,0 +1,295 @@
+package webhook
+
+// BOOP-251: the tenant API endpoints end-to-end, composed
+// exactly the way main.go wires them — RequireSession
+// outermost, RequireTenantRole / RequirePlatformAdmin
+// inside. The middleware-level matrix lives in
+// internal/auth; these tests pin the HTTP surfaces the
+// BOOP-251 exit criterion names.
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/auth"
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// newTenantAPIFixture wires a real store, a webhook handler
+// over it, and the auth middlewares in main.go's
+// composition. Actors: 4242 (admin@acme), 777 (member@acme),
+// 888 (admin@other), 999 (no membership anywhere), 9090
+// (platform admin, no membership anywhere).
+func newTenantAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	for _, tc := range []struct{ id, name string }{
+		{"acme", "Acme Corp"},
+		{"other", "Other Inc"},
+	} {
+		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanSolo, StorageQuotaGB: 10}); err != nil {
+			t.Fatalf("seed tenant %s: %v", tc.id, err)
+		}
+	}
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{TenantID: "acme", Owner: "acme", Name: "boop", DefaultBranch: "main"}); err != nil {
+		t.Fatalf("seed repo: %v", err)
+	}
+	for _, m := range []store.Membership{
+		{TenantID: "acme", UserID: 4242, Role: store.RoleAdmin, GitHubLogin: "alice"},
+		{TenantID: "acme", UserID: 777, Role: store.RoleMember, GitHubLogin: "bob"},
+		{TenantID: "other", UserID: 888, Role: store.RoleAdmin, GitHubLogin: "carol"},
+	} {
+		if _, err := st.UpsertMembership(ctx, m); err != nil {
+			t.Fatalf("seed membership: %v", err)
+		}
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	for _, run := range []store.Run{
+		{ID: "boop-acme-boop-1-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 1, CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusSucceeded, StartedAt: base, TenantID: "acme"},
+		{ID: "boop-acme-boop-2-bbbbbbb", Owner: "acme", Repo: "boop", PRNumber: 2, CommitSHA: "bbbbbbb", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusRunning, StartedAt: base.Add(time.Minute), TenantID: "acme"},
+		{ID: "boop-other-repo-1-ccccccc", Owner: "other", Repo: "repo", PRNumber: 1, CommitSHA: "ccccccc", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 2, Status: store.StatusSucceeded, StartedAt: base.Add(2 * time.Minute), TenantID: "other"},
+	} {
+		if _, err := st.UpsertRun(ctx, run); err != nil {
+			t.Fatalf("seed run %s: %v", run.ID, err)
+		}
+	}
+
+	wh := &Handler{
+		cfg:    Config{JobTokenSecret: "test-job-token-secret"},
+		store:  st,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	sessions.SetPlatformAdminIDs([]int64{9090})
+	authH, err := auth.NewHandler(auth.Config{Sessions: sessions, Store: st}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("auth handler: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tenants/{id}", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantSummary)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantRuns)))
+	mux.HandleFunc("GET /api/admin/metrics", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminMetrics)))
+	mux.HandleFunc("GET /api/me", authH.RequireSession(authH.Me))
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, st
+}
+
+// sessionToken mints a session JWT for the actor.
+func sessionToken(t *testing.T, sessions *auth.SessionManager, tenantID string, userID int64, role store.Role) string {
+	t.Helper()
+	tok, err := sessions.Mint(tenantID, userID, role)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	return tok
+}
+
+// tenantAPIGet issues an authenticated GET against the test
+// server and returns the status + body.
+func tenantAPIGet(t *testing.T, srv *httptest.Server, tok, path string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if tok != "" {
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tok})
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	return resp.StatusCode, string(body)
+}
+
+// BOOP-251 exit criterion: a member reads their tenant's
+// summary and runs; the same-shaped roles cannot cross the
+// tenant boundary; a non-member is 403 everywhere; a
+// platform admin reads /api/admin/metrics but is still not
+// a tenant member.
+func TestTenantAPI_EndToEnd(t *testing.T) {
+	srv, st := newTenantAPIFixture(t)
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	sessions.SetPlatformAdminIDs([]int64{9090})
+
+	admin := sessionToken(t, sessions, "acme", 4242, store.RoleAdmin)
+	member := sessionToken(t, sessions, "acme", 777, store.RoleMember)
+	outsider := sessionToken(t, sessions, "other", 999, store.RoleMember)
+	platformAdmin := sessionToken(t, sessions, "acme", 9090, store.RoleMember)
+
+	t.Run("member reads tenant summary", func(t *testing.T) {
+		code, body := tenantAPIGet(t, srv, member, "/api/tenants/acme")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantSummaryResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.ID != "acme" || got.DisplayName != "Acme Corp" || got.Plan != "solo" {
+			t.Errorf("summary = %+v", got)
+		}
+		if got.RepoCount != 1 {
+			t.Errorf("repo_count = %d, want 1", got.RepoCount)
+		}
+		// BOOP-260c: the plan-limit block rides on the
+		// summary — the billing page (BOOP-285c) renders
+		// it without a second endpoint. The seeded row
+		// wrote the limits explicitly; the response must
+		// echo them verbatim.
+		if got.PlanLimits.StorageQuotaGB != 10 || got.PlanLimits.DailyReviewLimit != 0 {
+			t.Errorf("plan_limits = %+v, want the seeded row's values", got.PlanLimits)
+		}
+	})
+	t.Run("plan limits reflect the ladder on a power_solo row", func(t *testing.T) {
+		// The homelab seed (BOOP-260b) stamps the ladder's
+		// power_solo rung onto the row; the summary must
+		// surface it verbatim. Seed the row through the
+		// same spec the seed uses and put carol (an
+		// existing user) on it so the RBAC gate passes.
+		ctx := context.Background()
+		spec := store.PlanSpecFor(store.PlanPowerSolo)
+		if _, err := st.UpsertTenant(ctx, store.Tenant{
+			ID: "powers", DisplayName: "Powers", Plan: spec.Plan,
+			PriorityClass: spec.PriorityClass, StorageQuotaGB: spec.StorageQuotaGB,
+			DailyReviewLimit: spec.DailyReviewLimit, MonthlyReviewLimit: spec.MonthlyReviewLimit,
+		}); err != nil {
+			t.Fatalf("seed powers: %v", err)
+		}
+		if _, err := st.UpsertMembership(ctx, store.Membership{
+			TenantID: "powers", UserID: 888, Role: store.RoleAdmin, GitHubLogin: "carol",
+		}); err != nil {
+			t.Fatalf("seed powers membership: %v", err)
+		}
+		carol := sessionToken(t, sessions, "powers", 888, store.RoleAdmin)
+		code, body := tenantAPIGet(t, srv, carol, "/api/tenants/powers")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantSummaryResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.Plan != string(store.PlanPowerSolo) {
+			t.Errorf("plan = %q, want power_solo", got.Plan)
+		}
+		want := PlanLimits{
+			PriorityClass:    spec.PriorityClass,
+			StorageQuotaGB:   spec.StorageQuotaGB,
+			DailyReviewLimit: spec.DailyReviewLimit,
+		}
+		if got.PlanLimits != want {
+			t.Errorf("plan_limits = %+v, want %+v", got.PlanLimits, want)
+		}
+	})
+	t.Run("admin reads tenant summary too (member floor)", func(t *testing.T) {
+		if code, _ := tenantAPIGet(t, srv, admin, "/api/tenants/acme"); code != http.StatusOK {
+			t.Errorf("status = %d, want 200", code)
+		}
+	})
+	t.Run("member reads only their tenant's runs", func(t *testing.T) {
+		code, body := tenantAPIGet(t, srv, member, "/api/tenants/acme/runs")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		if !strings.Contains(body, `"tenant_id":"acme"`) {
+			t.Errorf("body should carry acme runs: %s", body)
+		}
+		if strings.Contains(body, "other") {
+			t.Errorf("body leaks other-tenant rows: %s", body)
+		}
+		var got ListRunsResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(got.Runs) != 2 {
+			t.Errorf("runs = %d, want 2", len(got.Runs))
+		}
+	})
+	t.Run("member cannot read another tenant", func(t *testing.T) {
+		if code, _ := tenantAPIGet(t, srv, member, "/api/tenants/other"); code != http.StatusForbidden {
+			t.Errorf("status = %d, want 403", code)
+		}
+		if code, _ := tenantAPIGet(t, srv, member, "/api/tenants/other/runs"); code != http.StatusForbidden {
+			t.Errorf("runs: status = %d, want 403", code)
+		}
+	})
+	t.Run("non-member is 403 everywhere", func(t *testing.T) {
+		if code, _ := tenantAPIGet(t, srv, outsider, "/api/tenants/acme"); code != http.StatusForbidden {
+			t.Errorf("summary: status = %d, want 403", code)
+		}
+		if code, _ := tenantAPIGet(t, srv, outsider, "/api/tenants/acme/runs"); code != http.StatusForbidden {
+			t.Errorf("runs: status = %d, want 403", code)
+		}
+		if code, _ := tenantAPIGet(t, srv, outsider, "/api/tenants/ghost"); code != http.StatusForbidden {
+			t.Errorf("ghost tenant: status = %d, want 403", code)
+		}
+	})
+	t.Run("platform admin reads metrics but is not a tenant member", func(t *testing.T) {
+		code, body := tenantAPIGet(t, srv, platformAdmin, "/api/admin/metrics")
+		if code != http.StatusOK {
+			t.Fatalf("metrics: status = %d, want 200; body=%s", code, body)
+		}
+		var got AdminMetricsResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		// 3 tenants: acme + other from the fixture plus
+		// the powers row the plan-limits subtest seeded.
+		if got.Tenants != 3 || got.Runs != 3 {
+			t.Errorf("metrics = %+v, want 3 tenants / 3 runs", got)
+		}
+		if code, _ := tenantAPIGet(t, srv, platformAdmin, "/api/tenants/acme"); code != http.StatusForbidden {
+			t.Errorf("platform admin without membership: status = %d, want 403", code)
+		}
+	})
+	t.Run("member is not a platform admin", func(t *testing.T) {
+		if code, _ := tenantAPIGet(t, srv, member, "/api/admin/metrics"); code != http.StatusForbidden {
+			t.Errorf("status = %d, want 403", code)
+		}
+	})
+	t.Run("unauthenticated is 401", func(t *testing.T) {
+		if code, _ := tenantAPIGet(t, srv, "", "/api/tenants/acme"); code != http.StatusUnauthorized {
+			t.Errorf("status = %d, want 401", code)
+		}
+		if code, _ := tenantAPIGet(t, srv, "", "/api/admin/metrics"); code != http.StatusUnauthorized {
+			t.Errorf("metrics: status = %d, want 401", code)
+		}
+	})
+	t.Run("/api/me carries platform_admin for the admin id", func(t *testing.T) {
+		code, body := tenantAPIGet(t, srv, platformAdmin, "/api/me")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", code)
+		}
+		if !strings.Contains(body, `"platform_admin":true`) {
+			t.Errorf("body missing platform_admin: %s", body)
+		}
+	})
+}

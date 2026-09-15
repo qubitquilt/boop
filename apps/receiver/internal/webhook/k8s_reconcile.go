@@ -241,6 +241,29 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			h.logger.Info("reconciled orphaned run", "job", name, "status", status)
 		}
 
+		// BOOP-272: write the tracked PR's final review
+		// status. The PR was marked in_flight with this Job
+		// name as last_review_run_id; the terminal condition
+		// completes it. A no-op result (0 rows) is the
+		// normal answer for runs that never anchored a
+		// tracked PR and for PRs whose last_review_run_id a
+		// newer review has already re-pointed — the stale
+		// completion must not overwrite the newer state.
+		switch status {
+		case store.StatusSucceeded:
+			if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewReviewed); err != nil {
+				h.logger.Debug("reconcile pr review status", "job", name, "err", err)
+			} else if n > 0 {
+				h.logger.Debug("reconcile pr reviewed", "job", name, "rows", n)
+			}
+		case store.StatusFailed:
+			if n, err := h.store.MarkPRReviewStatusByRun(ctx, name, store.PRReviewFailed); err != nil {
+				h.logger.Debug("reconcile pr review status", "job", name, "err", err)
+			} else if n > 0 {
+				h.logger.Debug("reconcile pr failed", "job", name, "rows", n)
+			}
+		}
+
 		// BOOP-216: release the per-repo Lease. The
 		// holderIdentity is the Job name (set by
 		// submitJob's acquireLease call), so the

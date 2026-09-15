@@ -309,6 +309,35 @@ func (s *Store) PauseTenant(ctx context.Context, id string, paused bool) error {
 	return nil
 }
 
+// LookupTenantBySlug returns the tenant whose id matches the
+// given slug, or ErrUnknownTenant if no such row exists.
+// BOOP-240 wires the receiver's webhook routing to the
+// tenant id: the receiver's Traefik IngressRoute CR names
+// its prefix after the slug, so the slug is the primary key
+// for resolving a webhook before HMAC verify. The id column
+// is the primary key on the table, so the lookup is O(1) and
+// safe to run on every webhook that lands.
+//
+// An empty slug is rejected (the column is NOT NULL and a
+// future caller that forgets to populate it would otherwise
+// match the first row in the table).
+func (s *Store) LookupTenantBySlug(ctx context.Context, slug string) (Tenant, error) {
+	if slug == "" {
+		return Tenant{}, ErrUnknownTenant
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id FROM tenants WHERE id = ? LIMIT 1
+	`, slug)
+	var id string
+	if err := row.Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Tenant{}, ErrUnknownTenant
+		}
+		return Tenant{}, fmt.Errorf("store: lookup tenant by slug: %w", err)
+	}
+	return s.GetTenant(ctx, id)
+}
+
 // LookupTenantByInstallation returns the tenant whose
 // github_app_id matches the given GitHub installation id,
 // or ErrUnknownTenant if no such row exists. The lookup
@@ -474,6 +503,24 @@ func (s *Store) ListTenantRepos(ctx context.Context, tenantID string) ([]TenantR
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// RemoveTenantRepo deletes the tenant_repo row matching the
+// composite (tenant_id, owner, name) triple. BOOP-241's
+// `installation.repositories` removed-list path; a missing
+// row is a no-op (the operator may have already deleted
+// the row directly via the dashboard).
+func (s *Store) RemoveTenantRepo(ctx context.Context, tenantID, owner, name string) error {
+	if tenantID == "" || owner == "" || name == "" {
+		return errors.New("store: RemoveTenantRepo: empty key")
+	}
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM tenant_repos WHERE tenant_id = ? AND owner = ? AND name = ?`,
+		tenantID, owner, name)
+	if err != nil {
+		return fmt.Errorf("store: remove tenant_repo: %w", err)
+	}
+	return nil
 }
 
 // MarkOnboardingState advances the onboarding_state column

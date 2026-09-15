@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 11
+const currentSchemaVersion = 15
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -383,6 +383,266 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v11: write user_version: %w", err)
 		}
 		v = 11
+	}
+	// v12 (BOOP-270) adds the `tenant_config` table: the
+	// per-tenant review configuration the settings UI
+	// (BOOP-282/283) edits and the runner consumes. One
+	// row per tenant — the PK is the FK.
+	//
+	// The JSON columns are SQLite TEXT today. SQLite has
+	// no `jsonb` type; the json1 functions (json_patch)
+	// operate on TEXT and the driver keeps the documents
+	// valid on every write. The column type name is
+	// preserved (`TEXT` → `JSONB`), so the BOOP-290
+	// Postgres retarget is a sed-grade edit on the
+	// table-CREATE statement, not a data migration — the
+	// same trick the encrypted BLOB columns use.
+	//
+	// Column-by-column:
+	//
+	//   persona          TEXT JSON — {name, voice,
+	//                                signature, vocabulary,
+	//                                sample_lines}. {}
+	//                                means "runner's
+	//                                built-in persona".
+	//   models           TEXT JSON — the agents.yaml shape,
+	//                                one override per
+	//                                stage. {} = runner
+	//                                defaults.
+	//   default_lens_set TEXT JSON — array of lens names
+	//                                the runner runs. []
+	//                                = runner default set.
+	//   budget           TEXT JSON — {monthly_usd_cap,
+	//                                period_start,
+	//                                alert_threshold_pct,
+	//                                on_cap_behavior:
+	//                                pause | continue |
+	//                                continue_bill_overage}.
+	//                                {} = no tenant-level
+	//                                cap (the BOOP-231
+	//                                daily cap still
+	//                                applies).
+	//   runner_image     TEXT JSON — {repository, tag,
+	//                                digest}. {} = cluster
+	//                                default (the ConfigMap
+	//                                digest wins).
+	//   runner_resources TEXT JSON — {cpu_request,
+	//                                cpu_limit,
+	//                                memory_request,
+	//                                memory_limit,
+	//                                active_deadline_seconds,
+	//                                per_stage_timeouts}.
+	//   setup_manifest   TEXT JSON — parsed .boop/setup.yaml
+	//                                (BOOP-202). {} = repo's
+	//                                own manifest wins.
+	//   retention        TEXT JSON — {artifact_days,
+	//                                log_days,
+	//                                finding_days}. {}
+	//                                = cluster defaults.
+	//   allowed_repos    TEXT JSON — explicit allowlist of
+	//                                owner/name pairs.
+	//                                Default ["*"] = every
+	//                                repo in the install.
+	//   custom_lenses    TEXT JSON — array of {name, prompt,
+	//                                lens_set} overrides. []
+	//                                = none.
+	//   updated_at       TEXT — RFC3339Nano UTC; the
+	//                                 PATCH helpers stamp it
+	//                                 (SQL default is the
+	//                                 millisecond fallback).
+	//   updated_by       TEXT — the GitHub login from the
+	//                                session JWT (BOOP-250
+	//                                claims) for UI edits;
+	//                                "system" for the seed.
+	//
+	// ON DELETE CASCADE: deleting a tenant removes its
+	// config. No secondary indices — every read is a PK
+	// lookup.
+	if v < 12 {
+		if err := migrateV12(ctx, db); err != nil {
+			return fmt.Errorf("migration v12: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 12); err != nil {
+			return fmt.Errorf("migration v12: write user_version: %w", err)
+		}
+		v = 12
+	}
+	// v13 (BOOP-271) adds the `review_feedback` table:
+	// the "this was a poor review" signal from the run
+	// detail page (BOOP-281's feedback form lands the POST
+	// in BOOP-274b). One row per feedback event; zero or
+	// more rows may reference the findings the feedback is
+	// about.
+	//
+	//   id                   TEXT — UUIDv4 (google/uuid),
+	//                                  minted by the store
+	//                                  helper, never by the
+	//                                  client. TEXT here;
+	//                                  BOOP-290 keeps TEXT
+	//                                  (Postgres uuid is a
+	//                                  text-compatible
+	//                                  canonical form).
+	//   run_id               TEXT — FK to runs.id (the Job
+	//                                 name string, not a
+	//                                 UUID — the runs table
+	//                                 keys on the Job name),
+	//                                 ON DELETE CASCADE.
+	//                                 Feedback is a
+	//                                 derivative of the run,
+	//                                 same as findings
+	//                                 (v7's CASCADE shape).
+	//   tenant_id            TEXT — denormalized from runs
+	//                                  so the per-tenant
+	//                                  queries (the rollup,
+	//                                  the billing page's
+	//                                  feedback tab) do not
+	//                                  join. Same
+	//                                  denormalization the
+	//                                  runs table made in
+	//                                  v10; CASCADE matches
+	//                                  the tenant's blast
+	//                                  radius.
+	//   submitted_by_user_id INTEGER — GitHub user id. No
+	//                                          FK: the
+	//                                          author must
+	//                                          be a member
+	//                                          to reach the
+	//                                          endpoint
+	//                                          (BOOP-251
+	//                                          gates the
+	//                                          POST), but
+	//                                          the
+	//                                          membership
+	//                                          row is not
+	//                                          the identity
+	//                                          source.
+	//   rating               INTEGER — 1..5. CHECK
+	//                                    constraint + helper
+	//                                    validation.
+	//   category             TEXT — wrong | noisy | missed
+	//                                 | outdated | other.
+	//                                 CHECK-constrained; the
+	//                                 Go constants in
+	//                                 feedback.go mirror the
+	//                                 list.
+	//   comment              TEXT — nullable free text.
+	//   finding_pks          TEXT — nullable JSON array of
+	//                                  findings.pk integers.
+	//                                  SQLite has no int[]
+	//                                  (BOOP-290 retypes to
+	//                                  integer[]); the
+	//                                  helper validates the
+	//                                  array and that every
+	//                                  referenced pk exists,
+	//                                  which is what makes
+	//                                  the by-index FK real
+	//                                  (SQLite cannot express
+	//                                  an element-level FK).
+	//                                  The rollup joins it
+	//                                  back through
+	//                                  json_each.
+	//   created_at           TEXT — RFC3339Nano UTC;
+	//                                  Go-stamped by the
+	//                                  helper, millisecond
+	//                                  SQL default.
+	//
+	// The three indices are the read paths: per-run
+	// feedback lists (run detail page), per-tenant rollups
+	// (tenant_id, created_at DESC), and per-user history
+	// ("show me everything I flagged", the moderation
+	// view).
+	if v < 13 {
+		if err := migrateV13(ctx, db); err != nil {
+			return fmt.Errorf("migration v13: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 13); err != nil {
+			return fmt.Errorf("migration v13: write user_version: %w", err)
+		}
+		v = 13
+	}
+	// v14 (BOOP-272) adds the `tracked_prs` table: one row
+	// per PR the receiver has seen for a tenant, whether or
+	// not a review was triggered. It backs the tenant UI's
+	// PRs feed (BOOP-285b) and the on-demand "Review now"
+	// button.
+	//
+	//   tenant_id / owner / repo / pr_number — the composite
+	//       PK; the natural key. A PR exists at most once
+	//       per tenant (the same upstream PR can be tracked
+	//       by two tenants as two rows, same as tenant_repos).
+	//   head_sha / base_sha — last seen SHAs, updated on
+	//       every synchronize event. Nullable: the receiver
+	//       tracks from the payload fields it gets.
+	//   author_login / author_user_id — nullable, filled
+	//       when the webhook payload carries the author.
+	//       author_user_id is the "mine" filter's key.
+	//   title — last seen PR title (renames flow through).
+	//   state — open | closed | merged, CHECK-constrained.
+	//       The webhook maps (action, merged) to the state.
+	//   last_seen_at — RFC3339Nano UTC, stamped on every
+	//       upsert; the feed's sort key and the cursor's
+	//       first component.
+	//   last_review_run_id — nullable FK to runs.id, set by
+	//       MarkPRReviewStatus when a review goes in_flight.
+	//       ON DELETE SET NULL: a retention-pruned run must
+	//       not fail the delete, and the PR row survives it.
+	//       The reconciler's completion pass finds the PR
+	//       by this column, so a newer review re-pointing it
+	//       automatically shields the row from a stale
+	//       completion write.
+	//   review_status — none | in_flight | reviewed |
+	//       skipped | failed, default none. Owned by the
+	//       review pipeline (MarkPRReviewStatus) — the
+	//       webhook upsert deliberately leaves it alone so
+	//       a re-seen PR never resets its review state.
+	//
+	// The one index is the feed's read path: per-tenant,
+	// newest-first, which is also the cursor's shape.
+	if v < 14 {
+		if err := migrateV14(ctx, db); err != nil {
+			return fmt.Errorf("migration v14: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 14); err != nil {
+			return fmt.Errorf("migration v14: write user_version: %w", err)
+		}
+		v = 14
+	}
+	// v15 (BOOP-274) extends `tracked_prs` with the
+	// "who triggered a review on this PR" attribution the
+	// tenant UI's "triggered_by" filter joins against.
+	// Without these columns the BOOP-274c on-demand
+	// "Review now" POST cannot answer "show me the runs I
+	// asked for" — the user's signal of intent is the
+	// issue_comment sender login on @BoopPr review
+	// requests, and the PR author on the pull_request
+	// that opened the PR.
+	//
+	// Both columns are nullable: a tracked_prs row created
+	// before v15 (the BOOP-272 webhook upsert never wrote
+	// them) stays NULL, and a fresh webhook that lands
+	// before the PR author / sender are known stays NULL
+	// until a later event fills them in. The "mine" /
+	// "triggered_by" filters' join keeps the unmapped rows
+	// out of the filtered page (the BOOP-274c "Review now"
+	// POST is the recovery path that fills them in).
+	//
+	//   triggered_by_user_id INTEGER — nullable; the
+	//       GitHub user id of the user who triggered the
+	//       most recent review on this PR. Stamped by
+	//       MarkPRTriggeredBy on every successful
+	//       submitJob + on every BOOP-274c on-demand review
+	//       POST.
+	//   triggered_by_login   TEXT — nullable; the
+	//       corresponding GitHub login (for the dashboard's
+	//       "triggered by @user" cell).
+	if v < 15 {
+		if err := migrateV15(ctx, db); err != nil {
+			return fmt.Errorf("migration v15: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 15); err != nil {
+			return fmt.Errorf("migration v15: write user_version: %w", err)
+		}
+		v = 15
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1108,6 +1368,96 @@ func migrateV11(ctx context.Context, db *sql.DB) error {
 		)`)
 	m.createIndex(`CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_run_kind_key ON artifacts(run_id, kind, s3_key)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_artifacts_run_kind ON artifacts(run_id, kind)`)
+	return m.migrationError()
+}
+
+// migrateV12 (BOOP-270) creates the tenant_config table.
+// See the v12 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV12(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v12")
+	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_config (
+			tenant_id        TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+			persona          TEXT NOT NULL DEFAULT '{}',
+			models           TEXT NOT NULL DEFAULT '{}',
+			default_lens_set TEXT NOT NULL DEFAULT '[]',
+			budget           TEXT NOT NULL DEFAULT '{}',
+			runner_image     TEXT NOT NULL DEFAULT '{}',
+			runner_resources TEXT NOT NULL DEFAULT '{}',
+			setup_manifest   TEXT NOT NULL DEFAULT '{}',
+			retention        TEXT NOT NULL DEFAULT '{}',
+			allowed_repos    TEXT NOT NULL DEFAULT '["*"]',
+			custom_lenses    TEXT NOT NULL DEFAULT '[]',
+			updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			updated_by       TEXT NOT NULL DEFAULT ''
+		)`)
+	return m.migrationError()
+}
+
+// migrateV13 (BOOP-271) creates the review_feedback table.
+// See the v13 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV13(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v13")
+	m.createTable(`CREATE TABLE IF NOT EXISTS review_feedback (
+			id                   TEXT PRIMARY KEY,
+			run_id               TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+			tenant_id            TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			submitted_by_user_id INTEGER NOT NULL,
+			rating               INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+			category             TEXT NOT NULL CHECK (category IN ('wrong', 'noisy', 'missed', 'outdated', 'other')),
+			comment              TEXT,
+			finding_pks          TEXT,
+			created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_run ON review_feedback(run_id)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_tenant_created ON review_feedback(tenant_id, created_at DESC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_user_created ON review_feedback(submitted_by_user_id, created_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV14 (BOOP-272) creates the tracked_prs table.
+// See the v14 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV14(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v14")
+	m.createTable(`CREATE TABLE IF NOT EXISTS tracked_prs (
+			tenant_id          TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+			owner              TEXT NOT NULL,
+			repo               TEXT NOT NULL,
+			pr_number          INTEGER NOT NULL,
+			head_sha           TEXT,
+			base_sha           TEXT,
+			author_login       TEXT,
+			author_user_id     INTEGER,
+			title              TEXT,
+			state              TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
+			last_seen_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			last_review_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+			review_status      TEXT NOT NULL DEFAULT 'none' CHECK (review_status IN ('none', 'in_flight', 'reviewed', 'skipped', 'failed')),
+			PRIMARY KEY (tenant_id, owner, repo, pr_number)
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tracked_prs_tenant_seen ON tracked_prs(tenant_id, last_seen_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV15 (BOOP-274) extends the tracked_prs table with
+// the "who triggered a review on this PR" attribution. See
+// the v15 block in applyMigrations for the rationale; this
+// is the schema half. Both columns are nullable and
+// indexed for the (tenant_id, triggered_by_user_id,
+// last_seen_at DESC) lookup the BOOP-274c on-demand review
+// POST + the BOOP-274a runs-list "triggered_by" filter run.
+func migrateV15(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v15")
+	m.addColumn("tracked_prs", "triggered_by_user_id", "INTEGER")
+	m.addColumn("tracked_prs", "triggered_by_login", "TEXT")
+	// The "triggered_by" filter joins on
+	// (tenant_id, triggered_by_user_id, last_seen_at DESC).
+	// Without the index the filter is a full scan; with it
+	// the dashboard's "runs I asked for" page is one
+	// B-tree descent per query.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tracked_prs_tenant_triggered ON tracked_prs(tenant_id, triggered_by_user_id, last_seen_at DESC)`)
 	return m.migrationError()
 }
 

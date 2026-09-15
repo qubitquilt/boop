@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/dashboard"
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
@@ -124,6 +125,16 @@ func main() {
 		// cannot anchor on a jobName because it
 		// creates one) but is otherwise inert.
 		JobTokenSecret:  os.Getenv("BOOP_JOB_TOKEN_SECRET"),
+		// BOOP-241 / BOOP-250: HS256 session-JWT signer.
+		// Built below from BOOP_SESSION_JWT_SECRET and
+		// injected into the webhook handler AND the auth
+		// routes, so the install header and the OAuth
+		// callback mint through the same manager (and
+		// logout's revocation list sees both). Kept
+		// separate from BOOP_JOB_TOKEN_SECRET so a session
+		// rotation does not invalidate runner auth.
+		// Wired after the boot checks.
+		Sessions: nil,
 		// BOOP-212: KMS provider. Wired below after
 		// NewFromEnv returns. KeepLegacyWebhookSecret is
 		// the migration-window toggle: while it is true,
@@ -192,6 +203,38 @@ func main() {
 		logger.Error("BOOP_JOB_TOKEN_SECRET is required (per-Job HMAC secret; see BOOP-213)")
 		os.Exit(1)
 	}
+	// BOOP-241 / BOOP-250: session JWT secret is
+	// required for the App install flow and the OAuth
+	// callback. The X-Boop-Session-Setup response header
+	// carries a JWT signed with this secret; the auth
+	// middleware (BOOP-250d) verifies the same secret on
+	// every gated route. An empty secret would silently
+	// ship un-signed JWTs.
+	if os.Getenv("BOOP_SESSION_JWT_SECRET") == "" {
+		logger.Error("BOOP_SESSION_JWT_SECRET is required (HS256 secret for per-tenant session JWTs; see BOOP-241/250)")
+		os.Exit(1)
+	}
+	sessions, err := auth.NewSessionManager(os.Getenv("BOOP_SESSION_JWT_SECRET"))
+	if err != nil {
+		logger.Error("init session manager", "err", err)
+		os.Exit(1)
+	}
+	// BOOP-251d: platform-admin allow list. Comma-separated
+	// GitHub user ids from BOOP_PLATFORM_ADMIN_IDS; every
+	// mint / refresh stamps the platform_admin claim when
+	// the subject is on the list, and RequirePlatformAdmin
+	// gates /api/admin/* on it. An empty list is legal but
+	// means the admin surface 403s every caller — warned
+	// at boot so the misconfiguration is visible before
+	// the first operator login.
+	platformAdminIDs := parseInt64List(os.Getenv("BOOP_PLATFORM_ADMIN_IDS"))
+	sessions.SetPlatformAdminIDs(platformAdminIDs)
+	if len(platformAdminIDs) == 0 {
+		logger.Warn("BOOP_PLATFORM_ADMIN_IDS is unset: /api/admin/* will return 403 for every caller (BOOP-251d)")
+	} else {
+		logger.Info("platform admins configured", "count", len(platformAdminIDs))
+	}
+	cfg.Sessions = sessions
 
 	// BOOP-212: KMS provider. The webhook handler refuses
 	// to start without one; the noop provider is the dev /
@@ -297,10 +340,87 @@ func main() {
 	// it). The /health path is internal liveness; it also
 	// does not require Accept (cluster probers usually omit
 	// it).
+	//
+	// BOOP-240: webhook routing splits the legacy single-App
+	// path from the per-tenant path. The legacy path stays
+	// at /webhook/legacy for the migration window
+	// (BOOP-240d, BOOP-241e). The per-tenant path is
+	// /webhook/{slug}; the slug is the tenant id and the
+	// Traefik IngressRoute routes the prefix here. A bare
+	// /webhook (no slug) returns 404 — the receiver
+	// deliberately does not accept un-routed webhooks so a
+	// misconfigured GitHub App cannot accidentally land on
+	// the legacy secret.
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /webhook", h.HandleWebhook)
+	mux.HandleFunc("POST /webhook/{slug}", h.HandleTenantWebhook)
+	mux.HandleFunc("POST /webhook/legacy", h.HandleWebhook)
 	mux.HandleFunc("GET /health", h.Health)
 	mux.HandleFunc("GET /metrics", h.Metrics)
+	// BOOP-250: dashboard identity layer. Login starts the
+	// per-tenant App's GitHub OAuth flow; callback exchanges
+	// the code, verifies the tenant_memberships row, and
+	// issues the boop_session cookie; logout revokes the
+	// jti; /api/me echoes the verified claims (the exit
+	// criterion's smoke path). RequireSession is the gate
+	// the tenant + admin API surfaces (BOOP-251+) wrap
+	// their handlers in.
+	authHandler, err := auth.NewHandler(auth.Config{
+		Sessions:      sessions,
+		Store:         h.Store(),
+		KMS:           kmsProvider,
+		PublicBaseURL: os.Getenv("PUBLIC_API_URL"),
+	}, logger)
+	if err != nil {
+		logger.Error("init auth handler", "err", err)
+		os.Exit(1)
+	}
+	mux.HandleFunc("GET /auth/tenant/{slug}/login", authHandler.Login)
+	mux.HandleFunc("GET /auth/tenant/{slug}/callback", authHandler.Callback)
+	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
+	mux.HandleFunc("GET /api/me", enforceJSONAccept(authHandler.RequireSession(authHandler.Me)))
+	mux.HandleFunc("GET /api/me/tenants", enforceJSONAccept(authHandler.RequireSession(authHandler.MeTenants)))
+	// BOOP-251: the RBAC-gated tenant + admin API surface.
+	// Composition order is load-bearing: RequireSession
+	// outermost (verifies the cookie, attaches claims),
+	// RequireTenantRole / RequirePlatformAdmin inside it
+	// (reads the claims, gates on role). The three
+	// endpoints are the BOOP-251 exit criterion's surface;
+	// BOOP-273/274/275 hang the rest of the matrix's
+	// endpoints off the same two middlewares.
+	mux.HandleFunc("GET /api/tenants/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantSummary))))
+	mux.HandleFunc("GET /api/tenants/{id}/config", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.GetTenantConfig))))
+	mux.HandleFunc("PATCH /api/tenants/{id}/config/{field}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.PatchTenantConfigField))))
+	mux.HandleFunc("GET /api/tenants/{id}/runs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRuns))))
+	mux.HandleFunc("GET /api/tenants/{id}/prs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRs))))
+	mux.HandleFunc("POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantOnDemandReview)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifacts))))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts/{kind}/download",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifactsDownload)))
+	mux.HandleFunc("POST /api/tenants/{id}/runs/{runID}/feedback",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedback)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/feedback", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedbackList))))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-model", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByModel))))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-lens", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByLens))))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-user", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByUser))))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-repo", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByRepo))))
+	mux.HandleFunc("GET /api/tenants/{id}/audit", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantAudit))))
+	mux.HandleFunc("GET /api/tenants/{id}/kpis", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantKPIs))))
+	mux.HandleFunc("GET /api/admin/metrics", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminMetrics))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
@@ -438,6 +558,17 @@ func main() {
 	stopReconciler := h.StartJobReconciler(ctx, parseDurationEnv("RECONCILER_INTERVAL", 0))
 	defer stopReconciler()
 
+	// BOOP-240: Traefik IngressRoute controller. Polls the
+	// tenants table on a 30s cadence (default; tunable via
+	// INGRESS_ROUTE_INTERVAL for tests and clusters that
+	// want a tighter window) and reconciles one
+	// boop-webhook-<slug> IngressRoute per tenant. The
+	// receiver-side /webhook/{slug} handler is the
+	// consumer; without the CR the Traefik Ingress does not
+	// know to forward the prefix to the receiver Service.
+	stopRouter := h.StartIngressRouteController(ctx, parseDurationEnv("INGRESS_ROUTE_INTERVAL", 0))
+	defer stopRouter()
+
 	go func() {
 		logger.Info("receiver starting", "port", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -504,14 +635,27 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 		return fmt.Errorf("encrypt webhook secret: %w", err)
 	}
 	displayName := getenv("BOOP_HOMELAB_DISPLAY_NAME", tenantID)
-	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", "solo"))
+	// BOOP-260: the homelab tenant seeds on the Power Solo
+	// rung of the plan ladder (internal/store/pricing.go):
+	// boop-medium priority, 30 GB quota, 50 reviews/day.
+	// Before the ladder the seed wrote plan=solo / boop-low
+	// / 10 GB / no daily cap — the cap gap meant the
+	// homelab tenant (and any tenant the operator forgot
+	// to tune) ran uncapped. BOOP_HOMELAB_PLAN and
+	// BOOP_HOMELAB_PRIORITY_CLASS still override for dev
+	// clusters; the limits ride on the resolved spec so
+	// the row matches what docs/pricing.md publishes.
+	plan := store.TenantPlan(getenv("BOOP_HOMELAB_PLAN", string(store.PlanPowerSolo)))
+	spec := store.PlanSpecFor(plan)
 	tenant := store.Tenant{
-		ID:               tenantID,
-		DisplayName:      displayName,
-		Plan:             plan,
-		WebhookSecretEnc: cipher,
-		PriorityClass:    getenv("BOOP_HOMELAB_PRIORITY_CLASS", "boop-low"),
-		StorageQuotaGB:   10,
+		ID:                 tenantID,
+		DisplayName:        displayName,
+		Plan:               spec.Plan,
+		WebhookSecretEnc:   cipher,
+		PriorityClass:      getenv("BOOP_HOMELAB_PRIORITY_CLASS", spec.PriorityClass),
+		StorageQuotaGB:     spec.StorageQuotaGB,
+		DailyReviewLimit:   spec.DailyReviewLimit,
+		MonthlyReviewLimit: spec.MonthlyReviewLimit,
 	}
 	if appIDRaw := os.Getenv("BOOP_HOMELAB_INSTALLATION_ID"); appIDRaw != "" {
 		appID, err := parseInt64(appIDRaw)
@@ -525,7 +669,20 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	if _, err := st.UpsertTenant(ctx, tenant); err != nil {
 		return fmt.Errorf("upsert homelab tenant: %w", err)
 	}
-	logger.Info("homelab tenant seeded", "id", tenantID, "plan", plan, "installation_id_set", tenant.GitHubAppID != nil)
+	// BOOP-270c: seed the homelab tenant's review config
+	// with the current persona (the Boop voice the runner
+	// ships) and the no-op defaults — empty override
+	// documents mean the runner's built-ins win until the
+	// settings pages (BOOP-282/283) change something. The
+	// config row keeps the homelab tenant working through
+	// the BOOP-290 migration window unchanged; a tenant
+	// without a config row is legal (GetTenantConfig
+	// returns the unknown sentinel), the seed just makes
+	// the canonical one explicit.
+	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig(tenantID)); err != nil {
+		return fmt.Errorf("seed homelab tenant config: %w", err)
+	}
+	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "daily_limit", tenant.DailyReviewLimit, "config_seeded", true, "installation_id_set", tenant.GitHubAppID != nil)
 	return nil
 }
 
@@ -575,6 +732,25 @@ func parseInt64(s string) (int64, error) {
 		return 0, fmt.Errorf("empty")
 	}
 	return strconv.ParseInt(s, 10, 64)
+}
+
+// parseInt64List parses a comma-separated list of base-10
+// integers ("4242,9090") into a slice. Blank entries and
+// non-numeric junk are skipped; an empty string returns
+// nil. Used for BOOP_PLATFORM_ADMIN_IDS (BOOP-251d) — the
+// platform-admin GitHub user id allow list.
+func parseInt64List(s string) []int64 {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]int64, 0, len(parts))
+	for _, p := range parts {
+		if n, err := strconv.ParseInt(strings.TrimSpace(p), 10, 64); err == nil && n > 0 {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func parseLevel(s string) slog.Level {

@@ -13,18 +13,34 @@ import (
 )
 
 func newInClusterClient() (kubernetes.Interface, error) {
-	config, err := rest.InClusterConfig()
+	config, err := newRestConfig()
 	if err != nil {
-		if kubeconfig := os.Getenv("KUBECONFIG"); kubeconfig != "" {
-			cfg, kerr := loadKubeconfig(kubeconfig)
-			if kerr != nil {
-				return nil, fmt.Errorf("in-cluster: %w; kubeconfig: %w", err, kerr)
-			}
-			return kubernetes.NewForConfig(cfg)
-		}
-		return nil, fmt.Errorf("in-cluster: %w", err)
+		return nil, err
 	}
 	return kubernetes.NewForConfig(config)
+}
+
+// newRestConfig returns the in-cluster *rest.Config, falling
+// back to KUBECONFIG when running out-of-cluster (tests
+// and a developer's local setup). Used by both the typed
+// client (newInClusterClient) and the dynamic client
+// (BOOP-240, the IngressRoute controller). Centralising the
+// fallback keeps both code paths agreeing on the same source
+// of truth — a developer running the receiver against a
+// local kubeconfig gets the same CRs that the cluster
+// would see in production.
+func newRestConfig() (*rest.Config, error) {
+	if config, err := rest.InClusterConfig(); err == nil {
+		return config, nil
+	} else if kubeconfig := os.Getenv("KUBECONFIG"); kubeconfig != "" {
+		cfg, kerr := loadKubeconfig(kubeconfig)
+		if kerr != nil {
+			return nil, fmt.Errorf("in-cluster: %w; kubeconfig: %w", err, kerr)
+		}
+		return cfg, nil
+	} else {
+		return nil, fmt.Errorf("in-cluster: %w", err)
+	}
 }
 
 // isNotFound reports whether err is a Kubernetes "not found" error of any kind.

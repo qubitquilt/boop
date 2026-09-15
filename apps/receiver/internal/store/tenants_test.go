@@ -523,6 +523,43 @@ func TestLookupTenantByInstallation_Unknown(t *testing.T) {
 	}
 }
 
+// BOOP-240: LookupTenantBySlug resolves a tenant by its id
+// (the same value the URL path /webhook/<slug> references).
+// The handler uses this on every webhook that lands at
+// /webhook/<slug> so the HMAC verify can decrypt the
+// per-tenant secret before any cryptographic check.
+func TestLookupTenantBySlug_RoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanTeam)); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	got, err := s.LookupTenantBySlug(ctx, "acme")
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	if got.ID != "acme" {
+		t.Errorf("id = %q, want acme", got.ID)
+	}
+	if got.DisplayName != "Acme" {
+		t.Errorf("display_name = %q, want Acme", got.DisplayName)
+	}
+}
+
+// BOOP-240: missing slug and empty slug both return
+// ErrUnknownTenant. An empty slug should never match — the
+// column is NOT NULL and a caller that forgets to populate
+// it would otherwise accidentally hit the first row.
+func TestLookupTenantBySlug_Unknown(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.LookupTenantBySlug(context.Background(), "missing"); !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("missing slug: err = %v, want ErrUnknownTenant", err)
+	}
+	if _, err := s.LookupTenantBySlug(context.Background(), ""); !errors.Is(err, ErrUnknownTenant) {
+		t.Errorf("empty slug: err = %v, want ErrUnknownTenant", err)
+	}
+}
+
 // BOOP-212: re-opening the store keeps the schema at v8
 // and preserves tenants + tenant_repos rows. This is the
 // load-bearing idempotency check for the migration.

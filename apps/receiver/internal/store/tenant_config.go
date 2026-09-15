@@ -1,0 +1,579 @@
+package store
+
+// BOOP-270: the per-tenant review configuration the UI
+// edits. One row per tenant in tenant_config; every JSON
+// column is a document the settings pages (BOOP-282/283)
+// own end to end.
+//
+// The store layer treats the JSON documents as opaque
+// bytes: it validates that each column IS JSON on write,
+// but never reaches inside — the shapes are the runner's
+// and the UI's contract. This is the same dumb-by-design
+// boundary the KMS envelopes use (ciphertext in, ciphertext
+// out); a schema change inside `budget` or `persona` is a
+// UI/runner change, not a store migration.
+//
+// Single-field updates (the settings page's per-section
+// save) go through PatchTenantConfigField, which applies an
+// RFC 7396 merge-patch (SQLite json_patch) in one atomic
+// statement and lands an audit_events row with the actor
+// and the old/new diff. Single-object fields merge key-by-
+// key; the array fields (default_lens_set, allowed_repos,
+// custom_lenses) replace wholesale — merge-patch semantics
+// for arrays is replace, which is also what the UI's
+// "save lens set" button means.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// ErrUnknownTenantConfig is the sentinel GetTenantConfig
+// returns when no row matches the tenant. Callers that want
+// defaults for a fresh tenant build one via
+// DefaultTenantConfig and Upsert it.
+var ErrUnknownTenantConfig = errors.New("store: unknown tenant_config")
+
+// TenantConfigField is the closed set of editable fields.
+// The settings API (BOOP-273) routes PATCH bodies by this
+// name; the store maps it to the column.
+type TenantConfigField string
+
+const (
+	FieldPersona         TenantConfigField = "persona"
+	FieldModels          TenantConfigField = "models"
+	FieldDefaultLensSet  TenantConfigField = "default_lens_set"
+	FieldBudget          TenantConfigField = "budget"
+	FieldRunnerImage     TenantConfigField = "runner_image"
+	FieldRunnerResources TenantConfigField = "runner_resources"
+	FieldSetupManifest   TenantConfigField = "setup_manifest"
+	FieldRetention       TenantConfigField = "retention"
+	FieldAllowedRepos    TenantConfigField = "allowed_repos"
+	FieldCustomLenses    TenantConfigField = "custom_lenses"
+)
+
+// tenantConfigFields maps the API field name to the column.
+// Every PATCH path resolves the column from this map — the
+// caller never contributes SQL fragments.
+var tenantConfigFields = map[TenantConfigField]string{
+	FieldPersona:         "persona",
+	FieldModels:          "models",
+	FieldDefaultLensSet:  "default_lens_set",
+	FieldBudget:          "budget",
+	FieldRunnerImage:     "runner_image",
+	FieldRunnerResources: "runner_resources",
+	FieldSetupManifest:   "setup_manifest",
+	FieldRetention:       "retention",
+	FieldAllowedRepos:    "allowed_repos",
+	FieldCustomLenses:    "custom_lenses",
+}
+
+// tenantConfigArrayFields are the columns whose documents
+// must be JSON arrays. Merge-patch replaces arrays whole,
+// but the store still rejects a non-array write so a UI bug
+// cannot turn a lens set into an object and strand the
+// runner's parser.
+var tenantConfigArrayFields = map[TenantConfigField]bool{
+	FieldDefaultLensSet: true,
+	FieldAllowedRepos:   true,
+	FieldCustomLenses:   true,
+}
+
+// TenantConfig is one row of tenant_config. The document
+// fields are json.RawMessage — the store validates JSON on
+// the way in and hands bytes back on the way out. nil on
+// read means the column held SQL NULL (impossible under the
+// NOT NULL defaults, but the type says what it means).
+type TenantConfig struct {
+	TenantID        string
+	Persona         json.RawMessage
+	Models          json.RawMessage
+	DefaultLensSet  []string
+	Budget          json.RawMessage
+	RunnerImage     json.RawMessage
+	RunnerResources json.RawMessage
+	SetupManifest   json.RawMessage
+	Retention       json.RawMessage
+	AllowedRepos    []string
+	CustomLenses    json.RawMessage
+	UpdatedAt       time.Time
+	UpdatedBy       string
+}
+
+// DefaultTenantConfig builds the row a fresh tenant starts
+// from: the Boop persona (the flavor the homelab runner
+// runs today — see
+// apps/k8s/base/runner-config/skills/boop/resources/persona.md),
+// the wildcard repo allowlist, and empty override documents
+// everywhere else so the runner's built-in defaults win
+// until the tenant changes something.
+//
+// The BOOP-270c homelab seed writes exactly this; the
+// settings API (BOOP-273) will offer it for new tenants
+// too.
+func DefaultTenantConfig(tenantID string) TenantConfig {
+	// persona defaults to the Boop voice: the seed lines
+	// mirror the curated pools in persona.md (TL;DR
+	// openers, praise openers, closing emotes). The
+	// runner treats a missing key as "not overridden",
+	// so this document is display + override surface,
+	// not a hard contract.
+	persona := json.RawMessage(`{
+		"name": "Boop",
+		"voice": "friendly pug mascot: playful chrome, precise and terse findings; inline comment bodies stay technical and emoji-free",
+		"signature": "🐾 Boop",
+		"vocabulary": ["sniff", "paws", "treat", "bone", "trots", "ears perked", "wags tail"],
+		"sample_lines": {
+			"tldr_openers": ["Sniff sniff...", "Paws-up, everyone.", "Oh boy, oh boy.", "Ruh-roh.", "*ears perked*"],
+			"praise_openers": ["Who's a good PR?", "Paw-sitively good work.", "This PR is a treat."],
+			"closing_emotes": ["*wags tail*", "*happy pants*", "*nudges with a cold nose*", "*perked ears*", "*stays quiet on the rest*"]
+		}
+	}`)
+	return TenantConfig{
+		TenantID:        tenantID,
+		Persona:         persona,
+		Models:          json.RawMessage(`{}`),
+		DefaultLensSet:  []string{},
+		Budget:          json.RawMessage(`{}`),
+		RunnerImage:     json.RawMessage(`{}`),
+		RunnerResources: json.RawMessage(`{}`),
+		SetupManifest:   json.RawMessage(`{}`),
+		Retention:       json.RawMessage(`{}`),
+		AllowedRepos:    []string{"*"},
+		CustomLenses:    json.RawMessage(`[]`),
+		UpdatedBy:       "system",
+	}
+}
+
+// validateJSON rejects empty or non-JSON bytes for a
+// document column.
+func validateJSON(field TenantConfigField, value json.RawMessage) error {
+	if len(value) == 0 {
+		return fmt.Errorf("store: tenant config field %q: empty document", field)
+	}
+	if !json.Valid(value) {
+		return fmt.Errorf("store: tenant config field %q: invalid JSON", field)
+	}
+	return nil
+}
+
+// validateArray additionally requires the document to be a
+// JSON array.
+func validateArray(field TenantConfigField, value json.RawMessage) error {
+	if err := validateJSON(field, value); err != nil {
+		return err
+	}
+	var arr []any
+	if err := json.Unmarshal(value, &arr); err != nil {
+		return fmt.Errorf("store: tenant config field %q: not a JSON array", field)
+	}
+	return nil
+}
+
+// validate documents a full row before write.
+func (c TenantConfig) validate() error {
+	if c.TenantID == "" {
+		return errors.New("store: tenant config: empty tenant_id")
+	}
+	docs := map[TenantConfigField]json.RawMessage{
+		FieldPersona:         c.Persona,
+		FieldModels:          c.Models,
+		FieldBudget:          c.Budget,
+		FieldRunnerImage:     c.RunnerImage,
+		FieldRunnerResources: c.RunnerResources,
+		FieldSetupManifest:   c.SetupManifest,
+		FieldRetention:       c.Retention,
+		FieldCustomLenses:    c.CustomLenses,
+	}
+	for field, doc := range docs {
+		if err := validateJSON(field, doc); err != nil {
+			return err
+		}
+	}
+	for _, field := range []TenantConfigField{FieldDefaultLensSet, FieldAllowedRepos} {
+		// Normalize a nil slice to an empty array — a nil
+		// slice marshals to `null`, which is a valid JSON
+		// document but not an array, and would strand the
+		// runner's array parser.
+		arr := fieldValue(c, field)
+		if arr == nil {
+			arr = []string{}
+		}
+		encoded, err := json.Marshal(arr)
+		if err != nil {
+			return fmt.Errorf("store: tenant config field %q: encode: %w", field, err)
+		}
+		if err := validateArray(field, encoded); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fieldValue pulls the []string-typed column by field name
+// (the two array columns the TenantConfig struct models as
+// slices rather than RawMessage).
+func fieldValue(c TenantConfig, field TenantConfigField) any {
+	switch field {
+	case FieldDefaultLensSet:
+		return c.DefaultLensSet
+	case FieldAllowedRepos:
+		return c.AllowedRepos
+	default:
+		return nil
+	}
+}
+
+// columnFor resolves the column for a field, rejecting
+// unknown names. The PATCH path's only SQL-fragment source.
+func columnFor(field TenantConfigField) (string, error) {
+	col, ok := tenantConfigFields[field]
+	if !ok {
+		return "", fmt.Errorf("store: tenant config: unknown field %q", field)
+	}
+	return col, nil
+}
+
+// parseStringArray decodes a JSON array-of-strings column.
+func parseStringArray(field TenantConfigField, raw string) ([]string, error) {
+	if raw == "" {
+		return []string{}, nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, fmt.Errorf("store: tenant config field %q: decode array: %w", field, err)
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out, nil
+}
+
+const tenantConfigSelectColumns = `
+	tenant_id, persona, models, default_lens_set, budget,
+	runner_image, runner_resources, setup_manifest, retention,
+	allowed_repos, custom_lenses, updated_at, updated_by
+`
+
+// scanTenantConfig reads one row (the caller has already
+// positioned it via QueryRow).
+func scanTenantConfig(row *sql.Row) (TenantConfig, error) {
+	var (
+		c         TenantConfig
+		persona   string
+		models    string
+		lensSet   string
+		budget    string
+		image     string
+		resources string
+		manifest  string
+		retention string
+		allowed   string
+		lenses    string
+		updatedAt string
+	)
+	if err := row.Scan(
+		&c.TenantID, &persona, &models, &lensSet, &budget,
+		&image, &resources, &manifest, &retention,
+		&allowed, &lenses, &updatedAt, &c.UpdatedBy,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return TenantConfig{}, ErrUnknownTenantConfig
+		}
+		return TenantConfig{}, fmt.Errorf("store: scan tenant config: %w", err)
+	}
+	c.Persona = json.RawMessage(persona)
+	c.Models = json.RawMessage(models)
+	c.Budget = json.RawMessage(budget)
+	c.RunnerImage = json.RawMessage(image)
+	c.RunnerResources = json.RawMessage(resources)
+	c.SetupManifest = json.RawMessage(manifest)
+	c.Retention = json.RawMessage(retention)
+	c.CustomLenses = json.RawMessage(lenses)
+	var err error
+	if c.DefaultLensSet, err = parseStringArray(FieldDefaultLensSet, lensSet); err != nil {
+		return TenantConfig{}, err
+	}
+	if c.AllowedRepos, err = parseStringArray(FieldAllowedRepos, allowed); err != nil {
+		return TenantConfig{}, err
+	}
+	if t, err := time.Parse(time.RFC3339Nano, updatedAt); err == nil {
+		c.UpdatedAt = t
+	} else {
+		return TenantConfig{}, fmt.Errorf("store: parse tenant config updated_at: %w", err)
+	}
+	return c, nil
+}
+
+// GetTenantConfig returns the config row for the tenant, or
+// ErrUnknownTenantConfig when none exists (the tenant may
+// exist without a config row — BOOP-210 tenants predate the
+// table).
+func (s *Store) GetTenantConfig(ctx context.Context, tenantID string) (TenantConfig, error) {
+	if tenantID == "" {
+		return TenantConfig{}, errors.New("store: GetTenantConfig: empty tenant_id")
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT `+tenantConfigSelectColumns+`
+		FROM tenant_config WHERE tenant_id = ?
+	`, tenantID)
+	return scanTenantConfig(row)
+}
+
+// UpsertTenantConfig writes the full row keyed by tenant_id.
+// On conflict every document column is replaced — this is
+// the "save the whole settings page" path;
+// PatchTenantConfigField is the per-field path. The caller
+// supplies updated_at implicitly (stamped here) and the
+// actor in UpdatedBy.
+func (s *Store) UpsertTenantConfig(ctx context.Context, c TenantConfig) (TenantConfig, error) {
+	if err := c.validate(); err != nil {
+		return TenantConfig{}, err
+	}
+	now := time.Now().UTC()
+	if c.UpdatedBy == "" {
+		c.UpdatedBy = "system"
+	}
+	lensSet, _ := json.Marshal(c.DefaultLensSet)
+	allowed, _ := json.Marshal(c.AllowedRepos)
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenant_config (
+			tenant_id, persona, models, default_lens_set, budget,
+			runner_image, runner_resources, setup_manifest, retention,
+			allowed_repos, custom_lenses, updated_at, updated_by
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id) DO UPDATE SET
+			persona          = excluded.persona,
+			models           = excluded.models,
+			default_lens_set = excluded.default_lens_set,
+			budget           = excluded.budget,
+			runner_image     = excluded.runner_image,
+			runner_resources = excluded.runner_resources,
+			setup_manifest   = excluded.setup_manifest,
+			retention        = excluded.retention,
+			allowed_repos    = excluded.allowed_repos,
+			custom_lenses    = excluded.custom_lenses,
+			updated_at       = excluded.updated_at,
+			updated_by       = excluded.updated_by
+	`,
+		c.TenantID, string(c.Persona), string(c.Models), string(lensSet), string(c.Budget),
+		string(c.RunnerImage), string(c.RunnerResources), string(c.SetupManifest), string(c.Retention),
+		string(allowed), string(c.CustomLenses),
+		now.Format(time.RFC3339Nano), c.UpdatedBy,
+	)
+	if err != nil {
+		return TenantConfig{}, fmt.Errorf("store: upsert tenant config: %w", err)
+	}
+	return s.GetTenantConfig(ctx, c.TenantID)
+}
+
+// PatchTenantConfigField applies a single-field update from
+// the UI: an RFC 7396 merge-patch of `value` into the
+// field's document, in one atomic statement (INSERT ...
+// ON CONFLICT DO UPDATE ... json_patch) so a concurrent
+// PATCH on a different field never loses a write. Object
+// fields merge key-by-key; the array fields replace whole
+// (merge-patch semantics for arrays), which matches the
+// UI's "save this list" gesture.
+//
+// The row is created from the table defaults when the
+// tenant has no config yet — a PATCH is never lost to a
+// missing row. The tenants FK rejects patches for unknown
+// tenants (foreign_keys pragma is on).
+//
+// The update lands an audit_events row
+// (`config.<field>.update`) with the actor, the old/new
+// diff (RFC 6902 patch ops describing the field-state
+// delta), and the request IP. An audit failure fails the
+// call: a config mutation without its audit row is the
+// exact gap the compliance view exists to catch, and the
+// merge-patch is idempotent so the caller's retry is safe.
+func (s *Store) PatchTenantConfigField(ctx context.Context, tenantID string, field TenantConfigField, value json.RawMessage, actor, ip string) (TenantConfig, error) {
+	if tenantID == "" {
+		return TenantConfig{}, errors.New("store: PatchTenantConfigField: empty tenant_id")
+	}
+	if actor == "" {
+		return TenantConfig{}, errors.New("store: PatchTenantConfigField: empty actor")
+	}
+	col, err := columnFor(field)
+	if err != nil {
+		return TenantConfig{}, err
+	}
+	if tenantConfigArrayFields[field] {
+		if err := validateArray(field, value); err != nil {
+			return TenantConfig{}, err
+		}
+	} else {
+		if err := validateJSON(field, value); err != nil {
+			return TenantConfig{}, err
+		}
+	}
+
+	// The old document for the audit diff. A missing row
+	// patches from the table defaults, so the audit "old"
+	// is the default document (or null for a brand-new
+	// row — recorded as null, which is the truth).
+	var old sql.NullString
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT `+col+` FROM tenant_config WHERE tenant_id = ?`, tenantID,
+	).Scan(&old); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return TenantConfig{}, fmt.Errorf("store: patch tenant config: read old: %w", err)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenant_config (tenant_id, `+col+`, updated_at, updated_by)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(tenant_id) DO UPDATE SET
+			`+col+` = json_patch(`+col+`, excluded.`+col+`),
+			updated_at = excluded.updated_at,
+			updated_by = excluded.updated_by
+	`, tenantID, string(value), now, actor); err != nil {
+		return TenantConfig{}, fmt.Errorf("store: patch tenant config: %w", err)
+	}
+
+	newValue := old
+	// Re-read the patched column for the audit's "new"
+	// side. The merge may have rewritten more of the
+	// document than the patch carried (nested merges), so
+	// the diff records reality, not the request.
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT `+col+` FROM tenant_config WHERE tenant_id = ?`, tenantID,
+	).Scan(&newValue); err != nil {
+		return TenantConfig{}, fmt.Errorf("store: patch tenant config: read new: %w", err)
+	}
+	// Build the RFC 6902 patch between old and new. A
+	// missing prior row audits "old": null and the diff is
+	// a single add of the new value at the field root.
+	var oldRaw json.RawMessage
+	if old.Valid {
+		oldRaw = json.RawMessage(old.String)
+	}
+	diff := diffRFC6902(oldRaw, json.RawMessage(newValue.String))
+	if _, err := s.RecordAuditEvent(ctx, AuditEvent{
+		Action:   "config." + string(field) + ".update",
+		Actor:    actor,
+		TargetID: tenantID,
+		Details: MarshalDetails(map[string]any{
+			"field": string(field),
+			"patch": diff,
+			"ip":    ip,
+		}),
+	}); err != nil {
+		return TenantConfig{}, fmt.Errorf("store: patch tenant config: audit: %w", err)
+	}
+	return s.GetTenantConfig(ctx, tenantID)
+}
+
+// diffRFC6902 produces an RFC 6902 patch list describing the
+// change from old to new. Object keys are recursed; arrays
+// are replaced wholesale (the UI's array semantics are
+// "save this list", not a series of add/remove operations).
+// Empty old + non-empty new collapses to a single add of
+// the new value at the root path.
+func diffRFC6902(oldRaw, newRaw json.RawMessage) []map[string]any {
+	if string(oldRaw) == string(newRaw) {
+		return nil
+	}
+	var oldDoc, newDoc any
+	if len(oldRaw) > 0 {
+		_ = json.Unmarshal(oldRaw, &oldDoc)
+	}
+	if len(newRaw) > 0 {
+		_ = json.Unmarshal(newRaw, &newDoc)
+	}
+	var ops []map[string]any
+	walkDiff("", oldDoc, newDoc, &ops)
+	if oldDoc == nil && len(newRaw) > 0 {
+		// No prior row: surface the whole new value as one
+		// add so the audit viewer sees what was written.
+		return []map[string]any{{
+			"op":    "add",
+			"path":  "",
+			"value": json.RawMessage(newRaw),
+		}}
+	}
+	return ops
+}
+
+// walkDiff is the RFC 6902 walker. The path convention
+// matches the spec: "/" separates segments, "~0" / "~1"
+// escape the value-bearing chars. Arrays are replaced
+// wholesale because the underlying merge-patch replaces
+// arrays; per-element ops would mislead.
+func walkDiff(path string, oldDoc, newDoc any, ops *[]map[string]any) {
+	if equalJSONValue(oldDoc, newDoc) {
+		return
+	}
+	oldMap, oldOK := oldDoc.(map[string]any)
+	newMap, newOK := newDoc.(map[string]any)
+	if oldOK && newOK {
+		for k, oldV := range oldMap {
+			newV, present := newMap[k]
+			if !present {
+				*ops = append(*ops, map[string]any{"op": "remove", "path": joinDiffPath(path, k)})
+				continue
+			}
+			walkDiff(joinDiffPath(path, k), oldV, newV, ops)
+		}
+		for k, newV := range newMap {
+			if _, present := oldMap[k]; !present {
+				val, err := json.Marshal(newV)
+				if err != nil {
+					val = []byte("null")
+				}
+				*ops = append(*ops, map[string]any{"op": "add", "path": joinDiffPath(path, k), "value": json.RawMessage(val)})
+			}
+		}
+		return
+	}
+	val, err := json.Marshal(newDoc)
+	if err != nil {
+		val = []byte("null")
+	}
+	*ops = append(*ops, map[string]any{"op": "replace", "path": path, "value": json.RawMessage(val)})
+}
+
+// joinDiffPath returns the RFC 6901 path formed by appending
+// segment to base (with "/" between). The base "/" + segment
+// short-circuit avoids a double slash for the root.
+func joinDiffPath(base, segment string) string {
+	if base == "" {
+		return "/" + escapeDiffSegment(segment)
+	}
+	if base == "/" {
+		return "/" + escapeDiffSegment(segment)
+	}
+	return base + "/" + escapeDiffSegment(segment)
+}
+
+// escapeDiffSegment applies the two RFC 6901 escapes (~ and
+// "/"), with ~ escaped first so "~1" → "~01" doesn't
+// reverse-trip the second pass.
+func escapeDiffSegment(s string) string {
+	r := ""
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '~' {
+			r += "~0"
+		} else if c == '/' {
+			r += "~1"
+		} else {
+			r += string(c)
+		}
+	}
+	return r
+}
+
+// equalJSONValue marshals both sides and compares the bytes
+// — a robust equality check that handles map / array / scalar
+// types uniformly without reflect.
+func equalJSONValue(a, b any) bool {
+	ab, _ := json.Marshal(a)
+	bb, _ := json.Marshal(b)
+	return string(ab) == string(bb)
+}

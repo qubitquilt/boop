@@ -32,8 +32,9 @@ import (
 	"golang.org/x/time/rate"
 	"k8s.io/client-go/kubernetes"
 
-boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/artifacts"
+	"github.com/michaelruelas/boop-receiver/internal/auth"
+	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
@@ -82,6 +83,15 @@ type Config struct {
 	DBPath              string        // sqlite path; empty disables the data layer (legacy mode)
 	RunnerToken         string        // BOOP-213: legacy shared secret for the runner's POST endpoints. Deprecated — JobTokenSecret replaces it for per-Job tokens. Empty + JobTokenSecret empty rejects all runner posts.
 	JobTokenSecret      string        // BOOP-213: HMAC secret for mintJobToken / validateJobToken. The receiver refuses to start if this is unset; main.go maps BOOP_JOB_TOKEN_SECRET into it. Rotated independently of WebhookSecret.
+	// BOOP-241 / BOOP-250: the HS256 session-JWT
+	// signer shared with /auth/tenant/<slug>/callback.
+	// main.go builds one auth.SessionManager from
+	// BOOP_SESSION_JWT_SECRET and injects it here and
+	// into the auth routes; the receiver refuses to
+	// start without it. Kept separate from
+	// JobTokenSecret so a session rotation does not
+	// invalidate runner auth and vice versa.
+	Sessions *auth.SessionManager
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
 	// KMSProvider is the envelope-encryption provider used
 	// to decrypt per-tenant webhook secrets stored in
@@ -206,6 +216,15 @@ type Handler struct {
 	kube     kubernetes.Interface
 	ghClient ghClientAPI
 	store    *store.Store // may be nil; nil disables the data layer (legacy mode)
+	// sessions mints the BOOP-241 / BOOP-250 session
+	// JWTs. Must be the same instance the auth package's
+	// handlers + middleware hold: the logout revocation
+	// list lives in the manager, so a logout only bites
+	// tokens minted and verified through this pointer.
+	// main.go injects one shared manager; nil disables
+	// the session-mint path (reachable only in tests that
+	// build a Handler by hand).
+	sessions *auth.SessionManager
 	// kmsProvider decrypts the per-tenant webhook secret
 	// for every incoming webhook that resolves to a known
 	// tenant. nil disables the tenant-aware path (the
@@ -261,6 +280,21 @@ type Handler struct {
 	// nil-safe so older deployments that have not yet
 	// wired BOOP-220/221 still boot.
 	artifactsClient *artifacts.Client
+
+	// BOOP-274: per-user feedback rate limiter + per-
+	// tenant on-demand review rate limiter. Both
+	// run as keyed maps of *rate.Limiter so a flood
+	// from one user / one tenant cannot starve the
+	// others. The feedback key is the GitHub user
+	// id from the session JWT; the on-demand review
+	// key is the tenant id. Limiters are stored by
+	// pointer so the Allow() call costs one mutex
+	// acquisition per request — the alternative
+	// (rate.Reserve) is heavier and we don't need it.
+	feedbackLimiters       map[int64]*rate.Limiter
+	feedbackLimitersMu     sync.Mutex
+	onDemandReviewLimiters map[string]*rate.Limiter
+	onDemandReviewMu       sync.Mutex
 }
 
 // consecutiveFallbackAlertAt is the threshold at which the
@@ -336,6 +370,13 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 	if cfg.KMSProvider == nil {
 		return nil, fmt.Errorf("KMSProvider is required (set BOOP_KMS_PROVIDER=noop or wire a real provider)")
 	}
+	// BOOP-241 / BOOP-250: the shared session manager is
+	// required — the install flow mints a session JWT on
+	// every `installation.created`, and it must be the
+	// same manager the auth middleware verifies against.
+	if cfg.Sessions == nil {
+		return nil, fmt.Errorf("Sessions is required (build auth.NewSessionManager from BOOP_SESSION_JWT_SECRET)")
+	}
 	// 20 req/s sustained, 40 burst. The receiver is one
 	// replica, so a single rate limiter covers the whole
 	// process. The values are sized for a healthy steady state
@@ -348,6 +389,7 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		kube:        kube,
 		ghClient:    ghClient,
 		kmsProvider: cfg.KMSProvider,
+		sessions:    cfg.Sessions,
 		dedup:       newDeliveryDedup(4096),
 		limiter:     limiter,
 		// BOOP-221: build the RustFS client from the
@@ -363,6 +405,16 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 			Bucket:    cfg.RustFSBucket,
 			Region:    "us-east-1",
 		}),
+		// BOOP-274b/c: per-user feedback rate limiter +
+		// per-tenant on-demand review rate limiter.
+		// Both maps must be non-nil before the first
+		// POST lands; the handlers lazy-create entries
+		// on a miss but write into the map directly,
+		// so a nil map panics with "assignment to entry
+		// in nil map". Initialised here so production
+		// never hits that path.
+		feedbackLimiters:       make(map[int64]*rate.Limiter),
+		onDemandReviewLimiters: make(map[string]*rate.Limiter),
 	}
 	if cfg.DBPath != "" {
 		s, err := store.Open(cfg.DBPath)
@@ -441,6 +493,56 @@ const (
 )
 
 func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
+	h.handleWebhookWithSlug(w, r, "")
+}
+
+// HandleTenantWebhook is the BOOP-240 per-tenant webhook
+// entry point. The Traefik IngressRoute routes every
+// /webhook/<slug> prefix here; the slug in the path is the
+// canonical tenant id the controller provisioned for the
+// tenant row. Resolving the tenant by slug before HMAC
+// verify means the receiver can decrypt the per-tenant
+// webhook secret without first trusting the X-GitHub-
+// Installation-ID header (a hostile proxy could forge
+// that). A missing or unknown slug is a 404 — we do not
+// fall through to the legacy single-App path; that lives
+// under /webhook/legacy for the duration of the migration
+// (BOOP-240d, BOOP-241e).
+func (h *Handler) HandleTenantWebhook(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if slug == "" {
+		// Path pattern requires {slug}, so an empty
+		// value is a routing bug, not a hostile
+		// request. 404 keeps the surface honest.
+		http.Error(w, "tenant slug required", http.StatusNotFound)
+		return
+	}
+	h.handleWebhookWithSlug(w, r, slug)
+}
+
+// handleWebhookWithSlug is the shared webhook pipeline
+// (BOOP-240 + BOOP-212 + QUB-113 + M3 + M4). The slug
+// argument selects the resolution path:
+//
+//   - slug == "": legacy /webhook/legacy path. The tenant
+//     is resolved from the body's installation.id after
+//     HMAC; no tenant match falls through to
+//     cfg.WebhookSecret when BOOP_KEEP_LEGACY_WEBHOOK_SECRET
+//     is on. This is the pre-BOOP-240 behavior.
+//   - slug != "": BOOP-240 per-tenant path. The tenant is
+//     resolved from the slug first; if no tenant matches
+//     the slug, the request is rejected with 404 before
+//     any cryptographic work happens. The HMAC secret
+//     comes from the slug's tenant row, never from the
+//     env-var fallback — a per-tenant App can never
+//     accidentally verify against the homelab secret.
+//
+// The split is the load-bearing change: the per-tenant
+// path trusts the URL prefix, not the body envelope, so
+// the verify secret is correctly scoped before the
+// HMAC check. A failure to find a slug → 404; a failure
+// to find a tenant in the legacy path → legacy fallback.
+func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, slug string) {
 	ctx, cancel := context.WithTimeout(r.Context(), webhookTimeout)
 	defer cancel()
 	deliveryID := r.Header.Get("X-GitHub-Delivery")
@@ -468,46 +570,67 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	// BOOP-212: tenant-aware HMAC verify. We resolve the
-	// installation id from the header (or fall back to the
-	// body's installation.id field) and look up the matching
-	// tenant in the store. If found, we decrypt its
-	// webhook_secret_enc via the KMS provider and verify
-	// with the plaintext. If no tenant matches, we fall
-	// back to cfg.WebhookSecret — the legacy path that keeps
-	// the homelab App working between BOOP-210 landing and
-	// the homelab-tenant seed catching up.
-	//
-	// resolveInstallationID runs against the body but only
-	// parses the envelope's installation.id field; a parse
-	// failure here is not a body-shape error but a
-	// "GitHub did not send an installation id" condition,
-	// which we treat the same as no tenant match.
+	// resolveInstallationID is body-bound: it pulls
+	// installation.id from the GitHub payload (or the
+	// X-GitHub-Installation-ID header a proxy may inject).
+	// We need it for the legacy path and for the audit
+	// log on the per-tenant path. A parse failure is
+	// 400 on the legacy path (we need it to look up the
+	// tenant) and 400 on the per-tenant path (a hostile
+	// body shouldn't get a free ack).
 	installationID, err := resolveInstallationID(r.Header.Get("X-GitHub-Installation-ID"), body)
 	if err != nil {
-		h.logger.Warn("invalid installation id", "delivery", deliveryID, "err", err)
+		h.logger.Warn("invalid installation id", "delivery", deliveryID, "slug", slug, "err", err)
 		http.Error(w, "invalid installation id", http.StatusBadRequest)
 		return
 	}
-	verifySecret, tenantID, lookupOK := h.resolveVerifySecret(ctx, installationID)
-	if !lookupOK {
-		// No tenant match. The migration window path is
-		// the legacy cfg.WebhookSecret (the homelab App
-		// before the homelab-tenant seed has run, or
-		// future legacy installs). main.go flips this
-		// off via BOOP_KEEP_LEGACY_WEBHOOK_SECRET on
-		// the rollout day; an empty legacy secret then
-		// fails closed below.
-		if h.cfg.WebhookSecret == "" {
-			h.logger.Warn("no verify secret", "delivery", deliveryID, "installation", installationID)
-			http.Error(w, "no verify secret", http.StatusUnauthorized)
+
+	// BOOP-240: slug-first resolve. When the slug is
+	// set (the /webhook/<slug> path), we resolve the
+	// tenant by id before HMAC. A missing tenant is a
+	// 404 — the receiver does not silently fall through
+	// to a different secret, because that would let a
+	// unknown slug verify against whatever the legacy
+	// path holds, which is exactly the cross-tenant
+	// confusion the routing is here to prevent.
+	var (
+		verifySecret string
+		tenantID     string
+		lookupOK     bool
+	)
+	if slug != "" {
+		secret, id, ok := h.resolveVerifySecretBySlug(ctx, slug)
+		if !ok {
+			h.logger.Warn("unknown tenant slug", "delivery", deliveryID, "slug", slug)
+			http.Error(w, "unknown tenant", http.StatusNotFound)
 			return
 		}
-		verifySecret = h.cfg.WebhookSecret
-		tenantID = ""
+		verifySecret, tenantID, lookupOK = secret, id, true
+	} else {
+		verifySecret, tenantID, lookupOK = h.resolveVerifySecret(ctx, installationID)
+		if !lookupOK {
+			// No tenant match. The migration
+			// window path is the legacy
+			// cfg.WebhookSecret (the homelab
+			// App before the homelab-tenant
+			// seed has run, or future legacy
+			// installs). main.go flips this
+			// off via BOOP_KEEP_LEGACY_WEBHOOK_SECRET
+			// on the rollout day; an empty
+			// legacy secret then fails
+			// closed below.
+			if h.cfg.WebhookSecret == "" {
+				h.logger.Warn("no verify secret", "delivery", deliveryID, "installation", installationID)
+				http.Error(w, "no verify secret", http.StatusUnauthorized)
+				return
+			}
+			verifySecret = h.cfg.WebhookSecret
+			tenantID = ""
+		}
 	}
+
 	if !verifySignature(sig, body, verifySecret) {
-		h.logger.Warn("invalid signature", "delivery", deliveryID, "installation", installationID, "tenant", tenantID)
+		h.logger.Warn("invalid signature", "delivery", deliveryID, "installation", installationID, "tenant", tenantID, "slug", slug)
 		// QUB-113: HMAC verification ledger. Every
 		// verification attempt — pass or fail — lands
 		// in audit_events so a future compliance audit
@@ -529,8 +652,9 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 					"event":           event,
 					"has_sig":         sig != "",
 					"tenant":          tenantID,
+					"slug":            slug,
 					"installation":    installationID,
-					"legacy_fallback": !lookupOK,
+					"legacy_fallback": slug == "" && !lookupOK,
 				}),
 			}); err != nil {
 				// Non-fatal: a failed audit row does
@@ -545,10 +669,11 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	// fail (legitimate traffic is bounded by GitHub's
 	// delivery rate), so the audit table stays small
 	// and the row is cheap. Stored with the actor as
-	// "github-webhook" — the BOOP-212 tenant lookup
-	// runs in resolveVerifySecret above and the result
-	// is captured in the details column for an
-	// operator's audit-trail walk.
+	// "github-webhook" — the BOOP-240 / BOOP-212
+	// tenant lookup runs in resolveVerifySecret
+	// above and the result is captured in the
+	// details column for an operator's audit-trail
+	// walk.
 	if h.store != nil {
 		if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 			Action:   "webhook.hmac.pass",
@@ -557,8 +682,9 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 			Details: store.MarshalDetails(map[string]any{
 				"event":           event,
 				"tenant":          tenantID,
+				"slug":            slug,
 				"installation":    installationID,
-				"legacy_fallback": !lookupOK,
+				"legacy_fallback": slug == "" && !lookupOK,
 			}),
 		}); err != nil {
 			h.logger.Warn("hmac pass audit", "err", err)
@@ -580,13 +706,98 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 
 	switch event {
 	case "pull_request":
-		h.handlePullRequest(ctx, w, deliveryID, installationID, body)
+		// BOOP-272: tenantID flows in so the tracked_prs
+		// upsert can attribute the PR even on actions the
+		// review pipeline ignores.
+		h.handlePullRequest(ctx, w, deliveryID, installationID, tenantID, body)
 	case "issue_comment":
 		h.handleIssueComment(ctx, w, deliveryID, installationID, body)
+	case "installation", "installation_repositories":
+		// BOOP-241: per-tenant GitHub App onboarding.
+		// The slug-first resolve above already matched
+		// this delivery to a tenant row; the HMAC
+		// verify ran against the tenant's decrypted
+		// webhook secret. The handler creates the
+		// tenant row if it does not yet exist (a fresh
+		// install), upserts the admin membership,
+		// runs OnboardTenantRepo for each repo, and
+		// replies with X-Boop-Session-Setup on
+		// `installation.created` so the installer's
+		// browser can land on /t/<slug>/home
+		// authenticated.
+		//
+		// The legacy /webhook/legacy path never
+		// reaches this switch — it lands in
+		// handleWebhookWithSlug with slug="" and the
+		// same `installation` event falls through to
+		// the ignored-event ack (the homelab App is
+		// pre-BOOP-241 and has its own onboarding
+		// story).
+		h.handleInstallation(ctx, w, deliveryID, slug, tenantID, body)
 	default:
 		h.logger.Debug("ignored event", "delivery", deliveryID, "event", event)
 		writeAck(w, "ignored", "event not handled", deliveryID)
 	}
+}
+
+// trackedPRStateFromPayload maps the pull_request payload's
+// (action, state, merged) triple to the tracked_prs state
+// enum. GitHub fires `closed` for both a plain close and a
+// merge; `merged` is the discriminator. Anything else
+// (opened, synchronize, reopened, edited…) is `open`.
+func trackedPRStateFromPayload(action, state string, merged bool) store.TrackedPRState {
+	switch {
+	case action == "closed" && merged:
+		return store.PRStateMerged
+	case action == "closed":
+		return store.PRStateClosed
+	case state == "merged":
+		return store.PRStateMerged
+	case state == "closed":
+		return store.PRStateClosed
+	default:
+		return store.PRStateOpen
+	}
+}
+
+// resolveVerifySecretBySlug is the BOOP-240 slug-first
+// variant of resolveVerifySecret. The lookup hits the
+// tenants.id primary key (an O(1) read) so the per-webhook
+// overhead is negligible. A missing tenant is treated as a
+// routing miss (lookupOK=false), not as "fall through to
+// the env-var secret" — the per-tenant path never falls
+// through, by design.
+//
+// The returned tuple matches resolveVerifySecret's
+// shape so callers can use either helper without
+// reshaping.
+func (h *Handler) resolveVerifySecretBySlug(ctx context.Context, slug string) (secret, tenantID string, lookupOK bool) {
+	if h.store == nil || h.kmsProvider == nil {
+		return "", "", false
+	}
+	tenant, err := h.store.LookupTenantBySlug(ctx, slug)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant lookup by slug failed", "slug", slug, "err", err)
+		}
+		return "", "", false
+	}
+	if len(tenant.WebhookSecretEnc) == 0 {
+		// Same shape as resolveVerifySecret: a
+		// tenant row exists but the encrypted
+		// secret is missing. Logged at Warn so an
+		// operator notices (the seed path is the
+		// only writer and writes both atomically;
+		// a missing blob is operator error).
+		h.logger.Warn("tenant has no webhook secret", "tenant", tenant.ID, "slug", slug)
+		return "", tenant.ID, false
+	}
+	plaintext, err := h.kmsProvider.Decrypt(ctx, tenant.WebhookSecretEnc)
+	if err != nil {
+		h.logger.Warn("tenant secret decrypt failed", "tenant", tenant.ID, "err", err)
+		return "", tenant.ID, false
+	}
+	return string(plaintext), tenant.ID, true
 }
 
 // resolveVerifySecret returns the plaintext secret to use
@@ -649,12 +860,40 @@ func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64)
 	return string(plaintext), tenant.ID, true
 }
 
-func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, body []byte) {
+func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, tenantID string, body []byte) {
 	pr, err := parsePullRequest(body)
 	if err != nil {
 		h.logger.Warn("parse pull_request", "delivery", delivery, "err", err)
 		http.Error(w, "parse pull_request", http.StatusBadRequest)
 		return
+	}
+	// BOOP-272: track the PR before any gate. Every
+	// pull_request event lands here regardless of action,
+	// label, or tenant pause — the PRs feed (BOOP-285b)
+	// wants the row whether or not a review was triggered.
+	// A reviewable action then flows on to the review
+	// pipeline below; the upsert never touches
+	// review_status (that is MarkPRReviewStatus's column).
+	// Unknown-tenant deliveries (legacy path, no slug
+	// match) have no tenant to attribute and stay
+	// untracked.
+	if tenantID != "" && h.store != nil {
+		if _, err := h.store.UpsertTrackedPR(ctx, store.TrackedPR{
+			TenantID:     tenantID,
+			Owner:        pr.Owner,
+			Repo:         pr.Repo,
+			PRNumber:     pr.Number,
+			HeadSHA:      pr.HeadSHA,
+			BaseSHA:      pr.BaseSHA,
+			AuthorLogin:  pr.AuthorLogin,
+			AuthorUserID: pr.AuthorUserID,
+			Title:        pr.Title,
+			State:        trackedPRStateFromPayload(pr.Action, pr.PRState, pr.Merged),
+		}); err != nil {
+			// Non-fatal: the PR feed lags, the review
+			// pipeline must not. Log and continue.
+			h.logger.Warn("track pr", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "err", err)
+		}
 	}
 	if !isReviewableAction(pr.Action) {
 		h.logger.Debug("ignored action", "delivery", delivery, "action", pr.Action)
@@ -693,7 +932,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// PATCH (BOOP_STATUS_COMMENT_ID is passed as 0).
 	// QUB-114: pull_request-driven runs use the status-comment
 	// surface (default behavior). noStatusComment=false.
-	h.submitJob(ctx, w, delivery, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, previousHeadSHA, fmt.Sprintf("pull_request.%s", pr.Action), 0, 0, "", installationID, reviewNumber, pr.Labels, false)
+	h.submitJob(ctx, w, delivery, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, previousHeadSHA, fmt.Sprintf("pull_request.%s", pr.Action), 0, 0, "", pr.AuthorUserID, installationID, reviewNumber, pr.Labels, false)
 }
 
 func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, body []byte) {
@@ -787,7 +1026,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	// (it receives an empty BOOP_STATUS_COMMENT_ID). The sender
 	// login is forwarded via BOOP_SENDER_LOGIN so the runner can
 	// render the "Triggered by @user" line.
-	jobCreated, submitErr := h.submitJob(ctx, w, delivery, ic.Owner, ic.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, previousHeadSHA, fmt.Sprintf("issue_comment.by=%s", ic.SenderLogin), ic.CommentID, 0, ic.SenderLogin, installationID, reviewNumber, nil, true)
+	jobCreated, submitErr := h.submitJob(ctx, w, delivery, ic.Owner, ic.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, previousHeadSHA, fmt.Sprintf("issue_comment.by=%s", ic.SenderLogin), ic.CommentID, 0, ic.SenderLogin, ic.SenderID, installationID, reviewNumber, nil, true)
 	if submitErr != nil || !jobCreated {
 		return
 	}
@@ -866,36 +1105,77 @@ func renderStatusBody(stage, sha, by string, reviewNumber int) string {
 	return fmt.Sprintf("boop status: %s", stage)
 }
 
-// claimJobSlot checks whether a Job already exists for this head SHA.
-// Returns (true, "") when the caller may create a job.
-// Returns (false, status) when the caller must skip: status is
-// "active", "succeeded", or "error". On "active"/"succeeded" it writes
-// a duplicate ack. On kube errors it writes a 500 and status "error".
-// A failed job is deleted so a fresh one can be created.
-func (h *Handler) claimJobSlot(ctx context.Context, delivery, owner, repo string, number int, headSHA string, w http.ResponseWriter) (bool, string) {
-	jobName := store.BuildJobName(owner, repo, number, headSHA)
+// jobSlotStatus is the result of checkJobSlot — a
+// non-writing job-existence probe. The webhook path
+// and the on-demand POST both call it; only the
+// webhook path then writes a duplicate ack on top.
+type jobSlotStatus int
+
+const (
+	jobSlotClaimable jobSlotStatus = iota
+	jobSlotActive                     // a Job exists and is still running
+	jobSlotSucceeded                  // a Job exists and finished successfully
+	jobSlotFailed                     // a Job exists in failed state (deletes + claims)
+	jobSlotError                      // a kube read error — caller renders 500
+)
+
+// checkJobSlot probes the K8s namespace for an
+// existing Job with this head SHA's name. It never
+// writes to ResponseWriter; both the webhook path
+// (which renders the `{"status":"duplicate",...}`
+// ack) and the on-demand POST (which renders a JSON
+// 409) call this first and decide their own
+// response.
+func (h *Handler) checkJobSlot(ctx context.Context, jobName string) jobSlotStatus {
 	jobStatus, err := h.jobStatus(ctx, jobName)
 	if err != nil {
-		h.logger.Error("check job", "delivery", delivery, "job", jobName, "err", err)
-		http.Error(w, "kube error", http.StatusInternalServerError)
-		return false, "error"
+		return jobSlotError
 	}
 	switch jobStatus {
 	case "active":
+		return jobSlotActive
+	case "succeeded":
+		return jobSlotSucceeded
+	case "failed":
+		// A failed Job is replaced by a fresh one;
+		// delete the dead row so the new Job can
+		// claim the name. Best-effort; if the delete
+		// fails the createJob call below will surface
+		// an AlreadyExists duplicate which the
+		// caller maps to its own wire shape.
+		_ = h.deleteJob(ctx, jobName)
+		return jobSlotClaimable
+	}
+	return jobSlotClaimable
+}
+
+// claimJobSlot checks whether a Job already exists
+// for this head SHA. Returns (true, "") when the
+// caller may create a job; (false, status) when the
+// caller must skip. Status is "active", "succeeded",
+// or "error". On "active"/"succeeded" it writes a
+// duplicate ack. On kube errors it writes a 500 and
+// status "error". A failed job is deleted so a fresh
+// one can be created.
+//
+// New callers (the BOOP-274c on-demand POST) prefer
+// checkJobSlot + their own response shape; this
+// wrapper stays for the webhook path's existing tests.
+func (h *Handler) claimJobSlot(ctx context.Context, delivery, owner, repo string, number int, headSHA string, w http.ResponseWriter) (bool, string) {
+	jobName := store.BuildJobName(owner, repo, number, headSHA)
+	switch h.checkJobSlot(ctx, jobName) {
+	case jobSlotActive:
 		h.logger.Info("duplicate delivery, job still active", "delivery", delivery, "job", jobName)
 		writeAck(w, "duplicate", jobName, delivery)
 		return false, "active"
-	case "succeeded":
+	case jobSlotSucceeded:
 		h.logger.Info("duplicate delivery, job already succeeded", "delivery", delivery, "job", jobName)
 		writeAck(w, "duplicate", jobName, delivery)
 		return false, "succeeded"
-	case "failed":
-		h.logger.Info("replacing failed job", "delivery", delivery, "job", jobName)
-		if err := h.deleteJob(ctx, jobName); err != nil && !isNotFound(err) {
-			h.logger.Error("delete failed job", "delivery", delivery, "job", jobName, "err", err)
-			http.Error(w, "kube error", http.StatusInternalServerError)
-			return false, "error"
-		}
+	case jobSlotError:
+		h.logger.Error("check job", "delivery", delivery, "job", jobName)
+		http.Error(w, "kube error", http.StatusInternalServerError)
+		return false, "error"
 	}
 	return true, ""
 }
@@ -964,15 +1244,138 @@ func boolToString(b bool) string {
 	return ""
 }
 
-func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery, owner, repo string, number int, headSHA, baseRef, previousHeadSHA, reason string, reactionCommentID, statusCommentID int64, triggeredBy string, installationID int64, reviewNumber int, labels []string, noStatusComment bool) (bool, error) {
-	jobName := store.BuildJobName(owner, repo, number, headSHA)
+// submitJobOutcome is the structured outcome of one
+// submitJobCore call. The webhook path and the
+// BOOP-274c on-demand POST each render their own HTTP
+// response from the same payload; the core never
+// writes to ResponseWriter so two callers cannot
+// double-respond.
+type submitJobOutcome int
+
+// errBuildJobSpec is the sentinel submitJobCore
+// returns when buildJob rejects the inputs (bad
+// base ref, malformed installation id). The webhook
+// wrapper maps this to 400; everything else maps to
+// 500. The two cases are different surfaces:
+// validation errors are caller-fault (the GitHub
+// webhook is malformed in some weird way), while
+// server errors are operator-fault (the K8s API is
+// down, etc.).
+var errBuildJobSpec = errors.New("submitJobCore: build job spec")
+
+const (
+	outcomeAccepted submitJobOutcome = iota
+	outcomeDuplicate                  // a Job already exists for this head SHA
+	outcomeRateLimited                // tenant_paused or daily_cap
+)
+
+// submitJobResult is the structured result of
+// submitJobCore. Webhook callers map it onto
+// writeAck; the on-demand POST maps it onto a
+// JSON 202 (or 429/409 depending on outcome).
+type submitJobResult struct {
+	Outcome     submitJobOutcome
+	JobName     string
+	ResetAt     time.Time // populated for outcome == outcomeRateLimited
+	ResetReason string    // populated for outcome == outcomeRateLimited
+	Detail      string    // populated for outcome == outcomeDuplicate
+}
+
+// submitJob is the webhook path's wrapper around
+// submitJobCore. It renders the BOOP-272 webhook
+// ack (`{"status":"accepted",...}` etc.) so
+// GitHub's delivery pipeline gets the answer it
+// expects. The on-demand POST (BOOP-274c) calls
+// submitJobCore directly so it can render a
+// different wire shape.
+func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery, owner, repo string, number int, headSHA, baseRef, previousHeadSHA, reason string, reactionCommentID, statusCommentID int64, triggeredBy string, triggeredByUserID int64, installationID int64, reviewNumber int, labels []string, noStatusComment bool) (bool, error) {
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:          delivery,
+		owner:             owner,
+		repo:              repo,
+		number:            number,
+		headSHA:           headSHA,
+		baseRef:           baseRef,
+		previousHeadSHA:   previousHeadSHA,
+		reason:            reason,
+		reactionCommentID: reactionCommentID,
+		statusCommentID:   statusCommentID,
+		triggeredBy:       triggeredBy,
+		triggeredByUserID: triggeredByUserID,
+		installationID:    installationID,
+		reviewNumber:      reviewNumber,
+		labels:            labels,
+		noStatusComment:   noStatusComment,
+	})
+	if err != nil {
+		// buildJob validation failure is a 400
+		// (caller-fault — GitHub sent us something
+		// weird). Any other error is a 500
+		// (operator-fault — K8s / store / etc.).
+		if errors.Is(err, errBuildJobSpec) {
+			h.logger.Warn("submit job build failed", "delivery", delivery, "err", err)
+			http.Error(w, "invalid job spec", http.StatusBadRequest)
+			return false, nil
+		}
+		h.logger.Error("submit job server error", "delivery", delivery, "err", err)
+		http.Error(w, "submit job failed", http.StatusInternalServerError)
+		return false, err
+	}
+	switch res.Outcome {
+	case outcomeAccepted:
+		writeAck(w, "accepted", res.JobName, delivery)
+		return true, nil
+	case outcomeDuplicate:
+		writeAck(w, "duplicate", res.JobName, delivery)
+		return false, nil
+	case outcomeRateLimited:
+		h.logger.Info("daily cap hit", "delivery", delivery, "reset_at", res.ResetAt.Format(time.RFC3339))
+		writeAck(w, res.ResetReason, fmt.Sprintf("rate_limited; resets at %s UTC", res.ResetAt.Format("15:04")), delivery)
+		return false, nil
+	}
+	http.Error(w, "unknown submit outcome", http.StatusInternalServerError)
+	return false, fmt.Errorf("submitJobCore returned unknown outcome %d", res.Outcome)
+}
+
+// submitJobArgs is the parameter bag for
+// submitJobCore. The struct lets the webhook path
+// and the on-demand POST pass the same arguments
+// without a 17-line signature at every call site.
+type submitJobArgs struct {
+	delivery          string
+	owner             string
+	repo              string
+	number            int
+	headSHA           string
+	baseRef           string
+	previousHeadSHA   string
+	reason            string
+	reactionCommentID int64
+	statusCommentID   int64
+	triggeredBy       string
+	triggeredByUserID int64
+	installationID    int64
+	reviewNumber      int
+	labels            []string
+	noStatusComment   bool
+}
+
+// submitJobCore does the work both the webhook path
+// and the on-demand POST need: tenant resolution,
+// daily-cap gate, run-row upsert, lease acquire,
+// K8s Job create, MarkPRReviewStatus, MarkPRTriggeredBy,
+// audit. It NEVER writes to ResponseWriter so two
+// callers cannot double-respond.
+func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submitJobResult, error) {
+	jobName := store.BuildJobName(args.owner, args.repo, args.number, args.headSHA)
+	res := submitJobResult{JobName: jobName}
 
 	// QUB-94: resolve the BOOP_USE_OPENROUTER_SDK value for this
 	// PR. The cluster default + the per-PR label form the value;
 	// the decision is logged so a job landing on either path is
 	// traceable from the webhook handler logs.
-	sdkEnabled := h.resolveSDKEnabled(labels)
-	h.logger.Info("sdk flag resolved", "delivery", delivery, "value", sdkEnabled, "label_present", hasLabel(labels, sdkEnabledLabel), "cluster_default", h.cfg.OpenRouterSDKDefault)
+	sdkEnabled := h.resolveSDKEnabled(args.labels)
+	h.logger.Info("sdk flag resolved", "delivery", args.delivery, "value", sdkEnabled, "label_present", hasLabel(args.labels, sdkEnabledLabel), "cluster_default", h.cfg.OpenRouterSDKDefault)
 
 	// Resolve JOB_IMAGE fresh from the boop-config ConfigMap instead
 	// of using the env-var snapshot captured at startup. ArgoCD
@@ -994,7 +1397,7 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// path) keeps the pre-BOOP-231 behaviour intact:
 	// no per-tenant PriorityClass, no tenant_id on the
 	// run row, no cap to enforce.
-	tenantID, priorityClass := h.resolveTenantForJob(ctx, installationID)
+	tenantID, priorityClass := h.resolveTenantForJob(ctx, args.installationID)
 
 	// BOOP-231: pause + daily-cap gate. Runs after the
 	// tenant lookup but before submitJob. The pause
@@ -1007,15 +1410,24 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// already inserted in this same handler.
 	dailyLimit, dailyUsed := tenantDailyCapSnapshot(ctx, h.store, tenantID)
 	if reason := h.checkDailyCapWith(ctx, tenantID, dailyLimit, dailyUsed); reason != "" {
-		// Reset is the next 00:00:00 UTC. The string
-		// is plain English for the dashboard; the
-		// ack to GitHub gets a shorter variant so the
-		// status comment stays one line.
-		resetAt := nextUTCMidnight(time.Now().UTC())
-		h.logger.Info("daily cap hit", "delivery", delivery, "installation", installationID, "tenant", tenantID, "reason", reason, "limit", dailyLimit, "used", dailyUsed, "reset_at", resetAt.Format(time.RFC3339))
-		writeAck(w, reason, fmt.Sprintf("rate_limited; resets at %s UTC", resetAt.Format("15:04")), delivery)
-		return false, nil
+		// Reset is the next 00:00:00 UTC. The caller
+		// renders 429 + Retry-After. submitJobCore never
+		// writes to ResponseWriter — that is the whole
+		// point of the split.
+		res.Outcome = outcomeRateLimited
+		res.ResetAt = nextUTCMidnight(time.Now().UTC())
+		res.ResetReason = reason
+		h.logger.Info("daily cap hit", "delivery", args.delivery, "installation", args.installationID, "tenant", tenantID, "reason", reason, "limit", dailyLimit, "used", dailyUsed, "reset_at", res.ResetAt.Format(time.RFC3339))
+		return res, nil
 	}
+	// BOOP-273d: per-tenant config inline. The ticket's
+	// "last thing the handler does before submitJob" —
+	// after the cap check so a rate-limited review
+	// never reads the row. Empty inline fields when
+	// the row is missing or the column is the table
+	// default; the Job builder omits the env var and
+	// the runner uses its built-in defaults.
+	inline := h.resolveTenantConfigInline(ctx, tenantID)
 
 	// BOOP-215: tenant PVC lookup. The receiver resolves
 	// the per-tenant-repo PVC name from the tenant_repo
@@ -1030,26 +1442,26 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// per-repo serialisation guard. The helper returns
 	// all three values; the PVC is consumed by buildJob
 	// and the Lease name by the acquire call below.
-	pvcName, pvcSubPath, leaseName := h.resolveTenantPVCLease(ctx, installationID, owner, repo)
+	pvcName, pvcSubPath, leaseName := h.resolveTenantPVCLease(ctx, args.installationID, args.owner, args.repo)
 
 	job, err := buildJob(templateVars{
-		Owner:             owner,
-		Repo:              repo,
-		Number:            fmt.Sprintf("%d", number),
-		SHA:               headSHA,
-		SHA7:              store.ShortSHA(headSHA),
-		BaseRef:           baseRef,
-		PreviousHeadSHA:   previousHeadSHA,
+		Owner:             args.owner,
+		Repo:              args.repo,
+		Number:            fmt.Sprintf("%d", args.number),
+		SHA:               args.headSHA,
+		SHA7:              store.ShortSHA(args.headSHA),
+		BaseRef:           args.baseRef,
+		PreviousHeadSHA:   args.previousHeadSHA,
 		Image:             image,
-		StatusCommentID:   fmt.Sprintf("%d", statusCommentID),
-		ReactionCommentID: fmt.Sprintf("%d", reactionCommentID),
-		ReviewNumber:      fmt.Sprintf("%d", reviewNumber),
-		InstallationID:    fmt.Sprintf("%d", installationID),
+		StatusCommentID:   fmt.Sprintf("%d", args.statusCommentID),
+		ReactionCommentID: fmt.Sprintf("%d", args.reactionCommentID),
+		ReviewNumber:      fmt.Sprintf("%d", args.reviewNumber),
+		InstallationID:    fmt.Sprintf("%d", args.installationID),
 		// QUB-99: BOOP_SENDER_LOGIN so the runner can render
 		// the "Triggered by @user" attribution on its
 		// runner-created initial status comment. Empty for the
 		// pull_request path.
-		TriggeredBy: triggeredBy,
+		TriggeredBy: args.triggeredBy,
 		BotLogin:    h.cfg.BotLogin,
 		JobName:     jobName,
 		// Dashboard URL is the receiver Service's in-cluster DNS.
@@ -1095,13 +1507,13 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		// instead. The author's view is 👀 (set by the
 		// receiver) → 🎉 / 👎 (set by the runner). No
 		// PATCH loop, no per-stage notifications.
-		NoStatusComment: boolToString(noStatusComment),
+		NoStatusComment: boolToString(args.noStatusComment),
 		// QUB-106: forwarded into OPENROUTER_MODEL. The
 		// receiver's Config.OpenRouterModel is sourced from
 		// the OPENROUTER_MODEL env var on the receiver
 		// Deployment; the runner reads it as
 		// ctx.openrouterModel and calls the OpenRouter SDK
-		// with it. An empty value here is preserved so the
+		// with it; an empty value here is preserved so the
 		// runner's existing "unset or empty" throw surfaces
 		// the misconfiguration instead of silently
 		// succeeding.
@@ -1114,16 +1526,23 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		OpenRouterHTTPReferer:   h.cfg.OpenRouterHTTPReferer,
 		OpenRouterAppTitle:      h.cfg.OpenRouterAppTitle,
 		OpenRouterAppCategories: h.cfg.OpenRouterAppCategories,
+		// BOOP-273d: per-tenant config inline. The
+		// resolver returns nil for a missing row and
+		// empty strings for table-default documents;
+		// jobbuilder skips the env vars on empty so the
+		// runner's built-in defaults apply when the
+		// operator has not tuned anything.
+		PersonaConfig: inlinePersona(inline),
+		ModelsConfig:  inlineModels(inline),
+		BudgetConfig:  inlineBudget(inline),
+		RunnerImage:   inlineRunnerImage(inline),
 	})
 	if err != nil {
-		// Base-ref or installation-id validation failure: this is a
-		// 400, not a 500 — the input is a bad request, not a server
-		// error. The webhook ack still goes out (GitHub will retry
-		// idempotently if the head SHA changes), but a 400 tells
-		// any future proxy the request is malformed.
-		h.logger.Warn("build job", "delivery", delivery, "err", err)
-		http.Error(w, "invalid job spec", http.StatusBadRequest)
-		return false, nil
+		// Base-ref or installation-id validation
+		// failure: caller renders 400 (the sentinel
+		// submitJobCore returns here so the webhook
+		// wrapper can distinguish 400 from 500).
+		return res, fmt.Errorf("%w: %v", errBuildJobSpec, err)
 	}
 
 	// QUB-101: persist the run row BEFORE creating the K8s Job.
@@ -1134,7 +1553,7 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	// the time the Job exists the parent run row is already
 	// committed and the runner's first POST can find it.
 	//
-	// If UpsertRun fails, we abort the webhook (500). The
+	// If UpsertRun fails, we abort (caller renders 500). The
 	// reasoning is the same as for a failed createJob: the
 	// durable side effect is broken, the caller should retry,
 	// and creating a Job without a parent row would push the
@@ -1154,22 +1573,21 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	if h.store != nil {
 		_, err := h.store.UpsertRun(ctx, store.Run{
 			ID:             jobName,
-			Owner:          owner,
-			Repo:           repo,
-			PRNumber:       number,
-			CommitSHA:      headSHA,
-			BaseRef:        baseRef,
-			ReviewNumber:   reviewNumber,
-			Reason:         reason,
-			InstallationID: installationID,
+			Owner:          args.owner,
+			Repo:           args.repo,
+			PRNumber:       args.number,
+			CommitSHA:      args.headSHA,
+			BaseRef:        args.baseRef,
+			ReviewNumber:   args.reviewNumber,
+			Reason:         args.reason,
+			InstallationID: args.installationID,
 			TenantID:       tenantID,
 			Status:         store.StatusRunning,
 			StartedAt:      time.Now().UTC(),
 		})
 		if err != nil {
-			h.logger.Error("upsert run", "delivery", delivery, "job", jobName, "err", err)
-			http.Error(w, "store error", http.StatusInternalServerError)
-			return false, fmt.Errorf("upsert run: %w", err)
+			h.logger.Error("upsert run", "delivery", args.delivery, "job", jobName, "err", err)
+			return res, fmt.Errorf("upsert run: %w", err)
 		}
 	}
 
@@ -1214,15 +1632,14 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		held, err := AcquireLease(ctx, h.kube, jobNamespace, leaseName, jobName)
 		if err != nil {
 			if errors.Is(err, errLeaseNotProvisioned) {
-				h.logger.Info("lease not provisioned; falling back to legacy work volume", "delivery", delivery, "lease", leaseName, "job", jobName)
+				h.logger.Info("lease not provisioned; falling back to legacy work volume", "delivery", args.delivery, "lease", leaseName, "job", jobName)
 			} else {
-				h.logger.Warn("waiting on lease failed", "delivery", delivery, "lease", leaseName, "job", jobName, "err", err)
-				http.Error(w, "lease acquire failed", http.StatusInternalServerError)
-				return false, fmt.Errorf("acquire lease: %w", err)
+				h.logger.Warn("waiting on lease failed", "delivery", args.delivery, "lease", leaseName, "job", jobName, "err", err)
+				return res, fmt.Errorf("acquire lease: %w", err)
 			}
 		} else {
 			leaseAcquired = true
-			h.logger.Info("waiting on lease", "delivery", delivery, "lease", leaseName, "job", jobName, "holder", jobName, "acquired", held != nil && held.Spec.HolderIdentity != nil && *held.Spec.HolderIdentity == jobName)
+			h.logger.Info("waiting on lease", "delivery", args.delivery, "lease", leaseName, "job", jobName, "holder", jobName, "acquired", held != nil && held.Spec.HolderIdentity != nil && *held.Spec.HolderIdentity == jobName)
 		}
 	}
 
@@ -1244,7 +1661,7 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer releaseCancel()
 		if err := ReleaseLease(releaseCtx, h.kube, jobNamespace, leaseName, jobName); err != nil && !errors.Is(err, errLeaseNotProvisioned) {
-			h.logger.Warn("submit-job lease release", "delivery", delivery, "lease", leaseName, "job", jobName, "err", err)
+			h.logger.Warn("submit-job lease release", "delivery", args.delivery, "lease", leaseName, "job", jobName, "err", err)
 		}
 	}()
 
@@ -1252,43 +1669,67 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 		if isAlreadyExists(err) {
 			// Lost a race with another delivery for the same
 			// head SHA (between claimJobSlot and createJob).
-			// Treat as duplicate so the caller can decide
-			// whether to react / reply. The defer above
-			// releases the Lease so the other delivery's
-			// runner pod is not held up by our acquisition.
-			h.logger.Info("duplicate job race", "delivery", delivery, "job", jobName, "err", err)
-			writeAck(w, "duplicate", jobName, delivery)
-			return false, nil
+			// The defer above releases the Lease so the
+			// other delivery's runner pod is not held up.
+			h.logger.Info("duplicate job race", "delivery", args.delivery, "job", jobName, "err", err)
+			res.Outcome = outcomeDuplicate
+			res.Detail = jobName
+			return res, nil
 		}
-		h.logger.Error("create job", "delivery", delivery, "job", jobName, "err", err)
-		http.Error(w, "create job", http.StatusInternalServerError)
-		return false, fmt.Errorf("create job: %w", err)
+		h.logger.Error("create job", "delivery", args.delivery, "job", jobName, "err", err)
+		return res, fmt.Errorf("create job: %w", err)
 	}
 
 	h.logger.Info("job created",
-		"delivery", delivery,
+		"delivery", args.delivery,
 		"job", jobName,
-		"pr", fmt.Sprintf("%s/%s#%d", owner, repo, number),
-		"sha", headSHA,
-		"previous_head_sha", previousHeadSHA,
-		"reason", reason,
-		"installation_id", installationID,
-		"status_comment_id", statusCommentID,
-		"reaction_comment_id", reactionCommentID,
-		"review_number", reviewNumber,
-		"triggered_by", triggeredBy,
+		"pr", fmt.Sprintf("%s/%s#%d", args.owner, args.repo, args.number),
+		"sha", args.headSHA,
+		"previous_head_sha", args.previousHeadSHA,
+		"reason", args.reason,
+		"installation_id", args.installationID,
+		"status_comment_id", args.statusCommentID,
+		"reaction_comment_id", args.reactionCommentID,
+		"review_number", args.reviewNumber,
+		"triggered_by", args.triggeredBy,
 	)
-	writeAck(w, "accepted", jobName, delivery)
+	// BOOP-272: the review is now in flight on the tracked
+	// PR. The row exists if the PR webhook ever landed for
+	// this tenant (the upsert runs before the review gates
+	// in handlePullRequest); a PR reviewed via issue_comment
+	// whose webhook predates the table is the missing-row
+	// case — logged at Debug, never fatal: the review is
+	// already running and the feed catches up on the next
+	// PR event.
+	if tenantID != "" && h.store != nil {
+		if err := h.store.MarkPRReviewStatus(ctx, tenantID, args.owner, args.repo, args.number, store.PRReviewInFlight, jobName); err != nil {
+			h.logger.Debug("mark pr in_flight", "delivery", args.delivery, "job", jobName, "tenant", tenantID, "err", err)
+		}
+		// BOOP-274: stamp the triggered_by_user_id so the
+		// tenant UI's "triggered_by" filter joins against
+		// a stable identity. ErrUnknownTrackedPR is the
+		// missing-row case (a PR reviewed via issue_comment
+		// whose webhook predates the tracked_prs table); the
+		// BOOP-274c on-demand review POST is the recovery
+		// path that fills it in. Logged at Debug, never
+		// fatal: the review is already running.
+		if args.triggeredByUserID != 0 {
+			if err := h.store.MarkPRTriggeredBy(ctx, tenantID, args.owner, args.repo, args.number, args.triggeredByUserID, args.triggeredBy); err != nil {
+				h.logger.Debug("mark pr triggered_by", "delivery", args.delivery, "job", jobName, "tenant", tenantID, "user", args.triggeredByUserID, "err", err)
+			}
+		}
+	}
 	// B-1: success path owns the release via the reconciler's
 	// terminal-Job pass. Clear leaseAcquired so the defer
 	// no-ops; the Lease stays held until the runner pod
 	// finishes (or the receiver crashes — see the runbook
 	// recovery in docs/operations.md).
 	leaseAcquired = false
+	res.Outcome = outcomeAccepted
 	// QUB-99: success means the durable side effect (K8s Job)
 	// is in flight. The caller may now run user-visible side
 	// effects (👀 reaction on issue_comment).
-	return true, nil
+	return res, nil
 }
 
 type templateVars struct {
@@ -1371,6 +1812,18 @@ type templateVars struct {
 	// both views.
 	DailyLimit int
 	DailyUsed  int
+	// BOOP-273d: per-tenant config inline. The receiver
+	// reads the live tenant_config row at submit time
+	// (after the BOOP-231 cap check) and inlines the
+	// documents as Job env vars. Empty when the row is
+	// missing or the column is the table default — the
+	// runner then uses its own built-in defaults. The
+	// strings are the JSON documents verbatim (the
+	// runner parses them via json_loads).
+	PersonaConfig string // BOOP_PERSONA_JSON
+	ModelsConfig  string // BOOP_MODELS_JSON
+	BudgetConfig  string // BOOP_BUDGET_JSON
+	RunnerImage   string // BOOP_RUNNER_IMAGE_JSON
 }
 
 type prMeta struct {
@@ -1380,7 +1833,19 @@ type prMeta struct {
 	Number  int
 	HeadSHA string
 	BaseRef string
-	Labels  []string
+	// BOOP-272: the fields the tracked_prs upsert needs.
+	// BaseSHA is the base branch's SHA (distinct from
+	// BaseRef, the branch name). AuthorLogin / AuthorUserID
+	// are the PR author (nullable on GitHub for ghost
+	// accounts). PRState is the payload's open/closed;
+	// Merged flips a closed PR to the merged state.
+	BaseSHA       string
+	AuthorLogin   string
+	AuthorUserID  int64
+	Title         string
+	PRState       string
+	Merged        bool
+	Labels        []string
 }
 
 // skipReviewLabel is the GitHub label that opts a PR out of Boop
@@ -1447,6 +1912,25 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	out.Number = pr.GetNumber()
 	out.HeadSHA = *pr.PullRequest.Head.SHA
 	out.BaseRef = *pr.PullRequest.Base.Ref
+	// BOOP-272: the tracked_prs projection. All optional —
+	// a payload missing them still tracks, with the column
+	// blank until the next event supplies it.
+	if pr.PullRequest.Base.SHA != nil {
+		out.BaseSHA = *pr.PullRequest.Base.SHA
+	}
+	if pr.PullRequest.Title != nil {
+		out.Title = *pr.PullRequest.Title
+	}
+	if pr.PullRequest.State != nil {
+		out.PRState = *pr.PullRequest.State
+	}
+	out.Merged = pr.PullRequest.GetMerged()
+	if u := pr.PullRequest.User; u != nil {
+		if u.Login != nil {
+			out.AuthorLogin = *u.Login
+		}
+		out.AuthorUserID = u.GetID()
+	}
 	for _, l := range pr.PullRequest.Labels {
 		if l != nil && l.Name != nil {
 			out.Labels = append(out.Labels, *l.Name)
@@ -1458,6 +1942,11 @@ func parsePullRequest(body []byte) (prMeta, error) {
 // issueCommentMeta is the slice of the issue_comment payload the
 // receiver needs. The webhook only fires for PR comments when the
 // user mentions the bot.
+//
+// SenderID (BOOP-274) is the GitHub user id of the comment
+// author; it stamps the tracked_prs.triggered_by_user_id
+// column so the tenant UI's "triggered_by" filter joins on
+// a stable identity, not the (renameable) login.
 type issueCommentMeta struct {
 	Action              string
 	Owner               string
@@ -1467,6 +1956,7 @@ type issueCommentMeta struct {
 	CommentID           int64
 	CommentBody         string
 	SenderLogin         string
+	SenderID            int64
 }
 
 func parseIssueComment(body []byte) (issueCommentMeta, error) {
@@ -1492,6 +1982,7 @@ func parseIssueComment(body []byte) (issueCommentMeta, error) {
 	out.CommentID = ic.Comment.GetID()
 	out.CommentBody = *ic.Comment.Body
 	out.SenderLogin = *ic.Sender.Login
+	out.SenderID = ic.Sender.GetID()
 	return out, nil
 }
 
@@ -1731,10 +2222,14 @@ func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64)
 // Paused tenants are still subject to the daily-cap
 // query: the count only matters when the gate trips.
 // `dailyLimit <= 0` short-circuits to "no cap"; the
-// schema default is 0 and a Solo tenant the operator
-// hasn't tuned yet runs without a limit. Future BOOP-260
-// may want plan-derived defaults (5/day Solo, etc.) but
-// the cap stays operator-tunable until then.
+// schema default is 0 and remains the escape hatch for
+// Enterprise's negotiated caps. BOOP-260 closed the
+// uncapped-by-default gap: the plan ladder
+// (internal/store/pricing.go) stamps a real cap onto
+// every self-serve tenant at onboarding and seed time,
+// and the store tests pin the paid tiers to nonzero
+// caps. The column stays operator-tunable on top of the
+// ladder.
 func (h *Handler) checkDailyCapWith(ctx context.Context, tenantID string, dailyLimit int, dailyUsed int64) string {
 	if h.store == nil || tenantID == "" {
 		return ""

@@ -14,17 +14,145 @@ later tickets depend on earlier ones.
   (`fe55231`, PR #230). Tenant foundation wave: schema +
   per-Job HMAC tokens + per-tenant PVC + Lease serialisation.
   See `docs/operations.md` for the BOOP-216 Lease runbook.
-- **Open (in stack order):** BOOP-220 → 292.
-- **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
-  305 (305: runner LLM-call retries — classifier empty-text and
+- **Landed:** BOOP-240 (`10014c6`). Path-based webhook
+  routing wave: per-tenant `/webhook/{slug}` entry point
+  with slug-first HMAC verify (no legacy fallback), Traefik
+  `IngressRoute` controller emitting one `boop-webhook-<slug>`
+  CR per tenant, legacy coexistence at `/webhook/legacy` for
+  the BOOP-241 migration window.
+- **Landed:** BOOP-241 (`a60e19f`). Per-tenant GitHub App
+  onboarding wave: `installation` /
+  `installation_repositories` events land on the same
+  `/webhook/{slug}` path, encrypt the per-tenant App
+  credentials via KMS, run `OnboardTenantRepo` for each
+  repo, upsert the admin `tenant_memberships` row, and
+  reply with `X-Boop-Session-Setup: <jwt>` carrying a 24h
+  HS256 session JWT (BOOP_SESSION_JWT_SECRET) so the
+  installer's browser lands on /t/<slug>/home
+  authenticated.
+- **Landed:** BOOP-250 (`18097cf`). GitHub OAuth user
+  flow + session JWT wave: new `internal/auth` package
+  with `/auth/tenant/{slug}/login` +
+  `/auth/tenant/{slug}/callback` (CSRF nonce cookie,
+  code exchange via the KMS-decrypted per-tenant
+  `client_secret`, `tenant_memberships` gate with a 403
+  "not a member" page), the `boop_session` cookie
+  (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT
+  signed with BOOP_SESSION_JWT_SECRET), `/auth/logout`
+  with an in-memory jti revocation list, the
+  `RequireSession` middleware + `ClaimsFromContext`, and
+  refresh-on-use under 6h remaining. The webhook install
+  handler now mints through the same shared
+  SessionManager, so the install header and the OAuth
+  callback produce byte-identical claims; `/api/me`
+  echoes the verified claims.
+- **Landed:** BOOP-251 (`72dde2a`). RBAC wave:
+  `RequireTenantRole` gates every `/api/tenants/<id>/*`
+  route on a store-backed membership lookup cached 60s in
+  an LRU keyed by (user_id, tenant_id) — store is
+  authoritative, negatives cached, failures fail closed,
+  unknown tenant and insufficient role share one 403
+  shape. `RequirePlatformAdmin` gates `/api/admin/*` on a
+  `platform_admin` claim stamped at mint/refresh from
+  BOOP_PLATFORM_ADMIN_IDS. First endpoints on the surface:
+  `GET /api/tenants/{id}`, `GET /api/tenants/{id}/runs`
+  (store filter), `GET /api/admin/metrics`; BOOP-273/274/
+  275 hang the rest of the matrix off the same
+  middlewares.
+- **Landed:** BOOP-260 (`eb32671`). Pricing ladder wave:
+  the four tiers (Solo $15 / Power Solo $100 / Team $400 /
+  Enterprise custom) live in one `PlanSpec` table
+  (`internal/store/pricing.go`) that docs/pricing.md
+  publishes and the code enforces — onboarding stamps the
+  Solo rung (1 GB PVC per repo, 5 reviews/day, boop-low),
+  the homelab seed stamps Power Solo (30 GB, 50/day,
+  boop-medium), and `GET /api/tenants/<id>` carries the
+  `plan_limits` block the billing page (BOOP-285c) will
+  render. The uncapped-by-default gap (BOOP-231 reads
+  limit<=0 as no cap) is closed for every self-serve tier.
+- **Landed:** BOOP-270 (`86d9ba2`). Tenant-config wave:
+  migration v12 adds `tenant_config` (one row per tenant;
+  persona, models, default lens set, budget, runner
+  image/resources, setup manifest, retention, repo
+  allowlist, custom lenses as JSON documents). Store
+  helpers: `GetTenantConfig`, `UpsertTenantConfig`,
+  `PatchTenantConfigField` — an atomic
+  `json_patch` merge-patch per field with an
+  `audit_events` row (`config.<field>.update`) carrying
+  the actor + old/new diff. The homelab seed writes the
+  Boop-persona config row. JSON columns are SQLite TEXT
+  until BOOP-290 retypes them JSONB.
+- **Landed:** BOOP-271 (`f9651f5`). Review-feedback wave:
+  migration v13 adds `review_feedback` (store-minted
+  UUID id, run + tenant FKs with CASCADE, rating 1..5,
+  five CHECK-constrained categories, nullable comment,
+  nullable `finding_pks` JSON array validated against
+  `findings.pk` at write). Helpers: `RecordFeedback`,
+  `ListFeedbackForRun`, `ListFeedbackByUser`
+  (keyset-paginated), `FeedbackRollupByLens` — the
+  lens-tuning dataset joining through
+  `json_each(finding_pks)` with distinct-event counting.
+  The POST endpoint lands in BOOP-274b behind session +
+  RBAC.
+- **Landed:** BOOP-272 (`3b24061`). Tracked-PRs wave:
+  migration v14 adds `tracked_prs` (composite
+  `(tenant_id, owner, repo, pr_number)` PK; state + review
+  status CHECK-constrained; `last_review_run_id` anchors
+  the in-flight review, SET NULL on run prune). The
+  webhook upserts on EVERY `pull_request` event before the
+  review gates (never touching `review_status`); submitJob
+  marks `in_flight` anchored on the Job name; the
+  reconciler's terminal pass completes `reviewed` /
+  `failed` by the run anchor, which a newer review
+  re-pointing the anchor shields from stale writes.
+  Helpers: `UpsertTrackedPR`, `GetTrackedPR`,
+  `MarkPRReviewStatus(+ByRun)`, `ListTrackedPRs` (repo /
+  mine / status / window filters, keyset cursor). The
+  UI-data wave (270/271/272) is complete.
+- **Landed:** BOOP-273 (`8a3e3c4`). Tenant-config API
+  wave: `GET /api/tenants/<id>/config` returns the full
+  `tenant_config` row; `PATCH /api/tenants/<id>/config/<field>`
+  applies a schema-validated, RFC-7396-merged update to
+  one field, audited with actor + RFC 6902 patch + IP.
+  Both behind `RequireSession` + `RequireTenantRole(admin)`
+  (member PATCHing the same path returns 403 — the exit
+  criterion's RBAC check). The new `internal/tenantconfig`
+  package owns the per-field validators (one file per
+  field, the ticket's `schemas/` split); `budget.on_cap_behavior`
+  outside `pause|continue|continue_bill_overage` returns
+  422 with the field + reason. `submitJob` reads the live
+  tenant_config row AFTER the BOOP-231 cap check and
+  inlines persona / models / budget / runner image as
+  `BOOP_*_JSON` env vars on the next Job, so a UI edit
+  reaches the runner without a deploy.
+- **Landed:** BOOP-274 (this commit). Feedback + PRs +
+  reports + audit + KPI API wave: eight endpoints hang
+  off the BOOP-251 RBAC middlewares. The store grows a
+  v15 migration adding `tracked_prs.triggered_by_user_id`
+  + `triggered_by_login` (and the by-user report index),
+  a tenant-scoped audit listing helper, the four
+  dimension reports, and the KPI block; the receiver
+  pulls `submitJobCore` out of `submitJob` so the
+  webhook path and the BOOP-274c on-demand POST share
+  one write-free core and render their own wire shape
+  (a single handler now answers the cross-tenant +
+  rate-limit-after-validation + `claimJobSlot`-before-submit
+  + `errBuildJobSpec`→400 concerns without re-introducing
+  them in the other).
+- **Open (in stack order):** BOOP-220, 221, 222, 230, 231,
+  275 → 292.
+- **Future (not in this stack):** BOOP-300, 301, 302, 303,
+  304, 305, 306, 307, 308, 309, 310, 311 (305 covers runner
+  LLM-call retries — classifier empty-text and
   expert-failure fallbacks; from the 2026-09-04 review-all
-  audit).
+  audit. 306 → 311 come from the 2026-09-09 OpenRouter SDK
+  audit — see the Future work section).
 
 ## Stack order
 
 The stack reads bottom-up. Land the bottom ticket first; the
-chain rewires on the next `git stk export`. The four landed
-runner tickets are marked `★`; the rest are open.
+chain rewires on the next `git stk export`. The landed
+tickets are marked `★`; the rest are open.
 
 ```
 BOOP-200★ runners: LFS pull after checkout
@@ -43,16 +171,16 @@ BOOP-221  receiver: artifact upload + presign endpoints
 BOOP-222  runner: capture + upload artifacts per call
 BOOP-230  k8s: PriorityClass definitions
 BOOP-231  receiver: tier enforcement (priority + daily cap)
-BOOP-240  receiver: path-based webhook routing + IngressRoute controller
-BOOP-241  receiver: per-tenant GitHub App onboarding
-BOOP-250  receiver: GitHub OAuth user flow + session JWT
-BOOP-251  receiver: RBAC middleware on /api/tenants/*
-BOOP-260  pricing: Solo / Power Solo / Team / Enterprise tier ladder
-BOOP-270  store: tenant_config schema
-BOOP-271  store: review_feedback schema
-BOOP-272  store: tracked_prs schema
-BOOP-273  receiver: tenant config API endpoints
-BOOP-274  receiver: feedback + PRs + reports API endpoints
+BOOP-240★ receiver: path-based webhook routing + IngressRoute controller
+BOOP-241★ receiver: per-tenant GitHub App onboarding
+BOOP-250★ receiver: GitHub OAuth user flow + session JWT
+BOOP-251★ receiver: RBAC middleware on /api/tenants/*
+BOOP-260★ pricing: Solo / Power Solo / Team / Enterprise tier ladder
+BOOP-270★ store: tenant_config schema
+BOOP-271★ store: review_feedback schema
+BOOP-272★ store: tracked_prs schema
+BOOP-273★ receiver: tenant config API endpoints
+BOOP-274★ receiver: feedback + PRs + reports API endpoints
 BOOP-275  receiver: admin metrics + audit + billing API endpoints
 BOOP-276  api: OpenAPI spec for the tenant + admin surface
 BOOP-277  web: Next.js monorepo scaffold
@@ -83,6 +211,7 @@ BOOP-301  prebuilt Ruby toolchain + image signing + SBOM
 BOOP-302  multi-cluster rollout + per-cluster KMS
 BOOP-303  templated TL;DR fallback for narrator failures
 BOOP-304  build-time URL liveness check for toolchain pins
+BOOP-305  runner: LLM-call retries (classifier empty-text + expert-failure fallbacks)
 BOOP-306  runner: aggregate usage + true step count via getUsage()
 BOOP-307  runner: SDK-native retries (delete manual 402/429/5xx loop)
 BOOP-308  runner: SDK-native call simplifications in sdk.ts
@@ -90,6 +219,10 @@ BOOP-309  runner: prompt caching via promptCacheKey
 BOOP-310  runner: OpenRouter module hygiene (dead code + stale comments)
 BOOP-311  runner: agent SDK 0.11 upgrade + per-tool hardening
 ```
+
+BOOP-305 covers runner LLM-call retries — classifier
+empty-text and expert-failure fallbacks; from the 2026-09-04
+review-all audit.
 
 BOOP-306 → 311 come from the 2026-09-09 OpenRouter SDK audit
 (`@openrouter/agent` 0.9.0 + `@openrouter/sdk` 0.13.7 verified
@@ -147,7 +280,10 @@ Tickets form seven overlapping waves:
    observable.
 4. **Multi-tenant wiring** (240-260) — per-tenant App onboarding,
    OAuth/RBAC, pricing ladder. The platform can now serve
-   outside users.
+   outside users. BOOP-240 (path-based webhook routing +
+   IngressRoute controller) is the wave's foundation: the
+   receiver must know how to answer `/webhook/<slug>` before
+   BOOP-241 can land the per-tenant App onboarding flow.
 5. **UI replacement** (270-288) — store schemas backing the UI,
    OpenAPI spec, monorepo, primitives, then admin and tenant
    screens, finally deleting the old Go dashboard.
@@ -170,6 +306,92 @@ Tickets form seven overlapping waves:
   (`fe55231`, PR #230) — tenant foundation wave: schema,
   per-Job HMAC tokens, per-tenant PVC, Lease serialisation.
   See `docs/operations.md` for the BOOP-216 Lease runbook.
+- BOOP-240 landed (`10014c6`) — path-based webhook routing
+  wave: per-tenant `/webhook/{slug}` entry point with
+  slug-first HMAC verify, Traefik `IngressRoute` controller
+  emitting one `boop-webhook-<slug>` CR per tenant, legacy
+  coexistence at `/webhook/legacy` for the migration window.
+- BOOP-241 landed (`a60e19f`) — per-tenant GitHub App
+  onboarding wave: `installation` /
+  `installation_repositories` events land on the same
+  per-tenant path, encrypt credentials via KMS, run
+  OnboardTenantRepo per repo, upsert the admin membership,
+  and reply with X-Boop-Session-Setup so the installer
+  lands on /t/<slug>/home authenticated.
+- BOOP-250 landed (`18097cf`) — GitHub OAuth user flow +
+  session JWT wave: new internal/auth package with the
+  per-tenant login/callback routes, the boop_session
+  cookie, logout + jti revocation, the RequireSession
+  middleware, and refresh-on-use. Install JWTs and OAuth
+  JWTs mint through one shared SessionManager
+  (BOOP_SESSION_JWT_SECRET), which is the contract
+  BOOP-251's RBAC middleware verifies.
+- BOOP-251 landed (`72dde2a`) — RBAC wave:
+  RequireTenantRole (60s LRU membership cache, store
+  authoritative, fail-closed) and RequirePlatformAdmin
+  (platform_admin claim from BOOP_PLATFORM_ADMIN_IDS)
+  gate the tenant + admin API surfaces; the first three
+  endpoints — tenant summary, tenant-scoped runs, platform
+  metrics — are live, and the rest of the matrix arrives
+  with BOOP-273/274/275 on the same middlewares. The
+  Phase 6 OAuth + RBAC wave is complete; pricing
+  (BOOP-260) is next.
+- BOOP-260 landed (`eb32671`) — pricing ladder wave: the
+  tiers are explicit in docs/pricing.md and in one
+  PlanSpec table the receiver enforces (onboarding =
+  Solo rung, homelab seed = Power Solo rung, billing
+  limits surfaced on the tenant summary endpoint). The
+  Phase 7 pricing wave is complete; the UI-data wave
+  (BOOP-270/271/272) is next.
+- BOOP-270 landed (`86d9ba2`) — tenant-config wave: the
+  settings surfaces' backing table plus atomic
+  single-field patches with an audit trail. BOOP-271
+  (review feedback) and BOOP-272 (tracked PRs) continue
+  the UI-data wave on the same pattern.
+- BOOP-271 landed (`f9651f5`) — review-feedback wave:
+  the lens-tuning signal's table + helpers. BOOP-272
+  (tracked PRs) finishes the UI-data wave; BOOP-273/274
+  hang the API surface on all three.
+- BOOP-272 landed (`3b24061`) — tracked-PRs wave: the
+  receiver now tracks every PR it sees, and the review
+  pipeline owns the status transitions through the run
+  anchor. The UI-data store wave (BOOP-270/271/272) is
+  complete; the API surface wave (BOOP-273/274/275/276)
+  reads these tables next.
+- BOOP-273 landed (`8a3e3c4`) — tenant-config API wave:
+  `GET /api/tenants/<id>/config` and
+  `PATCH /api/tenants/<id>/config/<field>` behind the
+  BOOP-251 RBAC middlewares; per-field validators in
+  `internal/tenantconfig` (422 with field + reason);
+  `submitJob` inlines persona / models / budget / runner
+  image as `BOOP_*_JSON` env vars after the BOOP-231 cap
+  check, so the runner picks up UI edits without a
+  deploy. BOOP-274/275 hang their endpoints on the same
+  store tables + middlewares.
+- BOOP-274 landed (this commit) — feedback + PRs +
+  reports + audit + KPI API wave: eight endpoints under
+  `RequireSession` + `RequireTenantRole(member)` hang
+  off the BOOP-251 RBAC middlewares. The store adds a
+  v15 migration (`tracked_prs.triggered_by_user_id` +
+  `triggered_by_login`, the by-user report index), a
+  tenant-scoped audit listing helper, the four
+  dimension report series (by-model / by-lens /
+  by-user / by-repo), and the six-number tenant KPI
+  block. The receiver pulls `submitJobCore` out of
+  `submitJob` so the webhook path and the BOOP-274c
+  on-demand POST share one write-free core (no
+  double-response) and render their own wire shape.
+  The on-demand POST checks the rate-limit token only
+  after in-store + GitHub checks so a GitHub outage
+  cannot burn the tenant's 10/hr quota. Feedback uses
+  `assertRunInTenant` + `validateFindingPKsInRun` so
+  cross-tenant feedback is rejected with 404 and a
+  cross-run finding_pk is rejected with 422
+  (positively proven by `TestBOOP274_FindingPKsScopedToRun`).
+  The PR list joins on `AuthorUserID` (mine) and
+  `TriggeredByUserID` (triggered_by) on
+  `tracked_prs`. BOOP-275/276 hang their endpoints on
+  the same store + middleware composition.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
