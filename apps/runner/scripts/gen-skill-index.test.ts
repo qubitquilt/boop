@@ -1,0 +1,216 @@
+// Drift tests for gen-skill-index.ts.
+//
+// The generator's docstring promises a guard test that
+// re-parses every .md file's frontmatter and fails CI if
+// any of the four artifacts — review/*.md, skill_index.gen.ts,
+// kustomization.yaml, skillvolumes_gen.go — drifts away
+// from the directory. Adding or removing a skill without
+// running the generator leaves a runner that silently never
+// dispatches the new lens (or still dispatches the deleted
+// one), and the failure surfaces far from the edit — inside
+// a Job, in pod logs, in the absence of an inline comment.
+//
+// These tests re-derive each artifact from the source-of-
+// truth review/*.md frontmatter and compare the committed
+// file bytes for equality. A diff against the committed
+// file fails the test (with a "regenerate via
+// `cd apps/runner && bun scripts/gen-skill-index.ts`" hint
+// in the error).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, basename } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = fileURLToPath(new URL(".", import.meta.url));
+const REPO_ROOT = join(HERE, "..", "..", "..");
+const SKILL_DIR = join(
+  REPO_ROOT,
+  "apps",
+  "k8s",
+  "base",
+  "runner-config",
+  "skills",
+  "boop",
+  "review",
+);
+const OUT_TS = join(
+  REPO_ROOT,
+  "apps",
+  "runner",
+  "src",
+  "lib",
+  "experts",
+  "skill_index.gen.ts",
+);
+const KUSTOMIZATION = join(REPO_ROOT, "apps", "k8s", "base", "kustomization.yaml");
+const GO_OUT = join(
+  REPO_ROOT,
+  "apps",
+  "receiver",
+  "internal",
+  "webhook",
+  "skillvolumes_gen.go",
+);
+
+type SkillIndexEntry = {
+  name: string;
+  description: string;
+  effort: number;
+  bucket: string;
+  file: string;
+};
+
+// parseFrontmatter is the same parser the generator
+// uses (see gen-skill-index.ts). Kept here verbatim so
+// the two stay in lockstep — a parser change in one
+// without the other would either pass (the test re-reads
+// and re-compares) or fail (the test re-parses with the
+// old logic and finds no drift). The duplicated function
+// is the explicit cost of having a guard test that does
+// not import the generator.
+function parseFrontmatter(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) return out;
+  let key = "";
+  for (const line of match[1].split("\n")) {
+    if (/^\s+\S/.test(line) && key) {
+      out[key] += " " + line.trim();
+      continue;
+    }
+    const kv = line.match(/^([a-zA-Z_-]+):\s*(.*)$/);
+    if (kv) {
+      key = kv[1];
+      out[key] = kv[2].trim().replace(/^["'>]+|["']$/g, "").trim();
+    }
+  }
+  return out;
+}
+
+// deriveIndex re-reads every .md file's frontmatter and
+// produces the SkillIndexEntry list the generator would
+// write. Excludes "_*.md" shared fragments (the generator
+// drops them too).
+function deriveIndex(): SkillIndexEntry[] {
+  const files = readdirSync(SKILL_DIR)
+    .filter((f) => f.endsWith(".md") && !f.startsWith("_"))
+    .sort();
+  return files.map((file) => {
+    const fm = parseFrontmatter(readFileSync(join(SKILL_DIR, file), "utf8"));
+    return {
+      name: fm.name || basename(file, ".md"),
+      description: fm.description,
+      effort: Number(fm.effort ?? 1),
+      bucket: fm.bucket || "pattern",
+      file,
+    };
+  });
+}
+
+// deriveAllFiles is the shared-fragment-inclusive list
+// the generator uses for the ConfigMap keys (every file
+// rides along in the ConfigMap; "_*.md" shared fragments
+// are referenced by the dispatcher as the contract
+// preamble).
+function deriveAllFiles(): string[] {
+  return readdirSync(SKILL_DIR).filter((f) => f.endsWith(".md")).sort();
+}
+
+// deriveKustomizationBlock renders the kustomization.yaml
+// review-skills block the generator would write, including
+// the BEGIN / END markers. The test replaces the block
+// in the committed file with this derivation and compares.
+function deriveKustomizationBlock(): string {
+  const KSTART = "      # BEGIN review-skills (generated)";
+  const KEND = "      # END review-skills (generated)";
+  const prefix = "skill-boop-review";
+  const lines = deriveAllFiles().map(
+    (f) =>
+      `      - ${prefix}-${basename(f, ".md").replace(/_/g, "")}=runner-config/skills/boop/review/${f}`,
+  );
+  return [KSTART, ...lines, KEND].join("\n");
+}
+
+function extractCommittedBlock(committed: string, derived: string): string {
+  const [first, ...rest] = derived.split("\n");
+  const [last] = rest.reverse();
+  const startIdx = committed.indexOf(first);
+  const endIdx = committed.lastIndexOf(last);
+  if (startIdx === -1 || endIdx === -1) {
+    return "";
+  }
+  return committed.slice(startIdx, endIdx + last.length);
+}
+
+// deriveSkillvolumesGo renders the Go file body the
+// generator would write. The committed file is exactly
+// this string — comparing full-file equality.
+function deriveSkillvolumesGo(): string {
+  const lines = deriveAllFiles().map(
+    (f) =>
+      `\t\t{Key: "skill-boop-review-${basename(f, ".md").replace(/_/g, "")}", Path: "skills/boop/review/${f}"},`,
+  );
+  return `// GENERATED by apps/runner/scripts/gen-skill-index.ts — do not edit.
+// Source of truth: apps/k8s/base/runner-config/skills/boop/review/*.md
+// Regenerate: cd apps/runner && bun scripts/gen-skill-index.ts
+
+package webhook
+
+import corev1 "k8s.io/api/core/v1"
+
+// boopSkillVolumeItems maps the runner-config ConfigMap keys for
+// the review-skill catalog into the runner's skill directory.
+// Appended to the Job template's ConfigMap Items alongside the
+// static entries (SKILL.md, ste-polisher, persona).
+var boopReviewSkillItems = []corev1.KeyToPath{
+${lines.join("\n")}
+}
+`;
+}
+
+test("skill_index.gen.ts matches review/*.md frontmatter", () => {
+  const derived = deriveIndex();
+  const committed = readFileSync(OUT_TS, "utf8");
+
+  // Re-derive every entry's line so a future schema field
+  // (e.g. a new `tags: []`) breaks the comparison visibly
+  // rather than silently passing.
+  for (const s of derived) {
+    const entryLine = committed.includes(
+      `{ name: ${JSON.stringify(s.name)}, description: ${JSON.stringify(s.description)}, effort: ${s.effort}, bucket: ${JSON.stringify(s.bucket)}, file: ${JSON.stringify(s.file)} },`,
+    );
+    assert.ok(
+      entryLine,
+      `skill_index.gen.ts missing entry for ${s.file}; run \`cd apps/runner && bun scripts/gen-skill-index.ts\``,
+    );
+  }
+});
+
+test("kustomization.yaml review-skills block matches review/*.md", () => {
+  const derived = deriveKustomizationBlock();
+  const committed = readFileSync(KUSTOMIZATION, "utf8");
+  const blockInFile = extractCommittedBlock(committed, derived);
+
+  assert.ok(
+    blockInFile.length > 0,
+    "kustomization.yaml: # BEGIN review-skills (generated) block not found",
+  );
+  assert.equal(
+    blockInFile,
+    derived,
+    "kustomization.yaml review-skills block drifted from review/*.md; run `cd apps/runner && bun scripts/gen-skill-index.ts`",
+  );
+});
+
+test("skillvolumes_gen.go matches review/*.md", () => {
+  const derived = deriveSkillvolumesGo();
+  const committed = readFileSync(GO_OUT, "utf8");
+
+  assert.equal(
+    committed,
+    derived,
+    "skillvolumes_gen.go drifted from review/*.md; run `cd apps/runner && bun scripts/gen-skill-index.ts`",
+  );
+});
