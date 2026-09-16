@@ -18,13 +18,6 @@ configMapGenerator:
   - name: boop-runner-config
     files:
       - skill-boop=runner-config/skills/boop/SKILL.md
-      - skill-boop-agent-code-quality=runner-config/skills/boop/agents/review-code-quality.md
-      - skill-boop-agent-design-pattern=runner-config/skills/boop/agents/review-design-pattern.md
-      - skill-boop-agent-error-handling=runner-config/skills/boop/agents/review-error-handling.md
-      - skill-boop-agent-readability=runner-config/skills/boop/agents/review-readability.md
-      - skill-boop-agent-solid-principles=runner-config/skills/boop/agents/review-solid-principles.md
-      - skill-boop-agent-test-quality=runner-config/skills/boop/agents/review-test-quality.md
-      - skill-boop-agent-deep=runner-config/skills/boop/agents/review-deep.md
       - skill-boop-agent-ste-polisher=runner-config/skills/boop/agents/ste-polisher.md
       # BEGIN review-skills (generated)
       - skill-boop-review-contract=runner-config/skills/boop/review/_contract.md
