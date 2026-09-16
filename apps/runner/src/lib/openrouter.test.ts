@@ -71,30 +71,42 @@ function makeFakeCallModel({
             .join("")
         : resolvedResponse?.output?.[0]?.content?.[0]?.text) ??
       "hello from the model";
+    // waitForAbort resolves on the next abort signal fire. We
+    // poll `signal.aborted` rather than attach an `abort`
+    // listener because attaching `addEventListener('abort', …)`
+    // to a Node 22 `AbortSignal.timeout()` signal causes the
+    // Node 22 + `--experimental-strip-types` test runner to
+    // mark the test `cancelledByParent` ("Promise resolution is
+    // still pending but the event loop has already resolved"),
+    // which then cascades to every queued sibling subtest
+    // (Q3 2026 CI incident: 97 tests cascaded-cancelled).
+    // The polling loop is bounded at 1s — well above the test's
+    // abort ceiling — so a signal that never fires surfaces as
+    // a normal test failure rather than another cancelledByParent
+    // scenario. Production code never reaches this fake; the
+    // real agent SDK uses `throwIfAborted()` and the
+    // SDK-native `signal.throwIfAborted()`-driven loop, which
+    // Node's test runner handles correctly.
+    const waitForAbort = async (signal) => {
+      const deadline = Date.now() + 1000;
+      while (!signal.aborted) {
+        if (Date.now() >= deadline) {
+          throw new Error("waitForAbort: signal never aborted within 1s");
+        }
+        await new Promise((r) => setTimeout(r, 1));
+      }
+      const err = new Error("aborted");
+      err.name = "AbortError";
+      throw err;
+    };
     const result = {
       getText: async () => {
-        if (captured) {
-          await new Promise((resolve, reject) => {
-            captured.addEventListener("abort", () => {
-              const err = new Error("aborted");
-              err.name = "AbortError";
-              reject(err);
-            });
-          });
-        }
+        if (captured) await waitForAbort(captured);
         if (error) throw error;
         return resolvedText;
       },
       getResponse: async () => {
-        if (captured) {
-          await new Promise((resolve, reject) => {
-            captured.addEventListener("abort", () => {
-              const err = new Error("aborted");
-              err.name = "AbortError";
-              reject(err);
-            });
-          });
-        }
+        if (captured) await waitForAbort(captured);
         if (error) throw error;
         return resolvedResponse;
       },
