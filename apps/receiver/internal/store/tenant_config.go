@@ -56,6 +56,31 @@ const (
 	FieldCustomLenses    TenantConfigField = "custom_lenses"
 )
 
+// AllTenantConfigFields returns the closed set of editable
+// fields in alphabetical order — the store-side companion
+// to tenantconfig.AllFieldNames. The webhook package's
+// PATCH handler converts tenantconfig.FieldName to
+// TenantConfigField via a direct cast, so the two sets
+// must stay identical by name. The cross-package pairing
+// is pinned by TestTenantConfig_FieldNamesStayInSync in
+// webhook/tenant_config_test.go; adding a field here
+// without also adding it to tenantconfig (or vice versa)
+// fails that test.
+func AllTenantConfigFields() []TenantConfigField {
+	return []TenantConfigField{
+		FieldAllowedRepos,
+		FieldBudget,
+		FieldCustomLenses,
+		FieldDefaultLensSet,
+		FieldModels,
+		FieldPersona,
+		FieldRetention,
+		FieldRunnerImage,
+		FieldRunnerResources,
+		FieldSetupManifest,
+	}
+}
+
 // tenantConfigFields maps the API field name to the column.
 // Every PATCH path resolves the column from this map — the
 // caller never contributes SQL fragments.
