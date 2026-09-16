@@ -46,6 +46,75 @@ import {
 } from "./markers.ts";
 import type { Ctx, Deps, OctokitLike, Review } from "../../types.ts";
 
+// ReviewArtifacts: the evidence pointers the summary comment
+// surfaces above the git-hash footer (2026-09-16 retro, action
+// item 2). The retro found that a 231-file artifact bundle
+// (per-lens stream digests, findings ledger with rejections,
+// coverage, timing) existed per run while the posted comment
+// referenced none of it — its only run pointer was the footer
+// short SHA. All fields optional; the block renders whatever is
+// actually known and is omitted entirely when nothing is.
+//
+//   reviewId      — the run's UUID; keys the streams dir and the
+//                   receiver's run API.
+//   bundleDir     — the on-disk artifact bundle (local reviews
+//                   only: $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<sha>/output).
+//                   Pod-local in K8s mode → left null there.
+//   streamsDir    — <bundleDir>/streams/<reviewId>; each stage's
+//                   digest lives at <stage>/<stage>.summary.md.
+//   lenses        — the expert panel that ran (state.lensTelemetry).
+//   dashboardUrl  — the receiver dashboard, when the run has one.
+export type ReviewArtifacts = {
+  reviewId?: string | null;
+  bundleDir?: string | null;
+  streamsDir?: string | null;
+  lenses?: string[];
+  dashboardUrl?: string | null;
+};
+
+// renderArtifactsBlock builds the `### Artifacts` markdown block
+// that postReview inserts directly above the footer (so the git
+// hash stays the last line of prose). Returns "" when there is
+// nothing to surface — the block must never render as an empty
+// heading. Paths render as inline code; no path:line pairs appear
+// here, so the placement check (dropUnreferencedPathLineRefs)
+// never has a reason to strip the block.
+export function renderArtifactsBlock(
+  a?: ReviewArtifacts | null,
+): string {
+  if (!a) return "";
+  const lines: string[] = [];
+  const bundle = (a.bundleDir || "").trim();
+  const streams = (a.streamsDir || "").trim();
+  const reviewId = (a.reviewId || "").trim();
+  const lenses = (a.lenses || []).filter(Boolean);
+  const dashboard = (a.dashboardUrl || "").trim();
+  if (!bundle && !streams && !reviewId && lenses.length === 0 && !dashboard) {
+    return "";
+  }
+  lines.push("### Artifacts", "");
+  const runBits: string[] = [];
+  if (reviewId) runBits.push(`run \`${reviewId}\``);
+  if (lenses.length > 0) {
+    runBits.push(`lenses: ${lenses.map((l) => `\`${l}\``).join(", ")}`);
+  }
+  if (runBits.length > 0) lines.push(`- ${runBits.join(" · ")}`);
+  if (bundle) {
+    lines.push(
+      `- Bundle: \`${bundle}\` — findings.json (posted + rejected, with reasons), coverage.json, timing.json, telemetry.json`,
+    );
+  }
+  if (streams) {
+    lines.push(
+      `- Streams: \`${streams}/<stage>/<stage>.summary.md\` — per-lens digests of every model call`,
+    );
+  }
+  if (dashboard) {
+    lines.push(`- Dashboard: ${dashboard}`);
+  }
+  return lines.join("\n");
+}
+
 export async function postStatus(
   stage: string,
   detail: string | undefined,
@@ -273,6 +342,7 @@ export async function postReview(
   ctx: Ctx,
   deps: { log?: Deps["log"] } = {},
   inlineKeys?: ReadonlySet<string>,
+  artifacts?: ReviewArtifacts | null,
 ): Promise<void> {
   const max = 65000;
   // QUB-146: enforce the inline-only rule mechanically.
@@ -295,10 +365,16 @@ export async function postReview(
   const reviewIdMarker = ctx.reviewId
     ? `\n${REVIEW_ID_MARKER_PREFIX} ${ctx.reviewId} ${HTML_COMMENT_CLOSE}`
     : "";
+  // Artifacts block sits directly above the footer so the git
+  // hash stays the last line of prose (2026-09-16 retro: the
+  // comment's only run pointer was the hash; the evidence bundle
+  // lived unlinked on disk).
+  const artifactsBlock = renderArtifactsBlock(artifacts);
   const fullBody =
     `${reviewHeader(reviewNumber)}\n\n` +
     `${badge}\n\n` +
     trimmed +
+    (artifactsBlock ? `\n\n${artifactsBlock}` : "") +
     `\n\n<sub>Posted by [BoopPr](https://github.com/qubitquilt/boop) · PR \`${shortSha(ctx.prHeadSha)}\`${reviewTag} · good boy powered</sub>` +
     `\n${headMarker}` +
     reviewIdMarker;

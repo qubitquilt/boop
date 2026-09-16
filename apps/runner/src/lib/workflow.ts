@@ -47,6 +47,7 @@
 // and exercise the failure path immediately.
 
 import { setTimeout as defaultSleep } from "node:timers/promises";
+import path from "node:path";
 import { defaultClassify } from "./classify.ts";
 import {
   defaultMetaReview,
@@ -75,6 +76,7 @@ import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
 import {
   classifyPriorFindings,
   fetchPriorFindings,
+  readPriorFindingsFromMetaDir,
   renderPriorFindingsBlock,
 } from "./prior_findings.ts";
 import { walkthroughCoverageGaps } from "./walkthrough.ts";
@@ -91,6 +93,7 @@ import {
   postReview,
   postInlineComments,
   updateStatusChecklist,
+  type ReviewArtifacts,
 } from "./github.ts";
 import {
   CORRECTNESS_EXPERTS,
@@ -908,6 +911,25 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   // posted before the inlines (so the author sees the
   // summary first), but the placement check is local.
   const inlineKeys = computeInlineKeySet(state.review.inlineComments);
+  // Artifact surfacing (2026-09-16 retro, action item 2): the
+  // comment used to end at the git-hash footer with no pointer
+  // to the run's evidence — per-lens stream digests, the
+  // findings ledger, coverage, timing. Assemble what this run
+  // can honestly reference; postReview renders it above the
+  // footer hash. In K8s mode the bundle dir is pod-local and
+  // stays null — the block then carries review id, lenses, and
+  // the dashboard link only.
+  const localMode = !ctx.githubAppId;
+  const bundleDir = deps.streamsDir
+    ? path.dirname(path.dirname(deps.streamsDir))
+    : null;
+  const artifacts: ReviewArtifacts = {
+    reviewId: ctx.reviewId || null,
+    bundleDir,
+    streamsDir: deps.streamsDir || null,
+    lenses: (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean),
+    dashboardUrl: ctx.dashboardUrl || null,
+  };
   await postReview(
     state.octokit,
     state.review.summary,
@@ -916,8 +938,11 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     ctx,
     { log: deps.log, errlog: deps.errlog } as { log: Deps["log"]; errlog: Deps["errlog"] },
     inlineKeys,
+    artifacts,
   );
-  deps.log("done", "summary comment posted", {
+  deps.log("done", localMode
+    ? "summary comment recorded (local mode; not posted to GitHub)"
+    : "summary comment posted", {
     review_number: ctx.reviewNumber,
     confidence: state.review.confidence,
   });
@@ -1130,6 +1155,12 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
   const run = overrides.runExperts || runExperts;
   const names = pick(state.classification || { type: "unknown", confidence: "low" });
   deps.log("dispatch", "picked experts", { names });
+  // Pin the panel on state before dispatch. The run-index row
+  // (scripts/review.ts) derives expertsCompleted/expertsFailed
+  // from this list — the pre-2026-09-16-fix rows all recorded
+  // 0/0 because the row builder read a State field that never
+  // existed.
+  state.dispatchedExperts = names;
   const shared = {
     classification: state.classification,
     ranked: state.classification?.ranked,
@@ -1215,13 +1246,47 @@ async function priorFindingsGate(_state: State, _ctx: Ctx, _deps: Deps): Promise
   return { ok: true };
 }
 
-async function priorFindingsSubStage(
+export async function priorFindingsSubStage(
   ctx: Ctx,
   deps: Deps,
   _overrides: Overrides,
   state: State,
 ): Promise<void> {
   if (ctx.reviewNumber <= 1) {
+    // Local-review seeding (2026-09-16 retro, action item 1).
+    // Local runs always carry reviewNumber=1 and no dashboard,
+    // so this branch used to skip unconditionally — every local
+    // re-review of the same PR re-derived the prior run's
+    // findings from scratch. When the BOOP_HOME convention has
+    // a per-PR index, seed from the previous run's findings
+    // ledger instead. Production K8s runs have no prMetaDir and
+    // are unaffected.
+    if (ctx.prMetaDir) {
+      const seeded = await readPriorFindingsFromMetaDir(
+        ctx.prMetaDir,
+        ctx.reviewId,
+        deps.fs,
+        deps.log,
+      );
+      if (seeded.length > 0) {
+        const classified = await classifyPriorFindings(seeded, ctx, deps);
+        state.priorFindings = classified.findings;
+        state.priorFindingsSummary = {
+          ...classified.summary,
+          block: renderPriorFindingsBlock(classified.summary),
+        };
+        deps.log("prior-findings", "seeded from local run index", {
+          source: "runs.jsonl",
+          total: classified.summary.total,
+          fixed: classified.summary.fixed,
+          stillOpen: classified.summary.stillOpen,
+          notVerifiable: classified.summary.notVerifiable,
+        });
+        return;
+      }
+      deps.log("prior-findings", "skipped (first review; no local prior runs found)");
+      return;
+    }
     state.priorFindings = [];
     state.priorFindingsSummary = {
       total: 0,
@@ -1671,6 +1736,23 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   );
   if (reconciliation.summary !== review.summary) {
     state.review = { ...review, summary: reconciliation.summary };
+  }
+  // Pin the folded-findings record (2026-09-16 retro, action
+  // item 4): canonical findings the summary table doesn't show.
+  // The artifact's findings ledger lists every posted finding,
+  // but the comment the author reads may show fewer — this
+  // record is the bridge ("two experts found the same thing;
+  // the table shows one row") and the run log line makes the
+  // merge visible without opening the artifact.
+  state.dedupeRecord = reconciliation.report.canonicalFolded;
+  if (state.dedupeRecord.length > 0) {
+    deps.log("narrate", "findings folded by narrator", {
+      folded: state.dedupeRecord.length,
+      samples: state.dedupeRecord.slice(0, 3).map((d) => ({
+        id: d.id,
+        foldedInto: d.foldedInto,
+      })),
+    });
   }
   // Degraded-classifier confidence cap. The narrator posted
   // before knowing the panel was the fallback light pool;

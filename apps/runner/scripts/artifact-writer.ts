@@ -105,10 +105,24 @@ export type ArtifactMeta = {
    // inspect which experts completed mid-dispatch.
    dispatchSnapshotPath?: string;
   // BOOP-PR-META provenance: the head SHA the grounding
-  // narrative was authored/amended against (when the run was
-  // narrative-grounded). Recorded in manifest.json so an
-  // artifact is auditable against the narrative base it used.
+  // narrative the run was grounded against was authored/amended at.
+  // Recorded in manifest.json so an artifact is auditable against
+  // the narrative base it used.
   narrativeSha?: string | null;
+  // Local-review mode (`bun run review`): the "GitHub" side
+  // effects landed in the recorder, not on github.com.
+  // Recorded in manifest.json as run.mode + totals.deliveredToGithub
+  // so the artifact can't be misread as "summaryPosted: true → the
+  // PR has a comment" (2026-09-16 retro, action item 5: four local
+  // runs all carried summaryPosted: true while the PR itself had
+  // none of them).
+  localMode?: boolean;
+  // Canonical findings the narrator folded away (see
+  // State.dedupeRecord). Emitted into findings.json as `folded`
+  // and counted in the manifest as totals.findingFolded so the
+  // ledger reconciles against the comment the author actually
+  // reads (2026-09-16 retro, action item 4).
+  dedupeRecord?: import("../src/types.ts").DedupeRecordEntry[];
   // Output dir (so the manifest is self-describing)
   outDir: string;
   // Run id (randomUUID from run())
@@ -296,10 +310,17 @@ export async function writeArtifact(
     inlines: recorder.inlines,
   });
 
-  // Findings + kill-filter
+  // Findings + kill-filter. `folded` is the dedupe record:
+  // canonical findings the summary table doesn't show because
+  // the narrator merged them into another row / prose. posted +
+  // rejected + folded == what the comment surfaces + what it
+  // merged, with no unexplained gap between ledger and comment.
   await writeJson(path.join(outDir, "findings.json"), {
     posted: findingsPosted,
     rejected: findingsRejected,
+    ...(Array.isArray(meta.dedupeRecord) && meta.dedupeRecord.length > 0
+      ? { folded: meta.dedupeRecord }
+      : {}),
   });
   await writeJson(path.join(outDir, "kill-filter.json"), {
     emitted: findingsPosted.length + findingsRejected.length,
@@ -569,6 +590,9 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
       model: meta.model,
       toolsEnabled: meta.toolsEnabled,
       reviewId: meta.reviewId,
+      // "local-recorder" (bun run review: posts landed in the
+      // recorder, not GitHub) or "github" (production K8s run).
+      mode: meta.localMode ? "local-recorder" : "github",
       // BOOP-PR-META provenance (null when the run was not
       // narrative-grounded).
       narrativeSha: meta.narrativeSha ?? null,
@@ -584,10 +608,21 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
     },
     totals: {
       summaryPosted: !!recorder.summary,
+      // False for local-recorder runs: the comment body was
+      // captured to disk (summary.body.html) but never reached
+      // github.com. Read together with summaryPosted —
+      // "posted: true, deliveredToGithub: false" means "in the
+      // artifact only".
+      deliveredToGithub: !meta.localMode,
       inlineCount: recorder.inlines.length,
       findingEmitted: meta.findingEmitted,
       findingPosted: meta.findingPosted,
       findingRejected: meta.findingRejected,
+      // Findings the narrator folded into another row or prose
+      // (the gap between the ledger and the comment's table).
+      findingFolded: Array.isArray(meta.dedupeRecord)
+        ? meta.dedupeRecord.length
+        : 0,
       confidence: meta.confidence,
       parseFailed: meta.parseFailed,
       // Reasoning chunk count + total char count surface here

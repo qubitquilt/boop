@@ -726,3 +726,144 @@ test("writeArtifact: manifest omits the streams block when nothing streamed", as
     await fs.rm(outDir, { recursive: true, force: true });
   }
 });
+
+// --- local-mode manifest honesty + folded record (2026-09-16 retro) ----
+
+test("writeArtifact: local-mode manifest records mode + deliveredToGithub=false", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, { localMode: true }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.run.mode, "local-recorder");
+    assert.equal(manifest.totals.deliveredToGithub, false);
+    assert.equal(manifest.totals.findingFolded, 0);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: production manifest records mode=github + deliveredToGithub=true", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.run.mode, "github");
+    assert.equal(manifest.totals.deliveredToGithub, true);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: findings.json carries the folded record + manifest counts it", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, {
+        findingPosted: 2,
+        findingEmitted: 3,
+        dedupeRecord: [
+          {
+            id: "api-1s-deadline",
+            path: "apps/runner/src/lib/openrouter.test.ts",
+            line: 95,
+            foldedInto: "F1",
+            method: "narrator-fold",
+          },
+        ],
+      }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        { id: "coupling-1s-deadline", expert: "cross-module-coupling", severity: "follow-up", title: "t", body: "b" },
+        { id: "api-doc", expert: "api-surface", severity: "optional", title: "t", body: "b" },
+      ],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal(findings.posted.length, 2);
+    assert.deepEqual(findings.folded, [
+      {
+        id: "api-1s-deadline",
+        path: "apps/runner/src/lib/openrouter.test.ts",
+        line: 95,
+        foldedInto: "F1",
+        method: "narrator-fold",
+      },
+    ]);
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingFolded, 1);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: findings.json omits `folded` when nothing was folded", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal("folded" in findings, false);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});

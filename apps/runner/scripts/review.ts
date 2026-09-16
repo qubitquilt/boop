@@ -462,6 +462,30 @@ async function main() {
   // streams dir all reference the same id.
   const reviewId = randomUUID();
   const streamsDir = path.join(outDir, "streams", reviewId);
+  // The per-PR meta dir is only on the convention path (explicit
+  // --workdir/--out overrides opt out). Two consumers:
+  //   - the runs.jsonl index (started row below + final row in
+  //     postRunBookkeeping), and
+  //   - the previous head SHA for the classifier's re-review
+  //     diff check: the latest index row at a different head is
+  //     the commit the prior review graded, which turns the
+  //     prior-findings classifier's "not verifiable" default
+  //     into real fixed/still-open calls in local mode
+  //     (2026-09-16 retro, action item 1).
+  const prMetaDirForRun = args.workdir || args.outDir ? null : dirs.metaDir;
+  const priorRows = prMetaDirForRun ? await readRunIndexRows(prMetaDirForRun) : [];
+  const previousHeadSha =
+    priorRows
+      .filter(
+        (r) =>
+          typeof r.headSha === "string" &&
+          r.headSha.length > 0 &&
+          r.headSha !== headSha &&
+          (!r.reviewId || r.reviewId !== reviewId),
+      )
+      .sort((a, b) =>
+        String(b.startedAt || "").localeCompare(String(a.startedAt || "")),
+      )[0]?.headSha ?? "";
 
   // Stage the OpenRouter key into the runner's secret path
   // (the runner reads it from a file, not env, via
@@ -490,7 +514,7 @@ async function main() {
     PR_NUMBER: String(pr.number),
     PR_HEAD_SHA: headSha,
     PR_BASE_REF: baseRef,
-    PR_PREVIOUS_HEAD_SHA: "",
+    PR_PREVIOUS_HEAD_SHA: previousHeadSha,
     // BOOP-PR-META: the per-PR meta dir above the head-SHA run
     // dir (grounding narrative + runs index). Only set on the
     // convention path — explicit --workdir/--out overrides leave
@@ -607,6 +631,25 @@ async function main() {
 
   const startedAt = new Date().toISOString();
   let finalState: Awaited<ReturnType<typeof run>> | null = null;
+
+  // Started row (2026-09-16 retro, action item 3): the index gets
+  // a row BEFORE the run starts. A run killed mid-flight (OOM,
+  // laptop lid, SIGKILL) leaves exactly one of these rows with an
+  // empty finishedAt — "what state did the last attempt leave?"
+  // is answerable even when the crash produced no other artifact.
+  if (prMetaDirForRun) {
+    await appendRunIndex(prMetaDirForRun, {
+      reviewId,
+      headSha,
+      startedAt,
+      finishedAt: "",
+      model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+      parseFailed: false,
+      expertsCompleted: 0,
+      expertsFailed: 0,
+      status: "started",
+    });
+  }
 
   try {
     // loadConfig here is a pre-flight (surface config errors before
@@ -878,6 +921,16 @@ async function main() {
       stageTiming,
       expertFailures,
       dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH,
+      // Local-review mode: the "posts" landed in the recorder,
+      // not on github.com. The manifest records this as
+      // run.mode=local-recorder + totals.deliveredToGithub=false
+      // so the artifact can't be misread as "the PR has this
+      // comment" (2026-09-16 retro, action item 5).
+      localMode: true,
+      // Folded findings (2026-09-16 retro, action item 4): the
+      // dedupe record bridges the findings ledger and the
+      // comment's table.
+      dedupeRecord: finalState?.dedupeRecord,
       narrativeSha: finalState?.prNarrative?.authoredAgainstSha ?? null,
     },
     recorder,
@@ -913,11 +966,35 @@ async function main() {
 
   console.log("");
   console.log(`[review] artifact written to ${outDir}`);
+  // Expert counters for the index row (2026-09-16 retro, action
+  // item 3): derived from the dispatch snapshot while the workdir
+  // still exists — postRunBookkeeping deletes it.
+  const expertCounts = await countExpertsForIndex(
+    env.BOOP_DISPATCH_SNAPSHOT_PATH || null,
+    finalState,
+  );
   if (parseFailed) {
     if (failureReason) {
       console.log(`[review] runner FAILED: ${failureReason}`);
     }
     console.log(`[review] see ${outDir}/summary.md for the failure reason`);
+    // Record the failed row BEFORE exiting. Pre-fix, the exit
+    // fired before postRunBookkeeping, so a parse-failed run
+    // left only the "started" row in the index (or nothing, for
+    // pre-started-row runs).
+    if (prMetaDirForRun) {
+      await appendRunIndex(prMetaDirForRun, {
+        reviewId,
+        headSha,
+        startedAt,
+        finishedAt,
+        model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+        parseFailed: true,
+        expertsCompleted: expertCounts.expertsCompleted,
+        expertsFailed: expertCounts.expertsFailed,
+        status: "failed",
+      });
+    }
     // A failed run keeps its workdir: the expert-progress
     // snapshot inside it is the resume evidence for the retry.
     process.exit(1);
@@ -925,7 +1002,7 @@ async function main() {
   await postRunBookkeeping({
     succeeded: true,
     runSucceeded: true,
-    prMetaDir: args.workdir || args.outDir ? null : dirs.metaDir,
+    prMetaDir: prMetaDirForRun,
     runIndexRow: {
       reviewId,
       headSha,
@@ -933,10 +1010,9 @@ async function main() {
       finishedAt,
       model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
       parseFailed: false,
-      expertsCompleted: finalState?.expertProgressSnapshot
-        ? Object.keys(finalState.expertProgressSnapshot).length
-        : 0,
-      expertsFailed: expertFailures.length,
+      expertsCompleted: expertCounts.expertsCompleted,
+      expertsFailed: expertCounts.expertsFailed,
+      status: "completed",
     },
     workdir: args.workdir ? null : workdir,
     repoCachePath: repoCachePath(pr, process.env),
@@ -944,6 +1020,11 @@ async function main() {
   console.log(
     `[review] summary: 1, inlines: ${recorder.inlines.length}, status PATCHes: ${recorder.calls.updateComment}`,
   );
+  if (recorder.summary) {
+    console.log(
+      `[review] summary + inlines were recorded to the artifact, NOT posted to GitHub (local-review mode).`,
+    );
+  }
 }
 
 // RunIndexRow is one line of the per-PR meta dir's runs.jsonl.
@@ -953,11 +1034,18 @@ export type RunIndexRow = {
   reviewId: string;
   headSha: string;
   startedAt: string;
+  // Empty string on a "started" row (the run hasn't finished).
   finishedAt: string;
   model: string;
   parseFailed: boolean;
   expertsCompleted: number;
   expertsFailed: number;
+  // "started"  — appended before the runner starts (a crashed
+  //              run leaves exactly one of these, which is the
+  //              crash evidence: 2026-09-16 retro, action item 3).
+  // "completed" / "failed" — the final row. Omitted on rows
+  // written before the status field existed (back-compat).
+  status?: "started" | "completed" | "failed";
 };
 
 // appendRunIndex appends a row to <prMetaDir>/runs.jsonl. Best
@@ -977,6 +1065,85 @@ export async function appendRunIndex(
     console.warn(
       `[review] runs.jsonl append failed (non-fatal): ${String(err instanceof Error ? err.message : err)}`,
     );
+  }
+}
+
+// readRunIndexRows reads the per-PR run index. Missing or corrupt
+// file → [] (best effort — callers degrade to pre-index behavior).
+async function readRunIndexRows(
+  prMetaDir: string,
+): Promise<Array<RunIndexRow>> {
+  try {
+    const raw = await fs.readFile(path.join(prMetaDir, "runs.jsonl"), "utf8");
+    return String(raw)
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((l) => {
+        try {
+          return JSON.parse(l) as RunIndexRow;
+        } catch {
+          return null;
+        }
+      })
+      .filter((r): r is RunIndexRow => !!r && typeof r === "object");
+  } catch {
+    return [];
+  }
+}
+
+// countExpertsForIndex derives the run-index row's expert
+// counters. The pre-fix rows all recorded 0/0 because the row
+// builder read `finalState.expertProgressSnapshot` — a field
+// that never existed on State (2026-09-16 retro, action item 3).
+// Truth source is the dispatch snapshot file (written after each
+// expert finished): `completed` includes known-failed names, so
+// the failed names are subtracted. Falls back to the runner's
+// State when the snapshot is unavailable.
+async function countExpertsForIndex(
+  snapshotPath: string | null,
+  finalState: Awaited<ReturnType<typeof run>> | null,
+): Promise<{ expertsCompleted: number; expertsFailed: number }> {
+  const fromState = (): { expertsCompleted: number; expertsFailed: number } => {
+    const dispatched = finalState?.dispatchedExperts || [];
+    const failedNames = new Set(
+      (finalState?.failedExperts || [])
+        .map((f) => f?.name)
+        .filter((n): n is string => typeof n === "string" && n.length > 0),
+    );
+    return {
+      expertsCompleted: Math.max(dispatched.length - failedNames.size, 0),
+      expertsFailed: failedNames.size,
+    };
+  };
+  if (!snapshotPath) return fromState();
+  try {
+    const raw = await fs.readFile(snapshotPath, "utf8");
+    const parsed = JSON.parse(String(raw)) as {
+      completed?: unknown;
+      failed?: unknown;
+    };
+    const completed = Array.isArray(parsed.completed)
+      ? parsed.completed.filter((s): s is string => typeof s === "string")
+      : [];
+    const failed = Array.isArray(parsed.failed)
+      ? parsed.failed
+      : [];
+    const failedNames = new Set(
+      failed
+        .map((f) =>
+          f && typeof f === "object" && typeof (f as { name?: unknown }).name === "string"
+            ? ((f as { name: string }).name)
+            : "",
+        )
+        .filter((n) => n.length > 0),
+    );
+    return {
+      expertsCompleted: Math.max(completed.length - failedNames.size, 0),
+      expertsFailed: failedNames.size,
+    };
+  } catch {
+    return fromState();
   }
 }
 

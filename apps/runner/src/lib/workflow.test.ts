@@ -8,6 +8,7 @@ import {
   runStages,
   runSubWorkflow,
   checklistUpdatesForStage,
+  priorFindingsSubStage,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_MAX_MS,
@@ -2709,4 +2710,131 @@ test("a healthy classification does not cap confidence", async () => {
   await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
   assert.equal(state.classifierDegraded, false);
   assert.equal(state.review.confidence, "high");
+});
+
+// --- prior-findings local seeding (2026-09-16 retro, action item 1) -----
+
+test("prior-findings sub-stage seeds from the local run index on a local first review", async () => {
+  // A local review runs with reviewNumber=1 (the pre-fix skip
+  // condition) but HAS a per-PR meta dir. The sub-stage must
+  // seed from the previous run's findings ledger instead of
+  // skipping — this is the exact shape of the 2026-09-16 retro
+  // (four local reviews of PR #233, all "first review").
+  const os = await import("node:os");
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  const prDir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-wf-prior-"));
+  const metaDir = path.join(prDir, "meta");
+  const priorSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  await fs.mkdir(metaDir, { recursive: true });
+  await fs.writeFile(
+    path.join(metaDir, "runs.jsonl"),
+    JSON.stringify({
+      reviewId: "prior-run-uuid",
+      headSha: priorSha,
+      startedAt: "2026-09-16T14:11:11.061Z",
+      parseFailed: false,
+    }) + "\n",
+  );
+  const outDir = path.join(prDir, priorSha, "output");
+  await fs.mkdir(outDir, { recursive: true });
+  await fs.writeFile(
+    path.join(outDir, "findings.json"),
+    JSON.stringify({
+      posted: [
+        {
+          id: "coupling-1s-deadline",
+          expert: "cross-module-coupling",
+          severity: "follow-up",
+          title: "1s deadline is an implicit contract",
+          body: "the deadline only holds while ceilings stay low",
+          path: "apps/runner/src/lib/openrouter.test.ts",
+          line: 91,
+        },
+      ],
+      rejected: [],
+    }),
+  );
+  const ctx = {
+    ...fakeCtx,
+    reviewNumber: 1,
+    reviewId: "current-run-uuid",
+    prMetaDir: metaDir,
+  };
+  const deps = recordingDeps({ fs });
+  // No-op the LLM stages around prior-findings (same shape as
+  // the existing full-pipeline test) so only the seeding
+  // behavior is under test. runSteLint is overridden at the
+  // overrides seam because deps.fs here is the real fs (needed
+  // for the meta-dir read) — the real polisher's system-prompt
+  // read would retry with backoff against a missing configSrc
+  // and blow the test's 5s budget.
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async () => [],
+    gather: (findings) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    narrate: async () => fakeReview(),
+    runSteLint: async (review) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+  const summary = state.priorFindingsSummary as
+    | { total: number; fixed: number; block: string }
+    | undefined;
+  assert.ok(summary, "priorFindingsSummary must be populated");
+  assert.equal(summary.total, 1);
+  // The classifier's mechanical check runs against the fixture
+  // repoDir ("/work/repo" from recordingDeps); git fails there,
+  // which reads as "file deleted at HEAD" → fixed. The count
+  // contract, not the git verdict, is what this test pins.
+  assert.equal(summary.fixed, 1);
+  assert.match(summary.block, /1 fixed/);
+  const seededLog = deps.calls.log.find(
+    (l: { stage: string; msg: string }) =>
+      l.stage === "prior-findings" && l.msg === "seeded from local run index",
+  );
+  assert.ok(seededLog, "the seeding must be visible in the run log");
+  // And the skip line must NOT appear — the pre-fix behavior.
+  assert.equal(
+    deps.calls.log.some(
+      (l: { stage: string; msg: string }) =>
+        l.stage === "prior-findings" && l.msg === "skipped (first review)",
+    ),
+    false,
+  );
+});
+
+test("prior-findings sub-stage still skips cleanly without a meta dir (production shape)", async () => {
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async () => [],
+    gather: (findings) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    narrate: async () => fakeReview(),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  assert.equal(
+    deps.calls.log.some(
+      (l: { stage: string; msg: string }) =>
+        l.stage === "prior-findings" && l.msg === "skipped (first review)",
+    ),
+    true,
+    "no prMetaDir → the original skip path must be intact",
+  );
+  const summary = state.priorFindingsSummary as
+    | { total: number; block: string }
+    | undefined;
+  assert.ok(summary, "the skip path still zeroes the summary");
+  assert.equal(summary.total, 0);
+  assert.equal(summary.block, "");
 });

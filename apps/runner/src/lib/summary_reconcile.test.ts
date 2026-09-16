@@ -534,3 +534,86 @@ test("reconcileSummary: separator-less empty table gets the separator synthesize
     /\| ID   \| Tier            \| File : Line +\| Summary \|\n\|----\|------\|--------------\|---------\|\n\| Q1 \| ℹ️ Info \|/,
   );
 });
+
+// --- folded-findings record (2026-09-16 retro, action item 4) -----------
+
+// The retro: two experts (api-surface + cross-module-coupling)
+// posted the same 1s-deadline finding for PR #233; the narrator's
+// table showed one row and no artifact recorded the merge. The
+// reconciler now reports every canonical finding the table does
+// not represent, with the absorbing row when it is unambiguous.
+test("reconcileSummary: records a folded finding with its absorbing row", () => {
+  // Two follow-up findings on the same file; the narrator's
+  // table only surfaces the first one.
+  const findings: Finding[] = [
+    {
+      id: "coupling-1s-deadline",
+      expert: "cross-module-coupling",
+      severity: "follow-up",
+      title: "1s deadline is an implicit cross-layer contract",
+      body: "...",
+      path: "apps/runner/src/lib/openrouter.test.ts",
+      line: 91,
+    },
+    {
+      id: "api-1s-deadline",
+      expert: "api-surface",
+      severity: "follow-up",
+      title: "The fake's 1s abort deadline is a hardcoded contract",
+      body: "...",
+      path: "apps/runner/src/lib/openrouter.test.ts",
+      line: 95,
+    },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `apps/runner/src/lib/openrouter.test.ts:91` | 1s deadline implicit contract |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, findings);
+  assert.equal(report.canonicalFolded.length, 1);
+  assert.deepEqual(report.canonicalFolded[0], {
+    id: "api-1s-deadline",
+    path: "apps/runner/src/lib/openrouter.test.ts",
+    line: 95,
+    foldedInto: "F1",
+    method: "narrator-fold",
+  });
+});
+
+test("reconcileSummary: folded finding with no unique sibling row gets a null anchor", () => {
+  // Two kept rows share the dropped finding's path — the
+  // mechanical record cannot say which one absorbed it, so
+  // foldedInto stays null instead of guessing.
+  const findings: Finding[] = canonicalFindings();
+  // F-2 (rate_limit.go:98) is folded; the table keeps F1 only.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, findings);
+  const folded = report.canonicalFolded.find((d) => d.id === "F-2");
+  assert.ok(folded, "F-2 must be recorded as folded");
+  assert.equal(folded.foldedInto, null);
+  assert.equal(folded.method, "narrator-fold");
+});
+
+test("reconcileSummary: nothing folded when every canonical finding has a row", () => {
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "| F2 | 🟡 Follow-up | `apps/receiver/internal/store/rate_limit.go:98` | no-row silent noop |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, canonicalFindings());
+  assert.deepEqual(report.canonicalFolded, []);
+});

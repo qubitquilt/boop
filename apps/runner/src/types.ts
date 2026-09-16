@@ -24,6 +24,23 @@
 
 // --- Ctx ----------------------------------------------------------------
 
+// DedupeRecordEntry: one canonical finding the narrator merged
+// away (same substance as a surviving finding; the summary table
+// shows one row where the kill-filter output had two). `kept` is
+// the narrator id of the surviving row (B1/F1/…) when exactly one
+// kept row shares the dropped finding's path — the row the merge
+// most likely absorbed it — else null (folded into prose with no
+// mechanical anchor). `method` names how the merge happened so a
+// future deduplicator can be distinguished from the narrator's
+// prose choice.
+export type DedupeRecordEntry = {
+  id: string;
+  path: string;
+  line: number;
+  foldedInto: string | null;
+  method: string;
+};
+
 /**
  * Ctx: the PR context threaded through every stage.
  *
@@ -399,6 +416,27 @@ export type State = {
   // findings when every expert failed and falls into its
   // placeholder path.
   failedExperts?: Array<{ name: string; err: unknown }>;
+
+  // The expert panel the dispatch stage picked for this run
+  // (lens names, in dispatch order). Set before runExperts
+  // fires; the run-index row (runs.jsonl) derives
+  // expertsCompleted/expertsFailed from this list so the
+  // per-PR meta dir answers "did the panel actually run?"
+  // without re-reading the dispatch snapshot.
+  dispatchedExperts?: string[];
+
+  // Findings the narrator folded into another finding's row
+  // (or prose) — the summary surfaces fewer findings than the
+  // canonical kill-filter output. One entry per folded finding:
+  // `foldedInto` is the narrator id of the surviving table row
+  // when exactly one kept row shares the finding's path, else
+  // null (folded into prose). Populated by the narrate
+  // sub-stage from the reconciler's report; the artifact
+  // writer emits it into findings.json so the merge is
+  // auditable (2026-09-16 retro: two experts posted the same
+  // 1s-deadline finding and only the merge's output was
+  // visible — no record said so).
+  dedupeRecord?: DedupeRecordEntry[];
 
   // Review (summary + inlines + confidence)
   review?: Review;

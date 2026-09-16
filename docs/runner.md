@@ -66,12 +66,34 @@ Three pieces shape the multi-expert dispatch:
   `revised` severities fold in with a visible note. When a
   pass rejects or revises anything, the affected experts get
   one bounded refine re-pass and the merged set is challenged
-  again. The loop is capped by `BOOP_META_REVIEW_PASSES`
-  (default 2) and is **fail-forward**: on any validator
-  failure everything is confirmed with reason "validator
-  unavailable", and after the pass budget is spent the run
-  posts whatever survived — a possibly-imperfect review beats
-  no review.
+   again. The loop is capped by `BOOP_META_REVIEW_PASSES`
+   (default 2) and is **fail-forward**: on any validator
+   failure everything is confirmed with reason "validator
+   unavailable", and after the pass budget is spent the run
+   posts whatever survived — a possibly-imperfect review beats
+   no review.
+
+- **Prior-findings deltas, local mode** — on a re-review the
+  `prior-findings` stage classifies each prior finding as
+  `fixed | still-open | not-verifiable` against the new HEAD and
+  the narrator opens with the triage. In production the data
+  comes from the receiver's `/api/runs/{job}/prior-findings`
+  endpoint. Local reviews (`bun run review`) have no dashboard
+  and pin `BOOP_REVIEW_NUMBER=1`, which used to skip the stage
+  every time — the 2026-09-16 retro watched four local reviews
+  of one PR re-derive the same findings three times. The stage
+  now seeds from the per-PR run index when it exists:
+  `$BOOP_HOME/reviews/<org>-<repo>/<pr#>/meta/runs.jsonl` names
+  the previous runs; the newest prior run's
+  `output/findings.json` ledger feeds the same classifier. The
+  index also supplies `PR_PREVIOUS_HEAD_SHA`, which turns the
+  classifier's diff check from "skipped" into a real
+  fixed/still-open call. Best-effort: a missing index or ledger
+  degrades to the old skip. The index itself now records a
+  `started` row before each run (with `status`, and real
+  `expertsCompleted`/`expertsFailed` on the final row), so a
+  crashed run leaves exactly one dangling row as evidence
+  instead of a silent gap.
 
 ## File layout
 
@@ -389,10 +411,22 @@ The runner then:
   (`findingId`) that maps to a canonical finding inherits that
   finding's tier; unknown or unmapped ids fall back to the Info tier.
   The `table_reconcile` log row carries `rowsSeen` / `rowsPatched` /
-  `rowsDropped` / `rowsSynthesized`.
+  `rowsDropped` / `rowsSynthesized` plus `canonicalFolded` — the
+  dedupe record for canonical findings the narrator merged into
+  another row or prose (`state.dedupeRecord`, emitted as `folded` in
+  the artifact's findings.json and counted as `findingFolded` in the
+  manifest). The 2026-09-16 retro: two experts posted the same
+  finding, the table showed one row, and nothing said so.
 - Posts the summary as a single `POST /repos/{owner}/{repo}/issues/{n}/comments`
   with the `## 🐾 Boop's review` (or `re-review #N`) header, the body,
-  and the standard footer.
+  the `### Artifacts` block, and the standard footer. The artifacts
+  block sits directly above the footer's git hash and names the run
+  id, the dispatched lenses, and — when the run has an artifact dir —
+  the bundle path (findings ledger, coverage, timing) and the
+  per-lens stream digests; it links the receiver dashboard when one
+  is configured. The 2026-09-16 retro: the comment's only run pointer
+  was the footer hash while a 231-file evidence bundle sat unlinked
+  on disk.
 - Posts each inline as `POST /repos/{owner}/{repo}/pulls/{n}/comments`
   with `commit_id`, `path`, `line`, `side: "RIGHT"`. Each inline is
   independent — a single failure does not block the rest.

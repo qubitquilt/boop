@@ -24,6 +24,7 @@
 
 import { execFile as defaultExecFile } from "node:child_process";
 import { promisify } from "node:util";
+import path from "node:path";
 import type { Ctx, Deps, Finding, PriorFindingStatus } from "../types.ts";
 
 const execFileAsync = promisify(defaultExecFile);
@@ -101,6 +102,112 @@ export async function fetchPriorFindings(
     });
     return [];
   }
+}
+
+// readPriorFindingsFromMetaDir seeds prior findings from the
+// local run index (2026-09-16 retro, action item 1).
+//
+// The receiver's prior-findings endpoint only answers in
+// production (dashboardUrl + dashboardToken + reviewNumber > 1).
+// Local reviews (`bun run review`) set BOOP_REVIEW_NUMBER=1 and
+// have no dashboard, so every local re-review of the same PR
+// logged "skipped (first review)" and re-derived the previous
+// run's findings from scratch — four reviews of one PR produced
+// three independent re-verifications of the same non-issues.
+//
+// The BOOP_HOME convention already keeps a per-PR index:
+//   <prMetaDir>/runs.jsonl          — one row per run
+//   <prMetaDir>/../<headSha>/output/findings.json
+// This reader walks the index newest-first (skipping the current
+// run's own row), reads each prior run's findings ledger, and
+// converts the posted entries to PriorFindingInput rows. Entries
+// without a path are skipped (the classifier needs a file anchor;
+// prose-native info blocks are re-derived each run by design).
+// Best-effort: a missing/corrupt index or ledger degrades to an
+// empty list, never a throw.
+export async function readPriorFindingsFromMetaDir(
+  prMetaDir: string,
+  currentReviewId: string | null | undefined,
+  fsDep: Deps["fs"],
+  log?: Deps["log"],
+): Promise<PriorFindingInput[]> {
+  if (!prMetaDir || !fsDep || typeof fsDep.readFile !== "function") {
+    return [];
+  }
+  type RunRow = {
+    reviewId?: string;
+    headSha?: string;
+    startedAt?: string;
+    parseFailed?: boolean;
+  };
+  let rows: RunRow[] = [];
+  try {
+    const raw = await fsDep.readFile(
+      path.join(prMetaDir, "runs.jsonl"),
+      "utf8",
+    );
+    rows = String(raw)
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((l) => {
+        try {
+          return JSON.parse(l) as RunRow;
+        } catch {
+          return null;
+        }
+      })
+      .filter((r): r is RunRow => !!r);
+  } catch (err) {
+    log?.("prior-findings", "local index read failed", {
+      dir: prMetaDir,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return [];
+  }
+  // Newest first. The current run's own row (if the index
+  // already has one from a previous attempt at this SHA) is
+  // excluded so a resume doesn't seed from itself.
+  rows.sort((a, b) => String(b.startedAt || "").localeCompare(String(a.startedAt || "")));
+  const prDir = path.dirname(prMetaDir);
+  const seen = new Set<string>();
+  const out: PriorFindingInput[] = [];
+  for (const row of rows) {
+    if (!row?.headSha) continue;
+    if (currentReviewId && row.reviewId && row.reviewId === currentReviewId) {
+      continue;
+    }
+    const ledgerPath = path.join(
+      prDir,
+      row.headSha,
+      "output",
+      "findings.json",
+    );
+    let ledger: { posted?: Array<Record<string, unknown>> } | null = null;
+    try {
+      const raw = await fsDep.readFile(ledgerPath, "utf8");
+      ledger = JSON.parse(String(raw)) as { posted?: Array<Record<string, unknown>> };
+    } catch {
+      continue;
+    }
+    const posted = Array.isArray(ledger?.posted) ? ledger!.posted! : [];
+    for (const f of posted) {
+      const id = typeof f.id === "string" ? f.id : "";
+      const fpath = typeof f.path === "string" ? f.path : "";
+      if (!id || !fpath || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        path: fpath,
+        line: typeof f.line === "number" && Number.isInteger(f.line) ? f.line : 0,
+        headline: typeof f.title === "string" ? f.title : id,
+        rationale: typeof f.body === "string" ? f.body.slice(0, 500) : "",
+        severity: typeof f.severity === "string" ? f.severity : "info",
+        lens: typeof f.expert === "string" ? f.expert : "prior-review",
+      });
+    }
+  }
+  return out;
 }
 
 // classifyPriorFindings walks each prior finding and

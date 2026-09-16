@@ -58,7 +58,7 @@
 //     construction (the runner parses path:line:body triples and posts
 //     them as PR review comments); they don't carry severity tags.
 
-import type { Finding } from "../types.ts";
+import type { DedupeRecordEntry, Finding } from "../types.ts";
 
 // Inline-comment shape that the reconciler reads. The
 // narrate sub-stage's `state.review.inlineComments` is the
@@ -135,6 +135,17 @@ export type ReconcileReport = {
   // 0 when the table survived with at least one row — see
   // step 6 in the module header.
   rowsSynthesized: number;
+  // Canonical findings (with a path:line) that no kept table row
+  // represents — the narrator folded them into another finding's
+  // row or into prose. One entry per folded finding; `foldedInto`
+  // is the kept row's narrator id when exactly one kept row
+  // shares the finding's path, else null. The 2026-09-16 retro:
+  // two experts (api-surface + cross-module-coupling) posted the
+  // same 1s-deadline finding, the table showed one row, and no
+  // artifact recorded the merge — the finding ledger (6 posted)
+  // disagreed with the comment (2 rows) with no bridge. This
+  // field is the bridge.
+  canonicalFolded: DedupeRecordEntry[];
 };
 
 export type ReconcileResult = {
@@ -426,6 +437,7 @@ export function reconcileSummary(
         rowsPatchedNoInline: 0,
         rowsPatchedNoInlineSamples: [],
         rowsSynthesized: 0,
+        canonicalFolded: [],
       },
     };
   }
@@ -443,6 +455,7 @@ export function reconcileSummary(
         rowsPatchedNoInline: 0,
         rowsPatchedNoInlineSamples: [],
         rowsSynthesized: 0,
+        canonicalFolded: [],
       },
     };
   }
@@ -457,6 +470,14 @@ export function reconcileSummary(
   let rowsPatchedNoInline = 0;
   const droppedSamples: Array<{ id: string; pathLine: string }> = [];
   const rowsPatchedNoInlineSamples: Array<{ id: string; expected: string }> = [];
+  // Kept table rows, as (narrator id, path) pairs, and the
+  // canonical finding ids they represent. Feeds the folded-
+  // findings computation after the walk: a canonical finding
+  // whose id never made it into keptCanonicalIds was merged
+  // away by the narrator (folded into a sibling row on the
+  // same path, or into prose).
+  const keptRowList: Array<{ id: string; path: string }> = [];
+  const keptCanonicalIds = new Set<string>();
   // Position in `out` just after the first table that kept zero
   // rows — where synthesized rows go when the whole table came
   // up empty (step 6). Null when every table kept a row.
@@ -553,6 +574,8 @@ export function reconcileSummary(
           if (idOk && pathLineOk && tierOk) {
             out.push(dataLine);
             keptThisTable += 1;
+            keptRowList.push({ id: expectedId, path: matched.finding.path as string });
+            keptCanonicalIds.add(matched.finding.id);
             j += 1;
             continue;
           }
@@ -571,6 +594,8 @@ export function reconcileSummary(
             `\`${expectedPathLine}\` | ${(summaryText ?? "").trim()} |`;
           out.push(newRow);
           keptThisTable += 1;
+          keptRowList.push({ id: expectedId, path: matched.finding.path as string });
+          keptCanonicalIds.add(matched.finding.id);
           j += 1;
         }
         if (keptThisTable === 0 && firstEmptyTableInsertAt === null) {
@@ -629,6 +654,30 @@ export function reconcileSummary(
     }
   }
 
+  // Canonical findings the summary folded away. A finding whose
+  // id is absent from keptCanonicalIds has no table row; if the
+  // kept rows include exactly ONE row on the same path, that row
+  // is the recorded merge target. Findings without a path:line
+  // never enter the index, so they are prose-native by contract
+  // and never appear here.
+  const canonicalFolded: DedupeRecordEntry[] = [];
+  const tierOrderForFold: Severity[] = ["blocking", "follow-up", "optional", "info"];
+  for (const tier of tierOrderForFold) {
+    for (const f of index[tier] || []) {
+      if (!f || keptCanonicalIds.has(f.id)) continue;
+      const siblingIds = new Set(
+        keptRowList.filter((r) => r.path === f.path).map((r) => r.id),
+      );
+      canonicalFolded.push({
+        id: f.id,
+        path: f.path as string,
+        line: f.line as number,
+        foldedInto: siblingIds.size === 1 ? (siblingIds.values().next().value as string) : null,
+        method: "narrator-fold",
+      });
+    }
+  }
+
   return {
     summary: out.join("\n"),
     report: {
@@ -639,6 +688,7 @@ export function reconcileSummary(
       rowsPatchedNoInline,
       rowsPatchedNoInlineSamples,
       rowsSynthesized,
+      canonicalFolded,
     },
   };
 }

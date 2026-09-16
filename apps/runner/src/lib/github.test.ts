@@ -8,6 +8,7 @@ import {
   postInlineComments,
   dropUnreferencedPathLineRefs,
   updateStatusChecklist,
+  renderArtifactsBlock,
 } from "./github/comments.ts";
 import {
   mintInstallationToken,
@@ -1915,4 +1916,69 @@ test("ensureStatusComment swallows create errors (best-effort)", async () => {
       (e) => e.level === "ERROR" && /rate-limited/.test(e.err || ""),
     ),
   );
+});
+
+// --- artifacts block (2026-09-16 retro, action item 2) -----------------
+
+test("renderArtifactsBlock: empty inputs render nothing", () => {
+  assert.equal(renderArtifactsBlock(null), "");
+  assert.equal(renderArtifactsBlock(undefined), "");
+  assert.equal(renderArtifactsBlock({}), "");
+});
+
+test("renderArtifactsBlock: renders the bundle pointers it knows", () => {
+  const block = renderArtifactsBlock({
+    reviewId: "62c5815c-003e-4074-bcb3-1b8a82f95f63",
+    bundleDir: "/home/op/.boop/reviews/qubitquilt-boop/233/00917bf/output",
+    streamsDir: "/home/op/.boop/reviews/qubitquilt-boop/233/00917bf/output/streams/62c5815c",
+    lenses: ["api-surface", "scenario-walk"],
+    dashboardUrl: "https://boop.example.com",
+  });
+  assert.match(block, /^### Artifacts/);
+  assert.match(block, /run `62c5815c-003e-4074-bcb3-1b8a82f95f63`/);
+  assert.match(block, /`api-surface`, `scenario-walk`/);
+  assert.match(block, /Bundle: `\/home\/op\/\.boop/);
+  assert.match(block, /findings\.json/);
+  assert.match(block, /Streams: `\/home\/op\/\.boop.*<stage>\/<stage>\.summary\.md`/);
+  assert.match(block, /Dashboard: https:\/\/boop\.example\.com/);
+});
+
+test("postReview: renders the artifacts block above the git-hash footer", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postReview(
+    octokit,
+    "## TL;DR\nLooks good.",
+    1,
+    "high",
+    ctx,
+    {},
+    undefined,
+    {
+      reviewId: "run-uuid-1",
+      bundleDir: "/boop/output",
+      lenses: ["api-surface"],
+      dashboardUrl: null,
+    },
+  );
+  const body = String(captured.body);
+  const artifactsAt = body.indexOf("### Artifacts");
+  const footerAt = body.indexOf("<sub>Posted by [BoopPr]");
+  const markerAt = body.indexOf("<!-- boop-head-sha:");
+  assert.ok(artifactsAt >= 0, "artifacts block must render");
+  assert.ok(footerAt > artifactsAt, "block sits above the footer");
+  assert.ok(markerAt > artifactsAt, "block sits above the head-SHA marker");
+  assert.match(body, /run `run-uuid-1`/);
+  assert.match(body, /Bundle: `\/boop\/output`/);
+});
+
+test("postReview: no artifacts param keeps the body footer-only (back-compat)", async () => {
+  let captured;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => { captured = args; return { data: {} }; },
+  });
+  await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
+  assert.equal(String(captured.body).includes("### Artifacts"), false);
 });
