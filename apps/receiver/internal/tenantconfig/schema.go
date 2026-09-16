@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -250,19 +249,6 @@ func validateFreeJSONObject(field FieldName, value json.RawMessage) error {
 		return ValidationError{Field: field, Message: "object is null"}
 	}
 	return nil
-}
-
-// sortedKeys returns the keys of a JSON object map in
-// sorted order — used by per-field validators when reporting
-// unexpected keys (a stable order makes the 422 message
-// reproducible across runs of the same test).
-func sortedKeys(m map[string]json.RawMessage) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // hasKey reports whether the map contains key, with a
