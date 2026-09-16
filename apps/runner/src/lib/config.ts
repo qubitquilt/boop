@@ -1,3 +1,5 @@
+import type { ProviderPreferences } from "../types.ts";
+
 // Path constants, defaults, and `loadConfig` for the runner.
 //
 // The config object is the single source of truth threaded through
@@ -15,7 +17,7 @@
 
 // QUB-<next> Option A local-run support: production runs on a
 // K8s Job that mounts the cloned repo at /work/repo and the
-// runner-config ConfigMap at /home/opencode/.config/opencode.
+// runner-config ConfigMap at /home/runner/.config/runner.
 // Both paths are sealed on macOS workstations, so the runner
 // accepts BOOP_REPO_DIR / BOOP_CONFIG_SRC env overrides for
 // local dev. Defaults preserve the production contract.
@@ -41,15 +43,15 @@ export const DEFAULT_OPENROUTER_KEY_PATH = "/secrets/openrouter-api-key";
 //
 // The default is now the runner's worst-case per-call ceiling.
 // Operators who want a smaller budget (or a larger one) can
-// override via BOOP_OPENCODE_TIMEOUT_MS. The receiver-side
+// override via BOOP_RUNNER_CALL_TIMEOUT_MS. The receiver-side
 // Job spec still sets activeDeadlineSeconds = 30min so the
 // absolute wall time is bounded regardless of this knob.
 //
 // Back-compat alias. The orchestrator and SDK wrapper import
-// `OPENCODE_TIMEOUT_MS` directly. Keep that name live so
+// `RUNNER_CALL_TIMEOUT_MS` directly. Keep that name live so
 // callers don't have to update.
-export const OPENCODE_TIMEOUT_MS = 25 * 60 * 1000;
-export const DEFAULT_OPENCODE_TIMEOUT_MS = OPENCODE_TIMEOUT_MS;
+export const RUNNER_CALL_TIMEOUT_MS = 25 * 60 * 1000;
+export const DEFAULT_RUNNER_CALL_TIMEOUT_MS = RUNNER_CALL_TIMEOUT_MS;
 
 // Default STEP_CAP. The @openrouter/agent SDK uses
 // stepCountIs(STEP_CAP) as the agent-loop bound: a model that
@@ -96,23 +98,20 @@ export const SHORT: Record<string, string> = {
   failed: "❌ lost the bone",
 };
 
-// Lens files inlined into the prompt. Order matches the order the
-// orchestrator tells the model to walk them. Read from the config
-// mount (ctx.configSrc)/skills/boop/.
-export const LENS_FILES = [
-  "agents/review-code-quality.md",
-  "agents/review-design-pattern.md",
-  "agents/review-error-handling.md",
-  "agents/review-readability.md",
-  "agents/review-solid-principles.md",
-  "agents/review-test-quality.md",
-  "agents/review-deep.md",
-] as const;
+// The narrator no longer inlines a fixed lens list. In
+// multi-skill mode it loads ONLY the dispatched skills'
+// markdown (via ctx.dispatchedSkills, set by the narrate
+// sub-stage from state.lensTelemetry) — a 28-skill catalog
+// inlined wholesale would balloon the narrator prompt by
+// ~40KB of checklists that never ran (the 2026-09-08 local
+// run: 7 lens files for a 2-skill panel, 51k tokens_in against
+// a 22.8k estimate).
+export const REVIEW_SKILLS_DIR = "review" as const;
 
 // STE polisher file. Loaded by the ste-lint-agent module and used as
-// the system prompt for the dedicated STE polisher LLM call. Not in
-// LENS_FILES because the narrator must not see it — the polisher is a
-// separate agent with a separate context.
+// the system prompt for the dedicated STE polisher LLM call. Not a
+// review skill — the polisher is a separate agent with a separate
+// context.
 export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
 
 // Defaults for the STE polish loop. The runner exposes both knobs as
@@ -124,7 +123,7 @@ export const DEFAULT_STE_MAX_ITERATIONS = 5;
 // Per-iteration timeout for the STE polisher. The polisher is
 // single-shot (no tools, no agent loop) and writes prose, so
 // 60s is generous for a normal call. The default
-// OPENCODE_TIMEOUT_MS is 25 min — letting the polisher inherit
+// RUNNER_CALL_TIMEOUT_MS is 25 min — letting the polisher inherit
 // that would let 5 iterations × 25 min = 125 min blow past the
 // Job's 30-min activeDeadlineSeconds. The polisher's outer
 // loop is bounded by STE_MAX_ITERATIONS * this number, which
@@ -144,21 +143,35 @@ export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
 // cost-sensitive setups or relax further when budget allows.
 export const DEFAULT_MAX_OUTPUT_TOKENS = 100_000;
 
-// Retry budget for the callOpenRouter retry loop. The loop fires
-// on 402 / 429 / 5xx (Retry-After is honoured when the server
-// sends it). 3 attempts is enough to ride out a transient
-// in-flight-budget slot without blowing the call's wall-clock
-// budget — a 100k-token narrate call already takes 30-60s on
-// the slow model, so doubling/tripling it via retry is fine.
-export const DEFAULT_OPENROUTER_MAX_RETRIES = 3;
+// BOOP-307: total retry window for `RequestOptions.retries`.
+// The client SDK bounds its retry loop by elapsed time, not
+// attempt count. 6 minutes is enough to ride out a transient
+// 402 in_flight_budget_exhausted (OpenRouter has been seen to
+// return retry-after: 120) without blowing the call's
+// 25-min wall-clock ceiling. Operators tighten via
+// BOOP_OPENROUTER_RETRY_WINDOW_MS. Setting to 0 disables
+// retries entirely (`strategy: "none"`).
+export const DEFAULT_OPENROUTER_RETRY_WINDOW_MS = 6 * 60 * 1000;
 
-// Backoff bounds for the Retry-After-aware retry loop. The
-// floor protects against a server sending "retry-after: 0"; the
-// ceiling caps the worst-case server-specified wait (OpenRouter
-// has been seen to return retry-after: 120). Jitter is ±25% so
-// concurrent calls don't synchronise.
-export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS = 500;
-export const DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS = 120_000;
+// BOOP-312: provider-routing defaults. Operators pin them
+// without code changes by setting BOOP_OPENROUTER_*
+// env vars on the Job. The runner forwards them on every
+// callModel request as the `provider` field, where OpenRouter
+// applies them at routing time. See
+// https://openrouter.ai/docs/guides/routing/provider-selection.
+//
+// All four are optional and independent — an unset env var
+// leaves the field absent on the request (OpenRouter uses its
+// own default for that knob).
+export const DEFAULT_OPENROUTER_MODEL_FALLBACKS: string[] = [];
+
+// Meta-review challenge/refine loop knobs. The loop
+// (challenge → apply verdicts → bounded re-pass) iterates at
+// most DEFAULT_META_REVIEW_PASSES times. Fail-forward: the
+// loop always exits with whatever findings survived — a
+// disputed finding is capped, never blocks the post.
+// Disable the validator LLM call via BOOP_VALIDATE_ENABLED=0.
+export const DEFAULT_META_REVIEW_PASSES = 2;
 
 // --- loadConfig ----------------------------------------------------------
 
@@ -171,6 +184,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   prHeadSha: string;
   prBaseRef: string;
   previousHeadSha: string | null;
+  prMetaDir?: string;
+  prTitle?: string;
+  prBody?: string;
   repoDir: string;
   configSrc: string;
   githubAppId: string;
@@ -197,6 +213,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // Meta-review challenge/refine loop. validateEnabled gates
+  // the validator LLM call (default on); metaReviewPasses
+  // caps the challenge→refine iterations (default 2).
+  validateEnabled: boolean;
+  metaReviewPasses: number;
   // BOOP-215: when the receiver has provisioned a tenant
   // PVC for this repo (BOOP-214), tenantRepo is the
   // "(tenant_id, owner, name)" triple and repoMountPath is
@@ -212,7 +233,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // Per-call timeout overrides (Q1 2026 "let it fly"): the
   // defaults below are generous for production; operators
   // can tighten via the matching BOOP_*_TIMEOUT_MS env var.
-  opencodeTimeoutMs: number;
+  runnerCallTimeoutMs: number;
   expertTimeoutMs: number;
   walkthroughTimeoutMs: number;
   stepCap: number;
@@ -227,13 +248,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // 3 (initial attempt + 3 retries = 4 attempts total). The
   // loop honours Retry-After from 402/429/5xx responses, so
   // most of these retries resolve in under a minute each.
-  openrouterMaxRetries: number;
-  // Backoff bounds. Default 500ms floor (server may send
-  // retry-after: 0), 120s ceiling (matches OpenRouter's
-  // observed upper bound). Operators tighten via
-  // BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS / _MAX_MS.
-  openrouterRetryBackoffMinMs: number;
-  openrouterRetryBackoffMaxMs: number;
+  // BOOP-307: total retry window for `RequestOptions.retries`.
+  // Default 6 min (DEFAULT_OPENROUTER_RETRY_WINDOW_MS) — enough
+  // to ride out a transient 402 in_flight_budget_exhausted
+  // without exceeding the 25-min call ceiling. Operators tighten
+  // via BOOP_OPENROUTER_RETRY_WINDOW_MS; setting 0 disables
+  // retries entirely (`strategy: "none"`).
+  openrouterRetryWindowMs: number;
+  // BOOP-312: model fallback list forwarded to the SDK
+  // wrapper. Empty when the operator hasn't pinned a
+  // chain via BOOP_OPENROUTER_MODEL_FALLBACKS.
+  openrouterModelFallbacks: string[];
+  // BOOP-312: provider-routing preferences forwarded to
+  // the SDK wrapper. Null when every field is unset
+  // (OpenRouter uses its own defaults in that case).
+  openrouterProvider: ProviderPreferences | null;
 } {
   const required = [
     "PR_OWNER",
@@ -269,12 +298,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     prHeadSha: env.PR_HEAD_SHA as string,
     prBaseRef: env.PR_BASE_REF as string,
     previousHeadSha: env.PR_PREVIOUS_HEAD_SHA || null,
+    // BOOP-PR-META: the per-PR meta dir above the head-SHA run
+    // dir (grounding narrative + runs index). Local flow only —
+    // unset in production K8s runs, where the pr-narrative
+    // sub-stage degrades to a no-op.
+    prMetaDir: env.BOOP_PR_META_DIR || undefined,
+    // PR title/body forwarded by the local review flow (gh pr
+    // view). The classifier + pr-narrative prompts use them as
+    // the intent signal; production's webhook path may add
+    // them later.
+    prTitle: env.PR_TITLE || undefined,
+    prBody: env.PR_BODY || undefined,
     // Local-run override (Option A): the clone mount and the
     // config mount are /work/repo and
-    // /home/opencode/.config/opencode in production; the env
+    // /home/runner/.config/runner in production; the env
     // overrides unseal them on macOS workstations.
     repoDir: env.BOOP_REPO_DIR || "/work/repo",
-    configSrc: env.BOOP_CONFIG_SRC || "/home/opencode/.config/opencode",
+    configSrc: env.BOOP_CONFIG_SRC || "/home/runner/.config/runner",
     githubAppId: env.GITHUB_APP_ID as string,
     githubAppInstallationId: env.GITHUB_APP_INSTALLATION_ID as string,
     privateKeyPath:
@@ -295,7 +335,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     triggeredBy: env.BOOP_SENDER_LOGIN || null,
     skipSkill: env.BOOP_SKIP_SKILL === "1",
     debug: !!env.BOOP_DEBUG,
-    home: env.HOME || "/home/opencode",
+    home: env.HOME || "/home/runner",
     cwd: env.CWD || "/app",
     // QUB-114: when an issue_comment triggers a review, the
     // receiver already reacts with 👀 to the trigger comment.
@@ -334,10 +374,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // and should not re-flag issues already addressed.
     // Empty on the first review of a PR.
     parentRunId: env.BOOP_PARENT_RUN_ID || null,
-    // Model name forwarded to the OpenRouter SDK. The QUB-94
-    // cutover used opencode.json's `model` field as the
-    // fallback; QUB-98 deleted the opencode.json ConfigMap so
-    // this env var is now the only source of the model name.
+    // Model name forwarded to the OpenRouter SDK. OPENROUTER_MODEL
+    // is the single source of the model name; the receiver
+    // mints it per Job.
     openrouterModel: env.OPENROUTER_MODEL || null,
     // QUB-132: agent tool-set kill switch. The QUB-132 SDK
     // swap gave the reviewer a tool set (run_command, read_file,
@@ -365,14 +404,28 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_STE_MAX_ITERATIONS,
       DEFAULT_STE_MAX_ITERATIONS,
     ),
+    // Meta-review challenge/refine loop. Default on + 2
+    // passes: challenge the findings, apply verdicts, one
+    // bounded refine re-pass, challenge again, then post
+    // regardless (fail-forward). BOOP_VALIDATE_ENABLED=0
+    // skips the validator LLM call entirely; the loop
+    // collapses to the pre-loop single meta-review pass.
+    validateEnabled: env.BOOP_VALIDATE_ENABLED !== "0",
+    metaReviewPasses: Math.max(
+      1,
+      parseNonNegativeInt(
+        env.BOOP_META_REVIEW_PASSES,
+        DEFAULT_META_REVIEW_PASSES,
+      ),
+    ),
     // Per-call timeouts. Defaults are generous (Q1 2026
     // "let it fly"); operators tighten via BOOP_*_TIMEOUT_MS.
     // The parsePositiveInt-with-default helper caps at 1
     // floor; we floor at 1_000 ms so a fat-fingered value
     // doesn't silently kill the run with a 0 ms timeout.
-    opencodeTimeoutMs: parsePositiveIntWithDefault(
-      env.BOOP_OPENCODE_TIMEOUT_MS,
-      OPENCODE_TIMEOUT_MS,
+    runnerCallTimeoutMs: parsePositiveIntWithDefault(
+      env.BOOP_RUNNER_CALL_TIMEOUT_MS,
+      RUNNER_CALL_TIMEOUT_MS,
     ),
     expertTimeoutMs: parsePositiveIntWithDefault(
       env.BOOP_EXPERT_TIMEOUT_MS,
@@ -399,26 +452,80 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_MAX_OUTPUT_TOKENS,
       DEFAULT_MAX_OUTPUT_TOKENS,
     ),
-    // Retry-after-aware retry loop. Always-on inside
-    // callOpenRouter (not opt-in). The retry path catches
-    // 402 in_flight_budget_exhausted, 429, and 5xx;
-    // everything else falls through. MAX_RETRIES=3 gives
-    // 4 total attempts, which rides out a transient
-    // in-flight-budget slot without burning the call's
-    // wall-clock budget.
-    openrouterMaxRetries: parseNonNegativeInt(
-      env.BOOP_OPENROUTER_MAX_RETRIES,
-      DEFAULT_OPENROUTER_MAX_RETRIES,
+    // BOOP-307: retry window for `RequestOptions.retries`. The
+    // SDK's retry engine bounds its loop by elapsed time
+    // (default 1 hour — far too long for the runner's 25-min
+    // call ceiling, so we pin a 6-min default). Setting 0
+    // disables retries (`strategy: "none"`).
+    openrouterRetryWindowMs: parseNonNegativeInt(
+      env.BOOP_OPENROUTER_RETRY_WINDOW_MS,
+      DEFAULT_OPENROUTER_RETRY_WINDOW_MS,
     ),
-    openrouterRetryBackoffMinMs: parsePositiveIntWithDefault(
-      env.BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS,
-      DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS,
+    // BOOP-312: model fallback list. Operators pin a fallback
+    // chain on the Job via BOOP_OPENROUTER_MODEL_FALLBACKS
+    // (comma-separated full model ids, e.g.
+    // "anthropic/claude-sonnet-4.5,openai/gpt-5-mini").
+    // Empty by default; an entry is added only when the env
+    // var is set.
+    openrouterModelFallbacks: parseCsvList(
+      env.BOOP_OPENROUTER_MODEL_FALLBACKS,
     ),
-    openrouterRetryBackoffMaxMs: parsePositiveIntWithDefault(
-      env.BOOP_OPENROUTER_RETRY_BACKOFF_MAX_MS,
-      DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS,
-    ),
+    // BOOP-312: provider-routing preferences. Operators pin
+    // them on the Job via BOOP_OPENROUTER_PROVIDER_*. Each
+    // field is independent; unset means "use OpenRouter's
+    // default". See openrouter.ai/docs/guides/routing/provider-selection.
+    openrouterProvider: parseProviderPreferences(env),
   };
+}
+
+/**
+ * Parse a comma-separated list of non-empty strings. Empty
+ * input (undefined / "" / ",") yields an empty array. Whitespace
+ * around each entry is trimmed. Used for model fallback lists
+ * and provider quantization lists (BOOP-312).
+ */
+export function parseCsvList(v: string | undefined | null): string[] {
+  if (typeof v !== "string" || v === "") return [];
+  return v
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+/**
+ * Parse BOOP_OPENROUTER_PROVIDER_* env vars into the
+ * `provider` field on `ResponsesRequest`. Each var is optional
+ * and independent; an unset var leaves the field absent.
+ * Returns null when every field is unset so callers can skip
+ * the wire field entirely.
+ */
+export function parseProviderPreferences(
+  env: NodeJS.ProcessEnv,
+): ProviderPreferences | null {
+  const out: ProviderPreferences = {};
+  const order = parseCsvList(env.BOOP_OPENROUTER_PROVIDER_ORDER);
+  if (order.length > 0) out.order = order;
+  const only = parseCsvList(env.BOOP_OPENROUTER_PROVIDER_ONLY);
+  if (only.length > 0) out.only = only;
+  const ignore = parseCsvList(env.BOOP_OPENROUTER_PROVIDER_IGNORE);
+  if (ignore.length > 0) out.ignore = ignore;
+  const quantizations = parseCsvList(
+    env.BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS,
+  );
+  if (quantizations.length > 0) out.quantizations = quantizations;
+  if (
+    typeof env.BOOP_OPENROUTER_PROVIDER_SORT === "string" &&
+    env.BOOP_OPENROUTER_PROVIDER_SORT !== ""
+  ) {
+    out.sort = env.BOOP_OPENROUTER_PROVIDER_SORT;
+  }
+  if (env.BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS === "true") {
+    out.requireParameters = true;
+  }
+  if (env.BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION === "deny") {
+    out.dataCollection = "deny";
+  }
+  return Object.keys(out).length === 0 ? null : out;
 }
 
 function parsePositiveInt(v: string | undefined | null): number | null {

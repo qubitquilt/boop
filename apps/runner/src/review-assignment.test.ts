@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 // Regression: the 2026-07-30 security audit refactor (commit 96bb92fb)
-// added an inner try/catch around the `runOpenCodeSkill` call but
+// added an inner try/catch around the `runNarrator` call but
 // dropped the `let review;` declaration that used to sit above the
 // outer try. In strict-mode ES modules the assignment then throws
 // `ReferenceError: review is not defined`, the Job exits non-zero,
@@ -21,7 +21,7 @@ import path from "node:path";
 //
 // After the lib-split refactor in PR #71 the call became
 // `await skillFn(...)` (with skillFn either the override or
-// `runOpenCodeSkill`). After the QUB-89 refactor the call moved
+// `runNarrator`). After the QUB-89 refactor the call moved
 // into `lib/workflow.ts` and the assignment is `state.review = ...`
 // against a `const state = {}` declared in the same function. The
 // test reads both files so a future refactor that splits the call
@@ -47,14 +47,14 @@ test("review-skill call assigns to a declared binding", () => {
     label,
     src,
     Math.max(
-      src.indexOf("await runOpenCodeSkill("),
+      src.indexOf("await runNarrator("),
       src.indexOf("await skillFn("),
     ),
   ]);
   const found = callIdxByFile.find(([, , idx]) => idx >= 0);
   assert.ok(
     found,
-    "no `await runOpenCodeSkill(` or `await skillFn(` call found in index.ts or lib/workflow.ts",
+    "no `await runNarrator(` or `await skillFn(` call found in index.ts or lib/workflow.ts",
   );
   const [label, src] = found;
 
@@ -66,7 +66,7 @@ test("review-skill call assigns to a declared binding", () => {
   if (safeDeclMatch) {
     // Old shape: let review; precedes the call.
     const callIdx = Math.max(
-      src.indexOf("await runOpenCodeSkill("),
+      src.indexOf("await runNarrator("),
       src.indexOf("await skillFn("),
     );
     assert.ok(

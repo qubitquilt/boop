@@ -179,11 +179,11 @@ func main() {
 		// OPENROUTER_APP_CATEGORIES. The runner's sdk.ts
 		// reads them via buildAppIdentity and passes the
 		// populated subset to new OpenRouter({...}) so every
-		// outbound call carries the BoopPr HTTP-Referer /
-		// X-Title / X-App-Categories headers. Empty values
-		// are preserved (no override) so the runner's
-		// buildAppIdentity can drop them — a half-configured
-		// cluster does not ship a blank X-Title header.
+ 		// outbound call carries the BoopPr HTTP-Referer /
+ 		// X-OpenRouter-Title / X-OpenRouter-Categories headers. Empty values
+ 		// are preserved (no override) so the runner's
+ 		// buildAppIdentity can drop them — a half-configured
+ 		// cluster does not ship a blank X-OpenRouter-Title header.
 		OpenRouterHTTPReferer:   os.Getenv("OPENROUTER_HTTP_REFERER"),
 		OpenRouterAppTitle:      os.Getenv("OPENROUTER_APP_TITLE"),
 		OpenRouterAppCategories: os.Getenv("OPENROUTER_APP_CATEGORIES"),

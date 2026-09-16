@@ -7,11 +7,13 @@ import {
   statusStageFor,
   runStages,
   runSubWorkflow,
+  checklistUpdatesForStage,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_MAX_MS,
 } from "./workflow.ts";
 import { SHORT } from "./github.ts";
+import { SKILL_NAMES } from "./experts/registry.ts";
 
 // --- macro STAGES table -------------------------------------------------
 
@@ -67,7 +69,11 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
 test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
   // Pinned by QUB-96 + multi-expert + STE polish. The
   // sub-workflow is structurally present. Today the list has
-  // ten sub-stages:
+  // eleven sub-stages:
+  //   - pr-narrative (BOOP-PR-META): load or author the PR
+  //     grounding narrative from the PR's meta dir; reuse
+  //     verbatim when the head SHA is unchanged. No-op in
+  //     production (ctx.prMetaDir unset).
   //   - walkthrough: independent LLM call that produces
   //     a human-readable summary of the PR; every expert
   //     consumes it as shared context.
@@ -92,6 +98,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   assert.deepEqual(
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
+      "pr-narrative",
       "walkthrough",
       "classify",
       "dispatch",
@@ -183,14 +190,15 @@ function recordingDeps(overrides = {}) {
       walkthrough: "(test fixture walkthrough)",
       telemetry: null,
     }),
-    expertOverrides: {
-      "regression-hunter": defaultExpert,
-      "test-quality": defaultExpert,
-      "api-design": defaultExpert,
-      "error-handling": defaultExpert,
-      "design-pattern": defaultExpert,
-      "readability": defaultExpert,
-    },
+    expertOverrides: Object.fromEntries(
+      // Every skill in the registry gets a canned override so
+      // the default dispatch (any of the catalog skills, up to
+      // 3 per review) resolves without real LLM calls. Reading
+      // SKILL_NAMES keeps the map in sync with the catalog — a
+      // renamed skill fails here instead of producing a partial
+      // dispatch with mysterious failures.
+      SKILL_NAMES.map((n) => [n, defaultExpert]),
+    ),
     // STE polisher default: a no-op override so existing
     // tests don't make real SDK calls. Tests that want to
     // drive the polisher pass their own runSteLint.
@@ -302,8 +310,8 @@ test("runStages walks every macro stage in order", async () => {
       sequence.push(`makeOctokit(${token})`);
       return octokit;
     },
-    runOpenCodeSkill: async (_apiKey, _ctx, d) => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
       await d.postStatus("review");
       return fakeReview();
     },
@@ -321,7 +329,7 @@ test("runStages walks every macro stage in order", async () => {
     "postStatus(auth)",
     "cloneRepo",
     "postStatus(clone)",
-    "runOpenCodeSkill",
+    "runNarrator",
     "postStatus(review)",
     "createComment",
     "createReviewComment",
@@ -351,8 +359,8 @@ test("runStages skips summary + inlines when review has no summary", async () =>
   });
   const overrides = {
     makeOctokit: () => fakeOctokit(),
-    runOpenCodeSkill: async (_apiKey, _ctx, d) => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
       await d.postStatus("review");
       return {
         summary: "",
@@ -374,7 +382,7 @@ test("runStages skips summary + inlines when review has no summary", async () =>
     "postStatus(auth)",
     "cloneRepo",
     "postStatus(clone)",
-    "runOpenCodeSkill",
+    "runNarrator",
     "postStatus(review)",
     'postStatus(failed: summary parse failed: no structured block)',
   ]);
@@ -394,7 +402,7 @@ test("runStages threads state between stages (handshake → fetch → sniff)", a
       o.token = token;
       return o;
     },
-    runOpenCodeSkill: async (apiKey) => {
+    runNarrator: async (apiKey) => {
       receivedOpenrouterKey = apiKey;
       return fakeReview();
     },
@@ -426,7 +434,7 @@ test("local-mode handshake uses BOOP_LOCAL_INSTALLATION_TOKEN when set (review.t
   deps.cloneRepo = async (token) => { passedToken = token; };
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
   const state = {};
@@ -448,7 +456,7 @@ test("local-mode handshake defaults to 'local' when BOOP_LOCAL_INSTALLATION_TOKE
   deps.cloneRepo = async (token) => { passedToken = token; };
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
   const state = {};
@@ -457,24 +465,24 @@ test("local-mode handshake defaults to 'local' when BOOP_LOCAL_INSTALLATION_TOKE
   assert.equal(state.installationToken, "local");
 });
 
-test("runStages passes the runOpenCodeSkill override through to the narrate stage", async () => {
+test("runStages passes the runNarrator override through to the narrate stage", async () => {
   // The lib-split refactor in PR #71 introduced the overrides
-  // hook so tests can stub runOpenCodeSkill without monkey-
+  // hook so tests can stub runNarrator without monkey-
   // patching the module. The QUB-89 refactor must preserve
   // that hook.
   const octokit = fakeOctokit();
   const deps = recordingDeps();
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   let called = false;
-  overrides.runOpenCodeSkill = async (...args) => {
+  overrides.runNarrator = async (...args) => {
     called = true;
     return fakeReview(...args);
   };
   await runStages(fakeCtx, deps, overrides, {});
-  assert.equal(called, true, "overrides.runOpenCodeSkill must be honored");
+  assert.equal(called, true, "overrides.runNarrator must be honored");
 });
 
 // --- runSubWorkflow executor --------------------------------------------
@@ -600,8 +608,8 @@ test("a failed gate sets state.parseFailed and short-circuits the run (QUB-90)",
   });
   const overrides = {
     makeOctokit: () => fakeOctokit(),
-    runOpenCodeSkill: async (_apiKey, _ctx, d) => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
       await d.postStatus("review");
       return {
         summary: "",
@@ -629,7 +637,7 @@ test("a failed gate sets state.parseFailed and short-circuits the run (QUB-90)",
     "postStatus(auth)",
     "cloneRepo",
     "postStatus(clone)",
-    "runOpenCodeSkill",
+    "runNarrator",
     "postStatus(review)",
     'postStatus(failed: summary parse failed: no structured block)',
   ]);
@@ -674,8 +682,8 @@ test("a passing gate proceeds to the run (QUB-90)", async () => {
       sequence.push(`makeOctokit(${token})`);
       return octokit;
     },
-    runOpenCodeSkill: async (_apiKey, _ctx, d) => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
       await d.postStatus("review");
       return fakeReview();
     },
@@ -925,7 +933,7 @@ test("each stage declares retryable: true or false (QUB-91)", () => {
 
 test("classify sub-stage calls overrides.classify and writes state.classification (QUB-94)", async () => {
   // The classify sub-stage uses the overrides.classify hook
-  // (same pattern as overrides.runOpenCodeSkill). The
+  // (same pattern as overrides.runNarrator). The
   // default falls back to the stub in lib/classify.ts; a
   // future PR wires the real LLM call.
   const deps = recordingDeps();
@@ -951,7 +959,9 @@ test("classify sub-stage calls overrides.classify and writes state.classificatio
 test("classify sub-stage falls back to the default stub when no override is provided (QUB-94)", async () => {
   // The stub returns { type: "unknown", confidence: "low" }.
   // The dispatch sub-stage (QUB-95) treats "unknown" as
-  // a default-expert-pool signal.
+  // a default-expert-pool signal. degraded: true is set (the
+  // narrate stage turns it into a coverage gap + confidence
+  // cap — see the degraded-classifier test below).
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -966,7 +976,11 @@ test("classify sub-stage falls back to the default stub when no override is prov
     { narrate: async () => fakeReview() },
     state,
   );
-  assert.deepEqual(state.classification, { type: "unknown", confidence: "low" });
+  assert.deepEqual(state.classification, {
+    type: "unknown",
+    confidence: "low",
+    degraded: true,
+  });
 });
 
 test("classify sub-stage runs first, before dispatch (QUB-94/95)", async () => {
@@ -1163,16 +1177,12 @@ test("meta-review's reDispatch names must be in EXPERT_POOL or runExperts throws
             // names resolve, then the unknown name in
             // reDispatch trips the error.
             const realExperts = await import("./experts.ts");
+            const { SKILL_NAMES } = await import("./experts/registry.ts");
             const stubExpert = async () => ({ findings: [] });
             return realExperts.runExperts(names, {}, {
-              expertOverrides: {
-                "regression-hunter": stubExpert,
-                "test-quality": stubExpert,
-                "api-design": stubExpert,
-                "error-handling": stubExpert,
-                "design-pattern": stubExpert,
-                "readability": stubExpert,
-              },
+              expertOverrides: Object.fromEntries(
+                SKILL_NAMES.map((n) => [n, stubExpert]),
+              ),
             });
           },
           narrate: async () => fakeReview(),
@@ -1185,11 +1195,11 @@ test("meta-review's reDispatch names must be in EXPERT_POOL or runExperts throws
 
 // --- B1 / B2 fixes from PR #105 review --------------------------------
 
-test("B1: narrate falls back to defaultRunOpenCodeSkill when no override is provided (production path)", async () => {
+test("B1: narrate falls back to defaultRunNarrator when no override is provided (production path)", async () => {
   // BoopPr flagged that production was calling defaultNarrate
   // (the stub) and posting placeholder text. The fix: the
   // narrate stage's third precedence is the legacy
-  // runOpenCodeSkill, so every PR gets a real review until
+  // runNarrator, so every PR gets a real review until
   // the real multi-expert narrator lands.
   const deps = recordingDeps();
   const state = {
@@ -1205,12 +1215,12 @@ test("B1: narrate falls back to defaultRunOpenCodeSkill when no override is prov
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
-      // No runOpenCodeSkill override. No narrate override.
+      // No runNarrator override. No narrate override.
       // The fallback should call the real
-      // defaultRunOpenCodeSkill. We exercise the
+      // defaultRunNarrator. We exercise the
       // override-driven precedence here (the production
       // fallback path is covered by the live cluster).
-      runOpenCodeSkill: async () => {
+      runNarrator: async () => {
         skillCalled = true;
         return {
           summary: "## TL;DR\nreal review",
@@ -1228,7 +1238,7 @@ test("B1: narrate falls back to defaultRunOpenCodeSkill when no override is prov
     },
     state,
   );
-  // The runOpenCodeSkill override wins (precedence 1).
+  // The runNarrator override wins (precedence 1).
   assert.equal(skillCalled, true);
   assert.match(state.review.summary, /real review/);
 });
@@ -1385,8 +1395,8 @@ test("runStages aborts when state.passed already has a macro stage (QUB-102)", a
   });
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async () => {
+      sequence.push("runNarrator");
       return fakeReview();
     },
   };
@@ -1402,7 +1412,7 @@ test("runStages aborts when state.passed already has a macro stage (QUB-102)", a
   assert.ok(!sequence.includes("setOctokit"));
   assert.ok(!sequence.includes("cloneRepo"));
   assert.ok(!sequence.includes("postStatus(auth)"));
-  assert.ok(!sequence.includes("runOpenCodeSkill"));
+  assert.ok(!sequence.includes("runNarrator"));
   assert.equal(octokit.calls.createComment.length, 0);
   assert.equal(octokit.calls.createReviewComment.length, 0);
   // The orchestrator in index.ts reads state.parseFailed and
@@ -1461,8 +1471,8 @@ test("runStages aborts even when state.passed only has the summary stage (QUB-10
   });
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async () => {
+      sequence.push("runNarrator");
       return fakeReview();
     },
   };
@@ -1511,7 +1521,7 @@ test("runStages does not abort when state.passed is empty (QUB-102)", async () =
   });
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   const state = { passed: [], sub: {} };
   await runStages(fakeCtx, deps, overrides, state);
@@ -1542,7 +1552,7 @@ test("runStages calls onStagePassed after every macro stage (QUB-92)", async () 
   });
   const overrides = {
     makeOctokit: () => fakeOctokit(),
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   await runStages(fakeCtx, deps, overrides, { passed: [], sub: {} }, {
     onStagePassed: async (stageId, state) => {
@@ -1570,8 +1580,8 @@ test("runSubWorkflow skips sub-stages listed in state.sub[macroId] (QUB-92)", as
   const sequence = [];
   const deps = recordingDeps();
   const overrides = {
-    runOpenCodeSkill: async () => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async () => {
+      sequence.push("runNarrator");
       return fakeReview();
     },
   };
@@ -1581,7 +1591,7 @@ test("runSubWorkflow skips sub-stages listed in state.sub[macroId] (QUB-92)", as
     _subWorkflowOf: "sniff",
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
-  // sniff-legacy was skipped; runOpenCodeSkill was not called.
+  // sniff-legacy was skipped; runNarrator was not called.
   assert.deepEqual(sequence, []);
 });
 
@@ -1610,13 +1620,14 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-  // QUB-96 + STE polish: the sub-workflow now has ten
-  // sub-stages (walkthrough, classify, dispatch, gather,
-  // kill-filter, prior-findings, meta-review, narrate,
-  // ste-lint-mechanical, ste-lint-polisher). All ten are
-  // recorded in state.sub.sniff on a clean run.
+  // QUB-96 + STE polish + BOOP-PR-META: the sub-workflow now
+  // has eleven sub-stages (pr-narrative, walkthrough, classify,
+  // dispatch, gather, kill-filter, prior-findings, meta-review,
+  // narrate, ste-lint-mechanical, ste-lint-polisher). All
+  // eleven are recorded in state.sub.sniff on a clean run.
   assert.deepEqual(state.sub, {
     sniff: [
+      "pr-narrative",
       "walkthrough",
       "classify",
       "dispatch",
@@ -1741,9 +1752,9 @@ test("every status header line (STATUS map) carries the same emoji (QUB-93)", as
 test("QUB-130: narrate uses placeholder when findings is empty and no override is provided", async () => {
   // The narrate sub-stage's fourth precedence is the
   // placeholder. When state.findings is empty AND no override
-  // (runOpenCodeSkill or narrate) is provided, the LLM is
+  // (runNarrator or narrate) is provided, the LLM is
   // bypassed and the placeholder review is used. The test
-  // does NOT pass runOpenCodeSkill or narrate overrides so
+  // does NOT pass runNarrator or narrate overrides so
   // the placeholder path is the only one that can run.
   const deps = recordingDeps();
   const state = {
@@ -1835,8 +1846,8 @@ test("QUB-130: narrate uses placeholder even when walkthrough is real but findin
   assert.ok(placeholderLog.extra.walkthrough_chars > 200);
 });
 
-test("QUB-130: overrides.runOpenCodeSkill wins over the placeholder when findings is empty", async () => {
-  // The lib-split hook (overrides.runOpenCodeSkill) is the
+test("QUB-130: overrides.runNarrator wins over the placeholder when findings is empty", async () => {
+  // The lib-split hook (overrides.runNarrator) is the
   // highest precedence. A test or legacy caller that
   // injects a canned review still wins even when the
   // findings are empty — the placeholder is the fallback
@@ -1857,14 +1868,14 @@ test("QUB-130: overrides.runOpenCodeSkill wins over the placeholder when finding
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
-      runOpenCodeSkill: async () => {
+      runNarrator: async () => {
         skillCalled = true;
         return fakeReview();
       },
     },
     state,
   );
-  assert.equal(skillCalled, true, "overrides.runOpenCodeSkill wins over the placeholder");
+  assert.equal(skillCalled, true, "overrides.runNarrator wins over the placeholder");
   assert.match(state.review.summary, /Looks good/);
 });
 
@@ -1903,7 +1914,7 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
   // Placeholder is the fallback for the empty-findings case.
   // When the experts returned findings, the LLM is called
   // with the walkthrough + findings in the prompt. The
-  // runOpenCodeSkill hook is the test seam; the assertion
+  // runNarrator hook is the test seam; the assertion
   // is that the hook was called.
   let skillCalled = false;
   const deps = recordingDeps();
@@ -1932,10 +1943,10 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
-      // The narrate sub-stage reads runOpenCodeSkill off
+      // The narrate sub-stage reads runNarrator off
       // overrides, not off deps. The recordingDeps-level
       // override is the no-op for the sub-stage's read path.
-      runOpenCodeSkill: async () => {
+      runNarrator: async () => {
         skillCalled = true;
         return fakeReview();
       },
@@ -1956,7 +1967,7 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
   assert.equal(placeholderLog, undefined);
 });
 
-test("Q3 2026: narrate synthesises a partial-failure review when defaultRunOpenCodeSkill returns with parseError set (durable-review path)", async () => {
+test("Q3 2026: narrate synthesises a partial-failure review when defaultRunNarrator returns with parseError set (durable-review path)", async () => {
   // The boop-214-v2-9 incident: minimax/minimax-m3 emitted a
   // think-aloud sentence and stopped at step 2. The orchestrator
   // returned cleanly (code 0, killed=false) with a Review whose
@@ -1970,9 +1981,9 @@ test("Q3 2026: narrate synthesises a partial-failure review when defaultRunOpenC
   // SDK errors. The 8 findings ship to GitHub as inline
   // comments + a partial-failure summary body.
   //
-  // The test exercises the production path: NO runOpenCodeSkill
+  // The test exercises the production path: NO runNarrator
   // override, NO narrate override. The narrate stage falls
-  // through to defaultRunOpenCodeSkill, which reads
+  // through to defaultRunNarrator, which reads
   // deps.callOpenRouter (stubbed here) and returns the parse-
   // failed Review.
   //
@@ -2017,8 +2028,8 @@ test("Q3 2026: narrate synthesises a partial-failure review when defaultRunOpenC
       classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => ["error-handling"],
       runExperts: async () => ({ findings, lensTelemetry: [], failed: [] }),
-      // NO runOpenCodeSkill override. NO narrate override.
-      // The defaultRunOpenCodeSkill path runs.
+      // NO runNarrator override. NO narrate override.
+      // The defaultRunNarrator path runs.
     },
     state,
   );
@@ -2113,10 +2124,10 @@ test("Q3 2026: narrate's partial-failure synthesis projects findings with path:l
   assert.equal(state.review.confidence, "low");
 });
 
-test("Q3 2026: narrate's existing override path is unchanged when runOpenCodeSkill is provided (parse-failure stays parse-failure)", async () => {
+test("Q3 2026: narrate's existing override path is unchanged when runNarrator is provided (parse-failure stays parse-failure)", async () => {
   // The new parse-failure guard fires only on the
-  // defaultRunOpenCodeSkill path. Tests / future narrators
-  // that inject overrides.runOpenCodeSkill get the existing
+  // defaultRunNarrator path. Tests / future narrators
+  // that inject overrides.runNarrator get the existing
   // behavior: the override's parseError / empty summary is
   // returned verbatim, the macro summaryGate rejects it,
   // and the run fails. This pins that contract — a future
@@ -2137,7 +2148,7 @@ test("Q3 2026: narrate's existing override path is unchanged when runOpenCodeSki
       classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => ["x"],
       runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
-      runOpenCodeSkill: async () => ({
+      runNarrator: async () => ({
         summary: "",
         inlineComments: [],
         confidence: "low",
@@ -2329,4 +2340,373 @@ test("ste-lint-mechanical sub-stage records zero drift on a clean review", async
   // The polisher loop was still called but returned 0
   // iterations (drift already under threshold).
   assert.equal(state.stePolisherIterations, 0);
+});
+// --- checklistUpdatesForStage (status-comment checklist) ----------------
+
+// Table-driven: every stage → checklist-row mapping, including
+// the dispatch bucket decision (done / skipped-no-expert /
+// skipped-expert-failed), the prior-findings triage detail, and
+// the kill-filter + inlines counts. runStages tests fire this
+// incidentally; these tests pin the mapping itself.
+test("checklistUpdatesForStage: stage → row mapping table", () => {
+  const rowsFor = (stageId, ctx, state) =>
+    checklistUpdatesForStage(ctx || fakeCtx, state || {}, stageId);
+
+  const cases = [
+    {
+      name: "handshake starts gather",
+      stageId: "handshake",
+      state: {},
+      expected: { gather: { state: "in_progress" } },
+    },
+    {
+      name: "fetch keeps gather in progress",
+      stageId: "fetch",
+      state: {},
+      expected: { gather: { state: "in_progress" } },
+    },
+    {
+      name: "walkthrough completes gather",
+      stageId: "walkthrough",
+      state: {},
+      expected: { gather: { state: "done" } },
+    },
+    {
+      name: "classify completes the gate with the classification detail",
+      stageId: "classify",
+      state: { classification: { type: "feature", confidence: "high" } },
+      expected: {
+        gate: { state: "done", detail: "classified as feature (high confidence)" },
+      },
+    },
+    {
+      name: "classify without a classification still completes the gate",
+      stageId: "classify",
+      state: {},
+      expected: { gate: { state: "done" } },
+    },
+    {
+      name: "kill-filter completes the gate with kept/rejected counts",
+      stageId: "kill-filter",
+      state: { findings: [ {}, {} ], rejectedFindings: [ {} ] },
+      expected: { gate: { state: "done", detail: "2 findings kept, 1 rejected" } },
+    },
+    {
+      name: "singular finding wording",
+      stageId: "kill-filter",
+      state: { findings: [ {} ], rejectedFindings: [] },
+      expected: { gate: { state: "done", detail: "1 finding kept, 0 rejected" } },
+    },
+    {
+      name: "prior-findings on a first review",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 1 },
+      state: {},
+      expected: { prior: { state: "done", detail: "none (first review)" } },
+    },
+    {
+      name: "prior-findings with no prior findings on a re-review",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: {},
+      expected: { prior: { state: "done", detail: "none found" } },
+    },
+    {
+      name: "prior-findings triage includes not-verifiable when nonzero",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: {
+        priorFindingsSummary: { total: 5, fixed: 2, stillOpen: 2, notVerifiable: 1 },
+      },
+      expected: {
+        prior: {
+          state: "done",
+          detail: "5 prior — 2 fixed, 2 still open, 1 not verifiable",
+        },
+      },
+    },
+    {
+      name: "prior-findings triage omits not-verifiable when zero",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: {
+        priorFindingsSummary: { total: 3, fixed: 3, stillOpen: 0, notVerifiable: 0 },
+      },
+      expected: { prior: { state: "done", detail: "3 prior — 3 fixed, 0 still open" } },
+    },
+    {
+      name: "narrate starts the summary row",
+      stageId: "narrate",
+      state: {},
+      expected: { summary: { state: "in_progress" } },
+    },
+    {
+      name: "summary stage completes the summary row",
+      stageId: "summary",
+      state: {},
+      expected: { summary: { state: "done" } },
+    },
+    {
+      name: "meta-review maps to no row",
+      stageId: "meta-review",
+      state: {},
+      expected: {},
+    },
+    {
+      name: "ste-lint-mechanical maps to no row",
+      stageId: "ste-lint-mechanical",
+      state: {},
+      expected: {},
+    },
+    {
+      name: "ste-lint-polisher maps to no row",
+      stageId: "ste-lint-polisher",
+      state: {},
+      expected: {},
+    },
+    {
+      name: "cleanup maps to no row",
+      stageId: "cleanup",
+      state: {},
+      expected: {},
+    },
+  ];
+  for (const c of cases) {
+    const got = rowsFor(c.stageId, c.ctxOverride, c.state);
+    assert.deepEqual(got, c.expected, `case: ${c.name}`);
+  }
+});
+
+test("checklistUpdatesForStage: dispatch buckets split the dispatched skills", () => {
+  // Both buckets ran → both done with the skill names as detail.
+  // cross-module-coupling / naming-clarity are bucket=pattern;
+  // assertion-intent / silent-fallbacks are bucket=correctness.
+  const bothRan = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [
+      { lens: "cross-module-coupling" },
+      { lens: "naming-clarity" },
+      { lens: "assertion-intent" },
+    ],
+    failedExperts: [],
+  }, "dispatch");
+  assert.deepEqual(bothRan.pattern, {
+    state: "done",
+    detail: "cross-module-coupling, naming-clarity",
+  });
+  assert.deepEqual(bothRan.correctness, { state: "done", detail: "assertion-intent" });
+
+  // No skill dispatched at all → both rows skipped.
+  const noneRan = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [],
+    failedExperts: [],
+  }, "dispatch");
+  assert.deepEqual(noneRan.pattern, { state: "skipped", detail: "no expert dispatched" });
+  assert.deepEqual(noneRan.correctness, { state: "skipped", detail: "no expert dispatched" });
+
+  // A bucket whose only skill failed → skipped with the
+  // failure reason, not a check the review never earned.
+  const oneFailed = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [{ lens: "naming-clarity" }],
+    failedExperts: [{ name: "silent-fallbacks", err: new Error("Response failed") }],
+  }, "dispatch");
+  assert.deepEqual(oneFailed.pattern, { state: "done", detail: "naming-clarity" });
+  assert.deepEqual(oneFailed.correctness, { state: "skipped", detail: "expert failed" });
+
+  // A failed skill alongside a successful one in the same
+  // bucket still checks the row (the bucket ran; the detail
+  // names what succeeded).
+  const partial = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [{ lens: "cross-module-coupling" }, { lens: "assertion-intent" }],
+    failedExperts: [{ name: "silent-fallbacks", err: new Error("boom") }],
+  }, "dispatch");
+  assert.deepEqual(partial.pattern, { state: "done", detail: "cross-module-coupling" });
+  assert.deepEqual(partial.correctness, { state: "done", detail: "assertion-intent" });
+});
+
+test("checklistUpdatesForStage: inlines row renders landed counts, not attempted", () => {
+  // All posted: simple detail.
+  const allPosted = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 3, skipped: 0, attempted: 3 },
+    review: { inlineComments: [{}, {}, {}] },
+  }, "inlines");
+  assert.deepEqual(allPosted.inlines, { state: "done", detail: "3 posted" });
+
+  // Duplicates skipped: N/M form.
+  const someSkipped = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 2, skipped: 1, attempted: 3 },
+    review: { inlineComments: [{}, {}, {}] },
+  }, "inlines");
+  assert.deepEqual(someSkipped.inlines, {
+    state: "done",
+    detail: "2/3 posted, 1 skipped",
+  });
+
+  // No comments at all.
+  const none = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 0, skipped: 0, attempted: 0 },
+    review: { inlineComments: [] },
+  }, "inlines");
+  assert.deepEqual(none.inlines, { state: "done", detail: "none" });
+
+  // Fallback when the inlines stage never recorded counts
+  // (older resume paths): attempted count from the review.
+  const fallback = checklistUpdatesForStage(fakeCtx, {
+    review: { inlineComments: [{}, {}] },
+  }, "inlines");
+  assert.deepEqual(fallback.inlines, { state: "done", detail: "2 posted" });
+});
+
+// --- classify ranked list → dispatch passthrough (challenge/refine loop) --
+
+test("classify's ranked expert list reaches runExperts as shared.ranked", async () => {
+  // The classifier emits { type, confidence, ranked }; the
+  // dispatch stage must hand that list to every expert as
+  // ExpertShared.ranked (prompt emphasis only). A dropped
+  // ranked list silently flattens the review's attention
+  // split.
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({
+      type: "bug-fix",
+      confidence: "high",
+      ranked: ["regression-hunter", "readability"],
+    }),
+    pickExperts: () => ["regression-hunter"],
+    runExperts: async (_names, _ctx, _d, shared) => {
+      sequenceRanked.push(shared?.ranked);
+      return { findings: [], lensTelemetry: [], failed: [] };
+    },
+  };
+  const sequenceRanked = [];
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, {
+    openrouterApiKey: "fake",
+  });
+  assert.deepEqual(sequenceRanked[0], ["regression-hunter", "readability"]);
+});
+
+test("meta-review challenge pass rejects a validator-rejected finding before narrate", async () => {
+  // The challenge pass sits between gather and narrate. A
+  // finding the validator rejects must never reach the
+  // narrator; it lands in state.rejectedFindings instead.
+  const deps = recordingDeps();
+  const narratedFindings = [];
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["regression-hunter"],
+    runExperts: async () => ({
+      findings: [
+        {
+          id: "real-1",
+          expert: "regression-hunter",
+          severity: "follow-up",
+          title: "Real finding",
+          body: "This is a genuine regression risk worth a follow-up.",
+          path: "src/store.ts",
+          line: 10,
+        },
+        {
+          id: "bogus-1",
+          expert: "regression-hunter",
+          severity: "blocking",
+          title: "Bogus finding",
+          body: "This one the validator will reject as a hallucination.",
+          path: "src/store.ts",
+          line: 20,
+        },
+      ],
+      lensTelemetry: [],
+      failed: [],
+    }),
+    gather: (f) => f,
+    validateFindings: async (findings) =>
+      findings.map((f) =>
+        f.id === "bogus-1"
+          ? { id: f.id, verdict: "rejected", reason: "hallucination" }
+          : { id: f.id, verdict: "confirmed" },
+      ),
+    narrate: async (findings) => {
+      narratedFindings.push(...findings);
+      return { summary: "s", inlineComments: [], confidence: "medium", telemetry: null };
+    },
+  };
+  const state = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  assert.deepEqual(
+    narratedFindings.map((f) => f.id),
+    ["real-1"],
+  );
+  assert.equal(state.rejectedFindings?.length, 1);
+  assert.match(state.rejectedFindings?.[0]?.rejected_reason ?? "", /hallucination/);
+});
+
+test("degraded classifier adds a coverage gap and caps confidence at medium", async () => {
+  // The 2026-09-08 local run: classify aborted → unknown
+  // fallback → the panel collapsed to the two cheapest lenses
+  // → the narrator still posted confidence "high". The narrate
+  // stage must (a) tell the author the deep lens never ran and
+  // (b) demote a high confidence rating to medium so a
+  // degraded-coverage review never reads as an approval.
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({
+      type: "unknown",
+      confidence: "low",
+      degraded: true,
+    }),
+    pickExperts: () => ["readability"],
+    runExperts: async () => ({
+      findings: [
+        {
+          id: "r-1",
+          expert: "readability",
+          severity: "info",
+          title: "Naming nit",
+          body: "This name could be clearer for the next reader.",
+          path: "src/a.ts",
+          line: 1,
+        },
+      ],
+      lensTelemetry: [{ lens: "readability", model: "m", provider: "p", inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, stepCount: 1 }],
+      failed: [],
+    }),
+    gather: (f) => f,
+    narrate: async () => ({
+      summary: "s",
+      inlineComments: [],
+      confidence: "high",
+      telemetry: null,
+    }),
+  };
+  const state = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  assert.equal(state.classifierDegraded, true, "classify fallback must set the degraded flag");
+  assert.equal(
+    state.review.confidence,
+    "medium",
+    "high confidence must be capped to medium on a degraded classifier",
+  );
+  const gap = (state.coverageGaps || []).find((g) => String(g).includes("fallback expert panel"));
+  assert.ok(gap, "coverage gap naming the fallback panel must reach the narrator");
+  assert.match(String(gap), /readability/);
+});
+
+test("a healthy classification does not cap confidence", async () => {
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["regression-hunter"],
+    runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    gather: (f) => f,
+    narrate: async () => ({
+      summary: "s",
+      inlineComments: [],
+      confidence: "high",
+      telemetry: null,
+    }),
+  };
+  const state = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  assert.equal(state.classifierDegraded, false);
+  assert.equal(state.review.confidence, "high");
 });

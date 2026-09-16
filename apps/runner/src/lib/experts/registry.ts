@@ -1,50 +1,83 @@
-// Expert registry (RF-008).
+// Skill registry.
 //
-// Single source of truth for the expert ↔ lens mapping.
-// Three maps used to live in lib/experts.ts:
-//   - LENS_TO_EXPERT (lens name → expert name)
-//   - EXPERT_POOL   (expert name → expert function)
-//   - EXPERT_TO_LENS (expert name → lens name, derived)
+// Single source of truth for the review-skill catalog. Replaces
+// the static expert/lens maps (RF-008): the catalog is now dozens
+// of narrow skills, one markdown file each under
+// `skills/boop/review/<name>.md`, with frontmatter metadata
+// (description, effort, bucket).
 //
-// Renaming an expert ("error-handling" → "error-handling-expert")
-// used to require touching all three. After this refactor, the
-// metadata lives here as `EXPERTS` and the other two maps are
-// derived from it. Renaming is one edit.
+// Metadata comes from the generated index
+// (`skill_index.gen.ts`, written by
+// `apps/runner/scripts/gen-skill-index.ts`) so the catalog is
+// import-time data — no fs, works under bun, node, and the
+// production container. The skill BODIES live in the
+// runner-config ConfigMap (`<configSrc>/skills/boop/review/`)
+// and are read at runtime, same contract as the old lens files.
 //
-// EXPERT_POOL stays in lib/experts.ts because the function
-// binding (`defaultExpert.bind(null, name)`) depends on
-// `defaultExpert`, which is defined there. The function map
-// is built from the names in EXPERTS — adding a new expert
-// means adding a row here + (optionally) defining a custom
-// function in the pool builder.
+// Files starting with "_" (e.g. `_contract.md`) are shared
+// fragments, not skills. `_contract.md` is the shared review
+// contract (tiers, voice, ID scheme) prepended to every
+// dispatched skill's system prompt.
 //
-// The "review-code-quality" and "review-solid-principles"
-// lenses are intentionally NOT in EXPERTS — they exist as
-// files but do not have per-expert LLM calls (the single-LLM
-// path uses them via the orchestrator's "## Lenses" block).
-// A future PR that adds a per-expert implementation adds a
-// row here with `{ lens: "review-code-quality" }` and a
-// matching function in the pool builder.
+// Selection model: the classifier sees the full menu (one line
+// per skill) and ranks skills most-important-first; the
+// dispatcher takes the top MAX_DISPATCH_SKILLS entries. Effort
+// is metadata for the menu and the per-skill brief emphasis —
+// it does not gate selection.
 
-export type ExpertInfo = { lens: string | null };
+import {
+  SKILL_INDEX,
+  type SkillIndexEntry,
+} from "./skill_index.gen.ts";
 
-export const EXPERTS: Record<string, ExpertInfo> = {
-  "regression-hunter": { lens: "review-deep" },
-  "test-quality":      { lens: "review-test-quality" },
-  "api-design":        { lens: null /* TODO: lens file */ },
-  "error-handling":    { lens: "review-error-handling" },
-  "design-pattern":    { lens: "review-design-pattern" },
-  "readability":       { lens: "review-readability" },
+export const MAX_DISPATCH_SKILLS = 3;
+
+export type SkillInfo = {
+  description: string;
+  effort: number;
+  bucket: "correctness" | "pattern";
+  file: string;
 };
 
-export const LENS_TO_EXPERT: Record<string, string> = Object.fromEntries(
-  Object.entries(EXPERTS)
-    .filter(([, info]) => info.lens)
-    .map(([name, info]) => [info.lens as string, name]),
+// SKILLS: name → metadata. Built from the generated index at
+// import time.
+export const SKILLS: Record<string, SkillInfo> = Object.fromEntries(
+  SKILL_INDEX.map((s: SkillIndexEntry) => [
+    s.name,
+    {
+      description: s.description,
+      effort: s.effort,
+      bucket: s.bucket,
+      file: s.file,
+    } satisfies SkillInfo,
+  ]),
 );
 
-export const EXPERT_TO_LENS: Record<string, string> = Object.fromEntries(
-  Object.entries(EXPERTS)
-    .filter(([, info]) => info.lens)
-    .map(([name, info]) => [name, info.lens as string]),
-);
+// SKILL_NAMES: the closed vocabulary the classifier may rank.
+export const SKILL_NAMES: readonly string[] = SKILL_INDEX.map((s) => s.name);
+
+// REVIEW_SKILL_DIR: the catalog directory under the boop skill
+// mount (configSrc/skills/boop/).
+export const REVIEW_SKILL_DIR = "review";
+
+// skillFile: name → markdown path relative to the boop skill
+// mount (e.g. "review/silent-fallbacks.md").
+export function skillFile(name: string): string | null {
+  const file = SKILLS[name]?.file ?? null;
+  return file ? `${REVIEW_SKILL_DIR}/${file}` : null;
+}
+
+// SHARED_CONTRACT: the shared review contract prepended to every
+// dispatched skill's system prompt. Lives in the ConfigMap so
+// operators can edit it without a runner image rebuild.
+export const SHARED_CONTRACT_FILE = "_contract.md";
+export const SHARED_CONTRACT_MOUNT = "review/_contract.md";
+
+// skillsForBucket: the skill names in a status-checklist bucket,
+// sorted for stable rendering.
+export function skillsForBucket(bucket: "correctness" | "pattern"): string[] {
+  return SKILL_INDEX
+    .filter((s) => s.bucket === bucket)
+    .map((s) => s.name)
+    .sort();
+}

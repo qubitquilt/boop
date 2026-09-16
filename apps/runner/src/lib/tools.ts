@@ -139,7 +139,8 @@ function assertSafeCommand(cmd: unknown): void {
   }
   const tokens = tokenizeForGuard(cmd);
   const lower = cmd.toLowerCase();
-  for (const t of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
     const blockedNetwork = tokenMatchesDenylist(t, NETWORK_TOKENS);
     if (blockedNetwork) {
       throw new Error(`run_command: blocked network primitive '${blockedNetwork}'`);
@@ -148,7 +149,20 @@ function assertSafeCommand(cmd: unknown): void {
     if (SECRET_TOKENS.some((s) => l.includes(s.toLowerCase()))) {
       throw new Error(`run_command: blocked secret reference '${t}'`);
     }
-    const blockedEnv = tokenMatchesDenylist(t, ENV_DUMP_TOKENS);
+    // BOOP-316: `go env <var>` is the Go toolchain's config query,
+    // not the env-dump binary. The 2026-09-09 higharc/canon#1 run
+    // burned three recovery turns on this false positive (the model
+    // needed GOMODCACHE to inspect an upstream dependency, in
+    // `go env X` and `$(go env X)` substitution forms). The child
+    // env execFile passes carries only PATH/HOME/NODE_ENV, so `env`
+    // anywhere reveals nothing anyway — the exemption stays narrow
+    // regardless: the token `env` whose predecessor is `go` (plain
+    // or closing a `$(go` substitution). Bare `env`, `env <cmd>`,
+    // and every other position stay blocked.
+    const prev = i > 0 ? (tokens[i - 1] ?? "").toLowerCase() : "";
+    const envMatch = tokenMatchesDenylist(t, ENV_DUMP_TOKENS);
+    const goEnvExempt = prev === "go" || prev.endsWith("$(go");
+    const blockedEnv = envMatch && !goEnvExempt ? envMatch : null;
     if (blockedEnv) {
       throw new Error(`run_command: blocked env-dump command '${blockedEnv}'`);
     }
@@ -386,6 +400,20 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
             "A single shell command to run in the PR's working directory.",
           ),
       }),
+      // BOOP-311: engine-side deadline race. The agent SDK
+      // bounds the round's WAIT on the tool body (a body that
+      // ignores ctx.signal keeps running detached, its result
+      // discarded). Mirrors RUN_COMMAND_TIMEOUT_MS so the
+      // SDK-level abort and the execFile-level timeout stay
+      // aligned. Defense in depth: the SDK's timeout fires
+      // first if the child process stalls past the wall clock.
+      timeoutMs: RUN_COMMAND_TIMEOUT_MS,
+      // BOOP-311: bounded parallel execFile. Without this the
+      // model can stack a dozen `npm test` runs in one round;
+      // each execFile spawns a child process. A pool of 2 lets
+      // the model verify two paths in parallel (e.g. test +
+      // lint) without exhausting the runner pod.
+      maxConcurrency: 2,
       execute: async ({ command }: { command: string }) =>
         runCommand(execFile, repoDir, command, caps.runCommand),
     }),
@@ -400,6 +428,13 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
             "Path to a file inside the PR's working directory, relative to the repo root.",
           ),
       }),
+      // BOOP-311: fs.readFile is fast but unbounded parallel
+      // reads can blow the context window if the model walks
+      // dozens of files in one round. 4 lets the model inspect
+      // a handful of files in parallel (e.g. a struct + its
+      // tests + its caller) without stacking.
+      timeoutMs: 10_000,
+      maxConcurrency: 4,
       execute: async ({ path: p }: { path: string }) =>
         readRepoFile(fs, repoDir, p, caps.readFile.capBytes),
     }),
@@ -415,6 +450,15 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
             "Optional file path (relative to the repo root) to limit the diff to. Omit to see the whole range.",
           ),
       }),
+      // BOOP-311: mirrors GIT_DIFF_TIMEOUT_MS at the SDK
+      // layer. execFile already times out at
+      // GIT_DIFF_TIMEOUT_MS; this is defense in depth so a
+      // stalled child doesn't park the round forever.
+      timeoutMs: GIT_DIFF_TIMEOUT_MS,
+      // BOOP-311: parallel git_diff calls are heavier than
+      // reads (the model walks a wider file surface). 2
+      // matches run_command's parallel ceiling.
+      maxConcurrency: 2,
       execute: async ({ path: p }: { path?: string }) => {
         if (!range) {
           return {

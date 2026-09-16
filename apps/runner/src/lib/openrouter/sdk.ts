@@ -8,7 +8,7 @@
 // Three call sites fan in through this module:
 //   - the walkthrough (walkthrough.ts) — no tools, single-shot
 //   - the experts (experts.ts defaultExpert) — tools enabled
-//   - the narrator (orchestrator.ts runOpenCodeSkill) — tools enabled
+//   - the narrator (orchestrator.ts runNarrator) — tools enabled
 //
 // The walkthrough stays single-shot (no tools, no loop) because it
 // is a small structured request that does not benefit from the
@@ -31,18 +31,23 @@
 //   for the network round-trip. Models that do not produce
 //   reasoning produce an empty array.
 
-import { OpenRouter, stepCountIs, callModel } from "@openrouter/agent";
 import {
-  OPENCODE_TIMEOUT_MS,
+  OpenRouter,
+  stepCountIs,
+  maxCost,
+  maxTokensUsed,
+  callModel,
+} from "@openrouter/agent";
+import {
+  RUNNER_CALL_TIMEOUT_MS,
   DEFAULT_MAX_OUTPUT_TOKENS,
-  DEFAULT_OPENROUTER_MAX_RETRIES,
-  DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS,
-  DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS,
+  DEFAULT_OPENROUTER_RETRY_WINDOW_MS,
 } from "../config.ts";
-import { extractUsage } from "./usage.ts";
+import { extractUsage, extractAggregateUsage, type AggregateUsage } from "./usage.ts";
 import { stampErrorContext } from "./telemetry.ts";
 import { estimatePromptTokensWithMeta } from "./tokens.ts";
-import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult } from "../../types.ts";
+import { openStreamSink, type StreamSinkWriter } from "../streams.ts";
+import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult, ProviderPreferences } from "../../types.ts";
 
 // STEP_CAP is the default step cap when ctx doesn't carry
 // one. The agent SDK uses stepCountIs(STEP_CAP) as the
@@ -51,6 +56,17 @@ import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult } from "../../t
 // off. 10 is the historical default; Ctx.stepCap (sourced
 // from BOOP_STEP_CAP) wins when supplied.
 export const STEP_CAP = 10;
+
+// Per-call runaway guards, layered on top of stepCountIs. The
+// agent SDK's built-in stop conditions replace the runner's
+// hand-rolled arithmetic: maxCost caps the call's spend at the
+// OpenRouter level (the model's own usage.cost), maxTokensUsed
+// caps total tokens across the loop. A model that stops
+// mid-tool-call on one of these conditions still gets its final
+// turn — the parser's missing-END recovery handles the same
+// shapes stopWhen produced pre-guard.
+const CALL_MAX_COST_USD = 0.5;
+const CALL_MAX_TOKENS_USED = 400_000;
 
 type AnyTool = Parameters<typeof stepCountIs>[0] extends never ? never : unknown;
 
@@ -66,8 +82,7 @@ export async function callOpenRouter(
     tools,
     system,
     stepCap = STEP_CAP,
-    AbortControllerCtor = globalThis.AbortController,
-    timeoutMs = OPENCODE_TIMEOUT_MS,
+    timeoutMs = RUNNER_CALL_TIMEOUT_MS,
     temperature,
     // Q3 2026: per-call output-token cap. Defaults to
     // DEFAULT_MAX_OUTPUT_TOKENS (100k) when the caller doesn't
@@ -78,6 +93,34 @@ export async function callOpenRouter(
     // accepts the older `max_tokens` snake_case form. We send
     // both so the SDK doesn't strip either when validating.
     maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+    // OpenRouter reasoning control. Omitted (undefined) → the
+    // request carries no reasoning key and the model's default
+    // thinking behaviour applies (right for walkthrough /
+    // experts / narrator). Cheap one-shot callers pass
+    // { effort: "low", exclude: true } so a reasoning model
+    // doesn't spend the whole timeout thinking.
+    reasoning,
+    // BOOP-312: model fallback array. OpenRouter tries each
+    // entry in order on error / moderation / rate-limit /
+    // downtime before surfacing the failure. Both `model` and
+    // `models` are valid on `ResponsesRequest`; we forward
+    // `models` when present and leave `model` as the primary.
+    models,
+    // BOOP-312: provider-routing preferences. Forwarded
+    // verbatim — OpenRouter applies them at routing time.
+    provider,
+    // BOOP-309: per-call prompt-cache key. OpenRouter uses
+    // the key to reuse cached prompt prefixes across turns
+    // and to sticky-route the same provider after a cache
+    // hit (protects the cache). The workflow sets a per-run
+    // default (`boop-<jobName>`); per-stage keys are layered
+    // on top. An empty string is treated as absent — never
+    // sends `promptCacheKey: ""` on the wire.
+    promptCacheKey,
+    // BOOP-315: per-stage stream sink (see types.ts CallDeps).
+    // Absent on runs without an artifact dir — the drain and
+    // the disk writes are skipped entirely.
+    streamSink,
     log = () => {},
     errlog = () => {},
   } = deps;
@@ -94,15 +137,44 @@ export async function callOpenRouter(
     throw new Error("callOpenRouter: OPENROUTER_API_KEY is not set");
   }
 
+  // BOOP-312: env-driven routing defaults. The runner-wide
+  // BOOP_OPENROUTER_MODEL_FALLBACKS / BOOP_OPENROUTER_PROVIDER_*
+  // env vars (parsed by loadConfig + parseProviderPreferences)
+  // become the default for every call unless the caller passes
+  // `models` / `provider` explicitly in deps. An explicit
+  // per-call `models` / `provider` overrides the env. The env
+  // path is what an operator pins on the Job; the deps path is
+  // what a test (or a future per-expert override) uses.
+  const envFallbacks = Array.isArray(env.BOOP_OPENROUTER_MODEL_FALLBACKS)
+    ? (env.BOOP_OPENROUTER_MODEL_FALLBACKS as unknown as string[])
+    : typeof env.BOOP_OPENROUTER_MODEL_FALLBACKS === "string" &&
+        env.BOOP_OPENROUTER_MODEL_FALLBACKS !== ""
+      ? env.BOOP_OPENROUTER_MODEL_FALLBACKS.split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      : [];
+  const resolvedModels =
+    Array.isArray(models) && models.length > 0 ? models : envFallbacks;
+const envProvider = parseEnvProvider(env);
+const resolvedProvider = provider ?? envProvider ?? undefined;
+const resolvedPromptCacheKey =
+  typeof promptCacheKey === "string" && promptCacheKey !== ""
+    ? promptCacheKey
+    : typeof env.BOOP_OPENROUTER_PROMPT_CACHE_KEY === "string" &&
+        env.BOOP_OPENROUTER_PROMPT_CACHE_KEY !== ""
+      ? env.BOOP_OPENROUTER_PROMPT_CACHE_KEY
+      : undefined;
+
   // App identity sent on every outbound OpenRouter call as the
-  // HTTP-Referer / X-Title / X-App-Categories headers (the
-  // @openrouter/sdk maps `httpReferer` / `appTitle` /
-  // `appCategories` onto those). All three are optional in
-  // SDKOptions; explicit values win over the OPENROUTER_*
-  // env-var fallbacks inside `fillGlobals`. The values come
-  // from the Job container env (forwarded by the receiver's
-  // jobbuilder from the receiver's own env, which the chart
-  // pins). Empty strings are dropped via `Object.fromEntries`
+  // HTTP-Referer / X-OpenRouter-Title / X-OpenRouter-Categories
+  // headers (the @openrouter/sdk maps `httpReferer` / `appTitle` /
+  // `appCategories` onto those — verified in
+  // `node_modules/@openrouter/sdk/esm/funcs/{chat,betaResponses}Send.js`).
+  // All three are optional in SDKOptions; explicit values win over
+  // the OPENROUTER_* env-var fallbacks inside `fillGlobals`. The
+  // values come from the Job container env (forwarded by the
+  // receiver's jobbuilder from the receiver's own env, which the
+  // chart pins). Empty strings are dropped via `Object.fromEntries`
   // so a half-configured cluster doesn't ship empty headers.
   const client =
     injectedClient ??
@@ -136,10 +208,13 @@ export async function callOpenRouter(
         opts,
       ));
 
-  const controller = new AbortControllerCtor();
-  const timer = setTimeout(() => {
-    controller.abort();
-  }, timeoutMs);
+  // BOOP-308: AbortSignal.timeout replaces the manual
+  // AbortController + setTimeout + clearTimeout dance. Same
+  // semantics (signal aborts after timeoutMs); no event-loop
+  // leak because the timer is unref'd. The agent engine
+  // composes its own per-dispatch signal on top, so the
+  // run-wide ceiling still applies.
+  const controllerSignal = AbortSignal.timeout(timeoutMs);
   // Pre-call token estimate. The model's authoritative
   // count lands in `usage.inputTokens` after the call; this
   // pre-flight count is approximate (o200k_base BPE for every
@@ -170,92 +245,188 @@ export async function callOpenRouter(
 
   const request = {
     model,
+    // BOOP-312: only set `models` when there is more than one
+    // entry — a single-entry array is equivalent to `model`
+    // and just adds bytes. The fallback chain after the primary.
+    ...(Array.isArray(resolvedModels) && resolvedModels.length > 1
+      ? { models: resolvedModels }
+      : {}),
+    // BOOP-312: provider-routing preferences (order / only /
+    // ignore / quantizations / sort / maxPrice / etc). Resolved
+    // from deps.provider, then from BOOP_OPENROUTER_PROVIDER_*
+    // env vars parsed by parseEnvProvider below.
+    ...(resolvedProvider ? { provider: resolvedProvider } : {}),
+    // BOOP-309: prompt-cache key. OpenRouter uses this to
+    // reuse cached prompt prefixes across turns and
+    // sticky-route the same provider after a cache hit.
+    // Resolved from deps.promptCacheKey, then
+    // BOOP_OPENROUTER_PROMPT_CACHE_KEY env var. Omitted when
+    // both are empty so we never send `promptCacheKey: ""`
+    // on the wire.
+    ...(resolvedPromptCacheKey
+      ? { promptCacheKey: resolvedPromptCacheKey }
+      : {}),
     input: [{ role: "user", content: prompt }],
     ...(system ? { instructions: system } : {}),
     // Q3 2026: cap the per-call output budget. The 2026-08-29
     // boop-214 incident cascade had OpenRouter returning 402
     // in_flight_budget_exhausted for a 65k request against a
-    // 31k budget. We send both `maxOutputTokens` (current
-    // spec) and `max_tokens` (older spec) so the request
-    // shape stays valid regardless of which the SDK /
-    // OpenRouter normalises. The retry loop (below) catches
-    // a 402 even if a request is too big and bumps the cap
-    // down on retry, but sending the right number up front
-    // avoids that path entirely.
+    // 31k budget. The SDK takes `maxOutputTokens` (camelCase)
+    // on the top-level `ResponsesRequest`. BOOP-310: we send
+    // camelCase only — the older snake_case `max_tokens` alias
+    // is normalised by OpenRouter but the SDK only carries
+    // camelCase forward, so the belt-and-suspenders fallback
+    // the pre-0.9 code shipped with is unnecessary post-0.9.
     ...(typeof maxOutputTokens === "number" && Number.isFinite(maxOutputTokens) && maxOutputTokens > 0
-      ? { maxOutputTokens, max_tokens: maxOutputTokens }
+      ? { maxOutputTokens }
       : {}),
     ...(Array.isArray(tools) && tools.length > 0
-      ? { tools, stopWhen: stepCountIs(stepCap) as AnyTool }
+      ? {
+          tools,
+          // Layered stop conditions (agent SDK built-ins): step
+          // cap bounds tool turns; maxCost bounds the call's
+          // spend; maxTokensUsed bounds the loop's total token
+          // burn. Any one of them halts the loop and grants a
+          // final turn, so the parser sees the same shapes the
+          // step cap alone produced pre-guard.
+          stopWhen: [
+            stepCountIs(stepCap),
+            maxCost(CALL_MAX_COST_USD),
+            maxTokensUsed(CALL_MAX_TOKENS_USED),
+          ] as AnyTool,
+        }
       : {}),
     ...(typeof temperature === "number" && Number.isFinite(temperature)
       ? { temperature }
       : {}),
+    // OpenRouter reasoning control (see CallDeps.reasoning).
+    // Passed through verbatim; OpenRouter normalises the shape
+    // per model family (effort → reasoning_effort for OpenAI-
+    // style, enabled:false → thinking disabled for Anthropic-
+    // style).
+    ...(reasoning ? { reasoning } : {}),
+    // BOOP-308: throw on empty final output instead of
+    // surfacing empty assistant text. The SDK's
+    // `strictFinalResponse: true` is the documented way to
+    // reject empty `output` even after tool rounds; without
+    // the flag the SDK retries once internally and accepts
+    // empty text. We surface the failure as an SDK error
+    // that `wrapSdkError` formats into the standard
+    // "OpenRouter completion failed (<status>): <msg>" shape.
+    strictFinalResponse: true,
   };
-  const options = { signal: controller.signal };
+  // BOOP-307: SDK-native retries. We pass `retries` and
+  // `retryCodes` on the per-call RequestOptions so the client
+  // SDK's retry engine does the work — it natively honors
+  // Retry-After (RFC 7231) and the unofficial `retry-after-ms`
+  // header, applies backoff with jitter, and bounds the loop
+  // by elapsed time. The pre-BOOP-307 manual loop was a
+  // reimplementation of these features; it also double-retried
+  // 5xx (the SDK already retries ["5XX"] by default) and let
+  // each internal retry run for the SDK's default 1-hour
+  // window, masked only by the 25-min AbortController. The
+  // configuration:
+  //   - retryCodes: ["402","429","5XX"]. The SDK default is
+  //     ["5XX"] only — adding 402 (in_flight_budget_exhausted)
+  //     and 429 covers the exact codes the 2026-08-29 boop-214
+  //     cascade produced. We do NOT retry 4xx beyond those
+  //     (400/401/403 are caller errors; 404 is "model gone" —
+  //     retrying won't help).
+  //   - retries.backoff.maxElapsedTime: 6 min by default
+  //     (DEFAULT_OPENROUTER_RETRY_WINDOW_MS) — bounded well
+  //     under the 25-min call ceiling. Operators tighten via
+  //     BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. Setting it
+  //     to 0 disables retries entirely (`strategy: "none"`).
+  //   - retries.backoff: matches the pre-BOOP-307 behavior —
+  //     500ms initial, 60s max, exponent 1.5, ±1s jitter —
+  //     which is identical to the SDK's defaults so a missed
+  //     override just inherits OpenRouter's documented policy.
+// Note: the agent engine composes run-signal + caller signal
+// per dispatch, and skips the SDK's `timeoutMs` wiring when a
+// signal is present. Our `AbortSignal.timeout`-based timeout
+// (BOOP-308) is unaffected by this; it remains the outer
+// wall-clock ceiling.
+  const retryWindowMs =
+    typeof deps.openrouterRetryWindowMs === "number" &&
+    Number.isFinite(deps.openrouterRetryWindowMs) &&
+    deps.openrouterRetryWindowMs >= 0
+      ? deps.openrouterRetryWindowMs
+      : DEFAULT_OPENROUTER_RETRY_WINDOW_MS;
+  const options: {
+    signal: AbortSignal;
+    retries?: { strategy: "backoff"; backoff: { initialInterval: number; maxInterval: number; exponent: number; maxElapsedTime: number } } | { strategy: "none" };
+    retryCodes?: string[];
+  } = {
+    signal: controllerSignal,
+    ...(retryWindowMs > 0
+      ? {
+          retries: {
+            strategy: "backoff",
+            backoff: {
+              initialInterval: 500,
+              maxInterval: 60_000,
+              exponent: 1.5,
+              maxElapsedTime: retryWindowMs,
+            },
+          },
+          retryCodes: ["402", "429", "5XX"],
+        }
+      : { retries: { strategy: "none" as const } }),
+  };
+
+  // BOOP-315: open the stream sink BEFORE the call (ticket scope
+  // 3). The file is opened here and closed in the matching finally
+  // below, so the catch blocks stay stream-agnostic: any throw —
+  // SDK error, AbortError, maxCost / maxTokensUsed stop — leaves
+  // the partial stream on disk. A call that fails before the SDK
+  // yields any event leaves a 0-event file, which is itself the
+  // honest record of "the expert never got to think".
+  let sinkWriter: StreamSinkWriter | null = null;
+  if (streamSink) {
+    try {
+      sinkWriter = await openStreamSink(streamSink, startedAt, { log, errlog });
+    } catch (err) {
+      errlog("openrouter", "stream sink open failed; continuing without sink", {
+        stage: streamSink.stage,
+        path: streamSink.path,
+        err: String(err instanceof Error ? err.message : err),
+      });
+      sinkWriter = null;
+    }
+  }
+  // The concurrent drain promise. Started as soon as the ModelResult
+  // exists; awaited in the finally before the sink closes so every
+  // event the SDK produced (including the ones buffered after
+  // getText() resolved) lands in the JSONL.
+  let drainPromise: Promise<void> | null = null;
 
   try {
-    // Q3 2026: Retry-After-aware retry loop. The SDK already
-    // retries internally on 5xx (via @openrouter/sdk's retries.js),
-    // but it does NOT retry on 402 (in_flight_budget_exhausted)
-    // or 429. Those are the exact status codes the 2026-08-29
-    // boop-214 incident cascade produced, so we layer our own
-    // loop here. The loop is bounded by `maxRetries` (default 3,
-    // giving 4 total attempts) and the call's `timeoutMs` budget
-    // (each attempt gets its own AbortController so a retry
-    // doesn't inherit a stale timeout from the previous attempt).
-    //
-    // Backoff: respect the server's `Retry-After` header when
-    // present (OpenRouter returns it on 402 with values like 120
-    // seconds). When absent, fall back to exponential backoff
-    // with ±25% jitter, clamped to [backoffMinMs, backoffMaxMs].
-    const maxRetries = typeof deps.maxRetries === "number" && Number.isFinite(deps.maxRetries)
-      ? Math.max(0, deps.maxRetries)
-      : DEFAULT_OPENROUTER_MAX_RETRIES;
-    const backoffMin = typeof deps.retryBackoffMinMs === "number" && Number.isFinite(deps.retryBackoffMinMs)
-      ? Math.max(0, deps.retryBackoffMinMs)
-      : DEFAULT_OPENROUTER_RETRY_BACKOFF_MIN_MS;
-    const backoffMax = typeof deps.retryBackoffMaxMs === "number" && Number.isFinite(deps.retryBackoffMaxMs)
-      ? Math.max(backoffMin, deps.retryBackoffMaxMs)
-      : DEFAULT_OPENROUTER_RETRY_BACKOFF_MAX_MS;
-
     let result: ModelResult;
-    let attempt = 0;
-    let lastErr: unknown = null;
-    while (true) {
-      try {
-        result = await callModelFn(request, options);
-        break;
-      } catch (err) {
-        lastErr = err;
-        const retryable = isRetryableStatus(err);
-        if (!retryable.retryable || attempt >= maxRetries) {
-          // Non-retryable OR attempts exhausted. Wrap the
-          // error so the caller sees the SDK's diagnostic
-          // fields in the standard
-          // "OpenRouter completion failed (<status>): <msg>"
-          // shape (same shape getText/getResponse failures
-          // use). Without this wrap, a 402 from callModel
-          // surfaces as a raw PaymentRequiredResponseError
-          // and the orchestrator's log line loses the
-          // status-code context.
-          throw wrapSdkError(err, startedAt);
-        }
-        // Compute the wait. Prefer Retry-After (the server
-        // knows its in-flight budget better than we do); fall
-        // back to exponential backoff + jitter.
-        const waitMs = computeBackoffMs(retryable.retryAfterMs, attempt, backoffMin, backoffMax);
-        log("openrouter", "retry-after backoff", {
-          attempt: attempt + 1,
-          maxRetries,
-          status: retryable.status,
-          retryAfterMs: retryable.retryAfterMs,
-          waitMs,
-          err: String((err as { message?: unknown })?.message ?? err),
-        });
-        await sleep(waitMs, controller.signal);
-        attempt++;
+    try {
+      result = await callModelFn(request, options);
+    } catch (err) {
+      // Exhausted retries, non-retryable status, or AbortError.
+      // Wrap the SDK error so the caller sees the standard
+      // "OpenRouter completion failed (<status>): <msg>" shape
+      // — without this, a 402 from callModel surfaces as a raw
+      // PaymentRequiredResponseError and the orchestrator's log
+      // line loses the status-code context. AbortErrors
+      // propagate unchanged so the orchestrator can recognise
+      // the timeout-kill shape.
+      if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
+        throw err;
       }
+      throw wrapSdkError(err, startedAt);
+    }
+
+    // BOOP-315: drain the full SDK event stream concurrently with
+    // getText/getResponse. The SDK documents that multiple
+    // consumers may iterate the stream concurrently, so this does
+    // not extend wall time — the events were paid for by the same
+    // network round-trip. One JSON line per event, raw SDK shape
+    // plus a `t` offset-from-call-start in ms (ticket scope 2).
+    if (sinkWriter && typeof result.getFullResponsesStream === "function") {
+      drainPromise = drainResponseStream(result, sinkWriter);
     }
 
     // Drain the reasoning stream concurrently with text + response.
@@ -265,18 +436,16 @@ export async function callOpenRouter(
     // — the events were already buffered by the time `callModel`
     // resolved. We capture into an array so the caller can ship
     // it to the artifact or the run log without re-iterating.
-    // The `as unknown as ...` cast is needed because the SDK
-    // type does not yet expose `getReasoningStream()` on
-    // `ModelResult` (the runtime has it; the .d.ts lags).
-    const reasoning: string[] = [];
-    const r = result as unknown as {
-      getReasoningStream?: () => AsyncIterableIterator<string>;
-    };
+    // The getter is typed in the local `ModelResult` (verified in
+    // the installed 0.9.0 .d.ts) — no `as unknown as` cast.
+    // Named `reasoningChunks` to avoid shadowing the request-side
+    // `reasoning` control destructured from deps above.
+    const reasoningChunks: string[] = [];
     try {
-      if (typeof r.getReasoningStream === "function") {
-        for await (const delta of r.getReasoningStream()) {
+      if (typeof result.getReasoningStream === "function") {
+        for await (const delta of result.getReasoningStream()) {
           if (typeof delta === "string" && delta.length > 0) {
-            reasoning.push(delta);
+            reasoningChunks.push(delta);
           }
         }
       }
@@ -286,11 +455,29 @@ export async function callOpenRouter(
       // assistant text + tool calls already succeeded).
     }
 
+
     let text: string;
     let response: ChatResult;
+    // BOOP-306: consume `getUsage()` (aggregate across every
+    // model call in the loop) in parallel with the per-round
+    // text + response. `getUsage()` never rejects; on a failed
+    // run it returns the totals accrued so far. The aggregate
+    // holds token/cost totals and the true model-call count,
+    // but no per-round detail (costDetails breakdown,
+    // serverToolUseDetails, request_id) — those come from
+    // `getResponse().usage` (final round). We consume both.
+    // The local ModelResult type does not yet declare
+    // getUsage(); runtime + upstream .d.ts do.
+    let aggregate: AggregateUsage | null = null;
     try {
       text = await result.getText();
       response = await result.getResponse();
+      const ru = result as unknown as {
+        getUsage?: () => Promise<AggregateUsage>;
+      };
+      if (typeof ru.getUsage === "function") {
+        aggregate = await ru.getUsage();
+      }
     } catch (err) {
       if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
         throw err;
@@ -309,9 +496,14 @@ export async function callOpenRouter(
       throw wrappedErr;
     }
 
-    if (!text) {
-      throw new Error("OpenRouter completion returned no assistant text");
-    }
+    // BOOP-308: empty-text guard moved to `strictFinalResponse: true`
+    // on the request. The SDK throws on empty `output` even after
+    // tool rounds; without the flag it retries once internally and
+    // accepts empty text. The throw is now SDK-shaped (caught by the
+    // getText/getResponse catch above) and surfaces as
+    // `OpenRouter completion failed (<status>): <msg>` via
+    // wrapSdkError. Tests that exercised the old "returned no
+    // assistant text" message now expect the wrapped shape.
 
     // The reasoning stream drained before/during getText(); log a
     // summary line so an operator scanning the run log sees the
@@ -319,36 +511,118 @@ export async function callOpenRouter(
     // content is captured into CallResult.reasoning and shipped
     // to the artifact under BOOP_DEBUG=1 (the artifact writer
     // decides whether to materialize it).
-    if (reasoning.length > 0) {
+    if (reasoningChunks.length > 0) {
       log("openrouter", "reasoning captured", {
-        chunks: reasoning.length,
-        chars: reasoning.reduce((n, s) => n + s.length, 0),
+        chunks: reasoningChunks.length,
+        chars: reasoningChunks.reduce((n, s) => n + s.length, 0),
       });
     }
 
     let stepCount = 1;
-    try {
-      if (typeof result.getToolCalls === "function") {
-        const toolCalls = await result.getToolCalls();
-        stepCount = (Array.isArray(toolCalls) ? toolCalls.length : 0) + 1;
+    // BOOP-306: prefer the aggregate's true model-call count
+    // over the old toolCalls.length + 1 derivation. A turn with
+    // N parallel tool calls reports N+1 with the old derivation
+    // — modelCalls is the actual number of model dispatches.
+    // Falls back to the old derivation when the aggregate is
+    // absent (older SDKs, future regressions).
+    if (typeof aggregate?.modelCalls === "number" && aggregate.modelCalls > 0) {
+      stepCount = aggregate.modelCalls;
+    } else {
+      try {
+        if (typeof result.getToolCalls === "function") {
+          const toolCalls = await result.getToolCalls();
+          stepCount = (Array.isArray(toolCalls) ? toolCalls.length : 0) + 1;
+        }
+      } catch {
+        // fall back to 1
       }
-    } catch {
-      // fall back to 1
     }
 
     const finishedAt = Date.now();
+    // BOOP-306: merge aggregate totals + per-round detail.
+    // When `getUsage()` returns a non-null aggregate, the totals
+    // (tokens/cost) come from the aggregate so the dashboard sees
+    // every turn's spend, not just the last. When the aggregate
+    // is null (older SDK, future regression), fall back to the
+    // per-round response — preserves pre-BOOP-306 behavior.
+    const perRound = extractUsage(response);
+    const usage: import("../../types.ts").UsageLike = aggregate
+      ? {
+          ...perRound,
+          // Aggregate totals override per-round totals.
+          ...extractAggregateUsage(aggregate),
+        }
+      : perRound;
     return {
       text,
-      usage: extractUsage(response),
+      usage,
       model: response?.model || model,
       requestId: typeof response?.id === "string" ? response.id : undefined,
       durationMs: finishedAt - startedAt,
       stepCount,
       promptTokens: totalPromptTokens,
-      ...(reasoning.length > 0 ? { reasoning } : {}),
+      ...(reasoningChunks.length > 0 ? { reasoning: reasoningChunks } : {}),
     };
   } finally {
-    clearTimeout(timer);
+    // BOOP-315: close the sink no matter how the call ended. The
+    // drain is awaited first so events still buffered when
+    // getText()/getResponse() resolved (or when the body threw)
+    // land in the JSONL before the file handle closes. finish()
+    // regenerates the summary digest from the JSONL and writes
+    // meta.json; both are best-effort — a sink failure must not
+    // mask the call's own result or error.
+    if (sinkWriter) {
+      if (drainPromise) {
+        try {
+          await drainPromise;
+        } catch {
+          // drainResponseStream never rejects; belt-and-suspenders
+          // so a close-path throw can't mask the call's outcome.
+        }
+      }
+      try {
+        const stats = await sinkWriter.finish();
+        const sinkLog = stats.error ? errlog : log;
+        sinkLog("openrouter", "stream sink closed", {
+          stage: streamSink?.stage,
+          path: streamSink?.path,
+          events: stats.events,
+          bytes: stats.bytes,
+          summaryBytes: stats.summaryBytes,
+          ...(stats.summaryTruncated ? { summaryTruncated: true } : {}),
+          ...(stats.overCap ? { overCap: true } : {}),
+          ...(stats.error ? { err: stats.error } : {}),
+        });
+      } catch (err) {
+        errlog("openrouter", "stream sink close failed", {
+          stage: streamSink?.stage,
+          path: streamSink?.path,
+          err: String(err instanceof Error ? err.message : err),
+        });
+      }
+    }
+  }
+}
+
+// drainResponseStream consumes the SDK's full event stream and
+// appends one JSON line per event to the sink. Never rejects: the
+// stream can legitimately die mid-flight (AbortError on timeout,
+// 402 mid-loop, parse failure) — the events received so far are
+// exactly the partial stream the ticket wants preserved, and the
+// throw that killed the stream is the caller's error to surface.
+async function drainResponseStream(
+  result: ModelResult,
+  sinkWriter: StreamSinkWriter,
+): Promise<void> {
+  try {
+    const stream = result.getFullResponsesStream?.();
+    if (!stream) return;
+    for await (const event of stream) {
+      await sinkWriter.writeEvent(event);
+    }
+  } catch {
+    // Partial stream stands; the sink's meta records the write
+    // errors (if any) via writeEvent's own guard.
   }
 }
 
@@ -399,6 +673,156 @@ function wrapSdkError(err: unknown, startedAt: number): Error & {
   return wrappedErr;
 }
 
+// BOOP-313: stable, JSON-safe shape for the on-disk artifact.
+// Every field is optional except message + name; the wrapped
+// SDK Error from wrapSdkError carries the full set, a plain
+// Error carries only message + name + stack, and a non-Error
+// throw (string or arbitrary value) coerces to message.
+// The schema version pin lets the dashboard ingest the file
+// without coordination when the shape evolves.
+export type SerializedExpertFailure = {
+  schema: "boop-expert-failure/v1";
+  name: string;
+  error: {
+    message: string;
+    name: string;
+    statusCode?: number;
+    contentType?: string;
+    body?: string;
+    durationMs?: number;
+    raw?: string;
+    stackDetail?: string;
+    retryAfterMs?: number;
+  };
+};
+
+const SERIALIZED_BODY_CAP = 2_000;
+const SERIALIZED_RAW_CAP = 4_000;
+
+/**
+ * Parse the SDK's `headers` field for `Retry-After` /
+ * `retry-after-ms` and return ms. The SDK attaches a real
+ * Headers instance to its PaymentRequiredResponseError,
+ * TooManyRequestsResponseError, and the OpenRouterError base
+ * class; `wrapSdkError` does not currently read headers, so
+ * the helper pulls them from the raw thrown value here.
+ */
+function parseRetryAfterMs(headers: unknown): number | null {
+  if (
+    !headers ||
+    typeof headers !== "object" ||
+    typeof (headers as { get?: unknown }).get !== "function"
+  ) {
+    return null;
+  }
+  const h = headers as { get(name: string): string | null };
+  const ms = h.get("retry-after-ms");
+  if (ms) {
+    const n = Number(ms);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  const sec = h.get("retry-after");
+  if (sec) {
+    const n = Number(sec);
+    if (Number.isFinite(n) && n >= 0) return Math.ceil(n * 1000);
+    const d = Date.parse(sec);
+    if (Number.isFinite(d)) {
+      const delta = d - Date.now();
+      if (delta > 0) return delta;
+    }
+  }
+  return null;
+}
+
+/**
+ * Serialize a thrown value from a failed expert (or any SDK
+ * call) into a JSON-safe object the runner writes to the
+ * on-disk artifact.
+ *
+ * Handles three shapes:
+ *   - The wrapped SDK Error from wrapSdkError (carries
+ *     statusCode, errorContentType, errorBody, durationMs,
+ *     raw, stackDetail, and the SDK's `headers`).
+ *   - A plain Error (only message + name + stack).
+ *   - A non-Error throw (string or arbitrary value, coerced).
+ *
+ * Truncation caps (body ≤ 2 KB, raw ≤ 4 KB) keep the artifact
+ * bounded; a 1 MB+ raw SDK error string is rare but possible
+ * (the streaming SDK sometimes embeds the full request body).
+ *
+ * BOOP-313.
+ */
+export function serializeExpertFailure(
+  expertName: string,
+  thrown: unknown,
+): SerializedExpertFailure {
+  const out: SerializedExpertFailure = {
+    schema: "boop-expert-failure/v1",
+    name: expertName,
+    error: { message: "(unknown error)", name: "Error" },
+  };
+  // An Error (the wrapped SDK shape, or a plain Error) — pull
+  // every known field off it. The `instanceof Error` check
+  // matches both the wrapped SDK Error from wrapSdkError and
+  // a plain Error thrown by third-party overrides.
+  if (thrown instanceof Error) {
+    out.error.message = thrown.message;
+    out.error.name = thrown.name;
+    const t = thrown as unknown as {
+      statusCode?: unknown;
+      contentType?: unknown;
+      errorBody?: unknown;
+      errorContentType?: unknown;
+      durationMs?: unknown;
+      raw?: unknown;
+      stackDetail?: unknown;
+      headers?: unknown;
+      stack?: unknown;
+    };
+    if (typeof t.statusCode === "number") out.error.statusCode = t.statusCode;
+    if (typeof t.contentType === "string") out.error.contentType = t.contentType;
+    else if (typeof t.errorContentType === "string") {
+      out.error.contentType = t.errorContentType;
+    }
+    if (typeof t.errorBody === "string") {
+      out.error.body =
+        t.errorBody.length > SERIALIZED_BODY_CAP
+          ? t.errorBody.slice(0, SERIALIZED_BODY_CAP) + "...(truncated)"
+          : t.errorBody;
+    }
+    if (typeof t.durationMs === "number") out.error.durationMs = t.durationMs;
+    if (typeof t.raw === "string") {
+      out.error.raw =
+        t.raw.length > SERIALIZED_RAW_CAP
+          ? t.raw.slice(0, SERIALIZED_RAW_CAP) + "...(truncated)"
+          : t.raw;
+    }
+    if (typeof t.stackDetail === "string") out.error.stackDetail = t.stackDetail;
+    else if (typeof t.stack === "string") {
+      out.error.stackDetail = t.stack.split("\n").slice(0, 5).join("\n");
+    }
+    const retryAfter = parseRetryAfterMs(t.headers);
+    if (retryAfter !== null) out.error.retryAfterMs = retryAfter;
+  } else if (typeof thrown === "string") {
+    out.error.message = thrown;
+  } else if (thrown && typeof thrown === "object") {
+    // Non-Error objects (e.g. `{ reason: ... }`). JSON is more
+    // useful than String(x) which returns "[object Object]".
+    try {
+      const json = JSON.stringify(thrown);
+      out.error.message =
+        json && json.length > SERIALIZED_BODY_CAP
+          ? json.slice(0, SERIALIZED_BODY_CAP) + "...(truncated)"
+          : json;
+    } catch {
+      out.error.message = "[unserialisable object]";
+    }
+  } else if (thrown !== null && thrown !== undefined) {
+    out.error.message = String(thrown);
+  }
+  return out;
+}
+
 /**
  * Pull the assistant text out of the SDK response.
  *
@@ -442,141 +866,16 @@ export function extractAssistantText(response: ChatResult | null | undefined): s
 // backward compat with the pre-cutover tests.
 export { callModel };
 
-// --- Retry helpers -------------------------------------------------------
-//
-// isRetryableStatus: classify a thrown error into a retryable
-// signal + the Retry-After hint (if any). OpenRouter sends
-// Retry-After on 402 (in_flight_budget_exhausted) and 429;
-// we also retry 5xx transient errors. The SDK attaches `headers`
-// (a real Headers object) to its PaymentRequiredResponseError,
-// TooManyRequestsResponseError, and OpenRouterError base class.
-//
-// The shape is intentionally narrow — only status + retryAfterMs.
-// The caller logs the rest.
-function isRetryableStatus(err: unknown): {
-  retryable: boolean;
-  status: number | null;
-  retryAfterMs: number | null;
-} {
-  if (!err || typeof err !== "object") {
-    return { retryable: false, status: null, retryAfterMs: null };
-  }
-  const e = err as {
-    statusCode?: number;
-    status?: number;
-    headers?: Headers;
-  };
-  const status = typeof e.statusCode === "number"
-    ? e.statusCode
-    : typeof e.status === "number"
-      ? e.status
-      : null;
-  if (status === null) {
-    return { retryable: false, status: null, retryAfterMs: null };
-  }
-  // 402 (Payment Required) and 429 (Too Many Requests) are
-  // the codes the OpenRouter budget-exhausted pattern
-  // produces. 5xx is the standard transient server error
-  // range. The SDK's own retry layer already handles 5xx;
-  // we layer ours on top to ensure consistency across the
-  // whole 5xx family.
-  const retryable = status === 402 || status === 429 || (status >= 500 && status < 600);
-  if (!retryable) {
-    return { retryable: false, status, retryAfterMs: null };
-  }
-  // Retry-After is per RFC 7231 §7.1.3: either a number of
-  // seconds OR an HTTP-date. OpenRouter sends seconds.
-  // `retry-after-ms` is the unofficial variant the SDK
-  // recognises in retries.js; we honour it too.
-  const headers = e.headers;
-  let retryAfterMs: number | null = null;
-  if (headers && typeof headers.get === "function") {
-    const msHeader = headers.get("retry-after-ms");
-    if (msHeader) {
-      const parsed = Number(msHeader);
-      if (Number.isFinite(parsed) && parsed >= 0) retryAfterMs = parsed;
-    }
-    if (retryAfterMs === null) {
-      const secHeader = headers.get("retry-after");
-      if (secHeader) {
-        const parsedSec = Number(secHeader);
-        if (Number.isFinite(parsedSec) && parsedSec >= 0) {
-          retryAfterMs = Math.ceil(parsedSec * 1000);
-        } else {
-          const parsedDate = Date.parse(secHeader);
-          if (Number.isFinite(parsedDate)) {
-            const delta = parsedDate - Date.now();
-            if (delta > 0) retryAfterMs = delta;
-          }
-        }
-      }
-    }
-  }
-  return { retryable: true, status, retryAfterMs };
-}
-
-// computeBackoffMs: prefer server-supplied Retry-After; fall
-// back to exponential backoff (base * 2^attempt) clamped to
-// [backoffMinMs, backoffMaxMs], with ±25% jitter so concurrent
-// calls don't synchronise.
-//
-// Server-supplied Retry-After values are honoured verbatim
-// (only floored to backoffMinMs). Clamping to backoffMaxMs
-// wastes the server's retry budget — the server likely
-// returns 429 again on the premature retry, consuming
-// another attempt before the wait would have succeeded.
-// Only the exponential fallback is clamped to backoffMaxMs.
-function computeBackoffMs(
-  retryAfterMs: number | null,
-  attempt: number,
-  backoffMinMs: number,
-  backoffMaxMs: number,
-): number {
-  if (retryAfterMs !== null && retryAfterMs > 0) {
-    return Math.max(retryAfterMs, backoffMinMs);
-  }
-  const base = 1000;
-  const exp = base * Math.pow(2, Math.min(attempt, 6));
-  const jitter = 1 + (Math.random() * 0.5 - 0.25);
-  return clamp(Math.floor(exp * jitter), backoffMinMs, backoffMaxMs);
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  if (v < lo) return lo;
-  if (v > hi) return hi;
-  return v;
-}
-
-// sleep: shared with deps.sleep when available, but the
-// retry path needs its own — the call's outer AbortController
-// might be aborted between attempts. Abort-aware: if the
-// controller is already aborted, resolve immediately and
-// let the next loop iteration throw on the awaited
-// callModel. Without this guard, a sleep in flight when the
-// timeout fires runs to completion before the next attempt
-// sees the aborted signal — the call's wall time can exceed
-// timeoutMs by up to backoffMaxMs.
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(() => {
-      if (signal) signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    if (signal) signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
+// BOOP-307: retry behavior moved into the SDK's RequestOptions.
+// The pre-BOOP-307 manual loop (isRetryableStatus,
+// computeBackoffMs, sleep) is deleted; the SDK's retry engine
+// handles Retry-After, backoff with jitter, and elapsed-time
+// bounding natively. See sdk.ts:275-326 for the new options
+// shape.
 
 /**
- * Pull the BoopPr app identity (HTTP-Referer, X-Title,
- * X-App-Categories) out of the env the runner Job was launched
+ * Pull the BoopPr app identity (HTTP-Referer, X-OpenRouter-Title,
+ * X-OpenRouter-Categories) out of the env the runner Job was launched
  * with and shape it into the SDKOptions the @openrouter/sdk
  * constructor expects.
  *
@@ -587,7 +886,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  *
  * Empty / unset values are dropped so a half-configured
  * cluster (e.g. one that overrode the title but not the
- * referer) does not ship a blank `X-Title` header — the
+ * referer) does not ship a blank `X-OpenRouter-Title` header — the
  * SDK treats "" and undefined differently for these fields
  * (`encodeSimple` will still emit an empty HTTP-Referer
  * header, which OpenRouter flags as malformed in some
@@ -611,4 +910,57 @@ export function buildAppIdentity(env: Record<string, string | undefined>): {
     out.appCategories = env.OPENROUTER_APP_CATEGORIES;
   }
   return out;
+}
+
+/**
+ * Parse BOOP_OPENROUTER_PROVIDER_* env vars into the
+ * `provider` field on `ResponsesRequest`. Mirrors
+ * `config.ts` `parseProviderPreferences` but reads the env
+ * directly — `callOpenRouter` is the runtime path and
+ * receives the env as a `deps.env` fixture, not the
+ * pre-built loadConfig return value.
+ *
+ * Returns null when every field is unset so the request
+ * omits the `provider` key entirely (OpenRouter uses its
+ * own default).
+ *
+ * BOOP-312.
+ */
+export function parseEnvProvider(
+  env: Record<string, unknown>,
+): ProviderPreferences | null {
+  const csv = (v: unknown): string[] => {
+    if (Array.isArray(v)) {
+      return v.filter((s): s is string => typeof s === "string");
+    }
+    if (typeof v === "string" && v !== "") {
+      return v
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+    }
+    return [];
+  };
+  const out: ProviderPreferences = {};
+  const order = csv(env.BOOP_OPENROUTER_PROVIDER_ORDER);
+  if (order.length > 0) out.order = order;
+  const only = csv(env.BOOP_OPENROUTER_PROVIDER_ONLY);
+  if (only.length > 0) out.only = only;
+  const ignore = csv(env.BOOP_OPENROUTER_PROVIDER_IGNORE);
+  if (ignore.length > 0) out.ignore = ignore;
+  const quantizations = csv(env.BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS);
+  if (quantizations.length > 0) out.quantizations = quantizations;
+  if (
+    typeof env.BOOP_OPENROUTER_PROVIDER_SORT === "string" &&
+    env.BOOP_OPENROUTER_PROVIDER_SORT !== ""
+  ) {
+    out.sort = env.BOOP_OPENROUTER_PROVIDER_SORT;
+  }
+  if (env.BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS === "true") {
+    out.requireParameters = true;
+  }
+  if (env.BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION === "deny") {
+    out.dataCollection = "deny";
+  }
+  return Object.keys(out).length === 0 ? null : out;
 }

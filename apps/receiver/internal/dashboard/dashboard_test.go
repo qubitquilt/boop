@@ -641,8 +641,8 @@ func TestServeRunDetail_RendersFailedRun(t *testing.T) {
 	fetchLogs := func(ctx context.Context, jobName string) (string, error) {
 		fetched = jobName
 		return `{"stage":"start","msg":"hi"}
-{"stage":"opencode","msg":"calling llm"}
-{"stage":"opencode","code":1,"msg":"exit non-zero"}
+{"stage":"narrator","msg":"calling llm"}
+{"stage":"narrator","code":1,"msg":"exit non-zero"}
 `, nil
 	}
 	h := newTestDashboardWithLogs(t, nil, fetchLogs)
@@ -679,7 +679,7 @@ func TestServeRunDetail_RendersFailedRun(t *testing.T) {
 		"PR #42 on GitHub",     // PR link in toolbar
 		"container_error",      // failure class chip
 		"BackoffLimitExceeded", // full error string in the Error section
-		"opencode",             // a stage name from the seeded K8s logs
+		"narrator",             // a stage name from the seeded K8s logs
 		"K8s pod logs",         // the new logs section
 	} {
 		if !strings.Contains(body, want) {

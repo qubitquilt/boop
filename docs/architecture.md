@@ -84,7 +84,7 @@ in-process, posts the result.
 - **Lifetime:** 1 pod, started by the receiver, runs to completion or 30
   min (`activeDeadlineSeconds: 1800`), GC'd 1 h after finish.
 - **Workspace:** `/work/repo` (the cloned PR). The skill ConfigMap
-  mounts read-only at `/home/opencode/.config/opencode`; the runner
+  mounts read-only at `/home/runner/.config/runner`; the runner
   reads skill files directly from the mount, going through the
   [rtk adapter](#file-reads-rtk-adapter-qub-85) when rtk is present.
 - **No outbound network** except: GitHub (clone + API), OpenRouter (LLM).
@@ -154,7 +154,7 @@ to raw `fs.readFile` transparently. The adapter is the single
 place rtk is invoked.
 
 The image bakes the rtk binary (`/usr/local/bin/rtk`), the rtk
-config (`/home/opencode/.config/rtk/config.toml`), the boop
+config (`/home/runner/.config/rtk/config.toml`), the boop
 filter bundle (`filters.toml`), and the trust store populated
 at build time (`rtk trust --yes`). Telemetry is off at three
 layers (config, baked env, per-call env). The custom filter
@@ -181,7 +181,7 @@ ConfigMap. Contents:
 | `skill-boop-agent-ste-polisher` | `…/skills/boop/agents/ste-polisher.md` | dedicated STE polisher agent (system prompt for the runner's adaptive loop) |
 | `skill-boop-resource-persona` | `…/skills/boop/resources/persona.md` | curated persona pool (QUB-114) |
 
-The `resources/lens-template.md` and `resources/output-format.md`
+The `resources/output-format.md`
 files exist on disk and are referenced by maintainers (and the
 SKILL.md), but they are NOT mounted into the runner pod — they
 do not need to be in the ConfigMap. The narrator gets the
@@ -190,9 +190,8 @@ inlined into its prompt, and the polisher's rewrite contract is
 encoded directly in `ste-polisher.md`.
 
 The model name comes from the `OPENROUTER_MODEL` Job env var (set
-by the receiver from the cluster default). QUB-98 removed the
-`opencode.json` ConfigMap key; the model is no longer sourced
-from the ConfigMap.
+by the receiver from the cluster default). The runner never reads
+a model name from a ConfigMap — OPENROUTER_MODEL is the single source.
 
 ConfigMap limit: 1 MB (etcd hard cap). The current payload is well under.
 Bumping against the limit would require moving to a git-sync init

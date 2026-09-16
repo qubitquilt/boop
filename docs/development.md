@@ -219,17 +219,15 @@ rollouts.
 The runner calls
 [`@openrouter/agent`](https://github.com/openrouterteam/typescript-sdk)
 in-process via `client.callModel`. There is no subprocess, no
-`script(1)` PTY wrap, and no `opencode.json` template. The model
+`script(1)` PTY wrap, and no model template file. The model
 name comes from the `OPENROUTER_MODEL` Job env var; the API key
 comes from the `boop-secrets` mounted file. Telemetry is captured
 from the SDK
 response directly (`prompt_tokens`, `completion_tokens`, `cost`).
 
-The QUB-94 rollout was driven by the `BOOP_USE_OPENROUTER_SDK`
-flag on the **receiver**. The flag had two values: `0` (legacy
-opencode subprocess) and `1` (SDK). After QUB-98 the subprocess
-code path is gone; the flag is preserved on the receiver for the
-QUB-N rollout mechanism but the runner ignores it.
+The SDK rollout's receiver-side `BOOP_USE_OPENROUTER_SDK` flag
+is preserved for staged rollouts but the runner is now
+SDK-only; the legacy subprocess code path is gone.
 
 ### Cluster-wide default
 
@@ -262,9 +260,8 @@ default; per-PR overrides from comments land in a follow-up.
 2. Within a few seconds, a 🐾 status comment appears. Within
    1-3 minutes, a `## 🐾 Boop's review` summary appears.
 3. Verify the runner logs include `path: "openrouter-sdk"` in
-   the `opencode/starting` log line (the `opencode` log tag is
-   preserved from the pre-SDK era so dashboard log queries
-   survive the cutover). The `opencode/exit` line carries
+   the `narrator/starting` log line (the log tag is the stage
+   that called the SDK). The `narrator/exit` line carries
    `mode: "openrouter-sdk"` and the telemetry block
    (`tokens_in`, `tokens_out`, `cost_usd`, `step_count`).
 
@@ -274,12 +271,11 @@ default; per-PR overrides from comments land in a follow-up.
 # Show the BOOP_USE_OPENROUTER_SDK value the Job was launched with
 kubectl get job -n dev-tools <job-name> -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BOOP_USE_OPENROUTER_SDK")].value}'
 
-# Show the path the runner took (informational after QUB-98 — the
-# SDK is the only path)
-kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"opencode"'
+# Show the path the runner took (SDK is the only path)
+kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"narrator"'
 
 # Show the SDK call's telemetry
-kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"opencode".*"msg":"exit"'
+kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"narrator".*"msg":"exit"'
 ```
 
 ## End-to-end smoke test

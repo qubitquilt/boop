@@ -35,9 +35,18 @@
 //      finding but the canonical finding is missing from the table
 //      is left as a phantom — we don't add rows (the narrator's prose
 //      may have folded it into a different section).
+//   6. Synthesizes rows from the inline comments when the table ends
+//      up with zero kept rows — every narrator row dropped, or no
+//      table at all. The 2026-09-04 review-all batch: 3 summaries
+//      (PRs 23772 and 23964 ×2) posted 1–8 inline comments while the
+//      Findings table rendered empty, and 24003 posted 4 inlines with
+//      a 1-row table. The PR's most visible section must not go blank
+//      while the diff carries inline comments.
 //
 // What this does NOT do:
-//   - Add rows for canonical findings missing from the table. The
+//   - Add rows for canonical findings missing from the table (step 6
+//     only backfills from inline comments — comments already posted
+//     to the diff — never from the canonical findings list). The
 //     narrator's prose may have intentionally folded a finding into a
 //     larger section ("What this PR does well" or a TL;DR aside). A
 //     missing row is a prose choice, not a defect; adding it could
@@ -121,6 +130,11 @@ export type ReconcileReport = {
   // cells — this counter makes that visible in the run log.
   rowsPatchedNoInline: number;
   rowsPatchedNoInlineSamples: Array<{ id: string; expected: string }>;
+  // Rows synthesized from inline comments because the walked
+  // table kept zero rows (all dropped, or no table at all).
+  // 0 when the table survived with at least one row — see
+  // step 6 in the module header.
+  rowsSynthesized: number;
 };
 
 export type ReconcileResult = {
@@ -318,6 +332,84 @@ function buildInlineIndex(
 //   return out;
 // }
 
+// Canonical table skeleton, used when the summary carries a
+// `## Findings` heading but no table at all. Shape matches
+// ROW_HEADER_RE so a later reconcile pass parses it.
+const SYNTH_TABLE_HEADER = "| ID | Tier | File : Line | Summary |";
+const SYNTH_TABLE_SEPARATOR = "|----|------|--------------|---------|";
+
+// inlineCellSummary flattens an inline body into one table cell:
+// first line, trimmed, capped so a long comment can't blow out
+// the table's column width.
+// inlineCellSummary flattens an inline body into one table cell:
+// first line, trimmed, capped so a long comment can't blow out
+// the table's column width. Pipes are escaped AFTER the cap so a
+// body like "use `a | b` here" cannot split the synthesized row's
+// cell structure — the row must stay a valid 4-cell GFM row
+// regardless of what the inline comment contains.
+function inlineCellSummary(body: string): string {
+  const first = ((body || "").split("\n")[0] ?? "").trim();
+  const capped = first.length > 120 ? `${first.slice(0, 119)}…` : first;
+  return capped.replace(/\|/g, "\\|");
+}
+
+// synthesizeRowsFromInlines builds Findings-table data rows from
+// the inline comments when the narrator's table kept nothing.
+// Tier + id resolution per inline:
+//   - a `findingId` tag (or the position-based fallback in
+//     buildInlineIndex) that maps to a canonical finding gets the
+//     canonical id + tier;
+//   - anything else (invented prefix, out-of-range id, untagged
+//     inline with no canonical match) gets the inline's own id
+//     (or I<n>) with the Info tier — the table mirrors what is
+//     on the diff, and Info is the honest tier for a comment the
+//     canonical findings cannot classify.
+// The path:line is always the inline's own — it is the location
+// the comment actually posts at, which is the point of this
+// backfill (boop-210-5's rule in reverse: the table mirrors the
+// diff).
+function synthesizeRowsFromInlines(
+  findings: Finding[],
+  inlines: InlineProjection[],
+): string[] {
+  const index = indexBySeverity(findings);
+  const { byId } = buildInlineIndex(findings, inlines);
+  // Invert byId so untagged inlines resolve to their mapped id.
+  // Key on path:line:body — two identical inlines collapse onto
+  // the same id, which the seenIds set then dedupes.
+  const inlineKeyToId = new Map<string, string>();
+  for (const [id, c] of byId) {
+    inlineKeyToId.set(`${c.path}:${c.line}:${c.body}`, id);
+  }
+
+  const rows: string[] = [];
+  const seenIds = new Set<string>();
+  let fallbackCounter = 0;
+  for (const c of inlines || []) {
+    if (!c || typeof c.path !== "string" || !Number.isInteger(c.line)) continue;
+    const key = `${c.path}:${c.line}:${c.body}`;
+    let id = c.findingId || inlineKeyToId.get(key) || "";
+    if (!id) {
+      fallbackCounter += 1;
+      id = `I${fallbackCounter}`;
+    }
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    let tier: Severity = "info";
+    const idMatch = /^([A-Za-z]+)(\d+)$/.exec(id);
+    if (idMatch && idMatch[1] && idMatch[2]) {
+      const matched = lookupById(index, idMatch[1], Number(idMatch[2]), byId);
+      if (matched) tier = matched.finding.severity;
+    }
+    const pathLine = `${c.path}:${c.line}`;
+    rows.push(
+      `| ${id} | ${SEVERITY_TIER[tier]} | \`${pathLine}\` | ${inlineCellSummary(c.body)} |`,
+    );
+  }
+  return rows;
+}
+
 export function reconcileSummary(
   summary: string,
   findings: Finding[],
@@ -333,6 +425,7 @@ export function reconcileSummary(
         droppedSamples: [],
         rowsPatchedNoInline: 0,
         rowsPatchedNoInlineSamples: [],
+        rowsSynthesized: 0,
       },
     };
   }
@@ -349,6 +442,7 @@ export function reconcileSummary(
         droppedSamples: [],
         rowsPatchedNoInline: 0,
         rowsPatchedNoInlineSamples: [],
+        rowsSynthesized: 0,
       },
     };
   }
@@ -363,6 +457,15 @@ export function reconcileSummary(
   let rowsPatchedNoInline = 0;
   const droppedSamples: Array<{ id: string; pathLine: string }> = [];
   const rowsPatchedNoInlineSamples: Array<{ id: string; expected: string }> = [];
+  // Position in `out` just after the first table that kept zero
+  // rows — where synthesized rows go when the whole table came
+  // up empty (step 6). Null when every table kept a row.
+  // hadSeparator records whether that table carried a `|---|`
+  // row: a header-only table (a shape the walk explicitly
+  // anticipates) needs the separator inserted with the
+  // synthesized rows, or the table renders as plain text.
+  let firstEmptyTableInsertAt: number | null = null;
+  let firstEmptyTableHadSeparator = false;
 
   while (i < lines.length) {
     const line = lines[i] ?? "";
@@ -385,6 +488,8 @@ export function reconcileSummary(
       if (isTableStart) {
         out.push(headerLine);
         if (isSeparatorLine) out.push(separatorLine);
+        const tableInsertAt = out.length;
+        let keptThisTable = 0;
         let j = i + (isSeparatorLine ? 2 : 1);
         // Walk data rows until a blank line, a heading, or a
         // non-table line breaks the table.
@@ -397,6 +502,7 @@ export function reconcileSummary(
           const rowMatch = ROW_RE.exec(dataLine);
           if (!rowMatch) {
             out.push(dataLine);
+            keptThisTable += 1;
             j += 1;
             continue;
           }
@@ -446,6 +552,7 @@ export function reconcileSummary(
           const idOk = id === expectedId;
           if (idOk && pathLineOk && tierOk) {
             out.push(dataLine);
+            keptThisTable += 1;
             j += 1;
             continue;
           }
@@ -463,7 +570,12 @@ export function reconcileSummary(
             `| ${expectedId} | ${expectedTier} | ` +
             `\`${expectedPathLine}\` | ${(summaryText ?? "").trim()} |`;
           out.push(newRow);
+          keptThisTable += 1;
           j += 1;
+        }
+        if (keptThisTable === 0 && firstEmptyTableInsertAt === null) {
+          firstEmptyTableInsertAt = tableInsertAt;
+          firstEmptyTableHadSeparator = isSeparatorLine;
         }
         i = j;
         continue;
@@ -471,6 +583,50 @@ export function reconcileSummary(
     }
     out.push(line);
     i += 1;
+  }
+
+  // Step 6: backfill from the inline comments when every walked
+  // row was dropped (or the narrator emitted no table). Inlines
+  // without a usable path:line are skipped — the row must anchor
+  // to the diff to be worth anything.
+  const keptRows = rowsSeen - rowsDropped;
+  let rowsSynthesized = 0;
+  if (keptRows === 0 && inlineComments && inlineComments.length > 0) {
+    const rows = synthesizeRowsFromInlines(findings, inlineComments);
+    if (rows.length > 0) {
+      rowsSynthesized = rows.length;
+      if (firstEmptyTableInsertAt != null) {
+        out.splice(
+          firstEmptyTableInsertAt,
+          0,
+          // A walked table without a `|---|` row would leave the
+          // synthesized data rows floating under a bare header —
+          // invalid GFM. Insert the canonical separator with them.
+          ...(firstEmptyTableHadSeparator ? [] : [SYNTH_TABLE_SEPARATOR]),
+          ...rows,
+        );
+      } else {
+        const headingAt = out.findIndex((l) => /^##\s+Findings\s*$/.test(l.trim()));
+        if (headingAt >= 0) {
+          const nextLine = out[headingAt + 1] ?? "";
+          const needBlank = nextLine.trim() !== "";
+          // When a blank line already separates the heading from
+          // what follows, keep it between the heading and the
+          // table (insert after it). When the heading runs
+          // straight into prose, add the blank.
+          out.splice(
+            headingAt + 1 + (needBlank ? 0 : 1),
+            0,
+            ...(needBlank ? [""] : []),
+            SYNTH_TABLE_HEADER,
+            SYNTH_TABLE_SEPARATOR,
+            ...rows,
+          );
+        } else {
+          out.push("", "## Findings", "", SYNTH_TABLE_HEADER, SYNTH_TABLE_SEPARATOR, ...rows);
+        }
+      }
+    }
   }
 
   return {
@@ -482,6 +638,7 @@ export function reconcileSummary(
       droppedSamples,
       rowsPatchedNoInline,
       rowsPatchedNoInlineSamples,
+      rowsSynthesized,
     },
   };
 }

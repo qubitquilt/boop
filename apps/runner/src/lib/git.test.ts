@@ -10,10 +10,8 @@ import { createCleanupRegistry, cloneRepo } from "./git.ts";
 const PATHS = {
   repoDir: "/work/repo",
   // configSrc is the runner-config ConfigMap mount — kept
-  // because buildBoopPrompt reads skill files from there. The
-  // writable opencode-* paths and the configDir/materializeConfig
-  // setup are gone (QUB-98).
-  configSrc: "/home/opencode/.config/opencode",
+  // because buildBoopPrompt reads skill files from there.
+  configSrc: "/home/runner/.config/runner",
   netrc: "/tmp/boop-netrc",
   gitconfig: "/tmp/boop-gitconfig",
 };
@@ -82,7 +80,7 @@ function makeCtx(overrides = {}) {
     prBaseRef: "main",
     previousHeadSha: null,
     installationToken: "ghs_testtoken",
-    home: "/home/opencode",
+    home: "/home/runner",
     // BOOP-215: legacy path (single-tenant cluster).
     // Cached tests override these.
     tenantRepo: null,

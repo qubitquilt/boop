@@ -3,13 +3,33 @@
 // Usage:
 //   bun run review <PR_URL_or_owner_repo_number> [--out <dir>] [--model <id>] [--mode <name>]
 //   bun run review https://github.com/qubitquilt/boop/pull/191
-//   bun run review qubitquilt/boop#191 --out /tmp/boop-qa
-//   bun run review qubitquilt/boop#191 --mode runner-clone --out /tmp/boop-clone-check
+//   bun run review qubitquilt/boop#191
+//   bun run review qubitquilt/boop#191 --mode runner-clone
+//
+// Path convention (paths.ts) — zero configuration:
+//   $BOOP_HOME (default ~/.boop) roots everything:
+//     $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<commit-hash>/workdir
+//     $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<commit-hash>/output
+//   Dirs are created automatically. Re-running the same PR
+//   resolves the same dirs, which makes runs resumable: the
+//   clone is fetched/checked out in place (not re-cloned) and
+//   the dispatch snapshot inside workdir records what each
+//   expert already did.
+//
+// Crash recovery (resume.ts):
+//   default        resume — experts whose last attempt threw are
+//                  retried; successful experts' findings carry
+//                  forward; the narrator re-runs automatically
+//   --rerun-partial  a triage LLM call reads the failure evidence
+//                  (thrown errors, empty results, run log tail)
+//                  and decides at its discretion which experts
+//                  to re-run
+//   --rerun-full   wipe workdir + output, start from scratch
 //
 // What this does:
 //   1. Resolves the PR via `gh` (the operator's token, not the
 //      GitHub App — fully local, no App credentials needed).
-//   2. Clones the repo at the PR head SHA into a temp workdir.
+//   2. Clones the repo at the PR head SHA into the workdir.
 //      In default (`local`) mode, the script clones with the
 //      operator's `gh auth` token; in `runner-clone` mode, the
 //      runner's real cloneRepo(token, ctx, deps) runs
@@ -21,7 +41,7 @@
 //      Octokit so summary / inline / status posts land on disk
 //      instead of GitHub.
 //   5. Writes an artifact bundle (summary, inlines, findings,
-//      kill-filter, telemetry, diff snippets) under --out.
+//      kill-filter, telemetry, diff snippets) under output.
 //
 // This is the "pilot / personal review" mode: the operator drives
 // the review without posting to a PR. The K8s-driven flow (the
@@ -35,9 +55,10 @@
 //   For --mode=runner-clone:
 //     gh                — `gh auth token` must return a non-empty token
 //                          (or set BOOP_LOCAL_INSTALLATION_TOKEN manually)
+// Optional env:
+//   BOOP_HOME           — override the boop home dir (default ~/.boop)
 
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
@@ -51,7 +72,25 @@ import {
   makeArtifactRecorder,
   type ArtifactRecorder,
 } from "./artifact-octokit.ts";
-import { writeArtifact } from "./artifact-writer.ts";
+import { verifyArtifact, writeArtifact } from "./artifact-writer.ts";
+import { reviewRunDirs, ensureReviewDirs, repoCachePath } from "./paths.ts";
+import {
+  ensureSharedRepo,
+  fetchSha,
+  fetchRef,
+  addWorktree,
+  pruneWorktree,
+  gitEnvNoLfs,
+} from "./repo-cache.ts";
+import { collectPreflight, formatPreflight } from "./status.ts";
+import {
+  inspectPreviousRun,
+  applyResume,
+  applyPartialResume,
+  applyFullWipe,
+  clearOutputDir,
+  type RerunMode,
+} from "./resume.ts";
 
 const execFile = promisify(execFileCb);
 
@@ -128,6 +167,7 @@ function parseArgs(argv: string[]): {
   model: string | null;
   workdir: string | null;
   mode: ReviewMode;
+  rerun: RerunMode | null;
   help: boolean;
 } {
   const out: ReturnType<typeof parseArgs> = {
@@ -136,6 +176,7 @@ function parseArgs(argv: string[]): {
     model: null,
     workdir: null,
     mode: "local",
+    rerun: null,
     help: false,
   };
   for (let i = 2; i < argv.length; i++) {
@@ -155,6 +196,13 @@ function parseArgs(argv: string[]): {
         process.exit(2);
       }
       out.mode = v;
+    } else if (a === "--rerun-full" || a === "--rerun-partial") {
+      const v: RerunMode = a === "--rerun-full" ? "full" : "partial";
+      if (out.rerun && out.rerun !== v) {
+        console.error("[review] --rerun-full and --rerun-partial are mutually exclusive");
+        process.exit(2);
+      }
+      out.rerun = v;
     } else if (a && !a.startsWith("-")) {
       out.prArg = a;
     }
@@ -165,22 +213,42 @@ function parseArgs(argv: string[]): {
 const HELP = `Usage: bun run review <PR_URL_or_owner/repo#N> [options]
 
 Options:
-  --out <dir>      artifact output directory (default: ./boop-artifacts/<owner>-<repo>-<N>-<sha7>-<ts>)
   --model <id>     override the OpenRouter model (default: OPENROUTER_MODEL env or minimax/minimax-m3)
-  --workdir <dir>  staging directory for the clone + skill mount (default: $BOOP_REVIEW_WORKDIR or /tmp/boop-review-<ts>)
   --mode <name>    clone behavior (default: local)
                      local        — script clones with \`gh auth\`; deps.cloneRepo is a no-op
                      runner-clone — runner's real cloneRepo() runs end-to-end using \`gh auth token\`
+  --workdir <dir>  override the staging directory (default: $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<sha>/workdir)
+  --out <dir>      override the artifact output directory (default: $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<sha>/output)
+  --rerun-partial  crash recovery: a triage LLM reads the previous run's
+                   failures and decides which experts to re-run
+  --rerun-full     crash recovery bypass: wipe workdir + output and
+                   start this review from scratch
   --help, -h       show this help
+
+Paths:
+  Runs follow the BOOP_HOME convention (see scripts/paths.ts):
+    $BOOP_HOME (default ~/.boop)
+      reviews/<org>-<repo>/<pr#>/<commit-hash>/
+        workdir/    clone + skill mount + expert-progress snapshot
+        output/     artifact bundle (summary.md, inlines.json, ...)
+  Dirs are created automatically. Re-running the same PR reuses
+  the same dirs: the clone is updated in place, experts that
+  already succeeded are skipped, and experts whose last attempt
+  threw are retried (default resume). The artifact in output/
+  always reflects only the most recent run.
 
 Environment:
   OPENROUTER_API_KEY    required
+  BOOP_HOME             optional; roots the path tree (default ~/.boop)
   gh                    must be authed (gh auth status)
 
 Examples:
   bun run review https://github.com/qubitquilt/boop/pull/191
-  bun run review qubitquilt/boop#191 --out /tmp/boop-qa
-  bun run review qubitquilt/boop#191 --mode runner-clone --out /tmp/boop-clone-check
+  bun run review qubitquilt/boop#191
+  bun run review qubitquilt/boop#191 --mode runner-clone
+  bun run review qubitquilt/boop#191 --rerun-partial   # triage LLM picks what to redo
+  bun run review qubitquilt/boop#191 --rerun-full      # from-scratch
+  BOOP_HOME=~/scratch/.boop bun run review qubitquilt/boop#191
 `;
 
 async function main() {
@@ -210,6 +278,7 @@ async function main() {
     headRefOid?: string;
     baseRefOid?: string;
     title?: string;
+    body?: string;
     state?: string;
   };
   try {
@@ -222,7 +291,7 @@ async function main() {
         "--repo",
         `${pr.owner}/${pr.repo}`,
         "--json",
-        "headRefName,baseRefName,headRefOid,baseRefOid,title,state",
+        "headRefName,baseRefName,headRefOid,baseRefOid,title,body,state",
       ],
       { maxBuffer: 1 << 20 },
     );
@@ -244,12 +313,15 @@ async function main() {
     console.warn(`[review] PR is ${state}; running anyway because that's what was asked.`);
   }
 
-  // Stage the workdir. We use a partial clone so the artifact's
-  // memory footprint stays bounded for repos with long histories.
-  const workdir =
-    args.workdir ||
-    process.env.BOOP_REVIEW_WORKDIR ||
-    path.join(os.tmpdir(), `boop-review-${randomUUID().slice(0, 8)}`);
+  // Resolve the run dirs from the BOOP_HOME convention (paths.ts).
+  // The convention keys on the head SHA, so a re-run of the same
+  // PR at the same commit lands in the same dirs. --workdir /
+  // --out remain the explicit escapes hatch over the convention.
+  const dirs = reviewRunDirs(
+    { owner: pr.owner, repo: pr.repo, number: pr.number, headSha },
+    process.env,
+  );
+  const workdir = args.workdir || dirs.workdir;
   const repoDir = path.join(workdir, "repo");
   const skillSrc = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -266,8 +338,70 @@ async function main() {
   const skillMountRoot = path.join(workdir, "skill-mnt");
   const skillDst = path.join(skillMountRoot, "skills");
 
-  await fs.mkdir(workdir, { recursive: true });
+  await ensureReviewDirs({
+    home: dirs.home,
+    runDir: path.dirname(workdir),
+    workdir,
+    output: args.outDir || dirs.output,
+    // The meta dir is a convention-path concept; an explicit
+    // --workdir/--out override leaves it unset (and the runner
+    // degrades to pre-narrative behavior).
+    metaDir: args.workdir || args.outDir ? undefined : dirs.metaDir,
+  });
+  console.log(`[review] home:       ${dirs.home}`);
   console.log(`[review] staging in ${workdir}`);
+
+  // Crash recovery (resume.ts). A re-run of the same PR + SHA
+  // lands in the same dirs, so the previous attempt's evidence
+  // is on disk. Default is a mechanical resume (retry experts
+  // whose last attempt threw, keep the rest); --rerun-partial
+  // lets a triage LLM decide what to re-run; --rerun-full wipes
+  // the run dirs and starts from scratch.
+  const outputDir = args.outDir || dirs.output;
+  const rerunMode: RerunMode = args.rerun ?? "resume";
+  if (rerunMode === "full") {
+    console.log("[review] --rerun-full: wiping workdir + output (clone, skill mount, snapshot, artifact)");
+    await applyFullWipe({ workdir, output: outputDir });
+    await fs.mkdir(workdir, { recursive: true });
+    await fs.mkdir(outputDir, { recursive: true });
+  } else {
+    const prev = await inspectPreviousRun({ workdir, output: outputDir });
+    if (prev.hasPreviousRun) {
+      console.log("[review] previous run found:");
+      const completedNames = prev.snapshot?.completed ?? [];
+      console.log(
+        `  experts completed: ${completedNames.length}${completedNames.length ? ` (${completedNames.join(", ")})` : ""}`,
+      );
+      console.log(
+        `  experts failed:    ${prev.failedExperts.length}${prev.failedExperts.length ? ` (${prev.failedExperts.map((f) => `${f.name}: ${f.err.slice(0, 80)}`).join("; ")})` : ""}`,
+      );
+      if (prev.emptyResultExperts.length > 0) {
+        console.log(`  empty results:     ${prev.emptyResultExperts.join(", ")}`);
+      }
+      if (prev.parseFailed) {
+        console.log(`  narrate parse:     FAILED${prev.failureReason ? ` (${prev.failureReason})` : ""}`);
+      }
+      const plan =
+        rerunMode === "partial"
+          ? await applyPartialResume({ workdir, output: outputDir }, prev, {
+              model: process.env.OPENROUTER_MODEL || "minimax/minimax-m3",
+              env: process.env,
+            })
+          : await applyResume({ workdir, output: outputDir }, prev);
+      console.log(
+        `[review] ${plan.mode} plan: re-run ${plan.rerun.length ? plan.rerun.join(", ") : "none"}; keep ${plan.kept.length} completed`,
+      );
+      if (plan.notes) {
+        console.log(`[review] triage: ${plan.notes}`);
+      }
+    } else if (rerunMode !== "resume") {
+      console.log(`[review] no previous run in ${workdir}; rerun flags are a no-op`);
+    }
+  }
+  // The artifact must reflect only the run that produced it:
+  // wipe output/ (derived data) after the previous run's
+  // evidence has been consumed above.
+  await clearOutputDir(outputDir);
 
   // In local mode, the script clones with the operator's `gh
   // auth` token (cheap, no credential-format code path
@@ -322,23 +456,25 @@ async function main() {
   // (the runner's handshake stage reads env vars and skips
   // the App-required fields when the gate sees local mode).
   const headShort = headSha.slice(0, 7);
-  const ts = new Date()
-    .toISOString()
-    .replace(/[:.]/g, "-")
-    .replace(/Z$/, "");
-  const outDir =
-    args.outDir ||
-    path.join(
-      process.cwd(),
-      "boop-artifacts",
-      `${pr.owner}-${pr.repo}-${pr.number}-${headShort}-${ts}`,
-    );
+  const outDir = outputDir;
+  // BOOP-315: mint the run id here (not inside run()) so the
+  // artifact manifest, the runner's ctx.reviewId, and the
+  // streams dir all reference the same id.
+  const reviewId = randomUUID();
+  const streamsDir = path.join(outDir, "streams", reviewId);
 
   // Stage the OpenRouter key into the runner's secret path
   // (the runner reads it from a file, not env, via
   // readSecretFile). The mode 0400 is enforced by the runner's
-  // safe-stat check.
+  // safe-stat check. On an idempotent re-run the previous key
+  // file is still 0400, which would make the rewrite fail with
+  // EACCES — loosen to 0600 first (mirrors local-run.ts).
   const keyPath = path.join(workdir, "openrouter-api-key");
+  try {
+    await fs.chmod(keyPath, 0o600);
+  } catch {
+    // File doesn't exist yet; writeFile creates it below.
+  }
   await fs.writeFile(keyPath, process.env.OPENROUTER_API_KEY + "\n", {
     mode: 0o400,
   });
@@ -355,6 +491,14 @@ async function main() {
     PR_HEAD_SHA: headSha,
     PR_BASE_REF: baseRef,
     PR_PREVIOUS_HEAD_SHA: "",
+    // BOOP-PR-META: the per-PR meta dir above the head-SHA run
+    // dir (grounding narrative + runs index). Only set on the
+    // convention path — explicit --workdir/--out overrides leave
+    // it unset so the runner degrades to its pre-meta behavior.
+    ...(args.workdir || args.outDir ? {} : { BOOP_PR_META_DIR: dirs.metaDir }),
+    // PR intent signal for the classifier + narrative prompts.
+    PR_TITLE: ghJson.title || "",
+    PR_BODY: ghJson.body || "",
     BOOP_REPO_DIR: repoDir,
     BOOP_CONFIG_SRC: configSrc,
     BOOP_LOCAL_REVIEW: "1",
@@ -375,6 +519,11 @@ async function main() {
     // fresh review override via BOOP_DISPATCH_SNAPSHOT_PATH=
     // or by changing --workdir.
     BOOP_DISPATCH_SNAPSHOT_PATH: path.join(workdir, "expert-progress.json"),
+    // BOOP-315: stream sinks. Every dispatch stage's SDK call
+    // appends its raw event stream + summary digest under
+    // <outDir>/streams/<reviewId>/<stage>/.
+    BOOP_REVIEW_ID: reviewId,
+    BOOP_STREAMS_DIR: streamsDir,
   };
   // GITHUB_APP_ID and friends stay unset; the local-mode
   // exemption in loadConfig relaxes the throws.
@@ -399,6 +548,36 @@ async function main() {
   // Default the model so the runner log line shows it.
   if (!env.OPENROUTER_MODEL) env.OPENROUTER_MODEL = "minimax/minimax-m3";
   if (args.model) env.OPENROUTER_MODEL = args.model;
+
+  // App identity defaults (mirror the chart's values.yaml). A
+  // local shell exports none of the OPENROUTER_* identity vars —
+  // only the cluster's boop-config pins them — so without these
+  // buildAppIdentity drops the headers and OpenRouter records
+  // the run with app_id: null (anonymous, invisible in
+  // rankings). The env wins when the operator overrides.
+  if (!env.OPENROUTER_HTTP_REFERER) {
+    env.OPENROUTER_HTTP_REFERER = "https://qubitquilt.dev/boop";
+  }
+  if (!env.OPENROUTER_APP_TITLE) env.OPENROUTER_APP_TITLE = "BoopPr";
+  if (!env.OPENROUTER_APP_CATEGORIES) {
+    env.OPENROUTER_APP_CATEGORIES = "cloud-agent";
+  }
+
+  // Preflight (status.ts): confirm keys + skill mount, and show
+  // the model + temperature each call site resolved to, with the
+  // layer that decided it (env > agents.yaml > global default).
+  // Uses the runner's real agents.yaml loader so the table can't
+  // drift from what the pipeline does.
+  const preflight = await collectPreflight({
+    configSrc,
+    env,
+    globalModel: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+  });
+  console.log("[review] preflight:");
+  for (const line of formatPreflight(preflight)) {
+    console.log(`  ${line}`);
+  }
+  console.log("");
 
   // runner-clone mode: hand the `gh auth` token to the runner
   // so its real cloneRepo() writes the credential file with a
@@ -427,13 +606,13 @@ async function main() {
   console.log("");
 
   const startedAt = new Date().toISOString();
-  let reviewId: string | null = null;
   let finalState: Awaited<ReturnType<typeof run>> | null = null;
 
   try {
-    const runnerCtx = loadConfig(env);
-    runnerCtx.reviewId = randomUUID();
-    reviewId = runnerCtx.reviewId;
+    // loadConfig here is a pre-flight (surface config errors before
+    // the run starts). The runner mints/adopts its own ctx.reviewId
+    // from BOOP_REVIEW_ID, which this script set above.
+    loadConfig(env);
     // Local mode: skip the runner's cloneRepo (the script
     // pre-cloned above with `gh auth`). runner-clone mode:
     // omit the override so the runner's real cloneRepo(token,
@@ -593,6 +772,9 @@ async function main() {
       // maintained it during dispatch; the artifact writer
       // copies it as expert-progress.json.
       dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH,
+      // BOOP-PR-META provenance: which head the narrative the
+      // run was grounded against was authored/amended at.
+      narrativeSha: finalState?.prNarrative?.authoredAgainstSha ?? null,
     },
     recorder,
     walkthrough,
@@ -696,6 +878,7 @@ async function main() {
       stageTiming,
       expertFailures,
       dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH,
+      narrativeSha: finalState?.prNarrative?.authoredAgainstSha ?? null,
     },
     recorder,
     walkthrough,
@@ -714,6 +897,20 @@ async function main() {
     },
   );
 
+  // Verify the artifact actually landed. The 2026-09-04
+  // artifact audit found 6 of 18 runs with an empty output
+  // dir — the process died between dir creation and the
+  // writes, or a write threw, and nothing surfaced it. The
+  // review itself is already posted at this point, so this
+  // must not change the exit code; it names the gap loudly so
+  // the operator (and the review-all summary) sees it.
+  const verification = await verifyArtifact(outDir);
+  if (verification.missing.length > 0 || verification.empty.length > 0) {
+    console.error(
+      `[review] ARTIFACT INCOMPLETE in ${outDir}: missing [${verification.missing.join(", ")}], empty [${verification.empty.join(", ")}]`,
+    );
+  }
+
   console.log("");
   console.log(`[review] artifact written to ${outDir}`);
   if (parseFailed) {
@@ -721,18 +918,111 @@ async function main() {
       console.log(`[review] runner FAILED: ${failureReason}`);
     }
     console.log(`[review] see ${outDir}/summary.md for the failure reason`);
+    // A failed run keeps its workdir: the expert-progress
+    // snapshot inside it is the resume evidence for the retry.
     process.exit(1);
   }
+  await postRunBookkeeping({
+    succeeded: true,
+    runSucceeded: true,
+    prMetaDir: args.workdir || args.outDir ? null : dirs.metaDir,
+    runIndexRow: {
+      reviewId,
+      headSha,
+      startedAt,
+      finishedAt,
+      model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+      parseFailed: false,
+      expertsCompleted: finalState?.expertProgressSnapshot
+        ? Object.keys(finalState.expertProgressSnapshot).length
+        : 0,
+      expertsFailed: expertFailures.length,
+    },
+    workdir: args.workdir ? null : workdir,
+    repoCachePath: repoCachePath(pr, process.env),
+  });
   console.log(
     `[review] summary: 1, inlines: ${recorder.inlines.length}, status PATCHes: ${recorder.calls.updateComment}`,
   );
+}
+
+// RunIndexRow is one line of the per-PR meta dir's runs.jsonl.
+// Append-only; failed runs are recorded too (flagged), so "what
+// state did the last attempt leave?" is answerable from disk.
+export type RunIndexRow = {
+  reviewId: string;
+  headSha: string;
+  startedAt: string;
+  finishedAt: string;
+  model: string;
+  parseFailed: boolean;
+  expertsCompleted: number;
+  expertsFailed: number;
+};
+
+// appendRunIndex appends a row to <prMetaDir>/runs.jsonl. Best
+// effort: an index write failure is logged, never fatal — the
+// review already completed.
+export async function appendRunIndex(
+  prMetaDir: string,
+  row: RunIndexRow,
+): Promise<void> {
+  try {
+    await fs.mkdir(prMetaDir, { recursive: true });
+    await fs.appendFile(
+      path.join(prMetaDir, "runs.jsonl"),
+      `${JSON.stringify(row)}\n`,
+    );
+  } catch (err) {
+    console.warn(
+      `[review] runs.jsonl append failed (non-fatal): ${String(err instanceof Error ? err.message : err)}`,
+    );
+  }
+}
+
+// postRunBookkeeping runs after a successful review:
+//   1. Append the run-index row (BOOP-PR-META).
+//   2. Delete the run's workdir (repo worktree, skill mount,
+//      key file, snapshot copy) — output/ is the canonical
+//      record and it verified complete above. This reclaims the
+//      largest disk cost per run (a full checkout). A failed run
+//      keeps its workdir (resume evidence).
+//   3. Prune the shared repo store's worktree registration so
+//      deleted workdirs don't leave dead entries.
+async function postRunBookkeeping(opts: {
+  succeeded: boolean;
+  runSucceeded: boolean;
+  prMetaDir: string | null;
+  runIndexRow: RunIndexRow;
+  workdir: string | null;
+  repoCachePath: string | null;
+}): Promise<void> {
+  if (opts.prMetaDir) {
+    await appendRunIndex(opts.prMetaDir, opts.runIndexRow);
+  }
+  if (!opts.workdir) return;
+  try {
+    await fs.rm(opts.workdir, { recursive: true, force: true });
+    console.log(`[review] workdir cleaned: ${opts.workdir}`);
+    if (opts.repoCachePath) {
+      await pruneWorktree(opts.repoCachePath);
+    }
+  } catch (err) {
+    console.warn(
+      `[review] workdir cleanup failed (non-fatal, ${opts.workdir}): ${String(err instanceof Error ? err.message : err)}`,
+    );
+  }
 }
 
 async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha: string | undefined, repoDir: string) {
   // Use the operator's `gh auth` token for the remote. The
   // runner doesn't need App credentials in local mode (the
   // makeOctokit override returns the fake Octokit directly).
+  // Every git call runs with GIT_LFS_SKIP_SMUDGE (repo-cache.ts
+  // gitEnvNoLfs) — a global `filter.lfs.required=true` gitconfig
+  // otherwise smudges ~10 GB of binaries into each worktree.
   const remote = `https://github.com/${pr.owner}/${pr.repo}.git`;
+  const gitEnv = gitEnvNoLfs();
   let exists = false;
   try {
     const { stdout } = await execFile("git", ["rev-parse", "HEAD"], { cwd: repoDir });
@@ -742,8 +1032,37 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
   }
   if (!exists) {
     console.log(`[review] cloning ${pr.owner}/${pr.repo} into ${repoDir}`);
+
+    // Shared-repo cache (repo-cache.ts): the object store lives
+    // once per repo at $BOOP_HOME/repos/<org>-<repo> and this
+    // review's repo dir becomes a git worktree of it. A batch of
+    // reviews of the same repo fetches the head tree once, not
+    // once per PR. BOOP_REPO_CACHE=0 (or any cache failure)
+    // falls back to the per-PR clone below.
+    if (process.env.BOOP_REPO_CACHE !== "0") {
+      try {
+        const cachePath = repoCachePath(pr, process.env);
+        const store = await ensureSharedRepo(remote, cachePath);
+        const headHow = await fetchSha(cachePath, remote, headSha);
+        if (baseSha) {
+          await fetchSha(cachePath, remote, baseSha);
+        } else {
+          await fetchRef(cachePath, remote, baseRef);
+        }
+        const wt = await addWorktree(cachePath, headSha, repoDir);
+        console.log(
+          `[review] worktree ${wt} from shared store ${cachePath} (head ${headHow})`,
+        );
+        return;
+      } catch (err) {
+        console.warn(
+          `[review] shared repo cache unavailable (${err instanceof Error ? err.message : err}); falling back to a per-PR clone`,
+        );
+      }
+    }
+
     // Use --depth=1 + --filter=blob:none so a long history
-    // doesn't balloon /tmp. The runner only needs the head
+    // doesn't balloon disk. The runner only needs the head
     // commit tree.
     await execFile("git", [
       "clone",
@@ -752,7 +1071,7 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
       "--no-checkout",
       remote,
       repoDir,
-    ]);
+    ], { env: gitEnv });
   }
   // Fetch both sides of the PR's diff so `git diff base...head`
   // (used by the artifact writer AND by the prior-findings
@@ -764,18 +1083,18 @@ async function cloneOrFetch(pr: PRRef, headSha: string, baseRef: string, baseSha
   // "what the PR was branched from" ref); fall back to the
   // base ref name when the SHA isn't known.
   const baseFetch = baseSha || baseRef;
-  await execFile("git", ["fetch", "--depth=1", "origin", headSha], { cwd: repoDir });
-  await execFile("git", ["fetch", "--depth=1", "origin", baseFetch], { cwd: repoDir });
+  await execFile("git", ["fetch", "--depth=1", "origin", headSha], { cwd: repoDir, env: gitEnv });
+  await execFile("git", ["fetch", "--depth=1", "origin", baseFetch], { cwd: repoDir, env: gitEnv });
   // Hard-checkout the head SHA so the runner sees the post-diff
   // tree at the right commit.
-  await execFile("git", ["checkout", "-f", headSha], { cwd: repoDir });
+  await execFile("git", ["checkout", "-f", headSha], { cwd: repoDir, env: gitEnv });
   // Make sure the working tree sees the head contents (filter=blob:none
   // partial clones don't always materialize on `git checkout`).
   // Force a sparse-checkout off, then checkout-index. This is
   // a no-op on full clones and a no-op on git ≥2.36 where
   // --filter=blob:none auto-materializes.
   try {
-    await execFile("git", ["checkout-index", "-a", "-f"], { cwd: repoDir });
+    await execFile("git", ["checkout-index", "-a", "-f"], { cwd: repoDir, env: gitEnv });
   } catch (_err) {
     // Older git; ignore — the runner's `git show HEAD:path`
     // path doesn't need a working tree.

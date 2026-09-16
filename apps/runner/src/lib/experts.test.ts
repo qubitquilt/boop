@@ -12,6 +12,8 @@ import {
   defaultNarrate,
   placeholderNarrate,
   buildNarratorFailureReview,
+  buildExpertBrief,
+  selectSkills,
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
@@ -166,32 +168,32 @@ test("runExperts concatenates findings from every expert", async () => {
   // prompt-shape tests below.
   const deps = {
     expertOverrides: {
-      "regression-hunter": async () => ({
+      "silent-fallbacks": async () => ({
         findings: [
-          { id: "a", expert: "regression-hunter", severity: "info", title: "A", body: "a" },
+          { id: "a", expert: "silent-fallbacks", severity: "info", title: "A", body: "a" },
         ],
       }),
-      "test-quality": async () => ({
+      "assertion-intent": async () => ({
         findings: [
-          { id: "b", expert: "test-quality", severity: "info", title: "B", body: "b" },
+          { id: "b", expert: "assertion-intent", severity: "info", title: "B", body: "b" },
         ],
       }),
     },
   };
   const { findings } = await runExperts(
-    ["regression-hunter", "test-quality"],
+    ["silent-fallbacks", "assertion-intent"],
     {},
     deps,
   );
   assert.equal(findings.length, 2);
   const expertNames = findings.map((f) => f.expert);
-  assert.ok(expertNames.includes("regression-hunter"));
-  assert.ok(expertNames.includes("test-quality"));
+  assert.ok(expertNames.includes("silent-fallbacks"));
+  assert.ok(expertNames.includes("assertion-intent"));
 });
 
 test("runExperts returns partial results when one expert throws", async () => {
   // The boop-210-6 incident: classifier dispatched
-  // [api-design, error-handling, test-quality]; api-design
+  // [api-surface, unhandled-failures, assertion-intent]; api-surface
   // threw ("no lens file mapped"); the entire dispatch
   // aborted and the other two experts' findings were lost.
   // Post-fix: a single throw is captured in `failed` and
@@ -201,23 +203,23 @@ test("runExperts returns partial results when one expert throws", async () => {
     log: () => {},
     errlog: () => {},
     expertOverrides: {
-      "api-design": async () => {
-        throw new Error("expert api-design has no lens file mapped");
+      "api-surface": async () => {
+        throw new Error("expert api-surface has no lens file mapped");
       },
-      "error-handling": async () => ({
+      "unhandled-failures": async () => ({
         findings: [
-          { id: "e1", expert: "error-handling", severity: "follow-up", title: "EH", body: "eh" },
+          { id: "e1", expert: "unhandled-failures", severity: "follow-up", title: "EH", body: "eh" },
         ],
       }),
-      "test-quality": async () => ({
+      "assertion-intent": async () => ({
         findings: [
-          { id: "t1", expert: "test-quality", severity: "follow-up", title: "TQ", body: "tq" },
+          { id: "t1", expert: "assertion-intent", severity: "follow-up", title: "TQ", body: "tq" },
         ],
       }),
     },
   };
   const { findings, failed } = await runExperts(
-    ["api-design", "error-handling", "test-quality"],
+    ["api-surface", "unhandled-failures", "assertion-intent"],
     {},
     deps,
   );
@@ -226,26 +228,26 @@ test("runExperts returns partial results when one expert throws", async () => {
   assert.ok(ids.includes("e1"));
   assert.ok(ids.includes("t1"));
   assert.equal(failed.length, 1);
-  assert.equal(failed[0]?.name, "api-design");
+  assert.equal(failed[0]?.name, "api-surface");
   assert.match(String(failed[0]?.err), /no lens file mapped/);
 });
 
-test("pickExperts filters out experts that have no lens file mapped", async () => {
-  // Defense in depth: if api-design is registered with
-  // `lens: null`, pickExperts must NOT include it in the
-  // picked list. The dispatcher is also resilient (graceful
-  // skip when EXPERT_TO_LENS is missing), but filtering at
-  // pick time keeps the dispatch log honest — no "expert
-  // skipped" line for experts we already knew were missing.
-  //
-  // This test is currently a regression guard for the
-  // registry state. If a future PR removes api-design's
-  // TODO marker and gives it a real lens, the `feature`
-  // pick should grow back to three experts.
-  const picked = pickExperts({ type: "feature" });
-  assert.ok(!picked.includes("api-design"), `pickExperts(feature) must filter api-design; got: ${picked}`);
-  assert.ok(picked.includes("error-handling"));
-  assert.ok(picked.includes("test-quality"));
+test("pickExperts resolves every default-pool name to a registry skill", async () => {
+  // With the skills catalog there are no lens:null ghosts: every
+  // name in PR_TYPE_DEFAULT_POOLS must exist in the registry, or
+  // the classifier could rank a skill the dispatcher silently
+  // drops (the 2026-09-08 run: classifier ranked api-design #1,
+  // api-design had no lens file, the panel silently lost its
+  // top pick). The catalog now includes api-surface as a real
+  // skill, and the registry guard makes ghost entries fail CI.
+  for (const t of ["feature", "bug-fix", "refactor", "docs", "test-only", "infra", "unknown"]) {
+    const picked = pickExperts({ type: t });
+    assert.ok(picked.length > 0 && picked.length <= 3, `pickExperts(${t}) → ${picked.length}`);
+  }
+  assert.deepEqual(
+    pickExperts({ type: "feature" }),
+    ["api-surface", "unhandled-failures", "test-gap-taxonomy"],
+  );
 });
 
 // --- gather ------------------------------------------------------------
@@ -281,14 +283,14 @@ test("gather handles empty / null input", () => {
 
 test("defaultNarrate returns a review with summary + inlines (QUB-95 surface)", async () => {
   // The narrator's output shape is the same as
-  // runOpenCodeSkill's: { summary, inlineComments,
+  // runNarrator's: { summary, inlineComments,
   // confidence, telemetry }. The downstream summary +
   // inlines stages read this shape.
   const findings = [
-    { id: "a", expert: "api-design", severity: "info", title: "A", body: "a" },
+    { id: "a", expert: "api-surface", severity: "info", title: "A", body: "a" },
     {
       id: "b",
-      expert: "test-quality",
+      expert: "assertion-intent",
       severity: "warning",
       title: "B",
       body: "b",
@@ -349,7 +351,7 @@ test("defaultExpert falls back to imported callOpenRouter when deps has none", a
     openrouterModel: "test-model",
   };
   try {
-    await runExperts(["regression-hunter"], ctx, deps);
+    await runExperts(["silent-fallbacks"], ctx, deps);
     // If we got here, the SDK call unexpectedly succeeded
     // (e.g. an env-level API key was set). Skip rather than
     // fail so CI doesn't get flaky on a developer's machine.
@@ -407,7 +409,7 @@ test("defaultExpert passes a non-empty model to callOpenRouter (QUB-117)", async
   // Bare model id (no prefix). The dispatch must pass the
   // resolved name through to the SDK call unchanged.
   await runExperts(
-    ["regression-hunter"],
+    ["silent-fallbacks"],
     { paths: { configSrc: "/tmp" }, openrouterModel: "minimax/minimax-m3" },
     deps,
   );
@@ -424,11 +426,10 @@ test("defaultExpert passes a non-empty model to callOpenRouter (QUB-117)", async
   );
 });
 
-// QUB-117: a prefixed model id (the openrouter/<id> form
-// opencode used internally before QUB-98) must be stripped
-// before reaching callOpenRouter. The single-LLM path uses
-// the same stripOpenRouterPrefix helper; the expert path
-// must match.
+// A prefixed model id (the openrouter/<id> form operators and
+// the receiver sometimes forward) must be stripped before
+// reaching callOpenRouter. The single-LLM path uses the same
+// stripOpenRouterPrefix helper; the expert path must match.
 test("defaultExpert strips the openrouter/ prefix from ctx.openrouterModel (QUB-117)", async () => {
   const calls = [];
   const deps = {
@@ -450,7 +451,7 @@ test("defaultExpert strips the openrouter/ prefix from ctx.openrouterModel (QUB-
     errlog: () => {},
   };
   await runExperts(
-    ["regression-hunter"],
+    ["silent-fallbacks"],
     { paths: { configSrc: "/tmp" }, openrouterModel: "openrouter/minimax/minimax-m3" },
     deps,
   );
@@ -499,7 +500,7 @@ test("defaultExpert forwards deps.env.OPENROUTER_API_KEY to callOpenRouter (QUB-
     errlog: () => {},
   };
   await runExperts(
-    ["regression-hunter"],
+    ["silent-fallbacks"],
     { paths: { configSrc: "/tmp" }, openrouterModel: "minimax/minimax-m3" },
     deps,
   );
@@ -525,11 +526,11 @@ test("defaultExpert forwards deps.env.OPENROUTER_API_KEY to callOpenRouter (QUB-
 // resolved from deps.paths.configSrc, NOT ctx.paths.configSrc
 // (ctx never carries `paths` — only deps does). The pre-fix code
 // read ctx.paths.configSrc, which is always undefined, so the
-// hard-coded "/home/opencode/.config/opencode" fallback always
+// hard-coded "/home/runner/.config/runner" fallback always
 // fired. The K8s production mount happens to match that path,
 // so the bug stayed invisible until BOOP_CONFIG_SRC env-override
 // local runs redirected the mount elsewhere — every expert then
-// failed with ENOENT against /home/opencode.
+// failed with ENOENT against /home/runner.
 //
 // The test pins that a custom deps.paths.configSrc is honored
 // (so the local run reads /tmp/boop-runner/skills/boop/...),
@@ -563,7 +564,7 @@ test("defaultExpert reads lens path from deps.paths.configSrc (QUB-132)", async 
   // not from the production mount.
   reads.length = 0;
   await runExperts(
-    ["regression-hunter"],
+    ["silent-fallbacks"],
     { openrouterModel: "minimax/minimax-m3" },
     baseDeps("/tmp/boop-runner"),
   );
@@ -572,7 +573,7 @@ test("defaultExpert reads lens path from deps.paths.configSrc (QUB-132)", async 
     `expert must read from custom configSrc; got reads: ${JSON.stringify(reads)}`,
   );
   assert.ok(
-    !reads.some((p) => p.startsWith("/home/opencode")),
+    !reads.some((p) => p.startsWith("/home/runner")),
     `expert must NOT fall back to production mount; got reads: ${JSON.stringify(reads)}`,
   );
 
@@ -583,13 +584,13 @@ test("defaultExpert reads lens path from deps.paths.configSrc (QUB-132)", async 
   const depsNoPaths = baseDeps("/some/other/path");
   delete depsNoPaths.paths;
   await runExperts(
-    ["regression-hunter"],
+    ["silent-fallbacks"],
     { openrouterModel: "minimax/minimax-m3" },
     depsNoPaths,
   );
   assert.ok(
-    reads.some((p) => p.startsWith("/home/opencode/.config/opencode/")),
-    `expert must fall back to /home/opencode when deps.paths.configSrc is absent; got: ${JSON.stringify(reads)}`,
+    reads.some((p) => p.startsWith("/home/runner/.config/runner/")),
+    `expert must fall back to /home/runner when deps.paths.configSrc is absent; got: ${JSON.stringify(reads)}`,
   );
 });
 
@@ -628,7 +629,7 @@ test("defaultExpert honors ctx.toolsEnabled === false (BOOP_TOOLS_ENABLED kill s
   // The expert must NOT receive any tools.
   calls.length = 0;
   await runExperts(
-    ["regression-hunter"],
+    ["silent-fallbacks"],
     {
       openrouterModel: "minimax/minimax-m3",
       toolsEnabled: false,
@@ -646,7 +647,7 @@ test("defaultExpert honors ctx.toolsEnabled === false (BOOP_TOOLS_ENABLED kill s
   // receive the full tool set (run_command + read_file + git_diff).
   calls.length = 0;
   await runExperts(
-    ["regression-hunter"],
+    ["silent-fallbacks"],
     { openrouterModel: "minimax/minimax-m3" },
     baseDeps(),
   );
@@ -758,8 +759,8 @@ test("placeholderNarrate: confidence is low when failedExperts is non-empty (boo
     {
       log: () => {},
       failedExperts: [
-        { name: "error-handling", err: new Error("The operation was aborted.") },
-        { name: "test-quality", err: new Error("The operation was aborted.") },
+        { name: "unhandled-failures", err: new Error("The operation was aborted.") },
+        { name: "assertion-intent", err: new Error("The operation was aborted.") },
       ],
     },
   );
@@ -775,13 +776,13 @@ test("placeholderNarrate: partial-failure summary names each failed expert", () 
     {
       log: () => {},
       failedExperts: [
-        { name: "error-handling", err: new Error("timeout after 300s") },
-        { name: "test-quality", err: new Error("upstream 5xx") },
+        { name: "unhandled-failures", err: new Error("timeout after 300s") },
+        { name: "assertion-intent", err: new Error("upstream 5xx") },
       ],
     },
   );
-  assert.match(placeholder.summary, /`error-handling`.*timeout after 300s/);
-  assert.match(placeholder.summary, /`test-quality`.*upstream 5xx/);
+  assert.match(placeholder.summary, /`unhandled-failures`.*timeout after 300s/);
+  assert.match(placeholder.summary, /`assertion-intent`.*upstream 5xx/);
 });
 
 test("placeholderNarrate: partial-failure summary explicitly says 'not an approval'", () => {
@@ -841,7 +842,7 @@ test("placeholderNarrate: partial-failure summary passes the parser's shape gate
     {
       log: () => {},
       failedExperts: [
-        { name: "error-handling", err: new Error("The operation was aborted.") },
+        { name: "unhandled-failures", err: new Error("The operation was aborted.") },
       ],
     },
   );
@@ -892,14 +893,14 @@ test("defaultExpert honors agentSettings.experts[name].model", async () => {
       narrator: { model: null, temperature: null },
       ste_polisher: { model: null, temperature: null },
       experts: {
-        "regression-hunter": {
+        "silent-fallbacks": {
           model: "anthropic/claude-3.5-sonnet",
           temperature: 0.2,
         },
       },
     },
   };
-  await runExperts(["regression-hunter"], ctx, deps);
+  await runExperts(["silent-fallbacks"], ctx, deps);
   assert.equal(calls.length, 1);
   assert.equal(
     calls[0]?.model,
@@ -944,7 +945,7 @@ test("defaultExpert falls back to ctx.openrouterModel when agentSettings.experts
       experts: {},
     },
   };
-  await runExperts(["regression-hunter"], ctx, deps);
+  await runExperts(["silent-fallbacks"], ctx, deps);
   assert.equal(calls[0]?.model, "minimax/minimax-m3");
   assert.equal(
     calls[0]?.temperature,
@@ -984,7 +985,7 @@ test("runExperts honours ctx.expertTimeoutMs (Q1 2026)", async () => {
     openrouterModel: "test-model",
     expertTimeoutMs: 60_000,
   };
-  await runExperts(["regression-hunter"], ctx, deps, {});
+  await runExperts(["silent-fallbacks"], ctx, deps, {});
   // Every expert call received the override.
   assert.ok(calls.length > 0);
   for (const call of calls) {
@@ -1021,7 +1022,7 @@ test("runExperts falls back to the 15-min default when ctx.expertTimeoutMs is 0"
     openrouterModel: "test-model",
     expertTimeoutMs: 0,
   };
-  await runExperts(["regression-hunter"], ctx, deps, {});
+  await runExperts(["silent-fallbacks"], ctx, deps, {});
   assert.ok(calls.length > 0);
   for (const call of calls) {
     assert.equal(call.opts?.timeoutMs, 15 * 60 * 1000);
@@ -1250,15 +1251,15 @@ test("runExperts parses expert output wrapped in prose + a ```json fence (boop-2
     log: () => {},
     errlog: () => {},
   };
-  // regression-hunter is a real expert with a lens mapping;
+  // silent-fallbacks is a real expert with a lens mapping;
   // defaultExpert reads deps.callOpenRouter (drives the
   // fenced response), not the registry's expert function.
   const ctx = { openrouterModel: "z-ai/glm-5.2" };
-  const { findings } = await runExperts(["regression-hunter"], ctx, deps, {});
+  const { findings } = await runExperts(["silent-fallbacks"], ctx, deps, {});
   // The two real findings survived the parse.
   assert.equal(findings.length, 2, `expected 2 findings from the fenced response, got ${findings.length}`);
   assert.equal(findings[0].id, "F-1");
-  assert.equal(findings[0].expert, "regression-hunter");
+  assert.equal(findings[0].expert, "silent-fallbacks");
   assert.equal(findings[0].path, "apps/runner/src/lib/openrouter/sdk.ts");
   assert.equal(findings[0].line, 197);
   assert.equal(findings[1].id, "F-2");
@@ -1286,7 +1287,7 @@ test("buildNarratorFailureReview projects findings with path:line into inlineCom
   const findings = [
     {
       id: "F-1",
-      expert: "regression-hunter",
+      expert: "silent-fallbacks",
       severity: "blocking",
       title: "Retry loop reuses a single AbortController",
       body: "Each attempt should get its own controller.",
@@ -1295,7 +1296,7 @@ test("buildNarratorFailureReview projects findings with path:line into inlineCom
     },
     {
       id: "F-2",
-      expert: "test-quality",
+      expert: "assertion-intent",
       severity: "follow-up",
       title: "Retry-After test does not prove Retry-After is honored",
       body: "Set retryBackoffMaxMs high enough to differentiate paths.",
@@ -1311,8 +1312,8 @@ test("buildNarratorFailureReview projects findings with path:line into inlineCom
   assert.equal(review.inlineComments.length, 2);
   assert.equal(review.inlineComments[0].path, "apps/runner/src/lib/openrouter/sdk.ts");
   assert.equal(review.inlineComments[0].line, 197);
-  assert.match(review.inlineComments[0].body, /\[regression-hunter\]/);
-  assert.match(review.inlineComments[1].body, /\[test-quality\]/);
+  assert.match(review.inlineComments[0].body, /\[silent-fallbacks\]/);
+  assert.match(review.inlineComments[1].body, /\[assertion-intent\]/);
   // The summary body names the narrator error so the author
   // sees the failure mode.
   assert.match(review.summary, /Narrator error/);
@@ -1329,7 +1330,7 @@ test("buildNarratorFailureReview routes orphan findings (no path:line) into the 
   const findings = [
     {
       id: "F-1",
-      expert: "design-pattern",
+      expert: "mixed-responsibilities",
       severity: "follow-up",
       title: "Snapshot shape couples resume to f.expert field",
       body: "Should partition by expert name at write time.",
@@ -1338,7 +1339,7 @@ test("buildNarratorFailureReview routes orphan findings (no path:line) into the 
     },
     {
       id: "O-1",
-      expert: "error-handling",
+      expert: "unhandled-failures",
       severity: "optional",
       title: "readDiffFingerprint shortstat failure silently swallowed",
       body: "Operator has no signal.",
@@ -1359,15 +1360,15 @@ test("buildNarratorFailureReview routes orphan findings (no path:line) into the 
 test("buildNarratorFailureReview lists failed experts in the summary when provided", () => {
   const err = new Error("narrator 429");
   const failedExperts = [
-    { name: "regression-hunter", err: new Error("402 in_flight_budget_exhausted") },
-    { name: "test-quality", err: new Error("timeout after 900s") },
+    { name: "silent-fallbacks", err: new Error("402 in_flight_budget_exhausted") },
+    { name: "assertion-intent", err: new Error("timeout after 900s") },
   ];
   const review = buildNarratorFailureReview([], err, false, failedExperts, "");
   assert.equal(review.confidence, "low");
   assert.equal(review.inlineComments.length, 0);
   assert.match(review.summary, /Failed experts/);
-  assert.match(review.summary, /regression-hunter/);
-  assert.match(review.summary, /test-quality/);
+  assert.match(review.summary, /silent-fallbacks/);
+  assert.match(review.summary, /assertion-intent/);
   assert.match(review.summary, /402 in_flight_budget_exhausted/);
 });
 
@@ -1386,7 +1387,7 @@ test("buildNarratorFailureReview coerces non-Error err values into a string", ()
   const findings = [
     {
       id: "F-1",
-      expert: "regression-hunter",
+      expert: "silent-fallbacks",
       severity: "blocking",
       title: "x",
       body: "y",
@@ -1400,4 +1401,49 @@ test("buildNarratorFailureReview coerces non-Error err values into a string", ()
   assert.match(reviewObj.summary, /\[object Object\]|500/);
   const reviewNull = buildNarratorFailureReview(findings, null, false, [], "");
   assert.match(reviewNull.summary, /unknown error/);
+});
+
+// --- buildExpertBrief ranked priority (classify → dispatch passthrough) ---
+
+test("buildExpertBrief includes the skill's priority + description from the ranked list", () => {
+  const brief = buildExpertBrief(
+    "silent-fallbacks",
+    "(test fixture walkthrough)",
+    ["silent-fallbacks", "naming-clarity", "regex-literals"],
+  );
+  assert.match(brief, /Priority: #1/);
+  assert.match(brief, /silent fallback/i);
+  assert.ok(!brief.includes("naming-clarity"), "other skills stay out of this brief");
+});
+
+test("buildExpertBrief omits the priority line when the ranked list is absent", () => {
+  const brief = buildExpertBrief("naming-clarity", "", undefined);
+  assert.ok(!brief.includes("Priority:"));
+  assert.match(brief, /misread/i);
+});
+
+// --- selectSkills (top-3 from the ranked skill list) -----------------------
+
+test("selectSkills caps the panel at three skills", () => {
+  const selected = selectSkills([
+    "naming-clarity",
+    "silent-fallbacks",
+    "regex-literals",
+    "api-surface",
+  ]);
+  assert.deepEqual(selected, ["naming-clarity", "silent-fallbacks", "regex-literals"]);
+});
+
+test("selectSkills dedupes and preserves priority order", () => {
+  const selected = selectSkills([
+    "silent-fallbacks",
+    "silent-fallbacks",
+    "regex-literals",
+  ]);
+  assert.deepEqual(selected, ["silent-fallbacks", "regex-literals"]);
+});
+
+test("selectSkills takes fewer than three when the ranked list is short", () => {
+  assert.deepEqual(selectSkills(["api-surface"]), ["api-surface"]);
+  assert.deepEqual(selectSkills([]), []);
 });

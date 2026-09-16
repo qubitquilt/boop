@@ -405,8 +405,8 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		OpenRouterModel: h.cfg.OpenRouterModel,
 		// App identity forwarded onto the rerun Job so the
 		// runner's sdk.ts can build the OpenRouter client
-		// with the BoopPr HTTP-Referer / X-Title /
-		// X-App-Categories headers. Without this, a rerun
+ 		// with the BoopPr HTTP-Referer / X-OpenRouter-Title /
+ 		// X-OpenRouter-Categories headers. Without this, a rerun
 		// would land the runner with OPENROUTER_HTTP_REFERER=""
 		// (and friends) — the runner's buildAppIdentity drops
 		// empties, so the rerun would still work, but the

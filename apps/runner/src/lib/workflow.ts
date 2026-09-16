@@ -10,7 +10,7 @@
 // runSubWorkflow. The sub-stages land incrementally:
 //
 //   - QUB-89: one placeholder sub-stage that calls the current
-//     runOpenCodeSkill, so the sub-workflow is structurally
+//     runNarrator, so the sub-workflow is structurally
 //     present but behavior is unchanged.
 //   - QUB-94: classify (identify PR type)
 //   - QUB-95: dispatch + gather + narrate (parallel experts)
@@ -56,6 +56,7 @@ import {
   placeholderNarrate,
   buildNarratorFailureReview,
   runExperts,
+  EXPERT_POOL,
 } from "./experts.ts";
 import { cloneRepo } from "./git.ts";
 import {
@@ -68,7 +69,7 @@ import { stat as fsStat } from "node:fs/promises";
 import { killFilter } from "./kill_filter.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import { reconcileSummary } from "./summary_reconcile.ts";
-import { runOpenCodeSkill as defaultRunOpenCodeSkill } from "./openrouter.ts";
+import { runNarrator as defaultRunNarrator } from "./openrouter.ts";
 import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
 import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
 import {
@@ -78,18 +79,35 @@ import {
 } from "./prior_findings.ts";
 import { walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
+  readNarrative,
+  writeNarrative,
+  generateNarrative,
+  renderNarrativeBlock,
+} from "./pr_narrative.ts";
+import {
   cleanupPriorReview as defaultCleanupPriorReview,
   makeOctokit,
   mintInstallationToken,
   postReview,
   postInlineComments,
+  updateStatusChecklist,
 } from "./github.ts";
+import {
+  CORRECTNESS_EXPERTS,
+  PATTERN_EXPERTS,
+  type ChecklistUpdates,
+} from "./checklist.ts";
 import { inlineLocationKey } from "./github/markers.ts";
 import { readSecretFile } from "./security.ts";
 import {
   generateWalkthrough as defaultGenerateWalkthrough,
 } from "./walkthrough.ts";
 import { postStage as defaultPostStage } from "./dashboard.ts";
+import {
+  applyVerdicts,
+  defaultValidateFindings,
+} from "./validate.ts";
+import { withStreamSink } from "./streams.ts";
 import type {
   Ctx,
   Deps,
@@ -113,6 +131,7 @@ type MacroStageId =
   | "cleanup";
 
 type SubStageId =
+  | "pr-narrative"
   | "walkthrough"
   | "classify"
   | "dispatch"
@@ -154,7 +173,7 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
     id: "sniff",
     statusStage: "review",
     description:
-      "Run the review sub-workflow. Today a single sub-stage (sniff-legacy) that calls the existing runOpenCodeSkill; QUB-94 through QUB-96 expand it into classify / dispatch / gather / meta-review / narrate.",
+      "Run the review sub-workflow. Today a single sub-stage (sniff-legacy) that calls the existing runNarrator; QUB-94 through QUB-96 expand it into classify / dispatch / gather / meta-review / narrate.",
     input: "ctx, state.openrouterApiKey, /work/repo",
     output: "state.review (and state.findings, state.classification as the sub-stages land)",
     idempotent: false,
@@ -201,6 +220,18 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
 ] as const satisfies readonly Stage[];
 
 export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
+  {
+    id: "pr-narrative",
+    statusStage: null,
+    description:
+      "Load or author the PR grounding narrative (BOOP-PR-META, local flow only). Reuses the narrative in the PR's meta dir verbatim when the head SHA is unchanged; amends it when the head moved; authors it on first review. Sets state.prNarrative + ctx.prNarrativeBlock so walkthrough, experts, and narrator all start from the same analysis base. No-op when ctx.prMetaDir is unset (production).",
+    input: "ctx.prMetaDir, ctx.prHeadSha, state.openrouterApiKey, /work/repo",
+    output: "state.prNarrative; ctx.prNarrativeBlock",
+    idempotent: false,
+    retryable: true,
+    gate: prNarrativeGate,
+    run: prNarrativeSubStage,
+  },
   {
     id: "walkthrough",
     statusStage: null,
@@ -326,6 +357,143 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
 export function statusStageFor(id: string): string | null {
   const stage = STAGES.find((s) => s.id === id);
   return stage ? stage.statusStage : null;
+}
+
+// --- status-comment checklist --------------------------------------------
+
+// checklistUpdatesForStage translates a completed stage (onPass
+// fires only for successful stage runs) into the status-comment
+// checklist rows it advances. The stage pipeline order differs
+// from the checklist display order — that is fine: rows are
+// checked when their work actually completes, and the merge is
+// monotonic so out-of-order completions stay honest.
+export function checklistUpdatesForStage(
+  ctx: Ctx,
+  state: State,
+  stageId: string,
+): ChecklistUpdates {
+  switch (stageId) {
+    case "handshake":
+    case "fetch":
+      return { gather: { state: "in_progress" } };
+    case "walkthrough":
+      return { gather: { state: "done" } };
+    case "classify": {
+      const c = state.classification;
+      return {
+        gate: {
+          state: "done",
+          ...(c
+            ? { detail: `classified as ${c.type} (${c.confidence} confidence)` }
+            : {}),
+        },
+      };
+    }
+    case "dispatch": {
+      // The expert rows split the dispatched experts into the
+      // pattern and correctness buckets. A bucket with no
+      // expert dispatched (or one that failed) renders as
+      // skipped rather than checked — the row must not claim a
+      // check the review never earned.
+      const ran = new Set(
+        (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean),
+      );
+      const failed = new Set(
+        (state.failedExperts || []).map((f) => f?.name).filter(Boolean),
+      );
+      const bucket = (experts: readonly string[]) => {
+        const okRan = experts.filter((n) => ran.has(n));
+        if (okRan.length > 0) {
+          return { state: "done" as const, detail: okRan.join(", ") };
+        }
+        if (experts.some((n) => failed.has(n))) {
+          return { state: "skipped" as const, detail: "expert failed" };
+        }
+        return { state: "skipped" as const, detail: "no expert dispatched" };
+      };
+      return {
+        pattern: bucket(PATTERN_EXPERTS),
+        correctness: bucket(CORRECTNESS_EXPERTS),
+      };
+    }
+    case "kill-filter": {
+      const kept = (state.findings || []).length;
+      const rejected = (state.rejectedFindings || []).length;
+      return {
+        gate: {
+          state: "done",
+          detail: `${kept} finding${kept === 1 ? "" : "s"} kept, ${rejected} rejected`,
+        },
+      };
+    }
+    case "prior-findings": {
+      if (ctx.reviewNumber <= 1) {
+        return { prior: { state: "done", detail: "none (first review)" } };
+      }
+      const s = state.priorFindingsSummary;
+      if (!s || s.total === 0) {
+        return { prior: { state: "done", detail: "none found" } };
+      }
+      // Triage mirrors The Enforcer's contract: every prior
+      // finding is fixed, still open, or not verifiable from
+      // the current code.
+      const parts = [`${s.fixed} fixed`, `${s.stillOpen} still open`];
+      if (s.notVerifiable > 0) parts.push(`${s.notVerifiable} not verifiable`);
+      return {
+        prior: {
+          state: "done",
+          detail: `${s.total} prior — ${parts.join(", ")}`,
+        },
+      };
+    }
+    case "narrate":
+      return { summary: { state: "in_progress" } };
+    case "summary":
+      return { summary: { state: "done" } };
+    case "inlines": {
+      // Prefer the landed counts the inlines stage recorded;
+      // fall back to the attempted count only when the stage
+      // never populated them (older resume paths).
+      const counts = state.inlinePostCounts;
+      const attempted = counts
+        ? counts.attempted
+        : (state.review?.inlineComments || []).length;
+      if (attempted === 0) {
+        return { inlines: { state: "done", detail: "none" } };
+      }
+      const posted = counts ? counts.posted : attempted;
+      const skipped = counts ? counts.skipped : 0;
+      const detail =
+        posted === attempted
+          ? `${posted} posted`
+          : `${posted}/${attempted} posted${skipped > 0 ? `, ${skipped} skipped` : ""}`;
+      return { inlines: { state: "done", detail } };
+    }
+    default:
+      // meta-review, ste-lint-*, cleanup: no checklist row of
+      // their own (cleanup is post-review housekeeping).
+      return {};
+  }
+}
+
+// updateChecklistForStage fires the checklist PATCH for a
+// completed stage. Fire-and-forget: the comment update must
+// never sit on the review's critical path (the same contract
+// as the dashboard postStage hook). updateStatusChecklist
+// swallows its own errors and no-ops in reaction mode.
+function updateChecklistForStage(
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+  stageId: string,
+): void {
+  const updates = checklistUpdatesForStage(ctx, state, stageId);
+  if (Object.keys(updates).length === 0) return;
+  void updateStatusChecklist(
+    ctx,
+    { octokit: state.octokit ?? null, log: deps.log, errlog: deps.errlog },
+    updates,
+  );
 }
 
 type WalkStagesConfig = {
@@ -462,6 +630,9 @@ export async function runStages(
     onPass: async (stage) => {
       state.passed = state.passed || [];
       if (!state.passed.includes(stage.id)) state.passed.push(stage.id);
+      // Fire-and-forget checklist update — the status comment's
+      // task list moves as stages pass (see checklistUpdatesForStage).
+      updateChecklistForStage(ctx, deps, state, stage.id);
       await onStagePassed(stage.id, state);
     },
   });
@@ -497,6 +668,9 @@ export async function runSubWorkflow(
           (state.sub[macroId] as string[]).push(stage.id);
         }
       }
+      // Fire-and-forget checklist update for the sniff
+      // sub-workflow stages (dispatch, kill-filter, narrate, …).
+      updateChecklistForStage(ctx, deps, state, stage.id);
     },
   });
 }
@@ -753,10 +927,18 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   if (!state.review || !state.octokit) {
     throw new Error("inlinesStage: missing review or octokit (gate should have caught this)");
   }
-  await postInlineComments(state.octokit, state.review.inlineComments, ctx, {
+  const result = await postInlineComments(state.octokit, state.review.inlineComments, ctx, {
     log: deps.log,
     errlog: deps.errlog,
   });
+  // The checklist's "Post inline findings" row renders from what
+  // actually landed, not the attempted count — duplicates are
+  // skipped and individual posts can fail without failing the run.
+  state.inlinePostCounts = {
+    posted: result.posted,
+    skipped: result.skipped,
+    attempted: result.attempted,
+  };
 }
 
 async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
@@ -788,6 +970,65 @@ async function cleanupStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: S
 
 // --- sub-stage gate + function -----------------------------------------
 
+async function prNarrativeGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  if (!state.openrouterApiKey) {
+    return { ok: false, reason: "no openrouter api key" };
+  }
+  return { ok: true };
+}
+
+// prNarrativeSubStage implements the BOOP-PR-META grounding
+// lifecycle:
+//   - narrative exists AND authoredAgainstSha === head  → reuse
+//     verbatim (zero LLM cost; classify later short-circuits off
+//     the stored classification)
+//   - narrative exists, head moved                      → amend
+//   - no narrative                                      → author
+// Failure (LLM error, no diff context) is non-fatal: the run
+// proceeds exactly as it did before this stage existed. A corrupt
+// narrative file is treated as absent (readNarrative returns
+// null), which re-authors it.
+async function prNarrativeSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  const metaDir = ctx.prMetaDir;
+  if (!metaDir) return;
+  const prior = await readNarrative(metaDir);
+  if (prior && prior.authoredAgainstSha === ctx.prHeadSha) {
+    state.prNarrative = prior;
+    deps.log("pr-narrative", "reused narrative (head unchanged)", {
+      authoredAgainstSha: prior.authoredAgainstSha.slice(0, 12),
+      chars: prior.text.length,
+      hasClassification: !!prior.classification,
+    });
+  } else {
+    const mode = prior ? "amend" : "author";
+    try {
+      const result = await generateNarrative(ctx, deps, prior);
+      if (!result) {
+        deps.log("pr-narrative", `${mode} failed (no diff context or empty reply); proceeding without narrative`);
+        return;
+      }
+      // Carry the stored classification forward on amend; it is
+      // still the routing decision for the PR as a whole.
+      if (result.mode === "amended" && prior?.classification) {
+        result.narrative.classification = prior.classification;
+      }
+      result.narrative.reviewId = ctx.reviewId ?? undefined;
+      await writeNarrative(metaDir, result.narrative);
+      state.prNarrative = result.narrative;
+      deps.log("pr-narrative", `narrative ${result.mode}`, {
+        authoredAgainstSha: result.narrative.authoredAgainstSha.slice(0, 12),
+        chars: result.narrative.text.length,
+      });
+    } catch (err) {
+      deps.log("pr-narrative", `${mode} threw; proceeding without narrative`, {
+        err: String(err instanceof Error ? err.message : err),
+      });
+      return;
+    }
+  }
+  ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative);
+}
+
 async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
   if (!state.openrouterApiKey) {
     return { ok: false, reason: "no openrouter api key" };
@@ -797,7 +1038,10 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 
 async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const gen = overrides.generateWalkthrough || defaultGenerateWalkthrough;
-  const { walkthrough, telemetry } = await gen(ctx, deps);
+  // BOOP-315: the walkthrough's SDK call streams to
+  // streams/<runId>/walkthrough/ when the run has an artifact
+  // dir (deps.streamsDir + deps.runId); a no-op otherwise.
+  const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
   state.walkthrough = walkthrough;
   state.walkthroughTelemetry = telemetry;
   deps.log("walkthrough", "walkthrough generated", {
@@ -814,12 +1058,66 @@ async function classifyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateR
 }
 
 async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  // BOOP-PR-META short-circuit: when the narrative is fresh
+  // (authored against the current head SHA) and already carries
+  // a classification, reuse it. Classification is a routing
+  // decision that only changes when the code does; re-running it
+  // per re-review would burn an LLM call and risk flipping the
+  // expert panel between reviews of identical code. "Classify
+  // only once" per head SHA.
+  const narrative = state.prNarrative;
+  if (
+    narrative?.classification &&
+    narrative.authoredAgainstSha === ctx.prHeadSha
+  ) {
+    const classification = narrative.classification;
+    state.classification = classification;
+    state.classifierDegraded =
+      classification.degraded === true ||
+      classification.type === "unknown" ||
+      classification.confidence === "low";
+    deps.log("classify", "reused classification from narrative", {
+      type: classification.type,
+      confidence: classification.confidence,
+      degraded: state.classifierDegraded,
+    });
+    return;
+  }
   const classifyFn = overrides.classify || defaultClassify;
-  const classification = await classifyFn(ctx, deps);
+  // BOOP-315: classify's SDK call streams to streams/<runId>/classify/.
+  const classification = await classifyFn(ctx, withStreamSink(deps, "classify"));
   state.classification = classification;
+  // Persist the classification into the narrative's frontmatter
+  // when the narrative exists but predates it (authored earlier
+  // this run, or a legacy narrative). Next review at this head
+  // short-circuits off the stored value.
+  if (narrative && !narrative.classification && ctx.prMetaDir) {
+    narrative.classification = classification;
+    try {
+      await writeNarrative(ctx.prMetaDir, narrative);
+    } catch (err) {
+      deps.log("classify", "narrative classification write-back failed (non-fatal)", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+    }
+  }
+  // Degraded-coverage flag: a low-confidence classification
+  // means the dispatch ran the light fallback panel (the
+  // unknown-type default pool — the two cheapest lenses).
+  // The narrate sub-stage reads this to add a coverage gap
+  // and cap review confidence at "medium", so a review that
+  // never saw the deep lens never reads as a confident
+  // approval (extension of the QUB-1 contract from failed
+  // experts to a failed classifier).
+  state.classifierDegraded =
+    classification.degraded === true ||
+    classification.type === "unknown" ||
+    classification.confidence === "low";
   deps.log("classify", "classified PR", {
     type: classification.type,
     confidence: classification.confidence,
+    ranked: classification.ranked ?? null,
+    degraded: state.classifierDegraded,
   });
 }
 
@@ -834,6 +1132,7 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
   deps.log("dispatch", "picked experts", { names });
   const shared = {
     classification: state.classification,
+    ranked: state.classification?.ranked,
     walkthrough: state.walkthrough,
     findings: [],
   };
@@ -967,40 +1266,167 @@ async function metaReviewGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 
 async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const metaReviewFn = overrides.metaReview || defaultMetaReview;
-  const review = await metaReviewFn(
-    state.findings || [],
-    state.classification || { type: "unknown", confidence: "low" },
-    ctx,
-    deps,
-  );
-  const reDispatch = Array.isArray(review.reDispatch) ? review.reDispatch : [];
-  if (reDispatch.length === 0) {
-    deps.log("meta-review", "no re-pass requested", {
-      findings: (state.findings || []).length,
-    });
-    return;
+  const validateFn = overrides.validateFindings || defaultValidateFindings;
+  const passes = Math.max(1, ctx.metaReviewPasses ?? 2);
+  const validateOn = ctx.validateEnabled !== false && !overrides.metaReview;
+  const reDispatchedAll = new Set<string>();
+  let totalRejected = 0;
+  let totalRevised = 0;
+
+  // Challenge → refine loop. Each pass:
+  //   1. challenge: the validator issues per-finding verdicts
+  //      (confirmed / rejected / revised). Fail-forward: any
+  //      validator failure confirms everything and the loop
+  //      exits on the next "nothing changed" check.
+  //   2. apply: rejected findings move to state.rejectedFindings
+  //      (never reach the narrator); revised severities fold in.
+  //   3. refine: when pass 1 of N rejected or revised findings,
+  //      the affected experts get one bounded re-pass (the
+  //      pre-loop meta-review contract) and their findings
+  //      merge in before the next challenge.
+  // After the pass budget is spent the loop exits with
+  // whatever survived — the run always posts a review.
+  for (let pass = 1; pass <= passes; pass++) {
+    const findings = state.findings || [];
+    // Validator on + no findings → nothing to challenge. The
+    // validator-off path keeps the pre-loop contract (the
+    // meta-review override runs even on an empty list) so the
+    // QUB-96 override hooks stay honoured.
+    if (validateOn && findings.length === 0) break;
+    if (validateOn) {
+      // BOOP-315: the validator's SDK call streams to
+      // streams/<runId>/validator/.
+      const verdicts = await validateFn(findings, ctx, withStreamSink(deps, "validator"));
+      const result = applyVerdicts(findings, verdicts);
+      state.findings = result.kept;
+      if (result.rejected.length > 0) {
+        // De-dupe by id: a refine re-pass can re-produce a
+        // finding id the earlier pass already rejected; the
+        // audit trail keeps one rejected entry per id.
+        const priorIds = new Set(
+          (state.rejectedFindings || []).map((f) => f?.id).filter(Boolean),
+        );
+        const fresh = result.rejected.filter((f) => !priorIds.has(f?.id));
+        if (fresh.length > 0) {
+          state.rejectedFindings = [
+            ...(state.rejectedFindings || []),
+            ...fresh,
+          ];
+        }
+      }
+      totalRejected += result.rejected.length;
+      totalRevised += result.revised;
+      deps.log("meta-review", "challenge pass applied", {
+        pass,
+        confirmed: result.kept.length,
+        rejected: result.rejected.length,
+        revised: result.revised,
+      });
+      if (result.rejected.length === 0 && result.revised === 0) {
+        // Nothing changed — the findings stood up to the
+        // challenge. Approve and exit.
+        deps.log("meta-review", "findings approved by challenge pass", { pass });
+        break;
+      }
+      if (pass === passes) break;
+      // Refine: one bounded re-pass of the experts whose
+      // findings the validator rejected or revised, then
+      // the next challenge pass judges the merged set.
+      const affected = [
+        ...new Set(
+          [
+            ...result.rejected.map((f) => f.expert),
+            ...(result.revised > 0
+              ? (result.kept || [])
+                  .filter((f) => (f.body || "").includes("severity revised by challenge pass"))
+                  .map((f) => f.expert)
+              : []),
+          ].filter(Boolean),
+        ),
+      ].filter((name) => Object.prototype.hasOwnProperty.call(EXPERT_POOL, name));
+      if (affected.length === 0) break;
+      const reRun = (await (overrides.runExperts || runExperts)(affected, ctx, deps, {
+        classification: state.classification,
+        ranked: state.classification?.ranked,
+      })) as
+        | { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] }
+        | State["findings"]
+        | undefined;
+      const newFindings = Array.isArray(reRun) ? reRun : (reRun?.findings || []);
+      const newLensRows = Array.isArray(reRun) ? [] : (reRun?.lensTelemetry || []);
+      state.findings = mergeByExpert(
+        state.findings || [],
+        newFindings,
+        new Set(affected),
+      );
+      const affectedSet = new Set(affected);
+      const keptLens = (state.lensTelemetry || []).filter(
+        (l) => !affectedSet.has(l.lens),
+      );
+      state.lensTelemetry = [...keptLens, ...newLensRows];
+      for (const name of affected) reDispatchedAll.add(name);
+      deps.log("meta-review", "refine re-pass merged", {
+        pass,
+        affected,
+        total: state.findings.length,
+      });
+    } else {
+      // Validator disabled (BOOP_VALIDATE_ENABLED=0): the
+      // pre-loop behaviour — one optional meta-review
+      // re-pass, no challenge. Bounded to the pass budget
+      // for symmetry; in practice it fires once.
+      const review = await metaReviewFn(
+        findings,
+        state.classification || { type: "unknown", confidence: "low" },
+        ctx,
+        deps,
+      );
+      const reDispatch = Array.isArray(review.reDispatch) ? review.reDispatch : [];
+      if (reDispatch.length === 0) {
+        deps.log("meta-review", "no re-pass requested", {
+          findings: findings.length,
+        });
+        break;
+      }
+      deps.log("meta-review", "re-dispatching experts", { reDispatch });
+      const run = overrides.runExperts || runExperts;
+      const reRun = (await run(reDispatch, ctx, deps, {
+        classification: state.classification,
+        ranked: state.classification?.ranked,
+      })) as { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] } | State["findings"] | undefined;
+      const newFindings = Array.isArray(reRun) ? reRun : (reRun?.findings || []);
+      const newLensRows = Array.isArray(reRun) ? [] : (reRun?.lensTelemetry || []);
+      state.findings = mergeByExpert(
+        state.findings || [],
+        newFindings,
+        new Set(reDispatch),
+      );
+      const reDispatchSet = new Set(reDispatch);
+      const keptLens = (state.lensTelemetry || []).filter(
+        (l) => !reDispatchSet.has(l.lens),
+      );
+      state.lensTelemetry = [...keptLens, ...newLensRows];
+      for (const name of reDispatch) reDispatchedAll.add(name);
+      deps.log("meta-review", "re-pass merged", {
+        reDispatched: reDispatch,
+        total: state.findings.length,
+        lensRows: state.lensTelemetry.length,
+      });
+      break;
+    }
   }
-  deps.log("meta-review", "re-dispatching experts", { reDispatch });
-  const run = overrides.runExperts || runExperts;
-  const reRun = (await run(reDispatch, ctx, deps, {
-    classification: state.classification,
-  })) as { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] } | State["findings"] | undefined;
-  const newFindings = Array.isArray(reRun) ? reRun : (reRun?.findings || []);
-  const newLensRows = Array.isArray(reRun) ? [] : (reRun?.lensTelemetry || []);
-  state.findings = mergeByExpert(
-    state.findings || [],
-    newFindings,
-    new Set(reDispatch),
-  );
-  const reDispatchSet = new Set(reDispatch);
-  const keptLens = (state.lensTelemetry || []).filter(
-    (l) => !reDispatchSet.has(l.lens),
-  );
-  state.lensTelemetry = [...keptLens, ...newLensRows];
-  deps.log("meta-review", "re-pass merged", {
-    reDispatched: reDispatch,
-    total: state.findings.length,
-    lensRows: state.lensTelemetry.length,
+  state.metaReviewSummary = {
+    passes: passes,
+    reDispatched: [...reDispatchedAll],
+    rejected: totalRejected,
+    revised: totalRevised,
+  };
+  deps.log("meta-review", "loop finished", {
+    passes: passes,
+    reDispatched: reDispatchedAll.size,
+    rejected: totalRejected,
+    revised: totalRevised,
+    total: (state.findings || []).length,
   });
 }
 
@@ -1024,7 +1450,28 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     state.failedExperts && state.failedExperts.length > 0
       ? ({ ...deps, failedExperts: state.failedExperts } as Deps)
       : deps;
-  const coverageGaps = walkthroughCoverageGaps(ctx, depsForNarrate);
+  // BOOP-315: the narrator's SDK call streams to
+  // streams/<runId>/narrate/. Applies to every narrator path
+  // below (override, default, placeholder) since they all read
+  // the sink off deps.
+  const narrateDeps = withStreamSink(depsForNarrate, "narrate");
+  const coverageGaps = [...walkthroughCoverageGaps(ctx, narrateDeps)];
+  // Degraded classifier → tell the author the panel was the
+  // fallback light pool. Without this, a review that ran
+  // design-pattern + readability instead of the deep lens
+  // reads as a full-coverage approval (the 2026-09-08 local
+  // run: classify aborted, the panel collapsed, and the
+  // summary still posted confidence "high").
+  if (state.classifierDegraded) {
+    const panel = (state.lensTelemetry || [])
+      .map((l) => l.lens)
+      .filter(Boolean)
+      .join(", ");
+    coverageGaps.push(
+      `classifier failed; the review ran the fallback expert panel` +
+        ` (${panel || "none dispatched"}) — deeper lenses did not run`,
+    );
+  }
   // Mirror the computed gaps on state so the artifact writer
   // (and any future consumer of finalState) sees what the
   // narrator was told. The boop-210-5 retro: the in-run
@@ -1052,24 +1499,38 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const availableTests = state.setupManifest
     ? availableTestsMessage(state.setupManifest)
     : "";
-  const narrateCtx: Ctx = priorBlock || coverageGaps.length > 0 || walkthroughIsPlaceholder || availableTests
-    ? {
-        ...ctx,
-        priorFindingsBlock: priorBlock,
-        coverageGaps,
-        walkthroughIsPlaceholder,
-        availableTests,
-      }
-    : ctx;
-  if (typeof overrides.runOpenCodeSkill === "function") {
-    const skillFn = overrides.runOpenCodeSkill;
+  // CRITICAL: the narrate ctx must carry the walkthrough, the
+  // findings, and the dispatched skill list. Pre-2026-09 this
+  // ctx never did — buildBoopPrompt saw an empty
+  // ctx.walkthrough, flipped to single-LLM mode, and inlined
+  // ALL lens files while the experts' findings never reached
+  // the narrator at all (the 2026-09-08 runs: 94,624-byte
+  // narrator prompt = SKILL + persona + 7 lenses, zero
+  // walkthrough, zero findings — the narrator silently
+  // re-reviewed the diff itself). Always spread; never mutate
+  // the shared ctx.
+  const dispatchedSkills = (state.lensTelemetry || [])
+    .map((l) => l.lens)
+    .filter(Boolean);
+  const narrateCtx: Ctx = {
+    ...ctx,
+    walkthrough: state.walkthrough || "",
+    findings: state.findings || [],
+    dispatchedSkills,
+    priorFindingsBlock: priorBlock,
+    coverageGaps,
+    walkthroughIsPlaceholder,
+    availableTests,
+  };
+  if (typeof overrides.runNarrator === "function") {
+    const skillFn = overrides.runNarrator;
     state.review = await skillFn(
       state.openrouterApiKey || "",
       narrateCtx,
-      depsForNarrate,
+      narrateDeps,
     );
   } else if (typeof overrides.narrate === "function") {
-    state.review = await overrides.narrate(findings, narrateCtx, depsForNarrate);
+    state.review = await overrides.narrate(findings, narrateCtx, narrateDeps);
   } else if (findings.length === 0) {
     const failedExpertCount = state.failedExperts?.length ?? 0;
     deps.log("narrate", "placeholder used (0 findings)", {
@@ -1090,7 +1551,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       walkthrough,
       walkthroughIsPlaceholder,
       narrateCtx,
-      depsForNarrate,
+      narrateDeps,
     );
   } else {
     // Durable-review path. The narrator's SDK call can fail
@@ -1137,10 +1598,10 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     //      alongside a summary that names the failure
     //      mode and a low confidence rating.
     try {
-      state.review = await defaultRunOpenCodeSkill(
+      state.review = await defaultRunNarrator(
         state.openrouterApiKey || "",
         narrateCtx,
-        depsForNarrate,
+        narrateDeps,
       );
       const returned = state.review;
       if (returned && (returned.parseError || !returned.summary)) {
@@ -1195,7 +1656,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   const review = state.review;
   if (!review) {
     // The narrate stage always assigns state.review (placeholder,
-    // defaultRunOpenCodeSkill, or buildNarratorFailureReview). If
+    // defaultRunNarrator, or buildNarratorFailureReview). If
     // we land here something upstream bypassed those paths — bail
     // with a parseFailed so the runner refuses to post a half-baked
     // summary.
@@ -1210,6 +1671,18 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   );
   if (reconciliation.summary !== review.summary) {
     state.review = { ...review, summary: reconciliation.summary };
+  }
+  // Degraded-classifier confidence cap. The narrator posted
+  // before knowing the panel was the fallback light pool;
+  // demote a high rating to medium so the author reads the
+  // review at its real coverage. "low" stays "low" (failed
+  // experts / narrator failure paths already set it).
+  if (state.classifierDegraded && state.review.confidence === "high") {
+    state.review = { ...state.review, confidence: "medium" };
+    deps.log("narrate", "confidence capped (classifier degraded)", {
+      from: "high",
+      to: "medium",
+    });
   }
   deps.log("narrate", "narrator returned", {
     summaryBytes: state.review?.summary ? state.review.summary.length : 0,
@@ -1344,7 +1817,10 @@ async function steLintPolisherSubStage(
     typeof overrides.runSteLint === "function"
       ? overrides.runSteLint
       : defaultRunSteLint;
-  const result = await runSteLintFn(review, ctx, deps);
+  // BOOP-315: every polisher iteration's SDK call appends to
+  // streams/<runId>/ste-polisher/ (the loop runs inside
+  // ste-lint-runner; it inherits the sink through deps).
+  const result = await runSteLintFn(review, ctx, withStreamSink(deps, "ste-polisher"));
   // Always replace state.review when the loop improved it.
   // The runner keeps the best version seen, so even on
   // budget exhaustion state.review may improve.

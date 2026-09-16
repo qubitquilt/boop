@@ -43,9 +43,9 @@ Each has bounded retry. Each is individually resumable.
 | `inlines`   | _(silent)_ | Post the inline comments. |
 | `cleanup`   | _(silent)_ | Resolve / minimize prior Boop artifacts on re-reviews. |
 
-`runOpenCodeSkill` in the macro `sniff` stage is no longer a single
+`runNarrator` in the macro `sniff` stage is no longer a single
 LLM call; it is the sub-workflow executor (the `narrate` sub-stage
-that calls `runOpenCodeSkill` for the boop prompt). The "review"
+that calls `runNarrator` for the boop prompt). The "review"
 status line is posted once at the start of the macro `sniff` stage
 and covers the whole sub-workflow (so the user-visible surface stays
 the same; see QUB-93).
@@ -60,7 +60,7 @@ the same; see QUB-93).
 | `meta-review` | A meta-reviewer LLM call that scans the findings for things that "stick out as potentially wrong" (false positives, contradictions, missing context). If anything sticks out, dispatch a re-pass of the specific experts that produced those findings. The re-pass is **bounded to one re-pass per run**; meta-review cannot re-loop. |
 | `narrate`     | Once meta-review is satisfied, a narrative-writer LLM call produces a single cohesive summary + the inline-comment set from the (possibly re-reviewed) findings. |
 | `ste-lint-mechanical` | Mechanical pass: runs `lib/ste-lint.ts` against the narrator's draft and records the drift count. No LLM call. Always runs when a review was produced; silently skipped on parse-failed reviews (the macro summary stage still rejects with the canonical reason). |
-| `ste-lint-polisher`  | Adaptive loop that drives a dedicated STE polisher agent (`skills/boop/agents/ste-polisher.md`) until the drift count drops to or below `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two consecutive iterations without improvement), or the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted. The polisher's prompt is narrow — the draft + a surface-scoped violation list. On budget exhaustion the runner keeps the best version seen, not necessarily the last. Skipped entirely when `BOOP_STE_LINT_ENABLED=0`. |
+| `ste-lint-polisher`  | Adaptive loop that drives a dedicated STE polisher agent (`skills/boop/agents/ste-polisher.md`) until the drift count drops to or below `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two consecutive iterations without improvement), two consecutive iterations fail (SDK abort / timeout / parse error — the consecutive-failure stop), the polisher signals no improvement, or the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted. The polisher's prompt is narrow — the draft + a surface-scoped violation list. The loop is best-effort: every stop path returns the best version seen (the input draft when nothing improved), never a failure — a partially polished review ships rather than burning the budget on a model that stopped returning usable output. Skipped entirely when `BOOP_STE_LINT_ENABLED=0`. |
 
 The bounded re-pass is the cost-control knob. Worst-case expert
 cost is `2 * (initial + re-pass for some subset)`. Wall time stays
@@ -192,7 +192,7 @@ and the existing test suite passes end-to-end at every step.
    `apps/runner/src/lib/workflow.ts` exports the macro list and the
    executor. The `sniff` macro-stage is a thin wrapper around the
    sub-workflow (initially a single-step sub-workflow that calls the
-   current `runOpenCodeSkill` — same behavior as before).
+   current `runNarrator` — same behavior as before).
 3. **QUB-90 — add gates.** Each macro stage gets a gate that checks
    its output. Gate failures are logged and surface in the status
    thread. No behavior change on the happy path; the new code path

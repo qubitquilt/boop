@@ -15,7 +15,7 @@ later tickets depend on earlier ones.
   per-Job HMAC tokens + per-tenant PVC + Lease serialisation.
   See `docs/operations.md` for the BOOP-216 Lease runbook.
 - **Landed:** BOOP-240 (`10014c6`). Path-based webhook
-  routing wave: per-tenant `/webhook/{slug>` entry point
+  routing wave: per-tenant `/webhook/{slug}` entry point
   with slug-first HMAC verify (no legacy fallback), Traefik
   `IngressRoute` controller emitting one `boop-webhook-<slug>`
   CR per tenant, legacy coexistence at `/webhook/legacy` for
@@ -23,7 +23,7 @@ later tickets depend on earlier ones.
 - **Landed:** BOOP-241 (`a60e19f`). Per-tenant GitHub App
   onboarding wave: `installation` /
   `installation_repositories` events land on the same
-  `/webhook/{slug>` path, encrypt the per-tenant App
+  `/webhook/{slug}` path, encrypt the per-tenant App
   credentials via KMS, run `OnboardTenantRepo` for each
   repo, upsert the admin `tenant_memberships` row, and
   reply with `X-Boop-Session-Setup: <jwt>` carrying a 24h
@@ -139,8 +139,14 @@ later tickets depend on earlier ones.
   rate-limit-after-validation + `claimJobSlot`-before-submit
   + `errBuildJobSpec`→400 concerns without re-introducing
   them in the other).
-- **Open (in stack order):** BOOP-275 → 292.
-- **Future (not in this stack):** BOOP-300, 301, 302, 303, 304.
+- **Open (in stack order):** BOOP-220, 221, 222, 230, 231,
+  275 → 292.
+- **Future (not in this stack):** BOOP-300, 301, 302, 303,
+  304, 305, 306, 307, 308, 309, 310, 311 (305 covers runner
+  LLM-call retries — classifier empty-text and
+  expert-failure fallbacks; from the 2026-09-04 review-all
+  audit. 306 → 311 come from the 2026-09-09 OpenRouter SDK
+  audit — see the Future work section).
 
 ## Stack order
 
@@ -205,7 +211,24 @@ BOOP-301  prebuilt Ruby toolchain + image signing + SBOM
 BOOP-302  multi-cluster rollout + per-cluster KMS
 BOOP-303  templated TL;DR fallback for narrator failures
 BOOP-304  build-time URL liveness check for toolchain pins
+BOOP-305  runner: LLM-call retries (classifier empty-text + expert-failure fallbacks)
+BOOP-306  runner: aggregate usage + true step count via getUsage()
+BOOP-307  runner: SDK-native retries (delete manual 402/429/5xx loop)
+BOOP-308  runner: SDK-native call simplifications in sdk.ts
+BOOP-309  runner: prompt caching via promptCacheKey
+BOOP-310  runner: OpenRouter module hygiene (dead code + stale comments)
+BOOP-311  runner: agent SDK 0.11 upgrade + per-tool hardening
 ```
+
+BOOP-305 covers runner LLM-call retries — classifier
+empty-text and expert-failure fallbacks; from the 2026-09-04
+review-all audit.
+
+BOOP-306 → 311 come from the 2026-09-09 OpenRouter SDK audit
+(`@openrouter/agent` 0.9.0 + `@openrouter/sdk` 0.13.7 verified
+against the installed tarballs). Suggested order: 306 → 307 →
+310 → 308 → 309 → 311; 306/307 fix telemetry accuracy and retry
+correctness, the rest adopt SDK built-ins over hand-rolled code.
 
 ## Conventions
 

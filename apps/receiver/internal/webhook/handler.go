@@ -153,8 +153,8 @@ type Config struct {
 	// OPENROUTER_APP_CATEGORIES. The runner's sdk.ts reads
 	// them via buildAppIdentity and passes the populated
 	// subset to new OpenRouter({...}) so every outbound
-	// call carries the BoopPr HTTP-Referer / X-Title /
-	// X-App-Categories headers. Empty values are preserved
+ 	// call carries the BoopPr HTTP-Referer /
+ 	// X-OpenRouter-Title / X-OpenRouter-Categories headers. Empty values are preserved
 	// (no override) so a half-configured cluster does not
 	// ship a blank header — the runner's buildAppIdentity
 	// drops them.

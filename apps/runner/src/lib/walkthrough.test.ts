@@ -239,11 +239,10 @@ test("generateWalkthrough passes a non-empty model to callOpenRouter (QUB-117)",
   assert.equal(calls[0].opts.model, "minimax/minimax-m3");
 });
 
-// QUB-117: a prefixed model id (the openrouter/<id> form
-// opencode used internally before QUB-98) must be stripped
-// before reaching callOpenRouter. The single-LLM path uses
-// the same stripOpenRouterPrefix helper; the walkthrough
-// must match.
+// A prefixed model id (the openrouter/<id> form operators and
+// the receiver sometimes forward) must be stripped before
+// reaching callOpenRouter. The single-LLM path uses the same
+// stripOpenRouterPrefix helper; the walkthrough must match.
 test("generateWalkthrough strips the openrouter/ prefix from ctx.openrouterModel (QUB-117)", async () => {
   const { calls, fn } = recordingCallOpenRouter([
     { text: "## What the PR does\n\n- bullet 1\n- bullet 2" },

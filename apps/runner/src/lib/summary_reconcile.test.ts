@@ -356,3 +356,181 @@ test("reconcileSummary: mixed (some inlines tagged, some positional) works", () 
   assert.equal(report.rowsPatched, 3);
   assert.equal(report.rowsPatchedNoInline, 0);
 });
+
+test("reconcileSummary: synthesizes rows from inlines when every narrator row was dropped", () => {
+  // 2026-09-04 review-all, PR 23772 signature: the narrator's
+  // only row (Q1 — an invented prefix) was dropped by the id
+  // lookup, the table rendered empty, and the inline comment
+  // posted anyway. The reconciler must backfill the table from
+  // the inline so the posted summary does not carry an empty
+  // Findings section.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| Q1 | ℹ️ Info | `lib/jobs/ingest.go:42` | queue depth unchecked |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "lib/jobs/ingest.go",
+      line: 42,
+      body: "Is the queue depth checked before the read?",
+      // The narrator's invented prefix carried onto the inline
+      // (the boop-210-5 tagging contract). Q is not a canonical
+      // prefix, so the row keeps the Q1 id with the Info tier.
+      findingId: "Q1",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  // The row comes back: same id (unknown prefix → Info tier),
+  // inline's own path:line, body flattened into the Summary cell.
+  assert.match(
+    out,
+    /\| Q1 \| ℹ️ Info \| `lib\/jobs\/ingest\.go:42` \| Is the queue depth checked before the read\? \|/,
+  );
+  assert.equal(report.rowsDropped, 1);
+  assert.equal(report.rowsSynthesized, 1);
+});
+
+test("reconcileSummary: synthesized row maps a tagged inline to its canonical tier", () => {
+  // A findingId-tagged inline resolves to the canonical
+  // finding's tier, not Info. The narrator row is out of
+  // range (B9), so the table kept nothing and the backfill
+  // runs; the inline's B1 tag maps to the canonical first
+  // blocking finding.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B9 | 🔴 Blocking | `` | narrator invented this |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "zero sentinel", findingId: "B1" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(
+    out,
+    /\| B1 \| 🔴 Blocking \| `apps\/receiver\/internal\/store\/installations\.go:191` \| zero sentinel \|/,
+  );
+  assert.equal(report.rowsSynthesized, 1);
+});
+
+test("reconcileSummary: synthesizes a table under ## Findings when the narrator emitted none", () => {
+  // 2026-09-04 review-all, PR 23964 signature: 8 inline comments
+  // posted, zero table rows in the summary (no table at all).
+  const summary = [
+    "## TL;DR",
+    "",
+    "The PR swaps the cache key to a material hash.",
+    "",
+    "## Findings",
+    "",
+    "## Non-Issues (explicitly verified)",
+    "",
+    "- Verified the hash covers every slot.",
+  ].join("\n");
+  const inlines = [
+    { path: "lib/cache/key.ts", line: 12, body: "hash input misses the locale field", findingId: "F1" },
+    { path: "lib/cache/key.ts", line: 30, body: "Q: is the old key still read anywhere?" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  // F1 resolves to the canonical first follow-up → Follow-up tier.
+  assert.match(
+    out,
+    /\| F1 \| 🟡 Follow-up \| `lib\/cache\/key\.ts:12` \| hash input misses the locale field \|/,
+  );
+  // The untagged inline goes through buildInlineIndex's
+  // position-based fallback (same contract the table-patching
+  // path uses): emit order maps to canonical tier order, so it
+  // lands on B1 → Blocking tier.
+  assert.match(
+    out,
+    /\| B1 \| 🔴 Blocking \| `lib\/cache\/key\.ts:30` \| Q: is the old key still read anywhere\? \|/,
+  );
+  // The table sits between the heading and the next section.
+  assert.match(out, /## Findings\n\n\| ID \| Tier \| File : Line \| Summary \|/);
+  assert.match(out, /\|----\|------\|--------------\|---------\|\n\| F1 /);
+  assert.equal(report.rowsSynthesized, 2);
+  // The prose sections are untouched.
+  assert.match(out, /## Non-Issues \(explicitly verified\)/);
+});
+
+test("reconcileSummary: does not synthesize when the table kept at least one row", () => {
+  // 2026-09-04 review-all, PR 24003 signature: 4 rows seen,
+  // 3 dropped, 1 kept, 4 inlines posted. The table survived
+  // with a row, so the backfill must stay out of the way.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "| F2 | 🟡 Follow-up | `lib/other.ts:9` | narrator invented this |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "magic number", findingId: "F1" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \| `apps\/receiver\/internal\/store\/installations\.go:184` \|/);
+  assert.doesNotMatch(out, /I1/);
+  assert.equal(report.rowsSynthesized, 0);
+});
+
+test("reconcileSummary: synthesis caps long inline bodies in the Summary cell", () => {
+  const summary = ["## Findings", "", ...TABLE_HEADER].join("\n");
+  const longBody = "x".repeat(300);
+  const inlines = [
+    { path: "lib/a.ts", line: 1, body: longBody, findingId: "F1" },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(out, /x{119}…/);
+  assert.doesNotMatch(out, /x{120}/);
+});
+
+test("reconcileSummary: synthesis escapes pipes in inline bodies", () => {
+  // A body containing an unescaped pipe would split the
+  // synthesized row's cell structure. The runner escapes pipes
+  // so the row stays a valid 4-cell GFM row.
+  const summary = ["## Findings", "", ...TABLE_HEADER].join("\n");
+  const inlines = [
+    { path: "lib/a.ts", line: 1, body: "use `a | b` here", findingId: "F1" },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  const rowLine = out.split("\n").find((l) => l.includes("lib/a.ts:1"));
+  assert.ok(rowLine, "synthesized row present");
+  // Exactly 4 unescaped pipes (the row's cell separators,
+  // including the leading/trailing ones) — the body's pipe is
+  // escaped to \|, so splitting on unescaped pipes yields
+  // 4-cell structure.
+  assert.equal(rowLine.replace(/\\\|/g, "").split("|").length, 6);
+  assert.match(rowLine, /use `a \\\| b` here/);
+});
+
+test("reconcileSummary: separator-less empty table gets the separator synthesized", () => {
+  // The walk anticipates a table header without a `|---|` row.
+  // When every row of such a table drops, the synthesized rows
+  // must arrive with the canonical separator — bare header +
+  // data rows render as plain text, not a table.
+  const summary = [
+    "## Findings",
+    "",
+    "| ID   | Tier            | File : Line                                       | Summary |",
+    "| Q1 | ℹ️ Info | `lib/jobs/ingest.go:42` | queue depth unchecked |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "lib/jobs/ingest.go",
+      line: 42,
+      body: "Is the queue depth checked before the read?",
+      findingId: "Q1",
+    },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(
+    out,
+    /\| ID   \| Tier            \| File : Line +\| Summary \|\n\|----\|------\|--------------\|---------\|\n\| Q1 \| ℹ️ Info \|/,
+  );
+});

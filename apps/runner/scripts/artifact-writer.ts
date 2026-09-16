@@ -20,7 +20,15 @@
 //   diff/files-changed.json       — list of changed paths
 //   diff/snippets/<path>          — post-diff file content (only for files ≤ cap)
 //   prometheus-snapshot.txt       — boop_* metrics plain-text dump
+//   streams/<runId>/<stage>/      — per-stage SDK event streams
+//                                   (<stage>.jsonl raw events,
+//                                   <stage>.summary.md digest,
+//                                   meta.json) written by the
+//                                   runner when BOOP_STREAMS_DIR
+//                                   is set (BOOP-315)
 //   artifact.manifest.json        — file index of the artifact
+//                                   (carries a `streams` block
+//                                   when any stage streamed)
 //
 // What is NOT captured: the codebase itself. Only changed
 // surface (per-file post-diff content for small files) plus the
@@ -30,6 +38,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { serializeExpertFailure } from "../src/lib/openrouter/sdk.ts";
 import type {
   ArtifactRecorder,
   ArtifactSummary,
@@ -90,11 +99,16 @@ export type ArtifactMeta = {
   // already surfaces these in the body; the artifact gives
   // the same data without re-running.
   expertFailures?: Array<{ name: string; err: unknown }>;
-  // Q3 2026 in-flight dispatch snapshot path. When set,
-  // the artifact writer copies the snapshot file to
-  // <outDir>/expert-progress.json so an operator can
-  // inspect which experts completed mid-dispatch.
-  dispatchSnapshotPath?: string;
+   // Q3 2026 in-flight dispatch snapshot path. When set,
+   // the artifact writer copies the snapshot file to
+   // <outDir>/expert-progress.json so an operator can
+   // inspect which experts completed mid-dispatch.
+   dispatchSnapshotPath?: string;
+  // BOOP-PR-META provenance: the head SHA the grounding
+  // narrative was authored/amended against (when the run was
+  // narrative-grounded). Recorded in manifest.json so an
+  // artifact is auditable against the narrative base it used.
+  narrativeSha?: string | null;
   // Output dir (so the manifest is self-describing)
   outDir: string;
   // Run id (randomUUID from run())
@@ -334,23 +348,37 @@ export async function writeArtifact(
   // string the SDK returned. The placeholder summary
   // already surfaces these in the body; the artifact gives
   // the same data without re-running.
+  //
+  // BOOP-313: two-file split. `expert-failures.json` stays
+  // the lightweight dashboard-facing summary (additive
+  // fields only — backward compatible with the pre-BOOP-313
+  // shape). `expert-failures-detail.json` carries the full
+  // structured payload from serializeExpertFailure:
+  // statusCode, contentType, body (≤2 KB), raw (≤4 KB),
+  // durationMs, stackDetail, retryAfterMs. The dashboard
+  // reads the summary file; an operator chasing a failure
+  // opens the detail file.
   if (
     Array.isArray(meta.expertFailures) &&
     meta.expertFailures.length > 0
   ) {
+    const summaries = meta.expertFailures.map((f) => ({
+      name: f?.name || "(unnamed)",
+      error:
+        f?.err instanceof Error
+          ? { message: f.err.message, name: f.err.name }
+          : String(f?.err ?? "(unknown)"),
+    }));
     await writeJson(
       path.join(outDir, "expert-failures.json"),
-      meta.expertFailures.map((f) => ({
-        name: f?.name || "(unnamed)",
-        // Serialize the error so the artifact is JSON-readable.
-        // Errors carry a non-enumerable message + stack; capture
-        // both into the artifact but keep the JSON shape
-        // machine-readable.
-        error:
-          f?.err instanceof Error
-            ? { message: f.err.message, name: f.err.name }
-            : String(f?.err ?? "(unknown)"),
-      })),
+      summaries,
+    );
+    const details = meta.expertFailures.map((f) =>
+      serializeExpertFailure(f?.name || "(unnamed)", f?.err),
+    );
+    await writeJson(
+      path.join(outDir, "expert-failures-detail.json"),
+      details,
     );
   }
 
@@ -412,13 +440,123 @@ export async function writeArtifact(
 
   // artifact.manifest.json — index of every file we wrote.
   const files = await listArtifactFiles(outDir);
+  // BOOP-315: the streams block. Walked from disk (not threaded
+  // through meta) so it is accurate even when the runner crashed
+  // mid-stage: whatever stream files landed is what gets
+  // reported. Omitted entirely when no stage streamed.
+  const streams = await buildStreamsManifest(outDir);
   await writeJson(path.join(outDir, "artifact.manifest.json"), {
     schema: "boop-artifact/v1",
     generatedAt: new Date().toISOString(),
     rootPath: path.relative(process.cwd(), outDir) || ".",
     fileCount: files.length,
     files: files.map((f) => path.relative(outDir, f)),
+    ...(streams ? { streams } : {}),
   });
+}
+
+// buildStreamsManifest walks <outDir>/streams/<runId>/<stage>/
+// and renders the manifest's streams block (BOOP-315):
+//   { dir: "streams/<runId>/", stages: [{ stage, events, bytes,
+//     summaryBytes, summaryTruncated?, overCap? }] }
+//
+// Per-stage stats come from the sink's meta.json when present
+// (authoritative, includes the soft-warning flags); the fallback
+// re-derives events/bytes from the files so a run killed between
+// the last event and the sink close still reports the stage.
+// Returns null when the streams root is absent or no stage has a
+// JSONL file.
+export type StreamsManifest = {
+  dir: string;
+  stages: Array<{
+    stage: string;
+    events: number;
+    bytes: number;
+    summaryBytes: number;
+    summaryTruncated?: boolean;
+    overCap?: boolean;
+    error?: string;
+  }>;
+};
+
+export async function buildStreamsManifest(
+  outDir: string,
+): Promise<StreamsManifest | null> {
+  const streamsRoot = path.join(outDir, "streams");
+  let runIds: string[] = [];
+  try {
+    const entries = await fs.readdir(streamsRoot, { withFileTypes: true });
+    runIds = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return null;
+  }
+  const stages: StreamsManifest["stages"] = [];
+  for (const runId of runIds) {
+    const runDir = path.join(streamsRoot, runId);
+    let stageDirs: string[] = [];
+    try {
+      const entries = await fs.readdir(runDir, { withFileTypes: true });
+      stageDirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+    } catch {
+      continue;
+    }
+    for (const stage of stageDirs.sort()) {
+      const stageDir = path.join(runDir, stage);
+      const jsonl = path.join(stageDir, `${stage}.jsonl`);
+      let stat: { size: number } | null = null;
+      try {
+        stat = await fs.stat(jsonl);
+      } catch {
+        continue;
+      }
+      // meta.json is the sink's own record — prefer it.
+      try {
+        const raw = await fs.readFile(path.join(stageDir, "meta.json"), "utf8");
+        const meta = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8")) as Partial<StreamsManifest["stages"][number]>;
+        if (
+          typeof meta.events === "number" &&
+          typeof meta.bytes === "number" &&
+          typeof meta.summaryBytes === "number"
+        ) {
+          stages.push({
+            stage,
+            events: meta.events,
+            bytes: meta.bytes,
+            summaryBytes: meta.summaryBytes,
+            ...(meta.summaryTruncated ? { summaryTruncated: true } : {}),
+            ...(meta.overCap ? { overCap: true } : {}),
+            ...(typeof meta.error === "string" ? { error: meta.error } : {}),
+          });
+          continue;
+        }
+      } catch {
+        // Missing/corrupt meta — fall through to the scan.
+      }
+      // Fallback: count JSONL lines + stat the summary. A torn
+      // final line (hard kill mid-write) still counts as a line —
+      // close enough for the manifest's purposes.
+      let events = 0;
+      try {
+        const raw = await fs.readFile(jsonl, "utf8");
+        events = raw.split("\n").filter((l) => l.trim().length > 0).length;
+      } catch {
+        events = 0;
+      }
+      let summaryBytes = 0;
+      try {
+        const st = await fs.stat(path.join(stageDir, `${stage}.summary.md`));
+        summaryBytes = st.size;
+      } catch {
+        summaryBytes = 0;
+      }
+      stages.push({ stage, events, bytes: stat.size, summaryBytes });
+    }
+  }
+  if (stages.length === 0) return null;
+  return {
+    dir: `streams/${runIds[0] ?? ""}/`,
+    stages,
+  };
 }
 
 function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown {
@@ -431,6 +569,9 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
       model: meta.model,
       toolsEnabled: meta.toolsEnabled,
       reviewId: meta.reviewId,
+      // BOOP-PR-META provenance (null when the run was not
+      // narrative-grounded).
+      narrativeSha: meta.narrativeSha ?? null,
     },
     pr: {
       owner: meta.prOwner,
@@ -656,4 +797,50 @@ async function listArtifactFiles(outDir: string): Promise<string[]> {
   await walk(outDir, "");
   out.sort();
   return out;
+}
+
+// The files every completed writeArtifact call must leave on
+// disk. run.jsonl / timing.json / expert-failures.json are
+// conditional (empty runLog / stage list / no failures skip
+// them), so they stay out of the core set. The 2026-09-04
+// artifact audit: 6 of 18 review runs left an empty output
+// dir — the run died (timeout SIGKILL, or a throw between dir
+// creation and the first write) with no on-disk trace of the
+// review, and "[review] artifact written to ..." printed on a
+// dir that held nothing. writeArtifact now verifies after the
+// second pass so an incomplete artifact is named, not silent.
+export const CORE_ARTIFACT_FILES = [
+  "manifest.json",
+  "summary.md",
+  "inlines.json",
+  "findings.json",
+  "kill-filter.json",
+  "coverage.json",
+  "telemetry.json",
+  "artifact.manifest.json",
+] as const;
+
+export type ArtifactVerification = {
+  missing: string[];
+  empty: string[];
+};
+
+// verifyArtifact stats every core artifact file in outDir and
+// reports the ones that are missing or zero bytes. Read-only —
+// never repairs, never throws for a missing file (a fully
+// absent outDir yields every file in `missing`).
+export async function verifyArtifact(
+  outDir: string,
+): Promise<ArtifactVerification> {
+  const missing: string[] = [];
+  const empty: string[] = [];
+  for (const name of CORE_ARTIFACT_FILES) {
+    try {
+      const st = await fs.stat(path.join(outDir, name));
+      if (!st.isFile() || st.size === 0) empty.push(name);
+    } catch {
+      missing.push(name);
+    }
+  }
+  return { missing, empty };
 }

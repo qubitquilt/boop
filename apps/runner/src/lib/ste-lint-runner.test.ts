@@ -258,32 +258,91 @@ test("runSteLint respects the iteration budget and returns the best review", asy
   }
 });
 
-test("runSteLint keeps iterating until the budget when every iteration fails (no phantom plateau)", async () => {
-  // Every iteration's reply fails to parse; the loop must
-  // run through the full budget and return the input review
-  // unchanged. A failed iteration is not a "polisher tried
-  // and didn't improve" signal — it's "we don't know what
-  // the polisher would have done" — so it must not count
-  // toward the plateau counter. Pre-fix the loop exited at
-  // 2 iterations on a phantom plateau (the boop-214-v2-10
-  // incident: every polisher call aborted; the loop used 2
-  // of 3 iterations and never retried).
+test("runSteLint stops after 2 consecutive failed iterations and ships the input review", async () => {
+  // Policy change (2026-09-04 review-all audit): every polisher
+  // call failing twice in a row means the model is not producing
+  // usable output for this run, so the loop stops early instead
+  // of burning the full budget. The 2026-09-04 batch saw 46
+  // aborted calls across 12 runs, 7 of which retried to the full
+  // budget for zero improvement. Failed iterations still do not
+  // count toward the plateau counter (the boop-214-v2-10
+  // distinction) — they count toward this separate stop. The
+  // returned review is the input (best version seen), so the run
+  // still publishes an unpolished draft rather than failing.
   const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
   const broken = "this is not a valid structured block at all";
   const deps = fakeDeps({
     callOpenRouter: callOpenRouterReturning([broken, broken, broken]),
   });
   const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
-  // All 3 iterations ran (no phantom plateau). Each one
-  // failed to parse and is recorded in telemetry.
-  assert.equal(result.iterations, 3, `expected full-budget run, got ${result.iterations}`);
+  // Iterations 1 and 2 failed consecutively; the loop stopped
+  // before iteration 3.
+  assert.equal(result.iterations, 2, `expected 2-iteration stop, got ${result.iterations}`);
   assert.equal(result.review.summary, DIRTY_REVIEW.summary);
-  // Every iteration is flagged parseFailed so the dashboard
+  // Every ran iteration is flagged parseFailed so the dashboard
   // can graph "polisher transient failures" separately from
   // "polisher tried and didn't improve".
   for (const it of result.telemetry) {
     assert.equal(it.parseFailed, true);
   }
+});
+
+// BOOP-316: a review with drift > POLISHER_SMALL_DRIFT so the
+// transient-failure logic below exercises the FULL iteration
+// budget (small-drift drafts are capped at 2 iterations — use
+// DIRTY_REVIEW for those tests).
+const DIRTY_REVIEW_3 = parseReviewOutput(
+  "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It's a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes. " +
+    "Don't ship it without the flag; the exit code won't lie.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Don't do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===",
+);
+
+test("runSteLint keeps iterating when failures do not repeat consecutively", async () => {
+  // The failure stop needs TWO consecutive failures. A single
+  // failure followed by a success resets the counter, so one
+  // transient OpenRouter blip never shortens the loop
+  // (preserving the boop-214-v2-10 fix's intent for transient
+  // failures). Threshold -1 keeps the loop from breaking on the
+  // threshold; plateau needs two no-improvement iterations.
+  // Uses a drift-3 review so the BOOP-316 small-drift budget cap
+  // does not bind — this test exercises the full-budget path.
+  const ctx = fakeCtx({ steMaxDrift: -1, steMaxIterations: 5 });
+  const cleanRewrite =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It is a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Do not do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([
+      "this is broken",
+      cleanRewrite,
+      "this is broken",
+      cleanRewrite,
+      "this is broken",
+    ]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW_3, ctx, deps);
+  // Iter 1: broken (failure=1). Iter 2: success (failure=0,
+  // drift 2->0, plateau=0 — an improvement). Iter 3: broken
+  // (failure=1). Iter 4: success (failure=0, plateau=1, equal
+  // drift). Iter 5: broken (failure=1). Budget exhausted.
+  assert.equal(result.iterations, 5, `expected full budget, got ${result.iterations}`);
+  assert.equal(result.finalDrift, 0);
+  assert.equal(result.review.summary.includes("It is a small fix"), true);
 });
 
 test("runSteLint returns the improved version after a non-improving iteration", async () => {
@@ -396,8 +455,11 @@ test("runSteLint returns the best version seen, not the last version", async () 
       regressedRewrite,
     ]),
   });
-  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
-  // Iter 1: drift 2 -> 0 (best, but -1 threshold means we
+  // DIRTY_REVIEW_3 (drift 3) so the BOOP-316 small-drift budget cap
+  // does not bind — this test exercises best-keeping across a
+  // plateau break, which needs 3 iterations.
+  const result = await runSteLint(DIRTY_REVIEW_3, ctx, deps);
+  // Iter 1: drift 3 -> 0 (best, but -1 threshold means we
   // don't break). iter 2: drift 0 -> 1 (regression,
   // plateau=1). iter 3: drift 1 -> 1 (plateau=2, break).
   // The runner must return iter 1.
@@ -415,24 +477,17 @@ test("runSteLint returns the best version seen, not the last version", async () 
   );
 });
 
-test("runSteLint runs the full budget when every iteration's SDK call aborts (boop-214-v2-10)", async () => {
-  // The boop-214-v2-10 incident: every polisher call
-  // returned `AbortError` ("The operation was aborted") and
-  // the loop exited after 2 iterations on a phantom plateau.
-  // Pre-fix the loop treated an SDK throw the same as a
-  // parse failure — "no improvement, plateau+=1" — so two
-  // aborts triggered the plateau break and the input review
-  // was published without using the full budget.
-  //
-  // Post-fix: an iteration that throws is recorded in
-  // telemetry with parseFailed=true, does NOT count toward
-  // the plateau counter, and the loop runs to maxIterations.
-  // The returned review is the input (best version seen =
-  // original draft, since no iteration produced a candidate),
-  // the telemetry flags every iteration as a transient
-  // failure, and the dashboard can graph "polisher transient
-  // failures" separately from "polisher tried and didn't
-  // improve."
+test("runSteLint stops after 2 consecutive SDK aborts (boop-214-v2-10 successor policy)", async () => {
+  // The boop-214-v2-10 incident: every polisher call returned
+  // `AbortError` ("The operation was aborted"). The v2-10 fix
+  // made failed iterations retry to the full budget; the
+  // 2026-09-04 review-all audit showed that policy burning
+  // 5 iterations × 60s per run on minimax-m3 (46 aborted calls
+  // across 12 runs, 7 runs zero improvement). The successor
+  // policy: 2 consecutive failures stop the loop, the best
+  // draft seen (the input review when nothing improved) is
+  // returned, and the run publishes unpolished — a partial
+  // result beats a burned budget.
   const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 5 });
   const aborted = Object.assign(new Error("aborted"), { name: "AbortError" });
   const deps = fakeDeps({
@@ -441,17 +496,17 @@ test("runSteLint runs the full budget when every iteration's SDK call aborts (bo
     },
   });
   const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
-  // All 5 iterations ran — the loop used the full budget.
+  // Two aborts in a row stop the loop before iteration 3.
   assert.equal(
     result.iterations,
-    5,
-    `expected full-budget run on every-iteration abort, got ${result.iterations}`,
+    2,
+    `expected 2-iteration stop on consecutive aborts, got ${result.iterations}`,
   );
   // The input review is the best version seen (no
   // successful iteration produced a candidate).
   assert.equal(result.review.summary, DIRTY_REVIEW.summary);
   assert.equal(result.finalDrift, 2);
-  // Every iteration is flagged parseFailed.
+  // Every ran iteration is flagged parseFailed.
   for (const it of result.telemetry) {
     assert.equal(it.parseFailed, true);
     assert.equal(it.noImprovement, false);
@@ -481,4 +536,37 @@ test("runSteLint publishes the input review unchanged on full-budget abort, even
   // something to post.
   assert.ok(result.review);
   assert.equal(result.review.summary, DIRTY_REVIEW.summary);
+});
+test("runSteLint caps small-drift drafts at 2 iterations (BOOP-316)", async () => {
+  // The 2026-09-09 higharc/canon#1 run: drift 2, 4 polisher calls
+  // (one a 60s timeout), loop ended where it started. A draft
+  // starting at ≤ 2 violations now gets 2 attempts regardless of
+  // steMaxIterations — a single-failure iteration plus a
+  // no-improvement iteration must exhaust the budget here, where
+  // the pre-cap logic needed 3 iterations to reach the plateau.
+  const ctx = fakeCtx({ steMaxDrift: -1, steMaxIterations: 5 });
+  const equalDrift =
+    "=== SUMMARY ===\n" +
+    "## Summary\n\n" +
+    "It's a small fix for the runner. The check passes and the " +
+    "test runner cleans up after itself when the run finishes.\n\n" +
+    "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    "src/foo.ts:1: Don't do this.\n" +
+    "=== CONFIDENCE ===\n" +
+    "high\n" +
+    "=== END ===";
+  const deps = fakeDeps({
+    callOpenRouter: callOpenRouterReturning([
+      "this is broken",
+      equalDrift,
+      equalDrift,
+      equalDrift,
+    ]),
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  // Old logic: iter 1 fail, iter 2 no improvement (plateau 1),
+  // iter 3 plateau 2 → 3 iterations. Capped: 2.
+  assert.equal(result.iterations, 2, `expected small-drift budget stop, got ${result.iterations}`);
+  assert.equal(result.finalDrift, 2);
 });

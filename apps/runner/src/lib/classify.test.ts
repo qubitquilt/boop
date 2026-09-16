@@ -6,7 +6,17 @@ import {
   defaultClassify,
   normalizeClassification,
   buildClassifyPrompt,
+  parseClassifyReply,
+  defaultRankedForType,
+  PR_TYPE_DEFAULT_POOLS,
 } from "./classify.ts";
+import {
+  selectSkills,
+} from "./experts.ts";
+import {
+  SKILLS,
+  MAX_DISPATCH_SKILLS,
+} from "./experts/registry.ts";
 
 test("PR_TYPES is a closed vocabulary the dispatcher keys on", () => {
   // Pinned by QUB-94. The dispatch sub-stage (QUB-95) maps
@@ -363,8 +373,61 @@ test("buildClassifyPrompt lists the seven PR-type words verbatim", () => {
   for (const t of PR_TYPES) {
     assert.ok(prompt.includes(t), `prompt missing type: ${t}`);
   }
-  assert.match(prompt, /EXACTLY ONE WORD/);
-  assert.match(prompt, /No prose, no punctuation/);
+  assert.match(prompt, /ONE LINE OF JSON/);
+  assert.match(prompt, /"experts"/);
+  assert.match(prompt, /effort/);
+  assert.match(prompt, /No prose, no markdown fences/);
+});
+
+test("every default ranking resolves to registry skills, capped at 3", () => {
+  // Selection model: the classifier ranks from the long menu;
+  // pickExperts takes the top 3. Every PR-type default ranking
+  // must resolve to real registry skills — a ghost name in a
+  // pool means the classifier could rank a skill the dispatcher
+  // silently drops (the 2026-09-08 run: api-design ranked #1
+  // with no lens file behind it).
+  for (const t of PR_TYPES) {
+    const ranked = defaultRankedForType(t);
+    const selected = selectSkills(ranked.filter((n) => SKILLS[n]));
+    assert.ok(selected.length > 0, `ranking for ${t} selects an empty panel`);
+    assert.ok(
+      selected.length <= MAX_DISPATCH_SKILLS,
+      `ranking for ${t} exceeds the skill cap`,
+    );
+    for (const name of ranked) {
+      assert.ok(SKILLS[name], `pool for ${t} contains ghost skill "${name}"`);
+    }
+  }
+});
+
+test("parseClassifyReply extracts type + ranked skills from a JSON reply", () => {
+  const parsed = parseClassifyReply(
+    '{"type": "bug-fix", "experts": ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"]}',
+  );
+  assert.equal(parsed.type, "bug-fix");
+  assert.deepEqual(parsed.ranked, [
+    "silent-fallbacks",
+    "scenario-walk",
+    "test-gap-taxonomy",
+  ]);
+});
+
+test("parseClassifyReply snaps fuzzy skill names and drops unknown ones", () => {
+  const parsed = parseClassifyReply(
+    '{"type": "feature", "experts": ["Silent Fallbacks", "unhandledfailures", "made-up-lens", "naming-clarity"]}',
+  );
+  assert.equal(parsed.type, "feature");
+  assert.deepEqual(parsed.ranked, [
+    "silent-fallbacks",
+    "unhandled-failures",
+    "naming-clarity",
+  ]);
+});
+
+test("parseClassifyReply falls back to a bare type word (pre-ranked format)", () => {
+  const parsed = parseClassifyReply("refactor");
+  assert.equal(parsed.type, "refactor");
+  assert.equal(parsed.ranked, null);
 });
 
 test("normalizeClassification maps known types verbatim", () => {
@@ -398,4 +461,81 @@ test("normalizeClassification falls back to 'unknown' on garbage", () => {
   assert.equal(normalizeClassification(null), "unknown");
   assert.equal(normalizeClassification(undefined), "unknown");
   assert.equal(normalizeClassification(42), "unknown");
+});
+
+test("defaultClassify marks the classification degraded on every fallback path", async () => {
+  // Degraded = the dispatch ran (or will run) the light
+  // fallback panel. The narrate stage turns this flag into a
+  // coverage gap + a confidence cap, so every fallback path
+  // (no model, git failure, LLM error, empty reply, unknown
+  // type) must carry it.
+  const classifyCtx = {
+    openrouterModel: "minimax/minimax-m3",
+    prBaseRef: "main",
+    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
+    previousHeadSha: null,
+    reviewNumber: 1,
+    prTitle: "t",
+  };
+  const noModel = await defaultClassify(
+    { ...classifyCtx, openrouterModel: null },
+    { log: () => {} },
+  );
+  assert.equal(noModel.degraded, true);
+
+  const gitFail = await defaultClassify(
+    { ...classifyCtx },
+    {
+      log: () => {},
+      paths: { repoDir: "/work/repo" },
+      execFile: async () => {
+        throw new Error("git died");
+      },
+    },
+  );
+  assert.equal(gitFail.type, "unknown");
+  assert.equal(gitFail.degraded, true);
+
+  const llmFail = await defaultClassify(
+    { ...classifyCtx },
+    {
+      log: () => {},
+      paths: { repoDir: "/work/repo" },
+      execFile: async () => ({ stdout: "a.ts\n" }),
+      callOpenRouter: async () => {
+        throw new Error("aborted");
+      },
+    },
+  );
+  assert.equal(llmFail.degraded, true);
+});
+
+test("defaultClassify passes low reasoning effort on the classify call", async () => {
+  // The classifier must not let a reasoning model burn its
+  // 30s budget on thinking tokens. Capture the deps the
+  // wrapper receives and assert the reasoning control.
+  let captured = null;
+  const result = await defaultClassify(
+    {
+      openrouterModel: "minimax/minimax-m3",
+      prBaseRef: "main",
+      prHeadSha: "0123456789abcdef0123456789abcdef01234567",
+      previousHeadSha: null,
+      reviewNumber: 1,
+      prTitle: "fix(runner): write credential helper store file",
+    },
+    {
+      log: () => {},
+      paths: { repoDir: "/work/repo" },
+      execFile: async () => ({ stdout: "a.ts\n" }),
+      callOpenRouter: async (_prompt, callDeps) => {
+        captured = callDeps;
+        return { text: "bug-fix" };
+      },
+    },
+  );
+  assert.deepEqual(captured?.reasoning, { effort: "low", exclude: true });
+  assert.equal(captured?.timeoutMs, 30_000);
+  assert.equal(result.type, "bug-fix");
+  assert.equal(result.degraded, false);
 });

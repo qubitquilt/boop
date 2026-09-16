@@ -52,7 +52,7 @@ const (
 	tenantRepoVolume          = "tenant-repo"
 	privateKeyMountPath       = "/secrets/github-app-private-key"
 	openrouterKeyMountPath    = "/secrets/openrouter-api-key"
-	runnerConfigMountPath     = "/home/opencode/.config/opencode"
+	runnerConfigMountPath     = "/home/runner/.config/runner"
 	workMountPath             = "/work"
 	tmpMountPath              = "/tmp"
 	boopRunnerConfigConfigMap = "boop-runner-config"
@@ -67,11 +67,9 @@ const (
 	secretFileMode int32 = 0o400
 
 	// Job timing knobs. The runner has a 25-min hard kill on
-	// the OpenRouter SDK call (see OPENCODE_TIMEOUT_MS in
-	// apps/runner/src/lib/config.mjs; the constant name is
-	// preserved from the opencode era for dashboards that key
-	// off the 25-min budget), leaving 5 min of headroom against
-	// the 30-min active deadline.
+	// the OpenRouter SDK call (see RUNNER_CALL_TIMEOUT_MS in
+	// apps/runner/src/lib/config.ts), leaving 5 min of
+	// headroom against the 30-min active deadline.
 	jobTTLSeconds = 3600
 	// jobBackoffLimit is 0 (QUB-102). Combined with RestartPolicy
 	// Never, a single pod failure ends the Job in `Failed` state
@@ -326,7 +324,11 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// change because the kubelet compares the
 							// resolved manifest digest, not the tag.
 							ImagePullPolicy: corev1.PullIfNotPresent,
-							Env:             reviewJobEnvVars(v, jobToken),
+							// BOOP-215: tenant PVC env vars are appended
+							// inside reviewJobEnvVars so the env
+							// block stays auditable in one place;
+							// see reviewJobEnvVars below.
+							Env: reviewJobEnvVars(v, jobToken),
 							SecurityContext: contSec,
 							Resources: corev1.ResourceRequirements{
 								Requests: corev1.ResourceList{
@@ -379,24 +381,19 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							VolumeSource: corev1.VolumeSource{
 								ConfigMap: &corev1.ConfigMapVolumeSource{
 									LocalObjectReference: corev1.LocalObjectReference{Name: boopRunnerConfigConfigMap},
-									Items: []corev1.KeyToPath{
-										// QUB-98: the opencode.json key is
-										// gone from the ConfigMap. The
-										// runner reads its model name from
-										// OPENROUTER_MODEL (a Job env var)
-										// and calls the OpenRouter SDK
+									Items: append([]corev1.KeyToPath{
+										// The runner reads its model name from OPENROUTER_MODEL
+										// (a Job env var) and calls the OpenRouter SDK
 										// in-process.
 										{Key: "skill-boop", Path: "skills/boop/SKILL.md"},
-										{Key: "skill-boop-agent-code-quality", Path: "skills/boop/agents/review-code-quality.md"},
-										{Key: "skill-boop-agent-design-pattern", Path: "skills/boop/agents/review-design-pattern.md"},
-										{Key: "skill-boop-agent-error-handling", Path: "skills/boop/agents/review-error-handling.md"},
-										{Key: "skill-boop-agent-readability", Path: "skills/boop/agents/review-readability.md"},
-										{Key: "skill-boop-agent-solid-principles", Path: "skills/boop/agents/review-solid-principles.md"},
-										{Key: "skill-boop-agent-test-quality", Path: "skills/boop/agents/review-test-quality.md"},
-										{Key: "skill-boop-agent-deep", Path: "skills/boop/agents/review-deep.md"},
 										{Key: "skill-boop-agent-ste-polisher", Path: "skills/boop/agents/ste-polisher.md"},
 										{Key: "skill-boop-resource-persona", Path: "skills/boop/resources/persona.md"},
-									},
+										// Review-skill catalog: generated
+										// by apps/runner/scripts/gen-skill-
+										// index.ts (one ConfigMap key per
+										// skill file under skills/boop/
+										// review/). See skillvolumes_gen.go.
+									}, boopReviewSkillItems...),
 								},
 							},
 						},

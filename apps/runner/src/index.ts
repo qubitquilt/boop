@@ -202,7 +202,10 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   }
 
   const ctx: Ctx = loadConfig(env);
-  ctx.reviewId = randomUUID();
+  // BOOP-315: the caller may pin the run id (the local review CLI
+  // mints one up-front so the artifact manifest and the stream
+  // dirs reference the same id); a fresh UUID otherwise.
+  ctx.reviewId = env.BOOP_REVIEW_ID || randomUUID();
   const log = makeLogger(ctx);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
 
@@ -247,8 +250,24 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     // an operator's BOOP_*_TIMEOUT_MS change reaches every
     // call site without the per-call wiring chasing it.
     stepCap: ctx.stepCap,
-    timeoutMs: ctx.opencodeTimeoutMs,
+    timeoutMs: ctx.runnerCallTimeoutMs,
     rtk: rtkAdapter,
+    // BOOP-309: per-Job prompt-cache key. workflow stages
+    // spread `...deps` into their callOpenRouter args, so
+    // setting this once on the runtime deps gives every
+    // dispatch stage (walkthrough, classify, expert,
+    // narrator, ste polisher, validator) the same cache
+    // prefix. Operators disable caching with
+    // BOOP_OPENROUTER_PROMPT_CACHE_KEY="" on the Job.
+    promptCacheKey: `boop-${ctx.jobName ?? "ad-hoc"}`,
+    // BOOP-315: run id + stream root. When BOOP_STREAMS_DIR is
+    // set (the local review CLI points it at
+    // <outDir>/streams/<reviewId>), every dispatch stage's SDK
+    // call streams its raw events + summary digest there.
+    // Unset on production K8s runs today — the sinks disable
+    // themselves and nothing is written.
+    runId: ctx.reviewId,
+    ...(env.BOOP_STREAMS_DIR ? { streamsDir: env.BOOP_STREAMS_DIR } : {}),
   };
   // Wire the default STE polisher loop into overrides so
   // tests can inject a stub the same way they override

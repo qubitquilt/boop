@@ -54,6 +54,7 @@ export {
   postFinalReaction,
   postReview,
   postInlineComments,
+  updateStatusChecklist,
 } from "./github/comments.ts";
 
 export {

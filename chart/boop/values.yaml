@@ -101,7 +101,8 @@ backup:
 openrouterModel: minimax/minimax-m3
 
 # OpenRouter app identity. The @openrouter/sdk sends these as
-# the HTTP-Referer / X-Title / X-App-Categories headers on
+# the HTTP-Referer / X-OpenRouter-Title / X-OpenRouter-Categories
+# headers on
 # every outbound call so OpenRouter's marketplace / app-rankings
 # surface lists the calls under "BoopPr". All three are optional;
 # an empty value drops the corresponding header (the runner's
@@ -110,7 +111,10 @@ openrouterModel: minimax/minimax-m3
 # per-cluster for forks / mirrors.
 openrouterHttpReferer: "https://qubitquilt.dev/boop"
 openrouterAppTitle: "BoopPr"
-openrouterAppCategories: "Developer tools"
+# Lowercase, hyphen-separated, from OpenRouter's recognized
+# category list (max 2 per request); unrecognized values are
+# dropped silently.
+openrouterAppCategories: "cloud-agent"
 
 # Bot login. The receiver sets this on its env so future
 # comment-deletion / cross-bot reconciliation knows which
