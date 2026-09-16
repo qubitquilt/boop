@@ -34,6 +34,17 @@ import {
 // ModelResult throws. This mirrors `@openrouter/agent`'s
 // internal `throw result.error` on a non-ok `betaResponsesSend`
 // (see node_modules/@openrouter/agent/esm/lib/model-result.js).
+// Abortable-fake budget: the longest waitForAbort polls a
+// captured signal before giving up. Every abortable test's
+// timeoutMs ceiling must stay well below this (current
+// consumers: 5ms and 20ms; the production default
+// RUNNER_CALL_TIMEOUT_MS is 25min and never reaches the fake).
+// A ceiling at or above the deadline makes the helper throw a
+// plain Error instead of AbortError, which the abort
+// classification in orchestrator.ts / sdk.ts does not
+// recognise as a timeout.
+const ABORT_WAIT_DEADLINE_MS = 1000;
+
 function makeFakeCallModel({
   text,
   response,
@@ -71,27 +82,33 @@ function makeFakeCallModel({
             .join("")
         : resolvedResponse?.output?.[0]?.content?.[0]?.text) ??
       "hello from the model";
-    // waitForAbort resolves on the next abort signal fire. We
-    // poll `signal.aborted` rather than attach an `abort`
-    // listener because attaching `addEventListener('abort', …)`
-    // to a Node 22 `AbortSignal.timeout()` signal causes the
-    // Node 22 + `--experimental-strip-types` test runner to
-    // mark the test `cancelledByParent` ("Promise resolution is
-    // still pending but the event loop has already resolved"),
-    // which then cascades to every queued sibling subtest
-    // (Q3 2026 CI incident: 97 tests cascaded-cancelled).
-    // The polling loop is bounded at 1s — well above the test's
-    // abort ceiling — so a signal that never fires surfaces as
-    // a normal test failure rather than another cancelledByParent
-    // scenario. Production code never reaches this fake; the
-    // real agent SDK uses `throwIfAborted()` and the
-    // SDK-native `signal.throwIfAborted()`-driven loop, which
-    // Node's test runner handles correctly.
+    // waitForAbort rejects with AbortError once the captured
+    // signal aborts. We poll `signal.aborted` rather than attach
+    // an `abort` listener because attaching
+    // `addEventListener('abort', …)` to a Node 22
+    // `AbortSignal.timeout()` signal causes the Node 22 +
+    // `--experimental-strip-types` test runner to mark the test
+    // `cancelledByParent` ("Promise resolution is still pending
+    // but the event loop has already resolved"), which then
+    // cascades to every queued sibling subtest (Q3 2026 CI
+    // incident: 97 tests cascaded-cancelled). The poll is
+    // bounded at ABORT_WAIT_DEADLINE_MS so a never-aborting
+    // signal surfaces as an ordinary test failure rather than
+    // another hang. Abortable tests must keep their timeoutMs
+    // ceiling well below that deadline — at or above it this
+    // helper throws the deadline Error (name "Error", not
+    // "AbortError") and the caller's abort-classification
+    // predicate fails with a misleading shape. Production code
+    // never reaches this fake; the real agent SDK uses
+    // `throwIfAborted()`, which Node's test runner handles
+    // correctly.
     const waitForAbort = async (signal) => {
-      const deadline = Date.now() + 1000;
+      const deadline = Date.now() + ABORT_WAIT_DEADLINE_MS;
       while (!signal.aborted) {
         if (Date.now() >= deadline) {
-          throw new Error("waitForAbort: signal never aborted within 1s");
+          throw new Error(
+            `waitForAbort: signal never aborted within ${ABORT_WAIT_DEADLINE_MS}ms (abortable tests must keep timeoutMs well below this ceiling)`,
+          );
         }
         await new Promise((r) => setTimeout(r, 1));
       }
