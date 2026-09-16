@@ -96,12 +96,18 @@ function makeFakeCallModel({
     // signal surfaces as an ordinary test failure rather than
     // another hang. Abortable tests must keep their timeoutMs
     // ceiling well below that deadline — at or above it this
-    // helper throws the deadline Error (name "Error", not
-    // "AbortError") and the caller's abort-classification
-    // predicate fails with a misleading shape. Production code
-    // never reaches this fake; the real agent SDK uses
-    // `throwIfAborted()`, which Node's test runner handles
-    // correctly.
+    // helper throws the deadline Error (name "Error", not in
+    // `ABORT_ERROR_NAMES`) and the caller's abort-classification
+    // predicate misses with a misleading shape. Production code
+    // never reaches this fake. The real abort path goes through
+    // the vendor's @openrouter/agent SDK, which surfaces the
+    // `AbortSignal.timeout()` reason as `RequestTimeoutError`
+    // (verified in @openrouter/sdk/esm/lib/sdks.js:211-215,
+    // wrapping a native `TimeoutError` DOMException) — the
+    // runner's `isAbortError` helper in sdk.ts accepts all three
+    // shapes (AbortError / TimeoutError / RequestTimeoutError)
+    // so production timeouts reach the orchestrator's
+    // `killed=true` branch unchanged.
     const waitForAbort = async (signal) => {
       const deadline = Date.now() + ABORT_WAIT_DEADLINE_MS;
       while (!signal.aborted) {
@@ -801,6 +807,53 @@ test("callOpenRouter preserves AbortError without wrapping (BOOP-307)", async ()
       typeof err === "object" &&
       err !== null &&
       (err as { name?: unknown }).name === "AbortError",
+  );
+});
+
+test("callOpenRouter preserves RequestTimeoutError without wrapping", async () => {
+  // The vendor's @openrouter/sdk HTTP layer catches the native
+  // TimeoutError DOMException that AbortSignal.timeout() throws
+  // and re-throws it as a typed RequestTimeoutError
+  // (verified in @openrouter/sdk/esm/lib/sdks.js:211-215).
+  // That is the shape production timeouts arrive in — NOT
+  // AbortError — and the runner's isAbortError helper in
+  // sdk.ts accepts it so the orchestrator's killed=true /
+  // timeoutMs=RUNNER_CALL_TIMEOUT_MS branch still fires.
+  // Pin the propagation so a future PR can't regress to
+  // wrapping it as "OpenRouter completion failed (<status>):
+  // Request timed out" and silently miss the timeout
+  // classification.
+  const { fn: callModel } = makeFakeCallModel({
+    error: Object.assign(new Error("Request timed out"), {
+      name: "RequestTimeoutError",
+    }),
+  });
+  await assert.rejects(
+    () => callOpenRouter("p", { ...baseDeps(), callModel }),
+    (err: unknown) =>
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "RequestTimeoutError",
+  );
+});
+
+test("callOpenRouter preserves native TimeoutError without wrapping", async () => {
+  // Node's AbortSignal.timeout() throws a DOMException named
+  // TimeoutError directly when nothing wraps it (the legacy
+  // shape, still surfaced by some SDKs and by raw fetch with
+  // a timeout signal). The runner accepts it via isAbortError
+  // alongside AbortError and RequestTimeoutError so a vendor
+  // that skips the SDK's HTTP wrapper still hits the
+  // orchestrator's timeout branch.
+  const timeoutErr = new Error("The operation was aborted due to timeout");
+  timeoutErr.name = "TimeoutError";
+  const { fn: callModel } = makeFakeCallModel({ error: timeoutErr });
+  await assert.rejects(
+    () => callOpenRouter("p", { ...baseDeps(), callModel }),
+    (err: unknown) =>
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "TimeoutError",
   );
 });
 

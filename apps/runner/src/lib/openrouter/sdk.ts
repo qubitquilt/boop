@@ -410,10 +410,12 @@ const resolvedPromptCacheKey =
       // "OpenRouter completion failed (<status>): <msg>" shape
       // — without this, a 402 from callModel surfaces as a raw
       // PaymentRequiredResponseError and the orchestrator's log
-      // line loses the status-code context. AbortErrors
-      // propagate unchanged so the orchestrator can recognise
-      // the timeout-kill shape.
-      if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
+      // line loses the status-code context. Abort-class errors
+      // (AbortError, TimeoutError, RequestTimeoutError — see
+      // isAbortError) propagate unchanged so the orchestrator can
+      // recognise the timeout-kill shape and fire the
+      // `exceeded X-min timeout` branch.
+      if (isAbortError(err)) {
         throw err;
       }
       throw wrapSdkError(err, startedAt);
@@ -479,7 +481,7 @@ const resolvedPromptCacheKey =
         aggregate = await ru.getUsage();
       }
     } catch (err) {
-      if (err && typeof err === "object" && "name" in err && (err as { name: string }).name === "AbortError") {
+      if (isAbortError(err)) {
         throw err;
       }
       const wrappedErr = wrapSdkError(err, startedAt);
@@ -624,6 +626,43 @@ async function drainResponseStream(
     // Partial stream stands; the sink's meta records the write
     // errors (if any) via writeEvent's own guard.
   }
+}
+
+/**
+ * Recognize every error shape that signals "the SDK call was killed
+ * by an abort signal" so the runner can short-circuit wrapSdkError
+ * and the orchestrator's `killed=true` / `timeoutMs` branch.
+ *
+ * Three shapes exist on the abort path:
+ *   - `AbortError` — Node's manual `AbortController.abort()`.
+ *   - `TimeoutError` — Node's native DOMException thrown when
+ *     `AbortSignal.timeout(ms)` fires (Node 22+).
+ *   - `RequestTimeoutError` — `@openrouter/sdk`'s HTTP wrapper that
+ *     catches the DOMException and rethrows as a typed error
+ *     (verified in @openrouter/sdk/esm/lib/sdks.js:211-215).
+ *
+ * The runner builds `AbortSignal.timeout(timeoutMs)` at sdk.ts:217
+ * so production timeouts arrive as `RequestTimeoutError`. The
+ * pre-fix classification only matched `AbortError`, so a real
+ * timeout was wrapped by wrapSdkError and the orchestrator's
+ * `killed=true` / `timeoutMs=RUNNER_CALL_TIMEOUT_MS` branch never
+ * fired — surfacing as a generic "OpenRouter completion failed"
+ * instead of the "exceeded X-min timeout" the workflow expects.
+ */
+const ABORT_ERROR_NAMES: ReadonlySet<string> = new Set([
+  "AbortError",
+  "TimeoutError",
+  "RequestTimeoutError",
+]);
+
+export function isAbortError(err: unknown): boolean {
+  return (
+    err !== null &&
+    typeof err === "object" &&
+    "name" in err &&
+    typeof (err as { name?: unknown }).name === "string" &&
+    ABORT_ERROR_NAMES.has((err as { name: string }).name)
+  );
 }
 
 function wrapSdkError(err: unknown, startedAt: number): Error & {

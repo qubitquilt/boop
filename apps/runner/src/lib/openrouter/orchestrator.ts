@@ -28,7 +28,7 @@
 import { RUNNER_CALL_TIMEOUT_MS } from "../config.ts";
 import { shortSha } from "../security.ts";
 import { buildAgentTools } from "../tools.ts";
-import { callOpenRouter } from "./sdk.ts";
+import { callOpenRouter, isAbortError } from "./sdk.ts";
 import { buildBoopPrompt } from "./prompt.ts";
 import { parseReviewOutput } from "./parser.ts";
 import { buildTelemetry } from "./telemetry.ts";
@@ -83,7 +83,7 @@ export async function runNarrator(
     });
   } catch (err) {
     const elapsed = Date.now() - startMs;
-    const isAbort = err instanceof Error && err.name === "AbortError";
+    const isAbort = isAbortError(err);
     if (isAbort) {
       killed = true;
       timeoutMs = RUNNER_CALL_TIMEOUT_MS;
