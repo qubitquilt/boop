@@ -727,6 +727,14 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// and stops referencing the path.
 		{Name: "BOOP_GITHUB_APP_PRIVATE_KEY_PATH", Value: privateKeyMountPath},
 		{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: openrouterKeyMountPath},
+		// BOOP_CONFIG_SRC points the runner at the mounted
+		// runner-config ConfigMap. The runner has the same
+		// literal as its built-in default (config.ts:317),
+		// but setting it explicitly makes the pairing a single
+		// decision in this file — no cross-language literal
+		// that a future rename in one place has to remember
+		// to update in the other.
+		{Name: "BOOP_CONFIG_SRC", Value: runnerConfigMountPath},
 		// Dashboard data layer. The BOOP_DASHBOARD_URL is
 		// empty when the operator hasn't opted in
 		// (RUNNER_TOKEN unset); the runner treats the empty
