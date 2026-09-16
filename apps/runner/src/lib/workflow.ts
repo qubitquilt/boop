@@ -430,11 +430,23 @@ export function checklistUpdatesForStage(
       };
     }
     case "prior-findings": {
-      if (ctx.reviewNumber <= 1) {
-        return { prior: { state: "done", detail: "none (first review)" } };
+      // A local first review (reviewNumber=1) still seeds prior
+      // findings from the BOOP_HOME run index when the sub-stage
+      // found them (2026-09-16 retro, action item 1). The row
+      // must agree with what the same run injects into the
+      // comment: when a seeded summary is on state, render the
+      // triage — the "first review" short-circuit only applies
+      // when no seeded summary exists (no prior lookup, or none
+      // found).
+      const priorSummary = state.priorFindingsSummary;
+      if (!priorSummary) {
+        if (ctx.reviewNumber <= 1) {
+          return { prior: { state: "done", detail: "none (first review)" } };
+        }
+        return { prior: { state: "done", detail: "none found" } };
       }
-      const s = state.priorFindingsSummary;
-      if (!s || s.total === 0) {
+      const s = priorSummary;
+      if (s.total === 0) {
         return { prior: { state: "done", detail: "none found" } };
       }
       // Triage mirrors The Enforcer's contract: every prior
@@ -920,13 +932,20 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   // stays null — the block then carries review id, lenses, and
   // the dashboard link only.
   const localMode = !ctx.githubAppId;
-  const bundleDir = deps.streamsDir
-    ? path.dirname(path.dirname(deps.streamsDir))
-    : null;
+  // The K8s-safety guarantee is a code guard, not an env
+  // accident (2026-09-16 review, O2): gate both filesystem
+  // fields on localMode. The env stays unset in production today,
+  // but a deployment that wires stream sinks would otherwise
+  // publish pod-internal absolute paths in a public PR comment —
+  // the same unresolvable-pointer shape retro item 2 fixed.
+  const bundleDir =
+    localMode && deps.streamsDir
+      ? path.dirname(path.dirname(deps.streamsDir))
+      : null;
   const artifacts: ReviewArtifacts = {
     reviewId: ctx.reviewId || null,
     bundleDir,
-    streamsDir: deps.streamsDir || null,
+    streamsDir: localMode ? (deps.streamsDir || null) : null,
     lenses: (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean),
     dashboardUrl: ctx.dashboardUrl || null,
   };
@@ -1265,6 +1284,7 @@ export async function priorFindingsSubStage(
       const seeded = await readPriorFindingsFromMetaDir(
         ctx.prMetaDir,
         ctx.reviewId,
+        ctx.prHeadSha,
         deps.fs,
         deps.log,
       );

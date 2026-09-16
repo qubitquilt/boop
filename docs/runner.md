@@ -84,8 +84,12 @@ Three pieces shape the multi-expert dispatch:
   of one PR re-derive the same findings three times. The stage
   now seeds from the per-PR run index when it exists:
   `$BOOP_HOME/reviews/<org>-<repo>/<pr#>/meta/runs.jsonl` names
-  the previous runs; the newest prior run's
-  `output/findings.json` ledger feeds the same classifier. The
+  the previous runs; the newest prior run with a readable
+  `output/findings.json` ledger feeds the same classifier (one
+  ledger — not the union of all of them, which would resurrect
+  findings the newest review dropped — and rows at the current
+  head SHA are skipped, so re-running an unchanged commit does
+  not seed from itself). The
   index also supplies `PR_PREVIOUS_HEAD_SHA`, which turns the
   classifier's diff check from "skipped" into a real
   fixed/still-open call. Best-effort: a missing index or ledger

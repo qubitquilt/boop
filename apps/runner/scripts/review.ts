@@ -67,6 +67,11 @@ import { fileURLToPath } from "node:url";
 
 import { run } from "../src/index.js";
 import { loadConfig } from "../src/lib/config.ts";
+import {
+  findingsLedgerPath,
+  parseRunIndexRows,
+  type RunIndexRow,
+} from "../src/lib/prior_findings.ts";
 import type { Ctx, Deps, Finding } from "../src/types.ts";
 import {
   makeArtifactRecorder,
@@ -631,6 +636,7 @@ async function main() {
 
   const startedAt = new Date().toISOString();
   let finalState: Awaited<ReturnType<typeof run>> | null = null;
+  let runError: unknown = null;
 
   // Started row (2026-09-16 retro, action item 3): the index gets
   // a row BEFORE the run starts. A run killed mid-flight (OOM,
@@ -679,11 +685,26 @@ async function main() {
     }
     finalState = await run(env, runOverrides);
   } catch (err) {
+    runError = err;
     console.error(`[review] runner failed: ${String(err instanceof Error ? err.message : err)}`);
   }
   const finishedAt = new Date().toISOString();
+  // A thrown run leaves finalState null (the loadConfig pre-flight
+  // the script expects to throw on bad config, or a stage error
+  // with stageMaxAttempts=1). parseFailed alone reads false for
+  // that path, which used to fall through to a "completed" index
+  // row with zero experts — the third exit path collapsed the
+  // started/completed distinction the started row exists to keep
+  // (2026-09-16 review, B2). runThrew joins the failed-row branch.
+  const runThrew = !finalState;
   const parseFailed = !!(finalState && finalState.parseFailed);
-  const failureReason = (finalState && finalState.failureReason) || null;
+  const failureReason =
+    (finalState && finalState.failureReason) ||
+    (runError == null
+      ? null
+      : runError instanceof Error
+        ? runError.message
+        : String(runError));
 
   // Re-derive pieces from the runner's state. The runner
   // returns the State object as of QUB-XXX; populated fields:
@@ -973,7 +994,7 @@ async function main() {
     env.BOOP_DISPATCH_SNAPSHOT_PATH || null,
     finalState,
   );
-  if (parseFailed) {
+  if (parseFailed || runThrew) {
     if (failureReason) {
       console.log(`[review] runner FAILED: ${failureReason}`);
     }
@@ -981,7 +1002,9 @@ async function main() {
     // Record the failed row BEFORE exiting. Pre-fix, the exit
     // fired before postRunBookkeeping, so a parse-failed run
     // left only the "started" row in the index (or nothing, for
-    // pre-started-row runs).
+    // pre-started-row runs). Covers the thrown path too: a run
+    // that never produced a final state must land as "failed",
+    // never as "completed, 0 experts".
     if (prMetaDirForRun) {
       await appendRunIndex(prMetaDirForRun, {
         reviewId,
@@ -989,7 +1012,7 @@ async function main() {
         startedAt,
         finishedAt,
         model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
-        parseFailed: true,
+        parseFailed,
         expertsCompleted: expertCounts.expertsCompleted,
         expertsFailed: expertCounts.expertsFailed,
         status: "failed",
@@ -1027,26 +1050,12 @@ async function main() {
   }
 }
 
-// RunIndexRow is one line of the per-PR meta dir's runs.jsonl.
-// Append-only; failed runs are recorded too (flagged), so "what
-// state did the last attempt leave?" is answerable from disk.
-export type RunIndexRow = {
-  reviewId: string;
-  headSha: string;
-  startedAt: string;
-  // Empty string on a "started" row (the run hasn't finished).
-  finishedAt: string;
-  model: string;
-  parseFailed: boolean;
-  expertsCompleted: number;
-  expertsFailed: number;
-  // "started"  — appended before the runner starts (a crashed
-  //              run leaves exactly one of these, which is the
-  //              crash evidence: 2026-09-16 retro, action item 3).
-  // "completed" / "failed" — the final row. Omitted on rows
-  // written before the status field existed (back-compat).
-  status?: "started" | "completed" | "failed";
-};
+// RunIndexRow lives in src/lib/prior_findings.ts — the single
+// owner of the runs.jsonl on-disk contract. The lib's
+// readPriorFindingsFromMetaDir parses the same file, so the row
+// shape and parser must not be defined twice (2026-09-16 review,
+// F3: the PR added `status` and had to know both call sites).
+export type { RunIndexRow };
 
 // appendRunIndex appends a row to <prMetaDir>/runs.jsonl. Best
 // effort: an index write failure is logged, never fatal — the
@@ -1070,23 +1079,14 @@ export async function appendRunIndex(
 
 // readRunIndexRows reads the per-PR run index. Missing or corrupt
 // file → [] (best effort — callers degrade to pre-index behavior).
+// Line-level parsing is shared with the lib reader
+// (parseRunIndexRows), so the two readers cannot drift.
 async function readRunIndexRows(
   prMetaDir: string,
 ): Promise<Array<RunIndexRow>> {
   try {
     const raw = await fs.readFile(path.join(prMetaDir, "runs.jsonl"), "utf8");
-    return String(raw)
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map((l) => {
-        try {
-          return JSON.parse(l) as RunIndexRow;
-        } catch {
-          return null;
-        }
-      })
-      .filter((r): r is RunIndexRow => !!r && typeof r === "object");
+    return parseRunIndexRows(String(raw));
   } catch {
     return [];
   }
@@ -1100,6 +1100,14 @@ async function readRunIndexRows(
 // expert finished): `completed` includes known-failed names, so
 // the failed names are subtracted. Falls back to the runner's
 // State when the snapshot is unavailable.
+//
+// Crash-and-resume wrinkle (2026-09-16 review, O1): the snapshot
+// carries the `failed` list forward across attempts and a
+// recovered expert (re-run after a failure, or resumed with its
+// findings on file) keeps a stale entry there. A name that
+// resumed successfully — findings or telemetry attributed to it
+// in the snapshot — contributed to this run, so it is neither
+// subtracted from `completed` nor counted as failed.
 async function countExpertsForIndex(
   snapshotPath: string | null,
   finalState: Awaited<ReturnType<typeof run>> | null,
@@ -1122,6 +1130,8 @@ async function countExpertsForIndex(
     const parsed = JSON.parse(String(raw)) as {
       completed?: unknown;
       failed?: unknown;
+      findingsByExpert?: unknown;
+      lensTelemetry?: unknown;
     };
     const completed = Array.isArray(parsed.completed)
       ? parsed.completed.filter((s): s is string => typeof s === "string")
@@ -1129,6 +1139,28 @@ async function countExpertsForIndex(
     const failed = Array.isArray(parsed.failed)
       ? parsed.failed
       : [];
+    const findingsByExpert =
+      parsed.findingsByExpert &&
+      typeof parsed.findingsByExpert === "object"
+        ? (parsed.findingsByExpert as Record<string, unknown>)
+        : {};
+    const lensTelemetry = Array.isArray(parsed.lensTelemetry)
+      ? parsed.lensTelemetry
+      : [];
+    // A failed entry is stale when a later attempt recovered the
+    // expert: the snapshot then carries its findings (per-expert
+    // bucket) or its telemetry row. Names without either did not
+    // resume successfully — they stay failed.
+    const recovered = (name: string): boolean => {
+      const bucket = findingsByExpert[name];
+      if (Array.isArray(bucket) && bucket.length > 0) return true;
+      return lensTelemetry.some(
+        (t) =>
+          t &&
+          typeof t === "object" &&
+          (t as { lens?: unknown }).lens === name,
+      );
+    };
     const failedNames = new Set(
       failed
         .map((f) =>
@@ -1136,7 +1168,8 @@ async function countExpertsForIndex(
             ? ((f as { name: string }).name)
             : "",
         )
-        .filter((n) => n.length > 0),
+        .filter((n) => n.length > 0)
+        .filter((n) => !recovered(n)),
     );
     return {
       expertsCompleted: Math.max(completed.length - failedNames.size, 0),

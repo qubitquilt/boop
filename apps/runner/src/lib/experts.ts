@@ -497,6 +497,23 @@ export async function runExperts(
         expert: name,
         snapshotCompleted: snapshot.completed.length,
       });
+      // The snapshot's failed list is append-only across
+      // attempts, so a name can sit in both `completed` and
+      // `failed` — either it failed in an earlier attempt and
+      // was skipped (no findings, keep the entry: it is the
+      // evidence the contribution is missing), or a later
+      // attempt recovered it and the entry went stale (2026-09-16
+      // review, O1). Findings or telemetry on file prove the
+      // recovery; drop the stale entry so the run index and the
+      // reliability panel don't count a recovered expert as
+      // failed.
+      const recovered =
+        (findingsByExpert[name] || []).length > 0 ||
+        lensTelemetry.some((t) => t.lens === name);
+      if (recovered) {
+        const stale = failed.findIndex((f) => f.name === name);
+        if (stale >= 0) failed.splice(stale, 1);
+      }
       // Reconstruct a "successful" results entry from the
       // snapshot so downstream accounting (counts, telemetry
       // shaping) stays accurate. Use the per-expert
@@ -576,6 +593,11 @@ export async function runExperts(
         }
       }
       completedSet.add(name);
+      // A successful (re-)run supersedes any failed entry the
+      // snapshot carried for this expert — the recovery must
+      // not keep counting as a failure (2026-09-16 review, O1).
+      const staleFail = failed.findIndex((f) => f.name === name);
+      if (staleFail >= 0) failed.splice(staleFail, 1);
       await writeDispatchSnapshot(deps, {
         completed: [...completedSet],
         findings,

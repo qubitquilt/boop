@@ -26,13 +26,13 @@
 
 // DedupeRecordEntry: one canonical finding the narrator merged
 // away (same substance as a surviving finding; the summary table
-// shows one row where the kill-filter output had two). `kept` is
-// the narrator id of the surviving row (B1/F1/…) when exactly one
-// kept row shares the dropped finding's path — the row the merge
-// most likely absorbed it — else null (folded into prose with no
-// mechanical anchor). `method` names how the merge happened so a
-// future deduplicator can be distinguished from the narrator's
-// prose choice.
+// shows one row where the kill-filter output had two). `foldedInto`
+// is the narrator id of the surviving row (B1/F1/…) when exactly
+// one kept row shares the dropped finding's path — the row the
+// merge most likely absorbed it — else null (folded into prose
+// with no mechanical anchor). `method` names how the merge
+// happened so a future deduplicator can be distinguished from the
+// narrator's prose choice.
 export type DedupeRecordEntry = {
   id: string;
   path: string;

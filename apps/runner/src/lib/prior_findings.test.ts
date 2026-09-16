@@ -20,6 +20,7 @@ import {
 } from "./prior_findings.ts";
 
 const CURRENT_REVIEW_ID = "current-run-uuid";
+const CURRENT_HEAD_SHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const PRIOR_SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PRIOR_REVIEW_ID = "prior-run-uuid";
 
@@ -27,6 +28,13 @@ async function makeHome(opts: {
   withIndex?: boolean;
   withLedger?: boolean;
   corruptIndex?: boolean;
+  extraRuns?: Array<{
+    reviewId: string;
+    headSha: string;
+    startedAt: string;
+    posted: Array<Record<string, unknown>>;
+    corruptLedger?: boolean;
+  }>;
 } = {}): Promise<string> {
   const prDir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-prior-"));
   const metaDir = path.join(prDir, "meta");
@@ -35,7 +43,7 @@ async function makeHome(opts: {
     const rows = [
       {
         reviewId: CURRENT_REVIEW_ID,
-        headSha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        headSha: CURRENT_HEAD_SHA,
         startedAt: "2026-09-16T21:07:44.913Z",
         parseFailed: false,
       },
@@ -46,6 +54,14 @@ async function makeHome(opts: {
         parseFailed: false,
       },
     ];
+    for (const r of opts.extraRuns || []) {
+      rows.push({
+        reviewId: r.reviewId,
+        headSha: r.headSha,
+        startedAt: r.startedAt,
+        parseFailed: false,
+      });
+    }
     await fs.writeFile(
       path.join(metaDir, "runs.jsonl"),
       (opts.corruptIndex
@@ -91,6 +107,15 @@ async function makeHome(opts: {
       }),
     );
   }
+  for (const r of opts.extraRuns || []) {
+    const outDir = path.join(prDir, r.headSha, "output");
+    await fs.mkdir(outDir, { recursive: true });
+    if (r.corruptLedger) continue;
+    await fs.writeFile(
+      path.join(outDir, "findings.json"),
+      JSON.stringify({ posted: r.posted, rejected: [] }),
+    );
+  }
   return metaDir;
 }
 
@@ -101,6 +126,7 @@ test("readPriorFindingsFromMetaDir: seeds posted, pathed findings from the newes
   const seeded = await readPriorFindingsFromMetaDir(
     metaDir,
     CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
     fs,
     noopLog,
   );
@@ -124,6 +150,7 @@ test("readPriorFindingsFromMetaDir: skips the current run's own row and rejected
   const seeded = await readPriorFindingsFromMetaDir(
     metaDir,
     CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
     fs,
     noopLog,
   );
@@ -134,17 +161,17 @@ test("readPriorFindingsFromMetaDir: skips the current run's own row and rejected
 test("readPriorFindingsFromMetaDir: missing index or ledger degrades to empty", async () => {
   const noIndex = await makeHome({ withIndex: false });
   assert.deepEqual(
-    await readPriorFindingsFromMetaDir(noIndex, CURRENT_REVIEW_ID, fs, noopLog),
+    await readPriorFindingsFromMetaDir(noIndex, CURRENT_REVIEW_ID, CURRENT_HEAD_SHA, fs, noopLog),
     [],
   );
   const noLedger = await makeHome({ withLedger: false });
   assert.deepEqual(
-    await readPriorFindingsFromMetaDir(noLedger, CURRENT_REVIEW_ID, fs, noopLog),
+    await readPriorFindingsFromMetaDir(noLedger, CURRENT_REVIEW_ID, CURRENT_HEAD_SHA, fs, noopLog),
     [],
   );
   const corrupt = await makeHome({ corruptIndex: true });
   assert.deepEqual(
-    await readPriorFindingsFromMetaDir(corrupt, CURRENT_REVIEW_ID, fs, noopLog),
+    await readPriorFindingsFromMetaDir(corrupt, CURRENT_REVIEW_ID, CURRENT_HEAD_SHA, fs, noopLog),
     [],
   );
 });
@@ -159,6 +186,7 @@ test("classifyPriorFindings: seeded findings classify (not-verifiable without a 
   const seeded = await readPriorFindingsFromMetaDir(
     metaDir,
     CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
     fs,
     noopLog,
   );
@@ -171,4 +199,114 @@ test("classifyPriorFindings: seeded findings classify (not-verifiable without a 
   assert.equal(classified.summary.notVerifiable, 1);
   assert.equal(classified.findings[0].id, "coupling-1s-deadline");
   assert.equal(classified.findings[0].expert, "cross-module-coupling");
+});
+
+// --- newest-ledger contract (2026-09-16 review, B1) ---------------------
+
+test("readPriorFindingsFromMetaDir: a re-run at the same head SHA seeds nothing", async () => {
+  // api-surface-1: the reader used to exclude only the current
+  // reviewId's row, so a local re-run of an unchanged commit
+  // (new reviewId, same headSha) seeded its own earlier attempt's
+  // findings and marked them "still open" — a spurious triage
+  // line on a review where nothing changed. Same-SHA rows are
+  // skipped, matching the script's previousHeadSha filter.
+  const metaDir = await makeHome();
+  const seeded = await readPriorFindingsFromMetaDir(
+    metaDir,
+    "fresh-run-uuid",
+    PRIOR_SHA,
+    fs,
+    noopLog,
+  );
+  assert.deepEqual(seeded, []);
+});
+
+test("readPriorFindingsFromMetaDir: seeds only the newest ledger, never the union", async () => {
+  // sw-seeder-walks-all-prior-ledgers: finding ids are per-run
+  // positional, so unioning every prior ledger resurrected
+  // entries the newest review dropped or rejected. The walk must
+  // stop at the newest readable ledger.
+  const newerSha = "cccccccccccccccccccccccccccccccccccccccc";
+  const metaDir = await makeHome({
+    extraRuns: [
+      {
+        reviewId: "newer-run-uuid",
+        headSha: newerSha,
+        startedAt: "2026-09-16T20:00:00.000Z", // newer than PRIOR_SHA's row
+        posted: [
+          {
+            id: "newest-review-finding",
+            expert: "api-surface",
+            severity: "optional",
+            title: "from the newest run",
+            body: "recent",
+            path: "apps/runner/src/lib/newest.ts",
+            line: 7,
+          },
+        ],
+      },
+    ],
+  });
+  const seeded = await readPriorFindingsFromMetaDir(
+    metaDir,
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+    noopLog,
+  );
+  assert.equal(seeded.length, 1);
+  assert.equal(seeded[0].id, "newest-review-finding");
+  // The older ledger's finding must NOT leak through.
+  assert.equal(seeded.some((f) => f.id === "coupling-1s-deadline"), false);
+});
+
+test("readPriorFindingsFromMetaDir: corrupt newest ledger falls back to the next readable one", async () => {
+  // A corrupt ledger is a storage failure, not a triage
+  // decision — the walk continues to the newest READABLE ledger.
+  const newerSha = "cccccccccccccccccccccccccccccccccccccccc";
+  const metaDir = await makeHome({
+    extraRuns: [
+      {
+        reviewId: "newer-run-uuid",
+        headSha: newerSha,
+        startedAt: "2026-09-16T20:00:00.000Z",
+        posted: [],
+        corruptLedger: true,
+      },
+    ],
+  });
+  const seeded = await readPriorFindingsFromMetaDir(
+    metaDir,
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+    noopLog,
+  );
+  assert.equal(seeded.length, 1);
+  assert.equal(seeded[0].id, "coupling-1s-deadline");
+});
+
+test("readPriorFindingsFromMetaDir: a readable but empty newest ledger wins (no fall-through)", async () => {
+  // The newest prior review genuinely posted nothing — its
+  // triage governs. Falling through to an older ledger here
+  // would resurrect exactly the stale findings B1 removes.
+  const newerSha = "cccccccccccccccccccccccccccccccccccccccc";
+  const metaDir = await makeHome({
+    extraRuns: [
+      {
+        reviewId: "newer-run-uuid",
+        headSha: newerSha,
+        startedAt: "2026-09-16T20:00:00.000Z",
+        posted: [],
+      },
+    ],
+  });
+  const seeded = await readPriorFindingsFromMetaDir(
+    metaDir,
+    CURRENT_REVIEW_ID,
+    CURRENT_HEAD_SHA,
+    fs,
+    noopLog,
+  );
+  assert.deepEqual(seeded, []);
 });

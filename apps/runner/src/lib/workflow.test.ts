@@ -2406,6 +2406,20 @@ test("checklistUpdatesForStage: stage → row mapping table", () => {
       expected: { prior: { state: "done", detail: "none (first review)" } },
     },
     {
+      name: "prior-findings triage renders on a seeded local first review",
+      // A local run (reviewNumber=1) seeds prior findings from
+      // the BOOP_HOME index; the checklist row must agree with
+      // the triage block the same run injects into the comment —
+      // "none (first review)" while a block posts is the
+      // recorded-state contradiction F2 flags.
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 1 },
+      state: {
+        priorFindingsSummary: { total: 3, fixed: 2, stillOpen: 1, notVerifiable: 0 },
+      },
+      expected: { prior: { state: "done", detail: "3 prior — 2 fixed, 1 still open" } },
+    },
+    {
       name: "prior-findings with no prior findings on a re-review",
       stageId: "prior-findings",
       ctxOverride: { ...fakeCtx, reviewNumber: 2 },

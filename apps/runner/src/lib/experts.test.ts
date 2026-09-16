@@ -1132,6 +1132,69 @@ test("runExperts skips experts already in the snapshot (in-flight-budget retry)"
   }
 });
 
+test("runExperts prunes a stale failed entry when the snapshot proves the recovery", async (t) => {
+  // 2026-09-16 review, O1: the snapshot carries `failed` forward
+  // across attempts, so a name can sit in both `completed` and
+  // `failed` — a failure a later attempt recovered (findings on
+  // file) must stop counting as failed, or the run index and the
+  // reliability panel undercount completions. A genuinely-failed
+  // expert (no findings, no telemetry) keeps its entry: that is
+  // the evidence its contribution is missing.
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "boop-snap-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const snapshotPath = join(tmp, "expert-progress.json");
+
+  const original = { ...EXPERT_POOL };
+  Object.assign(EXPERT_POOL, {
+    // resumed names clear the pool check but are never invoked
+    // (the snapshot's completed list skips them).
+    "recovered-a": async () => { throw new Error("must not be invoked"); },
+    "skipped-b": async () => { throw new Error("must not be invoked"); },
+    "snap-c": async () => ({ findings: [{ id: "sc1", expert: "snap-c", severity: "info", title: "C", body: "c" }] }),
+  });
+  // Pre-populate: "recovered-a" failed in an earlier attempt but
+  // its findings are on file (a later attempt re-ran it ok);
+  // "skipped-b" failed with no findings (skipped on retry).
+  const existing = {
+    completed: ["recovered-a", "skipped-b"],
+    findings: [{ id: "ra1", expert: "recovered-a", severity: "info", title: "RA", body: "ra" }],
+    findingsByExpert: {
+      "recovered-a": [{ id: "ra1", expert: "recovered-a", severity: "info", title: "RA", body: "ra" }],
+    },
+    lensTelemetry: [],
+    failed: [
+      { name: "recovered-a", err: { message: "stale failure" } },
+      { name: "skipped-b", err: { message: "still failed" } },
+    ],
+  };
+  const fsData: Record<string, string> = { [snapshotPath]: JSON.stringify(existing) };
+  const deps = {
+    fs: {
+      readFile: async (p: string) => fsData[p] || "",
+      writeFile: async (p: string, body: string) => { fsData[p] = typeof body === "string" ? body : body.toString("utf8"); },
+    },
+    log: () => {},
+    dispatchSnapshotPath: snapshotPath,
+  };
+  try {
+    const { failed } = await runExperts(["recovered-a", "skipped-b", "snap-c"], {}, deps, {});
+    assert.deepEqual(
+      failed.map((f) => f.name),
+      ["skipped-b"],
+      "the recovered expert's stale failed entry is pruned; the genuinely-failed one survives",
+    );
+    // And the persisted snapshot carries the pruned list.
+    const parsed = JSON.parse(fsData[snapshotPath]);
+    assert.deepEqual(
+      parsed.failed.map((f: { name: string }) => f.name),
+      ["skipped-b"],
+    );
+  } finally {
+    for (const k of Object.keys(EXPERT_POOL)) delete EXPERT_POOL[k];
+    Object.assign(EXPERT_POOL, original);
+  }
+});
+
 test("runExperts without dispatchSnapshotPath behaves as before (no disk side effect)", async () => {
   // The new feature must be opt-in via the deps field. A
   // test that doesn't set dispatchSnapshotPath should see

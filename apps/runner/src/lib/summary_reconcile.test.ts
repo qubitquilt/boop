@@ -617,3 +617,77 @@ test("reconcileSummary: nothing folded when every canonical finding has a row", 
   const { report } = reconcileSummary(summary, canonicalFindings());
   assert.deepEqual(report.canonicalFolded, []);
 });
+
+// --- fold accounting vs the synthesizer + reconciler drops (F1) ----------
+
+test("reconcileSummary: synthesized rows keep their canonical findings out of the fold record", () => {
+  // F1, step-6 path: the whole table dropped and rows were
+  // re-synthesized from the inline comments. The B1/F1 rows DO
+  // appear in the comment — recording those findings as
+  // "narrator-fold" over-counts the ledger-vs-comment gap the
+  // folded field exists to explain.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B9 | 🔴 Blocking | `` | narrator invented this |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "zero sentinel", findingId: "B1" },
+    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "magic number", findingId: "F1" },
+  ];
+  const { report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(report.rowsSynthesized, 2);
+  // B-1 and F-1 have synthesized rows — not folded.
+  assert.equal(
+    report.canonicalFolded.some((d) => d.id === "B-1" || d.id === "F-1"),
+    false,
+  );
+  // F-2 has no inline and no row — genuinely folded.
+  const folded = report.canonicalFolded.find((d) => d.id === "F-2");
+  assert.ok(folded, "F-2 must stay folded");
+  assert.equal(folded.method, "narrator-fold");
+});
+
+test("reconcileSummary: an unrepresented finding whose anchor a dropped row claimed is a reconciler-drop", () => {
+  // F1, dropped-row path: the narrator emitted a row for F-2's
+  // exact location but with an unresolvable id; the walk dropped
+  // it. The gap is real (no F-2 row in the comment) but the
+  // cause is mechanical — method must say so, not blame the
+  // narrator's prose choice.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| X7 | 🟡 Follow-up | `apps/receiver/internal/store/rate_limit.go:98` | no-row silent noop |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, canonicalFindings());
+  const folded = report.canonicalFolded.find((d) => d.id === "F-2");
+  assert.ok(folded, "F-2 must still be recorded as folded");
+  assert.equal(folded.method, "reconciler-drop");
+  // F-1 has no row and no dropped row claimed its anchor — the
+  // narrator's prose fold, unchanged.
+  const proseFolded = report.canonicalFolded.find((d) => d.id === "F-1");
+  assert.ok(proseFolded, "F-1 must still be recorded as folded");
+  assert.equal(proseFolded.method, "narrator-fold");
+});
+
+test("reconcileSummary: an unrepresented finding no dropped row claimed stays a narrator fold", () => {
+  // The narrator never emitted a row at F-2's anchor — the
+  // classic prose fold. Method stays narrator-fold.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, canonicalFindings());
+  const folded = report.canonicalFolded.find((d) => d.id === "F-2");
+  assert.ok(folded, "F-2 must be recorded as folded");
+  assert.equal(folded.method, "narrator-fold");
+});

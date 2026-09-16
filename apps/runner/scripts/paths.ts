@@ -21,6 +21,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { findingsLedgerPath } from "../src/lib/prior_findings.ts";
+
 export type ReviewRef = {
   owner: string;
   repo: string;
@@ -73,12 +75,18 @@ export function reviewRunDirs(
     `${ref.owner}-${ref.repo}`,
     String(ref.number),
   );
-  const runDir = path.join(prDir, ref.headSha);
+  // The output dir is derived from the findings-ledger layout
+  // (<prDir>/<sha>/output/findings.json) so the on-disk contract
+  // the prior-findings seeder reads has a single owner — a layout
+  // move updates the writer and reader together (2026-09-16
+  // review, F3).
+  const output = path.dirname(findingsLedgerPath(prDir, ref.headSha));
+  const runDir = path.dirname(output);
   return {
     home: homeDir,
     runDir,
     workdir: path.join(runDir, "workdir"),
-    output: path.join(runDir, "output"),
+    output,
     metaDir: path.join(prDir, "meta"),
   };
 }

@@ -139,12 +139,15 @@ export type ReconcileReport = {
   // represents — the narrator folded them into another finding's
   // row or into prose. One entry per folded finding; `foldedInto`
   // is the kept row's narrator id when exactly one kept row
-  // shares the finding's path, else null. The 2026-09-16 retro:
-  // two experts (api-surface + cross-module-coupling) posted the
-  // same 1s-deadline finding, the table showed one row, and no
-  // artifact recorded the merge — the finding ledger (6 posted)
-  // disagreed with the comment (2 rows) with no bridge. This
-  // field is the bridge.
+  // shares the finding's path, else null. `method` names the
+  // cause of the missing row: "narrator-fold" (the narrator's
+  // own merge choice) or "reconciler-drop" (the walk dropped a
+  // row that resolved to — or claimed the anchor of — this
+  // finding). The 2026-09-16 retro: two experts (api-surface +
+  // cross-module-coupling) posted the same 1s-deadline finding,
+  // the table showed one row, and no artifact recorded the
+  // merge — the finding ledger (6 posted) disagreed with the
+  // comment (2 rows) with no bridge. This field is the bridge.
   canonicalFolded: DedupeRecordEntry[];
 };
 
@@ -379,10 +382,21 @@ function inlineCellSummary(body: string): string {
 // the comment actually posts at, which is the point of this
 // backfill (boop-210-5's rule in reverse: the table mirrors the
 // diff).
+//
+// Returns the canonical finding ids the synthesized rows
+// represent (plus their narrator id + path) alongside the rows:
+// a synthesized row IS a comment row for that finding, so the
+// fold computation must not record the finding as folded
+// (2026-09-16 review, F1). Unmapped inlines (I<n> fallbacks)
+// represent no canonical finding.
 function synthesizeRowsFromInlines(
   findings: Finding[],
   inlines: InlineProjection[],
-): string[] {
+): {
+  rows: string[];
+  canonicalIds: string[];
+  keptRows: Array<{ id: string; path: string }>;
+} {
   const index = indexBySeverity(findings);
   const { byId } = buildInlineIndex(findings, inlines);
   // Invert byId so untagged inlines resolve to their mapped id.
@@ -394,6 +408,8 @@ function synthesizeRowsFromInlines(
   }
 
   const rows: string[] = [];
+  const canonicalIds: string[] = [];
+  const keptRows: Array<{ id: string; path: string }> = [];
   const seenIds = new Set<string>();
   let fallbackCounter = 0;
   for (const c of inlines || []) {
@@ -411,14 +427,18 @@ function synthesizeRowsFromInlines(
     const idMatch = /^([A-Za-z]+)(\d+)$/.exec(id);
     if (idMatch && idMatch[1] && idMatch[2]) {
       const matched = lookupById(index, idMatch[1], Number(idMatch[2]), byId);
-      if (matched) tier = matched.finding.severity;
+      if (matched) {
+        tier = matched.finding.severity;
+        canonicalIds.push(matched.finding.id);
+        keptRows.push({ id, path: c.path });
+      }
     }
     const pathLine = `${c.path}:${c.line}`;
     rows.push(
       `| ${id} | ${SEVERITY_TIER[tier]} | \`${pathLine}\` | ${inlineCellSummary(c.body)} |`,
     );
   }
-  return rows;
+  return { rows, canonicalIds, keptRows };
 }
 
 export function reconcileSummary(
@@ -478,6 +498,16 @@ export function reconcileSummary(
   // same path, or into prose).
   const keptRowList: Array<{ id: string; path: string }> = [];
   const keptCanonicalIds = new Set<string>();
+  // Anchors of rows the walk dropped, and ids of canonical
+  // findings whose resolved row the walk had to drop. Both feed
+  // the fold computation's `method`: an unrepresented finding
+  // whose anchor a dropped row claimed (or whose own row was
+  // defensively dropped) was dropped by the RECONCILER, not
+  // folded by the narrator — the ledger-vs-comment gap exists,
+  // but its cause is mechanical, not the narrator's prose choice
+  // (2026-09-16 review, F1).
+  const droppedPathLines = new Set<string>();
+  const reconcilerDroppedIds = new Set<string>();
   // Position in `out` just after the first table that kept zero
   // rows — where synthesized rows go when the whole table came
   // up empty (step 6). Null when every table kept a row.
@@ -537,6 +567,11 @@ export function reconcileSummary(
             : undefined;
           if (!matched) {
             rowsDropped += 1;
+            // The dropped row's claimed anchor: if a canonical
+            // finding lives at this exact path:line and ends up
+            // unrepresented, the gap is the reconciler's drop,
+            // not a narrator fold (2026-09-16 review, F1).
+            droppedPathLines.add(pathLine);
             if (droppedSamples.length < 5) {
               droppedSamples.push({ id, pathLine });
             }
@@ -550,8 +585,12 @@ export function reconcileSummary(
           ) {
             // Defensive: indexBySeverity already filtered these out,
             // but a future caller might pass raw findings. Drop the
-            // row rather than emit `path:undefined`.
+            // row rather than emit `path:undefined`. The row DID
+            // resolve to a canonical finding, so the fold
+            // computation must attribute the gap to the reconciler.
             rowsDropped += 1;
+            droppedPathLines.add(pathLine);
+            reconcilerDroppedIds.add(matched.finding.id);
             j += 1;
             continue;
           }
@@ -617,9 +656,18 @@ export function reconcileSummary(
   const keptRows = rowsSeen - rowsDropped;
   let rowsSynthesized = 0;
   if (keptRows === 0 && inlineComments && inlineComments.length > 0) {
-    const rows = synthesizeRowsFromInlines(findings, inlineComments);
-    if (rows.length > 0) {
-      rowsSynthesized = rows.length;
+    const synth = synthesizeRowsFromInlines(findings, inlineComments);
+    if (synth.rows.length > 0) {
+      rowsSynthesized = synth.rows.length;
+      // The synthesized rows ARE the comment's Findings table
+      // now. A canonical finding mapped to one of them has a row
+      // in the comment — record it as kept, not folded, or the
+      // folded ledger would over-count the very gap it exists to
+      // explain (2026-09-16 review, F1).
+      for (const cid of synth.canonicalIds) {
+        keptCanonicalIds.add(cid);
+      }
+      keptRowList.push(...synth.keptRows);
       if (firstEmptyTableInsertAt != null) {
         out.splice(
           firstEmptyTableInsertAt,
@@ -628,7 +676,7 @@ export function reconcileSummary(
           // synthesized data rows floating under a bare header —
           // invalid GFM. Insert the canonical separator with them.
           ...(firstEmptyTableHadSeparator ? [] : [SYNTH_TABLE_SEPARATOR]),
-          ...rows,
+          ...synth.rows,
         );
       } else {
         const headingAt = out.findIndex((l) => /^##\s+Findings\s*$/.test(l.trim()));
@@ -645,10 +693,17 @@ export function reconcileSummary(
             ...(needBlank ? [""] : []),
             SYNTH_TABLE_HEADER,
             SYNTH_TABLE_SEPARATOR,
-            ...rows,
+            ...synth.rows,
           );
         } else {
-          out.push("", "## Findings", "", SYNTH_TABLE_HEADER, SYNTH_TABLE_SEPARATOR, ...rows);
+          out.push(
+            "",
+            "## Findings",
+            "",
+            SYNTH_TABLE_HEADER,
+            SYNTH_TABLE_SEPARATOR,
+            ...synth.rows,
+          );
         }
       }
     }
@@ -660,6 +715,15 @@ export function reconcileSummary(
   // is the recorded merge target. Findings without a path:line
   // never enter the index, so they are prose-native by contract
   // and never appear here.
+  //
+  // `method` separates the two ways a finding can lose its row:
+  //   - "narrator-fold"    — the narrator never gave it a row
+  //                          (merged into a sibling / prose).
+  //   - "reconciler-drop"  — the narrator DID emit a row for it
+  //                          (the row resolved to this finding,
+  //                          or claimed its exact path:line with
+  //                          an unresolvable id) and the walk
+  //                          dropped it.
   const canonicalFolded: DedupeRecordEntry[] = [];
   const tierOrderForFold: Severity[] = ["blocking", "follow-up", "optional", "info"];
   for (const tier of tierOrderForFold) {
@@ -668,12 +732,15 @@ export function reconcileSummary(
       const siblingIds = new Set(
         keptRowList.filter((r) => r.path === f.path).map((r) => r.id),
       );
+      const reconcilerDropped =
+        reconcilerDroppedIds.has(f.id) ||
+        droppedPathLines.has(`${f.path}:${f.line}`);
       canonicalFolded.push({
         id: f.id,
         path: f.path as string,
         line: f.line as number,
         foldedInto: siblingIds.size === 1 ? (siblingIds.values().next().value as string) : null,
-        method: "narrator-fold",
+        method: reconcilerDropped ? "reconciler-drop" : "narrator-fold",
       });
     }
   }
