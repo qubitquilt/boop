@@ -14,38 +14,44 @@ push to main / v* tag
 │  .github/workflows/        │
 │    build-receiver.yaml     │  one workflow per image
 │    build-runner.yaml       │
+│    build-cli.yaml          │
 └──────────────┬─────────────┘
-               │ docker buildx (kubernetes driver, buildx-builder ns)
-               │ linux/arm64
-               ▼
+                │ docker buildx (kubernetes driver, buildx-builder ns)
+                │ linux/arm64
+                ▼
 ┌────────────────────────────┐
 │  ghcr.io/qubitquilt/       │
 │    boop-receiver:tag       │
 │    boop-runner:tag         │
+│    boop-cli:tag  (not part │
+│      of the digest chain)  │
 └──────────────┬─────────────┘
-               │ workflow_run (on success)
-               ▼
+                │ workflow_run (on success)
+                ▼
 ┌────────────────────────────┐
 │  sync-image-digests.yaml   │  resolves :stable → sha256:...
 │  opens a PR against main   │  human squash-merges
 └──────────────┬─────────────┘
-               │ git push to main
-               ▼
+                │ git push to main
+                ▼
 ┌────────────────────────────┐
 │  ArgoCD Application        │  polls main, syncs the overlay
 │  cluster repo             │
 └──────────────┬─────────────┘
-               │
-               ▼
-   dev-tools namespace
-   ┌────────────┐
-   │ Deployment │ boop-receiver
-   │ Service    │ boop-receiver (ClusterIP)
-   │ IngressR.  │ boop.qubitquilt.dev → /webhook
-   │ ConfigMap  │ boop-config, boop-runner-config
-   │ Secret     │ boop-secrets (synced from OpenBao)
-   │ RBAC       │ Role, RoleBinding, ServiceAccounts
-   └────────────┘
+                │
+                ▼
+    dev-tools namespace
+    ┌────────────────┐
+    │ Deployment     │ boop-receiver
+    │ Service        │ boop-receiver (ClusterIP)
+    │ IngressR.      │ boop.qubitquilt.dev → /webhook (overlay) + receiver-managed boop-webhook-<slug> CRs per tenant
+    │ ConfigMap      │ boop-config, boop-runner-config
+    │ Secret         │ boop-secrets (synced from OpenBao)
+    │ RBAC           │ Role, RoleBinding, ServiceAccounts
+    │ PriorityClass  │ boop-low / boop-medium / boop-high (BOOP-230)
+    │ NetworkPolicy  │ default-deny + allow rules (base/network-policy.yaml)
+    │ RustFS         │ StatefulSet + PVC + bootstrap-bucket Job in the rustfs namespace (BOOP-220)
+    └────────────────┘
 ```
 
 ## Deployment lifecycle
@@ -66,22 +72,27 @@ stage of the chain.
 | `build-runner` | `push` to `v*` tag | yes | each release tag |
 | `build-runner` | `pull_request` to `main` (scoped to `apps/runner`) | no | PR builds; fork PRs skipped |
 | `build-runner` | `workflow_dispatch` | yes | manual re-run from the Actions tab; also fired by the nightly schedule |
+| `build-cli` | `push`/`pull_request` to `main`, `v*` tags (`paths-ignore:` k8s/receiver/runner/docs) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. NOT in the `sync-image-digests` chain (`workflow_run` only watches build-receiver/build-runner) |
 | `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC) | no | calls `gh workflow run build-runner --ref main`, then `sync-image-digests` |
 | `rebuild-runner-nightly` | `workflow_dispatch` | no | manual run of the same chain |
 | `sync-image-digests` | `workflow_run` of either build, on `success` | n/a | runs after every successful build |
 | `sync-image-digests` | `workflow_dispatch` | n/a | manual re-run from the Actions tab |
+| `pinact` | `push`/`pull_request` scoped to `.github/workflows/**` | n/a | CI guard: fails when any `uses:` line is not pinned to a commit SHA |
 
-The two build workflows are independently scoped via `on.push.paths:`
+The two image workflows are independently scoped via `on.push.paths:`
 (QUB-119 / PR #166):
 
 - `build-receiver` matches `apps/receiver/**` and
   `.github/workflows/build-receiver.yaml`.
 - `build-runner` matches `apps/runner/**` and
   `.github/workflows/build-runner.yaml`.
+- `build-cli` is the complement: it uses `paths-ignore:` on
+  `apps/k8s/**`, `apps/receiver/**`, `apps/runner/**`,
+  `sync-image-digests.yaml`, and `docs/**`, so an edit that lands
+  outside both image scopes (kustomize manifests, root CI, docs, the
+  CLI itself) fires `build-cli` instead of producing no build.
 
-Editing a path outside both scopes (the kustomize overlay,
-`sync-image-digests.yaml` itself, docs, root CI, etc.) produces no
-build. The build step also has the guard:
+The image build steps also carry the fork guard:
 
 ```yaml
 if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
@@ -345,16 +356,25 @@ apps/k8s/
 │   ├── namespace.yaml             Namespace: dev-tools
 │   ├── serviceaccount.yaml        SA: boop-receiver, boop-job
 │   ├── role.yaml                  Role + RoleBinding for boop-receiver
-│   ├── deployment.yaml            Deployment + Service for boop-receiver
-│   ├── config.yaml                ConfigMap: boop-config
+│   ├── network-policy.yaml        default-deny + allow-{dns,receiver,runner} (base)
+│   ├── priority-class.yaml        boop-low / boop-medium / boop-high (BOOP-230)
+│   ├── deployment.yaml            Deployment + Service + PVCs for boop-receiver
+│   ├── config.yaml                ConfigMap: boop-config (JOB_IMAGE digest-pinned)
 │   ├── kustomization.yaml         configMapGenerator, resources
-│   ├── job-template.yaml          LEGACY: superseded by the embedded one
+│   ├── backup-cronjob.yaml        present in base/ but NOT in kustomization.yaml
+│   │                              resources — the receiver's built-in backup loop
+│   │                              (deployment.yaml) is the default; the CronJob is
+│   │                              an alternative referenced from deployment.yaml
+│   ├── rustfs/                    BOOP-220: RustFS in its own namespace —
+│   │                              StatefulSet, PVC, bootstrap-bucket Job,
+│   │                              namespace, network policy, configmap
 │   └── runner-config/             packed into boop-runner-config ConfigMap
 │       └── skills/boop/...
 └── overlays/
     └── pugquilt/                  home cluster
-        ├── kustomization.yaml     namespace: dev-tools, image tags
-        └── ingressroute.yaml      Traefik IngressRoute
+        ├── kustomization.yaml     namespace: dev-tools, image digests
+        ├── ingressroute.yaml      Traefik IngressRoute
+        └── middlewares.yaml       Traefik rate-limit + body-limit middlewares used by ingressroute.yaml
 ```
 
 ### `base/`
@@ -362,18 +382,24 @@ apps/k8s/
 - **Namespace:** `dev-tools`.
 - **ServiceAccounts:** `boop-receiver` (long-lived) and `boop-job`
   (per-Job pod). Both reference `imagePullSecrets: ghcr-pull`.
-- **Role:** `boop-receiver` can `get/list/watch/create/delete` `jobs`
-  in the `batch` API group, and `get/list` `pods` + `pods/log` in the
-  core group. Enough to dedupe by Job name and to read pod logs for
-  debugging. The `boop-job` SA needs no extra RBAC (the runner does
-  not call the K8s API).
+- **Role:** `boop-receiver` can `create/delete/get/list/watch` `jobs`
+  (batch), `get/list` `pods` + `pods/log` (core), full lifecycle on
+  `leases` (coordination.k8s.io) and `persistentvolumeclaims` (BOOP-214),
+  `get/list/watch` on `configmaps` (JOB_IMAGE runtime read), and
+  `create/delete/get/list/watch` on `traefik.io/ingressroutes`
+  (BOOP-240 router controller). Enough to dedupe by Job name, read pod
+  logs, and own the per-tenant webhook routing. The `boop-job` SA needs
+  no extra RBAC (the runner does not call the K8s API).
 - **Deployment:** 1 replica, ports `8080/http`, env from
   `boop-config` and `boop-secrets`. Liveness + readiness probes on
   `GET /health` (initial delay 5 s / 2 s, period 10 s / 5 s).
-  Resources: 50 m / 64 MiB → 200 m / 128 MiB.
+  Resources: 50 m / 64 MiB requests → 200 m / 256 Mi limits.
 - **Service:** `boop-receiver` ClusterIP on port 8080.
-- **ConfigMap `boop-config`:** `LOG_LEVEL`, `PORT`, `JOB_IMAGE`,
-  `TARGET_NAMESPACE`. Plain text values; nothing secret here.
+- **ConfigMap `boop-config`:** `LOG_LEVEL`, `PORT`, `JOB_IMAGE`
+  (pinned to a `@sha256:` digest), `TARGET_NAMESPACE`,
+  `OPENROUTER_HTTP_REFERER`, `OPENROUTER_APP_TITLE`,
+  `OPENROUTER_APP_CATEGORIES` (config.yaml:18-23). Plain text values;
+  nothing secret here.
 
 ### `overlays/pugquilt/`
 
@@ -389,27 +415,52 @@ To add a new cluster:
 1. `mkdir -p apps/k8s/overlays/<cluster-name>`
 2. Copy `overlays/pugquilt/kustomization.yaml` and adjust the image
    tags and label.
-3. Copy `overlays/pugquilt/ingressroute.yaml` and adjust the host and
-   TLS.
+3. Copy `overlays/pugquilt/ingressroute.yaml` and
+   `overlays/pugquilt/middlewares.yaml` (the IngressRoute references
+   the middlewares) and adjust the host and TLS.
 4. Add an ArgoCD Application in the cluster repo pointing at the
    overlay path.
 
+### Helm chart
+
+`chart/boop` (v0.1.0, **alpha** — Chart.yaml pins alpha until the chart
+has deployed on at least one non-pugquilt cluster) is the deployable
+surface for OTHER clusters. It wraps `apps/k8s/base` +
+`apps/k8s/overlays/pugquilt/`: receiver Deployment + Service + ConfigMap
++ PVCs + SA/Role/RoleBinding + NetworkPolicy, ingress modes `none` /
+`traefik` (IngressRoute + the same middlewares) / `nginx`, and an
+optional long-lived runner Deployment (default off). The per-PR review
+Job is intentionally NOT in the chart — `jobbuilder.go` owns that
+shape, so a code change rolls Jobs automatically. Secrets are
+pre-created refs; the chart never generates secret values. The home
+cluster (`pugquilt`) stays on kustomize; see `chart/boop/Chart.yaml`
+and `chart/README.md`.
+
 ## GitHub App setup
 
-The App lives in the `qubitquilt` org. Required configuration:
+Each tenant onboards its own GitHub App (BOOP-241). Required
+configuration per App:
 
-- **Webhook URL:** `https://boop.qubitquilt.dev/webhook` (or whichever
-  cluster the App routes through).
-- **Webhook secret:** matches `WEBHOOK_SECRET` in `boop-secrets`.
+- **Webhook URL:** per-tenant — `https://boop.qubitquilt.dev/webhook/<slug>`
+  (the slug is the tenant id; the receiver's Traefik IngressRoute
+  controller creates the matching `boop-webhook-<slug>` CR). The legacy
+  single-App URL was `…/webhook`, now `/webhook/legacy`.
+- **Webhook secret:** stored KMS-encrypted in the tenant's row
+  (`tenants.webhook_secret_enc`); the receiver decrypts it per
+  delivery. `WEBHOOK_SECRET` in `boop-secrets` is only the legacy-path
+  fallback.
 - **Permissions:**
   - `Pull requests`: read & write (post comments, post review
     comments, react).
   - `Issues`: read & write (the status thread is an issue comment).
   - `Contents`: read (clone).
   - `Metadata`: read (default).
-- **Events:** `Pull request`, `Issue comment`.
-- **Installation:** on the `qubitquilt` org. The `installation_id` goes
-  into `GITHUB_APP_INSTALLATION_ID`.
+- **Events:** `Pull request`, `Issue comment`, `Installation`,
+  `Installation repositories`.
+- **Installation:** per tenant org/repo. `GITHUB_APP_INSTALLATION_ID`
+  is no longer read by the receiver itself — `jobbuilder.go` only
+  forwards it to the review Job; the per-tenant App's credentials
+  (App ID + encrypted secret) live in the tenants row.
 
 The App's PEM private key (`GITHUB_APP_PRIVATE_KEY`) is stored in
 OpenBao at `secret/dev-tools/boop`.
@@ -511,14 +562,15 @@ contract.
 # Receiver: run locally, point at a real cluster
 export WEBHOOK_SECRET=$(openssl rand -hex 32)
 export GITHUB_APP_ID=...
-export GITHUB_APP_INSTALLATION_ID=...
 export GITHUB_APP_PRIVATE_KEY="$(cat /path/to/key.pem)"
+export BOOP_JOB_TOKEN_SECRET=$(openssl rand -hex 32)
+export BOOP_SESSION_JWT_SECRET=$(openssl rand -hex 32)
 export KUBECONFIG=~/.kube/config
 cd apps/receiver
 make run   # ./bin/receiver on :8080
 
 # In another terminal, forward smee.io → localhost:8080
-smee --url https://smee.io/<channel> --target http://localhost:8080/webhook
+smee --url https://smee.io/<channel> --target http://localhost:8080/webhook/legacy
 
 # Then point the GitHub App webhook at the smee URL and open a PR.
 ```

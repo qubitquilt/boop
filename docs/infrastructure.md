@@ -1,0 +1,165 @@
+# Infrastructure Map
+
+What Boop runs on, what it talks to, and what breaks when a
+dependency is down. This is the one-page map; the scoped docs
+hold the detail. Component internals live in
+[architecture.md](./architecture.md); credentials in
+[secrets.md](./secrets.md); day-2 procedures in
+[operations.md](./operations.md).
+
+## The map
+
+```
+                 ┌────────────────────────── GitHub ──────────────────────────┐
+                 │  App webhooks (per tenant)      REST API + git (clone)     │
+                 └───────────┬──────────────────────────────▲─────────────────┘
+                             │ HTTPS                        │ HTTPS
+                             ▼                              │
+                    ┌──────────────┐   Traefik IngressRoute │
+                    │   Traefik    │   boop-webhook-<slug>  │
+                    │  (edge,      │   CRs, rate-limit +    │
+                    │   any ns)    │   body-limit middle-   │
+                    └──────┬───────┘   wares                │
+                           │ :8080                          │
+                           ▼                                │
+┌──────────────────────────────── dev-tools namespace ──────┼──────────────────┐
+│  ┌────────────────────┐   Jobs, Leases, PVCs,             │                  │
+│  │  boop-receiver     │   IngressRoutes, PriorityClasses  │                  │
+│  │  (Deployment, 1×)  │──────────────┐                    │                  │
+│  │  - webhook routing │              ▼                    │                  │
+│  │  - session + RBAC  │      ┌──────────────┐             │                  │
+│  │  - pricing tier    │      │  K8s API     │─────────────┘                  │
+│  │  - SQLite on PVC   │      └──────────────┘                                │
+│  └───────┬────────────┘                                                       │
+│          │ :8080 (telemetry/status/heartbeat POSTs, presign)                  │
+│          ▼                                   review Pod (Job, app=boop)      │
+│  ┌───────────────┐   git + API   ┌──────────────────────────────┐             │
+│  │  boop-runner  │◀─────────────▶│  GitHub · OpenRouter (LLM)   │             │
+│  │  (1 pod/PR)   │               └──────────────────────────────┘             │
+│  └───────────────┘                                                            │
+│        │                       ┌────────────────────────────────────┐         │
+│        └── presign PUT ───────▶│  RustFS (rustfs namespace)         │         │
+│                                │  StatefulSet + PVC, artifacts      │         │
+│  ┌───────────────┐             └────────────────────────────────────┘         │
+│  │ SQLite (PVC)  │  runs, tenants, config, feedback, tracked_prs, audit       │
+│  └───────────────┘                                                            │
+└───────────────────────────────────────────────────────────────────────────────┘
+                             ▲
+                    ┌────────┴─────────┐
+                    │  OpenBao (ESO)   │  ClusterSecretStore → boop-secrets,
+                    │  credentials     │  rustfs-admin; boot-required env
+                    └──────────────────┘
+```
+
+## In-cluster inventory
+
+| Component | Kind | Namespace | Purpose | Detail |
+|---|---|---|---|---|
+| `boop-receiver` | Deployment (1 replica) + Service + PVCs | `dev-tools` | Webhook entry, tenant API, Job submitter, Lease/onboarding/router controllers, store | [receiver.md](./receiver.md) |
+| Review pods | Job (`app=boop`), 1 per PR | `dev-tools` | The review pipeline | [runner.md](./runner.md) |
+| `boop-receiver` / `boop-job` | ServiceAccounts | `dev-tools` | Receiver RBAC (jobs/leases/pvcs/configmaps/ingressroutes); Job SA needs nothing | [deployment.md](./deployment.md#base) |
+| `default-deny-all` + `allow-{dns,receiver,runner}` | NetworkPolicies | `dev-tools` | Egress allowlist; IMDS blocked for runners | Below |
+| `boop-low` / `boop-medium` / `boop-high` | PriorityClasses | cluster | Tenant tier → preemption class (BOOP-230) | [pricing.md](./pricing.md) |
+| SQLite + backups | PVC + in-process loop | `dev-tools` | Store of record; daily `VACUUM INTO` snapshots, keep 30 | [receiver.md](./receiver.md#retention-backup-and-background-loops) |
+| `boop-runner-config` | ConfigMap | `dev-tools` | SKILL.md + 28-skill catalog + persona (≤1 MB) | [skills.md](./skills.md) |
+| RustFS | StatefulSet + PVC + bootstrap-bucket Job | `rustfs` | S3-compatible artifact store (BOOP-220) | [operations.md](./operations.md) |
+| `boop-webhook-<slug>` | Traefik IngressRoute CRs | `dev-tools` (managed) | Per-tenant webhook routing, created by the receiver's controller (BOOP-240) | [receiver.md](./receiver.md) |
+| Traefik middlewares | Middleware CRs | overlay | Rate limit + body cap on the webhook edge | [deployment.md](./deployment.md#overlayspugquilt) |
+| `backup-cronjob.yaml` | CronJob (not scheduled) | `dev-tools` | Alternative to the built-in backup loop; present in `base/` but **not** in `kustomization.yaml` resources | [deployment.md](./deployment.md#base) |
+
+## External dependencies
+
+| Dependency | Used for | Who talks to it | Failure signature | Recovery |
+|---|---|---|---|---|
+| GitHub (webhooks + REST + git) | PR events, install onboarding, token mint, clone | Receiver (REST), runner (git + REST) | HMAC 401s; token-mint 502/500; clone/`git fetch` failure fails the Job | GitHub auto-redelivers webhooks; re-run via `boop runs rerun` or new SHA |
+| OpenRouter | All LLM calls | Runner only | 402/429/5xx → SDK-native retries (Retry-After honored, 6-min window, `BOOP_OPENROUTER_RETRY_WINDOW_MS`); exhausted → timeout-kill | Review fails visibly in the status thread; narrator partial-failure still ships experts' findings where applicable |
+| OpenBao + External Secrets | Source of truth for credentials | ESO controller (not pods) | New pods start without updated Secrets; existing Secret values persist | Fix OpenBao, force-sync the ExternalSecret; see [secrets.md](./secrets.md) |
+| Traefik | Webhook ingress edge | Receiver (via IngressRoute) | Deliveries fail at GitHub's side → redeliveries pile up | Check IngressRoute CRs + middlewares; see [operations.md](./operations.md) |
+| RustFS | Artifact object store | Receiver (presign), runner (PUT) | Presign 503 when `rustfs-admin` Secret unpopulated; runner circuit-breaks after 3 failures | Reviews continue; artifacts for those runs are lost; see [operations.md](./operations.md) |
+| K8s API server | Jobs, Leases, PVCs, IngressRoutes, dedup | Receiver only | Webhook 500s within the 8s context; nothing schedules | GitHub redelivers once the API recovers |
+
+No external KMS is required: `BOOP_KMS_PROVIDER=noop` is the only
+supported provider today, so tenant webhook secrets sit **plaintext**
+in the tenants table (documented risk in [secrets.md](./secrets.md)).
+
+## What breaks when X is down
+
+| Outage | User-visible effect | Platform effect | Operator action |
+|---|---|---|---|
+| GitHub API | No new reviews; comment triggers fail | Token mint 502 on the webhook path; Job failures on clone | Nothing to do in-cluster; GitHub status page; redeliveries recover |
+| OpenRouter | Reviews stall then fail (❌) | SDK retries inside the 6-min window; per-stage timeouts fire (10-min walkthrough / 15-min expert) | Check provider status; `BOOP_OPENROUTER_MODEL_FALLBACKS` only helps for model-level outages |
+| Traefik / edge | Webhooks never arrive | No 401s, no logs — silence | GitHub's recent-deliveries tab shows failing pings; check IngressRoute CR drift |
+| K8s API | Webhooks 500 (GitHub redelivers) | No new Jobs; Leases unreleased until reconciler runs again | Wait for API recovery; then check stale Leases per [operations.md](./operations.md) |
+| OpenBao | Only affects new pods | Running pods keep env; a receiver restart without the Secrets fails at boot | Restore OpenBao, force-sync ESO, then roll the Deployment |
+| SQLite PVC | Dashboard/store endpoints 503 | Reviews still run (webhook path degrades to Job-name dedup); telemetry POSTs fail | Check PVC capacity/events; restore from backups if lost |
+| RustFS | Artifacts missing for new runs | Presign 503 → runner circuit-breaks, review completes | Populate `rustfs-admin` keys; see [operations.md](./operations.md) |
+| DNS | Everything network fails | Probes kill the receiver pod; Jobs fail on first fetch | Check CoreDNS + `allow-dns` policy |
+| Receiver itself | Webhooks 500 (redelivered) | Runner POSTs fail (`dashboard post error`) but reviews finish | `kubectl rollout status`; reviews are self-contained once submitted |
+
+## Storage and lifecycle
+
+- **SQLite on PVC** (`DB_PATH`) — 18 tables at schema v15, the store
+  of record. Retention: runs pruned by `started_at` after 365 days
+  (`DefaultRetention`, env `DB_RETENTION`), 5-min cleanup tick,
+  incremental vacuum every 7 days. Backups: daily `VACUUM INTO`
+  snapshot (`BACKUP_DIR`, default `/backups`), keep last 30
+  (`BACKUP_KEEP`). Loops run inside the receiver process.
+  Per-run retention overrides come from `tenant_config`.
+- **RustFS artifacts** — object retention via
+  `RUSTFS_BUCKET_RETENTION_DAYS` (default 90). The runner-side upload
+  module exists (`apps/runner/src/lib/artifacts.ts`, BOOP-222) but is
+  not yet wired into the workflow call path — see "Known gaps".
+- **Runner streams** — per-stage LLM streams under
+  `<outDir>/streams/<runId>/<stage>/` (BOOP-315); lifetime = the Job
+  pod's (TTL 1 h after finish). Not uploaded anywhere.
+
+## Network posture (NetworkPolicy, `dev-tools`)
+
+1. `default-deny-all` — no ingress, no egress for any pod.
+2. `allow-dns` — kube-dns UDP/TCP 53 for every pod.
+3. `allow-receiver` — ingress from any namespace on 8080 (Traefik);
+   egress to the K8s API (443/6443) and the `api.github.com` ranges
+   for token mints + PR fetches.
+4. `allow-runner` — egress to the receiver pod on 8080 (telemetry +
+   presign), and to the world on 443/80 **except** the RFC 3927
+   link-local block, which kills cloud IMDS credential theft.
+
+Runners never call the K8s API; the receiver never clones git.
+
+## Credential flow
+
+OpenBao `secret/dev-tools/boop` → ExternalSecret → K8s Secret
+`boop-secrets` → receiver env → Job env (per-Job HMAC token minted
+from `BOOP_JOB_TOKEN_SECRET`; GitHub + OpenRouter creds mounted as
+0400 files). Boot-required: `BOOP_JOB_TOKEN_SECRET`,
+`BOOP_SESSION_JWT_SECRET`; warned if empty: `BOOP_PLATFORM_ADMIN_IDS`.
+Full inventory + rotation: [secrets.md](./secrets.md).
+
+## Cluster surfaces
+
+- **pugquilt (home):** kustomize, `apps/k8s/overlays/pugquilt`,
+  digest-pinned images, ArgoCD-managed. The battle-tested path.
+- **Other clusters:** `chart/boop` Helm chart (alpha, PR #211) —
+  wraps the base manifests; the per-PR review Job is intentionally
+  not templated. See [deployment.md](./deployment.md#helm-chart).
+
+## Known infra gaps
+
+1. `BOOP_SESSION_JWT_SECRET` is boot-required but referenced by zero
+   manifests — the receiver cannot boot as manifested. Documented in
+   [secrets.md](./secrets.md); needs an ExternalSecret key + Deployment env.
+2. `backup-cronjob.yaml` is not in `kustomization.yaml` resources —
+   only the receiver's in-process backup loop runs.
+3. The runner artifact-upload module (BOOP-222) is not wired into the
+   workflow; RustFS + presign endpoints are live but unused end-to-end.
+4. `GET /metrics` is exposed but nothing scrapes it — no
+   ServiceMonitor, dashboards, or alerts exist yet (BOOP-321 covers
+   export dedupe only).
+
+## See also
+
+- [architecture.md](./architecture.md) — components and request lifecycle.
+- [deployment.md](./deployment.md) — how this gets deployed and upgraded.
+- [secrets.md](./secrets.md) — credentials and rotation.
+- [operations.md](./operations.md) — runbooks for Lease, IngressRoute, RustFS.
+- [pricing.md](./pricing.md) — tiers → PriorityClass + caps.

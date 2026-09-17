@@ -2,35 +2,36 @@
 
 > Internal project: `boop`. GitHub App on the wire: **BoopPr**. Same pug, different name tag.
 
-A GitHub App that reviews pull requests across the `qubitquilt` org: multi-lens
-review, line-specific inline comments, one summary per PR, friendly status
-updates while the review is in flight.
+A multi-tenant GitHub App that reviews pull requests: multi-expert
+review from a 28-skill catalog, line-specific inline comments, one
+summary per PR, friendly status updates while the review is in flight.
+Each tenant onboards its own GitHub App and gets session + RBAC gated
+APIs and a pricing tier.
 
 ## The one-screen overview
 
 ```
-GitHub App "BoopPr"
-        │ webhook (pull_request, issue_comment)
+GitHub App "BoopPr" (one per tenant)
+        │ webhook → Traefik IngressRoute CR → /webhook/{slug}
         ▼
-┌──────────────────┐  submit Job     ┌────────────────────────────────┐
-│  boop-receiver   │ ──────────────▶ │  boop-runner                   │  one-shot K8s Job
-│  (Go, 1 replica) │                 │  (Node, per PR)                │
-│  - HMAC verify   │                 │  - clone PR                    │
-│  - filter events │                 │  - walkthrough (1 LLM)         │
-│  - dedupe by SHA │                 │  - classify   (1 LLM)          │
-│  - post 🐾       │                 │  - N experts in parallel       │
-│  - react 👀      │                 │  - gather / meta-review (1 LLM)│
-│  - submit Job    │                 │  - narrate     (1 LLM)         │
-│  - SQLite data   │ ◀── telemetry ──│  - ste-lint-mechanical (drift count)  │
-│    layer         │     + status    │  - ste-lint-polisher (adaptive loop) │
-│    layer         │     + status    │  - parse output                │
-└──────────────────┘                 │  - post summary + inlines      │
-        │                            │  - 🎉 done / 👎 failed         │
-        │                            └────────────────────────────────┘
-        │                                     │
-        └─────── GitHub App creds (in-cluster secret) ──┐
-                                                       ▼
-                                          OpenRouter (LLM)
+┌────────────────────┐  submit Job    ┌──────────────────────────────────┐
+│  boop-receiver     │  (Lease-guard) │  boop-runner                     │
+│  (Go, 1 replica)   │ ─────────────▶ │  (Node, one-shot Job per PR)     │
+│  - slug-first HMAC │                │  - clone (tenant PVC / scratch)  │
+│  - dedupe: SHA +   │                │  - walkthrough (1 LLM)           │
+│    delivery ring   │                │  - classify (1 LLM)              │
+│  - post 🐾 / 👀    │                │  - top-3 experts (sequential)    │
+│  - session + RBAC  │ ◀─ telemetry ──│  - kill-filter + prior-findings  │
+│  - pricing tier:   │   + status +   │  - validator loop (≤2 passes)    │
+│    cap + Priority- │   artifacts    │  - narrate (1 LLM)               │
+│    Class           │                │  - ste-lint (mech + polisher)    │
+│  - SQLite (v15)    │                │  - post summary + inlines        │
+└────────────────────┘                │  - 🎉 done / 👎 failed           │
+        │                             └──────────────────────────────────┘
+        │  K8s API: Jobs, Leases,                 │
+        │  PriorityClasses, PVCs                  ▼
+        │  RustFS: artifact store        OpenRouter (LLM)
+        └── GitHub App creds (per-tenant, KMS-encrypted)
 ```
 
 A reviewer (or the system) opens a PR. Within seconds BoopPr posts a 🐾
@@ -45,15 +46,18 @@ reaction mode the 🐾 comment never appears and the 👀 becomes 🎉 or 👎.
 
 1. **[product.md](./product.md)** — public perspective. What a PR author sees.
 2. **[architecture.md](./architecture.md)** — components, data flow, request lifecycle.
-3. **[webhook-contract.md](./webhook-contract.md)** — accepted events, dedup, status thread semantics.
-4. **[receiver.md](./receiver.md)** — Go webhook receiver.
-5. **[runner.md](./runner.md)** — Node PR-review worker.
-6. **[skills.md](./skills.md)** — Boop review skill (orchestrator + seven lenses).
-7. **[deployment.md](./deployment.md)** — K8s overlays, CI, image tags, ArgoCD, release lifecycle.
-8. **[secrets.md](./secrets.md)** — GitHub App credentials, OpenBao secret store.
-   9. **[development.md](./development.md)** — local dev, build, test.
-   10. **[cli.md](./cli.md)** — `boop` CLI reference (receiver API client).
-   11. **[workflow-engine.md](./workflow-engine.md)** — engine choice for the staged PR review (QUB-87).
+3. **[infrastructure.md](./infrastructure.md)** — infra map: in-cluster inventory, external dependencies, outage effects.
+4. **[webhook-contract.md](./webhook-contract.md)** — accepted events, dedup, status thread semantics.
+5. **[receiver.md](./receiver.md)** — Go webhook receiver.
+6. **[runner.md](./runner.md)** — Node PR-review worker.
+7. **[skills.md](./skills.md)** — Boop review skill (orchestrator + the 28-skill catalog).
+8. **[deployment.md](./deployment.md)** — K8s overlays, CI, image tags, ArgoCD, release lifecycle.
+9. **[secrets.md](./secrets.md)** — GitHub App credentials, OpenBao secret store.
+10. **[operations.md](./operations.md)** — Lease runbook, retention/backup, operator procedures.
+11. **[development.md](./development.md)** — local dev, build, test.
+12. **[cli.md](./cli.md)** — `boop` CLI reference (receiver API client).
+13. **[pricing.md](./pricing.md)** — the four-tier ladder (Solo → Enterprise).
+14. **[workflow-engine.md](./workflow-engine.md)** — engine choice for the staged PR review (QUB-87).
 
 The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,
 `apps/k8s/base/runner-config/README.md`) are scoped to that component and stay
@@ -66,25 +70,36 @@ and any contract or process change implied.
 
 ## Key concepts
 
-- **Two services, one pipeline.** `boop-receiver` validates GitHub webhooks
-  and submits K8s Jobs. `boop-runner` is a one-shot Job that does the review.
-  No long-lived LLM process; every PR is a fresh pod.
+- **Two services and a CLI, one pipeline.** `boop-receiver` validates
+  GitHub webhooks and submits K8s Jobs. `boop-runner` is a one-shot Job
+  that does the review. `apps/cli/` is a single-binary client for the
+  receiver's read API (agents + humans). No long-lived LLM process;
+  every PR is a fresh pod.
+- **Multi-tenant wiring.** Each tenant onboards its own GitHub App
+  (BOOP-241); events land on `/webhook/{slug}` behind Traefik
+  IngressRoute CRs the receiver manages. The dashboard API is gated by
+  the `boop_session` cookie (GitHub OAuth login) + RBAC middlewares;
+  per-Job HMAC tokens minted from `BOOP_JOB_TOKEN_SECRET` gate the
+  runner's instrumentation POSTs.
 - **Multi-expert review.** One walkthrough call generates a
-  human-readable PR summary. N parallel expert calls
-  (one per lens; today seven) generate findings, each
-  with the lens file as system prompt and the walkthrough
-  plus diff as user message. A meta-reviewer pass can
-  request a bounded re-pass of experts that produced
-  findings that "stick out as potentially wrong" (one
-  re-pass per run, no loops). A narrator synthesizes the
-  walkthrough + gathered findings into the final review.
-  The output shape is the same `=== SUMMARY === …
-  === INLINE COMMENTS === … === END ===` block as the
-  single-call path, so the runner's post-parse surface is
-  unchanged.
+  human-readable PR summary; a classifier tags the PR type and
+  picks the day's top-3 experts from the 28-skill catalog
+  (sequential calls, partial-failure tolerant). A mechanical
+  kill-filter drops rule-violating findings; the prior-findings
+  stage seeds the ledger's earlier adjudications. A validator
+  loop challenges findings (challenge → refine, bounded by
+  `BOOP_META_REVIEW_PASSES`, default 2). A narrator synthesizes
+  the walkthrough + surviving findings into the final review —
+  the `=== SUMMARY === … === INLINE COMMENTS === … === END ===`
+  block, now carrying a `=== CONFIDENCE ===` section.
 - **Idempotency by head SHA.** Job name encodes the short SHA. Re-deliveries
   for the same head are no-ops (or, for `succeeded` Jobs, friendly
   "Already sniffed" replies); re-reviews on a new SHA get their own run.
+  A fixed-size delivery-ID ring dedupes GitHub re-deliveries before any
+  side effects.
+- **Serialization + tiering.** One Lease per (tenant, repo) serializes
+  reviews; the pricing ladder (Solo → Enterprise) stamps a per-tenant
+  PriorityClass and daily cap (see [pricing.md](./pricing.md)).
 - **Persona.** A curated pool of light pug flourishes
   (`resources/persona.md`) that the narrator samples from
   once per review. Used in the summary TL;DR opener, the
@@ -119,11 +134,13 @@ and any contract or process change implied.
   out to the `rtk` CLI for compression and falls back
   to raw `fs.readFile` when rtk is missing or
   `BOOP_RTK_DISABLED=1`.
-- **Data layer (QUB-101).** SQLite on a PVC backs the
+- **Data layer (QUB-101).** SQLite on a PVC (schema v15, 18 tables —
+  runs, telemetry, tenants, tenant_repos, tenant_config,
+  review_feedback, tracked_prs, artifacts, and friends) backs the
   dashboard's `/api/reviews`, `/api/runs`,
-  `/api/installations`, `/api/stats` endpoints and the
-  runner's telemetry / status POSTs. The webhook path
-  is unaffected by the data layer being disabled
+  `/api/installations`, `/api/stats` endpoints, the RBAC-gated
+  tenant API, and the runner's telemetry / status POSTs. The webhook
+  path is unaffected by the data layer being disabled
   (`DB_PATH` empty / unopenable).
 
 ## Repository layout
@@ -135,14 +152,21 @@ and any contract or process change implied.
 │   ├── receiver/              # Go: webhook receiver + Job submitter
 │   │   ├── cmd/receiver/      # main entrypoint
 │   │   └── internal/
-│   │       ├── webhook/       # HTTP handler, Job template, dedup
-│   │       │   #   + dashboard.go (SQLite read endpoints),
-│   │       │   #   + reviews.go (legacy Job-grouped read),
-│   │       │   #   + jobbuilder.go, retry-on-orphan fix
-│   │       ├── store/         # SQLite data layer, retention, backup,
-│   │       │   #   migrations, telemetry/stats aggregations
+│   │       ├── webhook/       # HTTP handler, jobbuilder, dedup, Lease,
+│   │       │   #   installation onboarding, IngressRoute controller,
+│   │       │   #   tenant + dashboard endpoints
+│   │       ├── auth/          # OAuth + session JWT (BOOP-250)
+│   │       ├── tenantconfig/  # per-field config validators (BOOP-273)
+│   │       ├── kms/           # per-tenant credential envelope (BOOP-212)
+│   │       ├── artifacts/     # RustFS presign (BOOP-221)
+│   │       ├── dashboard/     # per-Job token gate (BOOP-213)
+│   │       ├── store/         # SQLite data layer: migrations (v15),
+│   │       │   #   pricing.go (PlanSpec), tenants, tokens, feedback,
+│   │       │   #   reports, telemetry/stats aggregations
 │   │       └── github/        # GitHub App client (token mint, PR fetch)
-│   ├── runner/                # Node: PR reviewer (boop skill runner)
+│   ├── runner/                # Node: PR reviewer (boop skill runner);
+│   │   │                      #   src/lib/ split into openrouter/,
+│   │   │                      #   github/, experts/, per-stage modules
 │   ├── cli/                   # Go: `boop` CLI for API investigation (agent + human)
 │   │   ├── cmd/boop/          # entrypoint
 │   │   ├── internal/          # api/, client/, config/, render/
@@ -150,13 +174,17 @@ and any contract or process change implied.
 │   │   ├── Makefile           # build/test/vet
 │   │   └── README.md
 │   └── k8s/
-│       ├── base/              # cluster-agnostic manifests
+│       ├── base/              # cluster-agnostic manifests (incl. rustfs/,
+│       │   │                  #   priority-class.yaml, network-policy.yaml)
 │       │   └── runner-config/ # skill files mounted into the runner pod (ConfigMap)
-│       │       #   skills/boop/{SKILL.md, agents/*.md, resources/*.md}
+│       │       #   skills/boop/{SKILL.md, agents/*.md (28-skill catalog), resources/*.md}
 │       └── overlays/
 │           └── pugquilt/      # home cluster overlay
+├── chart/boop/                # alpha Helm chart for other clusters (PR #211)
+├── audits/                    # run-audit notes that drove tickets 306+
 ├── .github/workflows/         # build-receiver.yaml, build-runner.yaml,
-│                              #   build-cli.yaml, sync-image-digests.yaml
+│                              #   build-cli.yaml, sync-image-digests.yaml,
+│                              #   rebuild-runner-nightly.yaml, pinact.yaml
 └── docs/                      # this directory
 ```
 
@@ -169,4 +197,5 @@ and any contract or process change implied.
 | Internal project | `boop` | `apps/receiver`, `apps/runner` |
 | Go module | `github.com/michaelruelas/boop-receiver` | `apps/receiver/go.mod` |
 | Receiver image | `ghcr.io/qubitquilt/boop-receiver` | `apps/k8s/base/deployment.yaml` |
-| Runner image | `ghcr.io/qubitquilt/boop-runner` | `apps/k8s/base/job-template.yaml` |
+| Runner image | `ghcr.io/qubitquilt/boop-runner` | `apps/k8s/base/config.yaml` (`JOB_IMAGE`, digest-pinned) |
+| CLI image | `ghcr.io/qubitquilt/boop-cli` | `.github/workflows/build-cli.yaml` |

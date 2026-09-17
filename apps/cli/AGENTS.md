@@ -71,6 +71,8 @@ internal/render/       — human tables + JSON serialization
   dispatch, error envelopes, config validation, and runs get.
 - `internal/client/client_test.go` — HTTP client tests with
   `httptest.Server`, including retry logic.
+- `internal/client/compat_test.go` — receiver-JSON-shape
+  compatibility guard.
 - `internal/render/render_test.go` — table and JSON output shape
   tests.
 - `internal/config/config_test.go` — config load/write round-trips.

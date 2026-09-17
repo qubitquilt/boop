@@ -41,8 +41,13 @@ The orchestrator drives the multi-skill pipeline
 ([runner.md](./runner.md#prompt-construction-buildboopprompt)):
 one walkthrough call, then the classifier ranks the catalog (one
 line per skill), the dispatcher runs the top 3 sequentially (each
-with its skill file as system prompt), then gather / meta-review /
-narrate / ste-lint-mechanical / ste-lint-polisher. The skill files
+with its skill file as system prompt), then gather / kill-filter
+/ prior-findings / meta-review / narrate / ste-lint-mechanical /
+ste-lint-polisher (plus a local-only pr-narrative stage that
+authors the per-PR grounding narrative). The meta-review stage is
+a challenge → refine loop: the validator issues per-finding
+`confirmed | rejected | revised` verdicts, and findings the
+validator rejects never reach the narrator. The skill files
 are reference material each dispatched skill reads individually;
 they are not chained calls in the same LLM thread. The
 `ste-polisher.md` is a specialized agent — it sees only the draft +
@@ -124,8 +129,11 @@ human-in-the-loop edit. The voice contract enforces:
   opener, or as a closing emote on the line after
   `Approving | Changes requested | Commented`. Never in inline
   comment bodies, never stacked, never on a one-line summary
-  where it would be noise. The emote format is `*wags tail*`
-  (asterisks, not 🐾).
+  where it would be noise. The emote format is   `*wags tail*`
+  (asterisks, not 🐾). When `BOOP_PERSONA_JSON` is set, a tenant
+  persona document (`{name, voice, signature, vocabulary,
+  sample_lines}`) replaces the mounted persona.md in the
+  narrator's persona block.
 
 ### Polish (delegated to the runner's STE polisher)
 
@@ -212,10 +220,14 @@ that too.
 ### Inline comment format
 
 ```
-path/to/file.ext:LINE: <comment body>
+<ID>: path/to/file.ext:LINE: <comment body>
 ```
 
-One per line. The runner parses this strictly. `LINE` is a positive
+One per line. `ID` is the finding's ID from the Findings table
+(e.g. `B1`) — the SKILL.md mandates the ID prefix and the parser
+prefers it (`parser.ts` tries the id-prefixed shape first); the
+legacy `path/to/file.ext:LINE: <body>` form is still accepted for
+older models. `LINE` is a positive
 integer referring to the file *after* the diff is applied.
 
 ## The skill catalog
@@ -230,6 +242,14 @@ is the machine-readable list (name, description, effort, bucket).
 skill: name, effort, description) and ranks the skills this PR
 cannot be reviewed without; the dispatcher runs the top 3. Effort
 is prompt emphasis ("spend proportional depth"), not a hard cap.
+
+Two tenant overrides reshape the panel: `BOOP_DEFAULT_SKILL_SET_JSON`
+replaces the classifier's pick wholesale — no top-3 cap, an
+explicit tenant spend decision (unknown names are dropped with a
+log line, not a failure) — and `BOOP_CUSTOM_SKILLS_JSON` skills
+(`[{name, prompt}]`) join the panel, registered at boot via
+`deps.expertOverrides` (tenant intent beats a same-named catalog
+entry).
 
 **Correctness bucket** (drives the status-comment "Correctness /
 safety / surface area review" row):

@@ -8,17 +8,28 @@ See also: [receiver.md](./receiver.md), [product.md](./product.md),
 
 ## Endpoint
 
-`POST https://boop.qubitquilt.dev/webhook` (per the `pugquilt` overlay).
+- `POST /webhook/{slug}` — per-tenant entry point (BOOP-240). The slug
+  is the tenant id; the HMAC verifies against that tenant's
+  KMS-decrypted webhook secret (`tenants.webhook_secret_enc`). Unknown
+  slug → 404.
+- `POST /webhook/legacy` — the pre-BOOP-240 path. Resolves the tenant
+  from the body's `installation.id`; `WEBHOOK_SECRET` is only a
+  fallback for unknown tenants and only while
+  `BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1` (main.go:146). Once that flag is
+  off, unmatched legacy deliveries are rejected.
+- A bare `/webhook` is a 404 — the receiver deliberately does not
+  accept un-routed webhooks.
 
 Headers the receiver reads:
 
-- `X-GitHub-Event` — `pull_request` or `issue_comment` (everything else
+- `X-GitHub-Event` — `pull_request`, `issue_comment`,
+  `installation`, or `installation_repositories` (everything else
   is `ignored`).
-- `X-GitHub-Delivery` — UUID, used for log correlation. Echoed in the
-  ack body.
+- `X-GitHub-Delivery` — UUID, used for log correlation and the
+  delivery-ID dedup. Echoed in the ack body.
 - `X-Hub-Signature-256` — `sha256=<hex>` HMAC of the body using the
-  configured `WEBHOOK_SECRET`. Verified with constant-time compare.
-  Missing or invalid → 401.
+  tenant's secret (or the legacy fallback). Verified with
+  constant-time compare. Missing or invalid → 401.
 
 Body is read up to 1 MiB (`1<<20`); over that → 400.
 
@@ -27,13 +38,53 @@ Body is read up to 1 MiB (`1<<20`); over that → 400.
 | Event | Action filter | Effect |
 |---|---|---|
 | `pull_request` | `opened` | Submit a Job, post 🐾 |
-| `pull_request` | any other (`reopened`, `synchronize`, `ready_for_review`, `closed`, `edited`, `assigned`, `labeled`, `unlabeled`, `review_requested`, `review_request_removed`, …) | Ack `ignored`, no Job |
+| `pull_request` | any other (`reopened`, `synchronize`, `ready_for_review`, `closed`, `edited`, `assigned`, `labeled`, `unlabeled`, `review_requested`, `review_request_removed`, …) | Ack `ignored`, no Job (but the PR row is still upserted — see below) |
 | `issue_comment` | `created` on a PR (`issue.pull_request` set) + comment body matches the request grammar | Submit a Job, react 👀 (QUB-114 reaction mode); no status comment |
 | `issue_comment` | `created` on a plain issue | Ack `ignored` |
 | `issue_comment` | `created` from a sender matching `BOT_LOGIN` (when set) | Ack `ignored` (self-mention) |
 | `issue_comment` | `created` on a PR but body does not match the request grammar | Ack `ignored` |
 | `issue_comment` | any action other than `created` | Ack `ignored` |
+| `installation` | `created` / `updated` (BOOP-241) | Onboard/refresh the tenant: upsert tenant row (KMS-encrypted credentials), run `OnboardTenantRepo`, upsert the installer's admin membership; `created` only sets the 24h `X-Boop-Session-Setup` JWT (`installation.go:291`) |
+| `installation` | `deleted`/`suspend`/`unsuspend` | Ack `ignored` (not onboarding flows) |
+| `installation_repositories` | `added`/`removed` | Sync repos: `OnboardTenantRepo` per added repo (PVC + Lease + init Job), tenant-repo row removed for removed repos |
 | anything else | — | Ack `ignored` (logged at debug) |
+
+## Receiver-side behavior notes
+
+### Tracked-PR upsert before gates (BOOP-272)
+
+Every `pull_request` event upserts the `tracked_prs` row **before** any
+review gate (handler.go:870-897) — action, `skip-review` label, and
+tenant pause do not suppress the row (the tenant PRs feed wants it).
+The upsert never touches `review_status` (that is
+`MarkPRReviewStatus`'s column). Unknown-tenant deliveries (legacy path,
+no slug match) stay untracked.
+
+### `rate_limited` ack (BOOP-231)
+
+A paused tenant or a reached `daily_review_limit` acks `rate_limited`
+(handler.go:1334, 2261-2311) with the reason code in the status
+field (`tenant_paused` or `daily_cap`) and the reset time in the
+detail — next UTC midnight.
+
+### `skip-review` label gate
+
+A PR carrying the `skip-review` label acks `ignored` before any K8s or
+GitHub work (handler.go:903-906).
+
+### Delivery-ID dedup (M3)
+
+After the HMAC check, a fixed-size FIFO ring (4096 entries, 1h TTL)
+keyed on `X-GitHub-Delivery` returns a `duplicate` ack for
+re-deliveries (handler.go:694-705). Dedup sits **after** HMAC so an
+unauthenticated caller cannot poison the ring.
+
+### HMAC audit ledger (QUB-113)
+
+Every verification attempt — pass and fail — lands in `audit_events`
+(handler.go:646-692): actor `github-webhook` on pass,
+`unauthenticated:<peer>` on fail, with the delivery id, event, tenant,
+slug, and legacy-fallback flag in the details column.
 
 ## Request grammar
 

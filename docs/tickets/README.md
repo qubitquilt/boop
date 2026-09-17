@@ -125,7 +125,7 @@ later tickets depend on earlier ones.
   inlines persona / models / budget / runner image as
   `BOOP_*_JSON` env vars on the next Job, so a UI edit
   reaches the runner without a deploy.
-- **Landed:** BOOP-274 (this commit). Feedback + PRs +
+- **Landed:** BOOP-274 (`edb0f6a`). Feedback + PRs +
   reports + audit + KPI API wave: eight endpoints hang
   off the BOOP-251 RBAC middlewares. The store grows a
   v15 migration adding `tracked_prs.triggered_by_user_id`
@@ -139,8 +139,15 @@ later tickets depend on earlier ones.
   rate-limit-after-validation + `claimJobSlot`-before-submit
   + `errBuildJobSpec`→400 concerns without re-introducing
   them in the other).
-- **Open (in stack order):** BOOP-220, 221, 222, 230, 231,
-  275 → 292.
+- **Landed:** BOOP-220, 221, 222, 230, 231 (`b46a4cf`, PR #231).
+  Artifacts + tier wave: RustFS StatefulSet + bucket (220),
+  receiver artifact presign endpoints (221), runner artifact
+  capture + upload per call (222 — the `lib/artifacts.ts`
+  module; not yet wired into the workflow's call path),
+  PriorityClass definitions (230), tier enforcement —
+  per-tenant PriorityClass + daily cap with a `rate_limited`
+  ack (231).
+- **Open (in stack order):** BOOP-275 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
   305, 317, 318, 319, 320, 321, 322, 323, 324 (305 covers runner
   LLM-call retries — classifier empty-text and expert-failure
@@ -181,18 +188,18 @@ BOOP-200★ runners: LFS pull after checkout
 BOOP-201★ runners: scope LFS pull to diff paths
 BOOP-202★ runners: setup manifest reader (.boop/setup.yaml)
 BOOP-203★ runners: toolchain image (Go, Python, Ruby, Java, Rust)
-BOOP-210  store: tenants + tenant_repos schema
-BOOP-211  store: tenant_memberships + dashboard_tokens schema
-BOOP-212  receiver: tenant lookup by installation_id + KMS envelope
-BOOP-213  receiver: per-Job dashboard token mint + verify
-BOOP-214  k8s: per-tenant repo Lease + PVC onboarding controller
-BOOP-215  runner: tenant PVC checkout path
+BOOP-210★ store: tenants + tenant_repos schema
+BOOP-211★ store: tenant_memberships + dashboard_tokens schema
+BOOP-212★ receiver: tenant lookup by installation_id + KMS envelope
+BOOP-213★ receiver: per-Job dashboard token mint + verify
+BOOP-214★ k8s: per-tenant repo Lease + PVC onboarding controller
+BOOP-215★ runner: tenant PVC checkout path
 BOOP-216★ receiver: serialize per-repo reviews via Lease (acquire on submit, release in reconciler)
-BOOP-220  k8s: RustFS StatefulSet + bucket + Object Lock
-BOOP-221  receiver: artifact upload + presign endpoints
-BOOP-222  runner: capture + upload artifacts per call
-BOOP-230  k8s: PriorityClass definitions
-BOOP-231  receiver: tier enforcement (priority + daily cap)
+BOOP-220★ k8s: RustFS StatefulSet + bucket + Object Lock
+BOOP-221★ receiver: artifact upload + presign endpoints
+BOOP-222★ runner: capture + upload artifacts per call
+BOOP-230★ k8s: PriorityClass definitions
+BOOP-231★ receiver: tier enforcement (priority + daily cap)
 BOOP-240★ receiver: path-based webhook routing + IngressRoute controller
 BOOP-241★ receiver: per-tenant GitHub App onboarding
 BOOP-250★ receiver: GitHub OAuth user flow + session JWT
@@ -221,6 +228,13 @@ BOOP-289  cli: multi-tenancy refactor (OAuth + tenant + role-based commands)
 BOOP-290  store: Postgres migration (drop SQLite; Postgres in dev + prod)
 BOOP-291  store: personas table + three seeded personas + tenant addendum
 BOOP-292  store: experts table + dynamic registry + tier gating
+```
+
+Landed out-of-stack (audit-driven waves, outside the
+implementation-plan chain):
+
+```
+BOOP-306–316★ runner: OpenRouter + audit-hardening wave (`4ffe6ff`)
 ```
 
 ## Future work
@@ -289,8 +303,10 @@ first — 320/321 build on its merge fix.
 - "Exit criterion" names the smoke test that gates merge.
 - "Depends on" lists the tickets that must land first.
 - Stack slot numbering: 01 = bottom, increases upward. The
-  landed stack ends at BOOP-292; future tickets sit at 300+
+  core stack ends at BOOP-292; future tickets sit at 300+
   to stay visually separate from the work that ships.
+  Audit-driven 300+ tickets land out-of-stack when ready
+  (306→316 landed; the rest are still future).
 
 ## Phases (cross-reference)
 
@@ -417,7 +433,7 @@ Tickets form seven overlapping waves:
   check, so the runner picks up UI edits without a
   deploy. BOOP-274/275 hang their endpoints on the same
   store tables + middlewares.
-- BOOP-274 landed (this commit) — feedback + PRs +
+- BOOP-274 landed (`edb0f6a`) — feedback + PRs +
   reports + audit + KPI API wave: eight endpoints under
   `RequireSession` + `RequireTenantRole(member)` hang
   off the BOOP-251 RBAC middlewares. The store adds a
@@ -437,10 +453,15 @@ Tickets form seven overlapping waves:
   cross-tenant feedback is rejected with 404 and a
   cross-run finding_pk is rejected with 422
   (positively proven by `TestBOOP274_FindingPKsScopedToRun`).
-  The PR list joins on `AuthorUserID` (mine) and
-  `TriggeredByUserID` (triggered_by) on
-   `tracked_prs`. BOOP-275/276 hang their endpoints on
-   the same store + middleware composition.
+   The PR list joins on `AuthorUserID` (mine) and
+   `TriggeredByUserID` (triggered_by) on
+    `tracked_prs`. BOOP-275/276 hang their endpoints on
+    the same store + middleware composition.
+- BOOP-220 → 231 landed (`b46a4cf`, PR #231) — artifacts +
+  tier wave: RustFS StatefulSet + bucket, receiver artifact
+  presign endpoints, runner artifact capture/upload module,
+  PriorityClasses, and per-tenant tier enforcement (plan-stamped
+  PriorityClass + daily cap with a `rate_limited` ack).
 - BOOP-306 → 316 landed (`4ffe6ff`, squashed from
   `feature/local-run-improvements`) — the OpenRouter +
   audit-hardening wave: provider routing + model fallback arrays
