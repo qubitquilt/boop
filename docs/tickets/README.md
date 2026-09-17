@@ -142,10 +142,12 @@ later tickets depend on earlier ones.
 - **Open (in stack order):** BOOP-220, 221, 222, 230, 231,
   275 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
-  305, 317, 318 (305 covers runner LLM-call retries — classifier
-  empty-text and expert-failure fallbacks; from the 2026-09-04
-  review-all audit. 317/318 come from the 2026-09-16 multi-run
-  metadata audit of PR #233).
+  305, 317, 318, 319, 320, 321, 322, 323, 324 (305 covers runner
+  LLM-call retries — classifier empty-text and expert-failure
+  fallbacks; from the 2026-09-04 review-all audit. 317/318 come
+  from the 2026-09-16 multi-run metadata audit of PR #233;
+  319–324 come from the 2026-09-17 retro of the higharc/canon#5
+  review run).
 - **Landed:** BOOP-306 → 316 (`4ffe6ff`, squashed from
   `feature/local-run-improvements`; authored there as per-ticket
   commits — 312 `e1ad74d`, 313 `333c35e`, 314 `8d18b2a`,
@@ -234,6 +236,12 @@ BOOP-304  build-time URL liveness check for toolchain pins
 BOOP-305  runner: LLM-call retries (classifier empty-text + expert-failure fallbacks)
 BOOP-317  runner: prior-findings fix-credit via anchor-window comparison
 BOOP-318  runner: seeded prior adjudications in expert prompts
+BOOP-319  runner: refine merge re-gates findings + dedupes telemetry
+BOOP-320  runner: challenge→refine loop stops on no-progress passes
+BOOP-321  runner: Prometheus export dedupes series by label set
+BOOP-322  runner: polisher stops after one no-improvement iteration (small drift)
+BOOP-323  runner: consolidate sibling test-gap findings into one matrix finding
+BOOP-324  runner: artifact diet (snippet scope, one manifest, walkthrough pointer)
 ```
 
 BOOP-305 covers runner LLM-call retries — classifier
@@ -256,6 +264,20 @@ fixed despite the commit fixing eight prior findings (in-place
 fixes are invisible to a line-anchor check — 317), and the
 experts re-walked ground the ledger already recorded as verified
 because only the narrator sees the seeded triage (318).
+
+BOOP-319 → 324 come from the 2026-09-17 retro of the
+higharc/canon#5 review run (`059ba278`, sha `5f2c25d`, 2m07s,
+$0.044). The run's artifacts caught two real bugs and four waste
+patterns: the meta-review refine merge re-admitted a
+kill-filter-rejected finding and duplicated telemetry rows
+(319), the validator loop spent pass 2 re-revising the same
+finding and the re-pass did zero fresh work (320), the Prometheus
+export carried duplicate series (321), the polisher burned its
+small-drift cap shipping the draft unchanged (322), one test-gap
+theme shipped as three sibling findings (323), and the artifact
+carried 129 files including fixtures/ticket-doc snippets, two
+manifests, and the walkthrough in triplicate (324). Land 319
+first — 320/321 build on its merge fix.
 
 ## Conventions
 
