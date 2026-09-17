@@ -150,13 +150,14 @@ later tickets depend on earlier ones.
 - **Open (in stack order):** BOOP-275 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
   305, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327,
-  328 (305 covers runner
+  328, 329, 330, 331, 332, 333, 334 (305 covers runner
   LLM-call retries — classifier empty-text and expert-failure
   fallbacks; from the 2026-09-04 review-all audit. 317/318 come
   from the 2026-09-16 multi-run metadata audit of PR #233;
   319–324 come from the 2026-09-17 retro of the higharc/canon#5
   review run; 325–328 come from the 2026-09-17 Boop review of
-  the PR #233 docs sync).
+  the PR #233 docs sync; 329–334 come from the 2026-09-17 retro
+  of the last ten review runs).
 - **Landed:** BOOP-306 → 316 (`4ffe6ff`, squashed from
   `feature/local-run-improvements`; authored there as per-ticket
   commits — 312 `e1ad74d`, 313 `333c35e`, 314 `8d18b2a`,
@@ -262,6 +263,12 @@ BOOP-325  receiver: unify the /api/admin/ auth model + refresh the stale RBAC co
 BOOP-326  receiver: TenantRuns 400s on an unparseable ?limit
 BOOP-327  runner: sibling tests for prompt_parts.ts + slots.ts
 BOOP-328  receiver: /api/me/tenants serves live memberships, not the mint-time claim
+BOOP-329  runner: enforce path+line at the lens + salvage what still misses
+BOOP-330  runner: TL;DR severity claims derive from the findings ledger
+BOOP-331  runner: route non-issue findings out of the posted stream
+BOOP-332  runner: post what the 8-inline cap hides (Also flagged section)
+BOOP-333  runner: pre-post summary lint (empty spans, orphan ids, husked prose)
+BOOP-334  receiver: live delivery smoke for mode=github
 ```
 
 BOOP-305 covers runner LLM-call retries — classifier
@@ -313,6 +320,27 @@ same snapshot `RequireTenantRole` deliberately distrusts — so
 the BOOP-280b switcher cannot see the caller's other tenants
 (328; the review raised this but format-rejected it — the
 substance verifies against `session.go`'s `MeTenants`).
+
+BOOP-329 → 334 come from the 2026-09-17 retro of the last ten
+review runs across higharc/product, higharc/canon, and
+qubitquilt/boop (bundles under `~/.boop/reviews/`, head shas
+`10ffe7f4` → `e7a4e3f`, 20:56–22:34 UTC; 118 findings emitted,
+84 kept, 34 rejected — 31 of them `no path:line`). The runner
+tickets close the gaps the reconciler deliberately leaves:
+329 front-runs the anchor gate so substantive findings stop
+dying on format (the /api/me/tenants one is BOOP-328), 330 pins
+the TL;DR's severity claims to the ledger (canon#5's `e7a4e3f`
+claimed two blockings; the ledger had one and hid the second),
+331 stops verified non-issues from consuming inline slots
+(boop#233's `96d26ac` posted two), 333 lints the empty code
+spans and orphan ids both glm-5.3-flash runs shipped (the eight
+glm-5.3 runs in the window were clean), and 332 posts what the
+8-inline cap hides (product#23929's `10ffe7f4`: 13 posted, 5
+invisible on GitHub). 334 exercises the `mode=github` delivery
+path end to end — every audited run was local-recorder, so the
+live posting path has not been exercised since the reconciler
+and artifacts block landed. Suggested order: 331 → 330 → 333 →
+332 → 329 → 334.
 
 ## Conventions
 
