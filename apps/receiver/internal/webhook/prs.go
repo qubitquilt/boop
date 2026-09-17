@@ -126,11 +126,14 @@ type onDemandReviewResponse struct {
 // Rate limit: 10 reviews / hour / tenant. The token
 // is consumed AFTER the cheap in-store checks
 // (tenant exists, not paused, has installation id,
-// caller is a member) AND the GitHub fetch — so a
-// GitHub outage, an unknown tenant, or a paused
-// tenant does not eat the tenant's 10/hr quota. Only
-// a request that reaches submitJobCore consumes a
-// token, which matches the rate-limit's intent
+// caller is a member), the GitHub fetch, AND the
+// duplicate-Job check — so a GitHub outage, an
+// unknown tenant, a paused tenant, or a "Review now"
+// click on a head SHA that already has a Job does
+// not eat the tenant's 10/hr quota (2026-09-17
+// review F3). Only a request that is about to call
+// submitJobCore consumes a token, which matches the
+// rate-limit's intent
 // ("reviews the dashboard actually triggered"). The
 // cap prevents a misbehaving dashboard from pinning a
 // tenant at its daily review limit; a human clicking
@@ -203,12 +206,24 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// what the dashboard's "Triggered by @user"
 	// cell renders; the numeric user id is the
 	// join key. A missing membership row is
-	// authoritative for the rate-limit claim
-	// (the middleware above has already verified
-	// the caller is a member; this lookup is a
-	// data fetch for the audit/UI shape).
+	// authoritative here — the middleware above
+	// may have admitted the caller from its 60s
+	// rbacCache after the row was deleted, so the
+	// fresh lookup is the 403 gate, not just a
+	// data fetch for the audit/UI shape.
 	membership, err := h.store.GetMembership(r.Context(), tenantID, userID)
 	if err != nil {
+		if errors.Is(err, store.ErrUnknownMembership) {
+			// 2026-09-17 review F4: RequireTenantRole may
+			// have admitted the caller from its 60s rbacCache
+			// after the membership row was deleted. A member
+			// removed mid-session clicking "Review now" must
+			// see forbidden, not a server error — matches
+			// how the rest of the tenant surface treats an
+			// unknown membership.
+			http.Error(w, "not a tenant member", http.StatusForbidden)
+			return
+		}
 		h.logger.Warn("on-demand membership lookup", "tenant", tenantID, "user", userID, "err", err)
 		http.Error(w, "membership lookup failed", http.StatusInternalServerError)
 		return
@@ -233,17 +248,6 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	}
 	headSHA := pr.HeadSHA
 	baseRef := pr.BaseRef
-
-	// All cheap validation has passed and the GitHub
-	// fetch succeeded — we are committed to spawning
-	// a Job. Consume the rate-limit token here so a
-	// GitHub outage (which would 502 above) doesn't
-	// burn the tenant's 10/hr quota on retries.
-	if !h.allowOnDemandReview(tenantID) {
-		w.Header().Set("Retry-After", "60")
-		http.Error(w, "on-demand review rate limit exceeded", http.StatusTooManyRequests)
-		return
-	}
 
 	// Ensure the tracked_prs row exists so the
 	// "triggered_by" attribution lands. The webhook
@@ -318,6 +322,23 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Consume the rate-limit token AFTER the duplicate check
+	// (2026-09-17 review F3): a "Review now" click on a head SHA
+	// that already has an active/succeeded Job 409s above, and
+	// that click must not eat one of the tenant's 10/hr tokens.
+	// The duplicate check is cheap (one K8s list) and
+	// deterministic — it sits on the free side of the token
+	// alongside the tenant/membership/fetch checks. Only a
+	// request that is about to call submitJobCore consumes a
+	// token. The rare createJob AlreadyExists race inside
+	// submitJobCore still burns one; that window is a lost
+	// in-memory race, not a repeatable drain.
+	if !h.allowOnDemandReview(tenantID) {
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "on-demand review rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
+
 	res, submitErr := h.submitJobCore(r.Context(), submitJobArgs{
 		delivery:          delivery,
 		owner:             owner,
@@ -335,6 +356,12 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		reviewNumber:      reviewNumber,
 		labels:            nil,
 		noStatusComment:   true,
+		// The path tenant is the session-authorized identity for
+		// this POST — the same authoritative-attribution contract
+		// the webhook path gets from the HMAC-verified slug
+		// tenant (2026-09-17 review F1). submitJobCore refuses a
+		// delivery whose installation id resolves elsewhere.
+		verifiedTenantID: tenantID,
 	})
 	if submitErr != nil {
 		h.logger.Warn("on-demand submit failed", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", submitErr)

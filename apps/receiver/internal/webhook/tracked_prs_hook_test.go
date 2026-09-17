@@ -9,12 +9,16 @@ package webhook
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
@@ -318,5 +322,198 @@ func upsertSeedTenantForHooks(t *testing.T, st *store.Store, id string) {
 		ID: id, DisplayName: id, Plan: store.PlanSolo, StorageQuotaGB: 5,
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
+	}
+}
+
+// newSubmitCoreTestHandler builds a Handler around the given
+// store + fake kube with the cfg fields submitJobCore needs to
+// reach createJob (image + job token secret; the ConfigMap read
+// falls back to the env snapshot on the empty fake).
+func newSubmitCoreTestHandler(st *store.Store, kube *kubefake.Clientset) *Handler {
+	return &Handler{
+		cfg: Config{
+			TargetNamespace: "dev-tools",
+			JobImage:        "ghcr.io/example/boop-runner:dev",
+			JobTokenSecret:  "test-job-token-secret",
+		},
+		store:  st,
+		kube:   kube,
+		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+}
+
+// 2026-09-17 review F1: a delivery HMAC-verified against tenant
+// acme's secret but carrying tenant globex's installation id
+// must be refused, not attributed to globex. Before the fix the
+// run row, PriorityClass, and daily-cap counters all followed
+// the body-parsed installation id. The refusal lands no run row
+// and no K8s Job.
+func TestSubmitJobCore_VerifiedTenantMismatchIsRefused(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	globexID := int64(222)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "globex", DisplayName: "globex", Plan: store.PlanSolo,
+		GitHubAppID: &globexID, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed globex: %v", err)
+	}
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed acme: %v", err)
+	}
+
+	kube := kubefake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:         "delivery-mismatch",
+		owner:            "acme",
+		repo:             "boop",
+		number:           7,
+		headSHA:          "aaaaaaa",
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   222,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submitJobCore: %v", err)
+	}
+	if res.Outcome != outcomeRefused {
+		t.Fatalf("outcome = %v, want refused", res.Outcome)
+	}
+	if res.ResetReason != "tenant_mismatch" {
+		t.Errorf("reason = %q, want tenant_mismatch", res.ResetReason)
+	}
+
+	// No run row for the would-be Job.
+	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	if _, gerr := st.GetRun(ctx, jobName); !errors.Is(gerr, store.ErrUnknownRun) {
+		t.Errorf("run row err = %v, want ErrUnknownRun (nothing attributed)", gerr)
+	}
+
+	// No K8s Job.
+	jobs, listErr := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if listErr != nil {
+		t.Fatalf("list jobs: %v", listErr)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("jobs = %d, want 0 (refused delivery must not schedule)", len(jobs.Items))
+	}
+}
+
+// 2026-09-17 review F1: the delivery HMAC-verified against a
+// real tenant while the installation id resolves to no tenant
+// row (legacy install). The verified tenant is the
+// authoritative attribution: the run row carries its tenant_id
+// and the Job carries its PriorityClass.
+func TestSubmitJobCore_VerifiedTenantWinsWhenInstallationUnresolved(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+		PriorityClass: "boop-low", StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed acme: %v", err)
+	}
+
+	kube := kubefake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:         "delivery-legacy-install",
+		owner:            "acme",
+		repo:             "boop",
+		number:           7,
+		headSHA:          "aaaaaaa",
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   999,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	})
+	if err != nil {
+		t.Fatalf("submitJobCore: %v", err)
+	}
+	if res.Outcome != outcomeAccepted {
+		t.Fatalf("outcome = %v, want accepted", res.Outcome)
+	}
+
+	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	run, gerr := st.GetRun(ctx, jobName)
+	if gerr != nil {
+		t.Fatalf("run row missing: %v", gerr)
+	}
+	if run.TenantID != "acme" {
+		t.Errorf("run.TenantID = %q, want acme", run.TenantID)
+	}
+
+	jobs, listErr := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if listErr != nil {
+		t.Fatalf("list jobs: %v", listErr)
+	}
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d, want 1", len(jobs.Items))
+	}
+	if got := jobs.Items[0].Spec.Template.Spec.PriorityClassName; got != "boop-low" {
+		t.Errorf("priorityClassName = %q, want boop-low (verified tenant's class)", got)
+	}
+}
+
+// 2026-09-17 review F2: a comment-triggered review attributes
+// to the verified (slug) tenant even when the installation
+// lookup would resolve elsewhere — the tracked_prs row lands
+// for the slug tenant, MarkPRReviewStatus flips it in_flight,
+// and the run row carries the same tenant_id.
+func TestHandleIssueComment_TracksPRForVerifiedTenant(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	appID := int64(12345)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo,
+		GitHubAppID: &appID, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant app id: %v", err)
+	}
+
+	rt, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: "acme", prRepo: "boop", prNumber: 7,
+		prHeadSHA: "aaaaaaa", prBaseRef: "main",
+		senderLogin: "alice", commentID: 7001,
+	})
+	_ = rt
+	kube := kubefake.NewSimpleClientset()
+	h := newHandlerWithKubeAndGH(t, kube, mgr)
+	h.store = st
+
+	body := issueCommentBody(t, "acme", "boop", 7, "alice", "@BoopPr review")
+	w := httptest.NewRecorder()
+	h.handleIssueComment(ctx, w, "delivery-1", 12345, "acme", []byte(body))
+	if w.Code != 202 {
+		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
+	}
+
+	got, gerr := st.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	if gerr != nil {
+		t.Fatalf("tracked pr missing for slug tenant: %v", gerr)
+	}
+	if got.ReviewStatus != store.PRReviewInFlight {
+		t.Errorf("review_status = %q, want in_flight", got.ReviewStatus)
+	}
+	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	if got.LastReviewRunID != jobName {
+		t.Errorf("last_review_run_id = %q, want %q", got.LastReviewRunID, jobName)
+	}
+
+	run, rerr := st.GetRun(ctx, jobName)
+	if rerr != nil {
+		t.Fatalf("run row missing: %v", rerr)
+	}
+	if run.TenantID != "acme" {
+		t.Errorf("run.TenantID = %q, want acme (verified tenant, not the installation lookup)", run.TenantID)
 	}
 }

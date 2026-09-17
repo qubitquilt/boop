@@ -30,6 +30,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/tenantconfig"
 )
 
 // ErrUnknownTenantConfig is the sentinel GetTenantConfig
@@ -39,46 +41,33 @@ import (
 var ErrUnknownTenantConfig = errors.New("store: unknown tenant_config")
 
 // TenantConfigField is the closed set of editable fields.
-// The settings API (BOOP-273) routes PATCH bodies by this
-// name; the store maps it to the column.
-type TenantConfigField string
+// It is an alias of tenantconfig.FieldName — the PATCH
+// validator's own enum — so the store and the validation
+// package share one source of truth and the field set cannot
+// drift between them (2026-09-17 review: the two packages
+// previously declared parallel enums held together by a
+// string cast and a cross-package sync test).
+type TenantConfigField = tenantconfig.FieldName
 
 const (
-	FieldPersona         TenantConfigField = "persona"
-	FieldModels          TenantConfigField = "models"
-	FieldDefaultSkillSet  TenantConfigField = "default_skill_set"
-	FieldBudget          TenantConfigField = "budget"
-	FieldRunnerImage     TenantConfigField = "runner_image"
-	FieldRunnerResources TenantConfigField = "runner_resources"
-	FieldSetupManifest   TenantConfigField = "setup_manifest"
-	FieldRetention       TenantConfigField = "retention"
-	FieldAllowedRepos    TenantConfigField = "allowed_repos"
-	FieldCustomSkills    TenantConfigField = "custom_skills"
+	FieldPersona         = tenantconfig.FieldPersona
+	FieldModels          = tenantconfig.FieldModels
+	FieldDefaultSkillSet = tenantconfig.FieldDefaultSkillSet
+	FieldBudget          = tenantconfig.FieldBudget
+	FieldRunnerImage     = tenantconfig.FieldRunnerImage
+	FieldRunnerResources = tenantconfig.FieldRunnerResources
+	FieldSetupManifest   = tenantconfig.FieldSetupManifest
+	FieldRetention       = tenantconfig.FieldRetention
+	FieldAllowedRepos    = tenantconfig.FieldAllowedRepos
+	FieldCustomSkills    = tenantconfig.FieldCustomSkills
 )
 
 // AllTenantConfigFields returns the closed set of editable
-// fields in alphabetical order — the store-side companion
-// to tenantconfig.AllFieldNames. The webhook package's
-// PATCH handler converts tenantconfig.FieldName to
-// TenantConfigField via a direct cast, so the two sets
-// must stay identical by name. The cross-package pairing
-// is pinned by TestTenantConfig_FieldNamesStayInSync in
-// webhook/tenant_config_test.go; adding a field here
-// without also adding it to tenantconfig (or vice versa)
-// fails that test.
+// fields in alphabetical order. The set is owned by
+// tenantconfig.AllFieldNames; this wrapper keeps the
+// store-side name for existing callers.
 func AllTenantConfigFields() []TenantConfigField {
-	return []TenantConfigField{
-		FieldAllowedRepos,
-		FieldBudget,
-		FieldCustomSkills,
-		FieldDefaultSkillSet,
-		FieldModels,
-		FieldPersona,
-		FieldRetention,
-		FieldRunnerImage,
-		FieldRunnerResources,
-		FieldSetupManifest,
-	}
+	return tenantconfig.AllFieldNames()
 }
 
 // tenantConfigFields maps the API field name to the column.

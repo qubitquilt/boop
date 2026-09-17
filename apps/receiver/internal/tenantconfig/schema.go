@@ -18,10 +18,11 @@ import (
 	"strings"
 )
 
-// FieldName is the closed set of editable fields. Mirrors
-// the store.TenantConfigField names exactly — the
-// dispatcher rejects anything outside this set before the
-// validator runs.
+// FieldName is the closed set of editable fields. It is the
+// single source of truth for the field set: the store's
+// TenantConfigField is an alias of this type, so a PATCH body
+// validated here flows to the store with no cross-enum
+// conversion to desync.
 type FieldName string
 
 const (

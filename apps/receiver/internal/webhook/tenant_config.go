@@ -123,8 +123,11 @@ func (h *Handler) PatchTenantConfigField(w http.ResponseWriter, r *http.Request)
 	ip := clientIP(r)
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	field := store.TenantConfigField(fieldName)
-	cfg, err := h.store.PatchTenantConfigField(ctx, tenantID, field, body, actor, ip)
+	// TenantConfigField is an alias of tenantconfig.FieldName
+	// (the store imports it), so this is an identity — the
+	// validated name flows to the store with no cast that can
+	// desync a parallel enum.
+	cfg, err := h.store.PatchTenantConfigField(ctx, tenantID, tenantconfig.FieldName(fieldName), body, actor, ip)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenantConfig) {
 			http.Error(w, "tenant config not found", http.StatusNotFound)

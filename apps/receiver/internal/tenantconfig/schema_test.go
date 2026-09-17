@@ -206,7 +206,7 @@ func TestSchema_ClosedSet(t *testing.T) {
 
 // Diff: a no-op (same bytes) emits nothing.
 func TestDiff_Noop(t *testing.T) {
-	p, err := Diff(raw(`{"a":1}`), raw(`{"a":1}`))
+	p, err := diff(raw(`{"a":1}`), raw(`{"a":1}`))
 	if err != nil {
 		t.Fatalf("diff: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestDiff_Noop(t *testing.T) {
 // the audit diff is the old-document-vs-new-document at
 // the field level).
 func TestDiff_WholeFieldReplace(t *testing.T) {
-	p, err := Diff(raw(`{"name":"Boop"}`), raw(`{"name":"Boop","voice":"dry"}`))
+	p, err := diff(raw(`{"name":"Boop"}`), raw(`{"name":"Boop","voice":"dry"}`))
 	if err != nil {
 		t.Fatalf("diff: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestDiff_WholeFieldReplace(t *testing.T) {
 
 // Diff: array wholesale replace.
 func TestDiff_ArrayReplace(t *testing.T) {
-	p, err := Diff(raw(`["a","b"]`), raw(`["a","c","d"]`))
+	p, err := diff(raw(`["a","b"]`), raw(`["a","c","d"]`))
 	if err != nil {
 		t.Fatalf("diff: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestDiff_ArrayReplace(t *testing.T) {
 
 // Diff: removes + adds across keys.
 func TestDiff_MultipleKeys(t *testing.T) {
-	p, err := Diff(raw(`{"a":1,"b":2,"c":3}`), raw(`{"a":1,"b":99,"d":4}`))
+	p, err := diff(raw(`{"a":1,"b":2,"c":3}`), raw(`{"a":1,"b":99,"d":4}`))
 	if err != nil {
 		t.Fatalf("diff: %v", err)
 	}
@@ -260,10 +260,10 @@ func TestDiff_MultipleKeys(t *testing.T) {
 
 // Diff: invalid input surfaces as an error, not a panic.
 func TestDiff_InvalidInput(t *testing.T) {
-	if _, err := Diff(raw(`{nope`), raw(`{}`)); err == nil {
+	if _, err := diff(raw(`{nope`), raw(`{}`)); err == nil {
 		t.Error("invalid old should fail")
 	}
-	if _, err := Diff(raw(`{}`), raw(`{nope`)); err == nil {
+	if _, err := diff(raw(`{}`), raw(`{nope`)); err == nil {
 		t.Error("invalid new should fail")
 	}
 }

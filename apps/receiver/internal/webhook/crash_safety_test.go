@@ -211,7 +211,7 @@ func TestHandleIssueComment_ReactionAfterCreateJob_PinsQUB99(t *testing.T) {
 
 	body := issueCommentBody(t, owner, repo, number, by, "@BoopPr review")
 	w := httptest.NewRecorder()
-	h.handleIssueComment(context.Background(), w, "delivery-1", 12345, []byte(body))
+	h.handleIssueComment(context.Background(), w, "delivery-1", 12345, "", []byte(body))
 
 	if w.Code != 202 {
 		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
@@ -273,7 +273,7 @@ func TestHandleIssueComment_NoReactionWhenCreateJobFails_PinsQUB99(t *testing.T)
 
 	body := issueCommentBody(t, owner, repo, number, by, "@BoopPr review")
 	w := httptest.NewRecorder()
-	h.handleIssueComment(context.Background(), w, "delivery-1", 12345, []byte(body))
+	h.handleIssueComment(context.Background(), w, "delivery-1", 12345, "", []byte(body))
 
 	if w.Code != 500 {
 		t.Fatalf("status = %d, want 500; body = %s", w.Code, w.Body.String())

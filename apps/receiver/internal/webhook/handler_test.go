@@ -921,26 +921,22 @@ func TestSubmitJob_FallsBackOnConfigMapReadFailure(t *testing.T) {
 	// doesn't react on the trigger comment. triggeredBy="" because
 	// pull_request-driven runs have no @user attribution.
 	w := httptest.NewRecorder()
-	h.submitJob(
-		context.Background(),
-		w,
-		"delivery-id-fallback",
-		"michaelruelas",
-		"family-picnic-platform",
-		18,
-		"7e895631f15f6ba1a542b5cbf68d7dc8d887de82",
-		"main",
-		"", // previousHeadSHA
-		"pull_request.opened",
-		0,          // reactionCommentID
-		5153677875, // statusCommentID (validates the Job runs the status thread)
-		"",         // triggeredBy (empty for pull_request)
-		0,          // triggeredByUserID (BOOP-274: not stamped for legacy fixture path)
-		12345,      // installationID
-		1,          // reviewNumber
-		nil,        // labels (no per-PR SDK opt-in)
-		false,      // noStatusComment (pull_request uses the status thread)
-	)
+	h.submitJob(context.Background(), w, submitJobArgs{
+		delivery:        "delivery-id-fallback",
+		owner:           "michaelruelas",
+		repo:            "family-picnic-platform",
+		number:          18,
+		headSHA:         "7e895631f15f6ba1a542b5cbf68d7dc8d887de82",
+		baseRef:         "main",
+		previousHeadSHA: "",
+		reason:          "pull_request.opened",
+		// reactionCommentID=0 because the pull_request branch
+		// doesn't react on the trigger comment. triggeredBy=""
+		// because pull_request-driven runs have no @user attribution.
+		statusCommentID: 5153677875, // validates the Job runs the status thread
+		installationID:  12345,
+		reviewNumber:    1,
+	})
 
 	// Pull the Job the handler created and assert its image.
 	jobs, err := client.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
@@ -995,26 +991,19 @@ func TestSubmitJob_UsesLiveConfigMapWhenAvailable(t *testing.T) {
 		limiter: nil,
 	}
 	w := httptest.NewRecorder()
-	h.submitJob(
-		context.Background(),
-		w,
-		"delivery-id-live",
-		"michaelruelas",
-		"family-picnic-platform",
-		18,
-		"7e895631f15f6ba1a542b5cbf68d7dc8d887de82",
-		"main",
-		"",
-		"pull_request.opened",
-		0,          // reactionCommentID
-		5153677875, // statusCommentID
-		"", // triggeredBy (empty for pull_request)
-		0,  // triggeredByUserID (BOOP-274)
-		12345,
-		1,
-		nil,
-		false, // noStatusComment (pull_request uses the status thread)
-	)
+	h.submitJob(context.Background(), w, submitJobArgs{
+		delivery:        "delivery-id-live",
+		owner:           "michaelruelas",
+		repo:            "family-picnic-platform",
+		number:          18,
+		headSHA:         "7e895631f15f6ba1a542b5cbf68d7dc8d887de82",
+		baseRef:         "main",
+		previousHeadSHA: "",
+		reason:          "pull_request.opened",
+		statusCommentID: 5153677875,
+		installationID:  12345,
+		reviewNumber:    1,
+	})
 	jobs, err := client.BatchV1().Jobs("dev-tools").List(context.Background(), metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("list jobs: %v", err)
@@ -1401,23 +1390,18 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobFailure(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	ok, _ := h.submitJob(
-		ctx,
-		w,
-		deliveryID,
-		owner,
-		repo,
-		number,
-		headSHA,
-		"main",
-		"", // previousHeadSHA
-		"pull_request.opened",
-		0, 0, "", 0, // reactionCommentID, statusCommentID, triggeredBy, triggeredByUserID (BOOP-274)
-		installID,
-		1,     // reviewNumber
-		nil,   // labels
-		false, // noStatusComment
-	)
+	ok, _ := h.submitJob(ctx, w, submitJobArgs{
+		delivery:         deliveryID,
+		owner:            owner,
+		repo:             repo,
+		number:           number,
+		headSHA:          headSHA,
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   installID,
+		reviewNumber:     1,
+		verifiedTenantID: tenantID,
+	})
 	if ok {
 		t.Fatalf("submitJob returned ok=true; want false (createJob should have failed)")
 	}
@@ -1509,23 +1493,18 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	ok, _ := h.submitJob(
-		ctx,
-		w,
-		deliveryID,
-		owner,
-		repo,
-		number,
-		headSHA,
-		"main",
-		"",
-		"pull_request.opened",
-		0, 0, "", 0, // reactionCommentID, statusCommentID, triggeredBy, triggeredByUserID (BOOP-274)
-		installID,
-		1,
-		nil,
-		false,
-	)
+	ok, _ := h.submitJob(ctx, w, submitJobArgs{
+		delivery:         deliveryID,
+		owner:            owner,
+		repo:             repo,
+		number:           number,
+		headSHA:          headSHA,
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   installID,
+		reviewNumber:     1,
+		verifiedTenantID: tenantID,
+	})
 	if ok {
 		t.Fatal("submitJob returned ok=true; want false (duplicate race)")
 	}
@@ -1605,23 +1584,18 @@ func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	ok, _ := h.submitJob(
-		ctx,
-		w,
-		deliveryID,
-		owner,
-		repo,
-		number,
-		headSHA,
-		"main",
-		"",
-		"pull_request.opened",
-		0, 0, "", 0, // reactionCommentID, statusCommentID, triggeredBy, triggeredByUserID (BOOP-274)
-		installID,
-		1,
-		nil,
-		false,
-	)
+	ok, _ := h.submitJob(ctx, w, submitJobArgs{
+		delivery:         deliveryID,
+		owner:            owner,
+		repo:             repo,
+		number:           number,
+		headSHA:          headSHA,
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   installID,
+		reviewNumber:     1,
+		verifiedTenantID: tenantID,
+	})
 	if !ok {
 		t.Fatalf("submitJob returned ok=false; want true")
 	}

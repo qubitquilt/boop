@@ -711,7 +711,10 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		// review pipeline ignores.
 		h.handlePullRequest(ctx, w, deliveryID, installationID, tenantID, body)
 	case "issue_comment":
-		h.handleIssueComment(ctx, w, deliveryID, installationID, body)
+		// tenantID flows in so the comment-triggered review
+		// attributes to the verified tenant (2026-09-17 review
+		// F2) — the only switch case that previously dropped it.
+		h.handleIssueComment(ctx, w, deliveryID, installationID, tenantID, body)
 	case "installation", "installation_repositories":
 		// BOOP-241: per-tenant GitHub App onboarding.
 		// The slug-first resolve above already matched
@@ -932,10 +935,28 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// PATCH (BOOP_STATUS_COMMENT_ID is passed as 0).
 	// QUB-114: pull_request-driven runs use the status-comment
 	// surface (default behavior). noStatusComment=false.
-	h.submitJob(ctx, w, delivery, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, previousHeadSHA, fmt.Sprintf("pull_request.%s", pr.Action), 0, 0, "", pr.AuthorUserID, installationID, reviewNumber, pr.Labels, false)
+	// tenantID doubles as verifiedTenantID: it is the tenant
+	// whose secret HMAC-verified this delivery (slug-resolved on
+	// the per-tenant path, installation-resolved on the legacy
+	// path, "" on the legacy fallback).
+	h.submitJob(ctx, w, submitJobArgs{
+		delivery:          delivery,
+		owner:             pr.Owner,
+		repo:              pr.Repo,
+		number:            pr.Number,
+		headSHA:           pr.HeadSHA,
+		baseRef:           pr.BaseRef,
+		previousHeadSHA:   previousHeadSHA,
+		reason:            fmt.Sprintf("pull_request.%s", pr.Action),
+		triggeredByUserID: pr.AuthorUserID,
+		installationID:    installationID,
+		reviewNumber:      reviewNumber,
+		labels:            pr.Labels,
+		verifiedTenantID:  tenantID,
+	})
 }
 
-func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, body []byte) {
+func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, tenantID string, body []byte) {
 	ic, err := parseIssueComment(body)
 	if err != nil {
 		h.logger.Warn("parse issue_comment", "delivery", delivery, "err", err)
@@ -999,6 +1020,36 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 
+	// 2026-09-17 review F2: track the PR for the verified tenant
+	// before any gate, mirroring handlePullRequest's upsert. The
+	// pull_request branch upserts under the slug tenant, so a PR
+	// webhook landed on the same slug keeps the row here; this
+	// fill-in only fires when the row is missing (the PR webhook
+	// routed to a different/no tenant while the comment arrived
+	// on this one) — without it, MarkPRReviewStatus below finds
+	// no row and the PR never appears in the tenant's PR feed
+	// even though a review Job ran on it. A pre-existing row is
+	// left intact (same contract as the BOOP-274c on-demand
+	// fill-in in prs.go).
+	if tenantID != "" && h.store != nil {
+		if _, gerr := h.store.GetTrackedPR(ctx, tenantID, ic.Owner, ic.Repo, pr.Number); gerr != nil {
+			if !errors.Is(gerr, store.ErrUnknownTrackedPR) {
+				h.logger.Warn("issue_comment tracked_pr lookup", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", ic.Owner, ic.Repo, pr.Number), "err", gerr)
+			}
+			if _, uerr := h.store.UpsertTrackedPR(ctx, store.TrackedPR{
+				TenantID: tenantID,
+				Owner:    ic.Owner,
+				Repo:     ic.Repo,
+				PRNumber: pr.Number,
+				HeadSHA:  pr.HeadSHA,
+				Title:    pr.Title,
+				State:    store.PRStateOpen,
+			}); uerr != nil {
+				h.logger.Warn("issue_comment track pr", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", ic.Owner, ic.Repo, pr.Number), "err", uerr)
+			}
+		}
+	}
+
 	// Check for duplicate (active or succeeded) before submitting
 	// the Job — otherwise a same-SHA `@BoopPr review` schedules a
 	// second K8s Job that races with the first.
@@ -1026,7 +1077,28 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	// (it receives an empty BOOP_STATUS_COMMENT_ID). The sender
 	// login is forwarded via BOOP_SENDER_LOGIN so the runner can
 	// render the "Triggered by @user" line.
-	jobCreated, submitErr := h.submitJob(ctx, w, delivery, ic.Owner, ic.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, previousHeadSHA, fmt.Sprintf("issue_comment.by=%s", ic.SenderLogin), ic.CommentID, 0, ic.SenderLogin, ic.SenderID, installationID, reviewNumber, nil, true)
+	// tenantID doubles as verifiedTenantID — same contract as
+	// the pull_request branch above (2026-09-17 review F2: the
+	// comment branch previously dropped it, so comment-triggered
+	// reviews on a foreign/legacy installation left the PR
+	// untracked for the slug tenant).
+	jobCreated, submitErr := h.submitJob(ctx, w, submitJobArgs{
+		delivery:          delivery,
+		owner:             ic.Owner,
+		repo:              ic.Repo,
+		number:            pr.Number,
+		headSHA:           pr.HeadSHA,
+		baseRef:           pr.BaseRef,
+		previousHeadSHA:   previousHeadSHA,
+		reason:            fmt.Sprintf("issue_comment.by=%s", ic.SenderLogin),
+		reactionCommentID: ic.CommentID,
+		triggeredBy:       ic.SenderLogin,
+		triggeredByUserID: ic.SenderID,
+		installationID:    installationID,
+		reviewNumber:      reviewNumber,
+		noStatusComment:   true,
+		verifiedTenantID:  tenantID,
+	})
 	if submitErr != nil || !jobCreated {
 		return
 	}
@@ -1289,53 +1361,36 @@ type submitJobResult struct {
 // expects. The on-demand POST (BOOP-274c) calls
 // submitJobCore directly so it can render a
 // different wire shape.
-func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery, owner, repo string, number int, headSHA, baseRef, previousHeadSHA, reason string, reactionCommentID, statusCommentID int64, triggeredBy string, triggeredByUserID int64, installationID int64, reviewNumber int, labels []string, noStatusComment bool) (bool, error) {
-	res, err := h.submitJobCore(ctx, submitJobArgs{
-		delivery:          delivery,
-		owner:             owner,
-		repo:              repo,
-		number:            number,
-		headSHA:           headSHA,
-		baseRef:           baseRef,
-		previousHeadSHA:   previousHeadSHA,
-		reason:            reason,
-		reactionCommentID: reactionCommentID,
-		statusCommentID:   statusCommentID,
-		triggeredBy:       triggeredBy,
-		triggeredByUserID: triggeredByUserID,
-		installationID:    installationID,
-		reviewNumber:      reviewNumber,
-		labels:            labels,
-		noStatusComment:   noStatusComment,
-	})
+func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args submitJobArgs) (bool, error) {
+	res, err := h.submitJobCore(ctx, args)
 	if err != nil {
 		// buildJob validation failure is a 400
 		// (caller-fault — GitHub sent us something
 		// weird). Any other error is a 500
 		// (operator-fault — K8s / store / etc.).
 		if errors.Is(err, errBuildJobSpec) {
-			h.logger.Warn("submit job build failed", "delivery", delivery, "err", err)
+			h.logger.Warn("submit job build failed", "delivery", args.delivery, "err", err)
 			http.Error(w, "invalid job spec", http.StatusBadRequest)
 			return false, nil
 		}
-		h.logger.Error("submit job server error", "delivery", delivery, "err", err)
+		h.logger.Error("submit job server error", "delivery", args.delivery, "err", err)
 		http.Error(w, "submit job failed", http.StatusInternalServerError)
 		return false, err
 	}
 	switch res.Outcome {
 	case outcomeAccepted:
-		writeAck(w, "accepted", res.JobName, delivery)
+		writeAck(w, "accepted", res.JobName, args.delivery)
 		return true, nil
 	case outcomeDuplicate:
-		writeAck(w, "duplicate", res.JobName, delivery)
+		writeAck(w, "duplicate", res.JobName, args.delivery)
 		return false, nil
 	case outcomeRateLimited:
-		h.logger.Info("daily cap hit", "delivery", delivery, "reset_at", res.ResetAt.Format(time.RFC3339))
-		writeAck(w, res.ResetReason, fmt.Sprintf("rate_limited; resets at %s UTC", res.ResetAt.Format("15:04")), delivery)
+		h.logger.Info("daily cap hit", "delivery", args.delivery, "reset_at", res.ResetAt.Format(time.RFC3339))
+		writeAck(w, res.ResetReason, fmt.Sprintf("rate_limited; resets at %s UTC", res.ResetAt.Format("15:04")), args.delivery)
 		return false, nil
 	case outcomeRefused:
-		h.logger.Info("submit refused", "delivery", delivery, "reason", res.ResetReason)
-		writeAck(w, res.ResetReason, "refused: "+res.Detail, delivery)
+		h.logger.Info("submit refused", "delivery", args.delivery, "reason", res.ResetReason)
+		writeAck(w, res.ResetReason, "refused: "+res.Detail, args.delivery)
 		return false, nil
 	}
 	http.Error(w, "unknown submit outcome", http.StatusInternalServerError)
@@ -1363,6 +1418,15 @@ type submitJobArgs struct {
 	reviewNumber      int
 	labels            []string
 	noStatusComment   bool
+	// verifiedTenantID is the tenant whose webhook secret
+	// HMAC-verified this delivery: the slug-resolved tenant on
+	// the per-tenant /webhook/<slug> path, the
+	// installation-resolved tenant on the legacy path, and ""
+	// on the legacy-fallback path (cfg.WebhookSecret). It is
+	// the authoritative attribution identity — the installation
+	// id parsed from the body/header is attacker-influenced
+	// input and must never override it (2026-09-17 review F1/F2).
+	verifiedTenantID string
 }
 
 // submitJobCore does the work both the webhook path
@@ -1403,6 +1467,52 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// no per-tenant PriorityClass, no tenant_id on the
 	// run row, no cap to enforce.
 	tenantID, priorityClass := h.resolveTenantForJob(ctx, args.installationID)
+
+	// 2026-09-17 review F1/F2: the HMAC-verified tenant is the
+	// authoritative attribution identity. The installation id
+	// was parsed from the body (or the proxy-injectable
+	// X-GitHub-Installation-ID header) before any crypto, so
+	// the per-tenant path must never let it override the slug
+	// tenant the signature actually bound to. Two reconciliations:
+	//
+	//   - mismatch: the installation resolves to a DIFFERENT
+	//     tenant row. A delivery signed with tenant A's secret
+	//     but carrying tenant B's installation.id would
+	//     otherwise land the run row, PriorityClass, and
+	//     daily-cap counters on B. Refuse (outcomeRefused →
+	//     acked / 403) and attribute nothing.
+	//   - unresolved: the installation resolves to no tenant
+	//     row (legacy install, or a transient store error
+	//     logged inside resolveTenantForJob) while the HMAC
+	//     verified against a real tenant. Attribute to the
+	//     verified tenant so the run row, the tracked_prs
+	//     stamps, and the cap counters all follow the slug
+	//     the delivery arrived on.
+	//
+	// The legacy path passes verifiedTenantID="" (or the
+	// installation-resolved tenant itself), so both branches
+	// are no-ops there and the pre-tenant behaviour holds.
+	if args.verifiedTenantID != "" && tenantID != args.verifiedTenantID {
+		if tenantID != "" {
+			res.Outcome = outcomeRefused
+			res.ResetReason = "tenant_mismatch"
+			res.Detail = fmt.Sprintf("installation %d resolves to tenant %q but the delivery verified for tenant %q", args.installationID, tenantID, args.verifiedTenantID)
+			h.logger.Warn("tenant mismatch",
+				"delivery", args.delivery,
+				"installation", args.installationID,
+				"verified_tenant", args.verifiedTenantID,
+				"resolved_tenant", tenantID)
+			return res, nil
+		}
+		if t, err := h.store.GetTenant(ctx, args.verifiedTenantID); err != nil {
+			// Best-effort, matching resolveTenantForJob's
+			// contract: log and proceed unattributed rather
+			// than drop a verified delivery.
+			h.logger.Warn("verified tenant lookup", "delivery", args.delivery, "tenant", args.verifiedTenantID, "err", err)
+		} else {
+			tenantID, priorityClass = t.ID, t.PriorityClass
+		}
+	}
 
 	// BOOP-231: pause + daily-cap gate. Runs after the
 	// tenant lookup but before submitJob. The pause

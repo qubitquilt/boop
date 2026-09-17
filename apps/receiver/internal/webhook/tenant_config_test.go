@@ -434,68 +434,19 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 // ptr is a tiny helper to take the address of an int64 literal.
 func ptr(v int64) *int64 { return &v }
 
-// TestTenantConfig_FieldNamesStayInSync pins the
-// cross-package pairing between tenantconfig.FieldName (the
-// closed set the API validates against) and
-// store.TenantConfigField (the closed set the store maps to
-// SQL columns). PatchTenantConfigField converts via a direct
-// `store.TenantConfigField(fieldName)` cast at line 126 — no
-// map, no registry — so a field added to one side but not
-// the other either 422s a legitimate PATCH (tenantconfig has
-// it, store doesn't) or passes validation and fails at the
-// store (store has it, tenantconfig doesn't). This test
-// fails CI the moment the two sets drift.
+// TestTenantConfig_AllFieldNamesHaveSchemas pins that every
+// name in AllFieldNames resolves through ValidateField's
+// Schema table. The old cross-package sync test
+// (TestTenantConfig_FieldNamesStayInSync) is gone: the store's
+// TenantConfigField is now an alias of tenantconfig.FieldName,
+// so there is one enum and nothing to drift.
 //
-// The test pins both directions (each side must be a subset
-// of the other) so an asymmetric rename shows up as a
-// missing-on-one-side diagnostic, not as "tenantconfig has 11
-// names, store has 9, who knows which is right".
-func TestTenantConfig_FieldNamesStayInSync(t *testing.T) {
-	apiNames := tenantconfig.AllFieldNames()
-	storeFields := store.AllTenantConfigFields()
-
-	// Same length — different lengths mean the sets already
-	// disagree before we look at contents.
-	if len(apiNames) != len(storeFields) {
-		t.Fatalf("tenantconfig.FieldName has %d entries, store.TenantConfigField has %d — drift",
-			len(apiNames), len(storeFields))
-	}
-
-	// Each tenantconfig name must cast cleanly to a known
-	// store field. A name tenantconfig has but the store
-	// doesn't shows up here (the cast succeeds but the
-	// store's columnFor map rejects it; we exercise the
-	// cast and the rejection in one check).
-	apiSet := map[string]bool{}
-	for _, n := range apiNames {
-		apiSet[string(n)] = true
-	}
-	storeSet := map[string]bool{}
-	for _, f := range storeFields {
-		storeSet[string(f)] = true
-	}
-
-	for n := range apiSet {
-		if !storeSet[n] {
-			t.Errorf("tenantconfig has %q but store.TenantConfigField does not", n)
-		}
-	}
-	for f := range storeSet {
-		if !apiSet[f] {
-			t.Errorf("store.TenantConfigField has %q but tenantconfig.FieldName does not", f)
-		}
-	}
-
-	// Belt-and-suspenders: the cast site (line 126 of
-	// tenant_config.go) does
-	// `store.TenantConfigField(fieldName)` and the store
-	// resolves the column via columnFor. A field added to
-	// tenantconfig without adding it to tenantConfigFields
-	// compiles fine but 500s at PATCH time. Check that
-	// every tenantconfig name resolves through the
-	// per-field validator (an unknown field would surface
-	// as "unknown field" before any per-field check).
-	for _, n := range apiNames {
+// What is still load-bearing is tenantconfig's own internal
+// consistency: a field added to AllFieldNames without a Schema
+// entry (or a per-field validator file) would 500 at PATCH
+// time — "unknown field" here fails CI instead.
+func TestTenantConfig_AllFieldNamesHaveSchemas(t *testing.T) {
+	for _, n := range tenantconfig.AllFieldNames() {
 		err := tenantconfig.ValidateField(n, json.RawMessage(`{}`))
 		if err == nil {
 			continue
@@ -505,10 +456,6 @@ func TestTenantConfig_FieldNamesStayInSync(t *testing.T) {
 			t.Errorf("ValidateField(%q) returned non-ValidationError: %v", n, err)
 			continue
 		}
-		// "unknown field" means the tenantconfig side is
-		// itself broken; every other ValidationError is
-		// the per-field validator doing its job on the
-		// empty `{}` body.
 		if ve.Message == "unknown field" {
 			t.Errorf("ValidateField(%q) reports unknown field; tenantconfig.Schema is missing the entry", n)
 		}
