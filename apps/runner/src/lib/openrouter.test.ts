@@ -3132,6 +3132,53 @@ test("buildBoopPrompt drops the walkthrough section when ctx.walkthroughIsPlaceh
   assert.match(prompt, /Synthesize the findings into a coherent review/);
 });
 
+test("buildBoopPrompt marks test-gap clusters as one row with per-surface inlines (BOOP-323)", async () => {
+  // The kill filter flagged 3 sibling test-gap findings; the
+  // narrator's prompt must carry the cluster block + the
+  // one-row presentation rule.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const ctx = {
+    ...baseCtx,
+    walkthrough: "wt",
+    findings: [
+      { id: "F2", expert: "scenario-walk", severity: "follow-up", title: "t", body: "body", path: "internal/apiserver/server.go", line: 75 },
+    ],
+    testGapClusters: [
+      {
+        theme: "test-gap" as const,
+        severity: "follow-up",
+        paths: ["internal/apiserver/server.go", "internal/apiserver/endpoints.go", "internal/apiserver/server.go"],
+        ids: ["F2", "F4", "F5"],
+      },
+    ],
+  };
+  const prompt = await buildBoopPrompt(ctx, {
+    fs: fakeFs,
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  assert.match(prompt, /## Test-gap clusters \(BOOP-323/);
+  assert.match(prompt, /3 sibling findings are ONE follow-up test-gap theme/);
+  assert.match(prompt, /internal\/apiserver\/server\.go, internal\/apiserver\/endpoints\.go/);
+  assert.match(prompt, /ONE table row whose Summary cell lists every surface/);
+});
+
+test("buildBoopPrompt omits the test-gap cluster block when no cluster was flagged (BOOP-323)", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const prompt = await buildBoopPrompt(
+    { ...baseCtx, walkthrough: "wt", findings: [
+      { id: "F-1", expert: "scenario-walk", severity: "info", title: "t", body: "body", path: "src/x.ts", line: 1 },
+    ] },
+    { fs: fakeFs, paths, log: () => {}, ...fastRetries },
+  );
+  assert.doesNotMatch(prompt, /## Test-gap clusters/);
+});
+
 // --- BOOP-202: available-tests block -----------------------------------
 //
 // The setup manifest's `test[]` list is surfaced to the narrator

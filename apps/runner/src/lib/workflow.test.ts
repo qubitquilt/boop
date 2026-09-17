@@ -13,6 +13,7 @@ import {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_MAX_MS,
 } from "./workflow.ts";
+import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
 import { SKILL_NAMES } from "./experts/registry.ts";
 
@@ -2935,4 +2936,574 @@ test("prior-findings sub-stage still skips cleanly without a meta dir (productio
   assert.ok(summary, "the skip path still zeroes the summary");
   assert.equal(summary.total, 0);
   assert.equal(summary.block, "");
+});
+
+// --- meta-review refine merge + loop stop (BOOP-319 / BOOP-320) -----------
+
+// The canon#5 replay: three experts, three telemetry rows, one
+// revised finding, and a refine re-pass whose every affected
+// expert sits in the dispatch snapshot. Shared fixture builder.
+function canon5Findings() {
+  return [
+    {
+      id: "sw-1",
+      expert: "scenario-walk",
+      severity: "optional",
+      title: "Route matrix untested",
+      body: "The route registration table has no coverage test today.",
+      path: "internal/apiserver/server.go",
+      line: 75,
+    },
+    {
+      id: "cm-1",
+      expert: "cross-module-coupling",
+      severity: "follow-up",
+      title: "Cross-tenant path untested",
+      body: "The cross-tenant repo access path is not explicitly tested.",
+      path: "internal/apiserver/endpoints.go",
+      line: 115,
+    },
+    {
+      id: "ci-1",
+      expert: "coupled-invariants",
+      severity: "follow-up",
+      title: "LoadByTags coverage unverified",
+      body: "LoadByTags coverage is unverified through the plansvc entry point.",
+      path: "internal/rulesvc/rulesvc.go",
+      line: 95,
+    },
+  ];
+}
+
+function canon5Telemetry() {
+  const row = (lens: string) => ({
+    lens,
+    model: "m",
+    provider: "p",
+    inputTokens: 1,
+    outputTokens: 1,
+    reasoningTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0.01,
+    stepCount: 1,
+  });
+  return [
+    row("scenario-walk"),
+    row("cross-module-coupling"),
+    row("coupled-invariants"),
+  ];
+}
+
+test("refine re-pass with a snapshot-skipped expert merges nothing and stops the loop (BOOP-319/320)", async () => {
+  // canon#5 replay (run 059ba278): the refine re-pass dispatched
+  // the affected expert, the dispatch snapshot marked it
+  // completed → zero fresh work — yet the old merge re-appended
+  // the snapshot's telemetry rows (5 rows for 3 experts) and
+  // re-admitted a kill-filter-rejected finding. The fixed merge
+  // takes only fresh work (none), and the loop must end without
+  // spending pass 2's validator call on it.
+  const os = await import("node:os");
+  const fsMod = await import("node:fs/promises");
+  const pathMod = await import("node:path");
+  const dir = await fsMod.mkdtemp(
+    pathMod.join(os.tmpdir(), "boop-319-snapshot-"),
+  );
+  // Real fs + a snapshot path: the dispatch itself writes the
+  // snapshot as each expert completes, so the refine re-pass
+  // reads the same file the production run would.
+  const snapshotPath = pathMod.join(dir, "expert-progress.json");
+  const findings = canon5Findings();
+  const telemetry = canon5Telemetry();
+  let validatorCalls = 0;
+  const verdicts = findings.map((f) =>
+    f.id === "sw-1"
+      ? { id: f.id, verdict: "revised" as const, severity: "follow-up" as const, reason: "inflated" }
+      : { id: f.id, verdict: "confirmed" as const, reason: "stands" },
+  );
+  const deps = recordingDeps({
+    fs: fsMod,
+    dispatchSnapshotPath: snapshotPath,
+    expertOverrides: {
+      "scenario-walk": async () => ({ findings: [findings[0]], telemetry: telemetry[0] }),
+      "cross-module-coupling": async () => ({ findings: [findings[1]], telemetry: telemetry[1] }),
+      "coupled-invariants": async () => ({ findings: [findings[2]], telemetry: telemetry[2] }),
+    },
+  });
+  const narrated: { findings: unknown[]; lenses: unknown } = { findings: [], lenses: null };
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk", "cross-module-coupling", "coupled-invariants"],
+    validateFindings: async () => {
+      validatorCalls += 1;
+      return verdicts;
+    },
+    gather: (f: unknown[]) => f,
+    narrate: async (fs: unknown[], ctx: { dispatchedSkills?: string[] }) => {
+      narrated.findings = fs;
+      narrated.lenses = ctx.dispatchedSkills;
+      return { summary: "s", inlineComments: [], confidence: "medium", telemetry: null };
+    },
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+
+  // One validator call: pass 2 was not funded by the empty
+  // re-pass.
+  assert.equal(validatorCalls, 1, "the skipped re-pass must not buy another validator pass");
+  // The skip is loud in the run log; the merge never fired.
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "re-pass skipped (no fresh work)"),
+    true,
+    "the no-fresh-work skip must be logged",
+  );
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "refine re-pass merged"),
+    false,
+    "an all-skipped re-pass must not count as a merged pass",
+  );
+  // Invariant (a): every posted finding carries path + integer line.
+  for (const f of state.findings as Array<{ path?: string; line?: number }>) {
+    assert.ok(f.path && Number.isInteger(f.line), `posted finding must be anchored: ${JSON.stringify(f)}`);
+  }
+  // Invariant (b): no id in both findings and rejectedFindings.
+  const postedIds = new Set((state.findings as Array<{ id: string }>).map((f) => f.id));
+  for (const f of (state.rejectedFindings || []) as Array<{ id: string }>) {
+    assert.equal(postedIds.has(f.id), false, `rejected id re-posted: ${f.id}`);
+  }
+  // Byte-identical to pre-pass: the merge left exactly what
+  // pass 1's challenge applied.
+  const expected = applyVerdicts(findings, verdicts).kept;
+  assert.equal(
+    JSON.stringify(state.findings),
+    JSON.stringify(expected),
+    "state.findings must be byte-identical to the pass-1 result",
+  );
+  // Invariant (c): exactly one telemetry row per distinct expert.
+  const lenses = (state.lensTelemetry as Array<{ lens: string }>).map((l) => l.lens);
+  assert.equal(lenses.length, 3, `expected 3 telemetry rows for 3 experts, got ${lenses.length}`);
+  assert.equal(new Set(lenses).size, 3);
+  // The comment's lenses line lists 3 lenses, not 5.
+  assert.deepEqual(narrated.lenses, ["scenario-walk", "cross-module-coupling", "coupled-invariants"]);
+  // The revision is still applied (the loop's real work happened).
+  const sw = (state.findings as Array<{ id: string; severity: string }>)[0];
+  assert.equal(sw.severity, "follow-up");
+  assert.equal(state.rejectedFindings.length, 0);
+  assert.deepEqual((state.metaReviewSummary as { reDispatched: string[] }).reDispatched, ["scenario-walk"]);
+});
+
+test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP-319)", async () => {
+  // The affected expert re-runs FRESH (no dispatch snapshot →
+  // the re-pass is not snapshot-skipped; the all-skipped shape
+  // is the canon#5 replay test above) and returns a mix: an
+  // anchored finding, a pathless one (the exact shape the kill
+  // filter rejected pre-loop — canon#5's
+  // raw-db-models-to-api-layer), and a reprise of an id the
+  // validator already rejected. The merge must gate all three:
+  // the anchored finding joins findings.json's posted list, the
+  // pathless one joins the rejection ledger, the reprise stays
+  // rejected.
+  const old1 = {
+    id: "old-1",
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Old anchored finding",
+    body: "The original finding the validator will reject this pass.",
+    path: "src/a.go",
+    line: 1,
+  };
+  const freshGood = {
+    id: "fresh-good",
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Fresh anchored finding",
+    body: "The re-pass produced this anchored follow-up instead.",
+    path: "src/b.go",
+    line: 2,
+  };
+  const freshBad = {
+    id: "fresh-bad",
+    expert: "scenario-walk",
+    severity: "blocking",
+    title: "Pathless finding",
+    body: "This fresh finding carries no path or line anchor.",
+  };
+  const reprise = {
+    id: "old-1",
+    expert: "scenario-walk",
+    severity: "blocking",
+    title: "Reprised finding",
+    body: "The re-pass re-produced the rejected id with an anchor.",
+    path: "src/a.go",
+    line: 9,
+  };
+  const row = { lens: "scenario-walk", model: "m", provider: "p", inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, stepCount: 1 };
+  let expertCall = 0;
+  const deps = recordingDeps({
+    expertOverrides: {
+      "scenario-walk": async () => {
+        expertCall += 1;
+        // Call 1 = the dispatch, call 2 = the refine re-pass.
+        if (expertCall === 1) return { findings: [old1], telemetry: row };
+        return { findings: [freshGood, freshBad, reprise], telemetry: row };
+      },
+    },
+  });
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    validateFindings: async (fs: Array<{ id: string }>) =>
+      fs.map((f) =>
+        f.id === "old-1"
+          ? { id: f.id, verdict: "rejected" as const, reason: "hallucination" }
+          : { id: f.id, verdict: "confirmed" as const },
+      ),
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+
+  assert.equal(expertCall, 2, "the refine re-pass must actually re-run the affected expert");
+  const postedIds = (state.findings as Array<{ id: string }>).map((f) => f.id);
+  assert.deepEqual(postedIds, ["fresh-good"], "only the gated fresh finding reaches the posted list");
+  const rejected = state.rejectedFindings as Array<{ id: string; rejected_reason: string }>;
+  assert.deepEqual(
+    rejected.map((f) => f.id),
+    ["old-1", "fresh-bad"],
+    "the validator rejection and the re-gated pathless finding land in the ledger",
+  );
+  assert.match(rejected[1].rejected_reason, /no path:line/);
+  // One rejected entry per id — the reprise must not duplicate it.
+  assert.equal(rejected.filter((f) => f.id === "old-1").length, 1);
+  // Invariant (b): no id in both lists.
+  for (const f of rejected) {
+    assert.equal(postedIds.includes(f.id), false, `id in both posted and rejected: ${f.id}`);
+  }
+  // The re-gate is loud in the run log.
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "re-pass merge re-gated findings"),
+    true,
+  );
+  // Telemetry: the fresh run's row replaces the old one — one
+  // row per lens, never two.
+  const lenses = (state.lensTelemetry as Array<{ lens: string }>).map((l) => l.lens);
+  assert.deepEqual(lenses, ["scenario-walk"]);
+});
+
+test("after a refine merge the ledger reconciles: posted − unanchored == comment rows + folded (BOOP-319)", async () => {
+  // Invariant (d), the canon#5 failure: the re-admitted pathless
+  // finding sat in findings.json's posted list, could never get a
+  // comment row, and the ledger (6 posted) stopped explaining the
+  // comment (5 rows, 0 folded). With the re-gate in place every
+  // posted finding is anchored, so the posted list must reconcile
+  // exactly against the comment's table + the folded record.
+  // No dispatch snapshot → the re-pass runs FRESH (the
+  // snapshot-skipped shape is the canon#5 replay test above).
+  const old1 = {
+    id: "old-1",
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Old anchored finding",
+    body: "The original finding the validator will reject this pass.",
+    path: "src/a.go",
+    line: 1,
+  };
+  const freshGood = {
+    id: "fresh-good",
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Fresh anchored finding",
+    body: "The re-pass produced this anchored follow-up instead.",
+    path: "src/b.go",
+    line: 2,
+  };
+  const freshBad = {
+    id: "fresh-bad",
+    expert: "scenario-walk",
+    severity: "blocking",
+    title: "Pathless finding",
+    body: "This fresh finding carries no path or line anchor.",
+  };
+  const row = { lens: "scenario-walk", model: "m", provider: "p", inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, stepCount: 1 };
+  let expertCall = 0;
+  const deps = recordingDeps({
+    expertOverrides: {
+      "scenario-walk": async () => {
+        expertCall += 1;
+        if (expertCall === 1) return { findings: [old1], telemetry: row };
+        return { findings: [freshGood, freshBad], telemetry: row };
+      },
+    },
+  });
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    validateFindings: async (fs: Array<{ id: string }>) =>
+      fs.map((f) =>
+        f.id === "old-1"
+          ? { id: f.id, verdict: "rejected" as const, reason: "hallucination" }
+          : { id: f.id, verdict: "confirmed" as const },
+      ),
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({
+      summary: [
+        "## TL;DR",
+        "One anchored follow-up.",
+        "",
+        "## Findings",
+        "",
+        "| ID | Tier | File : Line | Summary |",
+        "|----|------|-------------|---------|",
+        "| F1 | Follow-up | `src/b.go:2` | Fresh anchored finding |",
+        "",
+      ].join("\n"),
+      inlineComments: [{ path: "src/b.go", line: 2, body: "F1: per-surface detail" }],
+      confidence: "medium",
+      telemetry: null,
+    }),
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+
+  const posted = state.findings as Array<{ id: string; path?: string; line?: number }>;
+  const unanchored = posted.filter((f) => !f.path || !Number.isInteger(f.line)).length;
+  const commentRows = (String(state.review?.summary ?? "")
+    .split("\n")
+    .filter((l) => /^\|/.test(l) && !/^\|\s*[-:]/.test(l) && !/^\|\s*(?:ID|Id|id)\s*\|/.test(l))
+  ).length;
+  const folded = ((state.dedupeRecord as unknown[]) || []).length;
+  assert.equal(unanchored, 0, "invariant (a): every posted finding is anchored");
+  assert.equal(
+    posted.length - unanchored,
+    commentRows + folded,
+    `ledger must reconcile: posted(${posted.length}) − unanchored(${unanchored}) == comment rows(${commentRows}) + folded(${folded})`,
+  );
+  // The pathless fresh finding stayed in the rejection ledger.
+  const rejectedIds = ((state.rejectedFindings as Array<{ id: string }>) || []).map((f) => f.id);
+  assert.deepEqual(rejectedIds, ["old-1", "fresh-bad"]);
+});
+
+test("a validator repeating the same revision stops the loop (BOOP-320)", async () => {
+  // canon#5's wasted pass: the validator revised the same
+  // finding the same way every pass while the refine re-pass
+  // kept re-producing the finding at its original severity.
+  // The verdict signature must read that cycle as no-progress
+  // and stop; the body annotation must be replaced, not
+  // appended, on every re-revision.
+  const deps = recordingDeps();
+  const f1 = {
+    id: "f1",
+    expert: "scenario-walk",
+    severity: "optional",
+    title: "Repeat me",
+    body: "The expert re-produces this finding at its original severity.",
+    path: "src/a.go",
+    line: 1,
+  };
+  const row = { lens: "scenario-walk", model: "m", provider: "p", inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, stepCount: 1 };
+  let validatorCalls = 0;
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => ({ findings: [{ ...f1 }], lensTelemetry: [row], failed: [] }),
+    validateFindings: async (fs: Array<{ id: string }>) => {
+      validatorCalls += 1;
+      return fs.map((f) => ({
+        id: f.id,
+        verdict: "revised" as const,
+        severity: "follow-up" as const,
+        reason: "inflated",
+      }));
+    },
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
+  };
+  const ctx = { ...fakeCtx, metaReviewPasses: 3 };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+
+  assert.equal(validatorCalls, 2, "pass 3 must not run: pass 2 repeated pass 1's verdicts");
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "challenge pass repeated (no progress); stopping loop"),
+    true,
+    "the repeat-revision stop must be logged",
+  );
+  const posted = state.findings as Array<{ id: string; severity: string; body: string }>;
+  assert.equal(posted[0].severity, "follow-up");
+  const annotations = posted[0].body.match(/\(severity revised by challenge pass:/g) || [];
+  assert.equal(annotations.length, 1, "the revision annotation is replace, not append");
+});
+
+test("kill-filter flags sibling test-gap findings as one cluster for the narrator (BOOP-323)", async () => {
+  // canon#5: 3 of the 5 posted findings were the same
+  // "isolation/coverage matrix is untested" theme at different
+  // anchors in one package. The kill filter must flag the
+  // cluster (log + state) so the narrator renders one row
+  // whose Summary lists the surfaces — no rejection, no merge,
+  // presentation only.
+  const deps = recordingDeps();
+  const testGap = (id: string, path: string, line: number) => ({
+    id,
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Route registration table has no coverage test",
+    body: "The sibling surface's coverage is unverified end to end.",
+    path,
+    line,
+  });
+  const narratedCtx: { testGapClusters?: unknown } = {};
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => ({
+      findings: [
+        testGap("F2", "internal/apiserver/server.go", 75),
+        testGap("F4", "internal/apiserver/endpoints.go", 115),
+        testGap("F5", "internal/apiserver/server.go", 95),
+        // A non-sibling finding must not join the cluster.
+        {
+          id: "F9",
+          expert: "scenario-walk",
+          severity: "follow-up",
+          title: "Retry swallows the abort error",
+          body: "The retry path catches and drops the abort error.",
+          path: "internal/rulesvc/rulesvc.go",
+          line: 10,
+        },
+      ],
+      lensTelemetry: [],
+      failed: [],
+    }),
+    gather: (f: unknown[]) => f,
+    narrate: async (_fs: unknown[], ctx: { testGapClusters?: unknown }) => {
+      narratedCtx.testGapClusters = ctx.testGapClusters;
+      return { summary: "s", inlineComments: [], confidence: "medium", telemetry: null };
+    },
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+
+  // The cluster log line fires with the exact run-log shape.
+  const clusterLog = deps.calls.log.find(
+    (l: { stage: string; msg: string }) => l.stage === "kill-filter" && /test-gap cluster: 3 findings, 1 theme/.test(l.msg),
+  );
+  assert.ok(clusterLog, "the test-gap cluster log line must fire");
+  // The cluster reaches the narrator's input, marked as one row.
+  const clusters = narratedCtx.testGapClusters as Array<{ ids: string[]; severity: string; paths: string[] }>;
+  assert.equal(clusters.length, 1);
+  assert.deepEqual(clusters[0].ids, ["F2", "F4", "F5"]);
+  assert.equal(clusters[0].severity, "follow-up");
+  // Presentation only: all four findings survive untouched.
+  assert.equal((state.findings as unknown[]).length, 4);
+  assert.equal((state.rejectedFindings as unknown[]).length, 0);
+});
+
+test("two test-gap siblings do not cluster (BOOP-323)", async () => {
+  // Three is the mechanical bar; two siblings is noise, not a
+  // theme — no log line, no narrator marking.
+  const deps = recordingDeps();
+  const testGap = (id: string, path: string, line: number) => ({
+    id,
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Route registration table has no coverage test",
+    body: "The sibling surface's coverage is unverified end to end.",
+    path,
+    line,
+  });
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => ({
+      findings: [testGap("F2", "internal/apiserver/server.go", 75), testGap("F4", "internal/apiserver/endpoints.go", 115)],
+      lensTelemetry: [],
+      failed: [],
+    }),
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => /test-gap cluster/.test(l.msg)),
+    false,
+  );
+  assert.equal(state.testGapClusters, undefined);
+});
+
+test("a genuinely new revision in pass 2 still loops (BOOP-320)", async () => {
+  // The other direction: each pass revises the finding to a
+  // different severity — a real state change — so the loop must
+  // keep going until the pass budget is spent (existing
+  // behaviour preserved).
+  const deps = recordingDeps();
+  const f1 = {
+    id: "f1",
+    expert: "scenario-walk",
+    severity: "optional",
+    title: "Revise me differently",
+    body: "The expert re-produces this finding at its original severity.",
+    path: "src/a.go",
+    line: 1,
+  };
+  const row = { lens: "scenario-walk", model: "m", provider: "p", inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, stepCount: 1 };
+  let validatorCalls = 0;
+  const severities = ["follow-up", "info", "follow-up"] as const;
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => ({ findings: [{ ...f1 }], lensTelemetry: [row], failed: [] }),
+    validateFindings: async (fs: Array<{ id: string }>) => {
+      const severity = severities[Math.min(validatorCalls, severities.length - 1)];
+      validatorCalls += 1;
+      return fs.map((f) => ({
+        id: f.id,
+        verdict: "revised" as const,
+        severity,
+        reason: "each pass moves the label",
+      }));
+    },
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
+  };
+  const ctx = { ...fakeCtx, metaReviewPasses: 3 };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+
+  assert.equal(validatorCalls, 3, "genuine revisions must keep the loop running to the budget");
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "challenge pass repeated (no progress); stopping loop"),
+    false,
+    "no repeat-stop may fire while each pass changes the state",
+  );
+  const posted = state.findings as Array<{ id: string; severity: string; body: string }>;
+  assert.equal(posted[0].severity, "follow-up");
+  const annotations = posted[0].body.match(/\(severity revised by challenge pass:/g) || [];
+  assert.equal(annotations.length, 1);
 });

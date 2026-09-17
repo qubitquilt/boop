@@ -10,7 +10,10 @@
 //                                  or failure)
 //   output/expert-failures.json    the previous artifact's
 //                                  failed-expert list
-//   output/manifest.json           totals.parseFailed etc.
+//   output/artifact.manifest.json  totals.parseFailed etc.
+//                                  (BOOP-324; manifest.json is a
+//                                  one-release pointer, legacy
+//                                  artifacts still work)
 //   output/run.jsonl               every JSON log line
 //
 // Three re-run modes:
@@ -138,10 +141,17 @@ export async function inspectPreviousRun(
   const artifactFailures = await readJson<Array<{ name: string; err: unknown }>>(
     path.join(paths.output, "expert-failures.json"),
   );
-  const manifest = await readJson<{
-    totals?: { parseFailed?: boolean };
-    run?: { failureReason?: string };
-  }>(path.join(paths.output, "manifest.json"));
+  // BOOP-324: artifact.manifest.json is the single manifest
+  // (run/pr/totals moved there). manifest.json is a one-release
+  // pointer; older artifacts still carry the full v1 manifest at
+  // the old path, so fall back.
+  const manifest =
+    (await readJson<{ totals?: { parseFailed?: boolean }; run?: { failureReason?: string } }>(
+      path.join(paths.output, "artifact.manifest.json"),
+    )) ??
+    (await readJson<{ totals?: { parseFailed?: boolean }; run?: { failureReason?: string } }>(
+      path.join(paths.output, "manifest.json"),
+    ));
 
   const failedByName = new Map<string, string>();
   for (const f of snapshot?.failed ?? []) {

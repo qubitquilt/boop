@@ -5,7 +5,11 @@
 //
 //   1. The drift count drops to or below the threshold.
 //   2. Two consecutive *successful* iterations return the same
-//      drift count (no improvement plateau).
+//      drift count (no improvement plateau). BOOP-322: in the
+//      small-drift regime (initial drift ≤ 2) ONE
+//      no-improvement iteration ends the loop — the canon#5
+//      run burned both small-drift iterations shipping an
+//      unchanged draft.
 //   3. Two consecutive iterations fail (SDK abort, timeout,
 //      parse error — the consecutive-failure stop below).
 //   4. The polisher explicitly signals no improvement.
@@ -270,6 +274,14 @@ export async function runSteLint(
     bestDrift <= POLISHER_SMALL_DRIFT
       ? Math.min(POLISHER_SMALL_DRIFT_MAX_ITERATIONS, maxIterations)
       : maxIterations;
+  // BOOP-322: the small-drift regime is decided once, on the
+  // INITIAL drift. In this regime one no-improvement iteration
+  // is already the strongest signal the model cannot fix the
+  // draft (the canon#5 run burned both small-drift iterations on
+  // a one-violation draft, drift untouched), so the first
+  // driftAfter >= driftBefore iteration ends the loop instead of
+  // the second.
+  const smallDrift = bestDrift <= POLISHER_SMALL_DRIFT;
   let prevDrift = bestDrift;
   let plateau = 0;
   let consecutiveFailures = 0;
@@ -418,12 +430,19 @@ export async function runSteLint(
     } else if (next && !parseFailed && after < before) {
       plateau = 0;
     }
-    if (plateau >= 2 || noImprovement) {
+    // BOOP-322: small-drift drafts stop on the FIRST
+    // no-improvement iteration; normal-drift runs keep the
+    // two-consecutive-iteration plateau. A parse failure
+    // never counts as no-improvement (one transient failure
+    // still retries — see the consecutive-failure stop).
+    const plateauStop = plateau >= (smallDrift ? 1 : 2);
+    if (plateauStop || noImprovement) {
       deps.log?.("ste-polisher", "no improvement; stopping loop", {
         iteration: i,
         drift: bestDrift,
         plateau,
         noImprovement,
+        smallDrift,
       });
       break;
     }

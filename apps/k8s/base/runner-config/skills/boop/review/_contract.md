@@ -38,6 +38,17 @@ Optional means "consider this". Blocking means "I think this is wrong."
 - Separate "this is missing" from "this exists but does not do what it
   claims". They need different fixes and carry different severities.
 
+## Sibling gap consolidation
+
+When the same gap class (missing test, missing observability, missing
+validation) recurs across sibling surfaces in the same subsystem, emit
+ONE finding whose body names every surface — not one finding per
+surface. Anchor the finding to the highest-blast-radius surface and
+give it the highest sibling's severity. Add one inline per remaining
+surface whose body references the finding ("part of the isolation-
+matrix test gap: <finding id>"). Findings that merely share a file are
+NOT a theme; the rule is gap class + sibling surfaces.
+
 ## Unable to verify
 
 When context is too thin to judge, write one line in the finding body:

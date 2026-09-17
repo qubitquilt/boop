@@ -149,6 +149,12 @@ export type Ctx = {
   // builder passes them to the narrator so the TL;DR
   // leads with what was *not* covered.
   coverageGaps?: string[];
+  // BOOP-323: sibling test-gap clusters the kill filter
+  // flagged among the kept findings. The prompt builder
+  // tells the narrator to render each cluster as ONE table
+  // row whose Summary cell lists the surfaces; the inlines
+  // carry the per-surface detail.
+  testGapClusters?: import("./lib/kill_filter.ts").TestGapCluster[];
   // Optional: pre-computed diff range forwarded by the caller.
   diffRange?: string;
   // Optional: PR title forwarded by the receiver (jobbuilder
@@ -410,6 +416,13 @@ export type State = {
   // rejectedFindings to the receiver so the dashboard's
   // "kill filter ratio" panel sees both.
   rejectedFindings?: Finding[];
+  // BOOP-323: sibling test-gap clusters among the kept
+  // findings (≥ 3 findings, same severity + title shape,
+  // shared parent directory). Presentation only — the
+  // narrator is told to render each cluster as one table
+  // row whose Summary lists the surfaces; nothing is
+  // rejected or merged.
+  testGapClusters?: import("./lib/kill_filter.ts").TestGapCluster[];
   // Summary of the meta-review challenge/refine loop,
   // populated by the meta-review sub-stage for telemetry
   // and the dashboard.

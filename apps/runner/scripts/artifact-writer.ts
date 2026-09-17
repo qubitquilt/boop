@@ -3,22 +3,36 @@
 // Writes the artifact bundle to disk under the operator-specified
 // output directory (or a default path under cwd). The bundle
 // contains:
-//   manifest.json                 — run metadata + totals
+//   artifact.manifest.json         — THE manifest (BOOP-324):
+//                                    file index + streams block +
+//                                    run metadata + pr + totals,
+//                                    schema boop-artifact/v2
+//   manifest.json                  — one-release pointer to
+//                                    artifact.manifest.json
+//                                    ({"moved_to": ...}), then
+//                                    deleted
 //   summary.md                    — the rendered summary body
 //   summary.body.html             — full PR-comment body for diff/inspection
 //   inlines.json                  — array of inline comments (path, line, body)
 //   findings.json                 — posted + rejected (with rejected_reason)
 //   kill-filter.json              — emitted vs kept per tier
 //   prior-findings.json           — only on re-review
-//   coverage.json                 — coverage gaps list
+//   coverage.json                 — coverage gaps + walkthrough
+//                                   sha256 + 400-char excerpt
+//                                   (BOOP-324: the full text lives
+//                                   in raw-llm-output.txt + streams)
 //   telemetry.json                — orchestrator + per-lens cost rows
 //   status-thread.md              — the rendered status thread body
 //   run.jsonl                     — every JSON log line the runner emitted
 //   timing.json                   — per-stage wall-time rows
 //   expert-failures.json          — failed experts (partial-dispatch only)
 //   reasoning.md                  — model reasoning content (BOOP_DEBUG=1 only)
-//   diff/files-changed.json       — list of changed paths
-//   diff/snippets/<path>          — post-diff file content (only for files ≤ cap)
+//   diff/files-changed.json       — list of changed paths (complete)
+//   diff/snippets/<path>          — post-diff file content (review-relevant
+//                                   files only — BOOP-324 scopes fixtures,
+//                                   testdata, node_modules, lockfiles,
+//                                   generated files, docs/tickets, and caps
+//                                   the total at SNIPPET_CAP)
 //   prometheus-snapshot.txt       — boop_* metrics plain-text dump
 //   streams/<runId>/<stage>/      — per-stage SDK event streams
 //                                   (<stage>.jsonl raw events,
@@ -26,17 +40,15 @@
 //                                   meta.json) written by the
 //                                   runner when BOOP_STREAMS_DIR
 //                                   is set (BOOP-315)
-//   artifact.manifest.json        — file index of the artifact
-//                                   (carries a `streams` block
-//                                   when any stage streamed)
 //
 // What is NOT captured: the codebase itself. Only changed
-// surface (per-file post-diff content for small files) plus the
-// runner's review artifacts. This keeps the artifact size
+// surface (per-file post-diff content for small, review-relevant
+// files) plus the runner's review artifacts. This keeps the artifact size
 // bounded and avoids shipping unrelated source files.
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 import { serializeExpertFailure } from "../src/lib/openrouter/sdk.ts";
 import type {
@@ -106,16 +118,16 @@ export type ArtifactMeta = {
    dispatchSnapshotPath?: string;
   // BOOP-PR-META provenance: the head SHA the grounding
   // narrative the run was grounded against was authored/amended at.
-  // Recorded in manifest.json so an artifact is auditable against
-  // the narrative base it used.
+  // Recorded in artifact.manifest.json (BOOP-324) so an artifact is
+  // auditable against the narrative base it used.
   narrativeSha?: string | null;
   // Local-review mode (`bun run review`): the "GitHub" side
   // effects landed in the recorder, not on github.com.
-  // Recorded in manifest.json as run.mode + totals.deliveredToGithub
-  // so the artifact can't be misread as "summaryPosted: true → the
-  // PR has a comment" (2026-09-16 retro, action item 5: four local
-  // runs all carried summaryPosted: true while the PR itself had
-  // none of them).
+  // Recorded in artifact.manifest.json as run.mode +
+  // totals.deliveredToGithub so the artifact can't be misread as
+  // "summaryPosted: true → the PR has a comment" (2026-09-16 retro,
+  // action item 5: four local runs all carried summaryPosted: true
+  // while the PR itself had none of them).
   localMode?: boolean;
   // Canonical findings the narrator folded away (see
   // State.dedupeRecord). Emitted into findings.json as `folded`
@@ -133,10 +145,71 @@ export type DiffFileEntry = {
   path: string;
   size: number;
   binary: boolean;
-  captureStatus: "captured" | "skipped-too-large" | "skipped-not-in-walk";
+  captureStatus:
+    | "captured"
+    | "skipped-too-large"
+    | "skipped-not-in-walk"
+    | "skipped-binary"
+    | "skipped-scoped"
+    | "skipped-snippet-cap";
 };
 
 const SNIPPET_BYTE_CAP = 64 * 1024;
+
+// BOOP-324: the diff/snippets budget. The canon#5 artifact
+// shipped 129 files, 39 of them review-irrelevant materialized
+// copies (15 evaluation fixtures + 24 ticket docs). Snippets are
+// scoped to review-relevant files and capped; the changed-path
+// accounting (diff/files-changed.json) stays complete either way
+// — only the on-disk copies are scoped.
+export const SNIPPET_CAP = 80;
+
+// Lockfile basenames never inform the review; their diffs are
+// noise lines.
+const LOCKFILE_BASENAMES = new Set([
+  "package-lock.json",
+  "bun.lock",
+  "bun.lockb",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  "Cargo.lock",
+  "poetry.lock",
+  "uv.lock",
+  "composer.lock",
+  "Gemfile.lock",
+  "go.sum",
+  "go.work.sum",
+]);
+
+// isSnippetScoped reports whether a changed path is
+// review-irrelevant for snippet materialization. Returns the
+// scope reason (for the run log / manifest note) or null when
+// the path is snippet-worthy. Path segments are checked so a
+// top-level `fixtures/` dir and a nested `src/fixtures/` both
+// scope.
+export function isSnippetScoped(normPath: string): string | null {
+  const p = normPath.startsWith("/") ? normPath.slice(1) : normPath;
+  const segments = p.split("/");
+  const base = segments[segments.length - 1] || "";
+  const dirs = segments.slice(0, -1);
+  if (dirs.some((s) => s === "fixtures" || s === "testdata" || s === "node_modules")) {
+    return "review-irrelevant directory";
+  }
+  // docs/tickets/ — the segment pair, so a hypothetical
+  // `src/tickets/` is not caught by accident.
+  if (dirs.some((s, i) => s === "docs" && dirs[i + 1] === "tickets")) {
+    return "ticket doc";
+  }
+  if (LOCKFILE_BASENAMES.has(base)) {
+    return "lockfile";
+  }
+  // Generated files: *.gen.* (skill_index.gen.ts, *.gen.go, …)
+  // and Go's *_gen.go convention.
+  if (/\.gen\./.test(base) || /_gen\.go$/.test(base)) {
+    return "generated file";
+  }
+  return null;
+}
 
 export async function writeArtifact(
   meta: ArtifactMeta,
@@ -218,8 +291,14 @@ export async function writeArtifact(
   await fs.mkdir(outDir, { recursive: true });
   await fs.mkdir(path.join(outDir, "diff", "snippets"), { recursive: true });
 
-  // manifest.json first — it's the operator's first read.
-  await writeJson(path.join(outDir, "manifest.json"), buildManifest(meta, recorder));
+  // BOOP-324: one manifest. manifest.json is a pointer for one
+  // release; artifact.manifest.json (written last, so its file
+  // index is complete) carries run/pr/totals + the file list
+  // under schema boop-artifact/v2. resume.ts's readers switch to
+  // artifact.manifest.json in the same commit.
+  await writeJson(path.join(outDir, "manifest.json"), {
+    moved_to: "artifact.manifest.json",
+  });
 
   // Summary. The runner's Review may carry parseError (the
   // LLM produced a structured block but the SUMMARY was empty
@@ -274,8 +353,8 @@ export async function writeArtifact(
   // reasoning_effort>0, o1/o3, claude extended thinking, etc.).
   // Local-run materialises them to `reasoning.md` so an
   // operator can audit why the model chose the path it did;
-  // production keeps the count in manifest.json but never
-  // posts the content to the dashboard (reasoning text is
+  // production keeps the count in artifact.manifest.json but
+  // never posts the content to the dashboard (reasoning text is
   // operator audit material, not telemetry). Gated on
   // BOOP_DEBUG=1 (passed via meta.debug) so a default local
   // run doesn't ship reasoning.md unless the operator asked
@@ -429,10 +508,16 @@ export async function writeArtifact(
     }
   }
 
-  // Coverage gaps
+  // Coverage gaps. BOOP-324: the full walkthrough text is NOT
+  // embedded here — it already lives in raw-llm-output.txt and
+  // streams/<runId>/walkthrough/. coverage.json keeps the real
+  // data (gaps) plus a sha256 pointer + a 400-char excerpt so
+  // the copies can't disagree (the BOOP-319 totals skew is the
+  // same class of failure).
   await writeJson(path.join(outDir, "coverage.json"), {
     gaps: walkthroughCoverageGaps,
-    walkthrough: walkthrough,
+    walkthrough_sha256: createHash("sha256").update(walkthrough || "").digest("hex"),
+    walkthrough_excerpt: (walkthrough || "").slice(0, 400),
   });
 
   // Telemetry
@@ -441,10 +526,43 @@ export async function writeArtifact(
     perLens: perLensCost,
   });
 
-// Diff metadata + snippets
+// Diff metadata + snippets. BOOP-324: the materialized copies
+  // are scoped (fixtures, testdata, node_modules, lockfiles,
+  // generated files, docs/tickets) and capped at SNIPPET_CAP;
+  // files-changed.json stays COMPLETE — every changed path gets
+  // an entry, skipped ones carry their captureStatus.
   const diffEntries: DiffFileEntry[] = [];
+  let snippetsWritten = 0;
+  let scopedSkipped = 0;
+  let capSkipped = 0;
   for (const p of changedPaths) {
+    const scopeReason = isSnippetScoped(p);
+    if (scopeReason) {
+      diffEntries.push({
+        path: p.startsWith("/") ? p.slice(1) : p,
+        size: 0,
+        binary: false,
+        captureStatus: "skipped-scoped",
+      });
+      scopedSkipped += 1;
+      continue;
+    }
+    if (snippetsWritten >= SNIPPET_CAP) {
+      diffEntries.push({
+        path: p.startsWith("/") ? p.slice(1) : p,
+        size: 0,
+        binary: false,
+        captureStatus: "skipped-snippet-cap",
+      });
+      capSkipped += 1;
+      continue;
+    }
     const entry = await captureDiffSnippet(outDir, p, repoDir, prHeadSha);
+    // Both captured files and binary .meta.json sidecars count
+    // against the on-disk budget.
+    if (entry.captureStatus === "captured" || entry.captureStatus === "skipped-binary") {
+      snippetsWritten += 1;
+    }
     diffEntries.push(entry);
   }
   await writeJson(path.join(outDir, "diff", "files-changed.json"), {
@@ -459,7 +577,11 @@ export async function writeArtifact(
     renderPrometheusSnapshot(meta, recorder, orchestratorTelemetry, perLensCost),
   );
 
-  // artifact.manifest.json — index of every file we wrote.
+  // artifact.manifest.json — THE single manifest (BOOP-324):
+  // run/pr/totals moved here from manifest.json (schema
+  // boop-artifact/v2, additive — the v1 file-index keys stay at
+  // the top level). Written last so the file index reflects
+  // everything on disk, including this file's final size class.
   const files = await listArtifactFiles(outDir);
   // BOOP-315: the streams block. Walked from disk (not threaded
   // through meta) so it is accurate even when the runner crashed
@@ -467,12 +589,24 @@ export async function writeArtifact(
   // reported. Omitted entirely when no stage streamed.
   const streams = await buildStreamsManifest(outDir);
   await writeJson(path.join(outDir, "artifact.manifest.json"), {
-    schema: "boop-artifact/v1",
+    schema: "boop-artifact/v2",
+    ...buildManifest(meta, recorder),
     generatedAt: new Date().toISOString(),
     rootPath: path.relative(process.cwd(), outDir) || ".",
     fileCount: files.length,
     files: files.map((f) => path.relative(outDir, f)),
     ...(streams ? { streams } : {}),
+    snippets: {
+      cap: SNIPPET_CAP,
+      written: snippetsWritten,
+      skippedScoped: scopedSkipped,
+      skippedCap: capSkipped,
+      ...(capSkipped > 0
+        ? {
+            note: `diff/snippets truncated at the ${SNIPPET_CAP}-file cap; ${capSkipped} changed paths have no on-disk snippet (see diff/files-changed.json)`,
+          }
+        : {}),
+    },
   });
 }
 
@@ -580,9 +714,12 @@ export async function buildStreamsManifest(
   };
 }
 
+// buildManifest renders the run/pr/totals blocks. Since
+// BOOP-324 it feeds artifact.manifest.json (schema
+// boop-artifact/v2) — the schema key itself is owned by the
+// caller.
 function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown {
   return {
-    schema: "boop-artifact/v1",
     run: {
       startedAt: meta.startedAt,
       finishedAt: meta.finishedAt,
@@ -628,8 +765,9 @@ function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown 
       // Reasoning chunk count + total char count surface here
       // even when the content is not materialised to a file
       // (production, where reasoning stays in memory only).
-      // Operators glancing at manifest.json can tell whether the
-      // narrator produced reasoning without opening reasoning.md.
+      // Operators glancing at the manifest (artifact.manifest.json)
+      // can tell whether the narrator produced reasoning without
+      // opening reasoning.md.
       reasoningChunks:
         Array.isArray(meta.reasoning) && meta.reasoning.length > 0
           ? meta.reasoning.length
@@ -762,7 +900,72 @@ function stripMarkdownForMd(body: string): string {
 // or paste alongside a real /metrics scrape; the values
 // won't match exactly because the dump is reconstructed
 // from the recorded counters.
-function renderPrometheusSnapshot(
+//
+// BOOP-321: Prometheus's text format defines ONE time series
+// per metric name + label set; a second occurrence with the
+// same labels is rejected or silently overwritten depending
+// on the scraper. The canon#5 artifact shipped duplicate
+// cost rows (the BOOP-319 telemetry duplication) and broke
+// every scraper that read the file. Rows are now aggregated
+// by their full label set before rendering — counters and
+// gauges SUM (a duplicated cost row means the run genuinely
+// saw the lens twice; summing matches the operator's mental
+// model and the telemetry.json totals) — and the file itself
+// reports the fix firing via boop_artifact_export_deduped_total.
+// A clean input renders byte-identical to the pre-BOOP-321
+// output (the dedupe counter only appears when a collision
+// was actually collapsed).
+
+// A rendered metric row: metric name, the exact label string
+// (`{k="v",...}` or "" for no labels), and the numeric value.
+// The label string is the aggregation key — the caller renders
+// labels in a fixed order, so byte-equal label sets collapse.
+type MetricRow = { name: string; labels: string; value: number };
+
+// aggregateMetricRows sums rows that share (name, labels).
+// First-occurrence order is preserved so a clean input keeps
+// its row order; `collapsed` reports how many duplicate rows
+// were folded away.
+function aggregateMetricRows(
+  rows: MetricRow[],
+): { series: MetricRow[]; collapsed: number } {
+  const byKey = new Map<string, MetricRow>();
+  let collapsed = 0;
+  for (const row of rows) {
+    const key = `${row.name}${row.labels}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.value += row.value;
+      collapsed += 1;
+    } else {
+      byKey.set(key, { ...row });
+    }
+  }
+  return { series: [...byKey.values()], collapsed };
+}
+
+// renderMetricFamily appends one metric family's HELP/TYPE
+// header + aggregated rows to `lines` and returns the number
+// of duplicate rows it collapsed (0 for a clean input —
+// byte-identical rendering).
+function renderMetricFamily(
+  name: string,
+  type: "counter" | "gauge",
+  help: string,
+  rows: MetricRow[],
+  formatValue: (v: number) => string,
+  lines: string[],
+): number {
+  lines.push(`# HELP ${name} ${help}`);
+  lines.push(`# TYPE ${name} ${type}`);
+  const { series, collapsed } = aggregateMetricRows(rows);
+  for (const s of series) {
+    lines.push(`${name}${s.labels} ${formatValue(s.value)}`);
+  }
+  return collapsed;
+}
+
+export function renderPrometheusSnapshot(
   meta: ArtifactMeta,
   recorder: ArtifactRecorder,
   orchestrator:
@@ -793,25 +996,72 @@ function renderPrometheusSnapshot(
   }>,
 ): string {
   const lines: string[] = [];
-  lines.push("# HELP boop_artifact_info 1");
-  lines.push("# TYPE boop_artifact_info gauge");
-  lines.push("boop_artifact_info{run_id=\"" + (meta.reviewId || "") + "\",pr_sha=\"" + meta.prHeadSha + "\"} 1");
-  lines.push("# HELP boop_artifact_cost_usd_total Total cost (USD) by lens");
-  lines.push("# TYPE boop_artifact_cost_usd_total counter");
+  let collapsedTotal = 0;
+  // Counters and gauges format differently: the cost counter
+  // keeps the six-decimal USD formatting (also after a sum —
+  // the canon#5 acceptance expects 0.024230, not 0.02423);
+  // integer gauges render as plain integers.
+  const usd = (v: number): string => v.toFixed(6);
+  const plain = (v: number): string => String(v);
+  collapsedTotal += renderMetricFamily(
+    "boop_artifact_info",
+    "gauge",
+    "1",
+    [{ name: "boop_artifact_info", labels: `{run_id="${meta.reviewId || ""}",pr_sha="${meta.prHeadSha}"}`, value: 1 }],
+    plain,
+    lines,
+  );
+  const costRows: MetricRow[] = [];
   if (orchestrator) {
-    lines.push(`boop_artifact_cost_usd_total{lens="orchestrator"} ${orchestrator.costUsd.toFixed(6)}`);
+    costRows.push({
+      name: "boop_artifact_cost_usd_total",
+      labels: `{lens="orchestrator"}`,
+      value: orchestrator.costUsd,
+    });
   }
   for (const l of perLens) {
-    lines.push(`boop_artifact_cost_usd_total{lens="${l.lens}"} ${l.costUsd.toFixed(6)}`);
+    costRows.push({
+      name: "boop_artifact_cost_usd_total",
+      labels: `{lens="${l.lens}"}`,
+      value: l.costUsd,
+    });
   }
-  lines.push("# HELP boop_artifact_findings_total Findings by lens and severity");
-  lines.push("# TYPE boop_artifact_findings_total gauge");
-  lines.push(`boop_artifact_findings_total{outcome="posted"} ${meta.findingPosted}`);
-  lines.push(`boop_artifact_findings_total{outcome="rejected"} ${meta.findingRejected}`);
-  lines.push(`boop_artifact_findings_total{outcome="emitted"} ${meta.findingEmitted}`);
-  lines.push("# HELP boop_artifact_inlines_posted Total inline comments recorded");
-  lines.push("# TYPE boop_artifact_inlines_posted gauge");
-  lines.push(`boop_artifact_inlines_posted ${recorder.inlines.length}`);
+  collapsedTotal += renderMetricFamily(
+    "boop_artifact_cost_usd_total",
+    "counter",
+    "Total cost (USD) by lens",
+    costRows,
+    usd,
+    lines,
+  );
+  collapsedTotal += renderMetricFamily(
+    "boop_artifact_findings_total",
+    "gauge",
+    "Findings by lens and severity",
+    [
+      { name: "boop_artifact_findings_total", labels: `{outcome="posted"}`, value: meta.findingPosted },
+      { name: "boop_artifact_findings_total", labels: `{outcome="rejected"}`, value: meta.findingRejected },
+      { name: "boop_artifact_findings_total", labels: `{outcome="emitted"}`, value: meta.findingEmitted },
+    ],
+    plain,
+    lines,
+  );
+  collapsedTotal += renderMetricFamily(
+    "boop_artifact_inlines_posted",
+    "gauge",
+    "Total inline comments recorded",
+    [{ name: "boop_artifact_inlines_posted", labels: "", value: recorder.inlines.length }],
+    plain,
+    lines,
+  );
+  // BOOP-321: report the fix firing. Only emitted when a
+  // collision was actually collapsed, so a clean telemetry
+  // array renders byte-identical to the pre-BOOP-321 file.
+  if (collapsedTotal > 0) {
+    lines.push("# HELP boop_artifact_export_deduped_total Duplicate metric rows collapsed during export (BOOP-321)");
+    lines.push("# TYPE boop_artifact_export_deduped_total counter");
+    lines.push(`boop_artifact_export_deduped_total ${collapsedTotal}`);
+  }
   return lines.join("\n") + "\n";
 }
 

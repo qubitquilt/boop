@@ -592,6 +592,21 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
                 "",
               ].join("\n")
             : "",
+          ctx.testGapClusters && ctx.testGapClusters.length > 0
+            ? [
+                "## Test-gap clusters (BOOP-323: sibling findings, one theme)",
+                "",
+                ctx.testGapClusters
+                  .map(
+                    (c) =>
+                      `- ${c.ids.length} sibling findings are ONE ${c.severity} test-gap theme: ${c.paths.join(", ")} (ids: ${c.ids.join(", ")})`,
+                  )
+                  .join("\n"),
+                "",
+                "Render each flagged cluster as ONE table row whose Summary cell lists every surface; the inline comments carry the per-surface detail (one inline per surface, each referencing the shared theme). Do not spend a table row per sibling.",
+                "",
+              ].join("\n")
+            : "",
 ctx.priorFindingsBlock
             ? [
                 "## Prior findings (re-review deltas)",

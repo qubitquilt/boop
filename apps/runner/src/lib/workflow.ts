@@ -67,7 +67,7 @@ import {
   type SetupManifest,
 } from "./setup.ts";
 import { stat as fsStat } from "node:fs/promises";
-import { killFilter } from "./kill_filter.ts";
+import { killFilter, detectTestGapClusters } from "./kill_filter.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import { reconcileSummary } from "./summary_reconcile.ts";
 import { runNarrator as defaultRunNarrator } from "./openrouter.ts";
@@ -117,7 +117,10 @@ import { withStreamSink } from "./streams.ts";
 import type {
   Ctx,
   Deps,
+  Finding,
+  FindingVerdict,
   GateResult,
+  LensTelemetry,
   Overrides,
   Review,
   State,
@@ -1318,6 +1321,21 @@ async function killFilterSubStage(
     rejected: result.rejectedCount,
     rule_escalations: escalated.report,
   });
+  // BOOP-323: sibling test-gap consolidation signal. Purely
+  // presentational — the cluster is logged so the narrator is
+  // told to render one row whose Summary lists every surface;
+  // nothing is rejected and severities are untouched.
+  const clusters = detectTestGapClusters(state.findings);
+  if (clusters.length > 0) {
+    state.testGapClusters = clusters;
+    for (const c of clusters) {
+      deps.log("kill-filter", `test-gap cluster: ${c.ids.length} findings, 1 theme`, {
+        severity: c.severity,
+        paths: c.paths,
+        ids: c.ids,
+      });
+    }
+  }
 }
 
 async function priorFindingsGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
@@ -1408,6 +1426,151 @@ async function metaReviewGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
   return { ok: true };
 }
 
+// verdictSignature fingerprints one challenge pass as the
+// ordered set of (finding id, verdict, applied severity) —
+// the state the pass leaves behind, not the raw verdict
+// array. BOOP-320: a pass whose signature equals the previous
+// pass's changed nothing (the seeded canon#5 shape — the same
+// finding revised to the same severity every pass), so the
+// loop stops instead of funding another identical pass.
+//   confirmed → the finding's (post-pass) severity,
+//   revised   → the validator's new severity,
+//   rejected  → no severity (the finding left the posted list).
+function verdictSignature(findings: Finding[], verdicts: FindingVerdict[]): string {
+  const byId = new Map<string, FindingVerdict>();
+  for (const v of verdicts || []) {
+    if (v?.id) byId.set(v.id, v);
+  }
+  return (findings || [])
+    .map((f) => {
+      if (!f?.id) return "(no id)";
+      const v = byId.get(f.id);
+      if (!v) return `${f.id}:none`;
+      if (v.verdict === "rejected") return `${f.id}:rejected`;
+      if (v.verdict === "revised") return `${f.id}:revised:${v.severity ?? ""}`;
+      return `${f.id}:confirmed:${f.severity ?? ""}`;
+    })
+    .join("|");
+}
+
+// mergeRePassResult folds a refine re-pass's runExperts result
+// back into state. Returns true when fresh work merged, false
+// when the re-pass produced nothing new (every affected expert
+// was snapshot-skipped) — the caller ends the loop instead of
+// funding another validator pass (BOOP-320).
+//
+// BOOP-319: the re-pass result from the real runExperts carries
+// the WHOLE dispatch snapshot (findings + telemetry for every
+// expert that ever completed), not just the re-dispatched
+// experts' work. Merging that wholesale re-admits findings the
+// kill filter already rejected (a pathless id re-entered
+// findings.json's `posted` in the canon#5 run) and re-appends
+// telemetry rows for experts the re-pass never ran (5 rows for
+// 3 experts). So the merge:
+//   1. takes only the FRESH runs' slice (freshRuns /
+//      freshFindings / freshTelemetry from runExperts; legacy
+//      override shapes without the field keep the old
+//      "everything the re-pass returned" behaviour),
+//   2. re-gates every finding entering via the merge through
+//      the kill filter — a finding the gate rejected stays
+//      rejected, and an id already in rejectedFindings may
+//      never move back into findings,
+//   3. dedupes lensTelemetry by lens, first occurrence wins
+//      (defense in depth on top of the slice).
+type RePassResult =
+  | {
+      findings?: State["findings"];
+      lensTelemetry?: State["lensTelemetry"];
+      freshRuns?: string[];
+      freshFindings?: State["findings"];
+      freshTelemetry?: State["lensTelemetry"];
+    }
+  | State["findings"]
+  | undefined;
+
+function mergeRePassResult(
+  deps: Deps,
+  state: State,
+  affected: string[],
+  reRun: RePassResult,
+  logEvent: string,
+): boolean {
+  const affectedSet = new Set(affected);
+  const legacy = Array.isArray(reRun);
+  const obj = legacy ? undefined : (reRun || undefined);
+  // Fresh-run accounting. Overrides that predate the
+  // freshRuns field get the legacy treatment: everything the
+  // override returned is treated as the re-pass's work.
+  const hasFreshInfo = Array.isArray(obj?.freshRuns);
+  const freshRuns = hasFreshInfo
+    ? (obj?.freshRuns || []).filter((n) => affectedSet.has(n))
+    : [...affected];
+  if (hasFreshInfo && freshRuns.length === 0) {
+    deps.log("meta-review", "re-pass skipped (no fresh work)", {
+      affected,
+    });
+    return false;
+  }
+  const freshSet = new Set(freshRuns);
+  const newFindings: Finding[] = legacy
+    ? (reRun as Finding[])
+    : hasFreshInfo
+      ? (obj?.freshFindings || [])
+      : (obj?.findings || []);
+  const newLensRows: LensTelemetry[] = legacy
+    ? []
+    : hasFreshInfo
+      ? (obj?.freshTelemetry || [])
+      : (obj?.lensTelemetry || []);
+  // BOOP-319 re-gate: same mechanical gate the kill filter
+  // sub-stage applies. Rejected fresh findings join the ledger
+  // (id-deduped) instead of the posted list, and an id the
+  // ledger already holds may never come back.
+  const rejectedIds = new Set(
+    (state.rejectedFindings || []).map((f) => f?.id).filter(Boolean),
+  );
+  const candidates = newFindings.filter((f) => f && f.id && !rejectedIds.has(f.id));
+  const gate = killFilter(candidates);
+  if (gate.rejected.length > 0) {
+    const fresh = gate.rejected.filter((f) => !rejectedIds.has(f?.id));
+    if (fresh.length > 0) {
+      state.rejectedFindings = [
+        ...(state.rejectedFindings || []),
+        ...fresh,
+      ];
+    }
+    deps.log("meta-review", "re-pass merge re-gated findings", {
+      rejected: gate.rejected.length,
+      ids: gate.rejected.map((f) => f.id),
+    });
+  }
+  state.findings = mergeByExpert(
+    state.findings || [],
+    gate.findings,
+    freshSet,
+  );
+  // Telemetry: only the fresh experts' rows are replaced — a
+  // snapshot-skipped expert's row stays exactly as the first
+  // dispatch recorded it. Then dedupe by lens (first wins) so
+  // any future duplicate degrades to one row, never N.
+  const keptLens = (state.lensTelemetry || []).filter(
+    (l) => !freshSet.has(l.lens),
+  );
+  const seenLenses = new Set<string>();
+  state.lensTelemetry = [...keptLens, ...newLensRows].filter((l) => {
+    if (!l || !l.lens) return true;
+    if (seenLenses.has(l.lens)) return false;
+    seenLenses.add(l.lens);
+    return true;
+  });
+  deps.log("meta-review", logEvent, {
+    affected: freshRuns,
+    total: state.findings.length,
+    lensRows: state.lensTelemetry.length,
+  });
+  return true;
+}
+
 async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const metaReviewFn = overrides.metaReview || defaultMetaReview;
   const validateFn = overrides.validateFindings || defaultValidateFindings;
@@ -1428,8 +1591,14 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
   //      the affected experts get one bounded re-pass (the
   //      pre-loop meta-review contract) and their findings
   //      merge in before the next challenge.
+  // BOOP-320: a pass that produces no state change ends the
+  // loop — a verdict signature identical to the previous
+  // pass's (repeat revision), or a refine re-pass whose every
+  // affected expert was snapshot-skipped (zero fresh work)
+  // must not fund another validator pass.
   // After the pass budget is spent the loop exits with
   // whatever survived — the run always posts a review.
+  let prevSignature: string | null = null;
   for (let pass = 1; pass <= passes; pass++) {
     const findings = state.findings || [];
     // Validator on + no findings → nothing to challenge. The
@@ -1472,6 +1641,21 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
         deps.log("meta-review", "findings approved by challenge pass", { pass });
         break;
       }
+      // BOOP-320 verdict signature: fingerprint the pass as the
+      // ordered (finding id, verdict, applied severity) set.
+      // A signature identical to the previous pass's means the
+      // validator is repeating itself (the seeded canon#5 case:
+      // the same finding revised the same way every pass) — the
+      // annotations are replaced, not appended, so nothing in
+      // state moved and another pass would only burn a call.
+      const signature = verdictSignature(findings, verdicts);
+      if (prevSignature !== null && signature === prevSignature) {
+        deps.log("meta-review", "challenge pass repeated (no progress); stopping loop", {
+          pass,
+        });
+        break;
+      }
+      prevSignature = signature;
       if (pass === passes) break;
       // Refine: one bounded re-pass of the experts whose
       // findings the validator rejected or revised, then
@@ -1492,28 +1676,10 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
       const reRun = (await (overrides.runExperts || runExperts)(affected, ctx, deps, {
         classification: state.classification,
         ranked: state.classification?.ranked,
-      })) as
-        | { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] }
-        | State["findings"]
-        | undefined;
-      const newFindings = Array.isArray(reRun) ? reRun : (reRun?.findings || []);
-      const newLensRows = Array.isArray(reRun) ? [] : (reRun?.lensTelemetry || []);
-      state.findings = mergeByExpert(
-        state.findings || [],
-        newFindings,
-        new Set(affected),
-      );
-      const affectedSet = new Set(affected);
-      const keptLens = (state.lensTelemetry || []).filter(
-        (l) => !affectedSet.has(l.lens),
-      );
-      state.lensTelemetry = [...keptLens, ...newLensRows];
+      })) as RePassResult;
       for (const name of affected) reDispatchedAll.add(name);
-      deps.log("meta-review", "refine re-pass merged", {
-        pass,
-        affected,
-        total: state.findings.length,
-      });
+      const merged = mergeRePassResult(deps, state, affected, reRun, "refine re-pass merged");
+      if (!merged) break;
     } else {
       // Validator disabled (BOOP_VALIDATE_ENABLED=0): the
       // pre-loop behaviour — one optional meta-review
@@ -1537,25 +1703,9 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
       const reRun = (await run(reDispatch, ctx, deps, {
         classification: state.classification,
         ranked: state.classification?.ranked,
-      })) as { findings?: State["findings"]; lensTelemetry?: State["lensTelemetry"] } | State["findings"] | undefined;
-      const newFindings = Array.isArray(reRun) ? reRun : (reRun?.findings || []);
-      const newLensRows = Array.isArray(reRun) ? [] : (reRun?.lensTelemetry || []);
-      state.findings = mergeByExpert(
-        state.findings || [],
-        newFindings,
-        new Set(reDispatch),
-      );
-      const reDispatchSet = new Set(reDispatch);
-      const keptLens = (state.lensTelemetry || []).filter(
-        (l) => !reDispatchSet.has(l.lens),
-      );
-      state.lensTelemetry = [...keptLens, ...newLensRows];
+      })) as RePassResult;
       for (const name of reDispatch) reDispatchedAll.add(name);
-      deps.log("meta-review", "re-pass merged", {
-        reDispatched: reDispatch,
-        total: state.findings.length,
-        lensRows: state.lensTelemetry.length,
-      });
+      mergeRePassResult(deps, state, reDispatch, reRun, "re-pass merged");
       break;
     }
   }
@@ -1663,6 +1813,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     dispatchedSkills,
     priorFindingsBlock: priorBlock,
     coverageGaps,
+    testGapClusters: state.testGapClusters,
     walkthroughIsPlaceholder,
     availableTests,
   };

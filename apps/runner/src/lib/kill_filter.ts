@@ -41,6 +41,76 @@ export type KillFilterResult = {
   keptCount: number;
 };
 
+// --- BOOP-323: sibling test-gap consolidation signal ---------------------
+//
+// When the same gap class ("no coverage test") recurs across
+// sibling surfaces in the same subsystem, N findings flood the
+// table, the inlines, and the ledger with one observation
+// repeated (canon#5: 3 of 5 posted findings were the same
+// "isolation/coverage matrix is untested" theme at different
+// anchors). This is a PRESENTATION signal, not a rejection:
+// the detector flags sibling clusters so the narrator renders
+// one row whose Summary lists every surface. No semantic/ML
+// clustering — mechanical title shape + parent directory only.
+
+export type TestGapCluster = {
+  theme: "test-gap";
+  // The shared severity (clusters never span severities).
+  severity: string;
+  // The sibling surfaces' paths (the parent directory they
+  // share is implied).
+  paths: string[];
+  // The finding ids in the cluster, in input order.
+  ids: string[];
+};
+
+// A title describes a test/coverage gap when it names the
+// topic AND a lack cue — "no coverage test", "route matrix
+// untested", "LoadByTags coverage unverified". Titles that
+// merely mention tests ("add tests for the retry path") are
+// not gaps.
+const TEST_GAP_TOPIC_RE = /\b(test|tests|testing|coverage|tested|covered)\b/i;
+const TEST_GAP_LACK_RE =
+  /\b(no|not|missing|untested|uncovered|unverified|without|lacks?|absent)\b/i;
+
+export function isTestGapTitle(title: string): boolean {
+  return TEST_GAP_TOPIC_RE.test(title || "") && TEST_GAP_LACK_RE.test(title || "");
+}
+
+// The parent directory of a repo-relative POSIX path. "" for a
+// bare filename ("server.go" → "").
+function parentDir(p: string): string {
+  const idx = (p || "").lastIndexOf("/");
+  return idx === -1 ? "" : p.slice(0, idx);
+}
+
+// detectTestGapClusters groups kept findings by
+// (severity, parent directory) and returns the groups of ≥ 3
+// whose every member carries a test-gap title. First-seen
+// group order; member order follows the input.
+export function detectTestGapClusters(findings: Finding[]): TestGapCluster[] {
+  const groups = new Map<string, Finding[]>();
+  for (const f of findings || []) {
+    if (!f || !f.path || !isTestGapTitle(f.title || "")) continue;
+    const key = `${f.severity || "info"}\u0000${parentDir(f.path)}`;
+    const bucket = groups.get(key) || [];
+    bucket.push(f);
+    groups.set(key, bucket);
+  }
+  const out: TestGapCluster[] = [];
+  for (const [key, members] of groups) {
+    if (members.length < 3) continue;
+    const severity = key.split("\u0000")[0] || "info";
+    out.push({
+      theme: "test-gap",
+      severity,
+      paths: members.map((f) => f.path as string),
+      ids: members.map((f) => f.id as string),
+    });
+  }
+  return out;
+}
+
 const MIN_BODY_WORDS = 5;
 
 export function killFilter(findings: Finding[]): KillFilterResult {

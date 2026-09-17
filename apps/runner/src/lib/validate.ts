@@ -343,6 +343,20 @@ function normalizeVerdictSeverity(
   }
 }
 
+// BOOP-320: the revision annotation is replace, not append.
+// The canon#5 run's validator revised the same finding the same
+// way in consecutive passes and the body accumulated a second
+// "(severity revised by challenge pass: …)" block — new text
+// that the loop's no-change check read as progress. Stripping
+// any previous annotation first makes a re-revision observable
+// as no-change.
+const REVISION_ANNOTATION_RE =
+  /\s*\(severity revised by challenge pass: [^)]*\)/g;
+
+function stripRevisionAnnotation(body: string): string {
+  return (body || "").replace(REVISION_ANNOTATION_RE, "").trimEnd();
+}
+
 // applyVerdicts folds the validator's verdicts into the
 // findings list. Rejected findings are returned separately
 // (with rejected_reason stamped) so the caller can move them
@@ -392,7 +406,7 @@ export function applyVerdicts(
       kept.push({
         ...f,
         severity: v.severity,
-        body: `${f.body}\n\n(severity revised by challenge pass: ${f.severity} → ${v.severity}${v.reason ? ` — ${v.reason}` : ""})`,
+        body: `${stripRevisionAnnotation(f.body)}\n\n(severity revised by challenge pass: ${f.severity} → ${v.severity}${v.reason ? ` — ${v.reason}` : ""})`,
         ...(v.reason ? { validatorReason: v.reason } : {}),
       });
     } else {

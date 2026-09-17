@@ -117,6 +117,41 @@ test("inspectPreviousRun: merges snapshot failures with artifact failures, class
   await fs.rm(output, { recursive: true, force: true });
 });
 
+test("inspectPreviousRun reads totals.parseFailed from artifact.manifest.json (BOOP-324) and falls back to the legacy manifest", async () => {
+  // The v2 layout: run/pr/totals live in artifact.manifest.json;
+  // manifest.json is a pointer. The reader must prefer the new
+  // path and still read pre-BOOP-324 artifacts.
+  const workdir = await tmpDir("manifest");
+  const output = await tmpDir("manifest-out");
+  await writeSnapshot(workdir, fixtureSnapshot());
+  await fs.writeFile(
+    path.join(output, "artifact.manifest.json"),
+    JSON.stringify({ schema: "boop-artifact/v2", totals: { parseFailed: true }, run: { failureReason: "narrate parse failed" } }),
+  );
+  // A stale pointer at the old path must not confuse the reader.
+  await fs.writeFile(
+    path.join(output, "manifest.json"),
+    JSON.stringify({ moved_to: "artifact.manifest.json" }),
+  );
+  const report = await inspectPreviousRun({ workdir, output });
+  assert.equal(report.parseFailed, true);
+  assert.equal(report.failureReason, "narrate parse failed");
+  await fs.rm(workdir, { recursive: true, force: true });
+  await fs.rm(output, { recursive: true, force: true });
+
+  // Legacy artifact: totals only at manifest.json.
+  const legacyOut = await tmpDir("manifest-legacy");
+  await fs.writeFile(
+    path.join(legacyOut, "manifest.json"),
+    JSON.stringify({ schema: "boop-artifact/v1", totals: { parseFailed: true }, run: { failureReason: "legacy" } }),
+  );
+  const legacyReport = await inspectPreviousRun({ workdir, output: legacyOut });
+  assert.equal(legacyReport.parseFailed, true);
+  assert.equal(legacyReport.failureReason, "legacy");
+  await fs.rm(workdir, { recursive: true, force: true });
+  await fs.rm(legacyOut, { recursive: true, force: true });
+});
+
 test("applyResume: retries failed experts only, keeps their findings out of the resumed snapshot", async () => {
   const workdir = await tmpDir("resume");
   const output = await tmpDir("resume-out");

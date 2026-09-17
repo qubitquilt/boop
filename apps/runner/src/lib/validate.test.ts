@@ -128,6 +128,54 @@ test("applyVerdicts tolerates null/undefined findings in the input", () => {
   assert.equal(result.rejected.length, 1);
 });
 
+test("applyVerdicts replaces a previous revision annotation instead of appending (BOOP-320)", () => {
+  // canon#5: the validator revised the same finding in
+  // consecutive passes and the body accumulated a second
+  // "(severity revised by challenge pass: …)" block — new text
+  // the loop's no-change check read as progress. The annotation
+  // must overwrite the previous one.
+  const alreadyRevised = finding({
+    id: "C",
+    severity: "follow-up",
+    body:
+      "This JSON.parse call can throw on malformed input from the API.\n\n" +
+      "(severity revised by challenge pass: blocking → follow-up — inflated)",
+  });
+  const result = applyVerdicts(
+    [alreadyRevised],
+    [{ id: "C", verdict: "revised", severity: "optional", reason: "cosmetic" }],
+  );
+  assert.equal(result.revised, 1);
+  const body = result.kept[0].body;
+  const annotations = body.match(/\(severity revised by challenge pass:/g) || [];
+  assert.equal(annotations.length, 1, `expected exactly one annotation, got ${annotations.length}: ${body}`);
+  // The surviving annotation describes the LATEST revision.
+  assert.match(body, /follow-up → optional/);
+  assert.doesNotMatch(body, /blocking → follow-up/);
+  // The prose body is intact (the strip must not eat it).
+  assert.match(body, /^This JSON\.parse call can throw/);
+});
+
+test("applyVerdicts re-revising to the same severity is not a revision (BOOP-320)", () => {
+  // After pass 1 folds optional → follow-up, a pass-2 verdict
+  // of "revised → follow-up" applied to the already-revised
+  // finding changes nothing: it must not count as `revised`
+  // (the loop reads a zero-revision pass as "no change").
+  const revised = finding({
+    id: "C",
+    severity: "follow-up",
+    body: "This JSON.parse call can throw.\n\n(severity revised by challenge pass: optional → follow-up — inflated)",
+  });
+  const result = applyVerdicts(
+    [revised],
+    [{ id: "C", verdict: "revised", severity: "follow-up", reason: "still inflated" }],
+  );
+  assert.equal(result.revised, 0);
+  const body = result.kept[0].body;
+  const annotations = body.match(/\(severity revised by challenge pass:/g) || [];
+  assert.equal(annotations.length, 1, "the original annotation survives unchanged");
+});
+
 // --- defaultValidateFindings ---------------------------------------------
 
 function baseCtx() {

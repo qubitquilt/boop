@@ -523,14 +523,32 @@ function normalizeSeverity(s: unknown): Finding["severity"] {
   }
 }
 
+export type RunExpertsResult = {
+  findings: Finding[];
+  lensTelemetry: LensTelemetry[];
+  failed: Array<{ name: string; err: unknown }>;
+  // BOOP-319: names that actually executed this call (not
+  // snapshot-resumed, not skipped). The meta-review refine
+  // re-pass reads this to tell "fresh work" from "the
+  // snapshot replayed the first dispatch" — an all-skipped
+  // re-pass must not merge anything (BOOP-320).
+  freshRuns: string[];
+  // Findings / telemetry rows produced by the fresh runs
+  // only — the slice a re-pass merge is allowed to take.
+  // The flat `findings` / `lensTelemetry` fields still carry
+  // the whole snapshot + fresh set for the dispatch stage.
+  freshFindings: Finding[];
+  freshTelemetry: LensTelemetry[];
+};
+
 export async function runExperts(
   names: string[],
   ctx: Ctx,
   deps: Deps,
   shared: ExpertShared = {},
-): Promise<{ findings: Finding[]; lensTelemetry: LensTelemetry[]; failed: Array<{ name: string; err: unknown }> }> {
+): Promise<RunExpertsResult> {
   if (!Array.isArray(names) || names.length === 0) {
-    return { findings: [], lensTelemetry: [], failed: [] };
+    return { findings: [], lensTelemetry: [], failed: [], freshRuns: [], freshFindings: [], freshTelemetry: [] };
   }
   // Validate every name up-front. An unknown expert name is a
   // programmer / config error (the registry, the
@@ -589,6 +607,12 @@ export async function runExperts(
     findingsByExpert[f.expert] = bucket;
   }
   const results: Array<{ name: string; ok: boolean; err?: unknown; result?: unknown }> = [];
+  // BOOP-319: per-call fresh-work accounting. An expert that
+  // "resumed from snapshot" contributed nothing new this call;
+  // only fresh executions land in these three.
+  const freshRuns: string[] = [];
+  const freshFindings: Finding[] = [];
+  const freshTelemetry: LensTelemetry[] = [];
 
   // Q3 2026 dispatch shape: sequential, NOT parallel.
   // The 2026-08-29 boop-214 incident cascade had OpenRouter
@@ -689,10 +713,12 @@ export async function runExperts(
         if (!findingsByExpert[name]) findingsByExpert[name] = [];
         findingsByExpert[name].push(...expertFindings);
       }
+      freshRuns.push(name);
+      freshFindings.push(...expertFindings);
       if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
         const t = (res as ExpertResult).telemetry as Partial<LensTelemetry> | null;
         if (t) {
-          lensTelemetry.push({
+          const row: LensTelemetry = {
             lens: name,
             model: t.model ?? "",
             provider: t.provider ?? "",
@@ -703,7 +729,9 @@ export async function runExperts(
             cacheWriteTokens: t.cacheWriteTokens ?? 0,
             costUsd: t.costUsd ?? 0,
             stepCount: t.stepCount ?? 1,
-          });
+          };
+          lensTelemetry.push(row);
+          freshTelemetry.push(row);
         }
       }
       completedSet.add(name);
@@ -767,6 +795,9 @@ export async function runExperts(
     findings,
     lensTelemetry,
     failed: failed.map((f) => ({ name: f.name, err: f.err })),
+    freshRuns,
+    freshFindings,
+    freshTelemetry,
   };
 }
 

@@ -4,7 +4,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
-import { writeArtifact, verifyArtifact, type ArtifactMeta } from "./artifact-writer.ts";
+import {
+  writeArtifact,
+  verifyArtifact,
+  renderPrometheusSnapshot,
+  isSnippetScoped,
+  SNIPPET_CAP,
+  type ArtifactMeta,
+} from "./artifact-writer.ts";
+import { createHash } from "node:crypto";
 import { makeArtifactRecorder } from "./artifact-octokit.ts";
 
 const fixtureMeta = (
@@ -748,11 +756,17 @@ test("writeArtifact: local-mode manifest records mode + deliveredToGithub=false"
       { parseError: null, rawLlmOutput: null },
     );
     const manifest = JSON.parse(
-      await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
     );
+    assert.equal(manifest.schema, "boop-artifact/v2");
     assert.equal(manifest.run.mode, "local-recorder");
     assert.equal(manifest.totals.deliveredToGithub, false);
     assert.equal(manifest.totals.findingFolded, 0);
+    // manifest.json is the one-release pointer (BOOP-324).
+    const pointer = JSON.parse(
+      await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
+    );
+    assert.deepEqual(pointer, { moved_to: "artifact.manifest.json" });
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }
@@ -777,7 +791,7 @@ test("writeArtifact: production manifest records mode=github + deliveredToGithub
       { parseError: null, rawLlmOutput: null },
     );
     const manifest = JSON.parse(
-      await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
     );
     assert.equal(manifest.run.mode, "github");
     assert.equal(manifest.totals.deliveredToGithub, true);
@@ -833,7 +847,7 @@ test("writeArtifact: findings.json carries the folded record + manifest counts i
       },
     ]);
     const manifest = JSON.parse(
-      await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
     );
     assert.equal(manifest.totals.findingFolded, 1);
   } finally {
@@ -863,6 +877,308 @@ test("writeArtifact: findings.json omits `folded` when nothing was folded", asyn
       await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
     );
     assert.equal("folded" in findings, false);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+// --- BOOP-321: prometheus export aggregates by label set -----------------
+
+const perLensCostRow = (lens: string, costUsd: number) => ({
+  lens,
+  model: "m",
+  provider: "p",
+  inputTokens: 1,
+  outputTokens: 1,
+  reasoningTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  costUsd,
+  stepCount: 1,
+});
+
+test("renderPrometheusSnapshot sums duplicated lens rows into one series (canon#5 replay)", () => {
+  // The canon#5 artifact carried duplicate cost rows (the
+  // BOOP-319 telemetry duplication): scenario-walk and
+  // cross-module-coupling each appeared twice. Prometheus's
+  // text format defines one series per metric name + label
+  // set; the export must aggregate (SUM) and report the fix.
+  const snapshot = renderPrometheusSnapshot(
+    fixtureMeta("/tmp/unused"),
+    makeArtifactRecorder(),
+    null,
+    [
+      perLensCostRow("scenario-walk", 0.012115),
+      perLensCostRow("cross-module-coupling", 0.009),
+      perLensCostRow("scenario-walk", 0.012115),
+      perLensCostRow("cross-module-coupling", 0.009),
+    ],
+  );
+  // One series per lens, value = sum, six-decimal formatting.
+  assert.equal(
+    (snapshot.match(/boop_artifact_cost_usd_total\{lens="scenario-walk"\}/g) || []).length,
+    1,
+    `expected exactly one scenario-walk series:\n${snapshot}`,
+  );
+  assert.equal(
+    (snapshot.match(/boop_artifact_cost_usd_total\{lens="cross-module-coupling"\}/g) || []).length,
+    1,
+  );
+  assert.match(snapshot, /boop_artifact_cost_usd_total\{lens="scenario-walk"\} 0\.024230/);
+  assert.match(snapshot, /boop_artifact_cost_usd_total\{lens="cross-module-coupling"\} 0\.018000/);
+  // The file itself reports the fix firing: 2 collapsed rows.
+  assert.match(snapshot, /boop_artifact_export_deduped_total 2/);
+});
+
+test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to today", () => {
+  // No duplicates → no dedupe counter, and the output matches
+  // the pre-BOOP-321 rendering exactly.
+  const snapshot = renderPrometheusSnapshot(
+    fixtureMeta("/tmp/unused"),
+    makeArtifactRecorder(),
+    perLensCostRow("orchestrator", 0.001),
+    [perLensCostRow("scenario-walk", 0.012115)],
+  );
+  assert.equal(
+    snapshot,
+    [
+      `# HELP boop_artifact_info 1`,
+      `# TYPE boop_artifact_info gauge`,
+      `boop_artifact_info{run_id="test-review-id",pr_sha="0123456789abcdef0123456789abcdef01234567"} 1`,
+      `# HELP boop_artifact_cost_usd_total Total cost (USD) by lens`,
+      `# TYPE boop_artifact_cost_usd_total counter`,
+      `boop_artifact_cost_usd_total{lens="orchestrator"} 0.001000`,
+      `boop_artifact_cost_usd_total{lens="scenario-walk"} 0.012115`,
+      `# HELP boop_artifact_findings_total Findings by lens and severity`,
+      `# TYPE boop_artifact_findings_total gauge`,
+      `boop_artifact_findings_total{outcome="posted"} 0`,
+      `boop_artifact_findings_total{outcome="rejected"} 0`,
+      `boop_artifact_findings_total{outcome="emitted"} 0`,
+      `# HELP boop_artifact_inlines_posted Total inline comments recorded`,
+      `# TYPE boop_artifact_inlines_posted gauge`,
+      `boop_artifact_inlines_posted 0`,
+      "",
+    ].join("\n"),
+    "a clean export must be byte-identical to the pre-BOOP-321 file",
+  );
+});
+
+// --- BOOP-324: artifact diet ----------------------------------------------
+
+test("isSnippetScoped scopes review-irrelevant paths (BOOP-324)", () => {
+  // The canon#5 artifact materialized 15 evaluation fixtures +
+  // 24 ticket docs the review never reads.
+  assert.ok(isSnippetScoped("diff/snippets/fixtures/validation/clean-1.json"));
+  assert.ok(isSnippetScoped("test/data/testdata/golden.txt"));
+  assert.ok(isSnippetScoped("apps/runner/node_modules/pkg/index.js"));
+  assert.ok(isSnippetScoped("docs/tickets/CAN-1234.md"));
+  assert.ok(isSnippetScoped("package-lock.json"));
+  assert.ok(isSnippetScoped("bun.lock"));
+  assert.ok(isSnippetScoped("src/types.gen.ts"));
+  assert.ok(isSnippetScoped("internal/api/api_gen.go"));
+  // A bare filename and top-level dirs: segments still check.
+  assert.ok(isSnippetScoped("fixtures/clean.json"));
+  // Review-relevant paths stay snippet-worthy.
+  assert.equal(isSnippetScoped("internal/apiserver/server.go"), null);
+  assert.equal(isSnippetScoped("apps/runner/src/lib/workflow.ts"), null);
+  assert.equal(isSnippetScoped("docs/development.md"), null, "docs outside tickets stay");
+});
+
+// A fake git repo builder: init, one file at HEAD, returns the sha.
+async function fakeRepoWith(filePath: string, content: string): Promise<{ dir: string; headSha: string }> {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const exec = promisify(execFile);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-324-repo-"));
+  await exec("git", ["init", "-q"], { cwd: dir });
+  await exec("git", ["config", "user.email", "test@x"], { cwd: dir });
+  await exec("git", ["config", "user.name", "t"], { cwd: dir });
+  await fs.mkdir(path.dirname(path.join(dir, filePath)), { recursive: true });
+  await fs.writeFile(path.join(dir, filePath), content, "utf8");
+  await exec("git", ["add", filePath], { cwd: dir });
+  await exec("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+  const headSha = (await exec("git", ["rev-parse", "HEAD"], { cwd: dir })).stdout.trim();
+  return { dir, headSha };
+}
+
+test("writeArtifact scopes fixtures and ticket docs out of diff/snippets but keeps files-changed complete (BOOP-324)", async () => {
+  const outDir = await freshOutDir();
+  const { dir: repoDir, headSha } = await fakeRepoWith("internal/apiserver/server.go", "package main\n");
+  try {
+    const changed = [
+      "internal/apiserver/server.go",
+      "diff/snippets/fixtures/validation/clean-1.json",
+      "docs/tickets/CAN-319.md",
+      "package-lock.json",
+    ];
+    // Every changed path must exist at HEAD for git show to
+    // succeed — commit stub blobs for the scoped ones too.
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const exec = promisify(execFile);
+    for (const p of ["diff/snippets/fixtures/validation/clean-1.json", "docs/tickets/CAN-319.md", "package-lock.json"]) {
+      await fs.mkdir(path.dirname(path.join(repoDir, p)), { recursive: true });
+      await fs.writeFile(path.join(repoDir, p), "{}\n", "utf8");
+      await exec("git", ["add", p], { cwd: repoDir });
+    }
+    await exec("git", ["commit", "-q", "-m", "more", "--allow-empty"], { cwd: repoDir });
+    const headSha2 = (await exec("git", ["rev-parse", "HEAD"], { cwd: repoDir })).stdout.trim();
+
+    await writeArtifact(
+      fixtureMeta(outDir, { runLog: [] }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      repoDir,
+      headSha2 || headSha,
+      changed,
+      { parseError: null, rawLlmOutput: null },
+    );
+    // The review-relevant file is materialized.
+    const snippet = await fs.readFile(
+      path.join(outDir, "diff", "snippets", "internal/apiserver/server.go"),
+      "utf8",
+    );
+    assert.match(snippet, /package main/);
+    // The scoped ones are absent from disk…
+    await assert.rejects(
+      fs.readFile(path.join(outDir, "diff", "snippets", "diff/snippets/fixtures/validation/clean-1.json"), "utf8"),
+      /ENOENT/,
+    );
+    await assert.rejects(
+      fs.readFile(path.join(outDir, "diff", "snippets", "docs/tickets/CAN-319.md"), "utf8"),
+      /ENOENT/,
+    );
+    await assert.rejects(
+      fs.readFile(path.join(outDir, "diff", "snippets", "package-lock.json"), "utf8"),
+      /ENOENT/,
+    );
+    // …but fully accounted in files-changed.json.
+    const filesChanged = JSON.parse(
+      await fs.readFile(path.join(outDir, "diff", "files-changed.json"), "utf8"),
+    );
+    assert.equal(filesChanged.count, 4);
+    const byStatus: Record<string, number> = {};
+    for (const e of filesChanged.entries) {
+      byStatus[e.captureStatus] = (byStatus[e.captureStatus] || 0) + 1;
+    }
+    assert.equal(byStatus.captured, 1);
+    assert.equal(byStatus["skipped-scoped"], 3);
+    // The manifest reports the scoping.
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.snippets.written, 1);
+    assert.equal(manifest.snippets.skippedScoped, 3);
+    assert.equal(manifest.snippets.skippedCap, 0);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+    await fs.rm(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact caps diff/snippets at the cap and notes the truncation in the manifest (BOOP-324)", async () => {
+  const outDir = await freshOutDir();
+  // One real repo file so capture works; the rest are paths
+  // git show will fail on (they record skipped-not-in-walk —
+  // they do NOT count toward the on-disk budget).
+  const { dir: repoDir, headSha } = await fakeRepoWith("src/a.ts", "export const a = 1;\n");
+  try {
+    // 82 snippet-worthy changed paths: 1 real + 81 real-shaped
+    // paths that do not exist at HEAD. To exercise the CAP (not
+    // the not-in-walk skip), point every path at the real file:
+    // captureDiffSnippet resolves them against HEAD and each
+    // write counts toward the budget.
+    const changed: string[] = [];
+    for (let i = 0; i < SNIPPET_CAP + 2; i++) {
+      changed.push(`src/mod${i}.ts`);
+    }
+    // Materialize every requested path at HEAD.
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const exec = promisify(execFile);
+    for (const p of changed) {
+      await fs.mkdir(path.dirname(path.join(repoDir, p)), { recursive: true });
+      await fs.writeFile(path.join(repoDir, p), "// mod\n", "utf8");
+      await exec("git", ["add", p], { cwd: repoDir });
+    }
+    await exec("git", ["commit", "-q", "-m", "mods"], { cwd: repoDir });
+    const sha = (await exec("git", ["rev-parse", "HEAD"], { cwd: repoDir })).stdout.trim();
+
+    await writeArtifact(
+      fixtureMeta(outDir, { runLog: [] }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      repoDir,
+      sha,
+      changed,
+      { parseError: null, rawLlmOutput: null },
+    );
+    // files-changed.json is complete.
+    const filesChanged = JSON.parse(
+      await fs.readFile(path.join(outDir, "diff", "files-changed.json"), "utf8"),
+    );
+    assert.equal(filesChanged.count, SNIPPET_CAP + 2);
+    const captured = filesChanged.entries.filter(
+      (e: { captureStatus: string }) => e.captureStatus === "captured",
+    ).length;
+    const capped = filesChanged.entries.filter(
+      (e: { captureStatus: string }) => e.captureStatus === "skipped-snippet-cap",
+    ).length;
+    assert.equal(captured, SNIPPET_CAP, "exactly SNIPPET_CAP snippets materialized");
+    assert.equal(capped, 2, "the over-cap paths carry skipped-snippet-cap");
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.snippets.skippedCap, 2);
+    assert.match(manifest.snippets.note, /truncated at the 80-file cap/);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+    await fs.rm(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact's coverage.json carries the walkthrough sha + excerpt, not the full text (BOOP-324)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    const walkthrough = "x".repeat(2000) + "TAIL-MARKER";
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      walkthrough,
+      ["rtk disabled"],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const coverage = JSON.parse(
+      await fs.readFile(path.join(outDir, "coverage.json"), "utf8"),
+    );
+    assert.deepEqual(coverage.gaps, ["rtk disabled"]);
+    assert.equal(
+      coverage.walkthrough_sha256,
+      createHash("sha256").update(walkthrough).digest("hex"),
+      "the sha must match the walkthrough text the run shipped",
+    );
+    assert.equal(coverage.walkthrough_excerpt, walkthrough.slice(0, 400));
+    assert.equal("walkthrough" in coverage, false, "the full text must not be embedded");
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }
