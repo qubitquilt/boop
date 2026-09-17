@@ -30,10 +30,10 @@ func validateModels(value json.RawMessage) error {
 	return nil
 }
 
-// validateDefaultLensSet is a list of lens names. Empty
+// validateDefaultSkillSet is a list of lens names. Empty
 // array is legal (clear the override, runner defaults win).
-func validateDefaultLensSet(value json.RawMessage) error {
-	return validateArrayOfString(FieldDefaultLensSet, value)
+func validateDefaultSkillSet(value json.RawMessage) error {
+	return validateArrayOfString(FieldDefaultSkillSet, value)
 }
 
 // validateBudget: the spend-cap document.
@@ -206,20 +206,20 @@ func validateAllowedRepos(value json.RawMessage) error {
 	return nil
 }
 
-// validateCustomLenses: array of {name, prompt, lens_set}.
-// Name required; prompt and lens_set optional.
-func validateCustomLenses(value json.RawMessage) error {
+// validateCustomSkills: array of {name, prompt, skill_set}.
+// Name required; prompt and skill_set optional.
+func validateCustomSkills(value json.RawMessage) error {
 	var arr []map[string]json.RawMessage
 	if err := json.Unmarshal(value, &arr); err != nil {
-		return ValidationError{Field: FieldCustomLenses, Message: "not a JSON array of objects: " + err.Error()}
+		return ValidationError{Field: FieldCustomSkills, Message: "not a JSON array of objects: " + err.Error()}
 	}
 	for i, entry := range arr {
 		if _, ok := entry["name"]; !ok {
-			return ValidationError{Field: FieldCustomLenses, Message: fmt.Sprintf("element %d missing required key \"name\"", i)}
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d missing required key \"name\"", i)}
 		}
 		var s string
 		if err := json.Unmarshal(entry["name"], &s); err != nil || s == "" {
-			return ValidationError{Field: FieldCustomLenses, Message: fmt.Sprintf("element %d: \"name\" must be a non-empty string", i)}
+			return ValidationError{Field: FieldCustomSkills, Message: fmt.Sprintf("element %d: \"name\" must be a non-empty string", i)}
 		}
 	}
 	return nil

@@ -110,7 +110,7 @@ func (s *Store) TenantKPIBlock(ctx context.Context, tenantID string) (TenantKPI,
 	// Cost over the calendar month. The window is
 	// (start of month, now) in UTC.
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	cost, err := s.tenantCostSince(ctx, tenantID, monthStart, now)
+	cost, err := s.TenantSpendSince(ctx, tenantID, monthStart, now)
 	if err != nil {
 		return TenantKPI{}, fmt.Errorf("store: kpi cost month: %w", err)
 	}
@@ -151,12 +151,13 @@ func (s *Store) tenantSummarySince(ctx context.Context, tenantID string, from, t
 	return out, nil
 }
 
-// tenantCostSince sums telemetry.cost_usd for the
-// tenant's runs in the window. Runs without telemetry
-// contribute 0 (the inner LEFT JOIN is implicit: we
-// join telemetry on runs by run_id and SUM over the
-// joined rows).
-func (s *Store) tenantCostSince(ctx context.Context, tenantID string, from, to time.Time) (float64, error) {
+// TenantSpendSince sums telemetry.cost_usd for the tenant's
+// runs in the window (runs without telemetry contribute 0).
+// The BOOP-273e monthly-budget gate (webhook submit path) and
+// the KPI strip's cost_this_month share this aggregation, so
+// "spent / cap" on the dashboard and the pre-submit gate can
+// never disagree.
+func (s *Store) TenantSpendSince(ctx context.Context, tenantID string, from, to time.Time) (float64, error) {
 	var cost float64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(t.cost_usd), 0)
@@ -166,7 +167,7 @@ func (s *Store) tenantCostSince(ctx context.Context, tenantID string, from, to t
 		  AND r.started_at >= ? AND r.started_at <= ?
 	`, tenantID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&cost)
 	if err != nil {
-		return 0, fmt.Errorf("store: tenant cost since: %w", err)
+		return 0, fmt.Errorf("store: tenant spend since: %w", err)
 	}
 	return cost, nil
 }

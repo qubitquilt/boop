@@ -23,14 +23,14 @@ type validator func(value json.RawMessage) error
 var fieldValidators = map[FieldName]validator{
 	FieldPersona:         validatePersona,
 	FieldModels:          validateModels,
-	FieldDefaultLensSet:  validateDefaultLensSet,
+	FieldDefaultSkillSet:  validateDefaultSkillSet,
 	FieldBudget:          validateBudget,
 	FieldRunnerImage:     validateRunnerImage,
 	FieldRunnerResources: validateRunnerResources,
 	FieldSetupManifest:   validateSetupManifest,
 	FieldRetention:       validateRetention,
 	FieldAllowedRepos:    validateAllowedRepos,
-	FieldCustomLenses:    validateCustomLenses,
+	FieldCustomSkills:    validateCustomSkills,
 }
 
 // validatePersona: the Boop voice — name, voice, signature,

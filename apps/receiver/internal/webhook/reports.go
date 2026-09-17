@@ -5,7 +5,7 @@ package webhook
 // One endpoint per dimension:
 //
 //   GET /api/tenants/<id>/reports/by-model
-//   GET /api/tenants/<id>/reports/by-lens
+//   GET /api/tenants/<id>/reports/by-skill
 //   GET /api/tenants/<id>/reports/by-user
 //   GET /api/tenants/<id>/reports/by-repo
 //
@@ -41,12 +41,12 @@ type TenantReportsResponseByModel struct {
 	Buckets    []store.TenantReportByModel `json:"buckets"`
 }
 
-// TenantReportsResponseByLens is the lens-side mirror.
-type TenantReportsResponseByLens struct {
+// TenantReportsResponseBySkill is the lens-side mirror.
+type TenantReportsResponseBySkill struct {
 	BucketSize string                     `json:"bucket"`
 	From       time.Time                  `json:"from"`
 	To         time.Time                  `json:"to"`
-	Buckets    []store.TenantReportByLens `json:"buckets"`
+	Buckets    []store.TenantReportBySkill `json:"buckets"`
 }
 
 // TenantReportsResponseByUser is the user-side mirror.
@@ -87,19 +87,19 @@ func (h *Handler) TenantReportsByModel(w http.ResponseWriter, r *http.Request) {
 		})
 }
 
-// TenantReportsByLens serves GET
-// /api/tenants/<id>/reports/by-lens.
-func (h *Handler) TenantReportsByLens(w http.ResponseWriter, r *http.Request) {
+// TenantReportsBySkill serves GET
+// /api/tenants/<id>/reports/by-skill.
+func (h *Handler) TenantReportsBySkill(w http.ResponseWriter, r *http.Request) {
 	h.serveTenantReport(w, r,
 		func(ctx context.Context, tenantID string, from, to time.Time, bucket store.ReportBucket) (any, error) {
-			rows, err := h.store.TenantReportByLensSeries(ctx, tenantID, from, to, bucket)
+			rows, err := h.store.TenantReportBySkillSeries(ctx, tenantID, from, to, bucket)
 			if err != nil {
 				return nil, err
 			}
 			if rows == nil {
-				rows = []store.TenantReportByLens{}
+				rows = []store.TenantReportBySkill{}
 			}
-			return TenantReportsResponseByLens{
+			return TenantReportsResponseBySkill{
 				BucketSize: string(bucket),
 				From:       from,
 				To:         to,

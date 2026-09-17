@@ -374,22 +374,24 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 	// Build the Job directly with the inline values and
 	// assert BOOP_PERSONA_JSON.
 	job, err := buildJob(templateVars{
-		Owner:          "acme",
-		Repo:           "boop",
-		Number:         "7",
-		SHA:            "aaaaaaa",
-		SHA7:           "aaaaaa",
-		BaseRef:        "main",
-		Image:          "ghcr.io/qubitquilt/boop-runner:dev",
-		ReviewNumber:   "1",
-		JobName:        "boop-acme-boop-7-aaaaaaa",
-		DashboardURL:   "http://x",
-		JobTokenSecret: "test-job-token-secret",
-		InstallationID: "12345",
-		PersonaConfig:  inline.Persona,
-		ModelsConfig:   inline.Models,
-		BudgetConfig:   inline.Budget,
-		RunnerImage:    inline.RunnerImage,
+		Owner:           "acme",
+		Repo:            "boop",
+		Number:          "7",
+		SHA:             "aaaaaaa",
+		SHA7:            "aaaaaa",
+		BaseRef:         "main",
+		Image:           "ghcr.io/qubitquilt/boop-runner:dev",
+		ReviewNumber:    "1",
+		JobName:         "boop-acme-boop-7-aaaaaaa",
+		DashboardURL:    "http://x",
+		JobTokenSecret:  "test-job-token-secret",
+		InstallationID:  "12345",
+		PersonaConfig:   inline.Persona,
+		ModelsConfig:    inline.Models,
+		DefaultSkillSet: inline.DefaultSkillSet,
+		CustomSkills:    inline.CustomSkills,
+		RunnerImage:     inline.RunnerImage,
+		RunnerResources: inline.RunnerResources,
 	})
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)
@@ -412,14 +414,18 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 	}
 
 	// The unset inline values must not emit the
-	// BOOP_*_JSON env var at all (we'd see a "" value).
+	// BOOP_*_JSON env var at all (we'd see a "" value). The
+	// budget / image / resources docs are never inlined —
+	// the receiver enforces or applies them directly.
 	for _, c := range job.Spec.Template.Spec.Containers {
 		for _, e := range c.Env {
 			switch e.Name {
-			case "BOOP_MODELS_JSON", "BOOP_BUDGET_JSON", "BOOP_RUNNER_IMAGE_JSON":
+			case "BOOP_MODELS_JSON", "BOOP_DEFAULT_SKILL_SET_JSON", "BOOP_CUSTOM_SKILLS_JSON":
 				if e.Value != "" {
 					t.Errorf("%s = %q, want empty (table default)", e.Name, e.Value)
 				}
+			case "BOOP_BUDGET_JSON", "BOOP_RUNNER_IMAGE_JSON":
+				t.Errorf("%s must not be inlined anymore; the receiver enforces or applies it directly", e.Name)
 			}
 		}
 	}

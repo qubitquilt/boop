@@ -123,9 +123,11 @@ func (h *Handler) TenantSummary(w http.ResponseWriter, r *http.Request) {
 // of tenant A cannot widen the page with ?tenant=b (and the
 // RBAC middleware above this handler has already pinned the
 // caller to {id} anyway). Filter keys match
-// GET /api/runs; the response shape is the same
-// ListRunsResponse so the tenant UI's runs table
-// (BOOP-281) reuses the same rendering contract.
+// GET /api/runs; the response is the member-facing
+// TenantRunsResponse DTO — an explicit projection, NOT the
+// store rows verbatim (2026-09-16 review, F2: reusing
+// store.Run's json tags made every future column a silent
+// API change on an RBAC-gated UI surface).
 func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -201,14 +203,81 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	out := make([]RunWithTelemetry, 0, len(page.Runs))
+	out := make([]TenantRunResponse, 0, len(page.Runs))
 	for _, rt := range page.Runs {
-		out = append(out, RunWithTelemetry{Run: rt.Run, Telemetry: rt.Telemetry})
+		out = append(out, newTenantRunResponse(rt))
 	}
-	writeJSON(w, http.StatusOK, ListRunsResponse{
+	writeJSON(w, http.StatusOK, TenantRunsResponse{
 		Runs:       out,
 		NextCursor: page.NextCursor,
 	})
+}
+
+// TenantRunsResponse is the body of GET /api/tenants/{id}/runs.
+type TenantRunsResponse struct {
+	Runs       []TenantRunResponse `json:"runs"`
+	NextCursor string              `json:"next_cursor,omitempty"`
+}
+
+// TenantRunResponse is the member-facing projection of one
+// run + its telemetry. Every field is one the tenant member
+// acts on or pays for: identity, outcome, timing, and the
+// headline cost/token numbers the runs table renders.
+// Deliberately omitted (server-side concerns): installation_id,
+// last_heartbeat_at, parent_run_id / superseded_by_id (lineage
+// is an operator concern), the cost prompt/completion/upstream
+// split, BYOK flag, provider routing, request ids, and the raw
+// error body/status-code detail. Adding a column to store.Run
+// or store.Telemetry now requires a deliberate extension here —
+// the API shape has an owner (2026-09-16 review, F2).
+type TenantRunResponse struct {
+	ID           string          `json:"id"`
+	Owner        string          `json:"owner"`
+	Repo         string          `json:"repo"`
+	PRNumber     int             `json:"pr_number"`
+	CommitSHA    string          `json:"commit_sha"`
+	ReviewNumber int             `json:"review_number"`
+	Reason       string          `json:"reason,omitempty"`
+	Status       store.RunStatus `json:"status"`
+	StartedAt    time.Time       `json:"started_at"`
+	EndedAt      *time.Time      `json:"ended_at,omitempty"`
+	DurationMS   *int64          `json:"duration_ms,omitempty"`
+	Error        string          `json:"error,omitempty"`
+	TenantID     string          `json:"tenant_id,omitempty"`
+	// Telemetry slice — the member-facing spend/usage numbers.
+	Model       string  `json:"model"`
+	InputTokens int64   `json:"input_tokens"`
+	OutputTokens int64  `json:"output_tokens"`
+	TotalTokens int64   `json:"total_tokens"`
+	CostUSD     float64 `json:"cost_usd"`
+	StepCount   int     `json:"step_count"`
+}
+
+// newTenantRunResponse projects one joined row onto the
+// member-facing DTO. The telemetry fields zero when the run
+// has no telemetry row yet (a queued/running review).
+func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
+	return TenantRunResponse{
+		ID:           rt.Run.ID,
+		Owner:        rt.Run.Owner,
+		Repo:         rt.Run.Repo,
+		PRNumber:     rt.Run.PRNumber,
+		CommitSHA:    rt.Run.CommitSHA,
+		ReviewNumber: rt.Run.ReviewNumber,
+		Reason:       rt.Run.Reason,
+		Status:       rt.Run.Status,
+		StartedAt:    rt.Run.StartedAt,
+		EndedAt:      rt.Run.EndedAt,
+		DurationMS:   rt.Run.DurationMS,
+		Error:        rt.Run.Error,
+		TenantID:     rt.Run.TenantID,
+		Model:        rt.Telemetry.Model,
+		InputTokens:  rt.Telemetry.InputTokens,
+		OutputTokens: rt.Telemetry.OutputTokens,
+		TotalTokens:  rt.Telemetry.TotalTokens,
+		CostUSD:      rt.Telemetry.CostUSD,
+		StepCount:    rt.Telemetry.StepCount,
+	}
 }
 
 // AdminMetricsResponse is the body of GET /api/admin/metrics

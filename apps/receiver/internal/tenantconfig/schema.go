@@ -27,14 +27,14 @@ type FieldName string
 const (
 	FieldPersona         FieldName = "persona"
 	FieldModels          FieldName = "models"
-	FieldDefaultLensSet  FieldName = "default_lens_set"
+	FieldDefaultSkillSet  FieldName = "default_skill_set"
 	FieldBudget          FieldName = "budget"
 	FieldRunnerImage     FieldName = "runner_image"
 	FieldRunnerResources FieldName = "runner_resources"
 	FieldSetupManifest   FieldName = "setup_manifest"
 	FieldRetention       FieldName = "retention"
 	FieldAllowedRepos    FieldName = "allowed_repos"
-	FieldCustomLenses    FieldName = "custom_lenses"
+	FieldCustomSkills    FieldName = "custom_skills"
 )
 
 // AllFieldNames returns the closed set in alphabetical
@@ -44,8 +44,8 @@ func AllFieldNames() []FieldName {
 	return []FieldName{
 		FieldAllowedRepos,
 		FieldBudget,
-		FieldCustomLenses,
-		FieldDefaultLensSet,
+		FieldCustomSkills,
+		FieldDefaultSkillSet,
 		FieldModels,
 		FieldPersona,
 		FieldRetention,
@@ -84,14 +84,14 @@ func Schema() map[FieldName]FieldSchema {
 	return map[FieldName]FieldSchema{
 		FieldPersona:         {Name: FieldPersona, Kind: KindObject, Doc: "Boop persona shape: name, voice, signature, vocabulary, sample_lines."},
 		FieldModels:          {Name: FieldModels, Kind: KindArrayOfObject, Doc: "agents.yaml shape: one override per stage (walkthrough/classify/experts:*/narrate/ste_polisher)."},
-		FieldDefaultLensSet:  {Name: FieldDefaultLensSet, Kind: KindArrayOfString, Doc: "Names of the lenses the runner should run."},
+		FieldDefaultSkillSet:  {Name: FieldDefaultSkillSet, Kind: KindArrayOfString, Doc: "Names of the lenses the runner should run."},
 		FieldBudget:          {Name: FieldBudget, Kind: KindObject, Doc: "{monthly_usd_cap, period_start, alert_threshold_pct, on_cap_behavior}."},
 		FieldRunnerImage:     {Name: FieldRunnerImage, Kind: KindObject, Doc: "{repository, tag, digest}."},
 		FieldRunnerResources: {Name: FieldRunnerResources, Kind: KindObject, Doc: "{cpu_request, cpu_limit, memory_request, memory_limit, active_deadline_seconds, per_stage_timeouts}."},
 		FieldSetupManifest:   {Name: FieldSetupManifest, Kind: KindFreeJSON, Doc: "Parsed .boop/setup.yaml content (BOOP-202)."},
 		FieldRetention:       {Name: FieldRetention, Kind: KindObject, Doc: "{artifact_days, log_days, finding_days}."},
 		FieldAllowedRepos:    {Name: FieldAllowedRepos, Kind: KindArrayOfString, Doc: "Explicit allowlist of owner/name pairs (or \"*\")."},
-		FieldCustomLenses:    {Name: FieldCustomLenses, Kind: KindArrayOfObject, Doc: "Overrides: [{name, prompt, lens_set}]."},
+		FieldCustomSkills:    {Name: FieldCustomSkills, Kind: KindArrayOfObject, Doc: "Overrides: [{name, prompt, skill_set}]."},
 	}
 }
 

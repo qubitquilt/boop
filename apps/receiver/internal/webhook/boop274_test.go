@@ -180,8 +180,8 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 		authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantFeedbackList))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-model",
 		authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantReportsByModel)))
-	mux.HandleFunc("GET /api/tenants/{id}/reports/by-lens",
-		authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantReportsByLens)))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-skill",
+		authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantReportsBySkill)))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-user",
 		authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantReportsByUser)))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-repo",
@@ -569,7 +569,7 @@ func TestBOOP274_TenantReports(t *testing.T) {
 	sessions, _ := auth.NewSessionManager("test-session-jwt-secret")
 	member := tokenFor(t, sessions, "acme", 777, store.RoleMember)
 
-	for _, dim := range []string{"by-model", "by-lens", "by-user", "by-repo"} {
+	for _, dim := range []string{"by-model", "by-skill", "by-user", "by-repo"} {
 		t.Run(dim, func(t *testing.T) {
 			code, body := issueGet(t, srv, member, "/api/tenants/acme/reports/"+dim)
 			if code != http.StatusOK {

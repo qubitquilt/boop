@@ -2,14 +2,14 @@ package store
 
 // BOOP-274: the tenant-scoped reports store.
 //
-// The four "by-dimension" rollups (by-model, by-lens,
+// The four "by-dimension" rollups (by-model, by-skill,
 // by-user, by-repo) the tenant reports endpoint surfaces
 // each answer one question:
 //
 //   by-model — "which OpenRouter models did we use and
 //               how much did each cost?" (Telemetry's
 //               model column + cost_usd)
-//   by-lens  — "which lenses were the noisiest / most
+//   by-skill  — "which lenses were the noisiest / most
 //               expensive?" (lens_telemetry's lens column)
 //   by-user  — "who triggered the most reviews this
 //               window?" (tracked_prs.triggered_by_user_id
@@ -45,10 +45,14 @@ type TenantReportByModel struct {
 	CostUSD     float64   `json:"cost_usd"`
 }
 
-// TenantReportByLens is the lens-side mirror.
-type TenantReportByLens struct {
+// TenantReportBySkill is the skill-side rollup. The bucket
+// key is the lens_telemetry.lens column (the row grain the
+// runner has always written); the wire name is "skill" so the
+// member-facing reports surface speaks the renamed vocabulary
+// (BOOP-285b's Reports page reads it).
+type TenantReportBySkill struct {
 	BucketStart time.Time `json:"bucket_start"`
-	Lens        string    `json:"lens"`
+	Skill       string    `json:"skill"`
 	Runs        int64     `json:"runs"`
 	CostUSD     float64   `json:"cost_usd"`
 }
@@ -132,12 +136,12 @@ func (s *Store) TenantReportByModelSeries(ctx context.Context, tenantID string, 
 	return out, nil
 }
 
-// TenantReportByLensSeries returns the per-bucket
-// per-lens time series. Joins lens_telemetry on runs
+// TenantReportBySkillSeries returns the per-bucket
+// per-skill time series. Joins lens_telemetry on runs
 // via (tenant_id, run_id).
-func (s *Store) TenantReportByLensSeries(ctx context.Context, tenantID string, from, to time.Time, bucket ReportBucket) ([]TenantReportByLens, error) {
+func (s *Store) TenantReportBySkillSeries(ctx context.Context, tenantID string, from, to time.Time, bucket ReportBucket) ([]TenantReportBySkill, error) {
 	if tenantID == "" {
-		return nil, fmt.Errorf("store: TenantReportByLensSeries: empty tenant_id")
+		return nil, fmt.Errorf("store: TenantReportBySkillSeries: empty tenant_id")
 	}
 	if bucket == "" {
 		bucket = BucketDay
@@ -149,7 +153,7 @@ func (s *Store) TenantReportByLensSeries(ctx context.Context, tenantID string, f
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
 			strftime(?, r.started_at) AS bucket,
-			COALESCE(lt.lens, '(unknown)') AS lens,
+			COALESCE(lt.lens, '(unknown)') AS skill,
 			COUNT(DISTINCT lt.run_id) AS runs,
 			COALESCE(SUM(lt.cost_usd), 0) AS cost_usd
 		FROM runs r
@@ -162,17 +166,17 @@ func (s *Store) TenantReportByLensSeries(ctx context.Context, tenantID string, f
 		from.UTC().Format(time.RFC3339Nano),
 		to.UTC().Format(time.RFC3339Nano))
 	if err != nil {
-		return nil, fmt.Errorf("store: tenant report by lens: %w", err)
+		return nil, fmt.Errorf("store: tenant report by skill: %w", err)
 	}
 	defer rows.Close()
-	var out []TenantReportByLens
+	var out []TenantReportBySkill
 	for rows.Next() {
 		var (
-			r       TenantReportByLens
+			r       TenantReportBySkill
 			bucketS string
 		)
-		if err := rows.Scan(&bucketS, &r.Lens, &r.Runs, &r.CostUSD); err != nil {
-			return nil, fmt.Errorf("store: scan tenant report by lens: %w", err)
+		if err := rows.Scan(&bucketS, &r.Skill, &r.Runs, &r.CostUSD); err != nil {
+			return nil, fmt.Errorf("store: scan tenant report by skill: %w", err)
 		}
 		t, err := time.Parse(bucketFormatForParse(bucket), bucketS)
 		if err != nil {
@@ -182,7 +186,7 @@ func (s *Store) TenantReportByLensSeries(ctx context.Context, tenantID string, f
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: tenant report by lens rows: %w", err)
+		return nil, fmt.Errorf("store: tenant report by skill rows: %w", err)
 	}
 	return out, nil
 }

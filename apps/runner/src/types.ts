@@ -190,6 +190,23 @@ export type Ctx = {
   // onboarded).
   tenantRepo?: string | null;
   repoMountPath?: string | null;
+  // BOOP-273d: per-tenant config docs delivered by the
+  // receiver as inline Job env vars (BOOP_PERSONA_JSON,
+  // BOOP_MODELS_JSON, BOOP_DEFAULT_SKILL_SET_JSON,
+  // BOOP_CUSTOM_SKILLS_JSON). Raw document strings; consumers
+  // parse + validate at their seam and log a corrupt doc
+  // instead of failing the run. Null/absent → built-in
+  // defaults apply.
+  personaJson?: string | null;
+  modelsJson?: string | null;
+  defaultSkillSetJson?: string | null;
+  customSkillsJson?: string | null;
+  // Parsed at boot (index.ts) from customSkillsJson: custom
+  // skill name → inline prompt body. The dispatch stage
+  // appends these names to the panel; defaultExpert builds
+  // the system prompt from the shared contract + the body
+  // (no file read). Null/empty when the tenant ships none.
+  customSkillBodies?: Record<string, string>;
 };
 
 // --- Deps ---------------------------------------------------------------

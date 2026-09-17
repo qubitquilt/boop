@@ -409,8 +409,8 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedbackList))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-model", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByModel))))
-	mux.HandleFunc("GET /api/tenants/{id}/reports/by-lens", enforceJSONAccept(
-		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByLens))))
+	mux.HandleFunc("GET /api/tenants/{id}/reports/by-skill", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsBySkill))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-user", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByUser))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-repo", enforceJSONAccept(

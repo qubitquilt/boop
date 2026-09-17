@@ -96,8 +96,11 @@ import {
   type ReviewArtifacts,
 } from "./github.ts";
 import {
-  CORRECTNESS_EXPERTS,
-  PATTERN_EXPERTS,
+  SKILLS,
+} from "./experts/registry.ts";
+import {
+  CORRECTNESS_SKILLS,
+  PATTERN_SKILLS,
   type ChecklistUpdates,
 } from "./checklist.ts";
 import { inlineLocationKey } from "./github/markers.ts";
@@ -415,8 +418,8 @@ export function checklistUpdatesForStage(
         return { state: "skipped" as const, detail: "no expert dispatched" };
       };
       return {
-        pattern: bucket(PATTERN_EXPERTS),
-        correctness: bucket(CORRECTNESS_EXPERTS),
+        pattern: bucket(PATTERN_SKILLS),
+        correctness: bucket(CORRECTNESS_SKILLS),
       };
     }
     case "kill-filter": {
@@ -1172,7 +1175,63 @@ async function dispatchGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<Gate
 async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const pick = overrides.pickExperts || pickExperts;
   const run = overrides.runExperts || runExperts;
-  const names = pick(state.classification || { type: "unknown", confidence: "low" });
+  // BOOP-273d: the tenant's default skill set, when the admin
+  // configured one, IS the panel — it replaces the classifier's
+  // pick. Unknown names are dropped with a log line (a renamed
+  // catalog entry must not fail the run); the set is used
+  // wholesale, without the classifier's MAX_DISPATCH_SKILLS cap,
+  // because an explicit tenant list is an intentional spend
+  // decision. Custom tenant skills ({name, prompt} docs parsed
+  // at boot into ctx.customSkillBodies) join the panel after the
+  // defaults. Empty/absent doc → the classifier pick, unchanged.
+  let names = pick(state.classification || { type: "unknown", confidence: "low" });
+  const skillSetRaw = ctx.defaultSkillSetJson;
+  if (typeof skillSetRaw === "string" && skillSetRaw.trim() !== "") {
+    let requested: unknown;
+    try {
+      requested = JSON.parse(skillSetRaw);
+    } catch {
+      requested = null;
+    }
+    if (Array.isArray(requested)) {
+      const customNames = Object.keys(ctx.customSkillBodies || {});
+      const known = (n: string) =>
+        Boolean(SKILLS[n]) || customNames.includes(n);
+      const requestedNames = (requested as unknown[])
+        .filter((n): n is string => typeof n === "string" && n.trim() !== "")
+        .map((n) => n.trim());
+      const tenantSet = requestedNames.filter((n) => {
+        if (known(n)) return true;
+        deps.errlog("dispatch", "unknown skill in tenant default set", { skill: n });
+        return false;
+      });
+      const deduped = [...new Set(tenantSet)];
+      if (deduped.length > 0) {
+        names = [...deduped, ...customNames.filter((n) => !deduped.includes(n))];
+        deps.log("dispatch", "tenant default skill set applied", {
+          names,
+          dropped: requestedNames.length - tenantSet.length,
+        });
+      } else if (requestedNames.length > 0) {
+        deps.errlog("dispatch", "tenant default skill set resolved to zero known skills; classifier panel applies", {
+          source: "BOOP_DEFAULT_SKILL_SET_JSON",
+          requested: requestedNames,
+        });
+      }
+    } else {
+      deps.errlog("dispatch", "tenant default skill set unreadable", {
+        source: "BOOP_DEFAULT_SKILL_SET_JSON",
+        reason: "not a JSON array",
+      });
+    }
+  } else if (Object.keys(ctx.customSkillBodies || {}).length > 0) {
+    // No tenant default set, but custom skills exist: append
+    // them to the classifier's panel.
+    names = [
+      ...names,
+      ...Object.keys(ctx.customSkillBodies!).filter((n) => !names.includes(n)),
+    ];
+  }
   deps.log("dispatch", "picked experts", { names });
   // Pin the panel on state before dispatch. The run-index row
   // (scripts/review.ts) derives expertsCompleted/expertsFailed

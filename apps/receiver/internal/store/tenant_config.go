@@ -18,8 +18,8 @@ package store
 // RFC 7396 merge-patch (SQLite json_patch) in one atomic
 // statement and lands an audit_events row with the actor
 // and the old/new diff. Single-object fields merge key-by-
-// key; the array fields (default_lens_set, allowed_repos,
-// custom_lenses) replace wholesale — merge-patch semantics
+// key; the array fields (default_skill_set, allowed_repos,
+// custom_skills) replace wholesale — merge-patch semantics
 // for arrays is replace, which is also what the UI's
 // "save lens set" button means.
 
@@ -46,14 +46,14 @@ type TenantConfigField string
 const (
 	FieldPersona         TenantConfigField = "persona"
 	FieldModels          TenantConfigField = "models"
-	FieldDefaultLensSet  TenantConfigField = "default_lens_set"
+	FieldDefaultSkillSet  TenantConfigField = "default_skill_set"
 	FieldBudget          TenantConfigField = "budget"
 	FieldRunnerImage     TenantConfigField = "runner_image"
 	FieldRunnerResources TenantConfigField = "runner_resources"
 	FieldSetupManifest   TenantConfigField = "setup_manifest"
 	FieldRetention       TenantConfigField = "retention"
 	FieldAllowedRepos    TenantConfigField = "allowed_repos"
-	FieldCustomLenses    TenantConfigField = "custom_lenses"
+	FieldCustomSkills    TenantConfigField = "custom_skills"
 )
 
 // AllTenantConfigFields returns the closed set of editable
@@ -70,8 +70,8 @@ func AllTenantConfigFields() []TenantConfigField {
 	return []TenantConfigField{
 		FieldAllowedRepos,
 		FieldBudget,
-		FieldCustomLenses,
-		FieldDefaultLensSet,
+		FieldCustomSkills,
+		FieldDefaultSkillSet,
 		FieldModels,
 		FieldPersona,
 		FieldRetention,
@@ -87,14 +87,14 @@ func AllTenantConfigFields() []TenantConfigField {
 var tenantConfigFields = map[TenantConfigField]string{
 	FieldPersona:         "persona",
 	FieldModels:          "models",
-	FieldDefaultLensSet:  "default_lens_set",
+	FieldDefaultSkillSet:  "default_skill_set",
 	FieldBudget:          "budget",
 	FieldRunnerImage:     "runner_image",
 	FieldRunnerResources: "runner_resources",
 	FieldSetupManifest:   "setup_manifest",
 	FieldRetention:       "retention",
 	FieldAllowedRepos:    "allowed_repos",
-	FieldCustomLenses:    "custom_lenses",
+	FieldCustomSkills:    "custom_skills",
 }
 
 // tenantConfigArrayFields are the columns whose documents
@@ -103,9 +103,9 @@ var tenantConfigFields = map[TenantConfigField]string{
 // cannot turn a lens set into an object and strand the
 // runner's parser.
 var tenantConfigArrayFields = map[TenantConfigField]bool{
-	FieldDefaultLensSet: true,
+	FieldDefaultSkillSet: true,
 	FieldAllowedRepos:   true,
-	FieldCustomLenses:   true,
+	FieldCustomSkills:   true,
 }
 
 // TenantConfig is one row of tenant_config. The document
@@ -117,14 +117,14 @@ type TenantConfig struct {
 	TenantID        string
 	Persona         json.RawMessage
 	Models          json.RawMessage
-	DefaultLensSet  []string
+	DefaultSkillSet  []string
 	Budget          json.RawMessage
 	RunnerImage     json.RawMessage
 	RunnerResources json.RawMessage
 	SetupManifest   json.RawMessage
 	Retention       json.RawMessage
 	AllowedRepos    []string
-	CustomLenses    json.RawMessage
+	CustomSkills    json.RawMessage
 	UpdatedAt       time.Time
 	UpdatedBy       string
 }
@@ -162,14 +162,14 @@ func DefaultTenantConfig(tenantID string) TenantConfig {
 		TenantID:        tenantID,
 		Persona:         persona,
 		Models:          json.RawMessage(`{}`),
-		DefaultLensSet:  []string{},
+		DefaultSkillSet:  []string{},
 		Budget:          json.RawMessage(`{}`),
 		RunnerImage:     json.RawMessage(`{}`),
 		RunnerResources: json.RawMessage(`{}`),
 		SetupManifest:   json.RawMessage(`{}`),
 		Retention:       json.RawMessage(`{}`),
 		AllowedRepos:    []string{"*"},
-		CustomLenses:    json.RawMessage(`[]`),
+		CustomSkills:    json.RawMessage(`[]`),
 		UpdatedBy:       "system",
 	}
 }
@@ -212,14 +212,14 @@ func (c TenantConfig) validate() error {
 		FieldRunnerResources: c.RunnerResources,
 		FieldSetupManifest:   c.SetupManifest,
 		FieldRetention:       c.Retention,
-		FieldCustomLenses:    c.CustomLenses,
+		FieldCustomSkills:    c.CustomSkills,
 	}
 	for field, doc := range docs {
 		if err := validateJSON(field, doc); err != nil {
 			return err
 		}
 	}
-	for _, field := range []TenantConfigField{FieldDefaultLensSet, FieldAllowedRepos} {
+	for _, field := range []TenantConfigField{FieldDefaultSkillSet, FieldAllowedRepos} {
 		// Normalize a nil slice to an empty array — a nil
 		// slice marshals to `null`, which is a valid JSON
 		// document but not an array, and would strand the
@@ -244,8 +244,8 @@ func (c TenantConfig) validate() error {
 // slices rather than RawMessage).
 func fieldValue(c TenantConfig, field TenantConfigField) any {
 	switch field {
-	case FieldDefaultLensSet:
-		return c.DefaultLensSet
+	case FieldDefaultSkillSet:
+		return c.DefaultSkillSet
 	case FieldAllowedRepos:
 		return c.AllowedRepos
 	default:
@@ -279,9 +279,9 @@ func parseStringArray(field TenantConfigField, raw string) ([]string, error) {
 }
 
 const tenantConfigSelectColumns = `
-	tenant_id, persona, models, default_lens_set, budget,
+	tenant_id, persona, models, default_skill_set, budget,
 	runner_image, runner_resources, setup_manifest, retention,
-	allowed_repos, custom_lenses, updated_at, updated_by
+	allowed_repos, custom_skills, updated_at, updated_by
 `
 
 // scanTenantConfig reads one row (the caller has already
@@ -318,9 +318,9 @@ func scanTenantConfig(row *sql.Row) (TenantConfig, error) {
 	c.RunnerResources = json.RawMessage(resources)
 	c.SetupManifest = json.RawMessage(manifest)
 	c.Retention = json.RawMessage(retention)
-	c.CustomLenses = json.RawMessage(lenses)
+	c.CustomSkills = json.RawMessage(lenses)
 	var err error
-	if c.DefaultLensSet, err = parseStringArray(FieldDefaultLensSet, lensSet); err != nil {
+	if c.DefaultSkillSet, err = parseStringArray(FieldDefaultSkillSet, lensSet); err != nil {
 		return TenantConfig{}, err
 	}
 	if c.AllowedRepos, err = parseStringArray(FieldAllowedRepos, allowed); err != nil {
@@ -363,31 +363,31 @@ func (s *Store) UpsertTenantConfig(ctx context.Context, c TenantConfig) (TenantC
 	if c.UpdatedBy == "" {
 		c.UpdatedBy = "system"
 	}
-	lensSet, _ := json.Marshal(c.DefaultLensSet)
+	lensSet, _ := json.Marshal(c.DefaultSkillSet)
 	allowed, _ := json.Marshal(c.AllowedRepos)
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenant_config (
-			tenant_id, persona, models, default_lens_set, budget,
+			tenant_id, persona, models, default_skill_set, budget,
 			runner_image, runner_resources, setup_manifest, retention,
-			allowed_repos, custom_lenses, updated_at, updated_by
+			allowed_repos, custom_skills, updated_at, updated_by
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id) DO UPDATE SET
 			persona          = excluded.persona,
 			models           = excluded.models,
-			default_lens_set = excluded.default_lens_set,
+			default_skill_set = excluded.default_skill_set,
 			budget           = excluded.budget,
 			runner_image     = excluded.runner_image,
 			runner_resources = excluded.runner_resources,
 			setup_manifest   = excluded.setup_manifest,
 			retention        = excluded.retention,
 			allowed_repos    = excluded.allowed_repos,
-			custom_lenses    = excluded.custom_lenses,
+			custom_skills    = excluded.custom_skills,
 			updated_at       = excluded.updated_at,
 			updated_by       = excluded.updated_by
 	`,
 		c.TenantID, string(c.Persona), string(c.Models), string(lensSet), string(c.Budget),
 		string(c.RunnerImage), string(c.RunnerResources), string(c.SetupManifest), string(c.Retention),
-		string(allowed), string(c.CustomLenses),
+		string(allowed), string(c.CustomSkills),
 		now.Format(time.RFC3339Nano), c.UpdatedBy,
 	)
 	if err != nil {

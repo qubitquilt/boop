@@ -218,6 +218,21 @@ func clientIP(r *http.Request) string {
 // row returns nil — the Job builder omits the env vars
 // and the runner falls back to its own defaults.
 //
+// Fields delivered as env vars (every one has a runner
+// consumer as of the 2026-09-16 review, B1):
+//   - persona            → BOOP_PERSONA_JSON   (prompt assembly)
+//   - models             → BOOP_MODELS_JSON    (agents-config merge)
+//   - default_skill_set  → BOOP_DEFAULT_SKILL_SET_JSON (dispatch panel)
+//   - custom_skills      → BOOP_CUSTOM_SKILLS_JSON (dispatch pool)
+//
+// Fields enforced / applied on the receiver instead (never env
+// vars): budget (the BOOP-273e monthly gate in handler.go),
+// runner_image + runner_resources (the Job's pod spec in
+// jobbuilder.go), allowed_repos (the BOOP-273e refusal gate).
+// Fields stored-only, consumed by a later ticket: setup_manifest
+// (BOOP-202 runner semantics make a tenant-level override a
+// design decision), retention (the artifact GC wiring).
+//
 // Each document column carries an empty JSON object ("{}")
 // or array ("[]") by default. The inline helper translates
 // those table-default documents to "" so the Job builder
@@ -226,11 +241,9 @@ func clientIP(r *http.Request) string {
 // would be wasteful as an env var payload of "{}" or
 // "[]").
 //
-// Called by submitJob AFTER the BOOP-231 daily-cap check
-// (the ticket: "the work follows the BOOP-231 cap check,
-// which is the last thing the handler does before
-// submitJob"), so a rate-limited review never reaches the
-// config read.
+// Called by submitJob AFTER the BOOP-231 daily-cap + BOOP-273e
+// policy gates, so a refused or rate-limited review never
+// reaches the config read.
 func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string) *tenantInline {
 	if h.store == nil || tenantID == "" {
 		return nil
@@ -244,11 +257,33 @@ func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string
 		return nil
 	}
 	return &tenantInline{
-		Persona:     skipTableDefault(cfg.Persona),
-		Models:      skipTableDefault(cfg.Models),
-		Budget:      skipTableDefault(cfg.Budget),
-		RunnerImage: skipTableDefault(cfg.RunnerImage),
+		Persona:         skipTableDefault(cfg.Persona),
+		Models:          skipTableDefault(cfg.Models),
+		DefaultSkillSet: skipStringArray(cfg.DefaultSkillSet),
+		CustomSkills:    skipTableDefault(cfg.CustomSkills),
+		RunnerImage:     skipTableDefault(cfg.RunnerImage),
+		RunnerResources: skipTableDefault(cfg.RunnerResources),
 	}
+}
+
+// skipStringArray returns "" when the allowlist column is the
+// table default (nil or empty array) so the Job builder omits
+// the env var entirely. A configured skill set marshals back to
+// a JSON array string.
+func skipStringArray(entries []string) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	if len(entries) == 1 && entries[0] == "*" {
+		// A wildcard skill set is meaningless to the runner —
+		// the classifier already picks from the full catalog.
+		return ""
+	}
+	encoded, err := json.Marshal(entries)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
 }
 
 // skipTableDefault returns "" when the column is the table
@@ -267,16 +302,21 @@ func skipTableDefault(raw json.RawMessage) string {
 // A field is "" when the tenant's config row has the table
 // default for that column (or the row is missing) — the
 // Job builder omits the env var and the runner uses its
-// built-in default.
+// built-in default. The pod-spec docs (runner_image /
+// runner_resources) follow the same rule: "" keeps the
+// receiver's defaults, a set doc overrides the Job spec.
 type tenantInline struct {
-	Persona     string
-	Models      string
-	Budget      string
-	RunnerImage string
+	Persona         string
+	Models          string
+	DefaultSkillSet string
+	CustomSkills    string
+	RunnerImage     string
+	RunnerResources string
 }
 
-// inlinePersona / inlineModels / inlineBudget /
-// inlineRunnerImage unwrap the optional inline so
+// inlinePersona / inlineModels / inlineDefaultSkillSet /
+// inlineCustomSkills / inlineRunnerImage /
+// inlineRunnerResources unwrap the optional inline so
 // submitJob can write the values into the template
 // without per-field nil guards at the call site.
 func inlinePersona(in *tenantInline) string {
@@ -293,11 +333,18 @@ func inlineModels(in *tenantInline) string {
 	return in.Models
 }
 
-func inlineBudget(in *tenantInline) string {
+func inlineDefaultSkillSet(in *tenantInline) string {
 	if in == nil {
 		return ""
 	}
-	return in.Budget
+	return in.DefaultSkillSet
+}
+
+func inlineCustomSkills(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.CustomSkills
 }
 
 func inlineRunnerImage(in *tenantInline) string {
@@ -305,4 +352,11 @@ func inlineRunnerImage(in *tenantInline) string {
 		return ""
 	}
 	return in.RunnerImage
+}
+
+func inlineRunnerResources(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.RunnerResources
 }

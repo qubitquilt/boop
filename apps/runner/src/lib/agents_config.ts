@@ -633,6 +633,65 @@ function readEnvNumber(v: string | undefined): number | null {
   return n;
 }
 
+// applyInlineModelsDoc merges the BOOP-273d per-tenant models
+// document into the file + env settings. The receiver's PATCH
+// validator (apps/receiver/internal/tenantconfig/fields.go)
+// accepts an array of `{stage, ...}` entries — one per stage —
+// and the runner's agents.yaml is the canonical stage schema:
+//   - walkthrough / narrator / ste_polisher map to their
+//     AgentSettings role;
+//   - any other stage name is treated as a skill name and lands
+//     in `experts` (the receiver accepts any stage name; a name
+//     no dispatch selects is inert).
+// A corrupt or wrong-shaped document returns null — the caller
+// logs and keeps the file/env-derived settings. Model must be a
+// non-empty string; temperature must be a number in [0, 2]
+// (the same bounds readOverride enforces for agents.yaml).
+export function applyInlineModelsDoc(
+  settings: AgentSettings,
+  raw: string | null | undefined,
+): { settings: AgentSettings; entries: number } {
+  const out: AgentSettings = {
+    walkthrough: { ...settings.walkthrough },
+    narrator: { ...settings.narrator },
+    ste_polisher: { ...settings.ste_polisher },
+    experts: { ...settings.experts },
+  };
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { settings: out, entries: 0 };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { settings: out, entries: -1 };
+  }
+  if (!Array.isArray(parsed)) {
+    return { settings: out, entries: -1 };
+  }
+  let applied = 0;
+  for (const entry of parsed) {
+    if (!isPlainObject(entry)) continue;
+    const stage = typeof entry["stage"] === "string" ? entry["stage"] : "";
+    if (!stage) continue;
+    const model = readOverride(entry, "model");
+    const temperature = readOverride(entry, "temperature");
+    const target =
+      stage === "walkthrough" || stage === "narrator" || stage === "ste_polisher"
+        ? out[stage]
+        : (out.experts[stage] ||= { model: null, temperature: null });
+    if (model != null) {
+      target.model = model;
+      applied += 1;
+    }
+    if (temperature != null) {
+      target.temperature = temperature;
+      applied += 1;
+    }
+  }
+  return { settings: out, entries: applied };
+}
+
 // countEnvOverrides is a small diff between `merged` and the file-only
 // settings — it returns the number of (role, field) pairs that the
 // env layer changed. Surfaced on the boot "loaded" log line so an

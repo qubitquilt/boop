@@ -260,13 +260,13 @@ func TestTenantConfig_PatchCreatesMissingRow(t *testing.T) {
 	ctx := context.Background()
 	seedConfigTenant(t, s, "acme")
 
-	got, err := s.PatchTenantConfigField(ctx, "acme", FieldDefaultLensSet,
+	got, err := s.PatchTenantConfigField(ctx, "acme", FieldDefaultSkillSet,
 		json.RawMessage(`["code-quality", "regression-hunter"]`), "dave", "")
 	if err != nil {
 		t.Fatalf("patch: %v", err)
 	}
-	if len(got.DefaultLensSet) != 2 {
-		t.Errorf("default_lens_set = %v, want the patched list", got.DefaultLensSet)
+	if len(got.DefaultSkillSet) != 2 {
+		t.Errorf("default_skill_set = %v, want the patched list", got.DefaultSkillSet)
 	}
 	// The untouched columns carry the table defaults.
 	var persona map[string]any
@@ -298,7 +298,7 @@ func TestTenantConfig_PatchRejects(t *testing.T) {
 		{"unknown field", TenantConfigField("secrets"), json.RawMessage(`{}`), "alice"},
 		{"invalid json", FieldPersona, json.RawMessage(`{nope`), "alice"},
 		{"empty value", FieldPersona, nil, "alice"},
-		{"object into array field", FieldDefaultLensSet, json.RawMessage(`{"a":1}`), "alice"},
+		{"object into array field", FieldDefaultSkillSet, json.RawMessage(`{"a":1}`), "alice"},
 		{"empty actor", FieldPersona, json.RawMessage(`{}`), ""},
 	}
 	for _, tc := range cases {
@@ -334,13 +334,13 @@ func TestTenantConfig_UpsertRejectsInvalid(t *testing.T) {
 	// A nil array normalizes to [] rather than failing —
 	// Go zero values are the caller's most likely shape.
 	def = DefaultTenantConfig("acme")
-	def.DefaultLensSet = nil
+	def.DefaultSkillSet = nil
 	got, err := s.UpsertTenantConfig(ctx, def)
 	if err != nil {
 		t.Fatalf("nil lens set should normalize: %v", err)
 	}
-	if got.DefaultLensSet == nil || len(got.DefaultLensSet) != 0 {
-		t.Errorf("default_lens_set = %v, want empty non-nil", got.DefaultLensSet)
+	if got.DefaultSkillSet == nil || len(got.DefaultSkillSet) != 0 {
+		t.Errorf("default_skill_set = %v, want empty non-nil", got.DefaultSkillSet)
 	}
 }
 

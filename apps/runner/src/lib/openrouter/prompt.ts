@@ -83,6 +83,109 @@ function toolCallsRule(enabled: boolean): string {
 
 type LensBlock = { rel: string; label: string; cleaned: string };
 
+// renderPersonaDoc flattens a BOOP-273d tenant persona document
+// (BOOP_PERSONA_JSON — the DefaultTenantConfig persona shape:
+// {name, voice, signature, vocabulary, sample_lines}) into the
+// persona markdown block the narrator prompt assembles. Returns
+// null when the document is corrupt or carries no usable content
+// (the caller falls back to the mounted persona.md and logs).
+// Every field is optional: the renderer emits only the sections
+// present, and the sample_lines pools render as bullet lists the
+// way resources/persona.md structures them.
+export function renderPersonaDoc(raw: string): string | null {
+  let doc: {
+    name?: unknown;
+    voice?: unknown;
+    signature?: unknown;
+    vocabulary?: unknown;
+    sample_lines?: {
+      tldr_openers?: unknown;
+      praise_openers?: unknown;
+      closing_emotes?: unknown;
+    };
+  };
+  try {
+    doc = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+  const lines: string[] = [];
+  if (typeof doc.name === "string" && doc.name.trim()) {
+    lines.push(`# ${doc.name.trim()}'s bark`, "");
+  }
+  if (typeof doc.voice === "string" && doc.voice.trim()) {
+    lines.push(doc.voice.trim(), "");
+  }
+  if (typeof doc.signature === "string" && doc.signature.trim()) {
+    lines.push(`Signature: ${doc.signature.trim()}`, "");
+  }
+  if (
+    Array.isArray(doc.vocabulary) &&
+    doc.vocabulary.some((v) => typeof v === "string" && v.trim() !== "")
+  ) {
+    lines.push(
+      "## Vocabulary",
+      "",
+      "Preferred terms the narrator samples from. Inline comment",
+      "bodies stay terse and emoji-free regardless.",
+      "",
+      ...doc.vocabulary
+        .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+        .map((v) => `- ${v.trim()}`),
+      "",
+    );
+  }
+  const samples = doc.sample_lines;
+  if (samples && typeof samples === "object") {
+    const sections: string[] = [];
+    if (Array.isArray(samples.tldr_openers)) {
+      sections.push(
+        "## TL;DR openers",
+        "",
+        "The opener is the first thing the author reads. One phrase, one line, matched to the review's tone.",
+        "",
+        ...(samples.tldr_openers as unknown[])
+          .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+          .map((v) => `- "${v.trim()}"`),
+        "",
+      );
+    }
+    if (Array.isArray(samples.praise_openers)) {
+      sections.push(
+        "## \"What this PR does well\" openers",
+        "",
+        "Use when the section is non-empty. One short phrase followed by the actual praise.",
+        "",
+        ...(samples.praise_openers as unknown[])
+          .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+          .map((v) => `- "${v.trim()}"`),
+        "",
+      );
+    }
+    if (Array.isArray(samples.closing_emotes)) {
+      sections.push(
+        "## Closing flourish (after the merge-signal line)",
+        "",
+        "Drop a single action emote after the merge-signal line. The emote is a closing signature, not a separate paragraph.",
+        "",
+        ...(samples.closing_emotes as unknown[])
+          .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+          .map((v) => `- "${v.trim()}"`),
+        "",
+      );
+    }
+    lines.push(...sections);
+  }
+  const out = lines.join("\n").trim();
+  if (out === "") {
+    // No usable content (empty object or corrupt-but-valid
+    // JSON) — the caller falls back to the mounted persona.
+    return null;
+  }
+  return out;
+}
+
 export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
   const { fs, paths, log } = deps;
 
@@ -115,19 +218,44 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
 
   const personaPath = `${paths.configSrc}/skills/boop/resources/persona.md`;
   let personaBody = "";
-  try {
-    personaBody = await readWithRetry(personaPath, reader, {
-      attempts: skillRetries.skill,
-      onRetry: (n, err) =>
-        log("skill", `persona read attempt ${n} failed`, {
-          err: String(err instanceof Error ? err.message : err),
-        }),
-    });
-    log("skill", "loaded persona", { bytes: personaBody.length });
-  } catch (err) {
-    log("skill", "persona unreadable, continuing without", {
-      err: String(err instanceof Error ? err.message : err),
-    });
+  // BOOP-273d: a tenant persona document (BOOP_PERSONA_JSON)
+  // replaces the shipped persona file — the tenant admin's voice
+  // tuning is the most specific layer. The doc shape is the
+  // DefaultTenantConfig persona JSON
+  // ({name, voice, signature, vocabulary, sample_lines}); the
+  // renderer flattens it into the same markdown block persona.md
+  // produced, so the prompt assembly downstream is unchanged. A
+  // corrupt doc logs and falls back to the mounted persona.md.
+  const personaDocRaw = typeof ctx.personaJson === "string" ? ctx.personaJson : "";
+  if (personaDocRaw.trim() !== "") {
+    const rendered = renderPersonaDoc(personaDocRaw);
+    if (rendered !== null) {
+      personaBody = rendered;
+      log("skill", "loaded persona (tenant override)", {
+        source: "BOOP_PERSONA_JSON",
+        bytes: personaBody.length,
+      });
+    } else {
+      log("skill", "tenant persona doc unreadable; falling back to mounted persona", {
+        source: "BOOP_PERSONA_JSON",
+      });
+    }
+  }
+  if (personaBody === "") {
+    try {
+      personaBody = await readWithRetry(personaPath, reader, {
+        attempts: skillRetries.skill,
+        onRetry: (n, err) =>
+          log("skill", `persona read attempt ${n} failed`, {
+            err: String(err instanceof Error ? err.message : err),
+          }),
+      });
+      log("skill", "loaded persona", { bytes: personaBody.length });
+    } catch (err) {
+      log("skill", "persona unreadable, continuing without", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+    }
   }
 
   const walkthrough = ctx.walkthrough || "";
@@ -178,6 +306,18 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
   const lensBlocks = skillResults
     .filter((r): r is LensBlock => r !== null && Boolean(r.cleaned))
     .map((r) => `### Skill: ${r.label}\n\n${r.cleaned}`);
+
+  // BOOP-273d: tenant custom skills ride in as inline prompt
+  // bodies (ctx.customSkillBodies, parsed at boot). They render
+  // exactly like catalog blocks so the narrator treats them as
+  // first-class checklists.
+  const customBodies = (ctx.customSkillBodies || {}) as Record<string, string>;
+  for (const name of dispatched) {
+    const body = customBodies[name];
+    if (typeof body === "string" && body.trim() !== "") {
+      lensBlocks.push(`### Skill: ${name}\n\n${body.trim()}`);
+    }
+  }
 
   const isReReview = ctx.reviewNumber > 1 && Boolean(ctx.previousHeadSha);
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);

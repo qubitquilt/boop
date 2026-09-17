@@ -1266,7 +1266,8 @@ var errBuildJobSpec = errors.New("submitJobCore: build job spec")
 const (
 	outcomeAccepted submitJobOutcome = iota
 	outcomeDuplicate                  // a Job already exists for this head SHA
-	outcomeRateLimited                // tenant_paused or daily_cap
+	outcomeRateLimited                // tenant_paused, daily_cap, or monthly_budget
+	outcomeRefused                    // repo_not_allowed — a policy refusal, never a retry
 )
 
 // submitJobResult is the structured result of
@@ -1331,6 +1332,10 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, delivery
 	case outcomeRateLimited:
 		h.logger.Info("daily cap hit", "delivery", delivery, "reset_at", res.ResetAt.Format(time.RFC3339))
 		writeAck(w, res.ResetReason, fmt.Sprintf("rate_limited; resets at %s UTC", res.ResetAt.Format("15:04")), delivery)
+		return false, nil
+	case outcomeRefused:
+		h.logger.Info("submit refused", "delivery", delivery, "reason", res.ResetReason)
+		writeAck(w, res.ResetReason, "refused: "+res.Detail, delivery)
 		return false, nil
 	}
 	http.Error(w, "unknown submit outcome", http.StatusInternalServerError)
@@ -1419,6 +1424,40 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		res.ResetReason = reason
 		h.logger.Info("daily cap hit", "delivery", args.delivery, "installation", args.installationID, "tenant", tenantID, "reason", reason, "limit", dailyLimit, "used", dailyUsed, "reset_at", res.ResetAt.Format(time.RFC3339))
 		return res, nil
+	}
+
+	// BOOP-273e: the tenant_config policy gates. Both read the
+	// same row the settings UI PATCHes, so a config change takes
+	// effect on the next webhook delivery — this is what makes
+	// the allowed_repos and budget fields real instead of
+	// stored-only (2026-09-16 review, B1).
+	//
+	//   - allowed_repos: a policy refusal (outcomeRefused) — the
+	//     delivery is acked, the review is not scheduled, and no
+	//     Retry-After is offered because time does not fix an
+	//     out-of-allowlist repo.
+	//   - budget: a monthly spend cap. pause → the review is
+	//     rate-limited until the period rolls over;
+	//     continue / continue_bill_overage → a warning log and
+	//     the review proceeds (the spend is the tenant's choice
+	//     to make).
+	// Legacy path (tenantID == "") keeps the pre-tenant
+	// behaviour: no gates.
+	if tenantID != "" {
+		if reason, detail := h.checkAllowedRepos(ctx, tenantID, args.owner, args.repo); reason != "" {
+			res.Outcome = outcomeRefused
+			res.ResetReason = reason
+			res.Detail = detail
+			h.logger.Info("repo not in tenant allowlist", "delivery", args.delivery, "tenant", tenantID, "repo", fmt.Sprintf("%s/%s", args.owner, args.repo))
+			return res, nil
+		}
+		if reason, resetAt := h.checkMonthlyBudget(ctx, tenantID); reason != "" {
+			res.Outcome = outcomeRateLimited
+			res.ResetReason = reason
+			res.ResetAt = resetAt
+			h.logger.Info("monthly budget cap hit", "delivery", args.delivery, "tenant", tenantID, "reason", reason, "reset_at", resetAt.Format(time.RFC3339))
+			return res, nil
+		}
 	}
 	// BOOP-273d: per-tenant config inline. The ticket's
 	// "last thing the handler does before submitJob" —
@@ -1532,10 +1571,20 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// jobbuilder skips the env vars on empty so the
 		// runner's built-in defaults apply when the
 		// operator has not tuned anything.
-		PersonaConfig: inlinePersona(inline),
-		ModelsConfig:  inlineModels(inline),
-		BudgetConfig:  inlineBudget(inline),
-		RunnerImage:   inlineRunnerImage(inline),
+		// BOOP-273d: per-tenant config inline. The
+		// resolver returns nil for a missing row and
+		// empty strings for table-default documents;
+		// jobbuilder skips the env vars on empty so the
+		// runner's built-in defaults apply when the
+		// operator has not tuned anything. Budget is
+		// enforced by the BOOP-273e gate above; the
+		// image + resources docs override the pod spec.
+		PersonaConfig:   inlinePersona(inline),
+		ModelsConfig:    inlineModels(inline),
+		DefaultSkillSet: inlineDefaultSkillSet(inline),
+		CustomSkills:    inlineCustomSkills(inline),
+		RunnerImage:     inlineRunnerImage(inline),
+		RunnerResources: inlineRunnerResources(inline),
 	})
 	if err != nil {
 		// Base-ref or installation-id validation
@@ -1814,16 +1863,24 @@ type templateVars struct {
 	DailyUsed  int
 	// BOOP-273d: per-tenant config inline. The receiver
 	// reads the live tenant_config row at submit time
-	// (after the BOOP-231 cap check) and inlines the
-	// documents as Job env vars. Empty when the row is
-	// missing or the column is the table default — the
-	// runner then uses its own built-in defaults. The
-	// strings are the JSON documents verbatim (the
-	// runner parses them via json_loads).
-	PersonaConfig string // BOOP_PERSONA_JSON
-	ModelsConfig  string // BOOP_MODELS_JSON
-	BudgetConfig  string // BOOP_BUDGET_JSON
-	RunnerImage   string // BOOP_RUNNER_IMAGE_JSON
+	// (after the BOOP-231 + BOOP-273e gates) and inlines
+	// the runner-consumed documents as Job env vars.
+	// Empty when the row is missing or the column is the
+	// table default — the runner then uses its own
+	// built-in defaults. The strings are the JSON
+	// documents verbatim (the runner parses them with
+	// JSON.parse).
+	PersonaConfig     string // BOOP_PERSONA_JSON — prompt persona block
+	ModelsConfig      string // BOOP_MODELS_JSON — agents-config merge
+	DefaultSkillSet   string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
+	CustomSkills      string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool
+	// BOOP-273d (pod spec, never env): the runner image and
+	// resource envelope the tenant tuned. buildJob parses the
+	// documents and overrides the Job's container image /
+	// resources / activeDeadlineSeconds; empty strings keep
+	// the receiver's defaults.
+	RunnerImage     string
+	RunnerResources string
 }
 
 type prMeta struct {
@@ -2290,4 +2347,118 @@ func tenantDailyCapSnapshot(ctx context.Context, st *store.Store, tenantID strin
 func nextUTCMidnight(now time.Time) time.Time {
 	t := now.UTC()
 	return time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC)
+}
+
+// nextUTCMonthStart returns 00:00:00 UTC on the first day of
+// the month after `now`'s month. Used by the monthly-budget
+// gate's pause reset so the Retry-After names when the cap
+// actually lifts.
+func nextUTCMonthStart(now time.Time) time.Time {
+	t := now.UTC()
+	return time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+}
+
+// tenantBudgetDoc is the parsed shape of the tenant_config
+// budget column. The field names mirror the BOOP-273 PATCH
+// validator (tenantconfig.validateBudget) — the store treats
+// the document as opaque bytes, so the webhook layer owns the
+// read-side parse.
+type tenantBudgetDoc struct {
+	MonthlyUSDCap    float64 `json:"monthly_usd_cap"`
+	PeriodStart      string  `json:"period_start"`
+	AlertThresholdPct float64 `json:"alert_threshold_pct"`
+	OnCapBehavior    string  `json:"on_cap_behavior"`
+}
+
+// checkAllowedRepos is the BOOP-273e repo allowlist gate.
+// A missing config row or the ["*"] wildcard passes; any other
+// list is the closed set — the (owner, repo) under review must
+// appear verbatim. Returns ("repo_not_allowed", "owner/repo")
+// when the repo is outside the allowlist, ("", "") otherwise.
+// A store error is fail-open (logged) — the gate must not turn
+// a transient store error into a refused review.
+func (h *Handler) checkAllowedRepos(ctx context.Context, tenantID, owner, repo string) (string, string) {
+	if h.store == nil || tenantID == "" {
+		return "", ""
+	}
+	cfg, err := h.store.GetTenantConfig(ctx, tenantID)
+	if err != nil {
+		// ErrUnknownTenantConfig = no row = the table default
+		// (["*"]) applies. Other errors: fail open, logged.
+		if !errors.Is(err, store.ErrUnknownTenantConfig) {
+			h.logger.Warn("tenant config for allowlist check failed", "tenant", tenantID, "err", err)
+		}
+		return "", ""
+	}
+	if len(cfg.AllowedRepos) == 0 {
+		return "", ""
+	}
+	for _, entry := range cfg.AllowedRepos {
+		if entry == "*" {
+			return "", ""
+		}
+		if entry == owner+"/"+repo {
+			return "", ""
+		}
+	}
+	return "repo_not_allowed", fmt.Sprintf("%s/%s is not in the tenant's allowed_repos", owner, repo)
+}
+
+// checkMonthlyBudget is the BOOP-273e monthly spend gate. The
+// spend window is the budget document's period_start when it
+// parses as a date, else the UTC calendar month (the same
+// window cost_this_month renders). At or over monthly_usd_cap:
+//   - on_cap_behavior "pause" (or absent — the conservative
+//     default) → rate-limited with ResetAt at the next period
+//     boundary;
+//   - "continue" / "continue_bill_overage" → the review
+//     proceeds (warned).
+// A corrupt budget doc or a failed spend query fails open
+// (logged) — the gate is best-effort, like the daily cap.
+func (h *Handler) checkMonthlyBudget(ctx context.Context, tenantID string) (string, time.Time) {
+	if h.store == nil || tenantID == "" {
+		return "", time.Time{}
+	}
+	cfg, err := h.store.GetTenantConfig(ctx, tenantID)
+	if err != nil {
+		if !errors.Is(err, store.ErrUnknownTenantConfig) {
+			h.logger.Warn("tenant config for budget check failed", "tenant", tenantID, "err", err)
+		}
+		return "", time.Time{}
+	}
+	var doc tenantBudgetDoc
+	if err := json.Unmarshal(cfg.Budget, &doc); err != nil {
+		h.logger.Warn("budget doc unreadable", "tenant", tenantID, "err", err)
+		return "", time.Time{}
+	}
+	if doc.MonthlyUSDCap <= 0 {
+		return "", time.Time{}
+	}
+	now := time.Now().UTC()
+	var windowStart time.Time
+	var resetAt time.Time
+	if ps, perr := time.Parse(time.RFC3339, strings.TrimSpace(doc.PeriodStart)); perr == nil {
+		windowStart = ps.UTC()
+		resetAt = windowStart.AddDate(0, 1, 0)
+	} else {
+		windowStart = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		resetAt = nextUTCMonthStart(now)
+	}
+	spend, err := h.store.TenantSpendSince(ctx, tenantID, windowStart, now)
+	if err != nil {
+		h.logger.Warn("tenant spend for budget check failed", "tenant", tenantID, "err", err)
+		return "", time.Time{}
+	}
+	if spend < doc.MonthlyUSDCap {
+		return "", time.Time{}
+	}
+	behavior := strings.TrimSpace(doc.OnCapBehavior)
+	switch behavior {
+	case "continue", "continue_bill_overage":
+		h.logger.Warn("tenant over monthly budget; continuing per on_cap_behavior", "tenant", tenantID, "spend_usd", spend, "cap_usd", doc.MonthlyUSDCap, "behavior", behavior)
+		return "", time.Time{}
+	default:
+		// "pause" or absent — the cap stops the reviews.
+		return "monthly_budget", resetAt
+	}
 }

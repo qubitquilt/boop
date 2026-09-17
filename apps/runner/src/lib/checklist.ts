@@ -57,8 +57,8 @@ export type ChecklistRowId = (typeof CHECKLIST_ROWS)[number]["id"];
 // dispatched renders as skipped instead of pretending the check
 // happened. (Test-audit skills carry bucket `correctness`: they
 // audit whether the suite protects the changed code.)
-export const PATTERN_EXPERTS: readonly string[] = skillsForBucket("pattern");
-export const CORRECTNESS_EXPERTS: readonly string[] = skillsForBucket("correctness");
+export const PATTERN_SKILLS: readonly string[] = skillsForBucket("pattern");
+export const CORRECTNESS_SKILLS: readonly string[] = skillsForBucket("correctness");
 
 export type RenderedChecklistRow = {
   id: ChecklistRowId;

@@ -263,6 +263,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // the SDK wrapper. Null when every field is unset
   // (OpenRouter uses its own defaults in that case).
   openrouterProvider: ProviderPreferences | null;
+  // BOOP-273d: per-tenant config docs, delivered by the
+  // receiver as inline Job env vars. Raw document strings —
+  // the consumers (persona renderer, agents-config merge,
+  // dispatch panel) parse + validate at their seam and log
+  // a corrupt doc through errlog instead of failing the run.
+  // Null when the env var is absent (the tenant has not
+  // tuned anything; built-in defaults apply).
+  personaJson: string | null;
+  modelsJson: string | null;
+  defaultSkillSetJson: string | null;
+  customSkillsJson: string | null;
 } {
   const required = [
     "PR_OWNER",
@@ -475,6 +486,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // field is independent; unset means "use OpenRouter's
     // default". See openrouter.ai/docs/guides/routing/provider-selection.
     openrouterProvider: parseProviderPreferences(env),
+    // BOOP-273d: per-tenant config inline. Raw JSON documents;
+    // consumers parse + validate at their seam. Absent env var
+    // → null → built-in defaults apply.
+    personaJson: env.BOOP_PERSONA_JSON || null,
+    modelsJson: env.BOOP_MODELS_JSON || null,
+    defaultSkillSetJson: env.BOOP_DEFAULT_SKILL_SET_JSON || null,
+    customSkillsJson: env.BOOP_CUSTOM_SKILLS_JSON || null,
   };
 }
 

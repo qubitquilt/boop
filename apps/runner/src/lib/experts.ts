@@ -86,6 +86,110 @@ export function selectSkills(ranked: string[]): string[] {
   return panel;
 }
 
+// --- Tenant custom skills (BOOP-273d) -----------------------------------
+//
+// The tenant settings UI lets an admin author custom skills
+// ({name, prompt} entries). The receiver inlines them as
+// BOOP_CUSTOM_SKILLS_JSON; the runner registers each as a
+// dispatchable skill without a file read.
+
+// parseCustomSkillsDoc decodes the custom-skills document:
+// an array of {name, prompt} objects. Returns the skills keyed
+// by name, plus a non-empty `error` string when the document is
+// corrupt or wrong-shaped (the caller logs it; the run continues
+// on the shipped catalog). Duplicate names: last wins. Names are
+// trimmed; empty-name / empty-prompt entries are skipped.
+export function parseCustomSkillsDoc(
+  raw: string | null | undefined,
+): { skills: Record<string, string>; error: string } {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { skills: {}, error: "" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { skills: {}, error: "not valid JSON" };
+  }
+  if (!Array.isArray(parsed)) {
+    return { skills: {}, error: "not a JSON array of {name, prompt}" };
+  }
+  const skills: Record<string, string> = {};
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== "object") continue;
+    const name = (entry as { name?: unknown }).name;
+    const prompt = (entry as { prompt?: unknown }).prompt;
+    if (typeof name !== "string" || name.trim() === "") continue;
+    if (typeof prompt !== "string" || prompt.trim() === "") continue;
+    skills[name.trim()] = prompt;
+  }
+  return { skills, error: "" };
+}
+
+// makeCustomExpert builds an ExpertFn for one tenant custom
+// skill. The system prompt is the shared review contract plus
+// the tenant's checklist body — the same shape defaultExpert
+// assembles from the mounted catalog files, so a custom skill
+// inherits the tiers, voice, and ID scheme. The brief and user
+// prompt reuse the default-expert builders so telemetry shape
+// and severity discipline match the catalog skills.
+export function makeCustomExpert(name: string, body: string): ExpertFn {
+  return async (ctx: Ctx, deps: Deps, shared: ExpertShared = {}): Promise<ExpertResult> => {
+    const configSrc = deps?.paths?.configSrc || "/home/runner/.config/runner";
+    const fs = deps.fs;
+    const contractBody = await readSkillBody(
+      `${configSrc}/skills/boop/${SHARED_CONTRACT_MOUNT}`,
+      fs,
+      deps,
+    );
+    const systemPrompt = `${contractBody}\n\n---\n\n${body}`;
+    const walkthrough = shared.walkthrough || ctx.walkthrough || "";
+    const brief = buildExpertBrief(name, walkthrough, shared.ranked);
+    const userPrompt = buildExpertPrompt(name, ctx, deps, brief);
+    const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
+    const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
+    const expertTools = buildAgentTools(ctx, deps);
+    const settings = ctx.agentSettings;
+    const expertModel = (settings ? pickExpertModel(settings, name, ctx) : null)
+      || stripOpenRouterPrefix(ctx.openrouterModel);
+    const expertTemperature = settings ? pickExpertTemperature(settings, name) : null;
+    const callResult = await callOpenRouterFn(userPrompt, {
+      ...deps,
+      model: expertModel,
+      timeoutMs: EXPERT_TIMEOUT_MS,
+      system: systemPrompt,
+      tools: expertTools,
+      ...(typeof expertTemperature === "number" ? { temperature: expertTemperature } : {}),
+    }).catch((err: unknown) => {
+      if (err && typeof err === "object") (err as { expert?: string }).expert = name;
+      throw err;
+    });
+    const parsed = parseExpertResponse(callResult?.text, name);
+    for (const f of parsed.findings) {
+      if (f && !f.expert) f.expert = name;
+    }
+    const u = callResult?.usage || {};
+    const telemetry: LensTelemetry | null = callResult
+      ? {
+          lens: name,
+          model: callResult.model || ctx.openrouterModel || "",
+          provider: "openrouter",
+          inputTokens: (u["prompt_tokens"] as number) ?? 0,
+          outputTokens: (u["completion_tokens"] as number) ?? 0,
+          reasoningTokens: (u["reasoning_tokens"] as number) ?? 0,
+          cacheReadTokens: (u["cached_tokens"] as number) ?? 0,
+          cacheWriteTokens: 0,
+          costUsd: (u["cost"] as number) ?? 0,
+          stepCount:
+            typeof callResult.stepCount === "number" && callResult.stepCount > 0
+              ? callResult.stepCount
+              : 1,
+        }
+      : null;
+    return { findings: parsed.findings, telemetry };
+  };
+}
+
 // pickExperts resolves the dispatch list. Two sources, in
 // priority order:
 //   1. classification.ranked (the classifier's picks from the
@@ -251,6 +355,15 @@ async function defaultExpert(
   deps: Deps,
   shared: ExpertShared = {},
 ): Promise<ExpertResult> {
+  // Tenant custom skills (BOOP-273d) resolve through the
+  // expertOverrides seam BEFORE the registry lookup: a custom
+  // skill has no catalog file, so the registry throw below must
+  // not fire for it. Checked first also means a custom skill can
+  // shadow a same-named catalog entry — tenant intent wins.
+  const override = deps.expertOverrides?.[name];
+  if (typeof override === "function") {
+    return override(ctx, deps, shared);
+  }
   const skillFileRel = skillFile(name);
   if (!skillFileRel) {
     // Throw rather than return a successful-shaped zero-
@@ -274,10 +387,6 @@ async function defaultExpert(
   }
   const configSrc = deps?.paths?.configSrc || "/home/runner/.config/runner";
   const skillPath = `${configSrc}/skills/boop/${skillFileRel}`;
-  const override = deps.expertOverrides?.[name];
-  if (typeof override === "function") {
-    return override(ctx, deps, shared);
-  }
   const fs = deps.fs;
   // System prompt = shared review contract + this skill's
   // checklist. The contract carries the tiers, voice, and
@@ -436,9 +545,14 @@ export async function runExperts(
   // We validate against EXPERT_POOL (the runtime lookup)
   // rather than EXPERTS (the registry) so test code that
   // monkey-patches the pool for fake experts doesn't have
-  // to keep two maps in sync.
+  // to keep two maps in sync. Tenant custom skills (BOOP-273d)
+  // resolve through deps.expertOverrides instead of the pool,
+  // so the seam counts as a valid name too.
   for (const name of names) {
-    if (!Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)) {
+    if (
+      !Object.prototype.hasOwnProperty.call(EXPERT_POOL, name) &&
+      !Object.prototype.hasOwnProperty.call(deps.expertOverrides || {}, name)
+    ) {
       throw new Error(`unknown expert: ${name}`);
     }
   }

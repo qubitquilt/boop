@@ -109,18 +109,18 @@ func TestValidate_ObjectKeySet(t *testing.T) {
 // Array-of-string fields reject mixed types and empty
 // strings.
 func TestValidate_ArrayOfString(t *testing.T) {
-	if err := ValidateField(FieldDefaultLensSet, raw(`["a","b"]`)); err != nil {
+	if err := ValidateField(FieldDefaultSkillSet, raw(`["a","b"]`)); err != nil {
 		t.Errorf("default lens set ok: %v", err)
 	}
-	if err := ValidateField(FieldDefaultLensSet, raw(`[]`)); err != nil {
+	if err := ValidateField(FieldDefaultSkillSet, raw(`[]`)); err != nil {
 		t.Errorf("empty default lens set ok: %v", err)
 	}
-	if ve, ok := IsValidationError(ValidateField(FieldDefaultLensSet, raw(`["a",1]`))); !ok {
+	if ve, ok := IsValidationError(ValidateField(FieldDefaultSkillSet, raw(`["a",1]`))); !ok {
 		t.Error("mixed array should fail")
 	} else if !strings.Contains(ve.Message, "not a string") {
 		t.Errorf("wrong message: %q", ve.Message)
 	}
-	if ve, ok := IsValidationError(ValidateField(FieldDefaultLensSet, raw(`["a",""]`))); !ok {
+	if ve, ok := IsValidationError(ValidateField(FieldDefaultSkillSet, raw(`["a",""]`))); !ok {
 		t.Error("empty element should fail")
 	} else if !strings.Contains(ve.Message, "empty") {
 		t.Errorf("wrong message: %q", ve.Message)
@@ -152,7 +152,7 @@ func TestValidate_AllowedRepos(t *testing.T) {
 	}
 }
 
-// The array-of-object fields: models and custom_lenses
+// The array-of-object fields: models and custom_skills
 // require element name keys.
 func TestValidate_ArrayOfObject(t *testing.T) {
 	if err := ValidateField(FieldModels, raw(`[{"stage":"walkthrough"},{"stage":"narrate"}]`)); err != nil {
@@ -164,7 +164,7 @@ func TestValidate_ArrayOfObject(t *testing.T) {
 	if err := ValidateField(FieldModels, raw(`[{}]`)); err == nil {
 		t.Error("missing stage should fail")
 	}
-	if err := ValidateField(FieldCustomLenses, raw(`[{"name":"a","prompt":"p"},{"name":"b"}]`)); err != nil {
+	if err := ValidateField(FieldCustomSkills, raw(`[{"name":"a","prompt":"p"},{"name":"b"}]`)); err != nil {
 		t.Errorf("custom lenses ok: %v", err)
 	}
 }

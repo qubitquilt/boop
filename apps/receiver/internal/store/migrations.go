@@ -409,7 +409,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                one override per
 	//                                stage. {} = runner
 	//                                defaults.
-	//   default_lens_set TEXT JSON — array of lens names
+	//   default_skill_set TEXT JSON — array of lens names
 	//                                the runner runs. []
 	//                                = runner default set.
 	//   budget           TEXT JSON — {monthly_usd_cap,
@@ -443,7 +443,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                owner/name pairs.
 	//                                Default ["*"] = every
 	//                                repo in the install.
-	//   custom_lenses    TEXT JSON — array of {name, prompt,
+	//   custom_skills    TEXT JSON — array of {name, prompt,
 	//                                lens_set} overrides. []
 	//                                = none.
 	//   updated_at       TEXT — RFC3339Nano UTC; the
@@ -1380,14 +1380,14 @@ func migrateV12(ctx context.Context, db *sql.DB) error {
 			tenant_id        TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
 			persona          TEXT NOT NULL DEFAULT '{}',
 			models           TEXT NOT NULL DEFAULT '{}',
-			default_lens_set TEXT NOT NULL DEFAULT '[]',
+			default_skill_set TEXT NOT NULL DEFAULT '[]',
 			budget           TEXT NOT NULL DEFAULT '{}',
 			runner_image     TEXT NOT NULL DEFAULT '{}',
 			runner_resources TEXT NOT NULL DEFAULT '{}',
 			setup_manifest   TEXT NOT NULL DEFAULT '{}',
 			retention        TEXT NOT NULL DEFAULT '{}',
 			allowed_repos    TEXT NOT NULL DEFAULT '["*"]',
-			custom_lenses    TEXT NOT NULL DEFAULT '[]',
+			custom_skills    TEXT NOT NULL DEFAULT '[]',
 			updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
 			updated_by       TEXT NOT NULL DEFAULT ''
 		)`)

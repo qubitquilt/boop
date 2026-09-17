@@ -2825,6 +2825,90 @@ test("prior-findings sub-stage seeds from the local run index on a local first r
   );
 });
 
+test("dispatch applies the tenant default skill set + custom skills", async () => {
+  // BOOP-273d (2026-09-16 review, B1): the tenant's configured
+  // default skill set IS the panel (it replaces the classifier
+  // pick); custom tenant skills join after it. Unknown names are
+  // dropped with an errlog, and with no configured set the
+  // classifier panel applies unchanged.
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["classifier-pick"],
+    runExperts: async (names: readonly string[]) => ({
+      findings: [],
+      lensTelemetry: names.map((lens) => ({ lens })),
+      failed: [],
+    }),
+    gather: (findings: unknown[]) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    narrate: async () => fakeReview(),
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  // No tenant docs → the classifier pick, unchanged.
+  assert.deepEqual(state.dispatchedExperts, ["classifier-pick"]);
+
+  // With a tenant default set + custom skills: the set IS the
+  // panel (no classifier pick), custom skills appended.
+  const state2: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const deps2 = recordingDeps();
+  const ctx2 = {
+    ...fakeCtx,
+    defaultSkillSetJson: '["silent-fallbacks", "not-a-real-skill"]',
+    customSkillBodies: { "perf-sniffer": "check allocation paths" },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx2, deps2, overrides as never, state2 as never);
+  assert.deepEqual(state2.dispatchedExperts, ["silent-fallbacks", "perf-sniffer"]);
+  const appliedLog = deps2.calls.log.find(
+    (l: { stage: string; msg: string }) => l.msg === "tenant default skill set applied",
+  );
+  assert.ok(appliedLog, "the tenant set application must be visible in the run log");
+  // The unknown requested name is dropped loudly.
+  assert.equal(deps2.calls.errlog.some((l: { msg: string }) => l.msg === "unknown skill in tenant default set"), true);
+});
+
+test("dispatchSubStage drops unknown tenant skills with an errlog", async () => {
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["classifier-pick"],
+    runExperts: async (names: readonly string[]) => ({
+      findings: [],
+      lensTelemetry: names.map((lens) => ({ lens })),
+      failed: [],
+    }),
+    gather: (findings: unknown[]) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    narrate: async () => fakeReview(),
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const ctx = {
+    ...fakeCtx,
+    defaultSkillSetJson: '["nope-1", "nope-2"]',
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+  // Every requested name unknown → the classifier panel applies
+  // (a review still runs) and each drop is named loudly.
+  assert.deepEqual(state.dispatchedExperts, ["classifier-pick"]);
+  assert.equal(
+    deps.calls.errlog.filter((l: { msg: string }) => l.msg === "unknown skill in tenant default set").length,
+    2,
+  );
+});
+
 test("prior-findings sub-stage still skips cleanly without a meta dir (production shape)", async () => {
   const deps = recordingDeps();
   const overrides = {

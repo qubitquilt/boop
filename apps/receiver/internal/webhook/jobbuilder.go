@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -217,6 +218,17 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 	trueVal := true
 	falseVal := false
 
+	// BOOP-273d: the tenant's pod-spec overrides. The image and
+	// resource docs are parsed here (not inlined as env vars) —
+	// the pod spec is where their effect lives. Unusable docs
+	// fall back to the receiver defaults, never fail the submit.
+	jobImage := tenantRunnerImage(v.Image, v.RunnerImage)
+	tenantRequests, tenantLimits, tenantDeadline := tenantRunnerResources(v.RunnerResources)
+	if tenantDeadline > 0 {
+		deadline = tenantDeadline
+	}
+	// Keep the Job token's lifetime in sync with the (possibly
+	// overridden) deadline — see mintJobToken below.
 	jobName := store.BuildJobName(v.Owner, v.Repo, number, v.SHA)
 
 	// BOOP-213: mint a per-Job token. The deadline matches
@@ -316,7 +328,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 					Containers: []corev1.Container{
 						{
 							Name:  "review",
-							Image: v.Image,
+							Image: jobImage,
 							// imagePullPolicy: IfNotPresent pairs with
 							// digest-pinned images (see sync-image-digests
 							// workflow). Skips the registry round-trip on
@@ -331,14 +343,25 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							Env: reviewJobEnvVars(v, jobToken),
 							SecurityContext: contSec,
 							Resources: corev1.ResourceRequirements{
-								Requests: corev1.ResourceList{
-									corev1.ResourceCPU:    resource.MustParse(jobCPURequest),
-									corev1.ResourceMemory: resource.MustParse(jobMemRequest),
-								},
-								Limits: corev1.ResourceList{
-									corev1.ResourceCPU:    resource.MustParse(jobCPULimit),
-									corev1.ResourceMemory: resource.MustParse(jobMemLimit),
-								},
+								// BOOP-273d: the tenant's
+								// runner_resources doc wins per
+								// field; unset fields keep the
+								// receiver defaults (mirrored from
+								// the old job-template.yaml).
+								Requests: mergeResourceList(
+									corev1.ResourceList{
+										corev1.ResourceCPU:    resource.MustParse(jobCPURequest),
+										corev1.ResourceMemory: resource.MustParse(jobMemRequest),
+									},
+									tenantRequests,
+								),
+								Limits: mergeResourceList(
+									corev1.ResourceList{
+										corev1.ResourceCPU:    resource.MustParse(jobCPULimit),
+										corev1.ResourceMemory: resource.MustParse(jobMemLimit),
+									},
+									tenantLimits,
+								),
 							},
 							VolumeMounts: []corev1.VolumeMount{
 								{
@@ -621,12 +644,21 @@ func dailyLimitJobEnvVars() []corev1.EnvVar {
 
 // inlineConfigEnvVars returns the BOOP-273d per-tenant
 // config env vars for the Job, omitting any field whose
-// value is "" (table default or missing row). The runner's
-// loadConfig applies its built-in default when the env var
-// is absent, so a "set" field is the only thing the inline
-// ever carries — keeps the Job's env surface clean and
-// makes the runner's diff in `kubectl describe job` tell
-// the operator exactly what the tenant has tuned.
+// value is "" (table default or missing row). Every name in
+// this list has a runner reader (BOOP_PERSONA_JSON → prompt
+// persona block, BOOP_MODELS_JSON → agents-config merge,
+// BOOP_DEFAULT_SKILL_SET_JSON / BOOP_CUSTOM_SKILLS_JSON →
+// dispatch panel) — the review of 2026-09-16 (B1) found the
+// first two dead-ended at unread env vars and the skill docs
+// never delivered at all. The budget / runner_image /
+// runner_resources fields are NOT inlined: the receiver
+// enforces or applies them directly (the monthly-budget gate,
+// the pod spec below). The runner's loadConfig applies its
+// built-in default when the env var is absent, so a "set"
+// field is the only thing the inline ever carries — keeps the
+// Job's env surface clean and makes the runner's diff in
+// `kubectl describe job` tell the operator exactly what the
+// tenant has tuned.
 func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	var out []corev1.EnvVar
 	if v.PersonaConfig != "" {
@@ -635,11 +667,135 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	if v.ModelsConfig != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_MODELS_JSON", Value: v.ModelsConfig})
 	}
-	if v.BudgetConfig != "" {
-		out = append(out, corev1.EnvVar{Name: "BOOP_BUDGET_JSON", Value: v.BudgetConfig})
+	if v.DefaultSkillSet != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_DEFAULT_SKILL_SET_JSON", Value: v.DefaultSkillSet})
 	}
-	if v.RunnerImage != "" {
-		out = append(out, corev1.EnvVar{Name: "BOOP_RUNNER_IMAGE_JSON", Value: v.RunnerImage})
+	if v.CustomSkills != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_CUSTOM_SKILLS_JSON", Value: v.CustomSkills})
+	}
+	return out
+}
+
+// tenantRunnerImage resolves the container image for the Job:
+// the receiver's configured image by default, overridden by the
+// tenant's runner_image document ({repository, tag, digest}).
+// Returns the default when the doc is empty, the table default,
+// or unusable (missing repository with no digest) — a malformed
+// doc never fails a submit (the PATCH validator rejects unknown
+// keys, so reaching here with garbage requires a raw store
+// write). The tag must be non-empty when repository is present
+// (the same rule the PATCH validator enforces; a digest-only
+// override falls back to the default because the receiver
+// cannot verify digests it did not pin).
+func tenantRunnerImage(defaultImage, doc string) string {
+	if strings.TrimSpace(doc) == "" {
+		return defaultImage
+	}
+	var parsed struct {
+		Repository string `json:"repository"`
+		Tag        string `json:"tag"`
+		Digest     string `json:"digest"`
+	}
+	if err := json.Unmarshal([]byte(doc), &parsed); err != nil {
+		return defaultImage
+	}
+	if parsed.Repository == "" {
+		return defaultImage
+	}
+	if parsed.Tag == "" {
+		return defaultImage
+	}
+	image := fmt.Sprintf("%s:%s", parsed.Repository, parsed.Tag)
+	if strings.TrimSpace(parsed.Digest) != "" {
+		digest := strings.TrimSpace(parsed.Digest)
+		if !strings.Contains(digest, ":") {
+			// Normalize a bare hex digest to the sha256 form.
+			digest = "sha256:" + digest
+		}
+		image += "@" + digest
+	}
+	return image
+}
+
+// tenantRunnerResources parses the tenant's runner_resources
+// document into the pod overrides: container requests/limits
+// and the Job's activeDeadlineSeconds. Zero/empty fields keep
+// the receiver's defaults. per_stage_timeouts has no pod-spec
+// mapping (stage timeouts are runner-internal) and stays
+// stored-only. The returned deadline is 0 when the doc does not
+// set one (the caller keeps jobActiveDeadlineSecs).
+func tenantRunnerResources(doc string) (requests, limits corev1.ResourceList, deadline int64) {
+	requests = corev1.ResourceList{}
+	limits = corev1.ResourceList{}
+	deadline = 0
+	if strings.TrimSpace(doc) == "" {
+		return nil, nil, 0
+	}
+	var parsed struct {
+		CPURequest             string `json:"cpu_request"`
+		CPULimit               string `json:"cpu_limit"`
+		MemoryRequest          string `json:"memory_request"`
+		MemoryLimit            string `json:"memory_limit"`
+		ActiveDeadlineSeconds  int64  `json:"active_deadline_seconds"`
+		PerStageTimeouts       map[string]any `json:"per_stage_timeouts"`
+	}
+	if err := json.Unmarshal([]byte(doc), &parsed); err != nil {
+		return nil, nil, 0
+	}
+	req := corev1.ResourceList{}
+	lim := corev1.ResourceList{}
+	parse := func(v string) (resource.Quantity, bool) {
+		q, err := resource.ParseQuantity(strings.TrimSpace(v))
+		if err != nil || q.Value() < 0 {
+			return resource.Quantity{}, false
+		}
+		return q, true
+	}
+	if parsed.CPURequest != "" {
+		if q, ok := parse(parsed.CPURequest); ok {
+			req[corev1.ResourceCPU] = q
+		}
+	}
+	if parsed.MemoryRequest != "" {
+		if q, ok := parse(parsed.MemoryRequest); ok {
+			req[corev1.ResourceMemory] = q
+		}
+	}
+	if parsed.CPULimit != "" {
+		if q, ok := parse(parsed.CPULimit); ok {
+			lim[corev1.ResourceCPU] = q
+		}
+	}
+	if parsed.MemoryLimit != "" {
+		if q, ok := parse(parsed.MemoryLimit); ok {
+			lim[corev1.ResourceMemory] = q
+		}
+	}
+	dl := int64(0)
+	if parsed.ActiveDeadlineSeconds > 0 {
+		dl = parsed.ActiveDeadlineSeconds
+	}
+	if len(req) == 0 && len(lim) == 0 && dl == 0 {
+		// Nothing usable in the doc — keep the receiver defaults
+		// (nil maps mean "no override" at the merge site).
+		return nil, nil, 0
+	}
+	return req, lim, dl
+}
+
+// mergeResourceList overlays the tenant overrides onto the
+// receiver defaults, per key. An unset tenant key keeps the
+// default value; a set one replaces it.
+func mergeResourceList(base, overrides corev1.ResourceList) corev1.ResourceList {
+	if len(overrides) == 0 {
+		return base
+	}
+	out := corev1.ResourceList{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range overrides {
+		out[k] = v
 	}
 	return out
 }

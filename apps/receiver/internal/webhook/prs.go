@@ -368,6 +368,11 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 			Status: res.ResetReason,
 		})
 		return
+	case outcomeRefused:
+		writeJSON(w, http.StatusForbidden, onDemandReviewResponse{
+			Status: res.ResetReason,
+		})
+		return
 	}
 	// Audit row for the on-demand action. Same
 	// shape as BOOP-273 (actor + ip + payload).
