@@ -54,9 +54,14 @@ make run            # ./bin/receiver on :8080
 Smoke test:
 
 ```
-curl -sS -X POST -H 'X-GitHub-Event: ping' http://localhost:8080/webhook/legacy
+body='{"zen":"Smoke test ping.","hook_id":1}'
+sig="sha256=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | sed 's/^.*= //')"
+curl -sS -X POST -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Event: ping' -H "X-Hub-Signature-256: $sig" \
+  --data "$body" http://localhost:8080/webhook/legacy
 # expect: 202 with status: ignored
-# (a bare /webhook is a 404; per-tenant path is /webhook/<slug>)
+# (a bare /webhook is a 404; per-tenant path is /webhook/<slug>;
+#  an unsigned or wrong-key request is a 401 — HMAC is checked first)
 ```
 
 For a real PR event, use smee.io to forward GitHub webhooks to your

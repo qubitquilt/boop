@@ -91,7 +91,7 @@ in the tenants table (documented risk in [secrets.md](./secrets.md)).
 | Traefik / edge | Webhooks never arrive | No 401s, no logs — silence | GitHub's recent-deliveries tab shows failing pings; check IngressRoute CR drift |
 | K8s API | Webhooks 500 (GitHub redelivers) | No new Jobs; Leases unreleased until reconciler runs again | Wait for API recovery; then check stale Leases per [operations.md](./operations.md) |
 | OpenBao | Only affects new pods | Running pods keep env; a receiver restart without the Secrets fails at boot | Restore OpenBao, force-sync ESO, then roll the Deployment |
-| SQLite PVC | Dashboard/store endpoints 503 | Reviews still run (webhook path degrades to Job-name dedup); telemetry POSTs fail | Check PVC capacity/events; restore from backups if lost |
+| SQLite PVC | Dashboard/store endpoints 503 | Per-tenant webhooks 404 before HMAC verify — the slug lookup reads the store first, so no Jobs submit and GitHub keeps redelivering; only `/webhook/legacy` degrades to Job-name dedup. Telemetry POSTs fail | Check PVC capacity/events; restore from backups if lost, then redeliver failed deliveries from GitHub |
 | RustFS | Artifacts missing for new runs | Presign 503 → runner circuit-breaks, review completes | Populate `rustfs-admin` keys; see [operations.md](./operations.md) |
 | DNS | Everything network fails | Probes kill the receiver pod; Jobs fail on first fetch | Check CoreDNS + `allow-dns` policy |
 | Receiver itself | Webhooks 500 (redelivered) | Runner POSTs fail (`dashboard post error`) but reviews finish | `kubectl rollout status`; reviews are self-contained once submitted |
@@ -111,7 +111,11 @@ in the tenants table (documented risk in [secrets.md](./secrets.md)).
   not yet wired into the workflow call path — see "Known gaps".
 - **Runner streams** — per-stage LLM streams under
   `<outDir>/streams/<runId>/<stage>/` (BOOP-315); lifetime = the Job
-  pod's (TTL 1 h after finish). Not uploaded anywhere.
+  pod's (TTL 1 h after finish). Not uploaded anywhere. Local-mode
+  only today: the sinks enable only when `BOOP_STREAMS_DIR` is set
+  (`index.ts`), and the workflow force-disables them whenever a
+  GitHub App identity is present (`workflow.ts` force-nulls
+  `streamsDir`) — production K8s runs write no streams.
 
 ## Network posture (NetworkPolicy, `dev-tools`)
 

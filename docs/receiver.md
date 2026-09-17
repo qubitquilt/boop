@@ -83,6 +83,13 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. The rerun POST is the one endpoint gated by the legacy `RUNNER_TOKEN`. |
 | Dashboard | GET/POST | `/dashboard/*` | Operator HTML UI. `BOOP_DASHBOARD_TOKEN` gated; disabled (401) when unset. |
 
+Note: the `/api/admin/` prefix spans two auth models —
+`/api/admin/metrics` wants a dashboard session holding
+platform-admin, while `/api/admin/tenants/{id}/repos` wants the
+per-Job HMAC token (BOOP-214). The prefix alone doesn't tell a
+caller which gate applies; migrating the repos route onto the RBAC
+gate is a known follow-up.
+
 See [BOOP-240](#webhook-routing-slug--legacy-boop-240) and
 [BOOP-250](#session-auth-boop-250) below for the routing and identity
 layers.
@@ -405,12 +412,25 @@ Coverage by file:
 - `internal/webhook/verify_test.go` — HMAC verify, `isReviewableAction`,
   `requestsReview` (extensive positive/negative regex cases).
 - `internal/webhook/handler_test.go` — `buildJobName`, `shortSHA`,
-  `duplicateReviewReply`, the slug/legacy webhook pipeline, and the
-  BOOP-272 tracked-PR upsert-before-gates behavior.
+  `duplicateReviewReply`, and the slug/legacy webhook pipeline
+  (including the unknown-slug 404 path).
+- `internal/webhook/tracked_prs_hook_test.go` — the BOOP-272
+  tracked-PR upsert-before-gates behavior
+  (`TestHandlePullRequest_TracksPREGardlessOfAction`).
 - `internal/webhook/reviews_test.go` — `collectReviews` grouping +
   windowing, `reviewFromJob` with full and sparse labels,
   `humanStatus` table, end-to-end `ListReviews` via a fake clientset
   (label selector excludes non-boop Jobs), 503 path on K8s List error.
+- The BOOP-210–231/274 multi-tenant wave:
+  `tenant_api_test.go` (tenant-API end-to-end),
+  `tenant_config_test.go` (config API end-to-end + 422/input guards),
+  `tenant_policy_gates_test.go` (allowed-repos and monthly-budget
+  gates), `boop274_test.go` (BOOP-274 tenant endpoints: runs filters,
+  feedback, PRs, run-scoped access), `lease_test.go` (BOOP-216
+  leases), `pvc_test.go` (BOOP-215 tenant PVC subpaths),
+  `jobtoken_test.go` (BOOP-213 per-Job HMAC tokens),
+  `onboarding_test.go` (BOOP-214 repo provisioning),
+  `router_controller_test.go` (BOOP-240 ingress host reconciliation).
 - `internal/github/review_header_test.go` — `ReviewSummaryHeader(n)` for
   `n=0,1,2,3,10`; `IsBoopReviewSummary` for the live format plus tolerant
   historical forms.

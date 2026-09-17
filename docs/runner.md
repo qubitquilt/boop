@@ -173,8 +173,11 @@ apps/runner/
 └── Makefile                        # install / typecheck / build / test / test-node / docker
 ```
 
-Every module under `src/lib/` carries a sibling `*.test.ts` (60+
-test files; see [Tests](#tests)).
+The suite holds 45 `*.test.ts` files — 36 under `src/`, 9 under
+`scripts/` (see [Tests](#tests)). One sibling test per module is
+the pattern, with two known gaps: `src/lib/prompt_parts.ts` and
+`src/lib/slots.ts` have no sibling test yet (their coverage is
+indirect only).
 
 QUB-136: every `.mjs` is now `.ts`. `tsc` compiles `src/` to
 `dist/`, which the runtime image executes via
@@ -778,8 +781,10 @@ the two runtimes surfaces in CI before it surfaces in production
 (node 22 strips the type annotations and runs the same source).
 See [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun).
 
-Tests are granular — one file per module under `src/lib/` (60+
-test files). Beyond the long-standing `config` / `log` /
+Tests are granular — 45 `*.test.ts` files (36 under `src/`, 9 under
+`scripts/`), one per module under `src/lib/` except `prompt_parts.ts`
+and `slots.ts`, which have no sibling test yet. Beyond the
+long-standing `config` / `log` /
 `security` / `git` / `rtk` / `ste-lint*` / `index` suites, the
 notable ones:
 
