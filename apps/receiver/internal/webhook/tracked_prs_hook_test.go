@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -311,6 +312,43 @@ func TestReconciler_CompletesTrackedPR(t *testing.T) {
 	}
 	if got.ReviewStatus != store.PRReviewFailed {
 		t.Errorf("review_status = %q, want failed", got.ReviewStatus)
+	}
+}
+
+// 2026-09-17 review: the pause gate must honor the
+// HMAC-verified tenant, not just the installation id parsed
+// from the body/header. A delivery verified for paused tenant
+// acme carrying unpaused tenant globex's installation id used
+// to pass the gate (IsInstallationPaused(globex) = false) and
+// reach the review pipeline under the wrong tenant's
+// identity.
+func TestHandlePullRequest_VerifiedTenantPauseDropsDelivery(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	upsertSeedTenantForHooks(t, st, "acme")
+	// Mark the verified tenant paused.
+	if err := st.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause tenant: %v", err)
+	}
+	h := newReconcileTestHandler(t, st)
+
+	w := httptest.NewRecorder()
+	body := prWebhookBody("opened", "open", false, 7, "aaaaaaa", "Add the thing", "alice", 4242)
+	h.handlePullRequest(ctx, w, "delivery-1", 999, "acme", body)
+	if w.Code != 202 {
+		t.Fatalf("status = %d, want 202 ack; body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "paused") {
+		t.Errorf("ack body = %s, want the paused drop", w.Body.String())
+	}
+
+	// No review Job may have been scheduled.
+	jobs, listErr := h.kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if listErr != nil {
+		t.Fatalf("list jobs: %v", listErr)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("jobs = %d, want 0 (paused tenant)", len(jobs.Items))
 	}
 }
 

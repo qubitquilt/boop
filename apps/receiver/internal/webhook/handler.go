@@ -599,16 +599,39 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		lookupOK     bool
 	)
 	if slug != "" {
-		secret, id, ok := h.resolveVerifySecretBySlug(ctx, slug)
-		if !ok {
+		secret, id, status := h.resolveVerifySecretBySlug(ctx, slug)
+		switch status {
+		case verifyUnknownTenant:
 			h.logger.Warn("unknown tenant slug", "delivery", deliveryID, "slug", slug)
 			http.Error(w, "unknown tenant", http.StatusNotFound)
+			return
+		case verifySecretUnavailable:
+			// 2026-09-17 review: the tenant exists but its
+			// secret is unreadable (KMS outage, missing
+			// blob). 503 keeps the delivery retryable — a
+			// 404 here would permanently drop every
+			// delivery for the tenant for the length of the
+			// outage. GitHub treats a 5xx as retryable.
+			h.logger.Warn("tenant secret unavailable", "delivery", deliveryID, "slug", slug)
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "tenant secret unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		verifySecret, tenantID, lookupOK = secret, id, true
 	} else {
-		verifySecret, tenantID, lookupOK = h.resolveVerifySecret(ctx, installationID)
-		if !lookupOK {
+		var status verifySecretStatus
+		verifySecret, tenantID, status = h.resolveVerifySecret(ctx, installationID)
+		switch status {
+		case verifySecretUnavailable:
+			// Same retryability contract as the slug path:
+			// the delivery is signed with the resolved
+			// tenant's secret, so the legacy-secret
+			// fallback could only 401 it (non-retryable).
+			h.logger.Warn("tenant secret unavailable", "delivery", deliveryID, "installation", installationID)
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "tenant secret unavailable", http.StatusServiceUnavailable)
+			return
+		case verifyUnknownTenant:
 			// No tenant match. The migration
 			// window path is the legacy
 			// cfg.WebhookSecret (the homelab
@@ -763,27 +786,64 @@ func trackedPRStateFromPayload(action, state string, merged bool) store.TrackedP
 	}
 }
 
+// verifySecretStatus is the tri-state outcome of the two
+// resolveVerifySecret helpers. The distinction matters for the
+// HTTP contract (2026-09-17 review): a missing tenant is a
+// routing miss (404, GitHub will not retry), but a tenant that
+// RESOLVED while its secret is unreadable is a receiver-side
+// outage (503, retryable) — answering 4xx there permanently
+// drops the tenant's deliveries for the length of the KMS
+// blip.
+type verifySecretStatus int
+
+const (
+	verifyOK                verifySecretStatus = iota
+	verifyUnknownTenant                        // no tenant row matched the slug/installation
+	verifySecretUnavailable                    // tenant row matched but the secret is missing or undecryptable
+)
+
+// trackedPRStateFromFetched maps a PR fetched via the GitHub
+// API (the issue_comment and on-demand fill-in paths) to the
+// tracked_prs state enum. The REST payload's state is
+// open/closed with merged as a separate boolean, so there is no
+// action string to discriminate — merged wins, then closed
+// (2026-09-17 review: both fill-ins hardcoded open, which
+// landed a stale "open" row for a `@BoopPr review` on a merged
+// PR until the next pull_request event corrected it).
+func trackedPRStateFromFetched(state string, merged bool) store.TrackedPRState {
+	switch {
+	case merged:
+		return store.PRStateMerged
+	case state == "closed":
+		return store.PRStateClosed
+	default:
+		return store.PRStateOpen
+	}
+}
+
 // resolveVerifySecretBySlug is the BOOP-240 slug-first
 // variant of resolveVerifySecret. The lookup hits the
 // tenants.id primary key (an O(1) read) so the per-webhook
 // overhead is negligible. A missing tenant is treated as a
-// routing miss (lookupOK=false), not as "fall through to
+// routing miss (verifyUnknownTenant), not as "fall through to
 // the env-var secret" — the per-tenant path never falls
-// through, by design.
+// through, by design. A tenant whose secret blob is missing or
+// undecryptable is verifySecretUnavailable so the caller can
+// answer 503 and let GitHub ride the outage out.
 //
 // The returned tuple matches resolveVerifySecret's
 // shape so callers can use either helper without
 // reshaping.
-func (h *Handler) resolveVerifySecretBySlug(ctx context.Context, slug string) (secret, tenantID string, lookupOK bool) {
+func (h *Handler) resolveVerifySecretBySlug(ctx context.Context, slug string) (secret, tenantID string, status verifySecretStatus) {
 	if h.store == nil || h.kmsProvider == nil {
-		return "", "", false
+		return "", "", verifyUnknownTenant
 	}
 	tenant, err := h.store.LookupTenantBySlug(ctx, slug)
 	if err != nil {
 		if !errors.Is(err, store.ErrUnknownTenant) {
 			h.logger.Warn("tenant lookup by slug failed", "slug", slug, "err", err)
 		}
-		return "", "", false
+		return "", "", verifyUnknownTenant
 	}
 	if len(tenant.WebhookSecretEnc) == 0 {
 		// Same shape as resolveVerifySecret: a
@@ -793,34 +853,37 @@ func (h *Handler) resolveVerifySecretBySlug(ctx context.Context, slug string) (s
 		// only writer and writes both atomically;
 		// a missing blob is operator error).
 		h.logger.Warn("tenant has no webhook secret", "tenant", tenant.ID, "slug", slug)
-		return "", tenant.ID, false
+		return "", tenant.ID, verifySecretUnavailable
 	}
 	plaintext, err := h.kmsProvider.Decrypt(ctx, tenant.WebhookSecretEnc)
 	if err != nil {
 		h.logger.Warn("tenant secret decrypt failed", "tenant", tenant.ID, "err", err)
-		return "", tenant.ID, false
+		return "", tenant.ID, verifySecretUnavailable
 	}
-	return string(plaintext), tenant.ID, true
+	return string(plaintext), tenant.ID, verifyOK
 }
 
 // resolveVerifySecret returns the plaintext secret to use
 // for HMAC verify, the matching tenant id (empty when no
-// tenant matched), and whether a tenant lookup succeeded.
-// The returned tuple is the BOOP-212 glue between the
-// store layer (which sees only ciphertext) and the
-// handler's verify path.
+// tenant matched), and the lookup status. The returned
+// tuple is the BOOP-212 glue between the store layer
+// (which sees only ciphertext) and the handler's verify
+// path.
 //
-// The lookup is best-effort. A store or KMS failure is
-// logged and treated as "no tenant match" — the handler
-// then falls back to cfg.WebhookSecret so a transient
-// backend hiccup does not drop legitimate GitHub
-// deliveries. A KMS error on the decrypt of an
-// already-resolved tenant is treated differently: the
-// secret is unusable, and we surface the failure as
-// the empty string with lookupOK=false so the caller
-// can reject (the operator should never see an
-// unmappable tenant whose secret is also unreadable).
-func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64) (secret, tenantID string, lookupOK bool) {
+// The lookup is best-effort. A store failure on the
+// installation lookup is logged and treated as "no tenant
+// match" (verifyUnknownTenant) — the handler then falls
+// back to cfg.WebhookSecret so a transient backend hiccup
+// does not drop legitimate GitHub deliveries. But a
+// tenant that RESOLVED whose secret is missing or
+// undecryptable is verifySecretUnavailable, not a
+// fallback: the delivery is signed with that tenant's
+// secret, so the legacy secret cannot verify it and the
+// fallback would only turn a retryable outage into a
+// non-retryable 401 (2026-09-17 review). The caller
+// answers 503 and the operator's log line is the
+// breadcrumb to fix the cluster side.
+func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64) (secret, tenantID string, status verifySecretStatus) {
 	if h.store == nil || h.kmsProvider == nil {
 		// Data layer disabled or KMS provider not
 		// configured — the handler falls through to the
@@ -828,7 +891,7 @@ func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64)
 		// not return cfg.WebhookSecret here because the
 		// fallback decision is the caller's; we just
 		// signal "no tenant lookup happened".
-		return "", "", false
+		return "", "", verifyUnknownTenant
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
 	if err != nil {
@@ -839,28 +902,30 @@ func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64)
 		if !errors.Is(err, store.ErrUnknownTenant) {
 			h.logger.Warn("tenant lookup failed", "installation", installationID, "err", err)
 		}
-		return "", "", false
+		return "", "", verifyUnknownTenant
 	}
 	if len(tenant.WebhookSecretEnc) == 0 {
 		// Tenant row exists but has no encrypted secret.
 		// The seed path (212e) writes both atomically, so
-		// a missing blob is operator error — log and fall
-		// through so the legacy env-var path catches it.
+		// a missing blob is operator error — 503, not a
+		// legacy-secret fallback that would 401 a
+		// legitimately-signed delivery (2026-09-17 review).
 		h.logger.Warn("tenant has no webhook secret", "tenant", tenant.ID, "installation", installationID)
-		return "", tenant.ID, false
+		return "", tenant.ID, verifySecretUnavailable
 	}
 	plaintext, err := h.kmsProvider.Decrypt(ctx, tenant.WebhookSecretEnc)
 	if err != nil {
 		// KMS failure is fatal for this tenant: a key
 		// rotation in progress, OpenBao unreachable, or
-		// a malformed blob. Returning lookupOK=false
-		// makes the caller fall back to the legacy
-		// secret (best-effort); the operator's log line
-		// is the breadcrumb to fix the cluster side.
+		// a malformed blob. verifySecretUnavailable makes
+		// the caller answer 503 — GitHub treats a 5xx as
+		// retryable, which is the whole point: the
+		// delivery must ride the outage out, not die with
+		// a 401 that nothing will re-drive.
 		h.logger.Warn("tenant secret decrypt failed", "tenant", tenant.ID, "err", err)
-		return "", tenant.ID, false
+		return "", tenant.ID, verifySecretUnavailable
 	}
-	return string(plaintext), tenant.ID, true
+	return string(plaintext), tenant.ID, verifyOK
 }
 
 func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, tenantID string, body []byte) {
@@ -911,7 +976,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// QUB-108: operator-controlled pause short-circuits the
 	// webhook before any K8s / GitHub work. The ack still
 	// goes out so GitHub doesn't retry.
-	if h.isPaused(ctx, delivery, installationID) {
+	if h.isPaused(ctx, delivery, installationID, tenantID) {
 		writeAck(w, "ignored", "installation paused", delivery)
 		return
 	}
@@ -966,7 +1031,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	// QUB-108: operator-controlled pause short-circuits the
 	// webhook before any K8s / GitHub work. The ack still
 	// goes out so GitHub doesn't retry.
-	if h.isPaused(ctx, delivery, installationID) {
+	if h.isPaused(ctx, delivery, installationID, tenantID) {
 		writeAck(w, "ignored", "installation paused", delivery)
 		return
 	}
@@ -1021,16 +1086,22 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	}
 
 	// 2026-09-17 review F2: track the PR for the verified tenant
-	// before any gate, mirroring handlePullRequest's upsert. The
-	// pull_request branch upserts under the slug tenant, so a PR
-	// webhook landed on the same slug keeps the row here; this
+	// before the duplicate claim, mirroring handlePullRequest's
+	// upsert. Placement note (2026-09-17 review): this sits AFTER
+	// the pause gate — unlike handlePullRequest, whose upsert
+	// runs before its gates — because the PR details come from
+	// the GitHub fetch, which itself sits behind the comment
+	// gates. The drift is benign: a paused tenant creates no Job,
+	// so MarkPRReviewStatus never needs the row; the next
+	// pull_request event on the slug path tracks it instead. The
 	// fill-in only fires when the row is missing (the PR webhook
 	// routed to a different/no tenant while the comment arrived
 	// on this one) — without it, MarkPRReviewStatus below finds
 	// no row and the PR never appears in the tenant's PR feed
 	// even though a review Job ran on it. A pre-existing row is
 	// left intact (same contract as the BOOP-274c on-demand
-	// fill-in in prs.go).
+	// fill-in in prs.go); the state maps from the fetch, not the
+	// hardcoded open (2026-09-17 review).
 	if tenantID != "" && h.store != nil {
 		if _, gerr := h.store.GetTrackedPR(ctx, tenantID, ic.Owner, ic.Repo, pr.Number); gerr != nil {
 			if !errors.Is(gerr, store.ErrUnknownTrackedPR) {
@@ -1043,7 +1114,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 				PRNumber: pr.Number,
 				HeadSHA:  pr.HeadSHA,
 				Title:    pr.Title,
-				State:    store.PRStateOpen,
+				State:    trackedPRStateFromFetched(pr.State, pr.Merged),
 			}); uerr != nil {
 				h.logger.Warn("issue_comment track pr", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", ic.Owner, ic.Repo, pr.Number), "err", uerr)
 			}
@@ -2169,25 +2240,42 @@ func isReviewableAction(a string) bool {
 
 // isPaused is the operator-controlled mute check. Returns
 // true if the operator has paused this installation via the
-// dashboard (QUB-108). The check is intentionally cheap —
-// a single SELECT against the installations table — and
-// runs before any K8s or GitHub work so a paused install
-// costs only an SQLite read per webhook. An error from the
-// store is treated as "not paused" (fail-open) so a
-// transient DB hiccup doesn't mute every install.
-func (h *Handler) isPaused(ctx context.Context, delivery string, installationID int64) bool {
+// dashboard (QUB-108), OR — since the 2026-09-17 review —
+// if the HMAC-verified tenant row is paused. The second
+// check closes the ordering gap: the installation id is
+// parsed from the body/header before any crypto, so a
+// delivery verified for paused tenant A carrying unpaused
+// tenant B's installation id used to pass this gate; the
+// verified tenant is checked by id, which is not
+// attacker-influenced. The check is intentionally cheap —
+// two single-row SELECTs — and runs before any K8s or
+// GitHub work so a paused install costs only an SQLite
+// read per webhook. An error from the store is treated as
+// "not paused" (fail-open) so a transient DB hiccup
+// doesn't mute every install.
+func (h *Handler) isPaused(ctx context.Context, delivery string, installationID int64, verifiedTenantID string) bool {
 	if h.store == nil {
 		return false
 	}
 	paused, err := h.store.IsInstallationPaused(ctx, installationID)
 	if err != nil {
 		h.logger.Warn("is paused check", "delivery", delivery, "installation", installationID, "err", err)
-		return false
 	}
 	if paused {
 		h.logger.Info("installation paused, dropping webhook", "delivery", delivery, "installation", installationID)
+		return true
 	}
-	return paused
+	if verifiedTenantID != "" {
+		tenant, terr := h.store.GetTenant(ctx, verifiedTenantID)
+		if terr != nil && !errors.Is(terr, store.ErrUnknownTenant) {
+			h.logger.Warn("tenant pause check", "delivery", delivery, "tenant", verifiedTenantID, "err", terr)
+		}
+		if terr == nil && tenant.Paused {
+			h.logger.Info("tenant paused, dropping webhook", "delivery", delivery, "tenant", verifiedTenantID)
+			return true
+		}
+	}
+	return false
 }
 
 // resolveTenantPVCLease looks up the per-tenant-repo

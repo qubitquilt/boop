@@ -56,12 +56,17 @@ func (c *Client) installationClient(ctx context.Context) (*github.Client, error)
 }
 
 // PullRequest fetches a pull request by owner/repo/number and returns
-// the head SHA + base ref used to build a Job.
+// the head SHA + base ref used to build a Job. State/Merged feed the
+// tracked_prs fill-in's state mapping (2026-09-17 review: the
+// fill-ins hardcoded open, which landed a stale row for a review of
+// a merged PR).
 type PullRequest struct {
 	Number  int
 	HeadSHA string
 	BaseRef string
 	Title   string
+	State   string // "open" | "closed" from the REST payload
+	Merged  bool
 }
 
 // FetchPullRequest retrieves the PR's current head SHA and base ref.
@@ -84,6 +89,8 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 		HeadSHA: pr.GetHead().GetSHA(),
 		BaseRef: pr.GetBase().GetRef(),
 		Title:   pr.GetTitle(),
+		State:   pr.GetState(),
+		Merged:  pr.GetMerged(),
 	}, nil
 }
 

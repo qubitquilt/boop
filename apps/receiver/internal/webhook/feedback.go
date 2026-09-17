@@ -250,7 +250,7 @@ func (h *Handler) TenantFeedback(w http.ResponseWriter, r *http.Request) {
 	// finding_pks, which are already in the row's
 	// id column).
 	if h.store != nil {
-		_, _ = h.store.RecordAuditEvent(ctx, store.AuditEvent{
+		if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
 			Action:     "feedback.create",
 			Actor:      "github:" + claims.Subject,
 			TargetID:   runID,
@@ -261,7 +261,12 @@ func (h *Handler) TenantFeedback(w http.ResponseWriter, r *http.Request) {
 				"comment_len": len(req.Comment),
 				"finding_pks": req.FindingPKs,
 			}),
-		})
+		}); err != nil {
+			// 2026-09-17 review: an audit gap must be visible.
+			// Silent swallow left an undetectable hole in the
+			// trail for an authenticated tenant action.
+			h.logger.Warn("feedback audit", "tenant", tenantID, "run", runID, "err", err)
+		}
 	}
 	writeJSON(w, http.StatusCreated, row)
 }

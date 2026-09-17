@@ -102,20 +102,28 @@ var tenantConfigArrayFields = map[TenantConfigField]bool{
 // the way in and hands bytes back on the way out. nil on
 // read means the column held SQL NULL (impossible under the
 // NOT NULL defaults, but the type says what it means).
+//
+// The json tags are load-bearing: the settings API
+// (GET/PATCH /api/tenants/<id>/config) marshals this struct
+// verbatim, so the document-field keys must match the
+// tenantconfig.FieldName enum 1:1 — a UI copies the GET
+// body's key straight into the PATCH /config/<field> path
+// (2026-09-17 review: the untagged struct emitted Go field
+// names like "DefaultSkillSet" that 422'd on round-trip).
 type TenantConfig struct {
-	TenantID        string
-	Persona         json.RawMessage
-	Models          json.RawMessage
-	DefaultSkillSet  []string
-	Budget          json.RawMessage
-	RunnerImage     json.RawMessage
-	RunnerResources json.RawMessage
-	SetupManifest   json.RawMessage
-	Retention       json.RawMessage
-	AllowedRepos    []string
-	CustomSkills    json.RawMessage
-	UpdatedAt       time.Time
-	UpdatedBy       string
+	TenantID        string          `json:"tenant_id"`
+	Persona         json.RawMessage `json:"persona"`
+	Models          json.RawMessage `json:"models"`
+	DefaultSkillSet []string        `json:"default_skill_set"`
+	Budget          json.RawMessage `json:"budget"`
+	RunnerImage     json.RawMessage `json:"runner_image"`
+	RunnerResources json.RawMessage `json:"runner_resources"`
+	SetupManifest   json.RawMessage `json:"setup_manifest"`
+	Retention       json.RawMessage `json:"retention"`
+	AllowedRepos    []string        `json:"allowed_repos"`
+	CustomSkills    json.RawMessage `json:"custom_skills"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	UpdatedBy       string          `json:"updated_by"`
 }
 
 // DefaultTenantConfig builds the row a fresh tenant starts

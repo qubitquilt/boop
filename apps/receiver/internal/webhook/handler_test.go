@@ -1194,9 +1194,9 @@ func TestResolveVerifySecret_TenantHit(t *testing.T) {
 		store:       st,
 		kmsProvider: kms.NewNoop(),
 	}
-	got, tenantID, ok := h.resolveVerifySecret(ctx, 42)
-	if !ok {
-		t.Fatal("lookupOK = false, want true")
+	got, tenantID, status := h.resolveVerifySecret(ctx, 42)
+	if status != verifyOK {
+		t.Fatalf("status = %v, want verifyOK", status)
 	}
 	if got != "decrypted-secret" {
 		t.Errorf("secret = %q, want decrypted-secret", got)
@@ -1219,9 +1219,9 @@ func TestResolveVerifySecret_TenantMissFallsBackToLegacy(t *testing.T) {
 		store:       st,
 		kmsProvider: kms.NewNoop(),
 	}
-	got, tenantID, ok := h.resolveVerifySecret(context.Background(), 999)
-	if ok {
-		t.Error("lookupOK = true, want false (no tenant row)")
+	got, tenantID, status := h.resolveVerifySecret(context.Background(), 999)
+	if status != verifyUnknownTenant {
+		t.Errorf("status = %v, want verifyUnknownTenant (no tenant row)", status)
 	}
 	if got != "" {
 		t.Errorf("secret = %q, want empty (caller decides fallback)", got)
@@ -1238,15 +1238,93 @@ func TestResolveVerifySecret_StoreDisabledFallsBack(t *testing.T) {
 		store:       nil,
 		kmsProvider: kms.NewNoop(),
 	}
-	got, tenantID, ok := h.resolveVerifySecret(context.Background(), 1)
-	if ok {
-		t.Error("lookupOK = true with nil store, want false")
+	got, tenantID, status := h.resolveVerifySecret(context.Background(), 1)
+	if status != verifyUnknownTenant {
+		t.Errorf("status = %v with nil store, want verifyUnknownTenant", status)
 	}
 	if got != "" {
 		t.Errorf("secret = %q, want empty", got)
 	}
 	if tenantID != "" {
 		t.Errorf("tenant = %q, want empty", tenantID)
+	}
+}
+
+// 2026-09-17 review: a tenant that RESOLVED but whose secret is
+// missing (or undecryptable) is a receiver-side outage, not a
+// routing miss. The caller must answer 503 (retryable), not
+// fall back to the legacy secret — the delivery is signed with
+// the tenant's secret, so the fallback could only 401 it and
+// permanently drop the tenant's deliveries for the outage.
+// Blob-missing variant, driven through HandleWebhook so the
+// status mapping is pinned end to end.
+func TestHandleWebhook_SecretUnavailableIs503(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	appID := int64(42)
+	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
+		ID:          "acme",
+		DisplayName: "Acme",
+		Plan:        store.PlanTeam,
+		GitHubAppID: &appID,
+		// No WebhookSecretEnc: the blob-missing arm of
+		// verifySecretUnavailable.
+	}); err != nil {
+		t.Fatalf("upsert tenant: %v", err)
+	}
+	h := &Handler{
+		cfg:         Config{WebhookSecret: "legacy-secret"},
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:       st,
+		kmsProvider: kms.NewNoop(),
+		dedup:       newDeliveryDedup(16),
+		limiter:     rate.NewLimiter(rate.Limit(20), 40),
+	}
+	// The 503 fires before signature verification, so the body
+	// only needs a parseable installation id.
+	body := []byte(`{"action":"opened","installation":{"id":42},"repository":{"name":"r","owner":{"login":"o"}}}`)
+	req := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewReader(body))
+	req.Header.Set("X-GitHub-Delivery", "secret-unavailable-1")
+	req.Header.Set("X-GitHub-Event", "pull_request")
+	w := httptest.NewRecorder()
+	h.HandleWebhook(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503 (retryable outage, not a 401 drop); body=%s", w.Code, w.Body.String())
+	}
+}
+
+// Same contract at the helper level for the SLUG path: a
+// resolved tenant with a missing blob is verifySecretUnavailable
+// (503), never a 404 routing miss.
+func TestResolveVerifySecretBySlug_BlobMissingIsSecretUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
+		ID:          "acme",
+		DisplayName: "Acme",
+		Plan:        store.PlanTeam,
+	}); err != nil {
+		t.Fatalf("upsert tenant: %v", err)
+	}
+	h := &Handler{
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		store:       st,
+		kmsProvider: kms.NewNoop(),
+	}
+	_, tenantID, status := h.resolveVerifySecretBySlug(context.Background(), "acme")
+	if status != verifySecretUnavailable {
+		t.Errorf("status = %v, want verifySecretUnavailable", status)
+	}
+	if tenantID != "acme" {
+		t.Errorf("tenant = %q, want acme (the tenant resolved)", tenantID)
 	}
 }
 

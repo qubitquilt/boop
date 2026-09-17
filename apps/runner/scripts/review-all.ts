@@ -43,7 +43,7 @@
 //                     the batch resumes that PR from its
 //                     dispatch snapshot.
 
-import { execFile as execFileCb, spawn } from "node:child_process";
+import { execFile as execFileCb, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,10 +118,19 @@ async function runOne(
   childArgs: string[],
   timeoutMin: number,
 ): Promise<BatchResult> {
-  const child = spawn("bun", [reviewScript, pr.ref, ...childArgs], {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: process.env,
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn("bun", [reviewScript, pr.ref, ...childArgs], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+    });
+  } catch (e) {
+    // spawn() throws synchronously on invalid arguments; treat
+    // it as one failed PR so the batch keeps going.
+    const msg = `spawn failed: ${(e as Error).message}`;
+    console.error(`\n[review-all] ${pr.ref} ${msg}`);
+    return { pr, ok: false, exitCode: null, signal: null, artifactDir: null, failedLine: msg };
+  }
   let out = "";
   let err = "";
   let artifactDir: string | null = null;
@@ -137,22 +146,38 @@ async function runOne(
     const f = text.match(/runner FAILED: (.+)/);
     if (f) failedLine = f[1].trim();
   };
-  child.stdout.on("data", scan);
-  child.stderr.on("data", (chunk: Buffer) => {
-    process.stderr.write(chunk);
-    err += chunk.toString();
-  });
+  // A failed spawn emits an unhandled 'error' event (which
+  // crashes the whole batch) and leaves the stdio streams null
+  // (which throws on the .on calls) — both guarded here
+  // (2026-09-17 review: bun missing from PATH mid-upgrade,
+  // EACCES, EMFILE under load).
+  if (child.stdout) child.stdout.on("data", scan);
+  if (child.stderr) {
+    child.stderr.on("data", (chunk: Buffer) => {
+      process.stderr.write(chunk);
+      err += chunk.toString();
+    });
+  }
 
-  const timedOut = await new Promise<never | boolean>((resolve) => {
-    const timer = setTimeout(() => resolve(true), timeoutMin * 60_000);
+  const outcome = await new Promise<{ timedOut: boolean; spawnError: Error | null }>((resolve) => {
+    const timer = setTimeout(() => resolve({ timedOut: true, spawnError: null }), timeoutMin * 60_000);
+    child.once("error", (e: Error) => {
+      clearTimeout(timer);
+      resolve({ timedOut: false, spawnError: e });
+    });
     child.once("exit", () => {
       clearTimeout(timer);
-      resolve(false);
+      resolve({ timedOut: false, spawnError: null });
     });
   });
+  if (outcome.spawnError) {
+    const msg = `spawn failed: ${outcome.spawnError.message}`;
+    console.error(`\n[review-all] ${pr.ref} ${msg}`);
+    return { pr, ok: false, exitCode: null, signal: null, artifactDir: null, failedLine: msg };
+  }
   let exitCode: number | null = null;
   let signal: string | null = null;
-  if (timedOut) {
+  if (outcome.timedOut) {
     child.kill("SIGKILL");
     console.error(`\n[review-all] ${pr.ref} exceeded --timeout-min ${timeoutMin}; killed`);
   } else {
@@ -160,7 +185,7 @@ async function runOne(
     signal = child.signalCode;
   }
 
-  const ok = !timedOut && exitCode === 0;
+  const ok = !outcome.timedOut && exitCode === 0;
   if (!ok && !failedLine) {
     // Surface the tail of stderr so the summary explains itself.
     const tail = (err || out).split("\n").filter(Boolean).slice(-3).join(" | ");

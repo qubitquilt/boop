@@ -12,14 +12,59 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
+// TenantPRResponse is the member-facing projection of one
+// tracked_prs row — the TenantRunResponse precedent
+// (2026-09-17 review): shipping the store row verbatim made
+// every future tracked_prs column a silent API change on an
+// RBAC-gated surface. Deliberately omitted: tenant_id (the URL
+// path already scopes it) and base_sha (clone plumbing, not a
+// feed concern). Adding a column to store.TrackedPR now
+// requires a deliberate extension here — the API shape has an
+// owner.
+type TenantPRResponse struct {
+	Owner             string                      `json:"owner"`
+	Repo              string                      `json:"repo"`
+	PRNumber          int                         `json:"pr_number"`
+	HeadSHA           string                      `json:"head_sha,omitempty"`
+	AuthorLogin       string                      `json:"author_login,omitempty"`
+	AuthorUserID      int64                       `json:"author_user_id,omitempty"`
+	Title             string                      `json:"title,omitempty"`
+	State             store.TrackedPRState        `json:"state"`
+	LastSeenAt        time.Time                   `json:"last_seen_at"`
+	LastReviewRunID   string                      `json:"last_review_run_id,omitempty"`
+	ReviewStatus      store.TrackedPRReviewStatus `json:"review_status"`
+	TriggeredByUserID int64                       `json:"triggered_by_user_id,omitempty"`
+	TriggeredByLogin  string                      `json:"triggered_by_login,omitempty"`
+}
+
+// newTenantPRResponse projects one store row onto the
+// member-facing DTO.
+func newTenantPRResponse(p store.TrackedPR) TenantPRResponse {
+	return TenantPRResponse{
+		Owner:             p.Owner,
+		Repo:              p.Repo,
+		PRNumber:          p.PRNumber,
+		HeadSHA:           p.HeadSHA,
+		AuthorLogin:       p.AuthorLogin,
+		AuthorUserID:      p.AuthorUserID,
+		Title:             p.Title,
+		State:             p.State,
+		LastSeenAt:        p.LastSeenAt,
+		LastReviewRunID:   p.LastReviewRunID,
+		ReviewStatus:      p.ReviewStatus,
+		TriggeredByUserID: p.TriggeredByUserID,
+		TriggeredByLogin:  p.TriggeredByLogin,
+	}
+}
+
 // PRsResponse is the body of GET /api/tenants/<id>/prs
 // (BOOP-274c). The handler delegates to store.ListTrackedPRs
-// — the BOOP-272 table already carries every column the
-// feed needs. next_cursor is the same opaque keyset
-// token the runs list returns.
+// and projects the rows onto TenantPRResponse.
+// next_cursor is the same opaque keyset token the runs list
+// returns.
 type PRsResponse struct {
-	PRs        []store.TrackedPR `json:"prs"`
-	NextCursor string            `json:"next_cursor,omitempty"`
+	PRs        []TenantPRResponse `json:"prs"`
+	NextCursor string             `json:"next_cursor,omitempty"`
 }
 
 // TenantPRs serves GET /api/tenants/<id>/prs (BOOP-274c).
@@ -95,10 +140,11 @@ func (h *Handler) TenantPRs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	if prs == nil {
-		prs = []store.TrackedPR{}
+	out := make([]TenantPRResponse, 0, len(prs))
+	for _, p := range prs {
+		out = append(out, newTenantPRResponse(p))
 	}
-	writeJSON(w, http.StatusOK, PRsResponse{PRs: prs, NextCursor: next})
+	writeJSON(w, http.StatusOK, PRsResponse{PRs: out, NextCursor: next})
 }
 
 // onDemandReviewResponse is the body of the 202 the
@@ -276,7 +322,7 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 			PRNumber:          number,
 			HeadSHA:           headSHA,
 			Title:             pr.Title,
-			State:             store.PRStateOpen,
+			State:             trackedPRStateFromFetched(pr.State, pr.Merged),
 			TriggeredByUserID: userID,
 			TriggeredByLogin:  triggerLogin,
 		}); uerr != nil {
@@ -404,7 +450,7 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// Audit row for the on-demand action. Same
 	// shape as BOOP-273 (actor + ip + payload).
 	if h.store != nil {
-		_, _ = h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
+		if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 			Action:   "pr.review_now",
 			Actor:    "github:" + claims.Subject,
 			TargetID: fmt.Sprintf("%s/%s#%d", owner, repo, number),
@@ -413,7 +459,12 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 				"head_sha":   headSHA,
 				"review_run": res.JobName,
 			}),
-		})
+		}); err != nil {
+			// 2026-09-17 review: an audit gap must be visible.
+			// Silent swallow left an undetectable hole in the
+			// trail for an authenticated tenant action.
+			h.logger.Warn("pr.review_now audit", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		}
 	}
 	writeJSON(w, http.StatusAccepted, onDemandReviewResponse{
 		RunID:  res.JobName,

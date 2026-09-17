@@ -36,6 +36,21 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
+// errReservedTenantSlug is returned by
+// onboardTenantFromInstallation when the GitHub login that
+// would become the tenant slug collides with a receiver route
+// literal. Go's ServeMux prefers a literal over the {slug}
+// pattern, so a tenant slugged "legacy" would have every
+// webhook captured by the /webhook/legacy handler (the
+// migration-window single-App route in main.go) and 401 with
+// no hint that the slug is the cause (2026-09-17 review).
+var errReservedTenantSlug = errors.New("reserved tenant slug")
+
+// reservedTenantSlugLegacy mirrors the literal route in
+// main.go. Extend this set if another literal webhook route
+// ever lands next to /webhook/{slug}.
+const reservedTenantSlugLegacy = "legacy"
+
 // installationMeta is the slice of the installation
 // payload the onboarding handler needs. The fields are
 // deliberately narrow: the receiver persists only what
@@ -271,6 +286,17 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 	case "created", "updated":
 		if err := h.onboardTenantFromInstallation(ctx, meta); err != nil {
 			h.logger.Error("onboard tenant from installation", "delivery", deliveryID, "tenant", tenantID, "err", err)
+			if errors.Is(err, errReservedTenantSlug) {
+				// 2026-09-17 review: the account login
+				// collides with a receiver route literal.
+				// A 400 acks the delivery (no retry storm)
+				// and the log names the fix (the org's
+				// webhook routing must be adjusted by
+				// hand — there is no automatic rename for
+				// a GitHub login).
+				http.Error(w, "reserved tenant slug", http.StatusBadRequest)
+				return
+			}
 			http.Error(w, "onboard failed", http.StatusInternalServerError)
 			return
 		}
@@ -323,6 +349,9 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	}
 	if meta.AccountLogin == "" {
 		return errors.New("onboard: empty account login")
+	}
+	if meta.AccountLogin == reservedTenantSlugLegacy {
+		return fmt.Errorf("onboard: account login %q: %w", meta.AccountLogin, errReservedTenantSlug)
 	}
 
 	// BOOP-241b: encrypt the credentials GitHub

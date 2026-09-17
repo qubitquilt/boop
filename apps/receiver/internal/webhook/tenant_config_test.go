@@ -434,6 +434,69 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 // ptr is a tiny helper to take the address of an int64 literal.
 func ptr(v int64) *int64 { return &v }
 
+// 2026-09-17 review (blocking): GET/PATCH /config serialize
+// store.TenantConfig verbatim, so the wire keys must be
+// snake_case AND every document-field key must equal the
+// tenantconfig.FieldName enum the PATCH path validates against
+// — a UI copies the GET body's key into PATCH /config/<field>,
+// and a camelCase key 422s as "unknown field". The struct-level
+// e2e test above cannot catch this (it unmarshals into the same
+// struct, so any tag-less shape round-trips), which is exactly
+// how the untagged regression shipped.
+func TestTenantConfig_WireKeysMatchFieldEnum(t *testing.T) {
+	ctx := context.Background()
+	srv, st, sessions, _ := newTenantConfigAPIFixture(t)
+
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertMembership(ctx, store.Membership{
+		TenantID: "acme", UserID: 4242, Role: store.RoleAdmin, GitHubLogin: "alice",
+	}); err != nil {
+		t.Fatalf("seed admin: %v", err)
+	}
+	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	adminTok := issueCookie(t, sessions, "acme", 4242, store.RoleAdmin)
+
+	resp := doTenantReq(t, srv, http.MethodGet, "/api/tenants/acme/config", adminTok, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(body, &keys); err != nil {
+		t.Fatalf("decode GET body: %v", err)
+	}
+
+	// Every document field the PATCH enum knows must appear in
+	// the GET body under the exact same name.
+	for _, n := range tenantconfig.AllFieldNames() {
+		if _, ok := keys[string(n)]; !ok {
+			t.Errorf("GET body has no %q key; a settings UI could not round-trip it into PATCH /config/%s", n, n)
+		}
+	}
+	// And the Go field names must never leak as camelCase keys.
+	for _, bad := range []string{"TenantID", "DefaultSkillSet", "UpdatedAt", "AllowedRepos"} {
+		if _, ok := keys[bad]; ok {
+			t.Errorf("GET body leaks Go field name %q — the struct lost its json tags", bad)
+		}
+	}
+
+	// Round-trip: PATCH the key the GET body used, for one array
+	// field whose Go name differs from the wire name.
+	patch := doTenantReq(t, srv, http.MethodPatch, "/api/tenants/acme/config/default_skill_set", adminTok, `["boop"]`)
+	if patch.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(patch.Body)
+		_ = patch.Body.Close()
+		t.Fatalf("PATCH default_skill_set status = %d, want 200; body=%s", patch.StatusCode, b)
+	}
+}
+
 // TestTenantConfig_AllFieldNamesHaveSchemas pins that every
 // name in AllFieldNames resolves through ValidateField's
 // Schema table. The old cross-package sync test
