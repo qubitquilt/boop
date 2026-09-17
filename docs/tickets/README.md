@@ -141,12 +141,32 @@ later tickets depend on earlier ones.
   them in the other).
 - **Open (in stack order):** BOOP-220, 221, 222, 230, 231,
   275 → 292.
-- **Future (not in this stack):** BOOP-300, 301, 302, 303,
-  304, 305, 306, 307, 308, 309, 310, 311 (305 covers runner
-  LLM-call retries — classifier empty-text and
-  expert-failure fallbacks; from the 2026-09-04 review-all
-  audit. 306 → 311 come from the 2026-09-09 OpenRouter SDK
-  audit — see the Future work section).
+- **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
+  305, 317, 318 (305 covers runner LLM-call retries — classifier
+  empty-text and expert-failure fallbacks; from the 2026-09-04
+  review-all audit. 317/318 come from the 2026-09-16 multi-run
+  metadata audit of PR #233).
+- **Landed:** BOOP-306 → 316 (`4ffe6ff`, squashed from
+  `feature/local-run-improvements`; authored there as per-ticket
+  commits — 312 `e1ad74d`, 313 `333c35e`, 314 `8d18b2a`,
+  315 `3644edb`, 316 `316cb85`; 307/308 follow-ups `00917bf`,
+  `721e111`, `d278cf3`). OpenRouter + audit-hardening wave from
+  the 2026-09-09 audits: aggregate usage via getUsage() (306),
+  SDK-native retries replacing the manual 402/429/5xx loop (307),
+  sdk.ts call simplifications (308), promptCacheKey prompt
+  caching (309), OpenRouter module hygiene (310), agent SDK 0.11
+  upgrade + per-tool hardening (311), provider routing + model
+  fallback arrays wired from BOOP_OPENROUTER_MODEL_FALLBACKS /
+  BOOP_OPENROUTER_PROVIDER_* env (312), per-expert failure
+  detail surviving into expert-failures.json +
+  expert-failures-detail.json via serializeExpertFailure (313),
+  zod pinned 4.4.3 to dedupe with @openrouter/agent (314),
+  per-stage stream thoughts to disk under
+  `<outDir>/streams/<runId>/<stage>/` (315), and the audit
+  economy fixes — `go env <var>` tool-guard exemption,
+  narrator reconcile-don't-re-run guidance, validator evidence
+  feed + per-verdict `validatorReason`, small-drift polisher
+  budget (316).
 
 ## Stack order
 
@@ -212,23 +232,30 @@ BOOP-302  multi-cluster rollout + per-cluster KMS
 BOOP-303  templated TL;DR fallback for narrator failures
 BOOP-304  build-time URL liveness check for toolchain pins
 BOOP-305  runner: LLM-call retries (classifier empty-text + expert-failure fallbacks)
-BOOP-306  runner: aggregate usage + true step count via getUsage()
-BOOP-307  runner: SDK-native retries (delete manual 402/429/5xx loop)
-BOOP-308  runner: SDK-native call simplifications in sdk.ts
-BOOP-309  runner: prompt caching via promptCacheKey
-BOOP-310  runner: OpenRouter module hygiene (dead code + stale comments)
-BOOP-311  runner: agent SDK 0.11 upgrade + per-tool hardening
+BOOP-317  runner: prior-findings fix-credit via anchor-window comparison
+BOOP-318  runner: seeded prior adjudications in expert prompts
 ```
 
 BOOP-305 covers runner LLM-call retries — classifier
 empty-text and expert-failure fallbacks; from the 2026-09-04
 review-all audit.
 
-BOOP-306 → 311 come from the 2026-09-09 OpenRouter SDK audit
-(`@openrouter/agent` 0.9.0 + `@openrouter/sdk` 0.13.7 verified
-against the installed tarballs). Suggested order: 306 → 307 →
-310 → 308 → 309 → 311; 306/307 fix telemetry accuracy and retry
-correctness, the rest adopt SDK built-ins over hand-rolled code.
+BOOP-306 → 311 (2026-09-09 OpenRouter SDK audit) and BOOP-312 →
+316 (same audit + the higharc/canon#1 run reviews) have landed —
+see the BOOP-306 → 316 wave in the status section (`4ffe6ff`).
+Suggested order at audit time was 306 → 307 → 310 → 308 → 309 →
+311; 306/307 fix telemetry accuracy and retry correctness, the
+rest adopt SDK built-ins over hand-rolled code.
+
+BOOP-317/318 come from the 2026-09-16 multi-run metadata audit of
+qubitquilt/boop#233 (the runs.jsonl chain `00917bf → b96692f`).
+The b96692f run proved the local prior-findings seeder works (17
+findings classified in one mechanical pass, zero LLM cost) but
+also measured its two blind spots: the classifier credited 0
+fixed despite the commit fixing eight prior findings (in-place
+fixes are invisible to a line-anchor check — 317), and the
+experts re-walked ground the ledger already recorded as verified
+because only the narrator sees the seeded triage (318).
 
 ## Conventions
 
@@ -390,8 +417,16 @@ Tickets form seven overlapping waves:
   (positively proven by `TestBOOP274_FindingPKsScopedToRun`).
   The PR list joins on `AuthorUserID` (mine) and
   `TriggeredByUserID` (triggered_by) on
-  `tracked_prs`. BOOP-275/276 hang their endpoints on
-  the same store + middleware composition.
+   `tracked_prs`. BOOP-275/276 hang their endpoints on
+   the same store + middleware composition.
+- BOOP-306 → 316 landed (`4ffe6ff`, squashed from
+  `feature/local-run-improvements`) — the OpenRouter +
+  audit-hardening wave: provider routing + model fallback arrays
+  (312), per-expert failure detail in the artifact (313), zod
+  pinned 4.4.3 to dedupe with `@openrouter/agent` (314), per-stage
+  stream thoughts to disk (315), audit economy (316), plus the
+  306-311 SDK-native retry/caching/hygiene set. See the status
+  section's wave bullet for the full breakdown.
 - BOOP-289 (CLI) and BOOP-290 (Postgres) are siblings —
   both depend only on BOOP-288 and can land in either
   order.
