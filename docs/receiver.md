@@ -74,7 +74,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Health | GET | `/metrics` | Prometheus metrics. |
 | Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. |
 | Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
-| Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims; tenants the caller belongs to. |
+| Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims; tenants from the session's mint-time claim (live membership lookup tracked in BOOP-328). |
 | Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
 | Admin (BOOP-251) | GET | `/api/admin/metrics` | Platform-admin gated. |
 | Onboarding | POST | `/api/admin/tenants/{id}/repos`, `/api/internal/onboarding/{tenant}/{owner}/{name}/complete` | BOOP-214 provisioning + the init Job's completion callback. Per-Job token gated. |

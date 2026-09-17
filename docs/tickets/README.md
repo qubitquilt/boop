@@ -149,12 +149,14 @@ later tickets depend on earlier ones.
   ack (231).
 - **Open (in stack order):** BOOP-275 → 292.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
-  305, 317, 318, 319, 320, 321, 322, 323, 324 (305 covers runner
+  305, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327,
+  328 (305 covers runner
   LLM-call retries — classifier empty-text and expert-failure
   fallbacks; from the 2026-09-04 review-all audit. 317/318 come
   from the 2026-09-16 multi-run metadata audit of PR #233;
   319–324 come from the 2026-09-17 retro of the higharc/canon#5
-  review run).
+  review run; 325–328 come from the 2026-09-17 Boop review of
+  the PR #233 docs sync).
 - **Landed:** BOOP-306 → 316 (`4ffe6ff`, squashed from
   `feature/local-run-improvements`; authored there as per-ticket
   commits — 312 `e1ad74d`, 313 `333c35e`, 314 `8d18b2a`,
@@ -256,6 +258,10 @@ BOOP-321  runner: Prometheus export dedupes series by label set
 BOOP-322  runner: polisher stops after one no-improvement iteration (small drift)
 BOOP-323  runner: consolidate sibling test-gap findings into one matrix finding
 BOOP-324  runner: artifact diet (snippet scope, one manifest, walkthrough pointer)
+BOOP-325  receiver: unify the /api/admin/ auth model + refresh the stale RBAC comments
+BOOP-326  receiver: TenantRuns 400s on an unparseable ?limit
+BOOP-327  runner: sibling tests for prompt_parts.ts + slots.ts
+BOOP-328  receiver: /api/me/tenants serves live memberships, not the mint-time claim
 ```
 
 BOOP-305 covers runner LLM-call retries — classifier
@@ -292,6 +298,21 @@ theme shipped as three sibling findings (323), and the artifact
 carried 129 files including fixtures/ticket-doc snippets, two
 manifests, and the walkthrough in triplicate (324). Land 319
 first — 320/321 build on its merge fix.
+
+BOOP-325 → 328 come from the 2026-09-17 Boop review of
+qubitquilt/boop#233 (the docs sync at `410c0e9`; the review's
+blocking doc finding and five follow-ups were fixed in
+`96d26ac`). The remaining items are code, not docs: the
+`/api/admin/` prefix carries two auth models and two comments
+still call the landed RBAC gate "the future" (325), TenantRuns
+silently drops an unparseable `?limit` while `?from`/`?to` 400
+(326), `prompt_parts.ts` and `slots.ts` have no sibling tests so
+the runner's coverage claim needed a gap clause (327), and
+`/api/me/tenants` serves the mint-time `tenants[]` claim — the
+same snapshot `RequireTenantRole` deliberately distrusts — so
+the BOOP-280b switcher cannot see the caller's other tenants
+(328; the review raised this but format-rejected it — the
+substance verifies against `session.go`'s `MeTenants`).
 
 ## Conventions
 

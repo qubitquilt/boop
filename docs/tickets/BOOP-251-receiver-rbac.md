@@ -34,6 +34,13 @@ based on the session JWT claims (BOOP-250). `admin` and
   | `POST /api/tenants/<id>/repos`                  | `admin`  |
   | `GET /api/tenants/<id>/audit`                   | `member` |
 
+  Landed delta (2026-09-17 review): repos provisioning did not
+  ship on this matrix — it lives at
+  `POST /api/admin/tenants/<id>/repos`, gated in-handler by the
+  per-Job HMAC token (BOOP-214e as landed), not by a tenant role.
+  Unifying it onto `RequirePlatformAdmin` (or moving it out of
+  `/api/admin/`) is tracked in BOOP-325.
+
 - 251c: `GET /api/me` returns the JWT claims with no tenant
   filter (already requires `RequireSession`).
 - 251d: for `/api/admin/*` paths, add `RequirePlatformAdmin`
