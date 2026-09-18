@@ -437,16 +437,16 @@ function detectCrossProviderRouting(
   // Use the same resolution path the call sites use: pickModel
   // walks role → settings → ctx.openrouterModel. Mirroring it
   // here means the warning reflects the effective model at
-  // run time, not the opencoded "settings.walkthrough.model"
+  // run time, not the inline "settings.walkthrough.model"
   // which may be null.
   const walkthroughModel = pickModel(merged, "walkthrough", ctx);
   const narratorModel = pickModel(merged, "narrator", ctx);
   // Strip the openrouter/ prefix before extracting the
   // provider. ctx.openrouterModel is allowed to carry the
-  // `openrouter/<id>` form (the historical opencode shape, see
-  // QUB-98); without this strip, every walkthrough falls into
-  // the `openrouter` provider and the warning never fires for
-  // cross-provider routing.
+  // `openrouter/<id>` form (some operators + the receiver
+  // forward it); without this strip, every walkthrough falls
+  // into the `openrouter` provider and the warning never fires
+  // for cross-provider routing.
   const walkthroughProvider = modelProvider(stripProviderPrefix(walkthroughModel));
   const narratorProvider = modelProvider(stripProviderPrefix(narratorModel));
   if (
@@ -471,12 +471,12 @@ function detectCrossProviderRouting(
 }
 
 // stripProviderPrefix drops the leading `openrouter/` from a
-// model id when present (the historical opencode shape). It is
-// the detector-side equivalent of `stripOpenRouterPrefix` in
-// openrouter.ts; importing that helper would create a circular
-// dep, so the detector keeps its own copy. The set of prefixes
-// is intentionally narrow — anything beyond `openrouter/` would
-// be a real OpenRouter id and we must not strip it.
+// model id when present. It is the detector-side equivalent of
+// `stripOpenRouterPrefix` in openrouter.ts; importing that
+// helper would create a circular dep, so the detector keeps its
+// own copy. The set of prefixes is intentionally narrow —
+// anything beyond `openrouter/` would be a real OpenRouter id
+// and we must not strip it.
 function stripProviderPrefix(model: string | null | undefined): string | null {
   if (!model || typeof model !== "string") return null;
   if (model.startsWith("openrouter/")) return model.slice("openrouter/".length);
@@ -631,6 +631,65 @@ function readEnvNumber(v: string | undefined): number | null {
   if (!Number.isFinite(n)) return null;
   if (n < 0 || n > 2) return null;
   return n;
+}
+
+// applyInlineModelsDoc merges the BOOP-273d per-tenant models
+// document into the file + env settings. The receiver's PATCH
+// validator (apps/receiver/internal/tenantconfig/fields.go)
+// accepts an array of `{stage, ...}` entries — one per stage —
+// and the runner's agents.yaml is the canonical stage schema:
+//   - walkthrough / narrator / ste_polisher map to their
+//     AgentSettings role;
+//   - any other stage name is treated as a skill name and lands
+//     in `experts` (the receiver accepts any stage name; a name
+//     no dispatch selects is inert).
+// A corrupt or wrong-shaped document returns null — the caller
+// logs and keeps the file/env-derived settings. Model must be a
+// non-empty string; temperature must be a number in [0, 2]
+// (the same bounds readOverride enforces for agents.yaml).
+export function applyInlineModelsDoc(
+  settings: AgentSettings,
+  raw: string | null | undefined,
+): { settings: AgentSettings; entries: number } {
+  const out: AgentSettings = {
+    walkthrough: { ...settings.walkthrough },
+    narrator: { ...settings.narrator },
+    ste_polisher: { ...settings.ste_polisher },
+    experts: { ...settings.experts },
+  };
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { settings: out, entries: 0 };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { settings: out, entries: -1 };
+  }
+  if (!Array.isArray(parsed)) {
+    return { settings: out, entries: -1 };
+  }
+  let applied = 0;
+  for (const entry of parsed) {
+    if (!isPlainObject(entry)) continue;
+    const stage = typeof entry["stage"] === "string" ? entry["stage"] : "";
+    if (!stage) continue;
+    const model = readOverride(entry, "model");
+    const temperature = readOverride(entry, "temperature");
+    const target =
+      stage === "walkthrough" || stage === "narrator" || stage === "ste_polisher"
+        ? out[stage]
+        : (out.experts[stage] ||= { model: null, temperature: null });
+    if (model != null) {
+      target.model = model;
+      applied += 1;
+    }
+    if (temperature != null) {
+      target.temperature = temperature;
+      applied += 1;
+    }
+  }
+  return { settings: out, entries: applied };
 }
 
 // countEnvOverrides is a small diff between `merged` and the file-only

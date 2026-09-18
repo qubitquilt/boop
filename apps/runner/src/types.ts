@@ -24,6 +24,23 @@
 
 // --- Ctx ----------------------------------------------------------------
 
+// DedupeRecordEntry: one canonical finding the narrator merged
+// away (same substance as a surviving finding; the summary table
+// shows one row where the kill-filter output had two). `foldedInto`
+// is the narrator id of the surviving row (B1/F1/…) when exactly
+// one kept row shares the dropped finding's path — the row the
+// merge most likely absorbed it — else null (folded into prose
+// with no mechanical anchor). `method` names how the merge
+// happened so a future deduplicator can be distinguished from the
+// narrator's prose choice.
+export type DedupeRecordEntry = {
+  id: string;
+  path: string;
+  line: number;
+  foldedInto: string | null;
+  method: string;
+};
+
 /**
  * Ctx: the PR context threaded through every stage.
  *
@@ -38,6 +55,11 @@ export type Ctx = {
   prNumber: string | number;
   prHeadSha: string;
   prBaseRef: string;
+  // Local-flow only (BOOP_PR_META_DIR): the per-PR meta dir
+  // above the head-SHA run dir, holding the grounding
+  // narrative + runs.jsonl index. Unset in production K8s runs
+  // — the pr-narrative sub-stage degrades to a no-op.
+  prMetaDir?: string;
   previousHeadSha: string | null;
   repoDir: string;
   configSrc: string;
@@ -76,7 +98,7 @@ export type Ctx = {
   // or negative value falls back to the default — the
   // loadConfig parser floors at 1_000 ms to avoid silent
   // zero-timeout kills.
-  opencodeTimeoutMs: number;
+  runnerCallTimeoutMs: number;
   expertTimeoutMs: number;
   walkthroughTimeoutMs: number;
   // stepCap → @openrouter/agent SDK stepCountIs() bound.
@@ -88,6 +110,14 @@ export type Ctx = {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // Meta-review challenge/refine loop knobs. metaReviewPasses
+  // bounds the challenge → refine iterations (default 2);
+  // validateEnabled toggles the validator LLM call (default
+  // on; BOOP_VALIDATE_ENABLED=0 disables). The loop always
+  // exits fail-forward: after the pass budget is spent the
+  // run continues with whatever findings survived.
+  metaReviewPasses?: number;
+  validateEnabled?: boolean;
   reviewId?: string;
   // Narration augmentation: the narrate sub-stage injects the
   // walkthrough + findings so the LLM prompt can consume them
@@ -107,11 +137,24 @@ export type Ctx = {
   // to the narrator's data section so the narrator sees
   // the prior-finding classification as source material.
   priorFindingsBlock?: string;
+  // Pre-rendered "PR narrative (established analysis)" block.
+  // Set by the pr-narrative sub-stage when a grounding
+  // narrative exists (authored fresh or reused from the PR's
+  // meta dir). The narrator + experts read it as the common
+  // base so every re-review starts from the same analysis
+  // instead of re-deriving intent from scratch.
+  prNarrativeBlock?: string;
   // Coverage gaps the walkthrough surfaced (rtk disabled,
   // file too large, language unknown). The prompt
   // builder passes them to the narrator so the TL;DR
   // leads with what was *not* covered.
   coverageGaps?: string[];
+  // BOOP-323: sibling test-gap clusters the kill filter
+  // flagged among the kept findings. The prompt builder
+  // tells the narrator to render each cluster as ONE table
+  // row whose Summary cell lists the surfaces; the inlines
+  // carry the per-surface detail.
+  testGapClusters?: import("./lib/kill_filter.ts").TestGapCluster[];
   // Optional: pre-computed diff range forwarded by the caller.
   diffRange?: string;
   // Optional: PR title forwarded by the receiver (jobbuilder
@@ -120,6 +163,11 @@ export type Ctx = {
   // // prompt writes "(no title)" and the filename + diff
   // // stats alone are the signal.
   prTitle?: string;
+  // Optional: PR description body (local review flow passes it
+  // from `gh pr view`; the K8s webhook path may add it later).
+  // The pr-narrative author prompt uses it as the intent
+  // signal; when absent the prompt writes "(no PR description)".
+  prBody?: string;
   // Optional: paths is sometimes attached by test fixtures
   // (production wires paths through deps, not ctx). Accept the
   // shape defensively.
@@ -131,6 +179,12 @@ export type Ctx = {
   // sees each test's name + command and can pick which to run
   // via run_command.
   availableTests?: string;
+  // The skills the dispatch stage ran this review (lens names
+  // from state.lensTelemetry). The narrator prompt inlines ONLY
+  // these skills' markdown — a 28-skill catalog inlined
+  // wholesale would balloon the prompt with checklists that
+  // never ran.
+  dispatchedSkills?: string[];
   // BOOP-215: when the receiver has provisioned a tenant PVC
   // (BOOP-214), tenantRepo is the "(tenant, owner, name)"
   // triple and repoMountPath is the on-PVC subPath. cloneRepo
@@ -142,6 +196,23 @@ export type Ctx = {
   // onboarded).
   tenantRepo?: string | null;
   repoMountPath?: string | null;
+  // BOOP-273d: per-tenant config docs delivered by the
+  // receiver as inline Job env vars (BOOP_PERSONA_JSON,
+  // BOOP_MODELS_JSON, BOOP_DEFAULT_SKILL_SET_JSON,
+  // BOOP_CUSTOM_SKILLS_JSON). Raw document strings; consumers
+  // parse + validate at their seam and log a corrupt doc
+  // instead of failing the run. Null/absent → built-in
+  // defaults apply.
+  personaJson?: string | null;
+  modelsJson?: string | null;
+  defaultSkillSetJson?: string | null;
+  customSkillsJson?: string | null;
+  // Parsed at boot (index.ts) from customSkillsJson: custom
+  // skill name → inline prompt body. The dispatch stage
+  // appends these names to the panel; defaultExpert builds
+  // the system prompt from the shared contract + the body
+  // (no file read). Null/empty when the tenant ships none.
+  customSkillBodies?: Record<string, string>;
 };
 
 // --- Deps ---------------------------------------------------------------
@@ -245,13 +316,37 @@ export type Deps = {
   // the per-call ceiling in ms. Surfaced as Deps fields so
   // a test can inject lower values without rebuilding the
   // env. Production wires them from ctx.stepCap /
-  // ctx.opencodeTimeoutMs in index.ts.
+  // ctx.runnerCallTimeoutMs in index.ts.
   stepCap?: number;
   timeoutMs?: number;
   // Walkthrough model override. Production uses ctx.openrouterModel;
   // an operator can force a specific model for the walkthrough via
   // this dep.
   walkthroughModel?: string;
+   // BOOP-309: per-Job prompt-cache key. workflow.ts pins this
+   // to `boop-<jobName>` once per run so every dispatch stage
+   // (walkthrough, classify, expert, narrator, ste polisher,
+   // validator) shares the same cache prefix. Per-stage keys
+   // are layered on top when the stage's prefix shape diverges
+   // enough to warrant a separate cache. The key flows to
+   // `ResponsesRequest.promptCacheKey` via callOpenRouter.
+   promptCacheKey?: string;
+   // BOOP-315: the run id (ctx.reviewId) stamped onto every
+   // stream sink's meta.json + the artifact manifest's streams
+   // block. Threaded by index.ts alongside streamsDir.
+   runId?: string;
+   // BOOP-315: the `<outDir>/streams/<runId>` directory the
+   // per-stage stream sinks write into. Unset on runs without
+   // an artifact dir (production K8s today) — the sinks are
+   // disabled and no stream files are written. The local
+   // review CLI sets it to <outputDir>/streams/<reviewId>.
+   streamsDir?: string;
+   // BOOP-315: the per-stage sink built by `withStreamSink`
+   // (lib/streams.ts) and consumed by callOpenRouter via the
+   // CallDeps spread. Stage functions receive a deps copy with
+   // this field set for their stage; the shared runtime deps
+   // object itself never carries one.
+   streamSink?: StreamSink;
   // Underlying fetch. The graphQL helper in github/auth
   // accepts either `fetch` (the default) or `fetchImpl`
   // (the override); production wires the global fetch and
@@ -291,8 +386,19 @@ export type State = {
   walkthrough?: string;
   walkthroughTelemetry?: Telemetry | null;
 
+  // PR grounding narrative (BOOP-PR-META). Populated by the
+  // pr-narrative sub-stage: the narrative text plus the head
+  // SHA it was authored/amended against. When authoredAgainstSha
+  // matches the current head SHA the narrative is reused
+  // verbatim and the classify sub-stage short-circuits.
+  prNarrative?: {
+    text: string;
+    authoredAgainstSha: string;
+    classification?: Classification;
+  };
+
   // Classification
-  classification?: { type: string; confidence: string };
+  classification?: Classification;
   classificationTelemetry?: Telemetry | null;
 
   // Prior findings (re-review deltas). Populated by the
@@ -310,6 +416,28 @@ export type State = {
   // rejectedFindings to the receiver so the dashboard's
   // "kill filter ratio" panel sees both.
   rejectedFindings?: Finding[];
+  // BOOP-323: sibling test-gap clusters among the kept
+  // findings (≥ 3 findings, same severity + title shape,
+  // shared parent directory). Presentation only — the
+  // narrator is told to render each cluster as one table
+  // row whose Summary lists the surfaces; nothing is
+  // rejected or merged.
+  testGapClusters?: import("./lib/kill_filter.ts").TestGapCluster[];
+  // Summary of the meta-review challenge/refine loop,
+  // populated by the meta-review sub-stage for telemetry
+  // and the dashboard.
+  metaReviewSummary?: {
+    passes: number;
+    reDispatched: string[];
+    rejected: number;
+    revised: number;
+  };
+  // True when the classifier fell back (LLM failure, empty
+  // reply, unknown type). Set by the classify sub-stage; the
+  // narrate sub-stage reads it to add a coverage gap and cap
+  // confidence at "medium" so a degraded-coverage review
+  // never reads as a confident approval.
+  classifierDegraded?: boolean;
   lensTelemetry?: LensTelemetry[];
   // Failed experts from the dispatch stage. Populated by
   // runExperts when one or more experts threw (missing lens
@@ -318,6 +446,27 @@ export type State = {
   // findings when every expert failed and falls into its
   // placeholder path.
   failedExperts?: Array<{ name: string; err: unknown }>;
+
+  // The expert panel the dispatch stage picked for this run
+  // (lens names, in dispatch order). Set before runExperts
+  // fires; the run-index row (runs.jsonl) derives
+  // expertsCompleted/expertsFailed from this list so the
+  // per-PR meta dir answers "did the panel actually run?"
+  // without re-reading the dispatch snapshot.
+  dispatchedExperts?: string[];
+
+  // Findings the narrator folded into another finding's row
+  // (or prose) — the summary surfaces fewer findings than the
+  // canonical kill-filter output. One entry per folded finding:
+  // `foldedInto` is the narrator id of the surviving table row
+  // when exactly one kept row shares the finding's path, else
+  // null (folded into prose). Populated by the narrate
+  // sub-stage from the reconciler's report; the artifact
+  // writer emits it into findings.json so the merge is
+  // auditable (2026-09-16 retro: two experts posted the same
+  // 1s-deadline finding and only the merge's output was
+  // visible — no record said so).
+  dedupeRecord?: DedupeRecordEntry[];
 
   // Review (summary + inlines + confidence)
   review?: Review;
@@ -348,6 +497,13 @@ export type State = {
 
   // Cleanup result
   cleanup?: { resolved: number; minimized: number; errors: number } | null;
+
+  // What the inlines stage actually landed (the postInlineComments
+  // result). The status-comment checklist renders "N posted" from
+  // this — the attempted count alone would overstate the row when
+  // duplicates are skipped or posts fail. Absent on runs that
+  // never reached the inlines stage.
+  inlinePostCounts?: { posted: number; skipped: number; attempted: number };
 
   // QUB-92 resume: list of macro stage ids that have already
   // passed in a prior pod.
@@ -406,7 +562,7 @@ export type StageTimingRow = {
  */
 export type Overrides = {
   makeOctokit?: (token: string) => OctokitLike;
-  runOpenCodeSkill?: RunOpenCodeSkillFn;
+  runNarrator?: RunNarratorFn;
   classify?: (ctx: Ctx, deps: Deps) => Promise<Classification>;
   narrate?: (
     findings: Finding[],
@@ -415,6 +571,10 @@ export type Overrides = {
   ) => Promise<Review>;
   gather?: (findings: Finding[]) => Finding[];
   metaReview?: MetaReviewFn;
+  // Validator override for the meta-review challenge pass.
+  // Tests inject a canned verdict list; production wires
+  // defaultValidateFindings (lib/validate.ts).
+  validateFindings?: ValidateFindingsFn;
   pickExperts?: (classification: Classification) => string[];
   runExperts?: (
     names: string[],
@@ -493,6 +653,12 @@ export type Finding = {
   // Set by the kill filter on rejected candidates.
   // Posted findings never carry a rejected_reason.
   rejected_reason?: string;
+  // BOOP-316: the challenge pass's one-sentence rationale for a
+  // confirmed (or revised) finding, stamped by applyVerdicts when
+  // the validator supplied a reason of its own. Absent when the
+  // validator was unavailable (the fallback reason is not
+  // recorded — it describes the validator, not the finding).
+  validatorReason?: string;
 };
 
 export type Review = {
@@ -545,7 +711,27 @@ export type InlineComment = {
   findingId?: string;
 };
 
-export type Classification = { type: string; confidence: string };
+// Classification carries the PR type plus the ranked expert
+// list the classifier proposes (most important first). The
+// dispatcher packs experts from this list against a 5-point
+// effort budget (registry effort costs: deep=4 … simple=1)
+// with a hard cap of 3 experts — the budget, not the cap, is
+// often the binding limit (deep 4 + simple 1 = a 2-expert
+// panel). Ranked order feeds per-expert prompt emphasis
+// ("you are priority #N"); it is never a token or wall-clock
+// cap. Absent on legacy runs — every consumer must treat a
+// missing ranked list as "use the PR-type default pool".
+export type Classification = {
+  type: string;
+  confidence: string;
+  ranked?: string[];
+  // True when the classifier fell back (LLM failure, empty
+  // reply, unknown type): the dispatch ran the light default
+  // panel and the review's coverage is materially narrower
+  // than a classified run. The narrate stage turns this into
+  // a coverage gap + a confidence cap (high → medium).
+  degraded?: boolean;
+};
 
 // --- Telemetry ----------------------------------------------------------
 
@@ -610,8 +796,34 @@ export type ExpertFn = (
 
 export type ExpertShared = {
   classification?: Classification;
+  // Ranked expert list from the classify sub-stage (most
+  // important first). Prompt emphasis only; see
+  // Classification.ranked.
+  ranked?: string[];
   walkthrough?: string;
   findings?: Finding[];
+};
+
+// Validator verdict per finding. Produced by the meta-review
+// challenge pass (lib/validate.ts). "revised" replaces the
+// expert's severity with the validator's severity.
+export type FindingVerdict = {
+  id: string;
+  verdict: "confirmed" | "rejected" | "revised";
+  severity?: Finding["severity"];
+  reason?: string;
+};
+
+export type ValidateFindingsFn = (
+  findings: Finding[],
+  ctx: Ctx,
+  deps: Deps,
+) => Promise<FindingVerdict[]>;
+
+export type ApplyVerdictsResult = {
+  kept: Finding[];
+  rejected: Finding[];
+  revised: number;
 };
 
 export type ExpertResult = {
@@ -630,6 +842,18 @@ export type CleanupResult = { resolved: number; minimized: number; errors: numbe
 
 // --- OpenRouter SDK call shape ------------------------------------------
 
+// BOOP-315: the per-stage stream sink descriptor. `path` is the
+// `<stage>.jsonl` file callOpenRouter appends to; `runId` + `stage`
+// are metadata carried onto the sink's meta.json and the artifact
+// manifest's streams block. Built once per dispatch stage by
+// `withStreamSink` (lib/streams.ts) from `deps.streamsDir` +
+// `deps.runId`.
+export type StreamSink = {
+  path: string;
+  runId: string;
+  stage: string;
+};
+
 export type CallDeps = {
   model: string;
   env: { OPENROUTER_API_KEY: string } & Record<string, string>;
@@ -638,34 +862,132 @@ export type CallDeps = {
   tools?: unknown[];
   system?: string;
   stepCap?: number;
-  AbortControllerCtor?: typeof AbortController;
   timeoutMs?: number;
   // Per-call sampling temperature (0-2). When unset, the SDK's
   // default applies. Sourced from agents.yaml per-agent overrides
   // or from explicit deps overrides.
   temperature?: number;
-  // Q3 2026: per-call output-token cap. The ResponsesRequest
-  // surfaces this as `maxOutputTokens` (camelCase) on the top
-  // level. `null` disables the cap; a number caps it. Default
-  // lives in DEFAULT_MAX_OUTPUT_TOKENS (100k).
-  maxOutputTokens?: number | null;
-  // Q3 2026: Retry-After-aware retry loop. The SDK retries
-  // 5xx internally but does NOT retry 402 / 429, which are the
-  // exact codes the 2026-08-29 boop-214 cascade produced. The
-  // loop honours the server's Retry-After header when present.
-  // maxRetries = total retries AFTER the initial attempt
-  // (default 3 → 4 attempts total).
-  maxRetries?: number;
-  retryBackoffMinMs?: number;
-  retryBackoffMaxMs?: number;
+// Q3 2026: per-call output-token cap. The ResponsesRequest
+    // surfaces this as `maxOutputTokens` (camelCase) on the top
+    // level. `null` disables the cap; a number caps it. Default
+    // lives in DEFAULT_MAX_OUTPUT_TOKENS (100k).
+    maxOutputTokens?: number | null;
+   // OpenRouter `reasoning` parameter, passed through to the
+   // SDK request verbatim. Cheap one-shot calls (classifier,
+   // findings validator, STE polisher) set
+   // `{ effort: "low", exclude: true }` so a reasoning model
+   // (deepseek-v4-flash et al.) does not burn the call's whole
+   // timeout emitting thinking tokens for a job that needs
+   // almost none — the 2026-09-08 run saw classify abort at
+   // 30s and the polisher abort twice at 60s for exactly this
+   // reason. Omit for the walkthrough / experts / narrator
+   // (they benefit from full reasoning). See
+   // https://openrouter.ai/docs/best-practices/reasoning-tokens
+reasoning?: {
+    effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "none";
+    max_tokens?: number;
+    exclude?: boolean;
+    enabled?: boolean;
+  };
+  // BOOP-312: model fallback array. OpenRouter tries the
+  // primary, then each entry in order on error / moderation /
+  // rate-limit / downtime. Verified to be a passthrough on
+  // `ResponsesRequest` (works on Chat AND Responses).
+  models?: string[];
+  // BOOP-312: provider-routing preferences. Forwarded to
+  // OpenRouter verbatim. Operators set these via env
+  // (BOOP_OPENROUTER_PROVIDER_*) or per-call via deps.
+  provider?: ProviderPreferences;
+  // BOOP-307: per-call override of the retry window (ms). The
+  // SDK's `RequestOptions.retries` is bounded by elapsed time,
+  // not attempt count. The default lives in
+  // DEFAULT_OPENROUTER_RETRY_WINDOW_MS; operators tighten via
+  // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. A value of 0
+  // disables retries entirely for the call (`strategy: "none"`).
+  openrouterRetryWindowMs?: number;
+   // BOOP-309: per-call prompt-cache key. Forwarded verbatim
+   // to `ResponsesRequest.promptCacheKey`. OpenRouter uses the
+   // key to (a) reuse cached prompt prefixes across turns and
+   // (b) sticky-route the same provider after a cache hit to
+   // protect the cache. The workflow pins a per-run default
+   // (`boop-<jobName>`) so all dispatch stages in a Job share
+   // the same cache prefix. Per-stage keys (e.g. narrator
+   // vs. expert) are layered on top so the cache granularity
+   // matches the cache-stability of each stage's prefix.
+   promptCacheKey?: string;
+   // BOOP-315: per-stage stream sink. When present, callOpenRouter
+   // drains `getFullResponsesStream()` concurrently with
+   // getText/getResponse and appends one JSON line per SDK event to
+   // `path`, then writes `<stage>.summary.md` + `meta.json` next to
+   // it on close. Opened in the call's try block, closed in the
+   // corresponding finally — a thrown SDK error, AbortError,
+   // maxCost stop, or maxTokensUsed stop leaves the partial stream
+   // on disk (the Failure-4 smoking-gun case).
+   streamSink?: StreamSink;
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+};
+
+// BOOP-306: aggregate usage across every model call in the
+// agent loop. Available on `@openrouter/agent` 0.9.0+ via
+// `ModelResult.getUsage()`. The local type catches up with
+// the SDK .d.ts so call sites don't need `as unknown as` casts.
+// Verified against `SessionUsageTotals` Zod schema in
+// `node_modules/@openrouter/agent/esm/lib/hooks-schemas.d.ts:87-95`.
+export type AggregateUsage = {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cachedTokens?: number;
+  reasoningTokens?: number;
+  cost?: number;
+  modelCalls?: number;
+  [key: string]: unknown;
+};
+
+// BOOP-312: provider-routing preferences. The agent SDK
+// forwards `provider` on `ResponsesRequest` to OpenRouter
+// unchanged; we only re-declare the fields operators will pin
+// from env. See
+// `node_modules/@openrouter/sdk/esm/models/providerpreferences.d.ts`
+// for the full surface.
+export type ProviderPreferences = {
+  order?: string[];
+  only?: string[];
+  ignore?: string[];
+  quantizations?: Array<"int4" | "int8" | "fp4" | "fp6" | "fp8" | "fp16" | "bf16" | string>;
+  sort?: "price" | "throughput" | "latency" | string;
+  allowFallbacks?: boolean;
+  requireParameters?: boolean;
+  dataCollection?: "allow" | "deny";
+  preferredMinThroughput?: number;
+  preferredMaxLatency?: number;
+  maxPrice?: { prompt?: number; completion?: number };
+  [key: string]: unknown;
 };
 
 export type ModelResult = {
   getText: () => Promise<string>;
   getResponse: () => Promise<ChatResult>;
   getToolCalls?: () => Promise<unknown[]>;
+  getUsage?: () => Promise<AggregateUsage>;
+  // BOOP-308: reasoning stream. Verified present in the
+  // installed `@openrouter/agent` 0.9.0 type at
+  // `esm/lib/model-result.d.ts:1160`. The local type catches
+  // up so call sites don't need `as unknown as` casts.
+  getReasoningStream?: () => AsyncIterableIterator<string>;
+  // BOOP-315: full SDK event stream (response.created,
+  // response.output_item.added, response.output_text.delta,
+  // tool.call_output, turn.start/end, response.completed, …).
+  // Verified present in the installed `@openrouter/agent`
+  // 0.11.0 type at `esm/lib/model-result.d.ts:1120`. The SDK
+  // documents that multiple consumers may iterate it
+  // concurrently, so the sink drain runs alongside
+  // getText/getResponse without extending wall time. Kept
+  // `unknown`-shaped here: the events are persisted raw
+  // (no schema invention) and the digest reads them
+  // defensively.
+  getFullResponsesStream?: () => AsyncIterableIterator<unknown>;
 };
 
 export type ChatResult = {
@@ -744,7 +1066,7 @@ export type CallResult = {
 
 // --- OpenRouter orchestrator result -------------------------------------
 
-export type RunOpenCodeSkillFn = (
+export type RunNarratorFn = (
   openrouterApiKey: string,
   ctx: Ctx,
   deps: Deps,

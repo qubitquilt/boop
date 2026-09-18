@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { loadConfig } from "./config.ts";
+import {
+  loadConfig,
+  parseCsvList,
+  parseProviderPreferences,
+} from "./config.ts";
 
 const validEnv = {
   PR_OWNER: "qubitquilt",
@@ -194,7 +198,7 @@ test("loadConfig parses BOOP_NO_STATUS_COMMENT=1", () => {
 // the agent tool set. Default `true` so tool execution is on
 // by default; setting the env var to "0" disables it. The flag
 // is read once at loadConfig and threaded through to the
-// runOpenCodeSkill + experts paths via ctx.toolsEnabled.
+// runNarrator + experts paths via ctx.toolsEnabled.
 test("loadConfig defaults toolsEnabled to true", () => {
   const ctx = loadConfig(validEnv);
   assert.equal(ctx.toolsEnabled, true);
@@ -226,9 +230,9 @@ test("loadConfig reads BOOP_REPO_DIR into repoDir", () => {
   assert.equal(ctx.repoDir, "/tmp/repo");
 });
 
-test("loadConfig defaults configSrc to /home/opencode/.config/opencode", () => {
+test("loadConfig defaults configSrc to /home/runner/.config/runner", () => {
   const ctx = loadConfig(validEnv);
-  assert.equal(ctx.configSrc, "/home/opencode/.config/opencode");
+  assert.equal(ctx.configSrc, "/home/runner/.config/runner");
 });
 
 test("loadConfig reads BOOP_CONFIG_SRC into configSrc", () => {
@@ -241,31 +245,31 @@ test("loadConfig reads BOOP_CONFIG_SRC into configSrc", () => {
 
 // --- Q1 2026 "let it fly" timeouts --------------------------------------
 
-test("loadConfig defaults opencodeTimeoutMs to the 25-min ceiling", () => {
+test("loadConfig defaults runnerCallTimeoutMs to the 25-min ceiling", () => {
   // Historical default (predates the Q1 2026 "let it fly"
   // expansion). Held for back-compat; operators who want a
-  // smaller budget set BOOP_OPENCODE_TIMEOUT_MS explicitly.
+  // smaller budget set BOOP_RUNNER_CALL_TIMEOUT_MS explicitly.
   const ctx = loadConfig(validEnv);
-  assert.equal(ctx.opencodeTimeoutMs, 25 * 60 * 1000);
+  assert.equal(ctx.runnerCallTimeoutMs, 25 * 60 * 1000);
 });
 
-test("loadConfig honours BOOP_OPENCODE_TIMEOUT_MS override", () => {
+test("loadConfig honours BOOP_RUNNER_CALL_TIMEOUT_MS override", () => {
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_OPENCODE_TIMEOUT_MS: "120000",
+    BOOP_RUNNER_CALL_TIMEOUT_MS: "120000",
   });
-  assert.equal(ctx.opencodeTimeoutMs, 120_000);
+  assert.equal(ctx.runnerCallTimeoutMs, 120_000);
 });
 
-test("loadConfig falls back to the default when BOOP_OPENCODE_TIMEOUT_MS is malformed", () => {
+test("loadConfig falls back to the default when BOOP_RUNNER_CALL_TIMEOUT_MS is malformed", () => {
   // loadConfig floors at 1_000 ms (parsePositiveIntWithDefault)
   // so a fat-fingered "0" or "abc" doesn't silently kill the
   // run with a 0 ms timeout.
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_OPENCODE_TIMEOUT_MS: "abc",
+    BOOP_RUNNER_CALL_TIMEOUT_MS: "abc",
   });
-  assert.equal(ctx.opencodeTimeoutMs, 25 * 60 * 1000);
+  assert.equal(ctx.runnerCallTimeoutMs, 25 * 60 * 1000);
 });
 
 test("loadConfig defaults expertTimeoutMs to 15 min (Q1 2026)", () => {
@@ -344,39 +348,135 @@ test("loadConfig honours BOOP_MAX_OUTPUT_TOKENS override", () => {
   assert.equal(ctx.maxOutputTokens, 20_000);
 });
 
-test("loadConfig defaults openrouterMaxRetries to 3 (Q3 2026)", () => {
-  // 3 retries → 4 total attempts. Enough to ride out a
-  // transient in-flight-budget slot without burning the
-  // call's wall-clock budget.
+test("loadConfig defaults openrouterRetryWindowMs to 6 min (BOOP-307)", () => {
+  // 6 min is enough to ride out a transient 402
+  // in_flight_budget_exhausted (OpenRouter has been seen to
+  // return retry-after: 120) without exceeding the 25-min
+  // call ceiling. Operators tighten via
+  // BOOP_OPENROUTER_RETRY_WINDOW_MS.
   const ctx = loadConfig(validEnv);
-  assert.equal(ctx.openrouterMaxRetries, 3);
+  assert.equal(ctx.openrouterRetryWindowMs, 6 * 60 * 1000);
 });
 
-test("loadConfig honours BOOP_OPENROUTER_MAX_RETRIES override (zero = no retries)", () => {
-  // BOOP_OPENROUTER_MAX_RETRIES=0 disables the retry loop.
-  // Useful for tests / smoke checks where the operator wants
-  // a single attempt with no backoff surprises.
+test("loadConfig honours BOOP_OPENROUTER_RETRY_WINDOW_MS override (BOOP-307)", () => {
+  // 0 disables retries entirely (strategy: "none"); a
+  // positive number bounds maxElapsedTime on RequestOptions.retries.
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_OPENROUTER_MAX_RETRIES: "0",
+    BOOP_OPENROUTER_RETRY_WINDOW_MS: "30000",
   });
-  assert.equal(ctx.openrouterMaxRetries, 0);
+  assert.equal(ctx.openrouterRetryWindowMs, 30_000);
 });
 
-test("loadConfig defaults retry backoff bounds (min 500ms, max 120s)", () => {
-  // Floor protects against a server sending retry-after: 0;
-  // ceiling matches OpenRouter's observed upper bound.
-  const ctx = loadConfig(validEnv);
-  assert.equal(ctx.openrouterRetryBackoffMinMs, 500);
-  assert.equal(ctx.openrouterRetryBackoffMaxMs, 120_000);
-});
-
-test("loadConfig honours BOOP_OPENROUTER_RETRY_BACKOFF_* overrides", () => {
+test("loadConfig allows BOOP_OPENROUTER_RETRY_WINDOW_MS=0 to disable retries (BOOP-307)", () => {
+  // Tests / smoke checks want a single attempt with no
+  // backoff surprises.
   const ctx = loadConfig({
     ...validEnv,
-    BOOP_OPENROUTER_RETRY_BACKOFF_MIN_MS: "100",
-    BOOP_OPENROUTER_RETRY_BACKOFF_MAX_MS: "5000",
+    BOOP_OPENROUTER_RETRY_WINDOW_MS: "0",
   });
-  assert.equal(ctx.openrouterRetryBackoffMinMs, 100);
-  assert.equal(ctx.openrouterRetryBackoffMaxMs, 5_000);
+  assert.equal(ctx.openrouterRetryWindowMs, 0);
+});
+
+// --- BOOP-312: provider routing + model fallback arrays -----------------
+
+test("parseCsvList returns [] for empty / unset input", () => {
+  assert.deepEqual(parseCsvList(undefined), []);
+  assert.deepEqual(parseCsvList(""), []);
+  assert.deepEqual(parseCsvList(","), []);
+  assert.deepEqual(parseCsvList("  ,  ,"), []);
+});
+
+test("parseCsvList splits on comma and trims whitespace", () => {
+  assert.deepEqual(parseCsvList("a,b,c"), ["a", "b", "c"]);
+  assert.deepEqual(parseCsvList(" a , b , c "), ["a", "b", "c"]);
+});
+
+test("parseProviderPreferences returns null when every var is unset", () => {
+  assert.equal(parseProviderPreferences({}), null);
+  assert.equal(parseProviderPreferences({ BOOP_OPENROUTER_PROVIDER_SORT: "" }), null);
+});
+
+test("parseProviderPreferences parses a full provider block", () => {
+  const out = parseProviderPreferences({
+    BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax",
+    BOOP_OPENROUTER_PROVIDER_ONLY: "anthropic",
+    BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS: "fp8,int4",
+    BOOP_OPENROUTER_PROVIDER_SORT: "price",
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "true",
+    BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION: "deny",
+  });
+  assert.deepEqual(out?.order, ["anthropic", "minimax"]);
+  assert.deepEqual(out?.only, ["anthropic"]);
+  assert.deepEqual(out?.quantizations, ["fp8", "int4"]);
+  assert.equal(out?.sort, "price");
+  assert.equal(out?.requireParameters, true);
+  assert.equal(out?.dataCollection, "deny");
+});
+
+test("parseProviderPreferences ignores non-true requireParameters", () => {
+  // Only "true" enables the gate. "1" / "yes" / "True" / etc
+  // leave the field unset; requireParameters is an opt-in
+  // (typoing the value silently flips behavior).
+  const out = parseProviderPreferences({
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "1",
+  });
+  assert.equal(out, null);
+});
+
+test("loadConfig defaults openrouterModelFallbacks to [] (BOOP-312)", () => {
+  const ctx = loadConfig(validEnv);
+  assert.deepEqual(ctx.openrouterModelFallbacks, []);
+});
+
+test("loadConfig parses BOOP_OPENROUTER_MODEL_FALLBACKS into openrouterModelFallbacks (BOOP-312)", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_OPENROUTER_MODEL_FALLBACKS:
+      "minimax/minimax-m3,anthropic/claude-sonnet-4.5",
+  });
+  assert.deepEqual(ctx.openrouterModelFallbacks, [
+    "minimax/minimax-m3",
+    "anthropic/claude-sonnet-4.5",
+  ]);
+});
+
+test("loadConfig defaults openrouterProvider to null (BOOP-312)", () => {
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.openrouterProvider, null);
+});
+
+test("loadConfig parses BOOP_OPENROUTER_PROVIDER_* into openrouterProvider (BOOP-312)", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax",
+    BOOP_OPENROUTER_PROVIDER_SORT: "throughput",
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "true",
+  });
+  assert.deepEqual(ctx.openrouterProvider?.order, ["anthropic", "minimax"]);
+  assert.equal(ctx.openrouterProvider?.sort, "throughput");
+  assert.equal(ctx.openrouterProvider?.requireParameters, true);
+});
+
+// --- Meta-review challenge/refine loop knobs -----------------------------
+
+test("loadConfig defaults the challenge loop (validate on, 2 passes)", () => {
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.validateEnabled, true);
+  assert.equal(ctx.metaReviewPasses, 2);
+});
+
+test("loadConfig honours BOOP_VALIDATE_ENABLED=0 (validator off)", () => {
+  const ctx = loadConfig({ ...validEnv, BOOP_VALIDATE_ENABLED: "0" });
+  assert.equal(ctx.validateEnabled, false);
+});
+
+test("loadConfig honours BOOP_META_REVIEW_PASSES (floored at 1)", () => {
+  const ctx = loadConfig({ ...validEnv, BOOP_META_REVIEW_PASSES: "3" });
+  assert.equal(ctx.metaReviewPasses, 3);
+  const floored = loadConfig({
+    ...validEnv,
+    BOOP_META_REVIEW_PASSES: "0",
+  });
+  assert.equal(floored.metaReviewPasses, 1);
 });

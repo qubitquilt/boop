@@ -24,6 +24,7 @@
 
 import { execFile as defaultExecFile } from "node:child_process";
 import { promisify } from "node:util";
+import path from "node:path";
 import type { Ctx, Deps, Finding, PriorFindingStatus } from "../types.ts";
 
 const execFileAsync = promisify(defaultExecFile);
@@ -101,6 +102,161 @@ export async function fetchPriorFindings(
     });
     return [];
   }
+}
+
+// RunIndexRow is one line of the per-PR meta dir's runs.jsonl.
+// Append-only; failed runs are recorded too (flagged), so "what
+// state did the last attempt leave?" is answerable from disk.
+// Single owner of the on-disk contract: the writer
+// (scripts/review.ts appendRunIndex) and every reader consume
+// this shape, so a format change lands in one place.
+export type RunIndexRow = {
+  reviewId: string;
+  headSha: string;
+  startedAt: string;
+  // Empty string on a "started" row (the run hasn't finished).
+  finishedAt: string;
+  model: string;
+  parseFailed: boolean;
+  expertsCompleted: number;
+  expertsFailed: number;
+  // "started"  — appended before the runner starts (a crashed
+  //              run leaves exactly one of these, which is the
+  //              crash evidence: 2026-09-16 retro, action item 3).
+  // "completed" / "failed" — the final row. Omitted on rows
+  // written before the status field existed (back-compat).
+  status?: "started" | "completed" | "failed";
+};
+
+// parseRunIndexRows decodes one runs.jsonl body. Blank lines and
+// lines that don't parse as JSON objects are skipped (best
+// effort — a corrupt tail must not take the index down).
+export function parseRunIndexRows(raw: string): Array<RunIndexRow> {
+  return String(raw)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      try {
+        return JSON.parse(l) as RunIndexRow;
+      } catch {
+        return null;
+      }
+    })
+    .filter((r): r is RunIndexRow => !!r && typeof r === "object");
+}
+
+// findingsLedgerPath is the single owner of the ledger layout:
+//   <prDir>/<headSha>/output/findings.json
+// The writer (scripts/paths.ts reviewRunDirs) derives its output
+// dir from this helper, so a layout move updates the reader and
+// the writer together.
+export function findingsLedgerPath(
+  prDir: string,
+  headSha: string,
+): string {
+  return path.join(prDir, headSha, "output", "findings.json");
+}
+
+// readPriorFindingsFromMetaDir seeds prior findings from the
+// local run index (2026-09-16 retro, action item 1).
+//
+// The receiver's prior-findings endpoint only answers in
+// production (dashboardUrl + dashboardToken + reviewNumber > 1).
+// Local reviews (`bun run review`) set BOOP_REVIEW_NUMBER=1 and
+// have no dashboard, so every local re-review of the same PR
+// logged "skipped (first review)" and re-derived the previous
+// run's findings from scratch — four reviews of one PR produced
+// three independent re-verifications of the same non-issues.
+//
+// The BOOP_HOME convention already keeps a per-PR index:
+//   <prMetaDir>/runs.jsonl          — one row per run
+//   <prMetaDir>/../<headSha>/output/findings.json
+// This reader walks the index newest-first and seeds from the
+// NEWEST prior run with a readable ledger — one ledger, not the
+// union of all of them. Finding ids are per-run positional (the
+// reconciler mints B1/F1… fresh each run), so unioning older
+// ledgers would resurrect findings the newest review dropped or
+// rejected (2026-09-16 review of this PR). Rows at the current
+// head SHA are skipped too (same contract as the script's
+// previousHeadSha filter): a re-run of an unchanged commit must
+// not seed from its own earlier attempt and mark the same
+// findings "still open". Entries without a path are skipped (the
+// classifier needs a file anchor; prose-native info blocks are
+// re-derived each run by design). Best-effort: a missing/corrupt
+// index or ledger degrades to an empty list, never a throw.
+export async function readPriorFindingsFromMetaDir(
+  prMetaDir: string,
+  currentReviewId: string | null | undefined,
+  currentHeadSha: string | null | undefined,
+  fsDep: Deps["fs"],
+  log?: Deps["log"],
+): Promise<PriorFindingInput[]> {
+  if (!prMetaDir || !fsDep || typeof fsDep.readFile !== "function") {
+    return [];
+  }
+  let rows: Array<RunIndexRow> = [];
+  try {
+    const raw = await fsDep.readFile(
+      path.join(prMetaDir, "runs.jsonl"),
+      "utf8",
+    );
+    rows = parseRunIndexRows(String(raw));
+  } catch (err) {
+    log?.("prior-findings", "local index read failed", {
+      dir: prMetaDir,
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return [];
+  }
+  // Newest first. The current run's own row (if the index
+  // already has one from a previous attempt at this SHA) is
+  // excluded so a resume doesn't seed from itself; so is any row
+  // at the current head SHA (same-SHA re-run).
+  rows.sort((a, b) => String(b.startedAt || "").localeCompare(String(a.startedAt || "")));
+  const prDir = path.dirname(prMetaDir);
+  for (const row of rows) {
+    if (!row?.headSha) continue;
+    if (currentReviewId && row.reviewId && row.reviewId === currentReviewId) {
+      continue;
+    }
+    if (currentHeadSha && row.headSha === currentHeadSha) {
+      continue;
+    }
+    const ledgerPath = findingsLedgerPath(prDir, row.headSha);
+    let ledger: { posted?: Array<Record<string, unknown>> } | null = null;
+    try {
+      const raw = await fsDep.readFile(ledgerPath, "utf8");
+      ledger = JSON.parse(String(raw)) as { posted?: Array<Record<string, unknown>> };
+    } catch {
+      // Unreadable ledger (missing or corrupt) is a storage
+      // failure, not a triage decision — keep walking to the
+      // newest READABLE ledger. A readable-but-empty ledger
+      // still wins below: an empty `posted` array is the newest
+      // review's real triage.
+      continue;
+    }
+    const posted = Array.isArray(ledger?.posted) ? ledger!.posted! : [];
+    const seen = new Set<string>();
+    const out: PriorFindingInput[] = [];
+    for (const f of posted) {
+      const id = typeof f.id === "string" ? f.id : "";
+      const fpath = typeof f.path === "string" ? f.path : "";
+      if (!id || !fpath || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        path: fpath,
+        line: typeof f.line === "number" && Number.isInteger(f.line) ? f.line : 0,
+        headline: typeof f.title === "string" ? f.title : id,
+        rationale: typeof f.body === "string" ? f.body.slice(0, 500) : "",
+        severity: typeof f.severity === "string" ? f.severity : "info",
+        lens: typeof f.expert === "string" ? f.expert : "prior-review",
+      });
+    }
+    return out;
+  }
+  return [];
 }
 
 // classifyPriorFindings walks each prior finding and

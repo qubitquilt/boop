@@ -1,6 +1,6 @@
 # The Boop Review Skill
 
-The persona, voice, multi-lens workflow, and output contract for
+The persona, voice, multi-skill workflow, and output contract for
 BoopPr's review. Source of truth: the files in
 `apps/k8s/base/runner-config/skills/boop/`. This page summarizes and
 links.
@@ -15,30 +15,44 @@ See also: [architecture.md](./architecture.md), [product.md](./product.md),
 boop/                                  (orchestrator)
 ├── SKILL.md                           voice, output spec, ID scheme, walkthrough/narrator role
 ├── agents/
-│   ├── review-code-quality.md         lens 1
-│   ├── review-design-pattern.md       lens 2
-│   ├── review-error-handling.md       lens 3
-│   ├── review-readability.md          lens 4
-│   ├── review-solid-principles.md     lens 5
-│   ├── review-test-quality.md         lens 6
-│   ├── review-deep.md                 lens 7
 │   └── ste-polisher.md                dedicated agent: rewrites STE drift in the narrator's draft
+├── review/                            the skill catalog (28 skills, one file each)
+│   ├── _contract.md                   shared contract every skill's system prompt inherits
+│   ├── silent-fallbacks.md            correctness
+│   ├── scenario-walk.md               correctness
+│   ├── unhandled-failures.md          correctness
+│   ├── ...                            (see skill_index.gen.ts for the full list)
+│   └── naming-clarity.md              pattern
 └── resources/
     ├── persona.md                     curated pool of pug flourishes
-    ├── output-format.md               the exact output block the narrator emits
-    └── lens-template.md               shared template every lens is built from
+    └── output-format.md               the exact output block the narrator emits
 ```
 
-The orchestrator drives the multi-expert pipeline
+Each review-skill file carries YAML frontmatter metadata: `name`,
+`description` (one line — this is what the classifier ranks from),
+`effort` (1–3, prompt-emphasis depth), and `bucket`
+(`correctness` or `pattern`, drives the status-comment checklist
+rows). The shared contract (`_contract.md`) carries the tier
+definitions, voice rules, and non-issue requirements every skill
+inherits; the runner prepends it to each dispatched skill's system
+prompt.
+
+The orchestrator drives the multi-skill pipeline
 ([runner.md](./runner.md#prompt-construction-buildboopprompt)):
-one walkthrough call, then N parallel expert calls (one per lens,
-with the lens file as system prompt), then gather / meta-review /
-narrate / ste-lint-mechanical / ste-lint-polisher. The lens files
-are reference material each expert reads individually; they are not
-chained calls in the same LLM thread. The `ste-polisher.md` is a
-specialized agent — it sees only the draft + a violation list and
-is invoked by the runner's polisher sub-stage, not by the
-narrator.
+one walkthrough call, then the classifier ranks the catalog (one
+line per skill), the dispatcher runs the top 3 sequentially (each
+with its skill file as system prompt), then gather / kill-filter
+/ prior-findings / meta-review / narrate / ste-lint-mechanical /
+ste-lint-polisher (plus a local-only pr-narrative stage that
+authors the per-PR grounding narrative). The meta-review stage is
+a challenge → refine loop: the validator issues per-finding
+`confirmed | rejected | revised` verdicts, and findings the
+validator rejects never reach the narrator. The skill files
+are reference material each dispatched skill reads individually;
+they are not chained calls in the same LLM thread. The
+`ste-polisher.md` is a specialized agent — it sees only the draft +
+a violation list and is invoked by the runner's polisher
+sub-stage, not by the narrator.
 
 ## The orchestrator (`SKILL.md`)
 
@@ -46,23 +60,24 @@ The full source:
 [`apps/k8s/base/runner-config/skills/boop/SKILL.md`](../apps/k8s/base/runner-config/skills/boop/SKILL.md).
 Highlights:
 
-### Multi-lens workflow
+### Multi-skill workflow
 
 1. **Read the diff.** Identify every file changed and the lines added or
    modified. Note base + head SHAs; line numbers in the output refer to
    the file *after* the diff is applied (right-hand side of GitHub's
    diff view).
-2. **Walk each lens** in order. For each, apply its checklist to the
-   diff. Capture findings with the tier definitions and ID scheme.
-3. **Synthesize.** Deduplicate across lenses. Calibrate tier. Prune to 3-8
-   inline comments. Number globally in tier order.
+2. **Walk the dispatched skills.** Each dispatched skill applies its
+   checklist to the diff and captures findings with the tier
+   definitions and ID scheme.
+3. **Synthesize.** Deduplicate across skills. Calibrate tier. Prune to
+   3-8 inline comments. Number globally in tier order.
 4. **Output.** Emit the `=== SUMMARY === … === INLINE COMMENTS === …
    === END ===` block.
 
-In the multi-expert pipeline the orchestrator runs as the
+In the multi-skill pipeline the orchestrator runs as the
 **narrator** at the end (the SKILL.md you see is post-QUB-95).
-The lens walks happen as parallel LLM calls earlier in the
-pipeline (one LLM call per lens), then the narrator reads the
+The skill passes happen as sequential LLM calls earlier in the
+pipeline (up to 3 dispatched skills), then the narrator reads the
 gathered findings and synthesizes. The shape of the output the
 narrator emits is unchanged from the single-call path so the
 runner's parser does not care how the LLM calls were arranged.
@@ -114,8 +129,11 @@ human-in-the-loop edit. The voice contract enforces:
   opener, or as a closing emote on the line after
   `Approving | Changes requested | Commented`. Never in inline
   comment bodies, never stacked, never on a one-line summary
-  where it would be noise. The emote format is `*wags tail*`
-  (asterisks, not 🐾).
+  where it would be noise. The emote format is   `*wags tail*`
+  (asterisks, not 🐾). When `BOOP_PERSONA_JSON` is set, a tenant
+  persona document (`{name, voice, signature, vocabulary,
+  sample_lines}`) replaces the mounted persona.md in the
+  narrator's persona block.
 
 ### Polish (delegated to the runner's STE polisher)
 
@@ -202,117 +220,89 @@ that too.
 ### Inline comment format
 
 ```
-path/to/file.ext:LINE: <comment body>
+<ID>: path/to/file.ext:LINE: <comment body>
 ```
 
-One per line. The runner parses this strictly. `LINE` is a positive
+One per line. `ID` is the finding's ID from the Findings table
+(e.g. `B1`) — the SKILL.md mandates the ID prefix and the parser
+prefers it (`parser.ts` tries the id-prefixed shape first); the
+legacy `path/to/file.ext:LINE: <body>` form is still accepted for
+older models. `LINE` is a positive
 integer referring to the file *after* the diff is applied.
 
-## The seven lenses
+## The skill catalog
 
-Each lens has the same structure: Role, Voice layer, Tier Definitions,
-Analysis Checklist, Unable to Verify, Lens-specific Non-Issues. Tier
-criteria are the same as the orchestrator; each lens adds its own
-**Decide** field (Change now / Defer / Leave as-is) on every finding.
+The catalog lives in
+[`apps/k8s/base/runner-config/skills/boop/review/`](../apps/k8s/base/runner-config/skills/boop/review/).
+One markdown file per skill; the generated index
+[`apps/runner/src/lib/experts/skill_index.gen.ts`](../apps/runner/src/lib/experts/skill_index.gen.ts)
+is the machine-readable list (name, description, effort, bucket).
 
-### 1. Code quality
-File: [`review-code-quality.md`](../apps/k8s/base/runner-config/skills/boop/agents/review-code-quality.md)
+**Selection.** The classifier sees the full menu (one line per
+skill: name, effort, description) and ranks the skills this PR
+cannot be reviewed without; the dispatcher runs the top 3. Effort
+is prompt emphasis ("spend proportional depth"), not a hard cap.
 
-Focus: complexity, coupling, cohesion, LOC. Checklists: cyclomatic
-complexity (>10 only when it makes correctness hard to reason about),
-cognitive complexity, function length (>50 LOC only when length is
-hiding intent), file/class size (>300 / >500 LOC when size causes
-unrelated concerns to live together), coupling (business logic
-instantiating infrastructure directly), cohesion (`utils` / `helpers`
-modules that keep growing).
+Two tenant overrides reshape the panel: `BOOP_DEFAULT_SKILL_SET_JSON`
+replaces the classifier's pick wholesale — no top-3 cap, an
+explicit tenant spend decision (unknown names are dropped with a
+log line, not a failure) — and `BOOP_CUSTOM_SKILLS_JSON` skills
+(`[{name, prompt}]`) join the panel, registered at boot via
+`deps.expertOverrides` (tenant intent beats a same-named catalog
+entry).
 
-### 2. Design pattern
-File: [`review-design-pattern.md`](../apps/k8s/base/runner-config/skills/boop/agents/review-design-pattern.md)
+**Correctness bucket** (drives the status-comment "Correctness /
+safety / surface area review" row):
 
-Focus: structural choices that create real friction. Checklists: object
-creation (`new ConcreteService()` scattered through business logic),
-third-party / infrastructure boundaries, conditional dispatch (switch
-selecting by type/string), cross-module communication (modules reaching
-into each other's internals), data flow (raw DB/ORM models returned to
-the API layer), missing structure (only when absence is causing a real
-problem).
+| Skill | Effort | Focus |
+|---|---|---|
+| `scenario-walk` | 3 | One realistic end-to-end trace: inputs → output → failure modes |
+| `threading-cancellation` | 3 | Unbounded waits, blocking shutdown, missing cancellation, races |
+| `coupled-invariants` | 2 | Invariants no single function verifies, no test asserts |
+| `coupled-constants` | 2 | Magic-number dependency graphs, unbound cross-module fields |
+| `silent-fallbacks` | 2 | Fallbacks that re-introduce the pre-fix bug shape (Blocking by default) |
+| `unhandled-failures` | 2 | Async without handling, swallowed errors, fire-and-forget |
+| `assertion-intent` | 2 | "Would this test still pass if the fix were reverted?" |
+| `test-gap-taxonomy` | 2 | Missing / Mis-shaped / Weak-boundary coverage gaps |
+| `composition-tests` | 2 | Pipeline + invariant tests the unit tests cannot cover |
+| `regex-literals` | 1 | Greedy/lazy mistakes, missing flags, unbalanced groups |
+| `error-categorization` | 1 | Wrong status codes for known conditions |
+| `error-info-hygiene` | 1 | Stack traces / internals leaked; actionable messages |
+| `recovery-resilience` | 1 | Retries, circuit breakers, SIGTERM handling |
+| `conditional-test-absence` | 1 | importorskip / skipif / todo gates hiding unverified paths |
 
-### 3. Error handling
-File: [`review-error-handling.md`](../apps/k8s/base/runner-config/skills/boop/agents/review-error-handling.md)
+**Pattern bucket** (drives the "Pattern + hierarchy check" row):
 
-Focus: error paths, async safety, failure recovery, error information
-hygiene. Checklists: unhandled failure paths, error categorization
-(wrong status codes — see the canonical mapping table), error info
-hygiene (stack traces, internal paths, internal messages in
-user-facing responses), async/concurrency (Promise.all missing catch,
-fire-and-forget), recovery/resilience (retry on known-transient
-external calls, SIGTERM handling), and the **silent fallback
-bug-shape check** — every `?? defaultValue`, `|| fallback`, `catch {
-return old }` is audited for whether it re-introduces the same bug
-shape under realistic input. A fallback that returns the same value as
-the pre-fix path is **Blocking by default**.
+| Skill | Effort | Focus |
+|---|---|---|
+| `api-surface` | 2 | Naming, shape, and surface-area choices a consumer would trip on |
+| `dependency-testability` | 2 | `new` in business logic, concrete imports, DI consistency |
+| `infra-boundaries` | 2 | Vendor calls leaking into business logic |
+| `cross-module-coupling` | 2 | Internals reach-in, raw ORM models to the edge |
+| `factory-closure-capture` | 2 | Captured values silently shadowing forwarded arguments |
+| `mixed-responsibilities` | 2 | Modules doing "X and Y" |
+| `complexity-hotspots` | 2 | Complexity flagged only where it obscures intent or hides bugs |
+| `conditional-dispatch` | 1 | Switch-on-type dispatch whose growth costs multiple files |
+| `substitutability` | 1 | Behavior-changing overrides, instanceof workarounds |
+| `module-cohesion` | 1 | Grab-bag modules; cohesion of the changed file |
+| `naming-clarity` | 1 | Names that fail to communicate intent (misread-framed) |
+| `naming-consistency` | 1 | Case mixing, domain-term drift, abbreviation inconsistency |
+| `magic-values` | 1 | Unexplained literals where a named constant would carry intent |
+| `clarity-patterns` | 1 | Boolean tangles, nested ternaries, what-vs-why comments, signatures |
 
-### 4. Readability
-File: [`review-readability.md`](../apps/k8s/base/runner-config/skills/boop/agents/review-readability.md)
-
-Focus: naming, clarity, magic values, function signatures. Checklists:
-intent clarity (do names communicate what they hold, not just type?),
-consistency (camel/snake mix, domain terminology, abbreviations), magic
-values (only flag if the purpose is not obvious from context), clarity
-patterns (boolean expressions, ternaries, "what" vs "why" comments),
-function signatures (>3 parameters, boolean flag parameters, return
-shape obvious from name). **Most readability findings are Optional**;
-a misleading name that could cause a bug is the only Blocking case.
-
-### 5. SOLID principles
-File: [`review-solid-principles.md`](../apps/k8s/base/runner-config/skills/boop/agents/review-solid-principles.md)
-
-Focus: coupling, extensibility, dependency structure — practical
-friction, not principle compliance. **Does not name SOLID by default.**
-Checklists: mixed responsibilities (one module/class/function doing
-"X and Y" — only flag if the concerns are diverging or about to), hard
-dispatch (switch selecting by type, requires editing this block plus
-others), inheritance & substitutability (subclasses throwing where
-base returns, instanceof workarounds), interface scope (unimplemented
-methods, broad imports), dependency structure (`new` inside business
-logic, concrete imports, DI consistency).
-
-### 6. Test quality
-File: [`review-test-quality.md`](../apps/k8s/base/runner-config/skills/boop/agents/review-test-quality.md)
-
-Focus: "looks-green-but-isn't" tests. Checklists:
-
-1. **Audit test assertions against name and intent.** The canonical
-   review move: "this test would still pass if the fix were reverted."
-   If yes, the test does not protect the regression. Blocking.
-2. **Categorize test gaps** (Missing / Mis-shaped / Weak-boundary).
-   Mis-shaped is the dangerous one — a test that *looks* like
-   coverage but isn't. When a ticket names a specific payload, the
-   regression test must construct that artifact, not a synthetic easier
-   version.
-3. **Audit function composition.** Per-function tests verify each piece
-   works; composition tests verify they work together. Coupled
-   invariants (e.g. `f(x) + g(x) === 0` when both can return 0) that
-   no per-function test would catch.
-4. **Silent fallback bug-shape check** (same as lens 3; both lenses
-   flag the same concern, synthesis merges into one ID).
-
-### 7. Deep
-File: [`review-deep.md`](../apps/k8s/base/runner-config/skills/boop/agents/review-deep.md)
-
-Focus: end-to-end walkthrough, not pattern compliance. The lens
-scheduled alongside the others, not a fallback. The six specialized
-lenses can read a PR and all miss a geometric Y-overlap bug because
-none of them look at the output. This lens looks at the output.
-
-Walkthrough protocol: identify the output (image, persisted record, user
-state, transformation pipeline). Build the magic-number dependency
-graph (UI/visual: physical-unit pairs that must stay consistent but
-have no shared constant; data pipeline: field set in one module and
-consumed in another with no schema binding). Walk a realistic
-end-to-end scenario (the one the ticket describes). Look for coupled
-invariants across modules that no single function verifies. Same
-silent fallback bug-shape check as lenses 3 and 6.
+The concerns of the retired broad lenses map onto the catalog:
+code-quality → `complexity-hotspots` + `module-cohesion`;
+design-pattern → `conditional-dispatch` + `cross-module-coupling` +
+`factory-closure-capture` + `infra-boundaries`; error-handling →
+`unhandled-failures` + `error-categorization` + `error-info-hygiene`
++ `threading-cancellation` + `recovery-resilience`; readability →
+`naming-clarity` + `naming-consistency` + `magic-values` +
+`clarity-patterns`; SOLID → `mixed-responsibilities` +
+`substitutability` + `dependency-testability`; test-quality →
+`assertion-intent` + `test-gap-taxonomy` + `composition-tests` +
+`conditional-test-absence`; deep → `scenario-walk` +
+`coupled-invariants` + `coupled-constants` + `silent-fallbacks` +
+`regex-literals`.
 
 ## Editing the skill
 
@@ -320,42 +310,34 @@ The skill lives in `apps/k8s/base/runner-config/skills/boop/`. Edits
 require a ConfigMap regeneration, which ArgoCD applies on the next
 sync. **No image rebuild required.**
 
-To add a new lens:
+To add a new skill:
 
 1. Drop the file in
-   `apps/k8s/base/runner-config/skills/boop/agents/review-<name>.md`
-   (use `resources/lens-template.md` as the starting structure).
-2. Add a `configMapGenerator.files` entry in
-   `apps/k8s/base/kustomization.yaml` using the `key=path` form so the
-   directory structure is preserved on mount:
-   ```yaml
-   - skill-boop-agent-<name>=runner-config/skills/boop/agents/review-<name>.md
+   `apps/k8s/base/runner-config/skills/boop/review/<name>.md` with
+   YAML frontmatter (`name`, `description`, `effort`, `bucket`) and
+   the checklist body. The shared contract in `review/_contract.md`
+   is prepended automatically; do not duplicate the tier table.
+2. Regenerate the catalogs:
+   ```sh
+   cd apps/runner && bun scripts/gen-skill-index.ts
    ```
-3. Add a matching `items` entry in
-   `apps/receiver/internal/webhook/job-template.yaml`:
-   ```yaml
-   - key: skill-boop-agent-<name>
-     path: skills/boop/agents/review-<name>.md
-   ```
-4. Add the lens to `LENS_FILES` in
-   `apps/runner/src/lib/config.ts`:
-   ```js
-   "agents/review-<name>.md",
-   ```
-5. Add the lens to the orchestrator's table in `SKILL.md` (the
-   "Multi-Lens Workflow" step 2 table).
-6. Commit + push. ArgoCD syncs the ConfigMap; the next PR review uses
-   the new lens.
+   This rewrites `src/lib/experts/skill_index.gen.ts`, the
+   kustomization `files` block, and the receiver's
+   `skillvolumes_gen.go` in one pass. A test fails CI if the index
+   drifts from the directory.
+3. Commit + push. ArgoCD syncs the ConfigMap; the next PR review
+   uses the new skill. The classifier picks it up from the menu
+   automatically — no dispatcher change needed.
 
-If you only edited an existing file, steps 1-5 are skipped; the file
-contents are repacked into the ConfigMap on the next sync.
+If you only edited an existing skill's body, step 2 is skipped; the
+file contents are repacked into the ConfigMap on the next sync.
 
 To add a new resource (e.g. a new curated phrasing pool):
 
 1. Drop the file in
    `apps/k8s/base/runner-config/skills/boop/resources/<name>.md`.
 2. Add the `configMapGenerator.files` and Job-template `items`
-   entries (same `key=path` form as for lenses).
+   entries (same `key=path` form as for skills).
 3. Reference it from `SKILL.md` so the narrator knows to pull from it.
 
 The ConfigMap has a 1 MB hard cap (etcd). If you outgrow it, swap to a

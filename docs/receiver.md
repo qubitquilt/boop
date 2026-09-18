@@ -10,7 +10,9 @@ See also: [README](../apps/receiver/README.md), [architecture](./architecture.md
 1. Verify the `X-Hub-Signature-256` HMAC on every request.
 2. Filter to `pull_request` events with reviewable actions and to
    `issue_comment` events that ask for a review with `@BoopPr review`.
-3. Dedupe by head SHA — re-deliveries for the same head are no-ops.
+3. Dedupe two ways — by GitHub delivery ID (1h FIFO ring) and by head
+   SHA via the K8s Job API — so re-deliveries and duplicate heads are
+   no-ops.
 4. Post a 🐾 status comment on the PR (PATCHed later by the runner).
 5. Submit a K8s Job that runs `boop-runner` against the PR head.
 6. Number every review (`#1`, `#2`, …) so re-reviews get their own header
@@ -20,44 +22,77 @@ See also: [README](../apps/receiver/README.md), [architecture](./architecture.md
 
 ```
 apps/receiver/
-├── cmd/receiver/main.go          # entrypoint, config wiring, HTTP server
+├── cmd/receiver/main.go          # entrypoint, boot checks, homelab seed, HTTP server
 ├── internal/
-│   ├── webhook/
-│   │   ├── handler.go            # HTTP handler, event dispatch, dedup, Job submit
-│   │   ├── reviews.go            # GET /api/reviews: list + group + JSON
-│   │   ├── kube.go               # in-cluster / KUBECONFIG client
-│   │   ├── template.go           # //go:embed wrapper for the Job template
-│   │   ├── job-template.yaml     # the embedded template (live, used at runtime)
-│   │   ├── handler_test.go       # buildJobName, shortSHA, renderJobTemplate, dup reply
-│   │   ├── reviews_test.go       # collectReviews, reviewFromJob, ListReviews (fake clientset)
-│   │   └── verify_test.go        # HMAC verify, isReviewableAction, requestsReview regex
-│   └── github/
-│       ├── manager.go             # App creds, per-installation Client cache, App JWT mint
-│       ├── client.go              # Per-installation Client, installation-token cache,
-│       │                         #   PR fetch, post/edit comment, react, count prior reviews
-│       └── review_header_test.go # ReviewSummaryHeader + IsBoopReviewSummary regex
-├── go.mod                        # go 1.23
-├── Dockerfile                    # distroless/static, CGO=0
+│   ├── auth/                     # BOOP-250: OAuth login/callback, session JWTs, RBAC middleware
+│   │   ├── oauth.go              # login + callback, CSRF nonce, boop_session cookie
+│   │   ├── session.go            # HS256 mint/verify, 24h TTL, refresh-on-use <6h, jti revocation
+│   │   ├── logout.go             # POST /auth/logout
+│   │   └── middleware.go         # RequireSession / RequireTenantRole / RequirePlatformAdmin
+│   ├── kms/                      # BOOP-212: envelope-encryption boundary (noop provider today)
+│   │   └── envelope.go           # Encrypt/Decrypt provider contract
+│   ├── artifacts/                # BOOP-221: presign request/response helpers + artifact kinds
+│   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
+│   ├── dashboard/                # operator HTML dashboard (/dashboard/*, token-gated)
+│   ├── store/                    # SQLite data layer (schema v15, 18 tables)
+│   │   ├── migrations.go         # v1..v15 DDL
+│   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
+│   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
+│   │   ├── tokens.go, feedback.go, reports.go, tracked_prs.go, retention.go, backup.go …
+│   ├── github/                   # App creds, per-installation Client cache, App JWT mint
+│   │   ├── manager.go            # AppConfig, installation-token cache
+│   │   └── client.go             # PR fetch, post/edit comment, react, CountPriorReviews
+│   └── webhook/
+│       ├── handler.go            # webhook pipeline: slug resolve, HMAC, dispatch, Job submit
+│       ├── jobbuilder.go         # BOOP-231: builds the review Job in Go (no go:embed template)
+│       ├── installation.go       # BOOP-241: installation/installation_repositories onboarding
+│       ├── lease.go              # BOOP-216: per-tenant-repo Lease acquire/release
+│       ├── onboarding.go         # BOOP-214: PVC + Lease + init Job provisioning
+│       ├── k8s_reconcile.go      # terminal-Job pass: failure_class, Lease release, MarkOrphanedRuns
+│       ├── router_controller.go  # BOOP-240: Traefik IngressRoute controller (boop-webhook-<slug>)
+│       ├── tenant_api.go, artifacts.go, dashboard*.go, reviews.go, kube.go, metrics.go …
+│       └── *_test.go
+├── go.mod                        # go 1.26.0
+├── Dockerfile                    # golang:1.26-alpine builder, distroless/static, CGO=0
 └── Makefile                      # build / test / vet / docker
 ```
 
-The `apps/k8s/base/job-template.yaml` file is a stale legacy copy; the
-live template the receiver renders is the embedded one
-(`internal/webhook/job-template.yaml`). Always edit the embedded one.
+There is no `job-template.yaml` and no `go:embed`. `jobbuilder.go`
+builds the K8s Job object in Go per request (BOOP-231); per-tenant
+variation (PriorityClass, resources, deadline) is data, not template
+placeholders.
 
 ## HTTP API
 
-| Method | Path                              | Purpose                                                                |
-|--------|-----------------------------------|------------------------------------------------------------------------|
-| POST   | `/webhook`                        | GitHub webhook entry point. Always returns 202 (ack) or 4xx/5xx.        |
-| GET    | `/health`                         | Liveness/readiness. Returns `200 ok`. Used by the K8s probes.           |
-| GET    | `/api/reviews`                    | Snapshot of boop review Jobs in `TARGET_NAMESPACE`. See below.         |
-| GET    | `/api/installations`              | Cached list of GitHub App installations (refreshed every 5 min).       |
-| GET    | `/api/runs`                       | Paginated, filterable run history. The data layer primary read.     |
-| GET    | `/api/runs/{id}`                  | Single run by id (point lookup). Returns `RunWithTelemetry`.        |
-| GET    | `/api/stats`                      | Time-series + per-repo + per-model rollups for the dashboard.         |
-| POST   | `/api/runs/{id}/telemetry`        | Runner posts final token + cost. Requires `X-BOOP-Runner-Token`.       |
-| POST   | `/api/runs/{id}/status`           | Runner posts lifecycle transitions. Requires `X-BOOP-Runner-Token`.    |
+Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
+
+| Group | Method | Path | Purpose |
+|---|---|---|---|
+| Webhook | POST | `/webhook/{slug}` | Per-tenant GitHub webhook. HMAC verified against the tenant's KMS-decrypted secret. |
+| Webhook | POST | `/webhook/legacy` | Legacy single-App path for the migration window (`BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1`). A bare `/webhook` is a 404 (main.go:344-356). |
+| Health | GET | `/health` | Liveness/readiness. Returns `200 ok`. Used by the K8s probes. |
+| Health | GET | `/metrics` | Prometheus metrics. |
+| Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. |
+| Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
+| Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims; tenants from the session's mint-time claim (live membership lookup tracked in BOOP-328). |
+| Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
+| Admin (BOOP-251) | GET | `/api/admin/metrics` | Platform-admin gated. |
+| Onboarding | POST | `/api/admin/tenants/{id}/repos`, `/api/internal/onboarding/{tenant}/{owner}/{name}/complete` | BOOP-214 provisioning + the init Job's completion callback. Per-Job token gated. |
+| Legacy reads | GET | `/api/reviews`, `/api/installations`, `/api/runs`, `/api/runs/{id}`, `/api/stats` | Data-layer reads (Accept: application/json enforced). |
+| Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). |
+| Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. The rerun POST is the one endpoint gated by the legacy `RUNNER_TOKEN`. |
+| Dashboard | GET/POST | `/dashboard/*` | Operator HTML UI. `BOOP_DASHBOARD_TOKEN` gated; disabled (401) when unset. |
+
+Note: the `/api/admin/` prefix spans two auth models —
+`/api/admin/metrics` wants a dashboard session holding
+platform-admin, while `/api/admin/tenants/{id}/repos` wants the
+per-Job HMAC token (BOOP-214). The prefix alone doesn't tell a
+caller which gate applies; migrating the repos route onto the RBAC
+gate is a known follow-up.
+
+See [BOOP-240](#webhook-routing-slug--legacy-boop-240) and
+[BOOP-250](#session-auth-boop-250) below for the routing and identity
+layers.
 
 Ack body shape (always JSON, status 202):
 
@@ -70,7 +105,9 @@ Ack body shape (always JSON, status 202):
 }
 ```
 
-`status` is one of: `accepted`, `duplicate`, `ignored`. The
+`status` is one of: `accepted`, `duplicate`, `ignored`, or a
+rate-limit reason (`tenant_paused` / `daily_cap` — see
+[BOOP-231](#daily-cap--priorityclass-boop-231)). The
 `X-GitHub-Delivery` ID is logged for every event so GitHub's redelivery
 tool can be cross-referenced.
 
@@ -143,23 +180,42 @@ survives receiver restarts. Schema is auto-migrated on open. WAL
 journal mode + 5s busy timeout so the dashboard's reads and the
 receiver's writes do not block each other.
 
-Schema:
+Schema v15 (auto-migrated on open). 18 tables:
 
 | Table | Purpose |
 |---|---|
-| `runs` | One row per review. Captures owner, repo, PR number, head SHA, status, timing, error. Indexed on `started_at` (DESC), `(owner, repo, started_at)`, and `installation_id` for the dashboard's hot queries. |
-| `telemetry` | One row per run, written by the runner's POST at the end. Token usage (input/output/reasoning/cache.read/cache.write) and cost in USD. |
+| `runs` | One row per review. Owner, repo, PR number, head SHA, status, timing, error, failure_class. |
+| `telemetry` | Token usage (input/output/reasoning/cache.read/cache.write) + cost in USD, written by the runner's POST at the end. |
 | `installations` | The GitHub App installation list, refreshed by a background poller. |
+| `run_stages` | Per-stage waterfall rows, receiver-stamped. |
+| `refunds` | Cost rollback records for failed billed runs. |
+| `lens_telemetry` | Per-lens rows (the "lens is the row grain" rule). |
+| `audit_events` | BOOP-251/QUB-113 audit ledger (HMAC pass/fail, admin actions, reruns). |
+| `findings` | Per-finding telemetry for precision@k. |
+| `reactions` | Per-finding author reactions. |
+| `bot_findings` | Other bots' findings for the cross-bot reconcile. |
+| `tenant_memberships` | (tenant, GitHub user, role) rows backing the RBAC middleware. |
+| `tenant_dashboard_tokens` | Legacy dashboard token rows. |
+| `tenants` | Tenant rows: plan, KMS-encrypted webhook secret, priority class, quotas, pause flag. |
+| `tenant_repos` | Onboarded repos: PVC/Lease names, onboarding_state. |
+| `artifacts` | BOOP-221 artifact index (kind, key, retention). |
+| `tenant_config` | BOOP-273 per-tenant review config (persona, models, resources). |
+| `review_feedback` | Author feedback rows (BOOP-274). |
+| `tracked_prs` | BOOP-272 PR feed; one row per tracked PR per tenant. |
 
 ### Endpoints
 
 `/api/installations`, `/api/runs`, and `/api/stats` are read-only
 and share the same auth story as `/api/reviews` (intended for
-in-cluster use; front with auth at the Ingress). The two POST
-endpoints (`/api/runs/{id}/telemetry` and `/api/runs/{id}/status`)
-require the `X-BOOP-Runner-Token` header, value matching the
-`RUNNER_TOKEN` env var (which propagates to the runner as
-`BOOP_DASHBOARD_TOKEN`).
+in-cluster use; front with auth at the Ingress). The runner
+instrumentation POSTs require the `X-BOOP-Runner-Token` header —
+a per-Job HMAC token minted from `BOOP_JOB_TOKEN_SECRET` and
+scoped to the Job name plus an expiry (deadline + grace;
+`dashboard.go mintJobToken`). The legacy `RUNNER_TOKEN` now
+gates only `POST /api/runs/{id}/rerun`; in the manifests it
+doubles as `BOOP_DASHBOARD_TOKEN` for the `/dashboard/*` gate
+(`apps/k8s/base/deployment.yaml` points both env vars at the
+`RUNNER_TOKEN` Secret key).
 
 | Endpoint | Purpose |
 |---|---|
@@ -178,22 +234,45 @@ webhook path and `/api/reviews` are unaffected.
 
 ## Configuration
 
-Read from env vars at startup. All required. See
-[secrets.md](./secrets.md) for sourcing.
+Read from env vars at startup. See [secrets.md](./secrets.md) for
+sourcing. The receiver exits(1) at boot when a required var is
+missing (main.go:202-216).
 
-| Var | Required | Default | Purpose |
-|---|---|---|---|
-| `WEBHOOK_SECRET` | yes | — | HMAC secret for `X-Hub-Signature-256`. Must match the GitHub App webhook config. |
-| `GITHUB_APP_ID` | yes | — | App ID (integer). |
-| `GITHUB_APP_PRIVATE_KEY` | yes | — | PEM-encoded PKCS#1 RSA key. |
-| `PORT` | no | `8080` | HTTP listen port. |
-| `JOB_IMAGE` | no | `ghcr.io/michaelruelas/boop-runner:latest` | Image the receiver submits in Job pods. In-cluster the `apps/k8s/base/config.yaml` overrides to `ghcr.io/qubitquilt/boop-runner:stable`. |
-| `TARGET_NAMESPACE` | no | `dev-tools` | Namespace to submit Jobs into. |
-| `BOT_LOGIN` | no | (empty) | If set, the receiver drops `issue_comment` events from this sender (skips self-mentions). Empty disables. |
-| `LOG_LEVEL` | no | `info` | One of `debug`, `info`, `warn`, `error`. JSON to stdout. |
-| `DB_PATH` | no | `/data/boop.db` | SQLite file for the data layer. Empty disables the data layer (the new endpoints return 503; the webhook path is unaffected). |
-| `RUNNER_TOKEN` | no | (empty) | Shared secret for the runner's POST endpoints. Empty rejects every runner POST. Propagated to the runner as `BOOP_DASHBOARD_TOKEN`. |
-| `OPENROUTER_MODEL` | no | (empty) | Model id forwarded to every review Job as `OPENROUTER_MODEL`. The runner reads it and calls the OpenRouter SDK with it. Empty triggers a loud startup Warn and the runner's "OPENROUTER_MODEL is unset or empty" throw on the first review; pin to a concrete id (e.g. `minimax/minimax-m3`) so reviews actually run. |
+### Required at boot
+
+| Var | Purpose |
+|---|---|
+| `WEBHOOK_SECRET` | HMAC secret for the legacy path + migration-window fallback. Must match the GitHub App webhook config. |
+| `GITHUB_APP_ID` | App ID (non-zero integer). |
+| `GITHUB_APP_PRIVATE_KEY` | PEM-encoded PKCS#1 RSA key. |
+| `BOOP_JOB_TOKEN_SECRET` | Per-Job HMAC secret (BOOP-213). Empty secret would 401 every runner POST. |
+| `BOOP_SESSION_JWT_SECRET` | HS256 secret for session JWTs (BOOP-241/250). NOTE: not yet wired into any manifest — see [secrets.md](./secrets.md). |
+
+### Optional
+
+| Var | Default | Purpose |
+|---|---|---|
+| `PORT` | `8080` | HTTP listen port. |
+| `JOB_IMAGE` | `ghcr.io/qubitquilt/boop-runner:stable` | Image the receiver submits in Job pods. In-cluster `apps/k8s/base/config.yaml` pins a `@sha256:` digest. |
+| `TARGET_NAMESPACE` | `dev-tools` | Namespace to submit Jobs into. |
+| `BOT_LOGIN` | (empty) | Drops `issue_comment` events from this sender. |
+| `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error`. JSON to stdout. |
+| `DB_PATH` | `/data/boop.db` | SQLite file for the data layer. Empty disables it (data endpoints 503). |
+| `RUNNER_TOKEN` | (empty) | Gates `POST /api/runs/{id}/rerun` only (BOOP-213). |
+| `BOOP_PLATFORM_ADMIN_IDS` | (empty) | Comma-separated GitHub user IDs stamped with the `platform_admin` claim. Unset = `/api/admin/*` 403s everyone (warned at boot). |
+| `PUBLIC_API_URL` | (unset) | Advertised public surface; logged at startup. Unset = in-cluster only. |
+| `BOOP_KMS_PROVIDER` | `noop` | KMS provider. `noop` is the only supported value today — tenant webhook secrets are stored as plaintext. |
+| `BOOP_KEEP_LEGACY_WEBHOOK_SECRET` | (off) | `=1` keeps the legacy `WEBHOOK_SECRET` fallback for unknown tenants. Flip off after the homelab seed has run. |
+| `RUSTFS_ENDPOINT` / `RUSTFS_BUCKET` / `RUSTFS_BUCKET_RETENTION_DAYS` | `http://rustfs.rustfs.svc.cluster.local:9000` / `boop-artifacts` / `90` | BOOP-220 artifact store. |
+| `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | (empty) | BOOP-221 refuses to presign until both are set (503 on the artifacts endpoints). |
+| `BOOP_HOMELAB_TENANT_ID` (+ `_INSTALLATION_ID`, `_DISPLAY_NAME`, `_PLAN`, `_PRIORITY_CLASS`) | (empty) | Seed the homelab tenant on a fresh DB; skipped when the tenants table is non-empty. |
+| `OPENROUTER_MODEL` | (empty) | Forwarded to every review Job. Empty = loud Warn + the runner's sniff-gate throw. |
+| `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES` | (empty) | App identity forwarded to the runner for OpenRouter attribution headers. |
+| `BOOP_USE_OPENROUTER_SDK` | `0` | Legacy SDK flag; the runner is SDK-only. |
+| `DB_RETENTION` / `DB_CLEANUP_INTERVAL` / `DB_VACUUM_INTERVAL` | store defaults | QUB-101 retention knobs (Go durations). |
+| `BACKUP_DIR` / `BACKUP_EVERY` / `BACKUP_KEEP` | `/backups` / store default / store default | QUB-101 backup loop; empty dir disables. |
+| `RECONCILER_INTERVAL` | store default | QUB-108 Job reconciler cadence. |
+| `INGRESS_ROUTE_INTERVAL` | 30s | BOOP-240 IngressRoute controller cadence. |
 
 ## Event handling
 
@@ -249,35 +328,48 @@ The Job name encodes the head SHA. The K8s API is the source of truth for
 This runs **before** posting the status comment. A duplicate delivery
 must not leave a stranded 👀.
 
-## Job template (the embedded one)
+## Review Job (`jobbuilder.go`)
 
-`apps/receiver/internal/webhook/job-template.yaml` is the live Job
-manifest rendered per request. Placeholders are `__OWNER__`, `__REPO__`,
-`__NUMBER__`, `__SHA__`, `__SHA7__`, `__BASE_REF__`, `__IMAGE__`,
-`__STATUS_COMMENT_ID__`, `__REACTION_COMMENT_ID__`, `__REVIEW_NUMBER__`.
-Double-underscore form survives prettier without being rewritten as
-JSX-style braces.
-
-The template wires:
+There is no YAML template. `internal/webhook/jobbuilder.go` builds
+the Job object in Go per request (BOOP-231); per-tenant variation
+is data, not `__PLACEHOLDER__` substitution. What a review Job
+carries:
 
 - **Env:** `PR_OWNER`, `PR_REPO`, `PR_NUMBER`, `PR_HEAD_SHA`,
-  `PR_BASE_REF` (from the PR payload); `GITHUB_APP_ID`,
-  `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`,
-  `OPENROUTER_API_KEY` (from `boop-secrets`); `BOOP_STATUS_COMMENT_ID`,
-  `BOOP_REACTION_COMMENT_ID`, `BOOP_REVIEW_NUMBER` (from the request);
-  `BOOP_SKIP_SKILL=0` (debug-only escape hatch).
-- **Volume mount:** `boop-runner-config` ConfigMap at
-  `/home/opencode/.config/opencode` (read-only).
-- **Security context:** `runAsUser=1000`, `runAsNonRoot=true`,
-  `fsGroup=1000`. Matches the `ubuntu` user baked into the runner image.
-- **Resource requests/limits:** 1 CPU / 2 GiB → 4 CPU / 6 GiB.
-- **Lifecycle:** `backoffLimit=1`, `activeDeadlineSeconds=1800`,
-  `ttlSecondsAfterFinished=3600`, `restartPolicy=Never`.
-
-The template's `items` list in the volume must stay in lockstep with
-`apps/k8s/base/kustomization.yaml` `configMapGenerator.files` and the
-`apps/k8s/base/runner-config/` directory. Adding a new lens requires all
-three updates.
+  `PR_BASE_REF`, `PR_PREVIOUS_HEAD_SHA` (from the PR payload);
+  `GITHUB_APP_ID` (from `boop-secrets`);
+  `GITHUB_APP_INSTALLATION_ID` (forwarded to the runner, not read
+  by the receiver); `BOOP_STATUS_COMMENT_ID`, `BOOP_REACTION_COMMENT_ID`,
+  `BOOP_REVIEW_NUMBER` (from the request); `BOOP_DASHBOARD_URL`,
+  `BOOP_DASHBOARD_TOKEN`, `BOOP_JOB_NAME`; `OPENROUTER_MODEL`,
+  `OPENROUTER_HTTP_REFERER`/`_APP_TITLE`/`_APP_CATEGORIES`;
+  `BOOP_GITHUB_APP_PRIVATE_KEY_PATH`, `BOOP_OPENROUTER_API_KEY_PATH`;
+  `BOOP_DAILY_REVIEW_LIMIT`/`_USED` (BOOP-231); `BOOP_CONFIG_SRC`;
+  plus the BOOP-273d inline config JSONs and BOOP-215 PVC vars.
+- **Secrets are file mounts, not env:** `GITHUB_APP_PRIVATE_KEY` and
+  `OPENROUTER_API_KEY` mount from `boop-secrets` at `defaultMode 0400`;
+  the runner reads them via the `BOOP_*_PATH` env vars. A
+  prompt-injected LLM reading `/proc/self/environ` cannot exfiltrate
+  them.
+- **Per-Job token:** `BOOP_DASHBOARD_TOKEN` is an HMAC minted from
+  `BOOP_JOB_TOKEN_SECRET`, scoped to `BOOP_JOB_NAME`, expiring at
+  `activeDeadline + grace` (jobbuilder.go:899-903,
+  `dashboard.go mintJobToken`).
+- **PriorityClassName** stamped from the tenant's plan via the
+  `tenants.priority_class` column (BOOP-230; empty string omits the
+  field).
+- **Resources:** parsed from the tenant config's `runner_resources`
+  doc (`cpu_request`/`cpu_limit`/`memory_request`/`memory_limit`);
+  zero fields keep the built-in defaults (BOOP-273d).
+- **Lifecycle:** `backoffLimit: 0` (QUB-102 — a failed Job stays
+  failed; re-run via `boop runs rerun` or a new SHA),
+  `activeDeadlineSeconds: 1800`, `ttlSecondsAfterFinished: 3600`,
+  `restartPolicy: Never`, `runAsUser=1000`/`runAsNonRoot`.
+- **Volumes:** `boop-runner-config` ConfigMap at
+  `/home/runner/.config/runner` (read-only) and the per-tenant PVC
+  at the `subPath` `<tenant>/<owner>-<name>` (BOOP-215). The
+  ConfigMap's `items` list must stay in lockstep with
+  `apps/k8s/base/kustomization.yaml` `configMapGenerator.files`.
 
 ## GitHub App client (`internal/github`)
 
@@ -320,12 +412,25 @@ Coverage by file:
 - `internal/webhook/verify_test.go` — HMAC verify, `isReviewableAction`,
   `requestsReview` (extensive positive/negative regex cases).
 - `internal/webhook/handler_test.go` — `buildJobName`, `shortSHA`,
-  `duplicateReviewReply`, full `renderJobTemplate` round-trip including
-  the new `BOOP_REVIEW_NUMBER` wiring.
+  `duplicateReviewReply`, and the slug/legacy webhook pipeline
+  (including the unknown-slug 404 path).
+- `internal/webhook/tracked_prs_hook_test.go` — the BOOP-272
+  tracked-PR upsert-before-gates behavior
+  (`TestHandlePullRequest_TracksPREGardlessOfAction`).
 - `internal/webhook/reviews_test.go` — `collectReviews` grouping +
   windowing, `reviewFromJob` with full and sparse labels,
   `humanStatus` table, end-to-end `ListReviews` via a fake clientset
   (label selector excludes non-boop Jobs), 503 path on K8s List error.
+- The BOOP-210–231/274 multi-tenant wave:
+  `tenant_api_test.go` (tenant-API end-to-end),
+  `tenant_config_test.go` (config API end-to-end + 422/input guards),
+  `tenant_policy_gates_test.go` (allowed-repos and monthly-budget
+  gates), `boop274_test.go` (BOOP-274 tenant endpoints: runs filters,
+  feedback, PRs, run-scoped access), `lease_test.go` (BOOP-216
+  leases), `pvc_test.go` (BOOP-215 tenant PVC subpaths),
+  `jobtoken_test.go` (BOOP-213 per-Job HMAC tokens),
+  `onboarding_test.go` (BOOP-214 repo provisioning),
+  `router_controller_test.go` (BOOP-240 ingress host reconciliation).
 - `internal/github/review_header_test.go` — `ReviewSummaryHeader(n)` for
   `n=0,1,2,3,10`; `IsBoopReviewSummary` for the live format plus tolerant
   historical forms.
@@ -336,12 +441,17 @@ Coverage by file:
 cd apps/receiver
 make build                   # ./bin/receiver
 export WEBHOOK_SECRET=$(openssl rand -hex 32)
+export GITHUB_APP_ID=...     # boot-required
+export GITHUB_APP_PRIVATE_KEY="$(cat /path/to/key.pem)"
+export BOOP_JOB_TOKEN_SECRET=$(openssl rand -hex 32)
+export BOOP_SESSION_JWT_SECRET=$(openssl rand -hex 32)
 export KUBECONFIG=~/.kube/config
 ./bin/receiver
 ```
 
 For real GitHub events, use smee.io to forward webhooks to
-`http://localhost:8080/webhook`.
+`http://localhost:8080/webhook/legacy` (or a per-tenant
+`http://localhost:8080/webhook/<slug>`); a bare `/webhook` is a 404.
 
 ## Build
 
@@ -350,8 +460,9 @@ make docker-build IMAGE=ghcr.io/qubitquilt/boop-receiver:dev
 make docker-push
 ```
 
-The image is multi-stage: `golang:1.23-alpine` builder, distroless
-runtime, non-root. The binary is `CGO_ENABLED=0` for static linking.
+The image is multi-stage: `golang:1.26-alpine` builder (go.mod pins
+`go 1.26.0`), distroless runtime, non-root. The binary is
+`CGO_ENABLED=0` for static linking.
 
 ## Failure modes
 
@@ -362,9 +473,127 @@ runtime, non-root. The binary is `CGO_ENABLED=0` for static linking.
   redeliver.
 - **GitHub API down (issue_comment).** 502 + log. Same as above; the
   K8s API and GitHub API are both external dependencies.
-- **Render template fails.** 500 + log. The template should not fail at
-  runtime; only plausible cause is a malformed embed.
+- **Job build fails.** 500 + log. The Go-built Job spec is static;
+  only plausible cause is a tenant row with malformed override data.
 - **Create job fails.** 500 + log. Most often RBAC drift.
+
+## Webhook routing: slug + legacy (BOOP-240)
+
+Two POST endpoints, one pipeline (`handleWebhookWithSlug`):
+
+- `POST /webhook/{slug}` — the slug is the tenant id. The tenant row
+  is resolved by slug **before** HMAC verify, so the secret is
+  correctly scoped without trusting `X-GitHub-Installation-ID`. Unknown
+  slug = 404 before any crypto work; HMAC always verifies against the
+  tenant's KMS-decrypted secret.
+- `POST /webhook/legacy` — resolves the tenant from the body's
+  `installation.id` after HMAC; falls back to `WEBHOOK_SECRET` only
+  while `BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1` (main.go:146). A bare
+  `/webhook` is a deliberate 404.
+
+`StartIngressRouteController` (router_controller.go) polls the tenants
+table (default 30s, `INGRESS_ROUTE_INTERVAL`) and reconciles one Traefik
+IngressRoute CR per tenant, named `boop-webhook-<slug>`, so Traefik
+forwards the prefix to the receiver Service. Already-exists is success;
+drift is corrected by delete + recreate.
+
+## GitHub App installation onboarding (BOOP-241)
+
+`installation` and `installation_repositories` events onboard a tenant:
+
+- `installation action=created` — upsert the tenants row, run
+  `OnboardTenantRepo` for the initial repo, upsert the installer's
+  admin membership, and set the `X-Boop-Session-Setup` response header
+  with a 24h HS256 session JWT (installation.go:291). Added/removed
+  repos sync via `installation_repositories` (`added`/`removed`), one
+  PVC + Lease + init Job per repo. Webhook secrets are stored
+  KMS-encrypted (`tenants.webhook_secret_enc`); the plaintext never
+  touches disk.
+
+## Session auth (BOOP-250)
+
+`internal/auth` owns dashboard identity: `GET /auth/tenant/{slug}/login`
+starts the tenant App's GitHub OAuth flow, `/callback` exchanges the
+code with a CSRF nonce, verifies the `tenant_memberships` row, and
+issues the `boop_session` cookie (24h HS256 JWT,
+`auth/session.go SessionJWTTTL`). `POST /auth/logout` revokes the jti.
+`RequireSession` gates the tenant + admin API surfaces; tokens with
+<6h remaining are refreshed on use (new jti, same cookie). The
+`installation` flow's setup header and the OAuth callback mint through
+the same session manager.
+
+## RBAC middleware (BOOP-251)
+
+Composition is load-bearing: `RequireSession` outermost, then
+`RequireTenantRole(role)` or `RequirePlatformAdmin`. Role lookups are
+cached in a 60s in-memory LRU (BOOP-251a); membership changes take up
+to 60s to apply. The middleware fails closed — a store error denies.
+`BOOP_PLATFORM_ADMIN_IDS` stamps the `platform_admin` claim; an empty
+list 403s every `/api/admin/*` call.
+
+## Plans and quotas (BOOP-260)
+
+`internal/store/pricing.go` is the pricing ladder as code:
+`PlanSpecFor(plan)` resolves Solo / Power Solo / Team / Enterprise to
+(priority class, storage quota, daily/monthly review limits). Every
+writer of the tenants table — onboarding, the homelab seed, the config
+API — stamps the same numbers. Unknown or empty plans fall back to
+Solo's limits, never to uncapped.
+
+## Lease + onboarding controller (BOOP-214/216)
+
+`OnboardTenantRepo` provisions a per-tenant-repo PVC (`RWX`), a Lease
+(`boop-<tenant>-<owner>-<name>-lock`), and a heavy-clone init Job, then
+flips `tenant_repos.onboarding_state` from `provisioning` to `ready`
+via the internal complete endpoint. At submitJob time the Lease
+serializes concurrent reviews of the same repo; the reconciler's
+terminal-Job pass releases it with a compare-and-set on
+`holderIdentity`. A repo without a Lease (pre-BOOP-214) runs on the
+legacy EmptyDir work volume.
+
+## Daily cap + PriorityClass (BOOP-231)
+
+Before submitting, the webhook checks the tenant's pause flag and
+`daily_review_limit` against `CountTenantReviewsToday` (UTC-midnight
+boundary). A trip acks `rate_limited` with the reason
+(`tenant_paused` / `daily_cap`) and the reset time — next UTC
+midnight. The Job carries `BOOP_DAILY_REVIEW_LIMIT`/`_USED` and the
+tenant's `boop-low`/`boop-medium`/`boop-high` PriorityClass
+(`apps/k8s/base/priority-class.yaml`).
+
+## Artifact presign (BOOP-221)
+
+Three endpoints: `POST /api/runs/{id}/artifacts/presign` mints a PUT
+URL with Object Lock retention (15 min TTL), `POST …/index` records
+the artifact after the PUT, `GET …/presign-get` mints a 5-min GET URL.
+Backed by RustFS (`RUSTFS_*` env, bootstrap-bucket Job in
+`apps/k8s/base/rustfs/`); any unset credential surfaces as a 503 on
+the endpoints, never a panic. All per-Job token gated.
+
+## Retention, backup, and background loops
+
+Started in main.go, all env-tunable:
+
+- **Retention loop** (QUB-101): prunes runs/telemetry per `DB_RETENTION`,
+  cleans on `DB_CLEANUP_INTERVAL`, incremental vacuum on
+  `DB_VACUUM_INTERVAL`.
+- **Backup loop** (QUB-101): one `VACUUM INTO` per `BACKUP_EVERY` into
+  `BACKUP_DIR` (`/backups`, separate PVC), keeping `BACKUP_KEEP` files.
+- **Job reconciler** (QUB-108): backfills `failure_class` on terminal
+  Jobs, releases Leases, marks orphaned runs (`MarkOrphanedRuns`, 1h
+  grace matching the Job TTL).
+- **IngressRoute controller** (BOOP-240): see
+  [Webhook routing](#webhook-routing-slug--legacy-boop-240).
+- **Installations poller**: refreshes the `installations` cache.
+
+## Homelab tenant seed (BOOP-212e)
+
+On a fresh database (`BOOP_HOMELAB_TENANT_ID` set, tenants table
+empty) the receiver seeds the homelab tenant: `WEBHOOK_SECRET` is
+KMS-encrypted into `webhook_secret_enc`, the plan resolves through
+`PlanSpecFor` (default Power Solo; `BOOP_HOMELAB_PLAN`/
+`BOOP_HOMELAB_PRIORITY_CLASS` override), and a default tenant config
+row is written. Idempotent; a no-op on a non-empty tenants table.
 
 ## See also
 

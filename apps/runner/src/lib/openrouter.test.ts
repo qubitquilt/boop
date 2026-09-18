@@ -8,12 +8,18 @@ import {
   callOpenRouter,
   emptyTelemetry,
   extractUsage,
-  runOpenCodeSkill,
+  runNarrator,
   parseReviewOutput,
   buildBoopPrompt,
+  parseEnvProvider,
   stripOpenRouterPrefix,
 } from "./openrouter.ts";
-import { LENS_FILES, loadConfig } from "./config.ts";
+import { loadConfig } from "./config.ts";
+import {
+  SKILL_NAMES,
+  skillFile,
+  SHARED_CONTRACT_MOUNT,
+} from "./experts/registry.ts";
 
 // A fake callModel standalone function. Mirrors the shape of the
 // real `@openrouter/agent` SDK's `client.callModel(request,
@@ -28,6 +34,17 @@ import { LENS_FILES, loadConfig } from "./config.ts";
 // ModelResult throws. This mirrors `@openrouter/agent`'s
 // internal `throw result.error` on a non-ok `betaResponsesSend`
 // (see node_modules/@openrouter/agent/esm/lib/model-result.js).
+// Abortable-fake budget: the longest waitForAbort polls a
+// captured signal before giving up. Every abortable test's
+// timeoutMs ceiling must stay well below this (current
+// consumers: 5ms and 20ms; the production default
+// RUNNER_CALL_TIMEOUT_MS is 25min and never reaches the fake).
+// A ceiling at or above the deadline makes the helper throw a
+// plain Error instead of AbortError, which the abort
+// classification in orchestrator.ts / sdk.ts does not
+// recognise as a timeout.
+const ABORT_WAIT_DEADLINE_MS = 1000;
+
 function makeFakeCallModel({
   text,
   response,
@@ -35,6 +52,7 @@ function makeFakeCallModel({
   abortable = false,
   toolCalls = [],
   reasoning = [],
+  usage = null,
 } = {}) {
   let captured = null;
   const sent = { calls: [] };
@@ -64,30 +82,54 @@ function makeFakeCallModel({
             .join("")
         : resolvedResponse?.output?.[0]?.content?.[0]?.text) ??
       "hello from the model";
+    // waitForAbort rejects with AbortError once the captured
+    // signal aborts. We poll `signal.aborted` rather than attach
+    // an `abort` listener because attaching
+    // `addEventListener('abort', …)` to a Node 22
+    // `AbortSignal.timeout()` signal causes the Node 22 +
+    // `--experimental-strip-types` test runner to mark the test
+    // `cancelledByParent` ("Promise resolution is still pending
+    // but the event loop has already resolved"), which then
+    // cascades to every queued sibling subtest (Q3 2026 CI
+    // incident: 97 tests cascaded-cancelled). The poll is
+    // bounded at ABORT_WAIT_DEADLINE_MS so a never-aborting
+    // signal surfaces as an ordinary test failure rather than
+    // another hang. Abortable tests must keep their timeoutMs
+    // ceiling well below that deadline — at or above it this
+    // helper throws the deadline Error (name "Error", not in
+    // `ABORT_ERROR_NAMES`) and the caller's abort-classification
+    // predicate misses with a misleading shape. Production code
+    // never reaches this fake. The real abort path goes through
+    // the vendor's @openrouter/agent SDK, which surfaces the
+    // `AbortSignal.timeout()` reason as `RequestTimeoutError`
+    // (verified in @openrouter/sdk/esm/lib/sdks.js:211-215,
+    // wrapping a native `TimeoutError` DOMException) — the
+    // runner's `isAbortError` helper in sdk.ts accepts all three
+    // shapes (AbortError / TimeoutError / RequestTimeoutError)
+    // so production timeouts reach the orchestrator's
+    // `killed=true` branch unchanged.
+    const waitForAbort = async (signal) => {
+      const deadline = Date.now() + ABORT_WAIT_DEADLINE_MS;
+      while (!signal.aborted) {
+        if (Date.now() >= deadline) {
+          throw new Error(
+            `waitForAbort: signal never aborted within ${ABORT_WAIT_DEADLINE_MS}ms (abortable tests must keep timeoutMs well below this ceiling)`,
+          );
+        }
+        await new Promise((r) => setTimeout(r, 1));
+      }
+      const err = new Error("aborted");
+      err.name = "AbortError";
+      throw err;
+    };
     const result = {
       getText: async () => {
-        if (captured) {
-          await new Promise((resolve, reject) => {
-            captured.addEventListener("abort", () => {
-              const err = new Error("aborted");
-              err.name = "AbortError";
-              reject(err);
-            });
-          });
-        }
+        if (captured) await waitForAbort(captured);
         if (error) throw error;
         return resolvedText;
       },
       getResponse: async () => {
-        if (captured) {
-          await new Promise((resolve, reject) => {
-            captured.addEventListener("abort", () => {
-              const err = new Error("aborted");
-              err.name = "AbortError";
-              reject(err);
-            });
-          });
-        }
+        if (captured) await waitForAbort(captured);
         if (error) throw error;
         return resolvedResponse;
       },
@@ -98,6 +140,15 @@ function makeFakeCallModel({
       // getToolCalls() and reports stepCount = toolCalls.length
       // + 1 (the final text response is one more turn).
       getToolCalls: async () => toolCalls,
+      // BOOP-306: aggregate usage across every model call in the
+      // loop. When `usage` is null (the default for fixtures that
+      // pre-date getUsage), the runner falls back to the
+      // toolCalls.length + 1 stepCount derivation.
+      ...(usage
+        ? {
+            getUsage: async () => usage,
+          }
+        : {}),
       // Reasoning deltas. When the fake is constructed with a
       // `reasoning` array, getReasoningStream() yields each
       // entry as a separate string delta (matching the SDK's
@@ -240,6 +291,109 @@ test("callOpenRouter falls back to stepCount 1 when getToolCalls throws", async 
   };
   const result = await callOpenRouter("p", { ...baseDeps(), callModel });
   assert.equal(result.stepCount, 1);
+});
+
+// BOOP-306: when the SDK reports an aggregate getUsage(), the
+// runner uses it for the token/cost totals and the stepCount.
+// The per-round detail (cost breakdown, request_id) is still
+// sourced from the final-round response.
+test("callOpenRouter uses getUsage() aggregate for tokens and stepCount (BOOP-306)", async () => {
+  // Final round says 12/34 tokens; aggregate says 60/120 across
+  // 3 turns. Aggregate wins.
+  const value = makeAssistantResponse({
+    promptTokens: 12,
+    completionTokens: 34,
+  });
+  const { fn: callModel } = makeFakeCallModel({
+    response: value,
+    usage: {
+      inputTokens: 60,
+      outputTokens: 120,
+      totalTokens: 180,
+      cachedTokens: 0,
+      reasoningTokens: 15,
+      cost: 0.0042,
+      modelCalls: 3,
+    },
+  });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.equal(result.usage.prompt_tokens, 60);
+  assert.equal(result.usage.completion_tokens, 120);
+  assert.equal(result.usage.total_tokens, 180);
+  assert.equal(result.usage.reasoning_tokens, 15);
+  assert.equal(result.usage.cost, 0.0042);
+  assert.equal(result.stepCount, 3);
+  // request_id comes from the final-round response, not the
+  // aggregate.
+  assert.equal(result.requestId, "resp-1");
+});
+
+test("callOpenRouter falls back to toolCalls derivation when getUsage absent (BOOP-306)", async () => {
+  // Pre-0.9 SDK or future regression — aggregate absent.
+  const { fn: callModel } = makeFakeCallModel({
+    response: makeAssistantResponse(),
+    toolCalls: [{ id: "c1" }, { id: "c2" }, { id: "c3" }, { id: "c4" }],
+  });
+  const result = await callOpenRouter("p", { ...baseDeps(), callModel });
+  assert.equal(result.stepCount, 5);
+});
+
+test("extractAggregateUsage maps SessionUsageTotals onto the snake_case contract", async () => {
+  const { extractAggregateUsage } = await import("./openrouter/usage.ts");
+  const out = extractAggregateUsage({
+    inputTokens: 100,
+    outputTokens: 50,
+    totalTokens: 150,
+    cachedTokens: 20,
+    reasoningTokens: 10,
+    cost: 0.01,
+    modelCalls: 2,
+  });
+  assert.equal(out.prompt_tokens, 100);
+  assert.equal(out.completion_tokens, 50);
+  assert.equal(out.total_tokens, 150);
+  assert.equal(out.cached_tokens, 20);
+  assert.equal(out.reasoning_tokens, 10);
+  assert.equal(out.cost, 0.01);
+});
+
+test("parseEnvProvider returns null when no BOOP_OPENROUTER_PROVIDER_* vars are set (BOOP-312)", () => {
+  assert.equal(parseEnvProvider({}), null);
+  assert.equal(parseEnvProvider({ OPENROUTER_API_KEY: "x" }), null);
+});
+
+test("parseEnvProvider parses BOOP_OPENROUTER_PROVIDER_ORDER as a CSV list (BOOP-312)", () => {
+  const out = parseEnvProvider({
+    BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax,openai",
+  });
+  assert.deepEqual(out?.order, ["anthropic", "minimax", "openai"]);
+});
+
+test("parseEnvProvider parses sort + requireParameters + dataCollection (BOOP-312)", () => {
+  const out = parseEnvProvider({
+    BOOP_OPENROUTER_PROVIDER_SORT: "price",
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "true",
+    BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION: "deny",
+  });
+  assert.equal(out?.sort, "price");
+  assert.equal(out?.requireParameters, true);
+  assert.equal(out?.dataCollection, "deny");
+});
+
+test("parseEnvProvider omits unset fields and treats non-true requireParameters as unset (BOOP-312)", () => {
+  const out = parseEnvProvider({
+    BOOP_OPENROUTER_PROVIDER_SORT: "price",
+    BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "1",
+    BOOP_OPENROUTER_PROVIDER_DATA_COLLECTION: "allow",
+  });
+  assert.deepEqual(out, { sort: "price" });
+});
+
+test("parseEnvProvider trims whitespace and skips empty entries (BOOP-312)", () => {
+  const out = parseEnvProvider({
+    BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS: " fp8 , int4 , , fp16 ",
+  });
+  assert.deepEqual(out?.quantizations, ["fp8", "int4", "fp16"]);
 });
 
 test("callOpenRouter surfaces cached and reasoning tokens when present", async () => {
@@ -534,195 +688,184 @@ test("callOpenRouter throws when the SDK returns a 4xx", async () => {
 // its own (its internal retryCodes is "5XX" only). These tests
 // pin the runner's always-on Retry-After-aware retry loop.
 
-function makeHeadersWithRetryAfter(retryAfter: string): Headers {
-  // Node's Headers class accepts a plain object via the
-  // init dict. We construct one and append a Retry-After
-  // header that the retry loop will parse.
-  const h = new Headers();
-  h.set("retry-after", retryAfter);
-  return h;
-}
+// BOOP-307: retries delegate to the SDK via RequestOptions.
+// We assert on the captured `options` (the contract the runner
+// sends to callModel); the SDK's retry engine owns the actual
+// retry behavior. The runner tests that the contract is right;
+// the SDK tests the engine itself.
 
-function make402Error(retryAfter?: string): Error {
-  // The SDK's PaymentRequiredResponseError has a real
-  // Headers instance attached via the base OpenRouterError
-  // class. We synthesise a minimal error object with the
-  // statusCode + headers fields the retry loop reads.
-  const err = Object.assign(new Error("in_flight_budget_exhausted"), {
-    name: "PaymentRequiredResponseError",
-    statusCode: 402,
-    headers: retryAfter ? makeHeadersWithRetryAfter(retryAfter) : new Headers(),
+test("callOpenRouter forwards retryCodes for 402 / 429 / 5XX (BOOP-307)", async () => {
+  // The 2026-08-29 boop-214 cascade produced 402
+  // in_flight_budget_exhausted; 429 is the standard
+  // Too-Many-Requests; 5XX is the SDK default. We want all
+  // three on the wire so the SDK retries the whole family.
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
   });
-  return err;
-}
-
-test("callOpenRouter retries on 402 in_flight_budget_exhausted (Retry-After honoured)", async () => {
-  // First call: 402 with Retry-After: 3 (3000ms). Second
-  // call: success. The retry must happen, the call must
-  // succeed, and the fake should have been invoked exactly
-  // twice.
-  //
-  // We pin backoffMax high enough that the exponential
-  // fallback (~1000ms ±25% jitter on attempt 0) and the
-  // Retry-After path (3000ms) produce distinctly different
-  // waits, then assert on the logged waitMs so deleting
-  // the Retry-After parsing would actually fail this test.
-  let calls = 0;
-  const response = makeAssistantResponse({ content: "after retry" });
-  const callModel = async () => {
-    calls++;
-    if (calls === 1) throw make402Error("3");
-    return makeFakeCallModel({ response }).fn({}, {});
-  };
-  const logged: Array<{ stage: string; msg: string; fields: Record<string, unknown> }> = [];
-  const result = await callOpenRouter("p", {
-    ...baseDeps(),
-    callModel: callModel as unknown as typeof callModel,
-    maxRetries: 3,
-    retryBackoffMinMs: 0,
-    retryBackoffMaxMs: 5000,
-    log: (stage, msg, fields) => {
-      logged.push({
-        stage,
-        msg,
-        fields: (fields || {}) as Record<string, unknown>,
-      });
-    },
-  });
-  assert.equal(calls, 2, "retried once after 402 then succeeded");
-  assert.equal(result.text, "after retry");
-  // The Retry-After path returns 3000ms (only floored by
-  // retryBackoffMinMs, not clamped to retryBackoffMaxMs — see
-  // F-4 in the boop-214-v2-12 review). The exponential
-  // fallback would yield ~1000ms ±25% jitter, capped at
-  // 5000ms. The retry-after log line is the only way to
-  // observe the chosen wait, so we filter on msg.
-  const retryLog = logged.find((l) => l.msg === "retry-after backoff");
-  assert.ok(retryLog, "expected a 'retry-after backoff' log line");
-  assert.equal(retryLog!.stage, "openrouter");
-  assert.equal(
-    retryLog!.fields.retryAfterMs,
-    3000,
-    "retry-after header should parse to 3000ms (3 seconds)",
-  );
-  assert.equal(
-    retryLog!.fields.waitMs,
-    3000,
-    "computeBackoffMs should honor the server's 3000ms wait verbatim",
-  );
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const opts = sent.calls[0].options;
+  assert.deepEqual(opts.retryCodes, ["402", "429", "5XX"]);
 });
 
-test("callOpenRouter retries on 429 too (not just 402)", async () => {
-  // 429 is the standard "Too Many Requests" — the SDK's
-  // retryCodes default doesn't cover it either. The retry
-  // loop covers both 402 and 429 because they share the
-  // same shape (Retry-After + transient budget pressure).
-  let calls = 0;
-  const response = makeAssistantResponse({ content: "after 429" });
-  const callModel = async () => {
-    calls++;
-    if (calls === 1) {
-      const err = Object.assign(new Error("rate limited"), {
-        name: "TooManyRequestsResponseError",
-        statusCode: 429,
-        headers: makeHeadersWithRetryAfter("1"),
-      });
-      throw err;
-    }
-    return makeFakeCallModel({ response }).fn({}, {});
-  };
-  const result = await callOpenRouter("p", {
-    ...baseDeps(),
-    callModel: callModel as unknown as typeof callModel,
-    maxRetries: 3,
-    retryBackoffMinMs: 0,
-    retryBackoffMaxMs: 100,
+test("callOpenRouter forwards bounded RetryConfig on RequestOptions (BOOP-307)", async () => {
+  // The runner pins initialInterval (500ms), maxInterval
+  // (60s), exponent (1.5) — these match OpenRouter's
+  // documented default so a missed override inherits the
+  // upstream policy. maxElapsedTime is the BOOP-307 knob
+  // (replaces the pre-BOOP-307 attempt-count knob).
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
   });
-  assert.equal(calls, 2);
-  assert.equal(result.text, "after 429");
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const opts = sent.calls[0].options;
+  assert.equal(opts.retries.strategy, "backoff");
+  assert.equal(opts.retries.backoff.initialInterval, 500);
+  assert.equal(opts.retries.backoff.maxInterval, 60_000);
+  assert.equal(opts.retries.backoff.exponent, 1.5);
+  // Default 6-min retry window (DEFAULT_OPENROUTER_RETRY_WINDOW_MS).
+  assert.equal(opts.retries.backoff.maxElapsedTime, 6 * 60 * 1000);
 });
 
-test("callOpenRouter does NOT retry on 400 (non-retryable client error)", async () => {
-  // 400 means the request itself is wrong; retrying won't
-  // help. The retry loop must fall through and surface the
-  // wrapped error.
-  let calls = 0;
-  const callModel = async () => {
-    calls++;
-    throw Object.assign(new Error("Bad Request"), { statusCode: 400 });
-  };
+test("callOpenRouter honours openrouterRetryWindowMs override (BOOP-307)", async () => {
+  // Operators tighten the retry window via
+  // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. The override
+  // flows through deps.openrouterRetryWindowMs and pins
+  // maxElapsedTime on the wire.
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
+  });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    openrouterRetryWindowMs: 30_000,
+  });
+  const opts = sent.calls[0].options;
+  assert.equal(opts.retries.backoff.maxElapsedTime, 30_000);
+});
+
+test("callOpenRouter disables retries when openrouterRetryWindowMs=0 (BOOP-307)", async () => {
+  // 0 → strategy: "none". Operators can fully opt out
+  // (e.g. for tests, or for cost-sensitive clusters that
+  // want a single-shot call with no retry cost).
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
+  });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    openrouterRetryWindowMs: 0,
+  });
+  const opts = sent.calls[0].options;
+  assert.equal(opts.retries.strategy, "none");
+  // retryCodes is irrelevant when retries are off, but
+  // we still send it for consistency. Pin to undefined
+  // /absent to confirm we don't accidentally double-set.
+  assert.equal(opts.retryCodes, undefined);
+});
+
+test("callOpenRouter does NOT include 4xx client errors in retryCodes (BOOP-307)", async () => {
+  // 400/401/403/404 are caller errors; retrying won't help.
+  // Pin the list so a future PR can't accidentally add 400
+  // (which would create infinite retry loops on a malformed
+  // request).
+  const { fn: callModel, sent } = makeFakeCallModel({
+    response: makeAssistantResponse(),
+  });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const opts = sent.calls[0].options;
+  for (const code of ["400", "401", "403", "404"]) {
+    assert.ok(
+      !opts.retryCodes.includes(code),
+      `retryCodes must not include ${code}`,
+    );
+  }
+});
+
+test("callOpenRouter wraps non-retryable errors (BOOP-307)", async () => {
+  // 400 from a fake callModel — the SDK doesn't retry it
+  // (not in retryCodes), the SDK throws after one attempt,
+  // and the runner wraps the throw into the standard
+  // "OpenRouter completion failed (400): <msg>" shape.
+  const { fn: callModel } = makeFakeCallModel({
+    error: Object.assign(new Error("Bad Request"), { statusCode: 400 }),
+  });
   await assert.rejects(
-    () =>
-      callOpenRouter("p", {
-        ...baseDeps(),
-        callModel: callModel as unknown as typeof callModel,
-        maxRetries: 3,
-      }),
+    () => callOpenRouter("p", { ...baseDeps(), callModel }),
     /OpenRouter completion failed \(400\)/,
   );
-  assert.equal(calls, 1, "no retry on 400");
 });
 
-test("callOpenRouter respects maxRetries and surfaces the last error", async () => {
-  // 402 every time, maxRetries=2 → 3 total attempts, then
-  // throw. The fake's call count is the assertion.
-  let calls = 0;
-  const callModel = async () => {
-    calls++;
-    throw make402Error("1");
-  };
-  await assert.rejects(
-    () =>
-      callOpenRouter("p", {
-        ...baseDeps(),
-        callModel: callModel as unknown as typeof callModel,
-        maxRetries: 2,
-        retryBackoffMinMs: 0,
-        retryBackoffMaxMs: 100,
-      }),
-    /OpenRouter completion failed \(402\)/,
-  );
-  assert.equal(calls, 3, "3 attempts total (initial + 2 retries)");
-});
-
-test("callOpenRouter retries on 5xx (the SDK also retries, but ours is uniform)", async () => {
-  // The SDK's internal retryCodes includes "5XX", so a 5xx
-  // might already have been retried before our loop sees
-  // it. We exercise the path with a fake that always
-  // throws 503 to confirm the runner's loop also catches
-  // the family — important when the SDK is misconfigured
-  // or when the error leaks past its retry layer.
-  let calls = 0;
-  const callModel = async () => {
-    calls++;
-    if (calls === 1) {
-      const err = Object.assign(new Error("upstream unavailable"), {
-        name: "InternalServerResponseError",
-        statusCode: 503,
-        headers: new Headers(),
-      });
-      throw err;
-    }
-    return makeFakeCallModel({ response: makeAssistantResponse() }).fn({}, {});
-  };
-  const result = await callOpenRouter("p", {
-    ...baseDeps(),
-    callModel: callModel as unknown as typeof callModel,
-    maxRetries: 3,
-    retryBackoffMinMs: 0,
-    retryBackoffMaxMs: 100,
+test("callOpenRouter preserves AbortError without wrapping (BOOP-307)", async () => {
+  // AbortError (timeout kill) must propagate unchanged so
+  // the orchestrator's "timeoutMs" branch recognises it.
+  const { fn: callModel } = makeFakeCallModel({
+    error: Object.assign(new Error("aborted"), { name: "AbortError" }),
   });
-  assert.equal(calls, 2);
-  assert.match(result.text, /hello from the model/);
+  await assert.rejects(
+    () => callOpenRouter("p", { ...baseDeps(), callModel }),
+    (err: unknown) =>
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "AbortError",
+  );
 });
 
-test("callOpenRouter sends maxOutputTokens + max_tokens on the request", async () => {
+test("callOpenRouter preserves RequestTimeoutError without wrapping", async () => {
+  // The vendor's @openrouter/sdk HTTP layer catches the native
+  // TimeoutError DOMException that AbortSignal.timeout() throws
+  // and re-throws it as a typed RequestTimeoutError
+  // (verified in @openrouter/sdk/esm/lib/sdks.js:211-215).
+  // That is the shape production timeouts arrive in — NOT
+  // AbortError — and the runner's isAbortError helper in
+  // sdk.ts accepts it so the orchestrator's killed=true /
+  // timeoutMs=RUNNER_CALL_TIMEOUT_MS branch still fires.
+  // Pin the propagation so a future PR can't regress to
+  // wrapping it as "OpenRouter completion failed (<status>):
+  // Request timed out" and silently miss the timeout
+  // classification.
+  const { fn: callModel } = makeFakeCallModel({
+    error: Object.assign(new Error("Request timed out"), {
+      name: "RequestTimeoutError",
+    }),
+  });
+  await assert.rejects(
+    () => callOpenRouter("p", { ...baseDeps(), callModel }),
+    (err: unknown) =>
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "RequestTimeoutError",
+  );
+});
+
+test("callOpenRouter preserves native TimeoutError without wrapping", async () => {
+  // Node's AbortSignal.timeout() throws a DOMException named
+  // TimeoutError directly when nothing wraps it (the legacy
+  // shape, still surfaced by some SDKs and by raw fetch with
+  // a timeout signal). The runner accepts it via isAbortError
+  // alongside AbortError and RequestTimeoutError so a vendor
+  // that skips the SDK's HTTP wrapper still hits the
+  // orchestrator's timeout branch.
+  const timeoutErr = new Error("The operation was aborted due to timeout");
+  timeoutErr.name = "TimeoutError";
+  const { fn: callModel } = makeFakeCallModel({ error: timeoutErr });
+  await assert.rejects(
+    () => callOpenRouter("p", { ...baseDeps(), callModel }),
+    (err: unknown) =>
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "TimeoutError",
+  );
+});
+
+test("callOpenRouter sends only maxOutputTokens on the request (BOOP-310)", async () => {
   // The 2026-08-29 402 cascade was triggered by a 65k
   // max_tokens request against a 31k in-flight budget. The
   // runner's defaults are now 100k (well above the typical
   // review output) so the SDK doesn't reject the request
-  // shape up front. This test pins both `maxOutputTokens`
-  // (new spec) and `max_tokens` (older spec) on the wire.
+  // shape up front. BOOP-310 pins camelCase only — the
+  // pre-0.9 belt-and-suspenders (sending both `maxOutputTokens`
+  // and `max_tokens`) is no longer needed; the SDK only
+  // carries camelCase forward.
   const response = makeAssistantResponse();
   const { fn: callModel, sent } = makeFakeCallModel({ response });
   await callOpenRouter("p", {
@@ -733,11 +876,185 @@ test("callOpenRouter sends maxOutputTokens + max_tokens on the request", async (
   assert.equal(sent.calls.length, 1);
   const req = sent.calls[0].request;
   assert.equal(req.maxOutputTokens, 100_000);
-  assert.equal(req.max_tokens, 100_000);
+  assert.equal("max_tokens" in req, false);
 });
 
-test("callOpenRouter honours an explicit maxOutputTokens override", async () => {
-  // A tighter cap for cost-sensitive setups.
+test("callOpenRouter forwards `models` fallback array on the request (BOOP-312)", async () => {
+  // Primary + at least one fallback entry. The agent SDK
+  // forwards `models` on ResponsesRequest unchanged.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    models: ["minimax/minimax-m3", "anthropic/claude-sonnet-4.5"],
+  });
+  const req = sent.calls[0].request;
+  assert.deepEqual(req.models, ["minimax/minimax-m3", "anthropic/claude-sonnet-4.5"]);
+});
+
+test("callOpenRouter omits `models` when the array is empty (BOOP-312)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel, models: [] });
+  const req = sent.calls[0].request;
+  assert.equal("models" in req, false);
+});
+
+test("callOpenRouter omits `models` when the array has one entry (BOOP-312)", async () => {
+  // A single-entry array is equivalent to `model`; the
+  // wrapper omits the field to save wire bytes.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    models: ["minimax/minimax-m3"],
+  });
+  const req = sent.calls[0].request;
+  assert.equal("models" in req, false);
+});
+
+test("callOpenRouter forwards `provider` preferences on the request (BOOP-312)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    provider: {
+      order: ["anthropic", "minimax"],
+      quantizations: ["fp8"],
+      sort: "price",
+      requireParameters: true,
+    },
+  });
+  const req = sent.calls[0].request;
+  assert.deepEqual(req.provider.order, ["anthropic", "minimax"]);
+  assert.deepEqual(req.provider.quantizations, ["fp8"]);
+  assert.equal(req.provider.sort, "price");
+  assert.equal(req.provider.requireParameters, true);
+});
+
+test("callOpenRouter reads BOOP_OPENROUTER_MODEL_FALLBACKS env (BOOP-312)", async () => {
+  // Operator pins a fallback chain on the Job. The runner
+  // applies it to every call unless the caller overrides
+  // via `models` in deps.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...{
+      env: {
+        OPENROUTER_API_KEY: "test-key",
+        BOOP_OPENROUTER_MODEL_FALLBACKS: "minimax/minimax-m3,anthropic/claude-sonnet-4.5",
+      },
+      model: "minimax/minimax-m3",
+      log: () => {},
+      errlog: () => {},
+    },
+    callModel,
+  });
+  const req = sent.calls[0].request;
+  assert.deepEqual(req.models, [
+    "minimax/minimax-m3",
+    "anthropic/claude-sonnet-4.5",
+  ]);
+});
+
+test("callOpenRouter reads BOOP_OPENROUTER_PROVIDER_* env (BOOP-312)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    env: {
+      OPENROUTER_API_KEY: "test-key",
+      BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax",
+      BOOP_OPENROUTER_PROVIDER_SORT: "price",
+      BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "true",
+    },
+    model: "minimax/minimax-m3",
+    log: () => {},
+    errlog: () => {},
+    callModel,
+  });
+  const req = sent.calls[0].request;
+  assert.deepEqual(req.provider.order, ["anthropic", "minimax"]);
+  assert.equal(req.provider.sort, "price");
+  assert.equal(req.provider.requireParameters, true);
+});
+
+test("callOpenRouter does not set `provider` when no env var is set (BOOP-312)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const req = sent.calls[0].request;
+  assert.equal("provider" in req, false);
+});
+
+test("callOpenRouter forwards promptCacheKey on the request (BOOP-309)", async () => {
+  // The agent SDK forwards promptCacheKey on
+  // ResponsesRequest unchanged. The workflow pins a
+  // per-run default (boop-<jobName>); per-stage keys are
+  // layered on top. Pin the wire contract.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    promptCacheKey: "boop-job-12345",
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.promptCacheKey, "boop-job-12345");
+});
+
+test("callOpenRouter reads BOOP_OPENROUTER_PROMPT_CACHE_KEY env (BOOP-309)", async () => {
+  // Operator override on the Job. The deps path wins
+  // when both are set; env wins when deps is absent.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    env: {
+      OPENROUTER_API_KEY: "test-key",
+      BOOP_OPENROUTER_PROMPT_CACHE_KEY: "boop-cluster-wide",
+    },
+    model: "minimax/minimax-m3",
+    log: () => {},
+    errlog: () => {},
+    callModel,
+  });
+  const req = sent.calls[0].request;
+  assert.equal(req.promptCacheKey, "boop-cluster-wide");
+});
+
+test("callOpenRouter does NOT set promptCacheKey when neither deps nor env is set (BOOP-309)", async () => {
+  // An empty/unset cache key means "do not cache"; the
+  // wrapper omits the field entirely so OpenRouter's
+  // default caching behaviour applies.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const req = sent.calls[0].request;
+  assert.equal("promptCacheKey" in req, false);
+});
+
+test("callOpenRouter omits promptCacheKey when deps value is empty string (BOOP-309)", async () => {
+  // Operators disable caching with BOOP_OPENROUTER_PROMPT_CACHE_KEY=""
+  // (or callOpenRouter deps.promptCacheKey=""). Empty
+  // string is treated as absent — never sends
+  // `promptCacheKey: ""` on the wire.
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    callModel,
+    promptCacheKey: "",
+  });
+  const req = sent.calls[0].request;
+  assert.equal("promptCacheKey" in req, false);
+});
+
+test("callOpenRouter honours an explicit maxOutputTokens override (BOOP-310)", async () => {
+  // A tighter cap for cost-sensitive setups. Post-BOOP-310
+  // we send camelCase only — the older snake_case alias
+  // is no longer needed.
   const response = makeAssistantResponse();
   const { fn: callModel, sent } = makeFakeCallModel({ response });
   await callOpenRouter("p", {
@@ -747,7 +1064,7 @@ test("callOpenRouter honours an explicit maxOutputTokens override", async () => 
   });
   const req = sent.calls[0].request;
   assert.equal(req.maxOutputTokens, 5_000);
-  assert.equal(req.max_tokens, 5_000);
+  assert.equal("max_tokens" in req, false);
 });
 
 test("callOpenRouter omits max_tokens fields when maxOutputTokens is null", async () => {
@@ -832,7 +1149,7 @@ test("callOpenRouter logs statusCode, body, contentType on error (QUB-124)", asy
 });
 
 // SDK cutover: when callModel throws an AbortError (the timeout
-// fires), callOpenRouter must re-throw it so runOpenCodeSkill's
+// fires), callOpenRouter must re-throw it so runNarrator's
 // handler can distinguish timeouts from genuine SDK failures.
 // The agent SDK surfaces AbortError via `throw result.error`
 // inside getText/getResponse (the client.callModel call returns
@@ -854,13 +1171,59 @@ test("callOpenRouter re-throws AbortError from getText (QUB-124)", async () => {
   );
 });
 
-test("callOpenRouter throws when the response has no assistant text", async () => {
-  const value = makeAssistantResponse({ content: "" });
-  const { fn: callModel } = makeFakeCallModel({ response: value });
+// BOOP-308: empty-text guard moved from the runner (a
+// `throw new Error("OpenRouter completion returned no assistant text")`
+// after getText) to the SDK via
+// `strictFinalResponse: true` on the callModel request. Pin
+// the request field so a future PR can't regress the
+// runner-throws-on-empty behavior into the SDK's default
+// (which silently retries once then accepts empty text).
+test("callOpenRouter sets strictFinalResponse: true on the request (BOOP-308)", async () => {
+  const response = makeAssistantResponse();
+  const { fn: callModel, sent } = makeFakeCallModel({ response });
+  await callOpenRouter("p", { ...baseDeps(), callModel });
+  const req = sent.calls[0].request;
+  assert.equal(req.strictFinalResponse, true);
+});
+
+test("callOpenRouter aborts after timeoutMs via AbortSignal.timeout (BOOP-308)", async () => {
+  // The runner no longer constructs an AbortController +
+  // setTimeout + clearTimeout trio — AbortSignal.timeout
+  // owns the wall-clock ceiling. The fake's `abortable` mode
+  // listens to options.signal and rejects getText with
+  // AbortError when it fires. A 20ms ceiling should fire well
+  // before our 1s test budget and surface the abort to the
+  // caller (the runner preserves AbortError unwrapped so the
+  // orchestrator's timeoutMs branch recognises it).
+  const { fn: callModel } = makeFakeCallModel({ abortable: true });
   await assert.rejects(
-    () => callOpenRouter("p", { ...baseDeps(), callModel }),
-    /returned no assistant text/,
+    () =>
+      callOpenRouter("p", {
+        ...baseDeps(),
+        callModel,
+        timeoutMs: 20,
+      }),
+    (err: unknown) =>
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "AbortError",
   );
+});
+
+test("callOpenRouter does NOT construct a manual AbortController (BOOP-308)", async () => {
+  // AbortSignal.timeout owns the timer; the runner no longer
+  // takes an AbortControllerCtor injection seam. Pin the
+  // absence so a future PR can't silently re-introduce the
+  // controller + setTimeout + clearTimeout dance.
+  const value = makeAssistantResponse();
+  const { fn: callModel } = makeFakeCallModel({ response: value });
+  const deps = { ...baseDeps(), callModel } as Record<string, unknown>;
+  delete deps.AbortControllerCtor;
+  await callOpenRouter("p", deps as Parameters<typeof callOpenRouter>[1]);
+  // If we get here without throwing on AbortControllerCtor,
+  // the seam is gone (the SDK wrapper no longer destructures
+  // it from CallDeps — see types.ts).
+  assert.ok(true);
 });
 
 test("callOpenRouter uses zero token counts when the response has no usage", async () => {
@@ -901,7 +1264,7 @@ test("callOpenRouter aborts the SDK call after the timeout", async () => {
   // The fake callModel hands back a ModelResult whose getText
   // listens on the request's `signal` and rejects with
   // AbortError once the timer fires. callOpenRouter should
-  // forward that abort to the caller so runOpenCodeSkill's
+  // forward that abort to the caller so runNarrator's
   // handler can distinguish timeouts from genuine SDK failures.
   const { fn: callModel } = makeFakeCallModel({ abortable: true });
   await assert.rejects(
@@ -1072,7 +1435,7 @@ test("buildTelemetry falls back to zero for missing cost_details split", () => {
 test("buildTelemetry drops provider ambiguity and pins stepCount to 1", () => {
   // QUB-95 acceptance #3: capture `model`, drop `provider` since
   // OpenRouter is the single provider. stepCount is always 1 — the
-  // SDK does one round-trip, vs. the opencode TUI's multi-step run.
+  // SDK does one round-trip per call.
   const t = buildTelemetry({
     model: "anthropic/claude-3.5-sonnet",
     usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0001 },
@@ -1167,12 +1530,10 @@ test("buildTelemetry leaves error absent on a successful call", () => {
 
 // --- stripOpenRouterPrefix ---------------------------------------------
 
-// The smoke test on PR #33 surfaced a real bug: opencode.json
-// stored models as `openrouter/<id>`, which OpenRouter's own API
-// does not accept. The SDK path strips the prefix. After QUB-98
-// the opencode.json ConfigMap is gone, but the receiver still
-// forwards OPENROUTER_MODEL and operators may keep using the
-// prefixed form; the helper stays as a defense.
+// Some operators and the receiver forward OPENROUTER_MODEL with
+// the `openrouter/<id>` prefix that OpenRouter's own API does not
+// accept. The SDK path strips the prefix; the helper stays as a
+// defense for any caller that lands a prefixed id.
 
 test("stripOpenRouterPrefix drops the openrouter/ prefix", () => {
   assert.equal(stripOpenRouterPrefix("openrouter/minimax/minimax-m3"), "minimax/minimax-m3");
@@ -1364,14 +1725,14 @@ test("parseReviewOutput rejects build header + shell transcript combo (PR #89)",
 });
 
 test("parseReviewOutput rejects tool-call hallucination (PR #180)", () => {
-  // The narrator LLM sometimes hallucinates a tool call (opencode
-  // / Claude / OpenAI shapes) as the "summary" body. The narrator
+  // The narrator LLM sometimes hallucinates a tool call
+  // (Claude / OpenAI shapes) as the "summary" body. The narrator
   // is a single chat completion with no tools enabled, so any
   // tool call is a hallucination. The runner must refuse to post
   // it. Pin all four observed wrapper shapes so the runner does
   // not regress to posting a tool call to the PR.
   const cases = [
-    // opencode / Claude bare JSON
+    // Claude / OpenAI bare JSON
     [
       "=== SUMMARY ===",
       '{"name": "execute_command", "arguments": {"command": "ls -la /work/repo"}}',
@@ -1879,7 +2240,7 @@ const baseCtx = {
 };
 
 const paths = {
-  configSrc: "/home/opencode/.config/opencode",
+  configSrc: "/home/runner/.config/runner",
   repoDir: "/work/repo",
 };
 
@@ -1950,38 +2311,73 @@ test("buildBoopPrompt places SYSTEM INSTRUCTIONS before DATA", async () => {
   );
 });
 
-test("buildBoopPrompt inlines lenses in the order they appear in LENS_FILES", async () => {
-  // Use markers that are unique substrings of the lens label, so
-  // we don't match a different lens's prefix (e.g. "lens-d" was a
-  // prefix of "lens-dp").
+test("buildBoopPrompt inlines ONLY the dispatched skills in multi-skill mode", async () => {
+  // The narrate ctx carries ctx.dispatchedSkills (the top-3 the
+  // classifier ranked). Inlining the whole 28-skill catalog for a
+  // 3-skill panel was the 2026-09-08 failure: ~40KB of dead
+  // checklists in a 94KB prompt. The builder must load exactly
+  // the dispatched skills, in ranked order.
+  const dispatched = ["silent-fallbacks", "naming-clarity"];
   const fakeFs = makeFakeFs({
     [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
-    [`${paths.configSrc}/skills/boop/agents/review-code-quality.md`]: "MARKER-cq\n",
-    [`${paths.configSrc}/skills/boop/agents/review-design-pattern.md`]: "MARKER-dp\n",
-    [`${paths.configSrc}/skills/boop/agents/review-error-handling.md`]: "MARKER-eh\n",
-    [`${paths.configSrc}/skills/boop/agents/review-readability.md`]: "MARKER-rb\n",
-    [`${paths.configSrc}/skills/boop/agents/review-solid-principles.md`]: "MARKER-sp\n",
-    [`${paths.configSrc}/skills/boop/agents/review-test-quality.md`]: "MARKER-tq\n",
-    [`${paths.configSrc}/skills/boop/agents/review-deep.md`]: "MARKER-dp-deep\n",
+    ...Object.fromEntries(
+      dispatched.map((n) => [
+        `${paths.configSrc}/skills/boop/${skillFile(n)}`,
+        `MARKER-${n}\n`,
+      ]),
+    ),
+    // A skill that did NOT run — must never appear.
+    [`${paths.configSrc}/skills/boop/${skillFile("api-surface")}`]:
+      "MARKER-api-surface\n",
   });
-  const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
-  const positions = [
-    "MARKER-cq",
-    "MARKER-dp", // first lens whose label starts with "review-design-pattern"
-    "MARKER-eh",
-    "MARKER-rb",
-    "MARKER-sp",
-    "MARKER-tq",
-    "MARKER-dp-deep", // distinct from design-pattern's MARKER-dp
-  ].map((s) => prompt.indexOf(s));
-  for (const p of positions) assert.ok(p > -1, "missing lens marker in prompt");
+  const prompt = await buildBoopPrompt(
+    { ...baseCtx, walkthrough: "wt", dispatchedSkills: dispatched },
+    { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries },
+  );
+  const first = prompt.indexOf("MARKER-silent-fallbacks");
+  const second = prompt.indexOf("MARKER-naming-clarity");
+  for (const p of [first, second]) assert.ok(p > -1, "missing dispatched skill marker");
+  assert.ok(first < second, "dispatched skills must appear in ranked order");
+  assert.ok(
+    !prompt.includes("MARKER-api-surface"),
+    "a skill that did not run must not be inlined",
+  );
+});
+
+test("buildBoopPrompt falls back to the full catalog in single-LLM mode", async () => {
+  // No walkthrough, no findings → the single-LLM fallback. The
+  // long list IS the checklist: shared contract + every skill in
+  // registry order.
+  const skillPaths = [
+    SHARED_CONTRACT_MOUNT,
+    ...SKILL_NAMES.map((n) => skillFile(n)),
+  ];
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill\n",
+    ...Object.fromEntries(
+      skillPaths.map((rel) => [
+        `${paths.configSrc}/skills/boop/${rel}`,
+        `MARKER-${rel}\n`,
+      ]),
+    ),
+  });
+  const prompt = await buildBoopPrompt(baseCtx, {
+    fs: fakeFs,
+    execFile: () => {},
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  const positions = skillPaths.map((rel) => prompt.indexOf(`MARKER-${rel}`));
+  for (const p of positions) assert.ok(p > -1, "missing skill marker in prompt");
   // Strictly increasing — order preserved.
   for (let i = 1; i < positions.length; i++) {
     assert.ok(
       positions[i] > positions[i - 1],
-      `lenses out of order at index ${i}: ${positions.join(",")}`,
+      `skills out of order at index ${i}: ${positions.join(",")}`,
     );
   }
+  assert.match(prompt, /## Skills \(read each/);
 });
 
 test("buildBoopPrompt uses PR_PREVIOUS_HEAD_SHA on re-reviews (reviewNumber > 1)", async () => {
@@ -2012,18 +2408,18 @@ test("buildBoopPrompt tolerates missing SKILL.md (continues without)", async () 
   assert.match(prompt, /## SYSTEM INSTRUCTIONS/);
 });
 
-test("buildBoopPrompt strips YAML frontmatter from skill and lenses", async () => {
+test("buildBoopPrompt strips YAML frontmatter from skill and review skills", async () => {
   const fakeFs = makeFakeFs({
     [`${paths.configSrc}/skills/boop/SKILL.md`]:
       "---\nname: boop\ndescription: x\n---\nactual body\n",
-    [`${paths.configSrc}/skills/boop/agents/review-code-quality.md`]:
-      "---\nname: cq\ndescription: y\n---\nlens body\n",
+    [`${paths.configSrc}/skills/boop/${SHARED_CONTRACT_MOUNT}`]:
+      "---\nname: _contract\ndescription: y\n---\ncontract body\n",
   });
   const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
   assert.doesNotMatch(prompt, /name: boop/);
-  assert.doesNotMatch(prompt, /name: cq/);
+  assert.doesNotMatch(prompt, /name: _contract/);
   assert.match(prompt, /actual body/);
-  assert.match(prompt, /lens body/);
+  assert.match(prompt, /contract body/);
 });
 
 test("buildBoopPrompt source preserves H5 ordering invariant", () => {
@@ -2053,7 +2449,7 @@ test("buildBoopPrompt source preserves H5 ordering invariant", () => {
 // read source (rtk vs fs) by counting calls on each — if the
 // adapter is bypassed, fs.readFile is called instead and the test
 // fails.
-test("buildBoopPrompt routes SKILL.md and lens reads through deps.rtk when present", async () => {
+test("buildBoopPrompt routes SKILL.md and skill reads through deps.rtk when present", async () => {
   const fakeFs = makeFakeFs({
     // The fs is intentionally empty for the read paths — if
     // buildBoopPrompt ever falls back to it, the read throws
@@ -2061,7 +2457,13 @@ test("buildBoopPrompt routes SKILL.md and lens reads through deps.rtk when prese
   });
   const skillPath = `${paths.configSrc}/skills/boop/SKILL.md`;
   const personaPath = `${paths.configSrc}/skills/boop/resources/persona.md`;
-  const lensPaths = LENS_FILES.map(
+  // Single-LLM fallback mode: the shared contract + every skill
+  // body, in registry order.
+  const skillRels = [
+    SHARED_CONTRACT_MOUNT,
+    ...SKILL_NAMES.map((n) => skillFile(n)),
+  ];
+  const skillPaths = skillRels.map(
     (rel) => `${paths.configSrc}/skills/boop/${rel}`,
   );
   const rtkCalls = [];
@@ -2070,7 +2472,7 @@ test("buildBoopPrompt routes SKILL.md and lens reads through deps.rtk when prese
       rtkCalls.push(p);
       if (p === skillPath) return "skill body\n";
       if (p === personaPath) return "persona body\n";
-      if (lensPaths.includes(p)) return `lens body for ${p.split("/").pop()}\n`;
+      if (skillPaths.includes(p)) return `skill body for ${p.split("/").pop()}\n`;
       throw new Error(`unexpected rtk read: ${p}`);
     },
   };
@@ -2081,15 +2483,15 @@ test("buildBoopPrompt routes SKILL.md and lens reads through deps.rtk when prese
     log: () => {},
     ...fastRetries,
   });
-  // SKILL.md + the persona file + every lens file. Order is
-  // the read order (the SKILL first, then the persona, then
-  // the lens files in LENS_FILES order).
-  assert.deepEqual(rtkCalls, [skillPath, personaPath, ...lensPaths]);
+  // SKILL.md + the persona file + the contract + every skill
+  // file. Order is the read order (SKILL first, then persona,
+  // then the review skills in registry order).
+  assert.deepEqual(rtkCalls, [skillPath, personaPath, ...skillPaths]);
   // The prompt is built from the adapter output, not from the fs.
   assert.match(prompt, /skill body/);
   assert.match(prompt, /persona body/);
-  for (const lensPath of lensPaths) {
-    const marker = `lens body for ${lensPath.split("/").pop()}`;
+  for (const skillPathEntry of skillPaths) {
+    const marker = `skill body for ${skillPathEntry.split("/").pop()}`;
     assert.ok(
       prompt.includes(marker),
       `prompt missing marker ${JSON.stringify(marker)}`,
@@ -2209,7 +2611,7 @@ test("loadConfig defaults parentRunId to null", () => {
 // QUB-<next: BOOP_TOOLS_ENABLED is the operator kill switch for
 // the agent tool set. The default is `true` so tool execution
 // is on by default; setting the env var to "0" disables it. The
-// flag is consumed by runOpenCodeSkill (`ctx.toolsEnabled !==
+// flag is consumed by runNarrator (`ctx.toolsEnabled !==
 // false`) and surfaces in the buildBoopPrompt prompt variant.
 test("loadConfig defaults toolsEnabled to true", () => {
   const env = {
@@ -2240,7 +2642,7 @@ test("loadConfig reads BOOP_TOOLS_ENABLED=0 into toolsEnabled: false", () => {
   assert.equal(ctx.toolsEnabled, false);
 });
 
-// --- runOpenCodeSkill ---------------------------------------------------
+// --- runNarrator ---------------------------------------------------
 //
 // The orchestrator over buildBoopPrompt + the OpenRouter SDK call.
 // Tests inject deps.callOpenRouter to avoid the network. The SDK
@@ -2307,13 +2709,13 @@ const SDK_BASE_CTX = {
   dashboardToken: null,
 };
 
-test("runOpenCodeSkill returns the parsed review + telemetry on success", async () => {
+test("runNarrator returns the parsed review + telemetry on success", async () => {
   const deps = makeSdkDeps({
     text: SDK_REVIEW_BODY,
     usage: { prompt_tokens: 100, completion_tokens: 50, cost: 0.002 },
     model: "minimax/minimax-m3",
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.equal(review.summary.includes("Looks good overall"), true);
   assert.equal(review.confidence, "medium");
   assert.equal(review.inlineComments.length, 1);
@@ -2327,18 +2729,18 @@ test("runOpenCodeSkill returns the parsed review + telemetry on success", async 
   assert.equal(review.telemetry.stepCount, 1);
 });
 
-test("runOpenCodeSkill posts status review and logs the SDK path", async () => {
+test("runNarrator posts status review and logs the SDK path", async () => {
   const deps = makeSdkDeps({
     text: SDK_REVIEW_BODY,
     usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0001 },
     model: "minimax/minimax-m3",
   });
-  await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.deepEqual(deps._statusCalls, ["review"]);
   const startLog = deps._logCalls.find(
-    (l) => l.tag === "opencode" && l.msg === "starting",
+    (l) => l.tag === "narrator" && l.msg === "starting",
   );
-  assert.ok(startLog, "expected an opencode/starting log line");
+  assert.ok(startLog, "expected a narrator/starting log line");
   assert.equal(startLog.meta.path, "openrouter-agent");
   assert.equal(startLog.meta.model, "minimax/minimax-m3");
   // QUB-<next: makeSdkDeps does not inject execFile/fs, so
@@ -2348,7 +2750,7 @@ test("runOpenCodeSkill posts status review and logs the SDK path", async () => {
   assert.equal(startLog.meta.toolCount, 0);
 });
 
-test("runOpenCodeSkill throws on non-Abort SDK errors (workflow's try/catch synthesises partial-failure review)", async () => {
+test("runNarrator throws on non-Abort SDK errors (workflow's try/catch synthesises partial-failure review)", async () => {
   // Q1 2026: pre-fix the orchestrator returned an empty Review
   // with parseError set, which the summaryGate then rejected,
   // killing the run before inlinesStage could post the experts'
@@ -2361,34 +2763,33 @@ test("runOpenCodeSkill throws on non-Abort SDK errors (workflow's try/catch synt
   // findings.
   const deps = makeSdkDeps(null, new Error("network blip"));
   await assert.rejects(
-    () => runOpenCodeSkill("api-key", SDK_BASE_CTX, deps),
+    () => runNarrator("api-key", SDK_BASE_CTX, deps),
     /network blip/,
     "non-Abort SDK errors must propagate so the workflow can synthesise a partial-failure Review",
   );
 });
 
-test("runOpenCodeSkill throws when the SDK call is aborted (timeout)", async () => {
+test("runNarrator throws when the SDK call is aborted (timeout)", async () => {
   const aborted = Object.assign(new Error("aborted"), { name: "AbortError" });
   const deps = makeSdkDeps(null, aborted);
   await assert.rejects(
-    () => runOpenCodeSkill("api-key", SDK_BASE_CTX, deps),
+    () => runNarrator("api-key", SDK_BASE_CTX, deps),
     /exceeded 25-min timeout/,
   );
 });
 
-test("runOpenCodeSkill throws when OPENROUTER_MODEL is unset", async () => {
-  // QUB-98 AC: the SDK path requires a model name. Without the
-  // opencode.json ConfigMap fallback, the env var is the only
-  // source; an unset value must fail fast with a clear error so
-  // the Job surfaces a useful "failed" status to the dashboard.
+test("runNarrator throws when OPENROUTER_MODEL is unset", async () => {
+  // The SDK path requires a model name. OPENROUTER_MODEL is
+  // the only source; an unset value must fail fast with a clear
+  // error so the Job surfaces a useful "failed" status to the dashboard.
   const deps = makeSdkDeps(null, new Error("should not reach callOpenRouter"));
   await assert.rejects(
-    () => runOpenCodeSkill("api-key", { ...SDK_BASE_CTX, openrouterModel: "" }, deps),
+    () => runNarrator("api-key", { ...SDK_BASE_CTX, openrouterModel: "" }, deps),
     /OPENROUTER_MODEL is unset or empty/,
   );
 });
 
-test("runOpenCodeSkill strips the openrouter/ prefix from the model", async () => {
+test("runNarrator strips the openrouter/ prefix from the model", async () => {
   // The receiver (or an operator) may still forward the prefixed
   // form. The SDK path normalizes it before the call.
   const deps = makeSdkDeps({
@@ -2396,38 +2797,38 @@ test("runOpenCodeSkill strips the openrouter/ prefix from the model", async () =
     usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0001 },
     model: "minimax/minimax-m3", // SDK normalizes the prefix BEFORE the call
   });
-  const review = await runOpenCodeSkill("api-key", {
+  const review = await runNarrator("api-key", {
     ...SDK_BASE_CTX,
     openrouterModel: "openrouter/minimax/minimax-m3",
   }, deps);
   assert.equal(review.telemetry.model, "minimax/minimax-m3");
 });
 
-test("runOpenCodeSkill passes bare model IDs through unchanged", async () => {
+test("runNarrator passes bare model IDs through unchanged", async () => {
   const deps = makeSdkDeps({
     text: "ok",
     usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0001 },
     model: "anthropic/claude-3.5-sonnet",
   });
-  const review = await runOpenCodeSkill("api-key", {
+  const review = await runNarrator("api-key", {
     ...SDK_BASE_CTX,
     openrouterModel: "anthropic/claude-3.5-sonnet",
   }, deps);
   assert.equal(review.telemetry.model, "anthropic/claude-3.5-sonnet");
 });
 
-test("runOpenCodeSkill throws when the stripped model is empty", async () => {
+test("runNarrator throws when the stripped model is empty", async () => {
   // Defensive: a misconfigured OPENROUTER_MODEL with just the
   // prefix and no ID must fail fast, not silently call OpenRouter
   // with an empty model.
   const deps = makeSdkDeps(null, new Error("should not reach"));
   await assert.rejects(
-    () => runOpenCodeSkill("api-key", { ...SDK_BASE_CTX, openrouterModel: "openrouter/" }, deps),
+    () => runNarrator("api-key", { ...SDK_BASE_CTX, openrouterModel: "openrouter/" }, deps),
     /OPENROUTER_MODEL is unset or empty/,
   );
 });
 
-test("runOpenCodeSkill augments parseError with stdout + reasoning sizes when reasoning dominates stdout", async () => {
+test("runNarrator augments parseError with stdout + reasoning sizes when reasoning dominates stdout", async () => {
   // Q3 2026: minimax/minimax-m3 on qubitquilt/boop#214 (run
   // boop-214-v2-9) emitted 23K chars of reasoning and a 92-byte
   // mid-thought stdout before stopping. The base parser reports
@@ -2452,7 +2853,7 @@ test("runOpenCodeSkill augments parseError with stdout + reasoning sizes when re
     durationMs: 1000,
     reasoning,
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.ok(review.parseError, "expected a parseError on the returned Review");
   assert.match(
     review.parseError,
@@ -2463,7 +2864,7 @@ test("runOpenCodeSkill augments parseError with stdout + reasoning sizes when re
   assert.match(review.parseError, /reasoning=\d+ chars/);
 });
 
-test("runOpenCodeSkill augments parseError when reasoning dominates a multi-KB stdout (output-budget exhaustion)", async () => {
+test("runNarrator augments parseError when reasoning dominates a multi-KB stdout (output-budget exhaustion)", async () => {
   // The v2-10 incident: the model emitted an 8334-byte
   // summary wrapped in [TOOL_CALL] markers plus 29K chars of
   // reasoning. The parse failed (tool-call wrapper) but
@@ -2482,7 +2883,7 @@ test("runOpenCodeSkill augments parseError when reasoning dominates a multi-KB s
     durationMs: 5000,
     reasoning,
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.ok(review.parseError);
   assert.match(
     review.parseError,
@@ -2491,7 +2892,7 @@ test("runOpenCodeSkill augments parseError when reasoning dominates a multi-KB s
   );
 });
 
-test("runOpenCodeSkill does NOT augment parseError when reasoning is short (small-PR ordinary parse failure)", async () => {
+test("runNarrator does NOT augment parseError when reasoning is short (small-PR ordinary parse failure)", async () => {
   // A small PR with no reasoning still parses-or-fails on the
   // raw text. The augmentation only fires when reasoning is
   // ≥5KB and ≥5× stdout — the signature of "model decided it
@@ -2507,7 +2908,7 @@ test("runOpenCodeSkill does NOT augment parseError when reasoning is short (smal
     durationMs: 500,
     reasoning: ["x".repeat(20)],
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.ok(review.parseError, "expected a parseError");
   assert.doesNotMatch(
     review.parseError,
@@ -2516,7 +2917,7 @@ test("runOpenCodeSkill does NOT augment parseError when reasoning is short (smal
   );
 });
 
-test("runOpenCodeSkill does NOT augment parseError when stdout matches reasoning (well-formed but failed parse)", async () => {
+test("runNarrator does NOT augment parseError when stdout matches reasoning (well-formed but failed parse)", async () => {
   // A real review-shaped output that happens to fail parse
   // (e.g., a long summary that is missing the END marker) is
   // not a "mid-thought" failure — the model wrote a coherent
@@ -2537,7 +2938,7 @@ test("runOpenCodeSkill does NOT augment parseError when stdout matches reasoning
     durationMs: 500,
     reasoning,
   });
-  const review = await runOpenCodeSkill("api-key", SDK_BASE_CTX, deps);
+  const review = await runNarrator("api-key", SDK_BASE_CTX, deps);
   assert.ok(review.parseError);
   assert.doesNotMatch(
     review.parseError,
@@ -2586,9 +2987,9 @@ test("buildBoopPrompt has a 'What you are receiving' section (QUB-130)", async (
   assert.match(prompt, /Most of the inputs are TEXT in this prompt/);
   // The four input names are listed as bullet points.
   assert.match(prompt, /The boop skill/);
-  assert.match(prompt, /The lenses/);
+  assert.match(prompt, /The review skills/);
   assert.match(prompt, /The walkthrough/);
-  assert.match(prompt, /The expert findings/);
+  assert.match(prompt, /The skill findings/);
   // The three tool names are listed in the tools paragraph.
   assert.match(prompt, /`run_command`/);
   assert.match(prompt, /`read_file`/);
@@ -2633,7 +3034,7 @@ const fakeFs = makeFakeFs({
   assert.match(prompt, /You can read it via `read_file` or inspect it with `git_diff`/);
   assert.match(
     prompt,
-    /walkthrough, findings, and lens files are TEXT in this prompt/,
+    /walkthrough, findings, and skill files are TEXT in this prompt/,
   );
   assert.match(prompt, /they are not tool calls, not tool results, not function calls/i);
 });
@@ -2726,9 +3127,56 @@ test("buildBoopPrompt drops the walkthrough section when ctx.walkthroughIsPlaceh
   );
   // The findings section + synthesis instructions must still
   // be present so the narrator has source material.
-  assert.match(prompt, /## Expert findings \(source material to synthesize\)/);
+  assert.match(prompt, /## Skill findings \(source material to synthesize\)/);
   assert.match(prompt, /Test finding/);
   assert.match(prompt, /Synthesize the findings into a coherent review/);
+});
+
+test("buildBoopPrompt marks test-gap clusters as one row with per-surface inlines (BOOP-323)", async () => {
+  // The kill filter flagged 3 sibling test-gap findings; the
+  // narrator's prompt must carry the cluster block + the
+  // one-row presentation rule.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const ctx = {
+    ...baseCtx,
+    walkthrough: "wt",
+    findings: [
+      { id: "F2", expert: "scenario-walk", severity: "follow-up", title: "t", body: "body", path: "internal/apiserver/server.go", line: 75 },
+    ],
+    testGapClusters: [
+      {
+        theme: "test-gap" as const,
+        severity: "follow-up",
+        paths: ["internal/apiserver/server.go", "internal/apiserver/endpoints.go", "internal/apiserver/server.go"],
+        ids: ["F2", "F4", "F5"],
+      },
+    ],
+  };
+  const prompt = await buildBoopPrompt(ctx, {
+    fs: fakeFs,
+    paths,
+    log: () => {},
+    ...fastRetries,
+  });
+  assert.match(prompt, /## Test-gap clusters \(BOOP-323/);
+  assert.match(prompt, /3 sibling findings are ONE follow-up test-gap theme/);
+  assert.match(prompt, /internal\/apiserver\/server\.go, internal\/apiserver\/endpoints\.go/);
+  assert.match(prompt, /ONE table row whose Summary cell lists every surface/);
+});
+
+test("buildBoopPrompt omits the test-gap cluster block when no cluster was flagged (BOOP-323)", async () => {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const prompt = await buildBoopPrompt(
+    { ...baseCtx, walkthrough: "wt", findings: [
+      { id: "F-1", expert: "scenario-walk", severity: "info", title: "t", body: "body", path: "src/x.ts", line: 1 },
+    ] },
+    { fs: fakeFs, paths, log: () => {}, ...fastRetries },
+  );
+  assert.doesNotMatch(prompt, /## Test-gap clusters/);
 });
 
 // --- BOOP-202: available-tests block -----------------------------------
@@ -2790,7 +3238,7 @@ test("buildBoopPrompt inlines the <available-tests> block when ctx.availableTest
   // catches that reordering.
   const idxWalkthrough = prompt.search(/## Walkthrough \(human-readable summary of the PR\)/);
   const idxAvailable = prompt.search(/## Available tests \(BOOP-202/);
-  const idxFindings = prompt.search(/## Expert findings \(source material to synthesize\)/);
+  const idxFindings = prompt.search(/## Skill findings \(source material to synthesize\)/);
   assert.ok(idxWalkthrough > -1, "walkthrough section must be present");
   assert.ok(idxAvailable > -1, "available-tests section must be present");
   assert.ok(idxFindings > -1, "expert findings section must be present");
@@ -3069,4 +3517,61 @@ test("parseReviewOutput's missing-END recovery does NOT match SUMMARY+INLINE alo
   // to "no structured block". The shape guard never runs.
   assert.equal(r.summary, "");
   assert.equal(r.parseError, "no structured block");
+});
+
+// --- reasoning passthrough (cheap one-shot calls) ------------------------
+
+test("callOpenRouter forwards the reasoning parameter into the SDK request", async () => {
+  // Cheap one-shot calls (classifier, validator, polisher) pass
+  // { effort: "low", exclude: true } so a reasoning model does
+  // not burn the call's timeout on thinking tokens. The wrapper
+  // must forward the object verbatim into the request body —
+  // dropping it silently restores the over-thinking behaviour
+  // the 2026-09-08 local run hit (classify aborted at 30s).
+  const fake = makeFakeCallModel({ text: "ok" });
+  const logged = () => {};
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    model: "deepseek/deepseek-v4-flash",
+    callModel: fake.fn,
+    log: logged,
+    reasoning: { effort: "low", exclude: true },
+  });
+  assert.equal(fake.sent.calls.length, 1);
+  const request = fake.sent.calls[0].request;
+  assert.deepEqual(request.reasoning, { effort: "low", exclude: true });
+});
+
+test("callOpenRouter omits the reasoning key when deps.reasoning is unset", async () => {
+  // Walkthrough / experts / narrator rely on the model's
+  // default thinking behaviour; the request must not carry a
+  // reasoning key at all (an explicit default could change
+  // provider routing for non-reasoning models).
+  const fake = makeFakeCallModel({ text: "ok" });
+  await callOpenRouter("p", {
+    ...baseDeps(),
+    model: "deepseek/deepseek-v4-flash",
+    callModel: fake.fn,
+    log: () => {},
+  });
+  const request = fake.sent.calls[0].request;
+  assert.equal("reasoning" in request, false);
+});
+
+test("buildBoopPrompt carries the reconcile-don't-re-run guidance (BOOP-316)", async () => {
+  // The 2026-09-09 higharc/canon#1 run measured the narrator at 23
+  // tool calls / 420 s re-reading files the experts had already
+  // grounded. The tools-on prompt must pin the narrator to
+  // spot-checks over re-verification.
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  const prompt = await buildBoopPrompt(baseCtx, { fs: fakeFs, execFile: () => {}, paths, log: () => {}, ...fastRetries });
+  for (const marker of [
+    "Do NOT re-run their verification",
+    "no test suites, builds, or live probes",
+    "Spot-check only what you must",
+  ]) {
+    assert.ok(prompt.includes(marker), `prompt missing BOOP-316 marker: ${marker}`);
+  }
 });

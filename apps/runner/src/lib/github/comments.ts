@@ -27,6 +27,15 @@ import { shortSha } from "../security.ts";
 import { reviewHeader } from "../../review-header.ts";
 import { SHORT, STATUS } from "../config.ts";
 import {
+  applyChecklistToBody,
+  failureSweep,
+  initialChecklistRows,
+  mergeChecklist,
+  parseChecklist,
+  renderChecklist,
+  type ChecklistUpdates,
+} from "../checklist.ts";
+import {
   REVIEW_ID_MARKER_PREFIX,
   HEAD_SHA_MARKER_PREFIX,
   HTML_COMMENT_CLOSE,
@@ -36,6 +45,75 @@ import {
   listExistingInlineKeys,
 } from "./markers.ts";
 import type { Ctx, Deps, OctokitLike, Review } from "../../types.ts";
+
+// ReviewArtifacts: the evidence pointers the summary comment
+// surfaces above the git-hash footer (2026-09-16 retro, action
+// item 2). The retro found that a 231-file artifact bundle
+// (per-lens stream digests, findings ledger with rejections,
+// coverage, timing) existed per run while the posted comment
+// referenced none of it — its only run pointer was the footer
+// short SHA. All fields optional; the block renders whatever is
+// actually known and is omitted entirely when nothing is.
+//
+//   reviewId      — the run's UUID; keys the streams dir and the
+//                   receiver's run API.
+//   bundleDir     — the on-disk artifact bundle (local reviews
+//                   only: $BOOP_HOME/reviews/<org>-<repo>/<pr#>/<sha>/output).
+//                   Pod-local in K8s mode → left null there.
+//   streamsDir    — <bundleDir>/streams/<reviewId>; each stage's
+//                   digest lives at <stage>/<stage>.summary.md.
+//   lenses        — the expert panel that ran (state.lensTelemetry).
+//   dashboardUrl  — the receiver dashboard, when the run has one.
+export type ReviewArtifacts = {
+  reviewId?: string | null;
+  bundleDir?: string | null;
+  streamsDir?: string | null;
+  lenses?: string[];
+  dashboardUrl?: string | null;
+};
+
+// renderArtifactsBlock builds the `### Artifacts` markdown block
+// that postReview inserts directly above the footer (so the git
+// hash stays the last line of prose). Returns "" when there is
+// nothing to surface — the block must never render as an empty
+// heading. Paths render as inline code; no path:line pairs appear
+// here, so the placement check (dropUnreferencedPathLineRefs)
+// never has a reason to strip the block.
+export function renderArtifactsBlock(
+  a?: ReviewArtifacts | null,
+): string {
+  if (!a) return "";
+  const lines: string[] = [];
+  const bundle = (a.bundleDir || "").trim();
+  const streams = (a.streamsDir || "").trim();
+  const reviewId = (a.reviewId || "").trim();
+  const lenses = (a.lenses || []).filter(Boolean);
+  const dashboard = (a.dashboardUrl || "").trim();
+  if (!bundle && !streams && !reviewId && lenses.length === 0 && !dashboard) {
+    return "";
+  }
+  lines.push("### Artifacts", "");
+  const runBits: string[] = [];
+  if (reviewId) runBits.push(`run \`${reviewId}\``);
+  if (lenses.length > 0) {
+    runBits.push(`lenses: ${lenses.map((l) => `\`${l}\``).join(", ")}`);
+  }
+  if (runBits.length > 0) lines.push(`- ${runBits.join(" · ")}`);
+  if (bundle) {
+    lines.push(
+      `- Bundle: \`${bundle}\` — findings.json (posted + rejected, with reasons), coverage.json, timing.json, telemetry.json`,
+    );
+  }
+  if (streams) {
+    lines.push(
+      `- Streams: \`${streams}/<stage>/<stage>.summary.md\` — per-lens digests of every model call`,
+    );
+  }
+  if (dashboard) {
+    lines.push(`- Dashboard: ${dashboard}`);
+  }
+  return lines.join("\n");
+}
 
 export async function postStatus(
   stage: string,
@@ -78,8 +156,32 @@ export async function postStatus(
       body = `${header}\n\n${sep}\n${entry}`;
     }
     if (body.length > 60000) {
+      // The trim keeps the prefix through the timeline marker
+      // (header + checklist section) plus the newest timeline
+      // tail; only old entries between the marker and the tail
+      // are dropped. The checklist lives ABOVE the marker, so it
+      // survives the cut — the next updateStatusChecklist still
+      // parses the completed rows (monotonic-state guarantee).
+      // github.test.ts pins this with a >60KB timeline.
       const cutAt = body.indexOf(sep) + sep.length + 2;
       body = body.slice(0, cutAt) + "_(earlier entries trimmed)_\n" + body.slice(body.length - 58000);
+    }
+    if (stage === "failed") {
+      // Close out the checklist on the failure path: rows still
+      // pending or in progress move to "skipped (run failed)" so
+      // the author never sees a permanently "👀 running" row
+      // under the ❌ entry. Done rows keep their state. The
+      // checklist sits above the timeline marker, inside the
+      // kept prefix of the 60KB trim, so it is still present
+      // here; when the comment carries no section (older runs),
+      // there is nothing to sweep.
+      const rows = parseChecklist(body);
+      if (rows) {
+        body = applyChecklistToBody(
+          body,
+          mergeChecklist(rows, failureSweep(rows)),
+        );
+      }
     }
     await octokit.rest.issues.updateComment({
       owner: ctx.prOwner,
@@ -97,7 +199,61 @@ export function renderInitialStatusBody(ctx: Ctx, opts: { by?: string } = {}): s
   const short = shortSha(ctx.prHeadSha);
   const label = ctx.reviewNumber > 1 ? `re-review #${ctx.reviewNumber}` : "review";
   const byLine = opts.by ? `Triggered by @${opts.by}\n\n` : "";
-  return `🐾 **Boop's on the case!** (${label})\n\n${byLine}Last commit: \`${short}\`. Digging in now — updates will appear here.\n\n<!-- boop-timeline -->`;
+  // The checklist renders unchecked on the first body so the
+  // author sees the full plan from second zero; postStatus's
+  // timeline appends below it and the checklist section itself
+  // is spliced in place by updateStatusChecklist as stages pass.
+  const checklist = renderChecklist(initialChecklistRows());
+  return `🐾 **Boop's on the case!** (${label})\n\n${byLine}Last commit: \`${short}\`. Digging in now — updates will appear here.\n\n${checklist}\n\n<!-- boop-timeline -->`;
+}
+
+// updateStatusChecklist folds a stage's checklist updates into
+// the status comment's checklist section and PATCHes the comment.
+// Best-effort like postStatus: failures are logged, never thrown
+// — a stuck checklist must not fail a review. Fire-and-forget
+// from the stage hooks (the caller does not await it); the merge
+// is monotonic, so a rare interleaved update can only move rows
+// forward. The no-change case (all rows already in the target
+// state with the same detail) skips the PATCH entirely.
+export async function updateStatusChecklist(
+  ctx: Ctx,
+  deps: { octokit: OctokitLike | null; log: Deps["log"]; errlog: Deps["errlog"] },
+  updates: ChecklistUpdates,
+): Promise<void> {
+  const { octokit, log, errlog } = deps;
+  if (Object.keys(updates).length === 0) return;
+  if (ctx.noStatusComment) {
+    log("status", "checklist skip (reaction mode)", {});
+    return;
+  }
+  if (!octokit || !ctx.statusCommentId) {
+    log("status", "checklist skip (no client or comment id)", {});
+    return;
+  }
+  try {
+    const { data: current } = await octokit.rest.issues.getComment({
+      owner: ctx.prOwner,
+      repo: ctx.prRepo,
+      comment_id: ctx.statusCommentId,
+    });
+    const merged = mergeChecklist(parseChecklist(current.body), updates);
+    const body = applyChecklistToBody(current.body, merged);
+    if (body === current.body) return;
+    await octokit.rest.issues.updateComment({
+      owner: ctx.prOwner,
+      repo: ctx.prRepo,
+      comment_id: ctx.statusCommentId,
+      body,
+    });
+    log("status", "checklist updated", {
+      comment_id: ctx.statusCommentId,
+      rows: Object.keys(updates),
+    });
+  } catch (err) {
+    errlog("status", "checklist update failed", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+  }
 }
 
 export async function ensureStatusComment(
@@ -186,6 +342,7 @@ export async function postReview(
   ctx: Ctx,
   deps: { log?: Deps["log"] } = {},
   inlineKeys?: ReadonlySet<string>,
+  artifacts?: ReviewArtifacts | null,
 ): Promise<void> {
   const max = 65000;
   // QUB-146: enforce the inline-only rule mechanically.
@@ -208,10 +365,16 @@ export async function postReview(
   const reviewIdMarker = ctx.reviewId
     ? `\n${REVIEW_ID_MARKER_PREFIX} ${ctx.reviewId} ${HTML_COMMENT_CLOSE}`
     : "";
+  // Artifacts block sits directly above the footer so the git
+  // hash stays the last line of prose (2026-09-16 retro: the
+  // comment's only run pointer was the hash; the evidence bundle
+  // lived unlinked on disk).
+  const artifactsBlock = renderArtifactsBlock(artifacts);
   const fullBody =
     `${reviewHeader(reviewNumber)}\n\n` +
     `${badge}\n\n` +
     trimmed +
+    (artifactsBlock ? `\n\n${artifactsBlock}` : "") +
     `\n\n<sub>Posted by [BoopPr](https://github.com/qubitquilt/boop) · PR \`${shortSha(ctx.prHeadSha)}\`${reviewTag} · good boy powered</sub>` +
     `\n${headMarker}` +
     reviewIdMarker;
@@ -265,12 +428,27 @@ async function postInlineComment(
   });
 }
 
+export type InlinePostResult = {
+  // Keys of comments that already existed OR were just posted —
+  // the placement-check input postReview's inline-only rule is
+  // defined against.
+  keys: ReadonlySet<string>;
+  // What actually landed. attempted counts the comments the
+  // review carried; skipped counts duplicates detected via the
+  // inline-key markers; failed counts posts that rejected. The
+  // status-comment checklist renders from these — "N posted"
+  // must reflect landed comments, not attempted ones.
+  posted: number;
+  skipped: number;
+  attempted: number;
+};
+
 export async function postInlineComments(
   octokit: OctokitLike,
   comments: Review["inlineComments"],
   ctx: Ctx,
   deps: { log: Deps["log"]; errlog: Deps["errlog"] },
-): Promise<ReadonlySet<string>> {
+): Promise<InlinePostResult> {
   const { log, errlog } = deps;
   let existingKeys = new Set<string>();
   if (comments.length > 0) {
@@ -317,12 +495,18 @@ export async function postInlineComments(
     const tail = skipped > 0 ? ` (${skipped} skipped as duplicates)` : "";
     log("done", `posted ${ok}/${comments.length} inline comments${tail}`);
   }
-  // Return the keys of comments that already existed OR
-  // were just posted. postReview uses this set to enforce
-  // "summary may only reference inline findings".
   const allKeys = new Set<string>(existingKeys);
   for (const { key } of enriched) allKeys.add(key);
-  return allKeys;
+  // Return the keys of comments that already existed OR
+  // were just posted (the placement-check input), plus what
+  // actually landed vs was skipped or failed — the status
+  // checklist's "Post inline findings" row renders from that.
+  return {
+    keys: allKeys,
+    posted: ok,
+    skipped,
+    attempted: comments.length,
+  };
 }
 
 function confidenceBadgeLocal(c: string): string {

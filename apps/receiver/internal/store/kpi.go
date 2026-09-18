@@ -1,0 +1,173 @@
+package store
+
+// BOOP-274: the tenant KPI block store.
+//
+// The home-page summary the tenant UI's KPI strip renders
+// is six numbers:
+//
+//   - reviews_today        : the count of reviews the
+//                            tenant has run today (UTC
+//                            midnight to now). Reuses
+//                            CountTenantReviewsToday.
+//   - daily_review_limit   : the tenant's plan limit (the
+//                            schema default is 0; the plan
+//                            ladder stamps nonzero values
+//                            at seed time).
+//   - success_rate         : succeeded / total over the
+//                            last 30 days. Defaults to 0
+//                            when the window is empty.
+//   - cost_this_month      : sum of telemetry.cost_usd
+//                            for the tenant's runs in the
+//                            calendar month (UTC).
+//   - monthly_budget_usd   : the tenant's openrouter_monthly_budget_usd
+//                            column (the BOOP-260 soft cap
+//                            the runner enforces). The
+//                            dashboard renders "spent / cap"
+//                            as a progress bar.
+//   - active_members       : the count of distinct
+//                            user_ids in the tenant's
+//                            membership rows.
+//
+// All six are computed from existing tables; this file
+// only adds the wiring for the second half (success_rate,
+// cost_this_month, monthly_budget_usd,
+// active_members). CountTenantReviewsToday was added in
+// BOOP-231.
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// TenantKPI is the BOOP-274g response shape. Every field
+// is a JSON-serialisable number the dashboard renders in
+// the KPI strip; zero values are deliberate (a tenant
+// without a budget shows 0 / 0, not "—" — the dashboard
+// formats it as "no cap").
+type TenantKPI struct {
+	ReviewsToday      int64   `json:"reviews_today"`
+	DailyReviewLimit  int     `json:"daily_review_limit"`
+	SuccessRate       float64 `json:"success_rate"`
+	CostThisMonth     float64 `json:"cost_this_month"`
+	MonthlyBudgetUSD  float64 `json:"monthly_budget_usd"`
+	ActiveMembers     int     `json:"active_members"`
+}
+
+// TenantKPIBlock computes the six-number summary the
+// BOOP-274g endpoint returns. All six numbers come from
+// one tenant_id; the function issues the smallest set of
+// queries that can produce them (4 SELECTs: count
+// reviews today, succeeded/total over the last 30 days,
+// sum cost over the calendar month, count members).
+//
+// A transient store error on any single query is logged
+// at the caller — the dashboard renders partial results
+// rather than 500. Today every error is fatal so the
+// handler can surface it; a future ticket that wants
+// best-effort fallbacks can split this into smaller
+// helpers.
+func (s *Store) TenantKPIBlock(ctx context.Context, tenantID string) (TenantKPI, error) {
+	if tenantID == "" {
+		return TenantKPI{}, fmt.Errorf("store: TenantKPIBlock: empty tenant_id")
+	}
+	var out TenantKPI
+
+	// Reviews today: same call the BOOP-231 cap check
+	// uses, computed against UTC midnight.
+	now := time.Now().UTC()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	count, err := s.CountTenantReviewsToday(ctx, tenantID, midnight)
+	if err != nil {
+		return TenantKPI{}, fmt.Errorf("store: kpi reviews today: %w", err)
+	}
+	out.ReviewsToday = count
+
+	// Daily limit + monthly budget: read the tenant
+	// row once and project both fields.
+	tenant, err := s.GetTenant(ctx, tenantID)
+	if err != nil {
+		return TenantKPI{}, fmt.Errorf("store: kpi tenant: %w", err)
+	}
+	out.DailyReviewLimit = tenant.DailyReviewLimit
+	if tenant.OpenRouterMonthlyBudget != nil {
+		out.MonthlyBudgetUSD = *tenant.OpenRouterMonthlyBudget
+	}
+
+	// Success rate over the last 30 days. Joined on
+	// telemetry so cost is computed alongside; we
+	// discard the cost field here (the next query
+	// re-aggregates for cost_this_month, this window).
+	from30 := now.Add(-30 * 24 * time.Hour)
+	summary, err := s.tenantSummarySince(ctx, tenantID, from30, now)
+	if err != nil {
+		return TenantKPI{}, fmt.Errorf("store: kpi success rate: %w", err)
+	}
+	if summary.TotalRuns > 0 {
+		out.SuccessRate = float64(summary.SucceededRuns) / float64(summary.TotalRuns)
+	}
+
+	// Cost over the calendar month. The window is
+	// (start of month, now) in UTC.
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	cost, err := s.TenantSpendSince(ctx, tenantID, monthStart, now)
+	if err != nil {
+		return TenantKPI{}, fmt.Errorf("store: kpi cost month: %w", err)
+	}
+	out.CostThisMonth = cost
+
+	// Active members: distinct user_id count on the
+	// tenant's membership rows.
+	memberIDs, err := s.ListTenantMemberIDs(ctx, tenantID)
+	if err != nil {
+		return TenantKPI{}, fmt.Errorf("store: kpi members: %w", err)
+	}
+	out.ActiveMembers = len(memberIDs)
+
+	return out, nil
+}
+
+// tenantSummarySince is the tenant-scoped mirror of
+// store.Summary. The summary struct's JSON tags match
+// the global /api/stats response, but we only need the
+// (total, succeeded) pair here so we re-use the shape.
+func (s *Store) tenantSummarySince(ctx context.Context, tenantID string, from, to time.Time) (SummaryStats, error) {
+	var out SummaryStats
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status = 'failed'    THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status = 'running'   THEN 1 ELSE 0 END), 0)
+		FROM runs
+		WHERE tenant_id = ?
+		  AND started_at >= ? AND started_at <= ?
+	`, tenantID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(
+		&out.TotalRuns, &out.SucceededRuns, &out.FailedRuns, &out.RunningRuns,
+	)
+	if err != nil {
+		return SummaryStats{}, fmt.Errorf("store: tenant summary since: %w", err)
+	}
+	return out, nil
+}
+
+// TenantSpendSince sums telemetry.cost_usd for the tenant's
+// runs in the window (runs without telemetry contribute 0).
+// The BOOP-273e monthly-budget gate (webhook submit path) and
+// the KPI strip's cost_this_month share this aggregation, so
+// "spent / cap" on the dashboard and the pre-submit gate can
+// never disagree.
+func (s *Store) TenantSpendSince(ctx context.Context, tenantID string, from, to time.Time) (float64, error) {
+	var cost float64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(t.cost_usd), 0)
+		FROM telemetry t
+		JOIN runs r ON r.id = t.run_id
+		WHERE r.tenant_id = ?
+		  AND r.started_at >= ? AND r.started_at <= ?
+	`, tenantID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&cost)
+	if err != nil {
+		return 0, fmt.Errorf("store: tenant spend since: %w", err)
+	}
+	return cost, nil
+}

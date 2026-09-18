@@ -6,31 +6,36 @@ choice with the same evidence.
 
 ## The shape of the work
 
-The runner today is one process. It runs five macro steps in order:
+The runner today is one process. It runs six macro stages in order
+(`STAGES` in `apps/runner/src/lib/workflow.ts`):
 
-1. Mint a GitHub App installation token.
-2. Clone the PR.
-3. Run the multi-lens LLM review.
-4. Post the summary comment.
-5. Post the inline comments.
+1. `handshake` — mint a GitHub App installation token.
+2. `fetch` — clone the PR (and load + run the BOOP-202 setup
+   manifest).
+3. `sniff` — run the multi-lens LLM review.
+4. `summary` — post the summary comment.
+5. `inlines` — post the inline comments.
+6. `cleanup` — resolve/minimize prior Boop artifacts on re-reviews.
 
-Step 3 ("run the review") is itself a multi-agent workflow. The LLM
-classifies the PR, dispatches one or more tool-using experts in
-parallel (each with bash, file-read, and test-runner access scoped to
-the PR), collects the findings, runs a meta-review to catch things
-that "stick out as potentially wrong" with a bounded re-pass, and
-finally produces a single cohesive narrative. The macro step 3 is
-the `sniff` stage; the five inner phases are the `review`
+Step 3 ("run the review") is itself a multi-agent workflow. The
+LLM classifies the PR, dispatches one or more tool-using experts
+sequentially (each with bash, file-read, and test-runner access scoped to
+the PR), collects the findings, runs the validator challenge →
+refine loop to catch things that "stick out as potentially wrong",
+and finally produces a single cohesive narrative. The macro stage 3 is
+the `sniff` stage; the eleven inner sub-stages are the `review`
 sub-workflow.
 
-A failure at any step kills the run. There is no partial resume. The
-status thread shows progress, but the controller behind it is opaque.
+A failure at any step kills the run. The status thread shows
+progress, but the controller behind it is opaque.
 
 The target shape is a two-level state machine. At the macro level
-the runner walks five ordered stages. At the sub level, the `sniff`
-macro-stage walks a sub-workflow of five ordered sub-stages, with a
-bounded re-pass loop. Each stage and sub-stage has a quality gate.
-Each has bounded retry. Each is individually resumable.
+the runner walks six ordered stages. At the sub level, the `sniff`
+macro-stage walks a sub-workflow of eleven ordered sub-stages, with
+a bounded challenge/refine loop. Each stage and sub-stage has a
+quality gate. Each has bounded retry. Sub-stages already recorded
+as passed by a prior run skip silently; a macro stage that finds
+itself already passed aborts the run (see "Choice" below).
 
 ## Macro-stages (top level)
 
@@ -43,9 +48,9 @@ Each has bounded retry. Each is individually resumable.
 | `inlines`   | _(silent)_ | Post the inline comments. |
 | `cleanup`   | _(silent)_ | Resolve / minimize prior Boop artifacts on re-reviews. |
 
-`runOpenCodeSkill` in the macro `sniff` stage is no longer a single
+`runNarrator` in the macro `sniff` stage is no longer a single
 LLM call; it is the sub-workflow executor (the `narrate` sub-stage
-that calls `runOpenCodeSkill` for the boop prompt). The "review"
+that calls `runNarrator` for the boop prompt). The "review"
 status line is posted once at the start of the macro `sniff` stage
 and covers the whole sub-workflow (so the user-visible surface stays
 the same; see QUB-93).
@@ -54,26 +59,52 @@ the same; see QUB-93).
 
 | id | what it does |
 |---|---|
-| `classify`    | Identify the type of PR (bug fix, feature, refactor, docs, test-only, infra, etc.). The classification drives the expert selection in the next sub-stage. |
-| `dispatch`    | Choose the experts (1..N) and craft the context for each. Run them in parallel as independent OpenRouter SDK chat completions with a tool surface scoped to the PR (bash, file reads, test runner). Each expert is autonomous — it can run tests, inspect files, etc. |
-| `gather`      | Collect the findings from every expert into a single `state.findings` array. |
-| `meta-review` | A meta-reviewer LLM call that scans the findings for things that "stick out as potentially wrong" (false positives, contradictions, missing context). If anything sticks out, dispatch a re-pass of the specific experts that produced those findings. The re-pass is **bounded to one re-pass per run**; meta-review cannot re-loop. |
-| `narrate`     | Once meta-review is satisfied, a narrative-writer LLM call produces a single cohesive summary + the inline-comment set from the (possibly re-reviewed) findings. |
+| `pr-narrative` | BOOP-PR-META: load or author the PR grounding narrative (local mode only; production has no `BOOP_PR_META_DIR`, so the stage no-ops). Reused verbatim when the head SHA is unchanged, amended when the head moved. Failure is non-fatal. |
+| `walkthrough` | Generate a human-readable 10–20 sentence PR summary. Every expert consumes it as shared context. Tool-enabled when `BOOP_TOOLS_ENABLED≠0` (10-min timeout; 60s no-tools single-shot otherwise). Failure is non-fatal. |
+| `classify`    | Identify the type of PR (bug fix, feature, refactor, docs, test-only, infra, etc.). The classification drives the expert selection in the next sub-stage. Fail-forward: a degraded classification dispatches the fallback panel and the narrator caps review confidence at `medium`. |
+| `dispatch`    | Pick the experts (1..N) and run them **sequentially** (Q3 2026 dispatch shape — not parallel). Each expert is an independent OpenRouter SDK call with the lens file as system prompt and the walkthrough + diff as user message, tool surface scoped to the PR. Partial-failure tolerant: a single expert failure lands in `state.failedExperts` and the run continues with the surviving findings. Each completed expert is snapshotted to `expert-progress.json` (see below). |
+| `gather`      | Collect the findings from every expert into a single `state.findings` array (de-dup by finding id). |
+| `kill-filter` | Mechanical pre-narrate gate. Drops orphan findings (no path:line), underweight bodies, and duplicate (path,line,lens) candidates; survivors carry `posted=true`, rejections move to `state.rejectedFindings`. Both groups POST to the receiver for the kill-filter ratio panel. |
+| `prior-findings` | On a re-review, fetch the prior run's findings and classify each as fixed / still-open / not-verifiable against the new HEAD; the narrator opens with the triage. Local runs seed from the per-PR run index. |
+| `meta-review` | The challenge → refine loop (below): the validator issues per-finding verdicts (`confirmed / rejected / revised`), rejected findings never reach the narrator, and affected experts get one bounded refine re-pass per iteration. Capped by `BOOP_META_REVIEW_PASSES` (default 2, floor 1); fail-forward. |
+| `narrate`     | Once the challenge loop settles, the narrator produces a single cohesive summary + the inline-comment set from the surviving findings. On a narrator-side SDK/parse failure, a partial-failure review is synthesized from the experts' findings (findings ship, confidence `low`). |
 | `ste-lint-mechanical` | Mechanical pass: runs `lib/ste-lint.ts` against the narrator's draft and records the drift count. No LLM call. Always runs when a review was produced; silently skipped on parse-failed reviews (the macro summary stage still rejects with the canonical reason). |
-| `ste-lint-polisher`  | Adaptive loop that drives a dedicated STE polisher agent (`skills/boop/agents/ste-polisher.md`) until the drift count drops to or below `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two consecutive iterations without improvement), or the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted. The polisher's prompt is narrow — the draft + a surface-scoped violation list. On budget exhaustion the runner keeps the best version seen, not necessarily the last. Skipped entirely when `BOOP_STE_LINT_ENABLED=0`. |
+| `ste-lint-polisher`  | Adaptive loop that drives a dedicated STE polisher agent (`skills/boop/agents/ste-polisher.md`) until the drift count drops to or below `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two consecutive iterations without improvement), two consecutive iterations fail (SDK abort / timeout / parse error — the consecutive-failure stop), the polisher signals no improvement, or the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted. Drafts starting at ≤ 2 drift get a 2-iteration budget (BOOP-316 small-drift polish budget). The polisher's prompt is narrow — the draft + a surface-scoped violation list. The loop is best-effort: every stop path returns the best version seen (the input draft when nothing improved), never a failure. Skipped entirely when `BOOP_STE_LINT_ENABLED=0`. |
 
-The bounded re-pass is the cost-control knob. Worst-case expert
-cost is `2 * (initial + re-pass for some subset)`. Wall time stays
-inside the 30-min `activeDeadlineSeconds` because expert calls run
-in parallel within each pass.
+The bounded challenge/refine loop is the cost-control knob.
+Worst-case expert cost is `2 * (initial + refine re-pass for some
+subset)` per iteration of the loop. Because experts run
+sequentially, wall time is the **sum** of expert times (was: the
+max, back when dispatch was parallel) — the 15-min per-expert
+timeout and the 30-min `activeDeadlineSeconds` are what keep that
+inside budget.
+
+Three engine-level notes the stage table doesn't carry:
+
+- **Dispatch snapshot is the real resume for the expensive stage.**
+  `runExperts` reads `expert-progress.json` (`BOOP_DISPATCH_SNAPSHOT_PATH`
+  in production, `<workdir>/expert-progress.json` for local runs)
+  on entry and rewrites it after every expert finishes — completed
+  experts, their findings, telemetry, and failures. A 402-cascade
+  retry picks up where the previous attempt died instead of paying
+  for every expert again.
+- **BOOP-315 stream sinks.** Every SDK-carrying sub-stage streams
+  its raw events to `<streamsDir>/<runId>/<stage>/<stage>.jsonl`
+  (+ `.summary.md` + `meta.json`). A throw mid-call leaves the
+  partial stream on disk — the operator can read what the expert
+  was doing when it died.
+- **Setup manifest inside fetch.** The BOOP-202 `.boop/setup.yaml`
+  load + run happens at the end of the `fetch` macro stage, before
+  `sniff` starts; the manifest's test list feeds the narrator's
+  `<available-tests>` block.
 
 ## Candidates
 
 | Engine | Guarantees | Cost | New infra | Misfit |
 |---|---|---|---|---|
-| Temporal | Strong (durable timers, signals, child workflows) | New control plane + workers | Temporal cluster + DB | Too much; the macro workflow has 6 stages + a sub-workflow with 5 sub-stages. Temporal pays off when the workflow is long-lived or the team needs queryable state. |
+| Temporal | Strong (durable timers, signals, child workflows) | New control plane + workers | Temporal cluster + DB | Too much; the macro workflow has 6 stages + a sub-workflow with 11 sub-stages. Temporal pays off when the workflow is long-lived or the team needs queryable state. |
 | Custom K8s controller | Full control | New controller + CRDs | Controller Deployment + RBAC | More Go code than the runner itself; we would be re-implementing a workflow engine for one workflow. |
-| Argo Workflows | Already in cluster (or trivially added) | Moderate | Argo Workflows CRDs + controller | Limited retry policy per step; resume semantics are WorkflowTemplate-version-sensitive. A WorkflowTemplate change while a run is in flight can orphan the run. The DAG / fan-out it provides is appealing for the parallel experts, but we'd still be wiring state into a side store. |
+| Argo Workflows | Already in cluster (or trivially added) | Moderate | Argo Workflows CRDs + controller | Limited retry policy per step; resume semantics are WorkflowTemplate-version-sensitive. A WorkflowTemplate change while a run is in flight can orphan the run. The DAG / fan-out it provides is appealing, but the dispatch is sequential and we'd still be wiring state into a side store. |
 | Stateful Job chain | K8s-native | Minimal | None | The orchestrator lives in the runner pod; state is persisted outside the pod. Resume depends on whatever external store we pick. |
 
 ## Choice
@@ -88,17 +119,21 @@ bounded-attempt / exponential-backoff policy to any stage or
 sub-stage. The runner persists the list of passed stages (and
 passed sub-stages) to the existing GitHub status comment (in a
 hidden HTML comment, e.g.
-`<!-- boop-state: {"macro":["handshake","fetch"],"sub":{"sniff":["classify"]}} -->`).
-
-Resume falls out of the existing dedup logic in the receiver:
-
-> "Job already failed for head SHA → delete the failed Job, submit a
-> new one." (see [webhook-contract.md](./webhook-contract.md#job-naming-and-dedup))
+`<!-- boop-state: {"passed":["handshake","fetch"],"sub":{"sniff":["classify"]}} -->`)
+after every stage passes (`github/markers.ts` read/write helpers).
 
 A re-submitted Job for the same head SHA inherits the same
-`BOOP_STATUS_COMMENT_ID`. The new runner reads the previous state
-from the comment, skips the macro-stages (and sub-stages) that
-already passed, and resumes from the first not-passed (sub-)stage.
+`BOOP_STATUS_COMMENT_ID` and reads the previous state from the
+comment — but the executed behaviour is **duplicate-detection, not
+resume**. The macro executor treats any already-passed stage as a
+hard abort: it logs `another pod already passed […]; refusing to
+duplicate the review`, posts `failed`, and exits, so a second pod
+can never double-post a summary or re-run the review. Sub-stages
+inside `sniff`, by contrast, skip silently when already passed
+(the resume log line fires, the walk continues). The resume
+mechanism that actually pays off for the expensive stage is the
+dispatch snapshot, not the state marker — see
+"Dispatch snapshot" below.
 
 ## Why this fits
 
@@ -117,10 +152,14 @@ already passed, and resumes from the first not-passed (sub-)stage.
 - **No new RBAC.** The runner's service account is unchanged.
 - **No new container images.** The runner image is unchanged; the
   receiver image is unchanged; the ConfigMap is unchanged.
-- **Parallel experts are native.** Each expert is a separate
-  OpenRouter SDK chat completion within the same runner pod. Node's
-  `Promise.all` fans them out; the pod's CPU/memory budget covers
-  them. The 30-min `activeDeadlineSeconds` is the wall-clock ceiling.
+- **Sequential experts are native.** Each expert is a separate
+  OpenRouter SDK call within the same runner pod, run one at a
+  time (`for-await` in `runExperts`) — the 2026-08-29 boop-214
+  incident had OpenRouter rejecting parallel dispatches with 402
+  in_flight_budget_exhausted, so sequential halves the in-flight
+  budget pressure and lets the per-expert snapshot record progress
+  as each call returns. The 30-min `activeDeadlineSeconds` is the
+  wall-clock ceiling.
 
 ## Tradeoffs
 
@@ -134,30 +173,39 @@ already passed, and resumes from the first not-passed (sub-)stage.
   as "passed".
 - **Idempotency for summary and inline comments.** Re-running the
   summary stage would post a duplicate summary comment. Re-running the
-  inlines stage would post duplicate inline comments. The per-stage
-  gate must check whether the side effect already landed in GitHub
-  before re-running:
-  - Summary: look for an existing bot comment whose body contains the
-    `<!-- boop-head-sha: <sha> -->` marker for this head SHA. If
-    present, treat the stage as passed and reuse the comment ID.
-  - Inlines: list the PR's existing review comments, intersect with
-    the candidate set by `(path, line, body)`. Skip the duplicates.
-  - This work is part of the resume PR (QUB-92), not the engine
-    choice. The engine just needs the gate to be plumbable.
+  inlines stage would post duplicate inline comments. Both dedup
+  surfaces exist today (`github/markers.ts`):
+  - Summary: `postReview` looks for an existing bot comment carrying
+    the `<!-- boop-head-sha: <sha> -->` marker (or the newer
+    `<!-- boop-review-id: <uuid> -->`) for this run and updates it
+    instead of posting a duplicate.
+  - Inlines: every posted inline embeds
+    `<!-- boop-inline: path:line:hash -->`; `listExistingInlineKeys`
+    intersects the candidate set against that and skips duplicates.
+  - QUB-92 shipped the gate; the marker constants live in
+    `github/markers.ts`.
 - **Status-comment size.** The state marker adds ~200 bytes per run
-  (a JSON blob with macro + sub arrays). The comment trim path
+  (a JSON blob with `passed` + `sub` arrays). The comment trim path
   already handles 60 KB; this is well under the budget.
 - **Single comment per head SHA.** The dedup key is the head SHA, so
   a single review = a single comment = a single state container. No
   fan-out concerns.
-- **Bounded re-pass.** The meta-review sub-stage can dispatch at most
-  one re-pass per run. The user explicitly chose this bound. A
-  future ticket can revisit if real PRs need more iterations; the
-  hook is plumbed.
-- **Expert cost is variable.** The orchestrator can pick 1..N
-  experts. The cost model is "1 classifier + 1 orchestrator + N
-  experts + 1 meta-reviewer + 1 narrative-writer + (optionally) N
-  re-pass experts." The Dashboard data layer will show the actual
+- **Bounded challenge loop.** The meta-review sub-stage is a
+  challenge → refine loop capped by `BOOP_META_REVIEW_PASSES`
+  (default 2, floored at 1): each pass runs the validator
+  (confirmed / rejected / revised verdicts), then gives the
+  affected experts one bounded refine re-pass. It is fail-forward:
+  after the cap, the run posts whatever survived. A one-shot
+  meta-review (single re-pass, no validator) remains only when
+  `BOOP_VALIDATE_ENABLED=0`.
+- **Expert cost is variable.** The panel is 1..N experts (top 3
+  from the classifier, or the tenant's configured default set).
+  The cost model per run: walkthrough + classifier (+ pr-narrative
+  in local mode) + N experts + validator + narrator + 0..N
+  polisher calls (+ any refine re-passes), every call bounded by
+  the layered stop conditions (`maxCost(0.5)`, `maxTokensUsed`
+  400k, step cap) and the per-call timeouts. The Dashboard data
+  layer will show the actual
   cost per run; if it balloons, the operator can constrain the
   orchestrator (cap N, or constrain the expert pool).
 
@@ -175,9 +223,9 @@ already passed, and resumes from the first not-passed (sub-)stage.
   runs it for other workflows and is comfortable with its retry and
   resume semantics. Today we do not depend on Argo for anything else;
   adding it for one workflow is a net increase in moving parts. The
-  DAG / fan-out it provides is genuinely useful for the parallel
-  experts, but Node's `Promise.all` covers that with no new
-  infrastructure.
+  DAG / fan-out it provides is appealing, but the dispatch is
+  sequential by design (in-flight budget pressure), so the fan-out
+  would go unused anyway.
 
 ## Migration shape
 
@@ -192,7 +240,7 @@ and the existing test suite passes end-to-end at every step.
    `apps/runner/src/lib/workflow.ts` exports the macro list and the
    executor. The `sniff` macro-stage is a thin wrapper around the
    sub-workflow (initially a single-step sub-workflow that calls the
-   current `runOpenCodeSkill` — same behavior as before).
+   current `runNarrator` — same behavior as before).
 3. **QUB-90 — add gates.** Each macro stage gets a gate that checks
    its output. Gate failures are logged and surface in the status
    thread. No behavior change on the happy path; the new code path
@@ -200,12 +248,16 @@ and the existing test suite passes end-to-end at every step.
 4. **QUB-91 — add retry.** A `withRetry(stage, fn, opts)` helper
    applies a bounded-attempt / exponential-backoff policy. Behavior
    change: a transient stage failure retries instead of failing the
-   run. Tunable via `BOOP_STAGE_MAX_ATTEMPTS` and
-   `BOOP_STAGE_BACKOFF_BASE_MS`.
-5. **QUB-92 — add resume.** The runner reads the passed-stages list
-   from the status comment on startup and skips already-passed
-   stages. The summary and inlines gates check GitHub for existing
-   side effects before re-running.
+   run. The knobs live on `deps` (`stageMaxAttempts` /
+   `stageBackoffBaseMs` / `stageBackoffMaxMs`, defaults 3 / 1000ms /
+   30000ms in `workflow.ts`) and are set by tests and the CLI —
+   there are no `BOOP_STAGE_*` env vars.
+5. **QUB-92 — duplicate detection.** The runner reads the
+   passed-stages list from the status comment on startup. A
+   macro stage that finds itself already passed aborts the run
+   (refusing to duplicate the review); the summary and inlines
+   surfaces carry their own dedup markers (head-SHA / review-id
+   for the summary, boop-inline for each inline).
 6. **QUB-93 — keep status thread parity.** A new test pins the
    status-thread surface (emoji, short labels, ordering) so the
    staged runner produces the same user-visible thread as today's
@@ -221,8 +273,9 @@ and the existing test suite passes end-to-end at every step.
    in `dispatch`.
 8. **QUB-95 — dispatch + parallel experts.** Add the `dispatch`,
    `gather`, and `narrate` sub-stages. The orchestrator picks
-   experts; the runner fans them out as parallel OpenRouter SDK
-   chat completions; `gather` collects the findings; `narrate`
+   experts; the runner runs them as OpenRouter SDK chat
+   completions (parallel originally, sequential since the Q3 2026
+   in-flight-budget fix); `gather` collects the findings; `narrate`
    produces the summary + inlines. This is the most expensive PR
    (token cost and wall time both grow).
 9. **QUB-96 — meta-review with bounded re-pass.** Add the
@@ -233,9 +286,11 @@ and the existing test suite passes end-to-end at every step.
 
 ## Open question for the team
 
-The summary comment's head-SHA marker already exists (see
-`apps/runner/src/lib/github.ts` `postReview`). The summary gate can
-reuse it to detect a duplicate summary on resume. The inlines gate has
-no equivalent marker today; the simplest dedupe is
-`(path, line, body)`-exact. Confirm the dedupe rule before the resume
-PR (QUB-92) lands.
+RESOLVED. The summary comment's head-SHA marker lives in
+`apps/runner/src/lib/github/comments.ts` (`postReview`; `github.ts`
+is now a shim over `github/{auth,comments,markers}.ts`), and the
+inline gate has its equivalent marker:
+`<!-- boop-inline: path:line:hash -->` per posted inline
+(`github/markers.ts`), deduped via `listExistingInlineKeys`. The
+body-hash variant of the key distinguishes two findings at the same
+line (e.g. security + style).

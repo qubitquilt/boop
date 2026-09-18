@@ -308,7 +308,7 @@ test("pullLfsPaths inherits cwd + env from the caller", async () => {
     }
     throw new Error(`unexpected: ${cmd} ${JSON.stringify(args)}`);
   });
-  const env = { GIT_CONFIG_GLOBAL: "/etc/boop-gitconfig", HOME: "/home/opencode" };
+  const env = { GIT_CONFIG_GLOBAL: "/etc/boop-gitconfig", HOME: "/home/runner" };
   await pullLfsPaths("/work/repo", ["a.bin"], execFile, {
     env,
     timeoutMs: 999,
@@ -330,7 +330,7 @@ test("pullLfsAll runs `git lfs pull` with cwd + env from the caller", async () =
   });
   const warns: Array<{ stage: string; msg: string; extra?: Record<string, unknown> }> = [];
   await pullLfsAll("/work/repo", execFile, {
-    env: { HOME: "/home/opencode" },
+    env: { HOME: "/home/runner" },
     timeoutMs: 5000,
     warn: (stage, msg, extra) => warns.push({ stage, msg, extra }),
   });
@@ -364,7 +364,7 @@ test("pullLfsAll swallows `git lfs pull` failure and logs a warning when git-lfs
   // Must NOT reject — the fallback is a best-effort path that
   // survives a missing binary.
   await pullLfsAll("/work/repo", execFile, {
-    env: { HOME: "/home/opencode" },
+    env: { HOME: "/home/runner" },
     timeoutMs: 5000,
     warn: (stage, msg, extra) => warns.push({ stage, msg, extra }),
   });

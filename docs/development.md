@@ -7,7 +7,8 @@ See also: [receiver.md](./receiver.md), [runner.md](./runner.md),
 
 ## Prereqs
 
-- Go 1.23 (`go version`).
+- Go 1.26 (`go version`; matches the receiver's `go.mod` and the
+  `golang:1.26-alpine` build image).
 - Node 22 (`node --version`).
 - Bun (for the runner's local test loop — `bun --version`). The
   production runner image still runs Node; the local test loop runs
@@ -53,8 +54,14 @@ make run            # ./bin/receiver on :8080
 Smoke test:
 
 ```
-curl -sS -X POST -H 'X-GitHub-Event: ping' http://localhost:8080/webhook
+body='{"zen":"Smoke test ping.","hook_id":1}'
+sig="sha256=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | sed 's/^.*= //')"
+curl -sS -X POST -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Event: ping' -H "X-Hub-Signature-256: $sig" \
+  --data "$body" http://localhost:8080/webhook/legacy
 # expect: 202 with status: ignored
+# (a bare /webhook is a 404; per-tenant path is /webhook/<slug>;
+#  an unsigned or wrong-key request is a 401 — HMAC is checked first)
 ```
 
 For a real PR event, use smee.io to forward GitHub webhooks to your
@@ -73,21 +80,23 @@ make docker-push
 
 ```
 cd apps/runner
-make install        # npm ci
-make typecheck      # tsc --noEmit
-make build          # tsc (writes dist/index.js)
-make test           # bun test src/*.test.ts src/lib/*.test.ts
-make test-node      # node --test --experimental-strip-types
+make install        # bun install
+make typecheck      # bun x tsc --noEmit
+make build          # bun x tsc (compiles to dist/index.js)
+make test           # bun test src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts
+make test-node      # node --test --experimental-strip-types --no-warnings (same globs)
 ```
 
 QUB-136: the runner is TypeScript. `make build` compiles `src/`
-into `dist/`; the runtime image runs `node dist/index.js`, no
-`tsx` in production. `make test` runs under Bun (the hot path).
-`make test-node` runs the same suite under
-`node --test --experimental-strip-types` (parity check — node
-strips the type annotations and runs the same source). Both
-must pass before the build-runner GitHub Action will land a
-new :stable digest.
+into `dist/index.js` (via `bun x tsc`) — it is the real compile, not
+a syntax check; the runtime image runs `node dist/index.js`, no
+`tsx` in production. `make test` runs under Bun (the hot path),
+covering `src/*.test.ts`, `src/lib/*.test.ts`, and
+`src/lib/**/*.test.ts`. `make test-node` runs the same suite under
+`node --test --experimental-strip-types --no-warnings` (parity
+check — node strips the type annotations and runs the same
+source). Both must pass before the build-runner GitHub Action
+will land a new :stable digest.
 See [QUB-10](https://linear.app/qubit-quilt/issue/QUB-10/convert-runner-to-using-bun)
 for the rationale.
 
@@ -197,11 +206,15 @@ kubectl -n dev-tools create configmap boop-runner-config \
 
 ## Image publishing (CI)
 
-The CI workflow runs on push to `main`, on `v*` tags, and on
-`pull_request` to `main`. It is the same workflow for both images:
+The CI workflows run on push to `main`, on `v*` tags, and on
+`pull_request` to `main`. One workflow per image plus guards:
 
 - `build-receiver.yaml`
 - `build-runner.yaml`
+- `build-cli.yaml` (`apps/cli` → `ghcr.io/qubitquilt/boop-cli`)
+- `sync-image-digests.yaml` (digest-pinning PR after each build)
+- `rebuild-runner-nightly.yaml` (nightly rebuild + digest sync)
+- `pinact.yaml` (fails PRs with unpinned `uses:` SHAs)
 
 To trigger a new image build without a tag push:
 
@@ -219,17 +232,23 @@ rollouts.
 The runner calls
 [`@openrouter/agent`](https://github.com/openrouterteam/typescript-sdk)
 in-process via `client.callModel`. There is no subprocess, no
-`script(1)` PTY wrap, and no `opencode.json` template. The model
+`script(1)` PTY wrap, and no model template file. The model
 name comes from the `OPENROUTER_MODEL` Job env var; the API key
 comes from the `boop-secrets` mounted file. Telemetry is captured
 from the SDK
 response directly (`prompt_tokens`, `completion_tokens`, `cost`).
 
-The QUB-94 rollout was driven by the `BOOP_USE_OPENROUTER_SDK`
-flag on the **receiver**. The flag had two values: `0` (legacy
-opencode subprocess) and `1` (SDK). After QUB-98 the subprocess
-code path is gone; the flag is preserved on the receiver for the
-QUB-N rollout mechanism but the runner ignores it.
+Model fallbacks and provider routing are env-tunable per Job
+(BOOP-312, parsed in `apps/runner/src/lib/config.ts:482-526`):
+`BOOP_OPENROUTER_MODEL_FALLBACKS` is a comma-separated list of full
+model ids tried in order when the primary fails, and
+`BOOP_OPENROUTER_PROVIDER_ORDER` / `BOOP_OPENROUTER_PROVIDER_ONLY`
+are comma-separated provider lists mapped onto the SDK request's
+`provider` preferences. All three are empty/unset by default.
+
+The SDK rollout's receiver-side `BOOP_USE_OPENROUTER_SDK` flag
+is preserved for staged rollouts but the runner is now
+SDK-only; the legacy subprocess code path is gone.
 
 ### Cluster-wide default
 
@@ -262,9 +281,8 @@ default; per-PR overrides from comments land in a follow-up.
 2. Within a few seconds, a 🐾 status comment appears. Within
    1-3 minutes, a `## 🐾 Boop's review` summary appears.
 3. Verify the runner logs include `path: "openrouter-sdk"` in
-   the `opencode/starting` log line (the `opencode` log tag is
-   preserved from the pre-SDK era so dashboard log queries
-   survive the cutover). The `opencode/exit` line carries
+   the `narrator/starting` log line (the log tag is the stage
+   that called the SDK). The `narrator/exit` line carries
    `mode: "openrouter-sdk"` and the telemetry block
    (`tokens_in`, `tokens_out`, `cost_usd`, `step_count`).
 
@@ -274,13 +292,29 @@ default; per-PR overrides from comments land in a follow-up.
 # Show the BOOP_USE_OPENROUTER_SDK value the Job was launched with
 kubectl get job -n dev-tools <job-name> -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BOOP_USE_OPENROUTER_SDK")].value}'
 
-# Show the path the runner took (informational after QUB-98 — the
-# SDK is the only path)
-kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"opencode"'
+# Show the path the runner took (SDK is the only path)
+kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"narrator"'
 
 # Show the SDK call's telemetry
-kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"opencode".*"msg":"exit"'
+kubectl logs -n dev-tools -l app=boop,pr-number=<N> --tail=200 | grep '"stage":"narrator".*"msg":"exit"'
 ```
+
+## Local review scripts
+
+Offline personal-review tooling in `apps/runner/scripts/` (no K8s;
+runs a review from your workstation against `$BOOP_HOME`, default
+`~/.boop`):
+
+- `bun run review <owner/repo#N>` — single PR review
+  (`scripts/review.ts`); re-running the same PR resolves the same
+  dirs, so runs are resumable.
+- `bun run review-all` — reviews every open PR that requested your
+  review, one at a time (`scripts/review-all.ts`).
+- `bun run gc` — prunes the `$BOOP_HOME` review tree
+  (`scripts/gc.ts`).
+- `bun scripts/resume.ts` — crash recovery for an interrupted
+  `review` run, resuming from `workdir/expert-progress.json`. Not a
+  package.json script; invoke it through bun directly.
 
 ## End-to-end smoke test
 
@@ -325,8 +359,8 @@ make vet            # go vet ./...
 
 # Runner
 cd apps/runner
-make build          # syntax check
-npm test            # all unit + integration tests
+make build          # bun x tsc → dist/index.js
+make test           # all unit + integration tests (Bun)
 
 # End-to-end (smoke)
 kubectl logs -n dev-tools -l app=boop-receiver --tail=200
@@ -367,7 +401,7 @@ the cluster does not match the GitHub App config. Compare
 | Change the review header format | `apps/runner/src/review-header.ts` + `apps/receiver/internal/github/client.go` (mirror both) + their tests |
 | Change the dedup key | `apps/receiver/internal/webhook/handler.go` `buildJobName` |
 | Change the request grammar | `apps/receiver/internal/webhook/handler.go` `reviewRequestRegex` |
-| Add a new env var to the Job | `apps/receiver/internal/webhook/job-template.yaml` + `apps/runner/src/lib/config.ts` `loadConfig` (env destructuring) + `apps/runner/src/index.ts` (ctx field uses) |
+| Add a new env var to the Job | `apps/receiver/internal/webhook/jobbuilder.go` (`reviewJobEnvVars`) + `apps/runner/src/lib/config.ts` `loadConfig` (env destructuring) + `apps/runner/src/index.ts` (ctx field uses) |
 | Bump the OpenRouter SDK version | `apps/runner/package.json` |
 | Add a new cluster overlay | [deployment.md](./deployment.md#to-add-a-new-cluster) |
 | Change a status emoji / label | Both the receiver's `STATUS` (`apps/receiver/internal/webhook/handler.go`) and the runner's `STATUS` (`apps/runner/src/lib/config.ts`). The receiver builds the initial body; the runner appends the timeline. |

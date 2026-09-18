@@ -237,8 +237,8 @@ status thread instead.
   findings beyond that.
 - **Active deadline: 30 min** per Job. A hung model call is hard-killed at
   25 min; post-review work has 5 min of headroom.
-- **Backoff: 1 retry** per Job (the K8s `backoffLimit`). On persistent
-  failure, a fresh Job replaces the failed one automatically.
+- **Backoff: no retry (backoffLimit: 0).** A failed Job stays
+  failed; re-run via `boop runs rerun` or push a new SHA.
 - **Job TTL after finish: 1 hour.** The Job (and its pod) is GC'd an hour
   after completion so the namespace does not fill up.
 
@@ -251,7 +251,8 @@ status thread instead.
 - Boop does not see CI results. The summary's "merge readiness" signal
   reflects code review only.
 - Boop does not see private comments, draft PRs, or PRs the App has not
-  been installed on. The App is installed on the `qubitquilt` org.
+  been installed on. Each tenant onboards its own GitHub App (BOOP-241);
+  reviews only run in repos that tenant's App is installed on.
 
 ## If something goes wrong
 

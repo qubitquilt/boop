@@ -4,7 +4,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
-import { writeArtifact, type ArtifactMeta } from "./artifact-writer.ts";
+import {
+  writeArtifact,
+  verifyArtifact,
+  renderPrometheusSnapshot,
+  isSnippetScoped,
+  SNIPPET_CAP,
+  type ArtifactMeta,
+} from "./artifact-writer.ts";
+import { createHash } from "node:crypto";
 import { makeArtifactRecorder } from "./artifact-octokit.ts";
 
 const fixtureMeta = (
@@ -189,6 +197,147 @@ test("writeArtifact: emits expert-failures.json when meta.expertFailures is non-
     assert.equal(failures[0].error.message, "The operation was aborted.");
     assert.equal(failures[1].name, "test-quality");
     assert.equal(failures[1].error, "upstream 5xx");
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+// BOOP-313: expert-failures.json is the lightweight dashboard
+// view (kept backward-compatible). The full structured payload
+// — statusCode, body, contentType, raw, durationMs, retryAfterMs,
+// stackDetail — lands in expert-failures-detail.json so an
+// operator chasing a 402/5xx failure can see the upstream
+// provider's actual error string.
+test("writeArtifact: emits expert-failures-detail.json with full SDK structured detail (BOOP-313)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    const wrapped = Object.assign(
+      new Error("OpenRouter completion failed (402): in_flight_budget_exhausted"),
+      {
+        statusCode: 402,
+        errorContentType: "application/json",
+        errorBody: '{"error":{"message":"in_flight_budget_exhausted"},"retryAfterMs":120000}',
+        durationMs: 30_123,
+        raw: '{"id":"req-abc","error":{"code":"in_flight_budget_exhausted"}}',
+        stackDetail:
+          "Error: OpenRouter completion failed (402)\n    at sdk.ts:443\n    at orchestrator.ts:84",
+      },
+    );
+    wrapped.name = "PaymentRequiredResponseError";
+    const headers = new Headers();
+    headers.set("retry-after", "120");
+    (wrapped as { headers?: Headers }).headers = headers;
+    const expertFailures = [
+      { name: "scenario-walk", err: wrapped },
+    ];
+    await writeArtifact(
+      fixtureMeta(outDir, { expertFailures }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const detail = JSON.parse(
+      await fs.readFile(path.join(outDir, "expert-failures-detail.json"), "utf8"),
+    );
+    assert.equal(detail.length, 1);
+    assert.equal(detail[0].schema, "boop-expert-failure/v1");
+    assert.equal(detail[0].name, "scenario-walk");
+    assert.equal(detail[0].error.statusCode, 402);
+    assert.equal(detail[0].error.contentType, "application/json");
+    assert.equal(
+      detail[0].error.body,
+      '{"error":{"message":"in_flight_budget_exhausted"},"retryAfterMs":120000}',
+    );
+    assert.equal(detail[0].error.durationMs, 30_123);
+    assert.match(detail[0].error.raw, /in_flight_budget_exhausted/);
+    assert.equal(detail[0].error.retryAfterMs, 120_000);
+    assert.equal(detail[0].error.name, "PaymentRequiredResponseError");
+    assert.match(detail[0].error.stackDetail, /sdk\.ts:443/);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: expert-failures-detail.json handles non-Error throws (BOOP-313)", async () => {
+  // The dispatch code uses `instanceof Error` checks on thrown
+  // values, but JS allows `throw "string"` and `throw { ... }`.
+  // serializeExpertFailure must not throw on these — it
+  // coerces to {message: String(x), name: "Error"}.
+  const outDir = await freshOutDir();
+  try {
+    const expertFailures = [
+      { name: "string-thrower", err: "just a string" },
+      { name: "obj-thrower", err: { reason: "no error class here" } },
+      { name: "num-thrower", err: 42 },
+      { name: "null-thrower", err: null },
+    ];
+    await writeArtifact(
+      fixtureMeta(outDir, { expertFailures }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const detail = JSON.parse(
+      await fs.readFile(path.join(outDir, "expert-failures-detail.json"), "utf8"),
+    );
+    assert.equal(detail.length, 4);
+    assert.equal(detail[0].error.message, "just a string");
+    // Non-Error objects serialize via JSON.stringify so the
+    // shape survives into the artifact (was "[object Object]"
+    // pre-BOOP-313).
+    assert.equal(detail[1].error.message, '{"reason":"no error class here"}');
+    assert.equal(detail[2].error.message, "42");
+    assert.equal(detail[3].error.message, "(unknown error)");
+    // No SDK fields on a non-Error throw.
+    for (const d of detail) {
+      assert.equal(d.error.statusCode, undefined);
+      assert.equal(d.error.body, undefined);
+    }
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: omits expert-failures-detail.json when meta.expertFailures is empty (BOOP-313)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, { expertFailures: [] }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    await assert.rejects(
+      fs.readFile(path.join(outDir, "expert-failures-detail.json"), "utf8"),
+      /ENOENT/,
+    );
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }
@@ -424,6 +573,612 @@ test("writeArtifact: omits expert-progress.json when meta.dispatchSnapshotPath i
       /ENOENT/,
       "expert-progress.json should not exist without dispatchSnapshotPath",
     );
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("verifyArtifact: reports every core file present after a writeArtifact pass", async () => {
+  // The happy path: writeArtifact runs, verification is clean.
+  // This is the check that backs the "[review] artifact
+  // written to ..." line — the 2026-09-04 artifact audit found
+  // 6 of 18 runs printing (or deserving) a warning on an empty
+  // dir instead.
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const v = await verifyArtifact(outDir);
+    assert.deepEqual(v.missing, [], "no core file missing");
+    assert.deepEqual(v.empty, [], "no core file empty");
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("verifyArtifact: names missing and empty core files", async () => {
+  // An empty outDir (the killed-run signature from the audit)
+  // must report every core file as missing. A zero-byte file
+  // (truncated write) must report as empty, not missing.
+  const outDir = await freshOutDir();
+  try {
+    await fs.writeFile(path.join(outDir, "summary.md"), "", "utf8");
+    const v = await verifyArtifact(outDir);
+    assert.equal(v.empty.includes("summary.md"), true, "zero-byte file reported as empty");
+    assert.equal(v.missing.includes("manifest.json"), true, "absent file reported as missing");
+    assert.equal(v.missing.length, 7, "every other core file missing from the empty dir");
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+// --- BOOP-315: streams block in artifact.manifest.json -------------------
+
+test("writeArtifact: manifest carries a streams block when stages streamed", async () => {
+  const outDir = await freshOutDir();
+  try {
+    // A stage that streamed to completion (meta.json present) and
+    // one that was killed before the sink closed (no meta.json —
+    // the manifest scanner must fall back to counting lines).
+    const stageDir = path.join(outDir, "streams", "run-abc", "walkthrough");
+    await fs.mkdir(stageDir, { recursive: true });
+    await fs.writeFile(
+      path.join(stageDir, "walkthrough.jsonl"),
+      [
+        JSON.stringify({ t: 0, event: { type: "response.created", sequenceNumber: 0 } }),
+        JSON.stringify({ t: 4, event: { type: "response.output_text.delta", delta: "hello" } }),
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(stageDir, "walkthrough.summary.md"),
+      "# walkthrough — stream summary\n",
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(stageDir, "meta.json"),
+      JSON.stringify({
+        schema: "boop-stream-meta/v1",
+        runId: "run-abc",
+        startedAt: "2026-09-09T20:00:00.000Z",
+        finishedAt: "2026-09-09T20:00:04.000Z",
+        stage: "walkthrough",
+        events: 2,
+        bytes: 150,
+        summaryBytes: 32,
+      }),
+      "utf8",
+    );
+    const killedDir = path.join(outDir, "streams", "run-abc", "scenario-walk");
+    await fs.mkdir(killedDir, { recursive: true });
+    await fs.writeFile(
+      path.join(killedDir, "scenario-walk.jsonl"),
+      [
+        JSON.stringify({ t: 0, event: { type: "response.created" } }),
+        JSON.stringify({ t: 2, event: { type: "response.output_text.delta", delta: "partial" } }),
+        "", // torn trailing line from a hard kill
+      ].join("\n"),
+      "utf8",
+    );
+    await writeArtifact(
+      fixtureMeta(outDir, { reviewId: "run-abc" }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    ) as { streams?: { dir: string; stages: Array<{ stage: string; events: number; bytes: number; summaryBytes: number }> } };
+    assert.ok(manifest.streams, "streams block present when stages emitted");
+    assert.equal(manifest.streams.dir, "streams/run-abc/");
+    const walkthrough = manifest.streams.stages.find((s) => s.stage === "walkthrough");
+    assert.deepEqual(walkthrough, {
+      stage: "walkthrough",
+      events: 2,
+      bytes: 150,
+      summaryBytes: 32,
+    });
+    const killed = manifest.streams.stages.find((s) => s.stage === "scenario-walk");
+    assert.ok(killed, "killed stage still reported via the scan fallback");
+    assert.equal(killed.events, 2, "line-count fallback counts non-empty lines");
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: manifest omits the streams block when nothing streamed", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    ) as { streams?: unknown };
+    assert.equal(manifest.streams, undefined, "no streams block when no stage streamed");
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+// --- local-mode manifest honesty + folded record (2026-09-16 retro) ----
+
+test("writeArtifact: local-mode manifest records mode + deliveredToGithub=false", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, { localMode: true }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.schema, "boop-artifact/v2");
+    assert.equal(manifest.run.mode, "local-recorder");
+    assert.equal(manifest.totals.deliveredToGithub, false);
+    assert.equal(manifest.totals.findingFolded, 0);
+    // manifest.json is the one-release pointer (BOOP-324).
+    const pointer = JSON.parse(
+      await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
+    );
+    assert.deepEqual(pointer, { moved_to: "artifact.manifest.json" });
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: production manifest records mode=github + deliveredToGithub=true", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.run.mode, "github");
+    assert.equal(manifest.totals.deliveredToGithub, true);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: findings.json carries the folded record + manifest counts it", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir, {
+        findingPosted: 2,
+        findingEmitted: 3,
+        dedupeRecord: [
+          {
+            id: "api-1s-deadline",
+            path: "apps/runner/src/lib/openrouter.test.ts",
+            line: 95,
+            foldedInto: "F1",
+            method: "narrator-fold",
+          },
+        ],
+      }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [
+        { id: "coupling-1s-deadline", expert: "cross-module-coupling", severity: "follow-up", title: "t", body: "b" },
+        { id: "api-doc", expert: "api-surface", severity: "optional", title: "t", body: "b" },
+      ],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal(findings.posted.length, 2);
+    assert.deepEqual(findings.folded, [
+      {
+        id: "api-1s-deadline",
+        path: "apps/runner/src/lib/openrouter.test.ts",
+        line: 95,
+        foldedInto: "F1",
+        method: "narrator-fold",
+      },
+    ]);
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.totals.findingFolded, 1);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact: findings.json omits `folded` when nothing was folded", async () => {
+  const outDir = await freshOutDir();
+  try {
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const findings = JSON.parse(
+      await fs.readFile(path.join(outDir, "findings.json"), "utf8"),
+    );
+    assert.equal("folded" in findings, false);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+  }
+});
+
+// --- BOOP-321: prometheus export aggregates by label set -----------------
+
+const perLensCostRow = (lens: string, costUsd: number) => ({
+  lens,
+  model: "m",
+  provider: "p",
+  inputTokens: 1,
+  outputTokens: 1,
+  reasoningTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  costUsd,
+  stepCount: 1,
+});
+
+test("renderPrometheusSnapshot sums duplicated lens rows into one series (canon#5 replay)", () => {
+  // The canon#5 artifact carried duplicate cost rows (the
+  // BOOP-319 telemetry duplication): scenario-walk and
+  // cross-module-coupling each appeared twice. Prometheus's
+  // text format defines one series per metric name + label
+  // set; the export must aggregate (SUM) and report the fix.
+  const snapshot = renderPrometheusSnapshot(
+    fixtureMeta("/tmp/unused"),
+    makeArtifactRecorder(),
+    null,
+    [
+      perLensCostRow("scenario-walk", 0.012115),
+      perLensCostRow("cross-module-coupling", 0.009),
+      perLensCostRow("scenario-walk", 0.012115),
+      perLensCostRow("cross-module-coupling", 0.009),
+    ],
+  );
+  // One series per lens, value = sum, six-decimal formatting.
+  assert.equal(
+    (snapshot.match(/boop_artifact_cost_usd_total\{lens="scenario-walk"\}/g) || []).length,
+    1,
+    `expected exactly one scenario-walk series:\n${snapshot}`,
+  );
+  assert.equal(
+    (snapshot.match(/boop_artifact_cost_usd_total\{lens="cross-module-coupling"\}/g) || []).length,
+    1,
+  );
+  assert.match(snapshot, /boop_artifact_cost_usd_total\{lens="scenario-walk"\} 0\.024230/);
+  assert.match(snapshot, /boop_artifact_cost_usd_total\{lens="cross-module-coupling"\} 0\.018000/);
+  // The file itself reports the fix firing: 2 collapsed rows.
+  assert.match(snapshot, /boop_artifact_export_deduped_total 2/);
+});
+
+test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to today", () => {
+  // No duplicates → no dedupe counter, and the output matches
+  // the pre-BOOP-321 rendering exactly.
+  const snapshot = renderPrometheusSnapshot(
+    fixtureMeta("/tmp/unused"),
+    makeArtifactRecorder(),
+    perLensCostRow("orchestrator", 0.001),
+    [perLensCostRow("scenario-walk", 0.012115)],
+  );
+  assert.equal(
+    snapshot,
+    [
+      `# HELP boop_artifact_info 1`,
+      `# TYPE boop_artifact_info gauge`,
+      `boop_artifact_info{run_id="test-review-id",pr_sha="0123456789abcdef0123456789abcdef01234567"} 1`,
+      `# HELP boop_artifact_cost_usd_total Total cost (USD) by lens`,
+      `# TYPE boop_artifact_cost_usd_total counter`,
+      `boop_artifact_cost_usd_total{lens="orchestrator"} 0.001000`,
+      `boop_artifact_cost_usd_total{lens="scenario-walk"} 0.012115`,
+      `# HELP boop_artifact_findings_total Findings by lens and severity`,
+      `# TYPE boop_artifact_findings_total gauge`,
+      `boop_artifact_findings_total{outcome="posted"} 0`,
+      `boop_artifact_findings_total{outcome="rejected"} 0`,
+      `boop_artifact_findings_total{outcome="emitted"} 0`,
+      `# HELP boop_artifact_inlines_posted Total inline comments recorded`,
+      `# TYPE boop_artifact_inlines_posted gauge`,
+      `boop_artifact_inlines_posted 0`,
+      "",
+    ].join("\n"),
+    "a clean export must be byte-identical to the pre-BOOP-321 file",
+  );
+});
+
+// --- BOOP-324: artifact diet ----------------------------------------------
+
+test("isSnippetScoped scopes review-irrelevant paths (BOOP-324)", () => {
+  // The canon#5 artifact materialized 15 evaluation fixtures +
+  // 24 ticket docs the review never reads.
+  assert.ok(isSnippetScoped("diff/snippets/fixtures/validation/clean-1.json"));
+  assert.ok(isSnippetScoped("test/data/testdata/golden.txt"));
+  assert.ok(isSnippetScoped("apps/runner/node_modules/pkg/index.js"));
+  assert.ok(isSnippetScoped("docs/tickets/CAN-1234.md"));
+  assert.ok(isSnippetScoped("package-lock.json"));
+  assert.ok(isSnippetScoped("bun.lock"));
+  assert.ok(isSnippetScoped("src/types.gen.ts"));
+  assert.ok(isSnippetScoped("internal/api/api_gen.go"));
+  // A bare filename and top-level dirs: segments still check.
+  assert.ok(isSnippetScoped("fixtures/clean.json"));
+  // Review-relevant paths stay snippet-worthy.
+  assert.equal(isSnippetScoped("internal/apiserver/server.go"), null);
+  assert.equal(isSnippetScoped("apps/runner/src/lib/workflow.ts"), null);
+  assert.equal(isSnippetScoped("docs/development.md"), null, "docs outside tickets stay");
+});
+
+// A fake git repo builder: init, one file at HEAD, returns the sha.
+async function fakeRepoWith(filePath: string, content: string): Promise<{ dir: string; headSha: string }> {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const exec = promisify(execFile);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-324-repo-"));
+  await exec("git", ["init", "-q"], { cwd: dir });
+  await exec("git", ["config", "user.email", "test@x"], { cwd: dir });
+  await exec("git", ["config", "user.name", "t"], { cwd: dir });
+  await fs.mkdir(path.dirname(path.join(dir, filePath)), { recursive: true });
+  await fs.writeFile(path.join(dir, filePath), content, "utf8");
+  await exec("git", ["add", filePath], { cwd: dir });
+  await exec("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+  const headSha = (await exec("git", ["rev-parse", "HEAD"], { cwd: dir })).stdout.trim();
+  return { dir, headSha };
+}
+
+test("writeArtifact scopes fixtures and ticket docs out of diff/snippets but keeps files-changed complete (BOOP-324)", async () => {
+  const outDir = await freshOutDir();
+  const { dir: repoDir, headSha } = await fakeRepoWith("internal/apiserver/server.go", "package main\n");
+  try {
+    const changed = [
+      "internal/apiserver/server.go",
+      "diff/snippets/fixtures/validation/clean-1.json",
+      "docs/tickets/CAN-319.md",
+      "package-lock.json",
+    ];
+    // Every changed path must exist at HEAD for git show to
+    // succeed — commit stub blobs for the scoped ones too.
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const exec = promisify(execFile);
+    for (const p of ["diff/snippets/fixtures/validation/clean-1.json", "docs/tickets/CAN-319.md", "package-lock.json"]) {
+      await fs.mkdir(path.dirname(path.join(repoDir, p)), { recursive: true });
+      await fs.writeFile(path.join(repoDir, p), "{}\n", "utf8");
+      await exec("git", ["add", p], { cwd: repoDir });
+    }
+    await exec("git", ["commit", "-q", "-m", "more", "--allow-empty"], { cwd: repoDir });
+    const headSha2 = (await exec("git", ["rev-parse", "HEAD"], { cwd: repoDir })).stdout.trim();
+
+    await writeArtifact(
+      fixtureMeta(outDir, { runLog: [] }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      repoDir,
+      headSha2 || headSha,
+      changed,
+      { parseError: null, rawLlmOutput: null },
+    );
+    // The review-relevant file is materialized.
+    const snippet = await fs.readFile(
+      path.join(outDir, "diff", "snippets", "internal/apiserver/server.go"),
+      "utf8",
+    );
+    assert.match(snippet, /package main/);
+    // The scoped ones are absent from disk…
+    await assert.rejects(
+      fs.readFile(path.join(outDir, "diff", "snippets", "diff/snippets/fixtures/validation/clean-1.json"), "utf8"),
+      /ENOENT/,
+    );
+    await assert.rejects(
+      fs.readFile(path.join(outDir, "diff", "snippets", "docs/tickets/CAN-319.md"), "utf8"),
+      /ENOENT/,
+    );
+    await assert.rejects(
+      fs.readFile(path.join(outDir, "diff", "snippets", "package-lock.json"), "utf8"),
+      /ENOENT/,
+    );
+    // …but fully accounted in files-changed.json.
+    const filesChanged = JSON.parse(
+      await fs.readFile(path.join(outDir, "diff", "files-changed.json"), "utf8"),
+    );
+    assert.equal(filesChanged.count, 4);
+    const byStatus: Record<string, number> = {};
+    for (const e of filesChanged.entries) {
+      byStatus[e.captureStatus] = (byStatus[e.captureStatus] || 0) + 1;
+    }
+    assert.equal(byStatus.captured, 1);
+    assert.equal(byStatus["skipped-scoped"], 3);
+    // The manifest reports the scoping.
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.snippets.written, 1);
+    assert.equal(manifest.snippets.skippedScoped, 3);
+    assert.equal(manifest.snippets.skippedCap, 0);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+    await fs.rm(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact caps diff/snippets at the cap and notes the truncation in the manifest (BOOP-324)", async () => {
+  const outDir = await freshOutDir();
+  // One real repo file so capture works; the rest are paths
+  // git show will fail on (they record skipped-not-in-walk —
+  // they do NOT count toward the on-disk budget).
+  const { dir: repoDir, headSha } = await fakeRepoWith("src/a.ts", "export const a = 1;\n");
+  try {
+    // 82 snippet-worthy changed paths: 1 real + 81 real-shaped
+    // paths that do not exist at HEAD. To exercise the CAP (not
+    // the not-in-walk skip), point every path at the real file:
+    // captureDiffSnippet resolves them against HEAD and each
+    // write counts toward the budget.
+    const changed: string[] = [];
+    for (let i = 0; i < SNIPPET_CAP + 2; i++) {
+      changed.push(`src/mod${i}.ts`);
+    }
+    // Materialize every requested path at HEAD.
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const exec = promisify(execFile);
+    for (const p of changed) {
+      await fs.mkdir(path.dirname(path.join(repoDir, p)), { recursive: true });
+      await fs.writeFile(path.join(repoDir, p), "// mod\n", "utf8");
+      await exec("git", ["add", p], { cwd: repoDir });
+    }
+    await exec("git", ["commit", "-q", "-m", "mods"], { cwd: repoDir });
+    const sha = (await exec("git", ["rev-parse", "HEAD"], { cwd: repoDir })).stdout.trim();
+
+    await writeArtifact(
+      fixtureMeta(outDir, { runLog: [] }),
+      makeArtifactRecorder(),
+      "walkthrough",
+      [],
+      [],
+      [],
+      null,
+      null,
+      [],
+      repoDir,
+      sha,
+      changed,
+      { parseError: null, rawLlmOutput: null },
+    );
+    // files-changed.json is complete.
+    const filesChanged = JSON.parse(
+      await fs.readFile(path.join(outDir, "diff", "files-changed.json"), "utf8"),
+    );
+    assert.equal(filesChanged.count, SNIPPET_CAP + 2);
+    const captured = filesChanged.entries.filter(
+      (e: { captureStatus: string }) => e.captureStatus === "captured",
+    ).length;
+    const capped = filesChanged.entries.filter(
+      (e: { captureStatus: string }) => e.captureStatus === "skipped-snippet-cap",
+    ).length;
+    assert.equal(captured, SNIPPET_CAP, "exactly SNIPPET_CAP snippets materialized");
+    assert.equal(capped, 2, "the over-cap paths carry skipped-snippet-cap");
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(outDir, "artifact.manifest.json"), "utf8"),
+    );
+    assert.equal(manifest.snippets.skippedCap, 2);
+    assert.match(manifest.snippets.note, /truncated at the 80-file cap/);
+  } finally {
+    await fs.rm(outDir, { recursive: true, force: true });
+    await fs.rm(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("writeArtifact's coverage.json carries the walkthrough sha + excerpt, not the full text (BOOP-324)", async () => {
+  const outDir = await freshOutDir();
+  try {
+    const walkthrough = "x".repeat(2000) + "TAIL-MARKER";
+    await writeArtifact(
+      fixtureMeta(outDir),
+      makeArtifactRecorder(),
+      walkthrough,
+      ["rtk disabled"],
+      [],
+      [],
+      null,
+      null,
+      [],
+      "/tmp/repo",
+      "0123456789abcdef0123456789abcdef01234567",
+      [],
+      { parseError: null, rawLlmOutput: null },
+    );
+    const coverage = JSON.parse(
+      await fs.readFile(path.join(outDir, "coverage.json"), "utf8"),
+    );
+    assert.deepEqual(coverage.gaps, ["rtk disabled"]);
+    assert.equal(
+      coverage.walkthrough_sha256,
+      createHash("sha256").update(walkthrough).digest("hex"),
+      "the sha must match the walkthrough text the run shipped",
+    );
+    assert.equal(coverage.walkthrough_excerpt, walkthrough.slice(0, 400));
+    assert.equal("walkthrough" in coverage, false, "the full text must not be embedded");
   } finally {
     await fs.rm(outDir, { recursive: true, force: true });
   }

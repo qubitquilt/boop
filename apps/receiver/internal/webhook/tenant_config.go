@@ -1,0 +1,365 @@
+package webhook
+
+// BOOP-273: the per-tenant config API. GET returns the
+// full tenant_config row; PATCH on /<field> applies a
+// schema-validated, merge-patched update to that one
+// field, audited with actor + IP + RFC 6902 diff.
+//
+// The composable RBAC surface from BOOP-251 wraps both
+// handlers in RequireSession + RequireTenantRole(admin).
+// Validation lives in apps/receiver/internal/tenantconfig
+// so a future JSON-Schema generation can replace the Go
+// validators without touching this file.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+
+	"github.com/michaelruelas/boop-receiver/internal/auth"
+	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/tenantconfig"
+)
+
+// TenantConfigResponse is the body of GET /api/tenants/<id>
+// /config. The store's TenantConfig marshals directly — the
+// json tags match the wire shape the UI's settings page
+// consumes.
+type TenantConfigResponse = store.TenantConfig
+
+// GetTenantConfig serves GET /api/tenants/<id>/config.
+// RBAC: tenant admin (BOOP-251b matrix row: any admin). The
+// handler reads the tenant row via the store; a missing
+// config row is 404 (the row exists for any tenant past
+// BOOP-260's seed; a 404 signals "row was pruned" rather
+// than "row never existed").
+func (h *Handler) GetTenantConfig(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	if tenantID == "" {
+		http.Error(w, "missing tenant id", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	cfg, err := h.store.GetTenantConfig(ctx, tenantID)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownTenantConfig) {
+			http.Error(w, "tenant config not found", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("get tenant config", "tenant", tenantID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(cfg); err != nil {
+		h.logger.Error("encode tenant config", "tenant", tenantID, "err", err)
+	}
+}
+
+// PatchTenantConfigField serves
+// PATCH /api/tenants/<id>/config/<field>. RBAC: tenant admin.
+// The body is the raw JSON document for the field (a
+// persona object, a budget object, an array of strings —
+// whatever the field's shape says). The handler validates
+// against tenantconfig.Schema, then delegates to the
+// store's atomic json_patch + audit row. Validation errors
+// become 422 with the field name + reason in the body; the
+// store writes the audit row including the actor and the
+// RFC 6902 diff.
+func (h *Handler) PatchTenantConfigField(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	if tenantID == "" {
+		http.Error(w, "missing tenant id", http.StatusBadRequest)
+		return
+	}
+	fieldName := r.PathValue("field")
+	if fieldName == "" {
+		http.Error(w, "missing field", http.StatusBadRequest)
+		return
+	}
+	// Read the entire body — schemas have no size cap and
+	// the persona + agents.yaml documents can run to a few
+	// KB. The ReadAll cap matches the webhook path.
+	body, err := readAllBounded(r.Body, tenantConfigBodyMax)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("read body: %s", err.Error()), http.StatusBadRequest)
+		return
+	}
+	if len(body) == 0 {
+		writeValidationError(w, tenantconfig.FieldName(fieldName), "empty document")
+		return
+	}
+	if !json.Valid(body) {
+		writeValidationError(w, tenantconfig.FieldName(fieldName), "body is not valid JSON")
+		return
+	}
+	if err := tenantconfig.ValidateField(tenantconfig.FieldName(fieldName), body); err != nil {
+		if ve, ok := tenantconfig.IsValidationError(err); ok {
+			writeValidationError(w, ve.Field, ve.Message)
+			h.logger.Info("tenant config validation",
+				"tenant", tenantID, "field", fieldName, "reason", ve.Message)
+			return
+		}
+		h.logger.Warn("tenant config validation unknown error",
+			"tenant", tenantID, "field", fieldName, "err", err)
+		http.Error(w, "validation error", http.StatusUnprocessableEntity)
+		return
+	}
+	actor := sessionActor(r)
+	ip := clientIP(r)
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	// TenantConfigField is an alias of tenantconfig.FieldName
+	// (the store imports it), so this is an identity — the
+	// validated name flows to the store with no cast that can
+	// desync a parallel enum.
+	cfg, err := h.store.PatchTenantConfigField(ctx, tenantID, tenantconfig.FieldName(fieldName), body, actor, ip)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownTenantConfig) {
+			http.Error(w, "tenant config not found", http.StatusNotFound)
+			return
+		}
+		h.logger.Error("patch tenant config",
+			"tenant", tenantID, "field", fieldName, "actor", actor, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	h.logger.Info("tenant config updated",
+		"tenant", tenantID, "field", fieldName, "actor", actor, "ip", ip)
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(cfg); err != nil {
+		h.logger.Error("encode tenant config", "tenant", tenantID, "err", err)
+	}
+}
+
+// tenantConfigBodyMax bounds the PATCH body. Personas
+// carry sample_lines arrays; agents.yaml is the runner's
+// agents config and can be a few KB. 64 KB is comfortable
+// while still rejecting a runaway client. Matches the
+// webhook body cap (1 MiB is generous, but a UI PATCH
+// never needs that).
+const tenantConfigBodyMax = 1 << 16
+
+// readAllBounded reads the request body, capping at limit
+// bytes. The cap is enforced via io.LimitReader so a
+// runaway client cannot drive a 1 GB allocation.
+func readAllBounded(body io.Reader, limit int64) ([]byte, error) {
+	limited := io.LimitReader(body, limit+1)
+	buf, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, fmt.Errorf("read body: %w", err)
+	}
+	if int64(len(buf)) > limit {
+		return nil, fmt.Errorf("body exceeds %d bytes", limit)
+	}
+	return buf, nil
+}
+
+// writeValidationError formats the 422 the UI uses to show
+// the field + reason inline.
+func writeValidationError(w http.ResponseWriter, field tenantconfig.FieldName, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnprocessableEntity)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"field":   string(field),
+		"message": message,
+	})
+}
+
+// sessionActor pulls the subject (GitHub user id) from
+// the JWT claims RequireSession attached. The "github:"
+// prefix mirrors ActorFromToken's prefix discipline: the
+// audit query can split dashboard vs runner actions by
+// prefix.
+func sessionActor(r *http.Request) string {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok || claims.Subject == "" {
+		return "github:unknown"
+	}
+	return "github:" + claims.Subject
+}
+
+// clientIP returns the client's IP from the request,
+// honouring X-Forwarded-For (Traefik sets this in front of
+// the receiver). The port suffix is stripped.
+func clientIP(r *http.Request) string {
+	if xf := r.Header.Get("X-Forwarded-For"); xf != "" {
+		// X-Forwarded-For is a comma-separated list — the
+		// first entry is the original client.
+		first := xf
+		if idx := strings.IndexByte(xf, ','); idx > 0 {
+			first = strings.TrimSpace(xf[:idx])
+		}
+		return first
+	}
+	if r.RemoteAddr != "" {
+		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+			return host
+		}
+		return r.RemoteAddr
+	}
+	return ""
+}
+
+// resolveTenantConfigInline fetches the tenant_config row
+// at submit time and returns the JSON documents for the
+// fields the Job inlines into its environment. A missing
+// row returns nil — the Job builder omits the env vars
+// and the runner falls back to its own defaults.
+//
+// Fields delivered as env vars (every one has a runner
+// consumer as of the 2026-09-16 review, B1):
+//   - persona            → BOOP_PERSONA_JSON   (prompt assembly)
+//   - models             → BOOP_MODELS_JSON    (agents-config merge)
+//   - default_skill_set  → BOOP_DEFAULT_SKILL_SET_JSON (dispatch panel)
+//   - custom_skills      → BOOP_CUSTOM_SKILLS_JSON (dispatch pool)
+//
+// Fields enforced / applied on the receiver instead (never env
+// vars): budget (the BOOP-273e monthly gate in handler.go),
+// runner_image + runner_resources (the Job's pod spec in
+// jobbuilder.go), allowed_repos (the BOOP-273e refusal gate).
+// Fields stored-only, consumed by a later ticket: setup_manifest
+// (BOOP-202 runner semantics make a tenant-level override a
+// design decision), retention (the artifact GC wiring).
+//
+// Each document column carries an empty JSON object ("{}")
+// or array ("[]") by default. The inline helper translates
+// those table-default documents to "" so the Job builder
+// omits the env var entirely — the runner's loadConfig
+// then applies its own built-in default (a "table default"
+// would be wasteful as an env var payload of "{}" or
+// "[]").
+//
+// Called by submitJob AFTER the BOOP-231 daily-cap + BOOP-273e
+// policy gates, so a refused or rate-limited review never
+// reaches the config read.
+func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string) *tenantInline {
+	if h.store == nil || tenantID == "" {
+		return nil
+	}
+	cfg, err := h.store.GetTenantConfig(ctx, tenantID)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownTenantConfig) {
+			return nil
+		}
+		h.logger.Debug("tenant config for inline", "tenant", tenantID, "err", err)
+		return nil
+	}
+	return &tenantInline{
+		Persona:         skipTableDefault(cfg.Persona),
+		Models:          skipTableDefault(cfg.Models),
+		DefaultSkillSet: skipStringArray(cfg.DefaultSkillSet),
+		CustomSkills:    skipTableDefault(cfg.CustomSkills),
+		RunnerImage:     skipTableDefault(cfg.RunnerImage),
+		RunnerResources: skipTableDefault(cfg.RunnerResources),
+	}
+}
+
+// skipStringArray returns "" when the allowlist column is the
+// table default (nil or empty array) so the Job builder omits
+// the env var entirely. A configured skill set marshals back to
+// a JSON array string.
+func skipStringArray(entries []string) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	if len(entries) == 1 && entries[0] == "*" {
+		// A wildcard skill set is meaningless to the runner —
+		// the classifier already picks from the full catalog.
+		return ""
+	}
+	encoded, err := json.Marshal(entries)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
+}
+
+// skipTableDefault returns "" when the column is the table
+// default ("{}" or "[]") so the Job builder omits the env
+// var entirely. A genuinely overridden document (any other
+// JSON) passes through verbatim.
+func skipTableDefault(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "{}" || s == "[]" {
+		return ""
+	}
+	return string(raw)
+}
+
+// tenantInline is the BOOP-273d payload jobbuilder reads.
+// A field is "" when the tenant's config row has the table
+// default for that column (or the row is missing) — the
+// Job builder omits the env var and the runner uses its
+// built-in default. The pod-spec docs (runner_image /
+// runner_resources) follow the same rule: "" keeps the
+// receiver's defaults, a set doc overrides the Job spec.
+type tenantInline struct {
+	Persona         string
+	Models          string
+	DefaultSkillSet string
+	CustomSkills    string
+	RunnerImage     string
+	RunnerResources string
+}
+
+// inlinePersona / inlineModels / inlineDefaultSkillSet /
+// inlineCustomSkills / inlineRunnerImage /
+// inlineRunnerResources unwrap the optional inline so
+// submitJob can write the values into the template
+// without per-field nil guards at the call site.
+func inlinePersona(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.Persona
+}
+
+func inlineModels(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.Models
+}
+
+func inlineDefaultSkillSet(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.DefaultSkillSet
+}
+
+func inlineCustomSkills(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.CustomSkills
+}
+
+func inlineRunnerImage(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.RunnerImage
+}
+
+func inlineRunnerResources(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.RunnerResources
+}

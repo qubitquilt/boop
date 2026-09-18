@@ -7,11 +7,15 @@ import {
   statusStageFor,
   runStages,
   runSubWorkflow,
+  checklistUpdatesForStage,
+  priorFindingsSubStage,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_MAX_MS,
 } from "./workflow.ts";
+import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
+import { SKILL_NAMES } from "./experts/registry.ts";
 
 // --- macro STAGES table -------------------------------------------------
 
@@ -67,7 +71,11 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
 test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispatch, gather, kill-filter, prior-findings, meta-review, narrate, ste-lint-mechanical, ste-lint-polisher)", () => {
   // Pinned by QUB-96 + multi-expert + STE polish. The
   // sub-workflow is structurally present. Today the list has
-  // ten sub-stages:
+  // eleven sub-stages:
+  //   - pr-narrative (BOOP-PR-META): load or author the PR
+  //     grounding narrative from the PR's meta dir; reuse
+  //     verbatim when the head SHA is unchanged. No-op in
+  //     production (ctx.prMetaDir unset).
   //   - walkthrough: independent LLM call that produces
   //     a human-readable summary of the PR; every expert
   //     consumes it as shared context.
@@ -92,6 +100,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   assert.deepEqual(
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
+      "pr-narrative",
       "walkthrough",
       "classify",
       "dispatch",
@@ -183,14 +192,15 @@ function recordingDeps(overrides = {}) {
       walkthrough: "(test fixture walkthrough)",
       telemetry: null,
     }),
-    expertOverrides: {
-      "regression-hunter": defaultExpert,
-      "test-quality": defaultExpert,
-      "api-design": defaultExpert,
-      "error-handling": defaultExpert,
-      "design-pattern": defaultExpert,
-      "readability": defaultExpert,
-    },
+    expertOverrides: Object.fromEntries(
+      // Every skill in the registry gets a canned override so
+      // the default dispatch (any of the catalog skills, up to
+      // 3 per review) resolves without real LLM calls. Reading
+      // SKILL_NAMES keeps the map in sync with the catalog — a
+      // renamed skill fails here instead of producing a partial
+      // dispatch with mysterious failures.
+      SKILL_NAMES.map((n) => [n, defaultExpert]),
+    ),
     // STE polisher default: a no-op override so existing
     // tests don't make real SDK calls. Tests that want to
     // drive the polisher pass their own runSteLint.
@@ -302,8 +312,8 @@ test("runStages walks every macro stage in order", async () => {
       sequence.push(`makeOctokit(${token})`);
       return octokit;
     },
-    runOpenCodeSkill: async (_apiKey, _ctx, d) => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
       await d.postStatus("review");
       return fakeReview();
     },
@@ -321,7 +331,7 @@ test("runStages walks every macro stage in order", async () => {
     "postStatus(auth)",
     "cloneRepo",
     "postStatus(clone)",
-    "runOpenCodeSkill",
+    "runNarrator",
     "postStatus(review)",
     "createComment",
     "createReviewComment",
@@ -351,8 +361,8 @@ test("runStages skips summary + inlines when review has no summary", async () =>
   });
   const overrides = {
     makeOctokit: () => fakeOctokit(),
-    runOpenCodeSkill: async (_apiKey, _ctx, d) => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
       await d.postStatus("review");
       return {
         summary: "",
@@ -374,7 +384,7 @@ test("runStages skips summary + inlines when review has no summary", async () =>
     "postStatus(auth)",
     "cloneRepo",
     "postStatus(clone)",
-    "runOpenCodeSkill",
+    "runNarrator",
     "postStatus(review)",
     'postStatus(failed: summary parse failed: no structured block)',
   ]);
@@ -394,7 +404,7 @@ test("runStages threads state between stages (handshake → fetch → sniff)", a
       o.token = token;
       return o;
     },
-    runOpenCodeSkill: async (apiKey) => {
+    runNarrator: async (apiKey) => {
       receivedOpenrouterKey = apiKey;
       return fakeReview();
     },
@@ -426,7 +436,7 @@ test("local-mode handshake uses BOOP_LOCAL_INSTALLATION_TOKEN when set (review.t
   deps.cloneRepo = async (token) => { passedToken = token; };
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
   const state = {};
@@ -448,7 +458,7 @@ test("local-mode handshake defaults to 'local' when BOOP_LOCAL_INSTALLATION_TOKE
   deps.cloneRepo = async (token) => { passedToken = token; };
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   const localCtx = { ...fakeCtx, githubAppId: "", githubAppInstallationId: "" };
   const state = {};
@@ -457,24 +467,24 @@ test("local-mode handshake defaults to 'local' when BOOP_LOCAL_INSTALLATION_TOKE
   assert.equal(state.installationToken, "local");
 });
 
-test("runStages passes the runOpenCodeSkill override through to the narrate stage", async () => {
+test("runStages passes the runNarrator override through to the narrate stage", async () => {
   // The lib-split refactor in PR #71 introduced the overrides
-  // hook so tests can stub runOpenCodeSkill without monkey-
+  // hook so tests can stub runNarrator without monkey-
   // patching the module. The QUB-89 refactor must preserve
   // that hook.
   const octokit = fakeOctokit();
   const deps = recordingDeps();
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   let called = false;
-  overrides.runOpenCodeSkill = async (...args) => {
+  overrides.runNarrator = async (...args) => {
     called = true;
     return fakeReview(...args);
   };
   await runStages(fakeCtx, deps, overrides, {});
-  assert.equal(called, true, "overrides.runOpenCodeSkill must be honored");
+  assert.equal(called, true, "overrides.runNarrator must be honored");
 });
 
 // --- runSubWorkflow executor --------------------------------------------
@@ -600,8 +610,8 @@ test("a failed gate sets state.parseFailed and short-circuits the run (QUB-90)",
   });
   const overrides = {
     makeOctokit: () => fakeOctokit(),
-    runOpenCodeSkill: async (_apiKey, _ctx, d) => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
       await d.postStatus("review");
       return {
         summary: "",
@@ -629,7 +639,7 @@ test("a failed gate sets state.parseFailed and short-circuits the run (QUB-90)",
     "postStatus(auth)",
     "cloneRepo",
     "postStatus(clone)",
-    "runOpenCodeSkill",
+    "runNarrator",
     "postStatus(review)",
     'postStatus(failed: summary parse failed: no structured block)',
   ]);
@@ -674,8 +684,8 @@ test("a passing gate proceeds to the run (QUB-90)", async () => {
       sequence.push(`makeOctokit(${token})`);
       return octokit;
     },
-    runOpenCodeSkill: async (_apiKey, _ctx, d) => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async (_apiKey, _ctx, d) => {
+      sequence.push("runNarrator");
       await d.postStatus("review");
       return fakeReview();
     },
@@ -925,7 +935,7 @@ test("each stage declares retryable: true or false (QUB-91)", () => {
 
 test("classify sub-stage calls overrides.classify and writes state.classification (QUB-94)", async () => {
   // The classify sub-stage uses the overrides.classify hook
-  // (same pattern as overrides.runOpenCodeSkill). The
+  // (same pattern as overrides.runNarrator). The
   // default falls back to the stub in lib/classify.ts; a
   // future PR wires the real LLM call.
   const deps = recordingDeps();
@@ -951,7 +961,9 @@ test("classify sub-stage calls overrides.classify and writes state.classificatio
 test("classify sub-stage falls back to the default stub when no override is provided (QUB-94)", async () => {
   // The stub returns { type: "unknown", confidence: "low" }.
   // The dispatch sub-stage (QUB-95) treats "unknown" as
-  // a default-expert-pool signal.
+  // a default-expert-pool signal. degraded: true is set (the
+  // narrate stage turns it into a coverage gap + confidence
+  // cap — see the degraded-classifier test below).
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -966,7 +978,11 @@ test("classify sub-stage falls back to the default stub when no override is prov
     { narrate: async () => fakeReview() },
     state,
   );
-  assert.deepEqual(state.classification, { type: "unknown", confidence: "low" });
+  assert.deepEqual(state.classification, {
+    type: "unknown",
+    confidence: "low",
+    degraded: true,
+  });
 });
 
 test("classify sub-stage runs first, before dispatch (QUB-94/95)", async () => {
@@ -1163,16 +1179,12 @@ test("meta-review's reDispatch names must be in EXPERT_POOL or runExperts throws
             // names resolve, then the unknown name in
             // reDispatch trips the error.
             const realExperts = await import("./experts.ts");
+            const { SKILL_NAMES } = await import("./experts/registry.ts");
             const stubExpert = async () => ({ findings: [] });
             return realExperts.runExperts(names, {}, {
-              expertOverrides: {
-                "regression-hunter": stubExpert,
-                "test-quality": stubExpert,
-                "api-design": stubExpert,
-                "error-handling": stubExpert,
-                "design-pattern": stubExpert,
-                "readability": stubExpert,
-              },
+              expertOverrides: Object.fromEntries(
+                SKILL_NAMES.map((n) => [n, stubExpert]),
+              ),
             });
           },
           narrate: async () => fakeReview(),
@@ -1185,11 +1197,11 @@ test("meta-review's reDispatch names must be in EXPERT_POOL or runExperts throws
 
 // --- B1 / B2 fixes from PR #105 review --------------------------------
 
-test("B1: narrate falls back to defaultRunOpenCodeSkill when no override is provided (production path)", async () => {
+test("B1: narrate falls back to defaultRunNarrator when no override is provided (production path)", async () => {
   // BoopPr flagged that production was calling defaultNarrate
   // (the stub) and posting placeholder text. The fix: the
   // narrate stage's third precedence is the legacy
-  // runOpenCodeSkill, so every PR gets a real review until
+  // runNarrator, so every PR gets a real review until
   // the real multi-expert narrator lands.
   const deps = recordingDeps();
   const state = {
@@ -1205,12 +1217,12 @@ test("B1: narrate falls back to defaultRunOpenCodeSkill when no override is prov
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
-      // No runOpenCodeSkill override. No narrate override.
+      // No runNarrator override. No narrate override.
       // The fallback should call the real
-      // defaultRunOpenCodeSkill. We exercise the
+      // defaultRunNarrator. We exercise the
       // override-driven precedence here (the production
       // fallback path is covered by the live cluster).
-      runOpenCodeSkill: async () => {
+      runNarrator: async () => {
         skillCalled = true;
         return {
           summary: "## TL;DR\nreal review",
@@ -1228,7 +1240,7 @@ test("B1: narrate falls back to defaultRunOpenCodeSkill when no override is prov
     },
     state,
   );
-  // The runOpenCodeSkill override wins (precedence 1).
+  // The runNarrator override wins (precedence 1).
   assert.equal(skillCalled, true);
   assert.match(state.review.summary, /real review/);
 });
@@ -1385,8 +1397,8 @@ test("runStages aborts when state.passed already has a macro stage (QUB-102)", a
   });
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async () => {
+      sequence.push("runNarrator");
       return fakeReview();
     },
   };
@@ -1402,7 +1414,7 @@ test("runStages aborts when state.passed already has a macro stage (QUB-102)", a
   assert.ok(!sequence.includes("setOctokit"));
   assert.ok(!sequence.includes("cloneRepo"));
   assert.ok(!sequence.includes("postStatus(auth)"));
-  assert.ok(!sequence.includes("runOpenCodeSkill"));
+  assert.ok(!sequence.includes("runNarrator"));
   assert.equal(octokit.calls.createComment.length, 0);
   assert.equal(octokit.calls.createReviewComment.length, 0);
   // The orchestrator in index.ts reads state.parseFailed and
@@ -1461,8 +1473,8 @@ test("runStages aborts even when state.passed only has the summary stage (QUB-10
   });
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async () => {
+      sequence.push("runNarrator");
       return fakeReview();
     },
   };
@@ -1511,7 +1523,7 @@ test("runStages does not abort when state.passed is empty (QUB-102)", async () =
   });
   const overrides = {
     makeOctokit: () => octokit,
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   const state = { passed: [], sub: {} };
   await runStages(fakeCtx, deps, overrides, state);
@@ -1542,7 +1554,7 @@ test("runStages calls onStagePassed after every macro stage (QUB-92)", async () 
   });
   const overrides = {
     makeOctokit: () => fakeOctokit(),
-    runOpenCodeSkill: async () => fakeReview(),
+    runNarrator: async () => fakeReview(),
   };
   await runStages(fakeCtx, deps, overrides, { passed: [], sub: {} }, {
     onStagePassed: async (stageId, state) => {
@@ -1570,8 +1582,8 @@ test("runSubWorkflow skips sub-stages listed in state.sub[macroId] (QUB-92)", as
   const sequence = [];
   const deps = recordingDeps();
   const overrides = {
-    runOpenCodeSkill: async () => {
-      sequence.push("runOpenCodeSkill");
+    runNarrator: async () => {
+      sequence.push("runNarrator");
       return fakeReview();
     },
   };
@@ -1581,7 +1593,7 @@ test("runSubWorkflow skips sub-stages listed in state.sub[macroId] (QUB-92)", as
     _subWorkflowOf: "sniff",
   };
   await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
-  // sniff-legacy was skipped; runOpenCodeSkill was not called.
+  // sniff-legacy was skipped; runNarrator was not called.
   assert.deepEqual(sequence, []);
 });
 
@@ -1610,13 +1622,14 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-  // QUB-96 + STE polish: the sub-workflow now has ten
-  // sub-stages (walkthrough, classify, dispatch, gather,
-  // kill-filter, prior-findings, meta-review, narrate,
-  // ste-lint-mechanical, ste-lint-polisher). All ten are
-  // recorded in state.sub.sniff on a clean run.
+  // QUB-96 + STE polish + BOOP-PR-META: the sub-workflow now
+  // has eleven sub-stages (pr-narrative, walkthrough, classify,
+  // dispatch, gather, kill-filter, prior-findings, meta-review,
+  // narrate, ste-lint-mechanical, ste-lint-polisher). All
+  // eleven are recorded in state.sub.sniff on a clean run.
   assert.deepEqual(state.sub, {
     sniff: [
+      "pr-narrative",
       "walkthrough",
       "classify",
       "dispatch",
@@ -1741,9 +1754,9 @@ test("every status header line (STATUS map) carries the same emoji (QUB-93)", as
 test("QUB-130: narrate uses placeholder when findings is empty and no override is provided", async () => {
   // The narrate sub-stage's fourth precedence is the
   // placeholder. When state.findings is empty AND no override
-  // (runOpenCodeSkill or narrate) is provided, the LLM is
+  // (runNarrator or narrate) is provided, the LLM is
   // bypassed and the placeholder review is used. The test
-  // does NOT pass runOpenCodeSkill or narrate overrides so
+  // does NOT pass runNarrator or narrate overrides so
   // the placeholder path is the only one that can run.
   const deps = recordingDeps();
   const state = {
@@ -1835,8 +1848,8 @@ test("QUB-130: narrate uses placeholder even when walkthrough is real but findin
   assert.ok(placeholderLog.extra.walkthrough_chars > 200);
 });
 
-test("QUB-130: overrides.runOpenCodeSkill wins over the placeholder when findings is empty", async () => {
-  // The lib-split hook (overrides.runOpenCodeSkill) is the
+test("QUB-130: overrides.runNarrator wins over the placeholder when findings is empty", async () => {
+  // The lib-split hook (overrides.runNarrator) is the
   // highest precedence. A test or legacy caller that
   // injects a canned review still wins even when the
   // findings are empty — the placeholder is the fallback
@@ -1857,14 +1870,14 @@ test("QUB-130: overrides.runOpenCodeSkill wins over the placeholder when finding
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
-      runOpenCodeSkill: async () => {
+      runNarrator: async () => {
         skillCalled = true;
         return fakeReview();
       },
     },
     state,
   );
-  assert.equal(skillCalled, true, "overrides.runOpenCodeSkill wins over the placeholder");
+  assert.equal(skillCalled, true, "overrides.runNarrator wins over the placeholder");
   assert.match(state.review.summary, /Looks good/);
 });
 
@@ -1903,7 +1916,7 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
   // Placeholder is the fallback for the empty-findings case.
   // When the experts returned findings, the LLM is called
   // with the walkthrough + findings in the prompt. The
-  // runOpenCodeSkill hook is the test seam; the assertion
+  // runNarrator hook is the test seam; the assertion
   // is that the hook was called.
   let skillCalled = false;
   const deps = recordingDeps();
@@ -1932,10 +1945,10 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
     deps,
     {
       classify: async () => ({ type: "feature", confidence: "high" }),
-      // The narrate sub-stage reads runOpenCodeSkill off
+      // The narrate sub-stage reads runNarrator off
       // overrides, not off deps. The recordingDeps-level
       // override is the no-op for the sub-stage's read path.
-      runOpenCodeSkill: async () => {
+      runNarrator: async () => {
         skillCalled = true;
         return fakeReview();
       },
@@ -1956,7 +1969,7 @@ test("QUB-130: when findings is non-empty, the LLM is called (no placeholder)", 
   assert.equal(placeholderLog, undefined);
 });
 
-test("Q3 2026: narrate synthesises a partial-failure review when defaultRunOpenCodeSkill returns with parseError set (durable-review path)", async () => {
+test("Q3 2026: narrate synthesises a partial-failure review when defaultRunNarrator returns with parseError set (durable-review path)", async () => {
   // The boop-214-v2-9 incident: minimax/minimax-m3 emitted a
   // think-aloud sentence and stopped at step 2. The orchestrator
   // returned cleanly (code 0, killed=false) with a Review whose
@@ -1970,9 +1983,9 @@ test("Q3 2026: narrate synthesises a partial-failure review when defaultRunOpenC
   // SDK errors. The 8 findings ship to GitHub as inline
   // comments + a partial-failure summary body.
   //
-  // The test exercises the production path: NO runOpenCodeSkill
+  // The test exercises the production path: NO runNarrator
   // override, NO narrate override. The narrate stage falls
-  // through to defaultRunOpenCodeSkill, which reads
+  // through to defaultRunNarrator, which reads
   // deps.callOpenRouter (stubbed here) and returns the parse-
   // failed Review.
   //
@@ -2017,8 +2030,8 @@ test("Q3 2026: narrate synthesises a partial-failure review when defaultRunOpenC
       classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => ["error-handling"],
       runExperts: async () => ({ findings, lensTelemetry: [], failed: [] }),
-      // NO runOpenCodeSkill override. NO narrate override.
-      // The defaultRunOpenCodeSkill path runs.
+      // NO runNarrator override. NO narrate override.
+      // The defaultRunNarrator path runs.
     },
     state,
   );
@@ -2113,10 +2126,10 @@ test("Q3 2026: narrate's partial-failure synthesis projects findings with path:l
   assert.equal(state.review.confidence, "low");
 });
 
-test("Q3 2026: narrate's existing override path is unchanged when runOpenCodeSkill is provided (parse-failure stays parse-failure)", async () => {
+test("Q3 2026: narrate's existing override path is unchanged when runNarrator is provided (parse-failure stays parse-failure)", async () => {
   // The new parse-failure guard fires only on the
-  // defaultRunOpenCodeSkill path. Tests / future narrators
-  // that inject overrides.runOpenCodeSkill get the existing
+  // defaultRunNarrator path. Tests / future narrators
+  // that inject overrides.runNarrator get the existing
   // behavior: the override's parseError / empty summary is
   // returned verbatim, the macro summaryGate rejects it,
   // and the run fails. This pins that contract — a future
@@ -2137,7 +2150,7 @@ test("Q3 2026: narrate's existing override path is unchanged when runOpenCodeSki
       classify: async () => ({ type: "feature", confidence: "high" }),
       pickExperts: () => ["x"],
       runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
-      runOpenCodeSkill: async () => ({
+      runNarrator: async () => ({
         summary: "",
         inlineComments: [],
         confidence: "low",
@@ -2329,4 +2342,1168 @@ test("ste-lint-mechanical sub-stage records zero drift on a clean review", async
   // The polisher loop was still called but returned 0
   // iterations (drift already under threshold).
   assert.equal(state.stePolisherIterations, 0);
+});
+// --- checklistUpdatesForStage (status-comment checklist) ----------------
+
+// Table-driven: every stage → checklist-row mapping, including
+// the dispatch bucket decision (done / skipped-no-expert /
+// skipped-expert-failed), the prior-findings triage detail, and
+// the kill-filter + inlines counts. runStages tests fire this
+// incidentally; these tests pin the mapping itself.
+test("checklistUpdatesForStage: stage → row mapping table", () => {
+  const rowsFor = (stageId, ctx, state) =>
+    checklistUpdatesForStage(ctx || fakeCtx, state || {}, stageId);
+
+  const cases = [
+    {
+      name: "handshake starts gather",
+      stageId: "handshake",
+      state: {},
+      expected: { gather: { state: "in_progress" } },
+    },
+    {
+      name: "fetch keeps gather in progress",
+      stageId: "fetch",
+      state: {},
+      expected: { gather: { state: "in_progress" } },
+    },
+    {
+      name: "walkthrough completes gather",
+      stageId: "walkthrough",
+      state: {},
+      expected: { gather: { state: "done" } },
+    },
+    {
+      name: "classify completes the gate with the classification detail",
+      stageId: "classify",
+      state: { classification: { type: "feature", confidence: "high" } },
+      expected: {
+        gate: { state: "done", detail: "classified as feature (high confidence)" },
+      },
+    },
+    {
+      name: "classify without a classification still completes the gate",
+      stageId: "classify",
+      state: {},
+      expected: { gate: { state: "done" } },
+    },
+    {
+      name: "kill-filter completes the gate with kept/rejected counts",
+      stageId: "kill-filter",
+      state: { findings: [ {}, {} ], rejectedFindings: [ {} ] },
+      expected: { gate: { state: "done", detail: "2 findings kept, 1 rejected" } },
+    },
+    {
+      name: "singular finding wording",
+      stageId: "kill-filter",
+      state: { findings: [ {} ], rejectedFindings: [] },
+      expected: { gate: { state: "done", detail: "1 finding kept, 0 rejected" } },
+    },
+    {
+      name: "prior-findings on a first review",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 1 },
+      state: {},
+      expected: { prior: { state: "done", detail: "none (first review)" } },
+    },
+    {
+      name: "prior-findings triage renders on a seeded local first review",
+      // A local run (reviewNumber=1) seeds prior findings from
+      // the BOOP_HOME index; the checklist row must agree with
+      // the triage block the same run injects into the comment —
+      // "none (first review)" while a block posts is the
+      // recorded-state contradiction F2 flags.
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 1 },
+      state: {
+        priorFindingsSummary: { total: 3, fixed: 2, stillOpen: 1, notVerifiable: 0 },
+      },
+      expected: { prior: { state: "done", detail: "3 prior — 2 fixed, 1 still open" } },
+    },
+    {
+      name: "prior-findings with no prior findings on a re-review",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: {},
+      expected: { prior: { state: "done", detail: "none found" } },
+    },
+    {
+      name: "prior-findings triage includes not-verifiable when nonzero",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: {
+        priorFindingsSummary: { total: 5, fixed: 2, stillOpen: 2, notVerifiable: 1 },
+      },
+      expected: {
+        prior: {
+          state: "done",
+          detail: "5 prior — 2 fixed, 2 still open, 1 not verifiable",
+        },
+      },
+    },
+    {
+      name: "prior-findings triage omits not-verifiable when zero",
+      stageId: "prior-findings",
+      ctxOverride: { ...fakeCtx, reviewNumber: 2 },
+      state: {
+        priorFindingsSummary: { total: 3, fixed: 3, stillOpen: 0, notVerifiable: 0 },
+      },
+      expected: { prior: { state: "done", detail: "3 prior — 3 fixed, 0 still open" } },
+    },
+    {
+      name: "narrate starts the summary row",
+      stageId: "narrate",
+      state: {},
+      expected: { summary: { state: "in_progress" } },
+    },
+    {
+      name: "summary stage completes the summary row",
+      stageId: "summary",
+      state: {},
+      expected: { summary: { state: "done" } },
+    },
+    {
+      name: "meta-review maps to no row",
+      stageId: "meta-review",
+      state: {},
+      expected: {},
+    },
+    {
+      name: "ste-lint-mechanical maps to no row",
+      stageId: "ste-lint-mechanical",
+      state: {},
+      expected: {},
+    },
+    {
+      name: "ste-lint-polisher maps to no row",
+      stageId: "ste-lint-polisher",
+      state: {},
+      expected: {},
+    },
+    {
+      name: "cleanup maps to no row",
+      stageId: "cleanup",
+      state: {},
+      expected: {},
+    },
+  ];
+  for (const c of cases) {
+    const got = rowsFor(c.stageId, c.ctxOverride, c.state);
+    assert.deepEqual(got, c.expected, `case: ${c.name}`);
+  }
+});
+
+test("checklistUpdatesForStage: dispatch buckets split the dispatched skills", () => {
+  // Both buckets ran → both done with the skill names as detail.
+  // cross-module-coupling / naming-clarity are bucket=pattern;
+  // assertion-intent / silent-fallbacks are bucket=correctness.
+  const bothRan = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [
+      { lens: "cross-module-coupling" },
+      { lens: "naming-clarity" },
+      { lens: "assertion-intent" },
+    ],
+    failedExperts: [],
+  }, "dispatch");
+  assert.deepEqual(bothRan.pattern, {
+    state: "done",
+    detail: "cross-module-coupling, naming-clarity",
+  });
+  assert.deepEqual(bothRan.correctness, { state: "done", detail: "assertion-intent" });
+
+  // No skill dispatched at all → both rows skipped.
+  const noneRan = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [],
+    failedExperts: [],
+  }, "dispatch");
+  assert.deepEqual(noneRan.pattern, { state: "skipped", detail: "no expert dispatched" });
+  assert.deepEqual(noneRan.correctness, { state: "skipped", detail: "no expert dispatched" });
+
+  // A bucket whose only skill failed → skipped with the
+  // failure reason, not a check the review never earned.
+  const oneFailed = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [{ lens: "naming-clarity" }],
+    failedExperts: [{ name: "silent-fallbacks", err: new Error("Response failed") }],
+  }, "dispatch");
+  assert.deepEqual(oneFailed.pattern, { state: "done", detail: "naming-clarity" });
+  assert.deepEqual(oneFailed.correctness, { state: "skipped", detail: "expert failed" });
+
+  // A failed skill alongside a successful one in the same
+  // bucket still checks the row (the bucket ran; the detail
+  // names what succeeded).
+  const partial = checklistUpdatesForStage(fakeCtx, {
+    lensTelemetry: [{ lens: "cross-module-coupling" }, { lens: "assertion-intent" }],
+    failedExperts: [{ name: "silent-fallbacks", err: new Error("boom") }],
+  }, "dispatch");
+  assert.deepEqual(partial.pattern, { state: "done", detail: "cross-module-coupling" });
+  assert.deepEqual(partial.correctness, { state: "done", detail: "assertion-intent" });
+});
+
+test("checklistUpdatesForStage: inlines row renders landed counts, not attempted", () => {
+  // All posted: simple detail.
+  const allPosted = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 3, skipped: 0, attempted: 3 },
+    review: { inlineComments: [{}, {}, {}] },
+  }, "inlines");
+  assert.deepEqual(allPosted.inlines, { state: "done", detail: "3 posted" });
+
+  // Duplicates skipped: N/M form.
+  const someSkipped = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 2, skipped: 1, attempted: 3 },
+    review: { inlineComments: [{}, {}, {}] },
+  }, "inlines");
+  assert.deepEqual(someSkipped.inlines, {
+    state: "done",
+    detail: "2/3 posted, 1 skipped",
+  });
+
+  // No comments at all.
+  const none = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 0, skipped: 0, attempted: 0 },
+    review: { inlineComments: [] },
+  }, "inlines");
+  assert.deepEqual(none.inlines, { state: "done", detail: "none" });
+
+  // Fallback when the inlines stage never recorded counts
+  // (older resume paths): attempted count from the review.
+  const fallback = checklistUpdatesForStage(fakeCtx, {
+    review: { inlineComments: [{}, {}] },
+  }, "inlines");
+  assert.deepEqual(fallback.inlines, { state: "done", detail: "2 posted" });
+});
+
+// --- classify ranked list → dispatch passthrough (challenge/refine loop) --
+
+test("classify's ranked expert list reaches runExperts as shared.ranked", async () => {
+  // The classifier emits { type, confidence, ranked }; the
+  // dispatch stage must hand that list to every expert as
+  // ExpertShared.ranked (prompt emphasis only). A dropped
+  // ranked list silently flattens the review's attention
+  // split.
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({
+      type: "bug-fix",
+      confidence: "high",
+      ranked: ["regression-hunter", "readability"],
+    }),
+    pickExperts: () => ["regression-hunter"],
+    runExperts: async (_names, _ctx, _d, shared) => {
+      sequenceRanked.push(shared?.ranked);
+      return { findings: [], lensTelemetry: [], failed: [] };
+    },
+  };
+  const sequenceRanked = [];
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, {
+    openrouterApiKey: "fake",
+  });
+  assert.deepEqual(sequenceRanked[0], ["regression-hunter", "readability"]);
+});
+
+test("meta-review challenge pass rejects a validator-rejected finding before narrate", async () => {
+  // The challenge pass sits between gather and narrate. A
+  // finding the validator rejects must never reach the
+  // narrator; it lands in state.rejectedFindings instead.
+  const deps = recordingDeps();
+  const narratedFindings = [];
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["regression-hunter"],
+    runExperts: async () => ({
+      findings: [
+        {
+          id: "real-1",
+          expert: "regression-hunter",
+          severity: "follow-up",
+          title: "Real finding",
+          body: "This is a genuine regression risk worth a follow-up.",
+          path: "src/store.ts",
+          line: 10,
+        },
+        {
+          id: "bogus-1",
+          expert: "regression-hunter",
+          severity: "blocking",
+          title: "Bogus finding",
+          body: "This one the validator will reject as a hallucination.",
+          path: "src/store.ts",
+          line: 20,
+        },
+      ],
+      lensTelemetry: [],
+      failed: [],
+    }),
+    gather: (f) => f,
+    validateFindings: async (findings) =>
+      findings.map((f) =>
+        f.id === "bogus-1"
+          ? { id: f.id, verdict: "rejected", reason: "hallucination" }
+          : { id: f.id, verdict: "confirmed" },
+      ),
+    narrate: async (findings) => {
+      narratedFindings.push(...findings);
+      return { summary: "s", inlineComments: [], confidence: "medium", telemetry: null };
+    },
+  };
+  const state = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  assert.deepEqual(
+    narratedFindings.map((f) => f.id),
+    ["real-1"],
+  );
+  assert.equal(state.rejectedFindings?.length, 1);
+  assert.match(state.rejectedFindings?.[0]?.rejected_reason ?? "", /hallucination/);
+});
+
+test("degraded classifier adds a coverage gap and caps confidence at medium", async () => {
+  // The 2026-09-08 local run: classify aborted → unknown
+  // fallback → the panel collapsed to the two cheapest lenses
+  // → the narrator still posted confidence "high". The narrate
+  // stage must (a) tell the author the deep lens never ran and
+  // (b) demote a high confidence rating to medium so a
+  // degraded-coverage review never reads as an approval.
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({
+      type: "unknown",
+      confidence: "low",
+      degraded: true,
+    }),
+    pickExperts: () => ["readability"],
+    runExperts: async () => ({
+      findings: [
+        {
+          id: "r-1",
+          expert: "readability",
+          severity: "info",
+          title: "Naming nit",
+          body: "This name could be clearer for the next reader.",
+          path: "src/a.ts",
+          line: 1,
+        },
+      ],
+      lensTelemetry: [{ lens: "readability", model: "m", provider: "p", inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, stepCount: 1 }],
+      failed: [],
+    }),
+    gather: (f) => f,
+    narrate: async () => ({
+      summary: "s",
+      inlineComments: [],
+      confidence: "high",
+      telemetry: null,
+    }),
+  };
+  const state = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  assert.equal(state.classifierDegraded, true, "classify fallback must set the degraded flag");
+  assert.equal(
+    state.review.confidence,
+    "medium",
+    "high confidence must be capped to medium on a degraded classifier",
+  );
+  const gap = (state.coverageGaps || []).find((g) => String(g).includes("fallback expert panel"));
+  assert.ok(gap, "coverage gap naming the fallback panel must reach the narrator");
+  assert.match(String(gap), /readability/);
+});
+
+test("a healthy classification does not cap confidence", async () => {
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["regression-hunter"],
+    runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    gather: (f) => f,
+    narrate: async () => ({
+      summary: "s",
+      inlineComments: [],
+      confidence: "high",
+      telemetry: null,
+    }),
+  };
+  const state = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  assert.equal(state.classifierDegraded, false);
+  assert.equal(state.review.confidence, "high");
+});
+
+// --- prior-findings local seeding (2026-09-16 retro, action item 1) -----
+
+test("prior-findings sub-stage seeds from the local run index on a local first review", async () => {
+  // A local review runs with reviewNumber=1 (the pre-fix skip
+  // condition) but HAS a per-PR meta dir. The sub-stage must
+  // seed from the previous run's findings ledger instead of
+  // skipping — this is the exact shape of the 2026-09-16 retro
+  // (four local reviews of PR #233, all "first review").
+  const os = await import("node:os");
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  const prDir = await fs.mkdtemp(path.join(os.tmpdir(), "boop-wf-prior-"));
+  const metaDir = path.join(prDir, "meta");
+  const priorSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  await fs.mkdir(metaDir, { recursive: true });
+  await fs.writeFile(
+    path.join(metaDir, "runs.jsonl"),
+    JSON.stringify({
+      reviewId: "prior-run-uuid",
+      headSha: priorSha,
+      startedAt: "2026-09-16T14:11:11.061Z",
+      parseFailed: false,
+    }) + "\n",
+  );
+  const outDir = path.join(prDir, priorSha, "output");
+  await fs.mkdir(outDir, { recursive: true });
+  await fs.writeFile(
+    path.join(outDir, "findings.json"),
+    JSON.stringify({
+      posted: [
+        {
+          id: "coupling-1s-deadline",
+          expert: "cross-module-coupling",
+          severity: "follow-up",
+          title: "1s deadline is an implicit contract",
+          body: "the deadline only holds while ceilings stay low",
+          path: "apps/runner/src/lib/openrouter.test.ts",
+          line: 91,
+        },
+      ],
+      rejected: [],
+    }),
+  );
+  const ctx = {
+    ...fakeCtx,
+    reviewNumber: 1,
+    reviewId: "current-run-uuid",
+    prMetaDir: metaDir,
+  };
+  const deps = recordingDeps({ fs });
+  // No-op the LLM stages around prior-findings (same shape as
+  // the existing full-pipeline test) so only the seeding
+  // behavior is under test. runSteLint is overridden at the
+  // overrides seam because deps.fs here is the real fs (needed
+  // for the meta-dir read) — the real polisher's system-prompt
+  // read would retry with backoff against a missing configSrc
+  // and blow the test's 5s budget.
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async () => [],
+    gather: (findings) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    narrate: async () => fakeReview(),
+    runSteLint: async (review) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+  const summary = state.priorFindingsSummary as
+    | { total: number; fixed: number; block: string }
+    | undefined;
+  assert.ok(summary, "priorFindingsSummary must be populated");
+  assert.equal(summary.total, 1);
+  // The classifier's mechanical check runs against the fixture
+  // repoDir ("/work/repo" from recordingDeps); git fails there,
+  // which reads as "file deleted at HEAD" → fixed. The count
+  // contract, not the git verdict, is what this test pins.
+  assert.equal(summary.fixed, 1);
+  assert.match(summary.block, /1 fixed/);
+  const seededLog = deps.calls.log.find(
+    (l: { stage: string; msg: string }) =>
+      l.stage === "prior-findings" && l.msg === "seeded from local run index",
+  );
+  assert.ok(seededLog, "the seeding must be visible in the run log");
+  // And the skip line must NOT appear — the pre-fix behavior.
+  assert.equal(
+    deps.calls.log.some(
+      (l: { stage: string; msg: string }) =>
+        l.stage === "prior-findings" && l.msg === "skipped (first review)",
+    ),
+    false,
+  );
+});
+
+test("dispatch applies the tenant default skill set + custom skills", async () => {
+  // BOOP-273d (2026-09-16 review, B1): the tenant's configured
+  // default skill set IS the panel (it replaces the classifier
+  // pick); custom tenant skills join after it. Unknown names are
+  // dropped with an errlog, and with no configured set the
+  // classifier panel applies unchanged.
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["classifier-pick"],
+    runExperts: async (names: readonly string[]) => ({
+      findings: [],
+      lensTelemetry: names.map((lens) => ({ lens })),
+      failed: [],
+    }),
+    gather: (findings: unknown[]) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    narrate: async () => fakeReview(),
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  // No tenant docs → the classifier pick, unchanged.
+  assert.deepEqual(state.dispatchedExperts, ["classifier-pick"]);
+
+  // With a tenant default set + custom skills: the set IS the
+  // panel (no classifier pick), custom skills appended.
+  const state2: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const deps2 = recordingDeps();
+  const ctx2 = {
+    ...fakeCtx,
+    defaultSkillSetJson: '["silent-fallbacks", "not-a-real-skill"]',
+    customSkillBodies: { "perf-sniffer": "check allocation paths" },
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx2, deps2, overrides as never, state2 as never);
+  assert.deepEqual(state2.dispatchedExperts, ["silent-fallbacks", "perf-sniffer"]);
+  const appliedLog = deps2.calls.log.find(
+    (l: { stage: string; msg: string }) => l.msg === "tenant default skill set applied",
+  );
+  assert.ok(appliedLog, "the tenant set application must be visible in the run log");
+  // The unknown requested name is dropped loudly.
+  assert.equal(deps2.calls.errlog.some((l: { msg: string }) => l.msg === "unknown skill in tenant default set"), true);
+});
+
+test("dispatchSubStage drops unknown tenant skills with an errlog", async () => {
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["classifier-pick"],
+    runExperts: async (names: readonly string[]) => ({
+      findings: [],
+      lensTelemetry: names.map((lens) => ({ lens })),
+      failed: [],
+    }),
+    gather: (findings: unknown[]) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    narrate: async () => fakeReview(),
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  const ctx = {
+    ...fakeCtx,
+    defaultSkillSetJson: '["nope-1", "nope-2"]',
+  };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+  // Every requested name unknown → the classifier panel applies
+  // (a review still runs) and each drop is named loudly.
+  assert.deepEqual(state.dispatchedExperts, ["classifier-pick"]);
+  assert.equal(
+    deps.calls.errlog.filter((l: { msg: string }) => l.msg === "unknown skill in tenant default set").length,
+    2,
+  );
+});
+
+test("prior-findings sub-stage still skips cleanly without a meta dir (production shape)", async () => {
+  const deps = recordingDeps();
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async () => [],
+    gather: (findings) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    narrate: async () => fakeReview(),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  assert.equal(
+    deps.calls.log.some(
+      (l: { stage: string; msg: string }) =>
+        l.stage === "prior-findings" && l.msg === "skipped (first review)",
+    ),
+    true,
+    "no prMetaDir → the original skip path must be intact",
+  );
+  const summary = state.priorFindingsSummary as
+    | { total: number; block: string }
+    | undefined;
+  assert.ok(summary, "the skip path still zeroes the summary");
+  assert.equal(summary.total, 0);
+  assert.equal(summary.block, "");
+});
+
+// --- meta-review refine merge + loop stop (BOOP-319 / BOOP-320) -----------
+
+// The canon#5 replay: three experts, three telemetry rows, one
+// revised finding, and a refine re-pass whose every affected
+// expert sits in the dispatch snapshot. Shared fixture builder.
+function canon5Findings() {
+  return [
+    {
+      id: "sw-1",
+      expert: "scenario-walk",
+      severity: "optional",
+      title: "Route matrix untested",
+      body: "The route registration table has no coverage test today.",
+      path: "internal/apiserver/server.go",
+      line: 75,
+    },
+    {
+      id: "cm-1",
+      expert: "cross-module-coupling",
+      severity: "follow-up",
+      title: "Cross-tenant path untested",
+      body: "The cross-tenant repo access path is not explicitly tested.",
+      path: "internal/apiserver/endpoints.go",
+      line: 115,
+    },
+    {
+      id: "ci-1",
+      expert: "coupled-invariants",
+      severity: "follow-up",
+      title: "LoadByTags coverage unverified",
+      body: "LoadByTags coverage is unverified through the plansvc entry point.",
+      path: "internal/rulesvc/rulesvc.go",
+      line: 95,
+    },
+  ];
+}
+
+function canon5Telemetry() {
+  const row = (lens: string) => ({
+    lens,
+    model: "m",
+    provider: "p",
+    inputTokens: 1,
+    outputTokens: 1,
+    reasoningTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0.01,
+    stepCount: 1,
+  });
+  return [
+    row("scenario-walk"),
+    row("cross-module-coupling"),
+    row("coupled-invariants"),
+  ];
+}
+
+test("refine re-pass with a snapshot-skipped expert merges nothing and stops the loop (BOOP-319/320)", async () => {
+  // canon#5 replay (run 059ba278): the refine re-pass dispatched
+  // the affected expert, the dispatch snapshot marked it
+  // completed → zero fresh work — yet the old merge re-appended
+  // the snapshot's telemetry rows (5 rows for 3 experts) and
+  // re-admitted a kill-filter-rejected finding. The fixed merge
+  // takes only fresh work (none), and the loop must end without
+  // spending pass 2's validator call on it.
+  const os = await import("node:os");
+  const fsMod = await import("node:fs/promises");
+  const pathMod = await import("node:path");
+  const dir = await fsMod.mkdtemp(
+    pathMod.join(os.tmpdir(), "boop-319-snapshot-"),
+  );
+  // Real fs + a snapshot path: the dispatch itself writes the
+  // snapshot as each expert completes, so the refine re-pass
+  // reads the same file the production run would.
+  const snapshotPath = pathMod.join(dir, "expert-progress.json");
+  const findings = canon5Findings();
+  const telemetry = canon5Telemetry();
+  let validatorCalls = 0;
+  const verdicts = findings.map((f) =>
+    f.id === "sw-1"
+      ? { id: f.id, verdict: "revised" as const, severity: "follow-up" as const, reason: "inflated" }
+      : { id: f.id, verdict: "confirmed" as const, reason: "stands" },
+  );
+  const deps = recordingDeps({
+    fs: fsMod,
+    dispatchSnapshotPath: snapshotPath,
+    expertOverrides: {
+      "scenario-walk": async () => ({ findings: [findings[0]], telemetry: telemetry[0] }),
+      "cross-module-coupling": async () => ({ findings: [findings[1]], telemetry: telemetry[1] }),
+      "coupled-invariants": async () => ({ findings: [findings[2]], telemetry: telemetry[2] }),
+    },
+  });
+  const narrated: { findings: unknown[]; lenses: unknown } = { findings: [], lenses: null };
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk", "cross-module-coupling", "coupled-invariants"],
+    validateFindings: async () => {
+      validatorCalls += 1;
+      return verdicts;
+    },
+    gather: (f: unknown[]) => f,
+    narrate: async (fs: unknown[], ctx: { dispatchedSkills?: string[] }) => {
+      narrated.findings = fs;
+      narrated.lenses = ctx.dispatchedSkills;
+      return { summary: "s", inlineComments: [], confidence: "medium", telemetry: null };
+    },
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+
+  // One validator call: pass 2 was not funded by the empty
+  // re-pass.
+  assert.equal(validatorCalls, 1, "the skipped re-pass must not buy another validator pass");
+  // The skip is loud in the run log; the merge never fired.
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "re-pass skipped (no fresh work)"),
+    true,
+    "the no-fresh-work skip must be logged",
+  );
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "refine re-pass merged"),
+    false,
+    "an all-skipped re-pass must not count as a merged pass",
+  );
+  // Invariant (a): every posted finding carries path + integer line.
+  for (const f of state.findings as Array<{ path?: string; line?: number }>) {
+    assert.ok(f.path && Number.isInteger(f.line), `posted finding must be anchored: ${JSON.stringify(f)}`);
+  }
+  // Invariant (b): no id in both findings and rejectedFindings.
+  const postedIds = new Set((state.findings as Array<{ id: string }>).map((f) => f.id));
+  for (const f of (state.rejectedFindings || []) as Array<{ id: string }>) {
+    assert.equal(postedIds.has(f.id), false, `rejected id re-posted: ${f.id}`);
+  }
+  // Byte-identical to pre-pass: the merge left exactly what
+  // pass 1's challenge applied.
+  const expected = applyVerdicts(findings, verdicts).kept;
+  assert.equal(
+    JSON.stringify(state.findings),
+    JSON.stringify(expected),
+    "state.findings must be byte-identical to the pass-1 result",
+  );
+  // Invariant (c): exactly one telemetry row per distinct expert.
+  const lenses = (state.lensTelemetry as Array<{ lens: string }>).map((l) => l.lens);
+  assert.equal(lenses.length, 3, `expected 3 telemetry rows for 3 experts, got ${lenses.length}`);
+  assert.equal(new Set(lenses).size, 3);
+  // The comment's lenses line lists 3 lenses, not 5.
+  assert.deepEqual(narrated.lenses, ["scenario-walk", "cross-module-coupling", "coupled-invariants"]);
+  // The revision is still applied (the loop's real work happened).
+  const sw = (state.findings as Array<{ id: string; severity: string }>)[0];
+  assert.equal(sw.severity, "follow-up");
+  assert.equal(state.rejectedFindings.length, 0);
+  assert.deepEqual((state.metaReviewSummary as { reDispatched: string[] }).reDispatched, ["scenario-walk"]);
+});
+
+test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP-319)", async () => {
+  // The affected expert re-runs FRESH (no dispatch snapshot →
+  // the re-pass is not snapshot-skipped; the all-skipped shape
+  // is the canon#5 replay test above) and returns a mix: an
+  // anchored finding, a pathless one (the exact shape the kill
+  // filter rejected pre-loop — canon#5's
+  // raw-db-models-to-api-layer), and a reprise of an id the
+  // validator already rejected. The merge must gate all three:
+  // the anchored finding joins findings.json's posted list, the
+  // pathless one joins the rejection ledger, the reprise stays
+  // rejected.
+  const old1 = {
+    id: "old-1",
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Old anchored finding",
+    body: "The original finding the validator will reject this pass.",
+    path: "src/a.go",
+    line: 1,
+  };
+  const freshGood = {
+    id: "fresh-good",
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Fresh anchored finding",
+    body: "The re-pass produced this anchored follow-up instead.",
+    path: "src/b.go",
+    line: 2,
+  };
+  const freshBad = {
+    id: "fresh-bad",
+    expert: "scenario-walk",
+    severity: "blocking",
+    title: "Pathless finding",
+    body: "This fresh finding carries no path or line anchor.",
+  };
+  const reprise = {
+    id: "old-1",
+    expert: "scenario-walk",
+    severity: "blocking",
+    title: "Reprised finding",
+    body: "The re-pass re-produced the rejected id with an anchor.",
+    path: "src/a.go",
+    line: 9,
+  };
+  const row = { lens: "scenario-walk", model: "m", provider: "p", inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, stepCount: 1 };
+  let expertCall = 0;
+  const deps = recordingDeps({
+    expertOverrides: {
+      "scenario-walk": async () => {
+        expertCall += 1;
+        // Call 1 = the dispatch, call 2 = the refine re-pass.
+        if (expertCall === 1) return { findings: [old1], telemetry: row };
+        return { findings: [freshGood, freshBad, reprise], telemetry: row };
+      },
+    },
+  });
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    validateFindings: async (fs: Array<{ id: string }>) =>
+      fs.map((f) =>
+        f.id === "old-1"
+          ? { id: f.id, verdict: "rejected" as const, reason: "hallucination" }
+          : { id: f.id, verdict: "confirmed" as const },
+      ),
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+
+  assert.equal(expertCall, 2, "the refine re-pass must actually re-run the affected expert");
+  const postedIds = (state.findings as Array<{ id: string }>).map((f) => f.id);
+  assert.deepEqual(postedIds, ["fresh-good"], "only the gated fresh finding reaches the posted list");
+  const rejected = state.rejectedFindings as Array<{ id: string; rejected_reason: string }>;
+  assert.deepEqual(
+    rejected.map((f) => f.id),
+    ["old-1", "fresh-bad"],
+    "the validator rejection and the re-gated pathless finding land in the ledger",
+  );
+  assert.match(rejected[1].rejected_reason, /no path:line/);
+  // One rejected entry per id — the reprise must not duplicate it.
+  assert.equal(rejected.filter((f) => f.id === "old-1").length, 1);
+  // Invariant (b): no id in both lists.
+  for (const f of rejected) {
+    assert.equal(postedIds.includes(f.id), false, `id in both posted and rejected: ${f.id}`);
+  }
+  // The re-gate is loud in the run log.
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "re-pass merge re-gated findings"),
+    true,
+  );
+  // Telemetry: the fresh run's row replaces the old one — one
+  // row per lens, never two.
+  const lenses = (state.lensTelemetry as Array<{ lens: string }>).map((l) => l.lens);
+  assert.deepEqual(lenses, ["scenario-walk"]);
+});
+
+test("after a refine merge the ledger reconciles: posted − unanchored == comment rows + folded (BOOP-319)", async () => {
+  // Invariant (d), the canon#5 failure: the re-admitted pathless
+  // finding sat in findings.json's posted list, could never get a
+  // comment row, and the ledger (6 posted) stopped explaining the
+  // comment (5 rows, 0 folded). With the re-gate in place every
+  // posted finding is anchored, so the posted list must reconcile
+  // exactly against the comment's table + the folded record.
+  // No dispatch snapshot → the re-pass runs FRESH (the
+  // snapshot-skipped shape is the canon#5 replay test above).
+  const old1 = {
+    id: "old-1",
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Old anchored finding",
+    body: "The original finding the validator will reject this pass.",
+    path: "src/a.go",
+    line: 1,
+  };
+  const freshGood = {
+    id: "fresh-good",
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Fresh anchored finding",
+    body: "The re-pass produced this anchored follow-up instead.",
+    path: "src/b.go",
+    line: 2,
+  };
+  const freshBad = {
+    id: "fresh-bad",
+    expert: "scenario-walk",
+    severity: "blocking",
+    title: "Pathless finding",
+    body: "This fresh finding carries no path or line anchor.",
+  };
+  const row = { lens: "scenario-walk", model: "m", provider: "p", inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, stepCount: 1 };
+  let expertCall = 0;
+  const deps = recordingDeps({
+    expertOverrides: {
+      "scenario-walk": async () => {
+        expertCall += 1;
+        if (expertCall === 1) return { findings: [old1], telemetry: row };
+        return { findings: [freshGood, freshBad], telemetry: row };
+      },
+    },
+  });
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    validateFindings: async (fs: Array<{ id: string }>) =>
+      fs.map((f) =>
+        f.id === "old-1"
+          ? { id: f.id, verdict: "rejected" as const, reason: "hallucination" }
+          : { id: f.id, verdict: "confirmed" as const },
+      ),
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({
+      summary: [
+        "## TL;DR",
+        "One anchored follow-up.",
+        "",
+        "## Findings",
+        "",
+        "| ID | Tier | File : Line | Summary |",
+        "|----|------|-------------|---------|",
+        "| F1 | Follow-up | `src/b.go:2` | Fresh anchored finding |",
+        "",
+      ].join("\n"),
+      inlineComments: [{ path: "src/b.go", line: 2, body: "F1: per-surface detail" }],
+      confidence: "medium",
+      telemetry: null,
+    }),
+    runSteLint: async (review: unknown) => ({
+      review,
+      iterations: 0,
+      finalDrift: 0,
+      telemetry: [],
+    }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+
+  const posted = state.findings as Array<{ id: string; path?: string; line?: number }>;
+  const unanchored = posted.filter((f) => !f.path || !Number.isInteger(f.line)).length;
+  const commentRows = (String(state.review?.summary ?? "")
+    .split("\n")
+    .filter((l) => /^\|/.test(l) && !/^\|\s*[-:]/.test(l) && !/^\|\s*(?:ID|Id|id)\s*\|/.test(l))
+  ).length;
+  const folded = ((state.dedupeRecord as unknown[]) || []).length;
+  assert.equal(unanchored, 0, "invariant (a): every posted finding is anchored");
+  assert.equal(
+    posted.length - unanchored,
+    commentRows + folded,
+    `ledger must reconcile: posted(${posted.length}) − unanchored(${unanchored}) == comment rows(${commentRows}) + folded(${folded})`,
+  );
+  // The pathless fresh finding stayed in the rejection ledger.
+  const rejectedIds = ((state.rejectedFindings as Array<{ id: string }>) || []).map((f) => f.id);
+  assert.deepEqual(rejectedIds, ["old-1", "fresh-bad"]);
+});
+
+test("a validator repeating the same revision stops the loop (BOOP-320)", async () => {
+  // canon#5's wasted pass: the validator revised the same
+  // finding the same way every pass while the refine re-pass
+  // kept re-producing the finding at its original severity.
+  // The verdict signature must read that cycle as no-progress
+  // and stop; the body annotation must be replaced, not
+  // appended, on every re-revision.
+  const deps = recordingDeps();
+  const f1 = {
+    id: "f1",
+    expert: "scenario-walk",
+    severity: "optional",
+    title: "Repeat me",
+    body: "The expert re-produces this finding at its original severity.",
+    path: "src/a.go",
+    line: 1,
+  };
+  const row = { lens: "scenario-walk", model: "m", provider: "p", inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, stepCount: 1 };
+  let validatorCalls = 0;
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => ({ findings: [{ ...f1 }], lensTelemetry: [row], failed: [] }),
+    validateFindings: async (fs: Array<{ id: string }>) => {
+      validatorCalls += 1;
+      return fs.map((f) => ({
+        id: f.id,
+        verdict: "revised" as const,
+        severity: "follow-up" as const,
+        reason: "inflated",
+      }));
+    },
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
+  };
+  const ctx = { ...fakeCtx, metaReviewPasses: 3 };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+
+  assert.equal(validatorCalls, 2, "pass 3 must not run: pass 2 repeated pass 1's verdicts");
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "challenge pass repeated (no progress); stopping loop"),
+    true,
+    "the repeat-revision stop must be logged",
+  );
+  const posted = state.findings as Array<{ id: string; severity: string; body: string }>;
+  assert.equal(posted[0].severity, "follow-up");
+  const annotations = posted[0].body.match(/\(severity revised by challenge pass:/g) || [];
+  assert.equal(annotations.length, 1, "the revision annotation is replace, not append");
+});
+
+test("kill-filter flags sibling test-gap findings as one cluster for the narrator (BOOP-323)", async () => {
+  // canon#5: 3 of the 5 posted findings were the same
+  // "isolation/coverage matrix is untested" theme at different
+  // anchors in one package. The kill filter must flag the
+  // cluster (log + state) so the narrator renders one row
+  // whose Summary lists the surfaces — no rejection, no merge,
+  // presentation only.
+  const deps = recordingDeps();
+  const testGap = (id: string, path: string, line: number) => ({
+    id,
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Route registration table has no coverage test",
+    body: "The sibling surface's coverage is unverified end to end.",
+    path,
+    line,
+  });
+  const narratedCtx: { testGapClusters?: unknown } = {};
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => ({
+      findings: [
+        testGap("F2", "internal/apiserver/server.go", 75),
+        testGap("F4", "internal/apiserver/endpoints.go", 115),
+        testGap("F5", "internal/apiserver/server.go", 95),
+        // A non-sibling finding must not join the cluster.
+        {
+          id: "F9",
+          expert: "scenario-walk",
+          severity: "follow-up",
+          title: "Retry swallows the abort error",
+          body: "The retry path catches and drops the abort error.",
+          path: "internal/rulesvc/rulesvc.go",
+          line: 10,
+        },
+      ],
+      lensTelemetry: [],
+      failed: [],
+    }),
+    gather: (f: unknown[]) => f,
+    narrate: async (_fs: unknown[], ctx: { testGapClusters?: unknown }) => {
+      narratedCtx.testGapClusters = ctx.testGapClusters;
+      return { summary: "s", inlineComments: [], confidence: "medium", telemetry: null };
+    },
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+
+  // The cluster log line fires with the exact run-log shape.
+  const clusterLog = deps.calls.log.find(
+    (l: { stage: string; msg: string }) => l.stage === "kill-filter" && /test-gap cluster: 3 findings, 1 theme/.test(l.msg),
+  );
+  assert.ok(clusterLog, "the test-gap cluster log line must fire");
+  // The cluster reaches the narrator's input, marked as one row.
+  const clusters = narratedCtx.testGapClusters as Array<{ ids: string[]; severity: string; paths: string[] }>;
+  assert.equal(clusters.length, 1);
+  assert.deepEqual(clusters[0].ids, ["F2", "F4", "F5"]);
+  assert.equal(clusters[0].severity, "follow-up");
+  // Presentation only: all four findings survive untouched.
+  assert.equal((state.findings as unknown[]).length, 4);
+  assert.equal((state.rejectedFindings as unknown[]).length, 0);
+});
+
+test("two test-gap siblings do not cluster (BOOP-323)", async () => {
+  // Three is the mechanical bar; two siblings is noise, not a
+  // theme — no log line, no narrator marking.
+  const deps = recordingDeps();
+  const testGap = (id: string, path: string, line: number) => ({
+    id,
+    expert: "scenario-walk",
+    severity: "follow-up",
+    title: "Route registration table has no coverage test",
+    body: "The sibling surface's coverage is unverified end to end.",
+    path,
+    line,
+  });
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => ({
+      findings: [testGap("F2", "internal/apiserver/server.go", 75), testGap("F4", "internal/apiserver/endpoints.go", 115)],
+      lensTelemetry: [],
+      failed: [],
+    }),
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
+  };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides as never, state as never);
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => /test-gap cluster/.test(l.msg)),
+    false,
+  );
+  assert.equal(state.testGapClusters, undefined);
+});
+
+test("a genuinely new revision in pass 2 still loops (BOOP-320)", async () => {
+  // The other direction: each pass revises the finding to a
+  // different severity — a real state change — so the loop must
+  // keep going until the pass budget is spent (existing
+  // behaviour preserved).
+  const deps = recordingDeps();
+  const f1 = {
+    id: "f1",
+    expert: "scenario-walk",
+    severity: "optional",
+    title: "Revise me differently",
+    body: "The expert re-produces this finding at its original severity.",
+    path: "src/a.go",
+    line: 1,
+  };
+  const row = { lens: "scenario-walk", model: "m", provider: "p", inputTokens: 1, outputTokens: 1, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, stepCount: 1 };
+  let validatorCalls = 0;
+  const severities = ["follow-up", "info", "follow-up"] as const;
+  const overrides = {
+    generateWalkthrough: async () => ({ walkthrough: "wt", telemetry: null }),
+    classify: async () => ({ type: "bug-fix", confidence: "high" }),
+    pickExperts: () => ["scenario-walk"],
+    runExperts: async () => ({ findings: [{ ...f1 }], lensTelemetry: [row], failed: [] }),
+    validateFindings: async (fs: Array<{ id: string }>) => {
+      const severity = severities[Math.min(validatorCalls, severities.length - 1)];
+      validatorCalls += 1;
+      return fs.map((f) => ({
+        id: f.id,
+        verdict: "revised" as const,
+        severity,
+        reason: "each pass moves the label",
+      }));
+    },
+    gather: (f: unknown[]) => f,
+    narrate: async () => ({ summary: "s", inlineComments: [], confidence: "medium", telemetry: null }),
+  };
+  const ctx = { ...fakeCtx, metaReviewPasses: 3 };
+  const state: Record<string, unknown> = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, ctx, deps, overrides as never, state as never);
+
+  assert.equal(validatorCalls, 3, "genuine revisions must keep the loop running to the budget");
+  assert.equal(
+    deps.calls.log.some((l: { stage: string; msg: string }) => l.msg === "challenge pass repeated (no progress); stopping loop"),
+    false,
+    "no repeat-stop may fire while each pass changes the state",
+  );
+  const posted = state.findings as Array<{ id: string; severity: string; body: string }>;
+  assert.equal(posted[0].severity, "follow-up");
+  const annotations = posted[0].body.match(/\(severity revised by challenge pass:/g) || [];
+  assert.equal(annotations.length, 1);
 });

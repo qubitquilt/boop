@@ -13,7 +13,7 @@
 //   - `./openrouter/telemetry.ts`   buildTelemetry, emptyTelemetry, stripOpenRouterPrefix
 //   - `./openrouter/prompt.ts`      buildBoopPrompt
 //   - `./openrouter/parser.ts`      parseReviewOutput
-//   - `./openrouter/orchestrator.ts` runOpenCodeSkill
+//   - `./openrouter/orchestrator.ts` runNarrator
 //   - `./openrouter/read.ts`        readWithRetry
 //
 // readWithRetry is also re-exported from this shim so
@@ -24,8 +24,11 @@ export {
   STEP_CAP,
   callOpenRouter,
   extractAssistantText,
+  parseEnvProvider,
+  serializeExpertFailure,
+  type SerializedExpertFailure,
 } from "./openrouter/sdk.ts";
-export { extractUsage } from "./openrouter/usage.ts";
+export { extractUsage, extractAggregateUsage } from "./openrouter/usage.ts";
 export {
   buildTelemetry,
   emptyTelemetry,
@@ -33,5 +36,5 @@ export {
 } from "./openrouter/telemetry.ts";
 export { buildBoopPrompt } from "./openrouter/prompt.ts";
 export { parseReviewOutput } from "./openrouter/parser.ts";
-export { runOpenCodeSkill } from "./openrouter/orchestrator.ts";
+export { runNarrator } from "./openrouter/orchestrator.ts";
 export { readWithRetry } from "./openrouter/read.ts";

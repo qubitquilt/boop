@@ -34,21 +34,26 @@
 import {
   callOpenRouter,
   emptyTelemetry,
+  serializeExpertFailure,
   stripOpenRouterPrefix,
   readWithRetry,
 } from "./openrouter.ts";
 import { safeJsonParse } from "./json_shape.ts";
 import { stripFrontmatter } from "./prompt_parts.ts";
 import { buildAgentTools, toolsAvailable } from "./tools.ts";
+import { withStreamSink } from "./streams.ts";
 import {
   pickExpertModel,
   pickExpertTemperature,
 } from "./agents_config.ts";
 import {
-  EXPERTS,
-  LENS_TO_EXPERT,
-  EXPERT_TO_LENS,
+  SKILLS,
+  SKILL_NAMES,
+  skillFile,
+  MAX_DISPATCH_SKILLS,
+  SHARED_CONTRACT_MOUNT,
 } from "./experts/registry.ts";
+import { defaultRankedForType } from "./classify.ts";
 import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
 import type {
   Ctx,
@@ -63,54 +68,218 @@ import type {
   Review,
 } from "../types.ts";
 
-// Type-to-expert-set mapping. The set is data, not control flow;
-// a lookup table makes adding a new PR type a one-line edit
-// (F1 on PR #198). The keys are the closed `PrType` vocabulary
-// from classify.ts (`feature`, `bug-fix`, `refactor`, `docs`,
-// `test-only`, `infra`, `unknown`); a new type is one row plus
-// a PrType widening. The "unknown" key is the conservative
-// default — QUB-96's meta-review re-dispatches anything the
-// default pool misses.
-const PR_TYPE_EXPERTS: Record<string, string[]> = {
-  "bug-fix": ["regression-hunter", "test-quality"],
-  "feature": ["api-design", "error-handling", "test-quality"],
-  "refactor": ["design-pattern", "readability"],
-  "docs": ["readability"],
-  "test-only": ["test-quality"],
-  "infra": ["regression-hunter", "design-pattern"],
-  "unknown": ["design-pattern", "readability"],
-};
+// selectSkills takes the top MAX_DISPATCH_SKILLS (3) entries
+// from the classifier's ranked list. The menu the classifier
+// ranks is the full skill catalog, so the panel is simply the
+// three most relevant skills — no effort-budget arithmetic.
+// Selection is capped at 3 to bound cost and keep each skill's
+// findings reconcilable against the others.
+export function selectSkills(ranked: string[]): string[] {
+  const seen = new Set<string>();
+  const panel: string[] = [];
+  for (const name of ranked || []) {
+    if (panel.length >= MAX_DISPATCH_SKILLS) break;
+    if (!name || seen.has(name)) continue;
+    panel.push(name);
+    seen.add(name);
+  }
+  return panel;
+}
 
+// --- Tenant custom skills (BOOP-273d) -----------------------------------
+//
+// The tenant settings UI lets an admin author custom skills
+// ({name, prompt} entries). The receiver inlines them as
+// BOOP_CUSTOM_SKILLS_JSON; the runner registers each as a
+// dispatchable skill without a file read.
+
+// parseCustomSkillsDoc decodes the custom-skills document:
+// an array of {name, prompt} objects. Returns the skills keyed
+// by name, plus a non-empty `error` string when the document is
+// corrupt or wrong-shaped (the caller logs it; the run continues
+// on the shipped catalog). Duplicate names: last wins. Names are
+// trimmed; empty-name / empty-prompt entries are skipped.
+export function parseCustomSkillsDoc(
+  raw: string | null | undefined,
+): { skills: Record<string, string>; error: string } {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { skills: {}, error: "" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { skills: {}, error: "not valid JSON" };
+  }
+  if (!Array.isArray(parsed)) {
+    return { skills: {}, error: "not a JSON array of {name, prompt}" };
+  }
+  const skills: Record<string, string> = {};
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== "object") continue;
+    const name = (entry as { name?: unknown }).name;
+    const prompt = (entry as { prompt?: unknown }).prompt;
+    if (typeof name !== "string" || name.trim() === "") continue;
+    if (typeof prompt !== "string" || prompt.trim() === "") continue;
+    skills[name.trim()] = prompt;
+  }
+  return { skills, error: "" };
+}
+
+// makeCustomExpert builds an ExpertFn for one tenant custom
+// skill. The system prompt is the shared review contract plus
+// the tenant's checklist body — the same shape defaultExpert
+// assembles from the mounted catalog files, so a custom skill
+// inherits the tiers, voice, and ID scheme. The brief and user
+// prompt reuse the default-expert builders so telemetry shape
+// and severity discipline match the catalog skills.
+export function makeCustomExpert(name: string, body: string): ExpertFn {
+  return async (ctx: Ctx, deps: Deps, shared: ExpertShared = {}): Promise<ExpertResult> => {
+    const configSrc = deps?.paths?.configSrc || "/home/runner/.config/runner";
+    const fs = deps.fs;
+    const contractBody = await readSkillBody(
+      `${configSrc}/skills/boop/${SHARED_CONTRACT_MOUNT}`,
+      fs,
+      deps,
+    );
+    const systemPrompt = `${contractBody}\n\n---\n\n${body}`;
+    const walkthrough = shared.walkthrough || ctx.walkthrough || "";
+    const brief = buildExpertBrief(name, walkthrough, shared.ranked);
+    const userPrompt = buildExpertPrompt(name, ctx, deps, brief);
+    const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
+    const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
+    const expertTools = buildAgentTools(ctx, deps);
+    const settings = ctx.agentSettings;
+    const expertModel = (settings ? pickExpertModel(settings, name, ctx) : null)
+      || stripOpenRouterPrefix(ctx.openrouterModel);
+    const expertTemperature = settings ? pickExpertTemperature(settings, name) : null;
+    const callResult = await callOpenRouterFn(userPrompt, {
+      ...deps,
+      model: expertModel,
+      timeoutMs: EXPERT_TIMEOUT_MS,
+      system: systemPrompt,
+      tools: expertTools,
+      ...(typeof expertTemperature === "number" ? { temperature: expertTemperature } : {}),
+    }).catch((err: unknown) => {
+      if (err && typeof err === "object") (err as { expert?: string }).expert = name;
+      throw err;
+    });
+    const parsed = parseExpertResponse(callResult?.text, name);
+    for (const f of parsed.findings) {
+      if (f && !f.expert) f.expert = name;
+    }
+    const u = callResult?.usage || {};
+    const telemetry: LensTelemetry | null = callResult
+      ? {
+          lens: name,
+          model: callResult.model || ctx.openrouterModel || "",
+          provider: "openrouter",
+          inputTokens: (u["prompt_tokens"] as number) ?? 0,
+          outputTokens: (u["completion_tokens"] as number) ?? 0,
+          reasoningTokens: (u["reasoning_tokens"] as number) ?? 0,
+          cacheReadTokens: (u["cached_tokens"] as number) ?? 0,
+          cacheWriteTokens: 0,
+          costUsd: (u["cost"] as number) ?? 0,
+          stepCount:
+            typeof callResult.stepCount === "number" && callResult.stepCount > 0
+              ? callResult.stepCount
+              : 1,
+        }
+      : null;
+    return { findings: parsed.findings, telemetry };
+  };
+}
+
+// pickExperts resolves the dispatch list. Two sources, in
+// priority order:
+//   1. classification.ranked (the classifier's picks from the
+//      long skill menu) — top 3 via selectSkills.
+//   2. the PR-type default ranking (classify.ts) — used when
+//      the ranked list is missing or empty.
+// Both paths filter to skills that exist in the registry.
 export function pickExperts(classification: Classification | null | undefined): string[] {
+  const known = (name: string) => Boolean(SKILLS[name]);
+  const ranked = classification?.ranked;
+  if (Array.isArray(ranked) && ranked.length > 0) {
+    const knownRanked = ranked.filter(known);
+    const selected = selectSkills(knownRanked);
+    if (selected.length > 0) return selected;
+  }
   const type = (classification && classification.type) || "unknown";
-  const picked = PR_TYPE_EXPERTS[type] ?? PR_TYPE_EXPERTS["unknown"]!;
-  // Filter out experts that have no lens file mapped. The
-  // registry can list an expert with `lens: null` while the
-  // lens file is being written; the dispatcher now silently
-  // skips such experts. Filtering here keeps the dispatch
-  // log honest (no "expert skipped" line for experts we
-  // already knew were missing).
-  return picked.filter((name) => EXPERT_TO_LENS[name]);
+  const picked = defaultRankedForType(type);
+  return selectSkills(picked.filter(known));
+}
+
+// The brief caps the walkthrough excerpt. The handoff is meant
+// to be concise: the expert re-reads the diff for ground truth,
+// so the walkthrough only needs orientation, not the full prose.
+const BRIEF_WALKTHROUGH_CHARS = 1200;
+
+// buildExpertBrief produces the deterministic per-skill
+// handoff: the facet tap (the skill's one-line description from
+// the registry), the skill's priority in the panel, and a
+// bounded walkthrough excerpt. Zero extra LLM calls — the
+// distillation is mechanical trimming + prompt tailoring. If
+// skill quality drops later, this is the hook to swap in an
+// LLM-distilled brief per skill.
+export function buildExpertBrief(
+  name: string,
+  walkthrough: string,
+  ranked?: string[],
+): string {
+  const description =
+    SKILLS[name]?.description ||
+    "your skill checklist applied to this change";
+  const lines: string[] = [];
+  lines.push(
+    `You were tapped to examine one facet: **${description}**. Report only what your skill surfaces; the other selected skills cover the rest.`,
+  );
+  const position = Array.isArray(ranked) ? ranked.indexOf(name) : -1;
+  if (position >= 0) {
+    lines.push(
+      `Priority: #${position + 1} of this review's selected skills (up to 3 are dispatched per review). Spend proportional depth on your facet (prompt emphasis, not a hard cap).`,
+    );
+  }
+  const wt = (walkthrough || "").trim();
+  if (!wt || wt.startsWith("(walkthrough unavailable")) {
+    lines.push(
+      "Walkthrough: unavailable — read the diff directly for orientation.",
+    );
+  } else {
+    const excerpt =
+      wt.length > BRIEF_WALKTHROUGH_CHARS
+        ? wt.slice(0, BRIEF_WALKTHROUGH_CHARS).replace(/\s+\S*$/, "") + " …"
+        : wt;
+    lines.push("Walkthrough excerpt (orientation only):", "", excerpt);
+  }
+  return lines.join("\n");
 }
 
 export const EXPERT_POOL: Record<string, ExpertFn> = Object.fromEntries(
-  Object.keys(EXPERTS).map((name) => [name, ((ctx: Ctx, deps: Deps, shared?: ExpertShared) => defaultExpert(name, ctx, deps, shared)) as ExpertFn]),
+  SKILL_NAMES.map((name) => [name, ((ctx: Ctx, deps: Deps, shared?: ExpertShared) => defaultExpert(name, ctx, deps, shared)) as ExpertFn]),
 );
 
-function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, walkthrough: string): string {
-  const wt = walkthrough || "(walkthrough unavailable — read the diff directly)";
+function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: string): string {
   const toolsOn = toolsAvailable(ctx, deps);
   return [
     "# Task",
     "",
-    `You are the **${name}** expert on a multi-lens PR review.`,
-    "Apply your lens checklist to the change below. Report what you",
-    "find; do not re-state what the PR does. The walkthrough is for",
+    `You are the **${name}** skill on a multi-skill PR review.`,
+    "Apply your skill checklist to the change below. Report what you",
+    "find; do not re-state what the PR does. The brief is for",
     "orientation; the diff is the ground truth.",
     "",
-    "# Walkthrough (human-readable summary of the change)",
+    ...(ctx.prNarrativeBlock
+      ? [
+          "# Established PR narrative (grounding)",
+          "",
+          ctx.prNarrativeBlock,
+          "",
+        ]
+      : []),
+    "# Brief (facet handoff)",
     "",
-    wt,
+    brief,
     "",
     "# Diff range",
     "",
@@ -164,6 +333,14 @@ function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, walkthrough: stri
     "Rules:",
     "- One finding per bullet. Do not combine unrelated concerns.",
     "- Cite exact file paths and line numbers when you have them.",
+    // BOOP-316: the 2026-09-09 higharc/canon#1 run's F1 quoted the
+    // right mechanism but understated its own blast radius (titled
+    // "one-step revert"; the branch actually taken,
+    // `steps=0 → m.Down()`, reverts every migration). Impact claims
+    // must quote the exact branch that executes.
+    "- When stating impact, name the exact code path that executes",
+    "  (e.g. `steps=0 → m.Down() reverts every migration`) — never",
+    "  summarize impact more favorably than that path implies.",
     "- Use severity = blocking only for things that would survive",
     "  an honest 'I disagree' from the author.",
     "- Return an empty `findings: []` array when the lens has nothing",
@@ -178,48 +355,59 @@ async function defaultExpert(
   deps: Deps,
   shared: ExpertShared = {},
 ): Promise<ExpertResult> {
-  const lensFile = EXPERT_TO_LENS[name];
-  if (!lensFile) {
-    // Throw rather than return a successful-shaped zero-
-    // findings result. `pickExperts` filters unmapped
-    // experts at dispatch-pick time, so the main flow
-    // never hits this path. But a direct call to
-    // runExperts (e.g. meta-reviewer's reDispatch), a
-    // registry mutation between pick and dispatch, or an
-    // override pointing `defaultExpert` at an unmapped
-    // name can bypass that filter. Returning
-    // `{ findings: [], telemetry: null }` from this path
-    // made the expert look successful: it never entered
-    // `runExperts.failed`, so `placeholderNarrate` saw an
-    // empty `failedExperts` and could post
-    // `confidence: "high"` despite no actual audit
-    // running. The boop-214-v2-4 incident had exactly
-    // this shape: an expert's lens file went missing
-    // (lens: null) and the review read as an approval.
-    // Throwing routes the expert into `runExperts.failed`
-    // via the dispatch's catch handler so
-    // `placeholderNarrate` fires the partial-failure
-    // variant.
-    throw new Error(`expert ${name} has no lens file mapped`);
-  }
-  const configSrc = deps?.paths?.configSrc || "/home/opencode/.config/opencode";
-  const lensPath = `${configSrc}/skills/boop/agents/${lensFile}.md`;
+  // Tenant custom skills (BOOP-273d) resolve through the
+  // expertOverrides seam BEFORE the registry lookup: a custom
+  // skill has no catalog file, so the registry throw below must
+  // not fire for it. Checked first also means a custom skill can
+  // shadow a same-named catalog entry — tenant intent wins.
   const override = deps.expertOverrides?.[name];
   if (typeof override === "function") {
     return override(ctx, deps, shared);
   }
+  const skillFileRel = skillFile(name);
+  if (!skillFileRel) {
+    // Throw rather than return a successful-shaped zero-
+    // findings result. `pickExperts` filters unknown skills at
+    // dispatch-pick time, so the main flow never hits this
+    // path. But a direct call to runExperts (e.g. the refine
+    // re-pass), a registry change between pick and dispatch,
+    // or an override pointing `defaultExpert` at an unmapped
+    // name can bypass that filter. Returning
+    // `{ findings: [], telemetry: null }` from this path
+    // made the skill look successful: it never entered
+    // `runExperts.failed`, so `placeholderNarrate` saw an
+    // empty `failedExperts` and could post
+    // `confidence: "high"` despite no actual audit
+    // running. The boop-214-v2-4 incident had exactly
+    // this shape. Throwing routes the skill into
+    // `runExperts.failed` via the dispatch's catch handler so
+    // `placeholderNarrate` fires the partial-failure
+    // variant.
+    throw new Error(`skill ${name} is not in the registry`);
+  }
+  const configSrc = deps?.paths?.configSrc || "/home/runner/.config/runner";
+  const skillPath = `${configSrc}/skills/boop/${skillFileRel}`;
   const fs = deps.fs;
-  const lensBody = await readLensBody(lensPath, fs, deps);
+  // System prompt = shared review contract + this skill's
+  // checklist. The contract carries the tiers, voice, and
+  // non-issue rules every skill inherits; the skill file holds
+  // only its own checklist.
+  const [contractBody, skillBody] = await Promise.all([
+    readSkillBody(`${configSrc}/skills/boop/${SHARED_CONTRACT_MOUNT}`, fs, deps),
+    readSkillBody(skillPath, fs, deps),
+  ]);
+  const systemPrompt = `${contractBody}\n\n---\n\n${skillBody}`;
   const walkthrough = shared.walkthrough || ctx.walkthrough || "";
-  const userPrompt = buildExpertPrompt(name, ctx, deps, walkthrough);
-  // Per-expert timeout. Q1 2026 "let it fly": the default is
+  const brief = buildExpertBrief(name, walkthrough, shared.ranked);
+  const userPrompt = buildExpertPrompt(name, ctx, deps, brief);
+  // Per-skill timeout. Q1 2026 "let it fly": the default is
   // 15 min so a slow model with a complex review (lots of
   // file reads + git diffs) doesn't hit the timeout. The env
   // override (BOOP_EXPERT_TIMEOUT_MS) wins when present;
   // loadConfig floors it at 1_000 ms so a fat-fingered value
-  // can't silently kill the run. Expert pool runs sequentially
-  // (for-await in runExperts), so wall time is bounded by
-  // the sum of all expert times.
+  // can't silently kill the run. The skill pool runs
+  // sequentially (for-await in runExperts), so wall time is
+  // bounded by the sum of all skill times.
   const EXPERT_TIMEOUT_MS = ctx.expertTimeoutMs || DEFAULT_EXPERT_TIMEOUT_MS;
   const callOpenRouterFn = deps.callOpenRouter || callOpenRouter;
   const expertTools = buildAgentTools(ctx, deps);
@@ -233,7 +421,7 @@ async function defaultExpert(
       ...deps,
       model: expertModel,
       timeoutMs: EXPERT_TIMEOUT_MS,
-      system: lensBody,
+      system: systemPrompt,
       tools: expertTools,
       ...(typeof expertTemperature === "number" ? { temperature: expertTemperature } : {}),
     });
@@ -266,7 +454,7 @@ async function defaultExpert(
   return { findings: parsed.findings, telemetry };
 }
 
-async function readLensBody(lensPath: string, fs: Deps["fs"], deps: Deps): Promise<string> {
+async function readSkillBody(skillPath: string, fs: Deps["fs"], deps: Deps): Promise<string> {
   const reader: (p: string) => Promise<string> = deps.rtk && typeof deps.rtk.readFile === "function"
     ? async (p: string) => deps.rtk!.readFile(p, "utf8")
     : async (p: string) => {
@@ -274,10 +462,10 @@ async function readLensBody(lensPath: string, fs: Deps["fs"], deps: Deps): Promi
         return typeof data === "string" ? data : data.toString("utf8");
       };
   const attempts = deps.retries?.lens ?? 5;
-  const body = await readWithRetry(lensPath, reader, {
+  const body = await readWithRetry(skillPath, reader, {
     attempts,
     onRetry: (n, err) =>
-      deps.log?.("lens", `read attempt ${n} failed`, {
+      deps.log?.("skill", `read attempt ${n} failed`, {
         err: String(err instanceof Error ? err.message : err),
       }),
   });
@@ -335,14 +523,32 @@ function normalizeSeverity(s: unknown): Finding["severity"] {
   }
 }
 
+export type RunExpertsResult = {
+  findings: Finding[];
+  lensTelemetry: LensTelemetry[];
+  failed: Array<{ name: string; err: unknown }>;
+  // BOOP-319: names that actually executed this call (not
+  // snapshot-resumed, not skipped). The meta-review refine
+  // re-pass reads this to tell "fresh work" from "the
+  // snapshot replayed the first dispatch" — an all-skipped
+  // re-pass must not merge anything (BOOP-320).
+  freshRuns: string[];
+  // Findings / telemetry rows produced by the fresh runs
+  // only — the slice a re-pass merge is allowed to take.
+  // The flat `findings` / `lensTelemetry` fields still carry
+  // the whole snapshot + fresh set for the dispatch stage.
+  freshFindings: Finding[];
+  freshTelemetry: LensTelemetry[];
+};
+
 export async function runExperts(
   names: string[],
   ctx: Ctx,
   deps: Deps,
   shared: ExpertShared = {},
-): Promise<{ findings: Finding[]; lensTelemetry: LensTelemetry[]; failed: Array<{ name: string; err: unknown }> }> {
+): Promise<RunExpertsResult> {
   if (!Array.isArray(names) || names.length === 0) {
-    return { findings: [], lensTelemetry: [], failed: [] };
+    return { findings: [], lensTelemetry: [], failed: [], freshRuns: [], freshFindings: [], freshTelemetry: [] };
   }
   // Validate every name up-front. An unknown expert name is a
   // programmer / config error (the registry, the
@@ -357,9 +563,14 @@ export async function runExperts(
   // We validate against EXPERT_POOL (the runtime lookup)
   // rather than EXPERTS (the registry) so test code that
   // monkey-patches the pool for fake experts doesn't have
-  // to keep two maps in sync.
+  // to keep two maps in sync. Tenant custom skills (BOOP-273d)
+  // resolve through deps.expertOverrides instead of the pool,
+  // so the seam counts as a valid name too.
   for (const name of names) {
-    if (!Object.prototype.hasOwnProperty.call(EXPERT_POOL, name)) {
+    if (
+      !Object.prototype.hasOwnProperty.call(EXPERT_POOL, name) &&
+      !Object.prototype.hasOwnProperty.call(deps.expertOverrides || {}, name)
+    ) {
       throw new Error(`unknown expert: ${name}`);
     }
   }
@@ -396,6 +607,12 @@ export async function runExperts(
     findingsByExpert[f.expert] = bucket;
   }
   const results: Array<{ name: string; ok: boolean; err?: unknown; result?: unknown }> = [];
+  // BOOP-319: per-call fresh-work accounting. An expert that
+  // "resumed from snapshot" contributed nothing new this call;
+  // only fresh executions land in these three.
+  const freshRuns: string[] = [];
+  const freshFindings: Finding[] = [];
+  const freshTelemetry: LensTelemetry[] = [];
 
   // Q3 2026 dispatch shape: sequential, NOT parallel.
   // The 2026-08-29 boop-214 incident cascade had OpenRouter
@@ -418,6 +635,23 @@ export async function runExperts(
         expert: name,
         snapshotCompleted: snapshot.completed.length,
       });
+      // The snapshot's failed list is append-only across
+      // attempts, so a name can sit in both `completed` and
+      // `failed` — either it failed in an earlier attempt and
+      // was skipped (no findings, keep the entry: it is the
+      // evidence the contribution is missing), or a later
+      // attempt recovered it and the entry went stale (2026-09-16
+      // review, O1). Findings or telemetry on file prove the
+      // recovery; drop the stale entry so the run index and the
+      // reliability panel don't count a recovered expert as
+      // failed.
+      const recovered =
+        (findingsByExpert[name] || []).length > 0 ||
+        lensTelemetry.some((t) => t.lens === name);
+      if (recovered) {
+        const stale = failed.findIndex((f) => f.name === name);
+        if (stale >= 0) failed.splice(stale, 1);
+      }
       // Reconstruct a "successful" results entry from the
       // snapshot so downstream accounting (counts, telemetry
       // shaping) stays accurate. Use the per-expert
@@ -457,7 +691,11 @@ export async function runExperts(
     }
     deps.log?.("expert", "starting", { expert: name, snapshotCompleted: snapshot.completed.length });
     try {
-      const result = await fn(ctx, deps, shared);
+      // BOOP-315: each expert streams to its own
+      // streams/<runId>/<expert-name>/ dir. Appended across
+      // workflow retries and meta-review refine re-passes so the
+      // earlier attempt's partial stream survives.
+      const result = await fn(ctx, withStreamSink(deps, name), shared);
       results.push({ name, ok: true, result });
       // Collect findings + telemetry from this expert's
       // result, then snapshot. Doing the snapshot after
@@ -475,10 +713,12 @@ export async function runExperts(
         if (!findingsByExpert[name]) findingsByExpert[name] = [];
         findingsByExpert[name].push(...expertFindings);
       }
+      freshRuns.push(name);
+      freshFindings.push(...expertFindings);
       if (!Array.isArray(res) && (res as ExpertResult).telemetry) {
         const t = (res as ExpertResult).telemetry as Partial<LensTelemetry> | null;
         if (t) {
-          lensTelemetry.push({
+          const row: LensTelemetry = {
             lens: name,
             model: t.model ?? "",
             provider: t.provider ?? "",
@@ -489,10 +729,17 @@ export async function runExperts(
             cacheWriteTokens: t.cacheWriteTokens ?? 0,
             costUsd: t.costUsd ?? 0,
             stepCount: t.stepCount ?? 1,
-          });
+          };
+          lensTelemetry.push(row);
+          freshTelemetry.push(row);
         }
       }
       completedSet.add(name);
+      // A successful (re-)run supersedes any failed entry the
+      // snapshot carried for this expert — the recovery must
+      // not keep counting as a failure (2026-09-16 review, O1).
+      const staleFail = failed.findIndex((f) => f.name === name);
+      if (staleFail >= 0) failed.splice(staleFail, 1);
       await writeDispatchSnapshot(deps, {
         completed: [...completedSet],
         findings,
@@ -548,6 +795,9 @@ export async function runExperts(
     findings,
     lensTelemetry,
     failed: failed.map((f) => ({ name: f.name, err: f.err })),
+    freshRuns,
+    freshFindings,
+    freshTelemetry,
   };
 }
 
@@ -620,7 +870,23 @@ async function writeDispatchSnapshot(deps: Deps, snapshot: DispatchSnapshot): Pr
   const path = deps.dispatchSnapshotPath;
   if (!path) return;
   try {
-    await deps.fs.writeFile(path, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+    // Errors don't survive JSON.stringify (message/stack are
+    // non-enumerable → the file records `err: {}` and the
+    // retry-triage reads back "[object Object]"). Replacer
+    // flattens every Error in the snapshot via
+    // serializeExpertFailure (BOOP-313) so the full SDK
+    // structured detail — statusCode, body, contentType,
+    // raw, durationMs, retryAfterMs — survives to disk.
+    // A retried run sees the same shape it would have seen
+    // on the fresh attempt, so triage stays consistent.
+    await deps.fs.writeFile(
+      path,
+      JSON.stringify(snapshot, (_k, v) => {
+        if (v instanceof Error) return serializeExpertFailure("(snapshot)", v).error;
+        return v;
+      }),
+      { mode: 0o600 },
+    );
   } catch (err) {
     // A failed snapshot write must not abort the dispatch.
     // The log line is enough — an operator can re-run if

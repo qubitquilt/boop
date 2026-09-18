@@ -18,14 +18,38 @@ configMapGenerator:
   - name: boop-runner-config
     files:
       - skill-boop=runner-config/skills/boop/SKILL.md
-      - skill-boop-agent-code-quality=runner-config/skills/boop/agents/review-code-quality.md
-      - skill-boop-agent-design-pattern=runner-config/skills/boop/agents/review-design-pattern.md
-      - skill-boop-agent-error-handling=runner-config/skills/boop/agents/review-error-handling.md
-      - skill-boop-agent-readability=runner-config/skills/boop/agents/review-readability.md
-      - skill-boop-agent-solid-principles=runner-config/skills/boop/agents/review-solid-principles.md
-      - skill-boop-agent-test-quality=runner-config/skills/boop/agents/review-test-quality.md
-      - skill-boop-agent-deep=runner-config/skills/boop/agents/review-deep.md
       - skill-boop-agent-ste-polisher=runner-config/skills/boop/agents/ste-polisher.md
+      # BEGIN review-skills (generated)
+      - skill-boop-review-contract=runner-config/skills/boop/review/_contract.md
+      - skill-boop-review-api-surface=runner-config/skills/boop/review/api-surface.md
+      - skill-boop-review-assertion-intent=runner-config/skills/boop/review/assertion-intent.md
+      - skill-boop-review-clarity-patterns=runner-config/skills/boop/review/clarity-patterns.md
+      - skill-boop-review-complexity-hotspots=runner-config/skills/boop/review/complexity-hotspots.md
+      - skill-boop-review-composition-tests=runner-config/skills/boop/review/composition-tests.md
+      - skill-boop-review-conditional-dispatch=runner-config/skills/boop/review/conditional-dispatch.md
+      - skill-boop-review-conditional-test-absence=runner-config/skills/boop/review/conditional-test-absence.md
+      - skill-boop-review-coupled-constants=runner-config/skills/boop/review/coupled-constants.md
+      - skill-boop-review-coupled-invariants=runner-config/skills/boop/review/coupled-invariants.md
+      - skill-boop-review-cross-module-coupling=runner-config/skills/boop/review/cross-module-coupling.md
+      - skill-boop-review-dependency-testability=runner-config/skills/boop/review/dependency-testability.md
+      - skill-boop-review-error-categorization=runner-config/skills/boop/review/error-categorization.md
+      - skill-boop-review-error-info-hygiene=runner-config/skills/boop/review/error-info-hygiene.md
+      - skill-boop-review-factory-closure-capture=runner-config/skills/boop/review/factory-closure-capture.md
+      - skill-boop-review-infra-boundaries=runner-config/skills/boop/review/infra-boundaries.md
+      - skill-boop-review-magic-values=runner-config/skills/boop/review/magic-values.md
+      - skill-boop-review-mixed-responsibilities=runner-config/skills/boop/review/mixed-responsibilities.md
+      - skill-boop-review-module-cohesion=runner-config/skills/boop/review/module-cohesion.md
+      - skill-boop-review-naming-clarity=runner-config/skills/boop/review/naming-clarity.md
+      - skill-boop-review-naming-consistency=runner-config/skills/boop/review/naming-consistency.md
+      - skill-boop-review-recovery-resilience=runner-config/skills/boop/review/recovery-resilience.md
+      - skill-boop-review-regex-literals=runner-config/skills/boop/review/regex-literals.md
+      - skill-boop-review-scenario-walk=runner-config/skills/boop/review/scenario-walk.md
+      - skill-boop-review-silent-fallbacks=runner-config/skills/boop/review/silent-fallbacks.md
+      - skill-boop-review-substitutability=runner-config/skills/boop/review/substitutability.md
+      - skill-boop-review-test-gap-taxonomy=runner-config/skills/boop/review/test-gap-taxonomy.md
+      - skill-boop-review-threading-cancellation=runner-config/skills/boop/review/threading-cancellation.md
+      - skill-boop-review-unhandled-failures=runner-config/skills/boop/review/unhandled-failures.md
+      # END review-skills (generated)
       - skill-boop-resource-persona=runner-config/skills/boop/resources/persona.md
       - skill-boop-agents=runner-config/skills/boop/agents.yaml
     options:

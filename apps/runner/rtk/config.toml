@@ -1,6 +1,6 @@
 # rtk configuration for the boop runner.
 #
-# Baked into the runner image at /home/opencode/.config/rtk/config.toml.
+# Baked into the runner image at /home/runner/.config/rtk/config.toml.
 # The runner image's rtk invocations read this file; nothing here is
 # PR-controlled.
 #

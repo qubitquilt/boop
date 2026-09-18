@@ -42,6 +42,21 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "watch"]
+  # BOOP-240: Traefik IngressRoute CRs. The router controller
+  # inside the receiver emits one IngressRoute per tenant
+  # (boop-webhook-<slug>) so the Traefik Ingress forwards the
+  # /webhook/<slug> prefix to the receiver Service. The
+  # controller uses the dynamic client, so the verbs cover the
+  # full lifecycle: list to enumerate the CRs it owns for the
+  # GC pass, create on first tenant onboarding, watch is
+  # optional (the controller polls, not watches), delete on
+  # tenant removal. update/patch are intentionally NOT granted:
+  # the controller treats already-exists as success and a
+  # future drift is corrected by a delete + recreate, not by
+  # in-place patch.
+  - apiGroups: ["traefik.io"]
+    resources: ["ingressroutes"]
+    verbs: ["create", "delete", "get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -3,7 +3,7 @@
 // Production wires the runner via a K8s Job template: the receiver
 // mints a GitHub App installation token, builds env vars, mounts the
 // cloned repo at /work/repo, and mounts the skill ConfigMap at
-// /home/opencode/.config/opencode. Both paths are sealed on macOS,
+// /home/runner/.config/runner. Both paths are sealed on macOS,
 // so this wrapper:
 //
 //   - Reads BOOP_REPO_DIR / BOOP_CONFIG_SRC from env (defaults via
@@ -11,11 +11,11 @@
 //   - Stubs deps.cloneRepo with a no-op so the runner doesn't
 //     try to re-clone over the pre-staged repo (which is cloned
 //     here with `gh repo clone`, not via the App token).
-//   - Wires up `deps.runOpenCodeSkill` to NOT be overridden, so the
+//   - Wires up `deps.runNarrator` to NOT be overridden, so the
 //     real Agent SDK + tool set actually fires against OpenRouter.
 //
 // What this wrapper does NOT do:
-//   - It does not stub the LLM call. runOpenCodeSkill runs for
+//   - It does not stub the LLM call. runNarrator runs for
 //     real; the narrator invokes the agent SDK with tools.
 //   - It does not stub the GitHub comment posts. The runner uses
 //     the App's installation token (minted from the PEM) to PATCH

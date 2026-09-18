@@ -1,18 +1,12 @@
 // Narrator orchestrator.
 //
-// runOpenCodeSkill is the orchestrator over `prompt.ts
+// runNarrator is the orchestrator over `prompt.ts
 // buildBoopPrompt` + `sdk.ts callOpenRouter`. Returns
 // { summary, inlineComments, confidence } plus a telemetry
 // object and (when the model produces reasoning) the
 // reasoning content array. Called by the narrate sub-stage
 // in `../workflow.ts`; tests inject a stub via
-// overrides.runOpenCodeSkill.
-//
-// The function is named runOpenCodeSkill for historical reasons —
-// the lib-split refactor in PR #71 exported it under that name,
-// the QUB-89 sub-workflow refactor kept the name, and the SDK
-// cutover did not rename it. The name persists for the import
-// contract; the implementation is purely SDK now.
+// overrides.runNarrator.
 //
 // Reasoning capture:
 //   When the narrator model has reasoning enabled
@@ -31,10 +25,10 @@
 //   reasoning per lens to the receiver would inflate
 //   telemetry unnecessarily.
 
-import { OPENCODE_TIMEOUT_MS } from "../config.ts";
+import { RUNNER_CALL_TIMEOUT_MS } from "../config.ts";
 import { shortSha } from "../security.ts";
 import { buildAgentTools } from "../tools.ts";
-import { callOpenRouter } from "./sdk.ts";
+import { callOpenRouter, isAbortError } from "./sdk.ts";
 import { buildBoopPrompt } from "./prompt.ts";
 import { parseReviewOutput } from "./parser.ts";
 import { buildTelemetry } from "./telemetry.ts";
@@ -42,7 +36,7 @@ import { stripOpenRouterPrefix } from "./telemetry.ts";
 import { pickModel, pickTemperature } from "../agents_config.ts";
 import type { Ctx, Deps, Review } from "../../types.ts";
 
-export async function runOpenCodeSkill(
+export async function runNarrator(
   openrouterApiKey: string,
   ctx: Ctx,
   deps: Deps,
@@ -65,7 +59,7 @@ export async function runOpenCodeSkill(
 
   const tools = buildAgentTools(ctx, deps);
 
-  deps.log("opencode", "starting", {
+  deps.log("narrator", "starting", {
     dir: deps.paths.repoDir,
     model,
     mode: ctx.skipSkill ? "minimal" : "full",
@@ -89,12 +83,12 @@ export async function runOpenCodeSkill(
     });
   } catch (err) {
     const elapsed = Date.now() - startMs;
-    const isAbort = err instanceof Error && err.name === "AbortError";
+    const isAbort = isAbortError(err);
     if (isAbort) {
       killed = true;
-      timeoutMs = OPENCODE_TIMEOUT_MS;
+      timeoutMs = RUNNER_CALL_TIMEOUT_MS;
     }
-    deps.errlog("opencode", "sdk call failed", {
+    deps.errlog("narrator", "sdk call failed", {
       killed,
       timeoutMs,
       mode: "openrouter-agent",
@@ -103,7 +97,7 @@ export async function runOpenCodeSkill(
       elapsedMs: elapsed,
     });
     if (killed) {
-      throw new Error(`openrouter run exceeded ${OPENCODE_TIMEOUT_MS / 60000}-min timeout`);
+      throw new Error(`openrouter run exceeded ${RUNNER_CALL_TIMEOUT_MS / 60000}-min timeout`);
     }
     // Non-abort SDK errors (HTTP402 in-flight budget exhausted,
     // network failures, model refusal, etc.) — throw so the
@@ -165,7 +159,7 @@ export async function runOpenCodeSkill(
     }
   }
 
-  deps.log("opencode", "exit", {
+  deps.log("narrator", "exit", {
     killed: false,
     timeoutMs: 0,
     mode: "openrouter-agent",

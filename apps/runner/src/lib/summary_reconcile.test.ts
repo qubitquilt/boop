@@ -356,3 +356,338 @@ test("reconcileSummary: mixed (some inlines tagged, some positional) works", () 
   assert.equal(report.rowsPatched, 3);
   assert.equal(report.rowsPatchedNoInline, 0);
 });
+
+test("reconcileSummary: synthesizes rows from inlines when every narrator row was dropped", () => {
+  // 2026-09-04 review-all, PR 23772 signature: the narrator's
+  // only row (Q1 — an invented prefix) was dropped by the id
+  // lookup, the table rendered empty, and the inline comment
+  // posted anyway. The reconciler must backfill the table from
+  // the inline so the posted summary does not carry an empty
+  // Findings section.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| Q1 | ℹ️ Info | `lib/jobs/ingest.go:42` | queue depth unchecked |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "lib/jobs/ingest.go",
+      line: 42,
+      body: "Is the queue depth checked before the read?",
+      // The narrator's invented prefix carried onto the inline
+      // (the boop-210-5 tagging contract). Q is not a canonical
+      // prefix, so the row keeps the Q1 id with the Info tier.
+      findingId: "Q1",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  // The row comes back: same id (unknown prefix → Info tier),
+  // inline's own path:line, body flattened into the Summary cell.
+  assert.match(
+    out,
+    /\| Q1 \| ℹ️ Info \| `lib\/jobs\/ingest\.go:42` \| Is the queue depth checked before the read\? \|/,
+  );
+  assert.equal(report.rowsDropped, 1);
+  assert.equal(report.rowsSynthesized, 1);
+});
+
+test("reconcileSummary: synthesized row maps a tagged inline to its canonical tier", () => {
+  // A findingId-tagged inline resolves to the canonical
+  // finding's tier, not Info. The narrator row is out of
+  // range (B9), so the table kept nothing and the backfill
+  // runs; the inline's B1 tag maps to the canonical first
+  // blocking finding.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B9 | 🔴 Blocking | `` | narrator invented this |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "zero sentinel", findingId: "B1" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(
+    out,
+    /\| B1 \| 🔴 Blocking \| `apps\/receiver\/internal\/store\/installations\.go:191` \| zero sentinel \|/,
+  );
+  assert.equal(report.rowsSynthesized, 1);
+});
+
+test("reconcileSummary: synthesizes a table under ## Findings when the narrator emitted none", () => {
+  // 2026-09-04 review-all, PR 23964 signature: 8 inline comments
+  // posted, zero table rows in the summary (no table at all).
+  const summary = [
+    "## TL;DR",
+    "",
+    "The PR swaps the cache key to a material hash.",
+    "",
+    "## Findings",
+    "",
+    "## Non-Issues (explicitly verified)",
+    "",
+    "- Verified the hash covers every slot.",
+  ].join("\n");
+  const inlines = [
+    { path: "lib/cache/key.ts", line: 12, body: "hash input misses the locale field", findingId: "F1" },
+    { path: "lib/cache/key.ts", line: 30, body: "Q: is the old key still read anywhere?" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  // F1 resolves to the canonical first follow-up → Follow-up tier.
+  assert.match(
+    out,
+    /\| F1 \| 🟡 Follow-up \| `lib\/cache\/key\.ts:12` \| hash input misses the locale field \|/,
+  );
+  // The untagged inline goes through buildInlineIndex's
+  // position-based fallback (same contract the table-patching
+  // path uses): emit order maps to canonical tier order, so it
+  // lands on B1 → Blocking tier.
+  assert.match(
+    out,
+    /\| B1 \| 🔴 Blocking \| `lib\/cache\/key\.ts:30` \| Q: is the old key still read anywhere\? \|/,
+  );
+  // The table sits between the heading and the next section.
+  assert.match(out, /## Findings\n\n\| ID \| Tier \| File : Line \| Summary \|/);
+  assert.match(out, /\|----\|------\|--------------\|---------\|\n\| F1 /);
+  assert.equal(report.rowsSynthesized, 2);
+  // The prose sections are untouched.
+  assert.match(out, /## Non-Issues \(explicitly verified\)/);
+});
+
+test("reconcileSummary: does not synthesize when the table kept at least one row", () => {
+  // 2026-09-04 review-all, PR 24003 signature: 4 rows seen,
+  // 3 dropped, 1 kept, 4 inlines posted. The table survived
+  // with a row, so the backfill must stay out of the way.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "| F2 | 🟡 Follow-up | `lib/other.ts:9` | narrator invented this |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "magic number", findingId: "F1" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \| `apps\/receiver\/internal\/store\/installations\.go:184` \|/);
+  assert.doesNotMatch(out, /I1/);
+  assert.equal(report.rowsSynthesized, 0);
+});
+
+test("reconcileSummary: synthesis caps long inline bodies in the Summary cell", () => {
+  const summary = ["## Findings", "", ...TABLE_HEADER].join("\n");
+  const longBody = "x".repeat(300);
+  const inlines = [
+    { path: "lib/a.ts", line: 1, body: longBody, findingId: "F1" },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(out, /x{119}…/);
+  assert.doesNotMatch(out, /x{120}/);
+});
+
+test("reconcileSummary: synthesis escapes pipes in inline bodies", () => {
+  // A body containing an unescaped pipe would split the
+  // synthesized row's cell structure. The runner escapes pipes
+  // so the row stays a valid 4-cell GFM row.
+  const summary = ["## Findings", "", ...TABLE_HEADER].join("\n");
+  const inlines = [
+    { path: "lib/a.ts", line: 1, body: "use `a | b` here", findingId: "F1" },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  const rowLine = out.split("\n").find((l) => l.includes("lib/a.ts:1"));
+  assert.ok(rowLine, "synthesized row present");
+  // Exactly 4 unescaped pipes (the row's cell separators,
+  // including the leading/trailing ones) — the body's pipe is
+  // escaped to \|, so splitting on unescaped pipes yields
+  // 4-cell structure.
+  assert.equal(rowLine.replace(/\\\|/g, "").split("|").length, 6);
+  assert.match(rowLine, /use `a \\\| b` here/);
+});
+
+test("reconcileSummary: separator-less empty table gets the separator synthesized", () => {
+  // The walk anticipates a table header without a `|---|` row.
+  // When every row of such a table drops, the synthesized rows
+  // must arrive with the canonical separator — bare header +
+  // data rows render as plain text, not a table.
+  const summary = [
+    "## Findings",
+    "",
+    "| ID   | Tier            | File : Line                                       | Summary |",
+    "| Q1 | ℹ️ Info | `lib/jobs/ingest.go:42` | queue depth unchecked |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "lib/jobs/ingest.go",
+      line: 42,
+      body: "Is the queue depth checked before the read?",
+      findingId: "Q1",
+    },
+  ];
+  const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(
+    out,
+    /\| ID   \| Tier            \| File : Line +\| Summary \|\n\|----\|------\|--------------\|---------\|\n\| Q1 \| ℹ️ Info \|/,
+  );
+});
+
+// --- folded-findings record (2026-09-16 retro, action item 4) -----------
+
+// The retro: two experts (api-surface + cross-module-coupling)
+// posted the same 1s-deadline finding for PR #233; the narrator's
+// table showed one row and no artifact recorded the merge. The
+// reconciler now reports every canonical finding the table does
+// not represent, with the absorbing row when it is unambiguous.
+test("reconcileSummary: records a folded finding with its absorbing row", () => {
+  // Two follow-up findings on the same file; the narrator's
+  // table only surfaces the first one.
+  const findings: Finding[] = [
+    {
+      id: "coupling-1s-deadline",
+      expert: "cross-module-coupling",
+      severity: "follow-up",
+      title: "1s deadline is an implicit cross-layer contract",
+      body: "...",
+      path: "apps/runner/src/lib/openrouter.test.ts",
+      line: 91,
+    },
+    {
+      id: "api-1s-deadline",
+      expert: "api-surface",
+      severity: "follow-up",
+      title: "The fake's 1s abort deadline is a hardcoded contract",
+      body: "...",
+      path: "apps/runner/src/lib/openrouter.test.ts",
+      line: 95,
+    },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `apps/runner/src/lib/openrouter.test.ts:91` | 1s deadline implicit contract |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, findings);
+  assert.equal(report.canonicalFolded.length, 1);
+  assert.deepEqual(report.canonicalFolded[0], {
+    id: "api-1s-deadline",
+    path: "apps/runner/src/lib/openrouter.test.ts",
+    line: 95,
+    foldedInto: "F1",
+    method: "narrator-fold",
+  });
+});
+
+test("reconcileSummary: folded finding with no unique sibling row gets a null anchor", () => {
+  // Two kept rows share the dropped finding's path — the
+  // mechanical record cannot say which one absorbed it, so
+  // foldedInto stays null instead of guessing.
+  const findings: Finding[] = canonicalFindings();
+  // F-2 (rate_limit.go:98) is folded; the table keeps F1 only.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, findings);
+  const folded = report.canonicalFolded.find((d) => d.id === "F-2");
+  assert.ok(folded, "F-2 must be recorded as folded");
+  assert.equal(folded.foldedInto, null);
+  assert.equal(folded.method, "narrator-fold");
+});
+
+test("reconcileSummary: nothing folded when every canonical finding has a row", () => {
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "| F2 | 🟡 Follow-up | `apps/receiver/internal/store/rate_limit.go:98` | no-row silent noop |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, canonicalFindings());
+  assert.deepEqual(report.canonicalFolded, []);
+});
+
+// --- fold accounting vs the synthesizer + reconciler drops (F1) ----------
+
+test("reconcileSummary: synthesized rows keep their canonical findings out of the fold record", () => {
+  // F1, step-6 path: the whole table dropped and rows were
+  // re-synthesized from the inline comments. The B1/F1 rows DO
+  // appear in the comment — recording those findings as
+  // "narrator-fold" over-counts the ledger-vs-comment gap the
+  // folded field exists to explain.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B9 | 🔴 Blocking | `` | narrator invented this |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "zero sentinel", findingId: "B1" },
+    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "magic number", findingId: "F1" },
+  ];
+  const { report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(report.rowsSynthesized, 2);
+  // B-1 and F-1 have synthesized rows — not folded.
+  assert.equal(
+    report.canonicalFolded.some((d) => d.id === "B-1" || d.id === "F-1"),
+    false,
+  );
+  // F-2 has no inline and no row — genuinely folded.
+  const folded = report.canonicalFolded.find((d) => d.id === "F-2");
+  assert.ok(folded, "F-2 must stay folded");
+  assert.equal(folded.method, "narrator-fold");
+});
+
+test("reconcileSummary: an unrepresented finding whose anchor a dropped row claimed is a reconciler-drop", () => {
+  // F1, dropped-row path: the narrator emitted a row for F-2's
+  // exact location but with an unresolvable id; the walk dropped
+  // it. The gap is real (no F-2 row in the comment) but the
+  // cause is mechanical — method must say so, not blame the
+  // narrator's prose choice.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| X7 | 🟡 Follow-up | `apps/receiver/internal/store/rate_limit.go:98` | no-row silent noop |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, canonicalFindings());
+  const folded = report.canonicalFolded.find((d) => d.id === "F-2");
+  assert.ok(folded, "F-2 must still be recorded as folded");
+  assert.equal(folded.method, "reconciler-drop");
+  // F-1 has no row and no dropped row claimed its anchor — the
+  // narrator's prose fold, unchanged.
+  const proseFolded = report.canonicalFolded.find((d) => d.id === "F-1");
+  assert.ok(proseFolded, "F-1 must still be recorded as folded");
+  assert.equal(proseFolded.method, "narrator-fold");
+});
+
+test("reconcileSummary: an unrepresented finding no dropped row claimed stays a narrator fold", () => {
+  // The narrator never emitted a row at F-2's anchor — the
+  // classic prose fold. Method stays narrator-fold.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up | `apps/receiver/internal/store/installations.go:184` | magic number |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, canonicalFindings());
+  const folded = report.canonicalFolded.find((d) => d.id === "F-2");
+  assert.ok(folded, "F-2 must be recorded as folded");
+  assert.equal(folded.method, "narrator-fold");
+});

@@ -247,7 +247,7 @@ spec:
             # Job container as the same env vars; the runner's
             # sdk.ts builds the SDKOptions from them so every
             # outbound call carries the BoopPr HTTP-Referer /
-            # X-Title / X-App-Categories headers. `optional:
+            # X-OpenRouter-Title / X-OpenRouter-Categories headers. `optional:
             # true` mirrors the runner-side buildAppIdentity
             # contract — a missing key drops the corresponding
             # header rather than failing the receiver's startup.

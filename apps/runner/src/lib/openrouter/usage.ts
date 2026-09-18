@@ -11,7 +11,43 @@
 // load-bearing consumer: changing a field name here is a wire
 // change for the receiver.
 
-import type { ChatResult, UsageLike } from "../../types.ts";
+import type { AggregateUsage, ChatResult, UsageLike } from "../../types.ts";
+
+export type { AggregateUsage };
+
+/**
+ * Map `SessionUsageTotals` onto the runner's snake_case contract.
+ * Pure aggregation — no per-round detail (costDetails breakdown,
+ * serverToolUseDetails) lives here. The runner merges the
+ * per-round detail from `extractUsage(response)` on top.
+ *
+ * BOOP-306: replaces the final-round-only `extractUsage` source
+ * for the token/cost totals so multi-turn tool loops report
+ * every turn's spend, not just the last.
+ */
+export function extractAggregateUsage(agg: AggregateUsage | null | undefined): UsageLike {
+  if (!agg || typeof agg !== "object") {
+    return {
+      prompt_tokens: 0,
+      completion_tokens: 0,
+      total_tokens: 0,
+      cost: 0,
+    };
+  }
+  const out: UsageLike = {
+    prompt_tokens: numOrZero(agg.inputTokens ?? agg.promptTokens),
+    completion_tokens: numOrZero(agg.outputTokens ?? agg.completionTokens),
+    total_tokens: numOrZero(agg.totalTokens),
+    cost: typeof agg.cost === "number" ? agg.cost : 0,
+  };
+  if (typeof agg.cachedTokens === "number") {
+    out.cached_tokens = numOrZero(agg.cachedTokens);
+  }
+  if (typeof agg.reasoningTokens === "number") {
+    out.reasoning_tokens = numOrZero(agg.reasoningTokens);
+  }
+  return out;
+}
 
 /**
  * Map the SDK `usage` object onto the runner's telemetry shape.

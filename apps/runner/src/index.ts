@@ -36,7 +36,14 @@ import { assertSafeRef, assertSafeSha } from "./lib/security.ts";
 import { createCleanupRegistry, cloneRepo } from "./lib/git.ts";
 import { runStages } from "./lib/workflow.ts";
 import { runSteLint as defaultRunSteLint } from "./lib/ste-lint-runner.ts";
-import { loadAgentSettings } from "./lib/agents_config.ts";
+import {
+  applyInlineModelsDoc,
+  loadAgentSettings,
+} from "./lib/agents_config.ts";
+import {
+  makeCustomExpert,
+  parseCustomSkillsDoc,
+} from "./lib/experts.ts";
 import { STE_POLISHER_TIMEOUT_MS } from "./lib/config.ts";
 import { runInitMode } from "./lib/init_mode.ts";
 import {
@@ -202,9 +209,29 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   }
 
   const ctx: Ctx = loadConfig(env);
-  ctx.reviewId = randomUUID();
+  // BOOP-315: the caller may pin the run id (the local review CLI
+  // mints one up-front so the artifact manifest and the stream
+  // dirs reference the same id); a fresh UUID otherwise.
+  ctx.reviewId = env.BOOP_REVIEW_ID || randomUUID();
   const log = makeLogger(ctx);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
+
+  // BOOP-273d: custom tenant skills. Each entry {name, prompt}
+  // becomes a dispatchable skill: the name joins the panel
+  // (dispatchSubStage) and the prompt body is the skill
+  // checklist. Injected via deps.expertOverrides so runExperts'
+  // pool lookup picks them up ahead of the registry — tenant
+  // intent beats the shipped catalog. A corrupt document logs
+  // through errlog and keeps the run on the shipped catalog.
+  const customBodies = parseCustomSkillsDoc(ctx.customSkillsJson);
+  const customExpertOverrides = Object.keys(customBodies.skills).length > 0
+    ? Object.fromEntries(
+        Object.entries(customBodies.skills).map(([name, body]) => [
+          name,
+          makeCustomExpert(name, body),
+        ]),
+      )
+    : undefined;
 
   const rtkAdapter = createRtkAdapter({
     execFile: (overrides.execFile as typeof execFileAsync) ?? execFileAsync,
@@ -215,6 +242,12 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   } as unknown as Parameters<typeof createRtkAdapter>[0]);
   const deps: Deps = {
     ...makeDeps(ctx, log, cleanup),
+    // BOOP-273d: tenant custom skills join the dispatch pool via
+    // the expertOverrides seam — runExperts checks it before
+    // EXPERT_POOL, so a custom skill wins over a same-named
+    // catalog entry (tenant intent beats the shipped catalog).
+    ...(customExpertOverrides),
+
     // Merge the `env` argument into deps.env so seams that
     // read deps.env (workflow.ts's BOOP_LOCAL_INSTALLATION_TOKEN
     // gate, downstream SDK wrappers) see every BOOP_* var the
@@ -247,8 +280,24 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     // an operator's BOOP_*_TIMEOUT_MS change reaches every
     // call site without the per-call wiring chasing it.
     stepCap: ctx.stepCap,
-    timeoutMs: ctx.opencodeTimeoutMs,
+    timeoutMs: ctx.runnerCallTimeoutMs,
     rtk: rtkAdapter,
+    // BOOP-309: per-Job prompt-cache key. workflow stages
+    // spread `...deps` into their callOpenRouter args, so
+    // setting this once on the runtime deps gives every
+    // dispatch stage (walkthrough, classify, expert,
+    // narrator, ste polisher, validator) the same cache
+    // prefix. Operators disable caching with
+    // BOOP_OPENROUTER_PROMPT_CACHE_KEY="" on the Job.
+    promptCacheKey: `boop-${ctx.jobName ?? "ad-hoc"}`,
+    // BOOP-315: run id + stream root. When BOOP_STREAMS_DIR is
+    // set (the local review CLI points it at
+    // <outDir>/streams/<reviewId>), every dispatch stage's SDK
+    // call streams its raw events + summary digest there.
+    // Unset on production K8s runs today — the sinks disable
+    // themselves and nothing is written.
+    runId: ctx.reviewId,
+    ...(env.BOOP_STREAMS_DIR ? { streamsDir: env.BOOP_STREAMS_DIR } : {}),
   };
   // Wire the default STE polisher loop into overrides so
   // tests can inject a stub the same way they override
@@ -277,6 +326,43 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   // the SDK's default temperature. Loaded once at boot;
   // the call sites cache by closure, no per-call fs hit.
   ctx.agentSettings = await loadAgentSettings(ctx, deps, env);
+
+  // BOOP-273d: merge the per-tenant models doc over the
+  // file + env settings. The tenant admin's stage tuning is
+  // the most specific layer, so it wins per (stage, field).
+  // A corrupt doc keeps the file/env settings and logs the
+  // reason — a tenant config typo must not fail a review.
+  const inlineModels = applyInlineModelsDoc(ctx.agentSettings, ctx.modelsJson);
+  if (inlineModels.entries < 0) {
+    log.errlog("agents_config", "load failed", {
+      reason: "parse-failed",
+      source: "BOOP_MODELS_JSON",
+    });
+  } else if (inlineModels.entries > 0) {
+    ctx.agentSettings = inlineModels.settings;
+    log.log("agents_config", "inline models doc applied", {
+      source: "BOOP_MODELS_JSON",
+      entries: inlineModels.entries,
+    });
+  }
+
+  // BOOP-273d: surface the parsed custom skills + a corrupt-doc
+  // parse failure on the boot log (the parse itself ran above
+  // the deps assembly so the expertOverrides seam could carry
+  // them).
+  if (customBodies.error) {
+    log.errlog("skills", "parse failed", {
+      source: "BOOP_CUSTOM_SKILLS_JSON",
+      reason: customBodies.error,
+    });
+  }
+  if (Object.keys(customBodies.skills).length > 0) {
+    ctx.customSkillBodies = customBodies.skills;
+    log.log("skills", "custom skills registered", {
+      source: "BOOP_CUSTOM_SKILLS_JSON",
+      names: Object.keys(customBodies.skills),
+    });
+  }
 
   // Surface the worst-case STE polisher loop budget at boot.
   // The loop is bounded by steMaxIterations * per-call timeout;

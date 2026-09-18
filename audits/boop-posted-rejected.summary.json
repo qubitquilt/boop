@@ -1,0 +1,1908 @@
+{
+  "repeats": 1,
+  "baselineLabel": "boop",
+  "results": [
+    {
+      "cfg": {
+        "label": "boop-posted+rejected",
+        "prompt": "BOOP_RUNNER_REVIEW",
+        "trackDevelop": false,
+        "factpack": false
+      },
+      "model": "z-ai/glm-5.3-flash",
+      "passes": [
+        {
+          "runCards": [
+            {
+              "card": {
+                "pr": 20834,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "lib/studio/manips/EntitySelectorManip.tsx",
+                    "line": 216,
+                    "claim": "Selection-mode eligibility is now maintained twice in getSelection, and the two copies have already diverged\n\nThe 'what is selectable' policy lives in both branches of `getSelection`: the 2D `searchBox` path filters by `EntitySelectorManip.selectionModes.includes(...) && this.props.selectionMode.includes(...)` (lines 174-175), while the GPU-pick path this PR touches filters by `this.props.selectionMode` alone (line 216), so the static whitelist gate exists in one branch only — types in the gap (FOUNDATION_SYSTEM, ROOF_SYSTEM, SITE, SKYLIGHT, FACADE, ROOF_OPENING are in `editorDefaultSelectionModes` but not the static list) would be selectable in 3D but not in 2D. The branches also already disagree on click behavior (2D uses `simplifyClickSelection` with `selectionLoopCounter`, 3D returns `[selectionHandles[0]]` unconditionally), and this PR is itself the cost made visible: the mode filter had to be re-added to the second branch. Encode the eligibility rule once (a shared predicate both branches call, settling whether the static gate applies to GPU picks) so the next selection-policy change can't be applied to one path and forgotten in the other. Unable to verify — whether any gap type actually flows out of `gpuPick` in 3D (depends on which handle types the 3D render targets emit); to confirm, need the entity-ID buffer contents or `entityIntegerSource` coverage for those types.",
+                    "_boop": {
+                      "id": "selection-eligibility-policy-duplicated-across-branches",
+                      "expert": "mixed-responsibilities",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/studio/manips/EntitySelectorManip.tsx",
+                    "line": 216,
+                    "claim": "GPU-pick fallback checks only props.selectionMode, not the static EntitySelectorManip.selectionModes allowlist the 2D path also applies\n\nThe 2D searchBox branch requires both conjuncts (EntitySelectorManip.tsx:174-175: `EntitySelectorManip.selectionModes.includes(...) && this.props.selectionMode.includes(...)`), while the newly filtered gpuPick fallback at line 216 checks only `this.props.selectionMode.includes(handle.type as SelectionMode)`. Since `editorDefaultSelectionModes` (lib/studio/editorTypes.ts:982) contains SITE, FACADE, SKYLIGHT, ROOF_SYSTEM, ROOM_LAYOUT, ROOF_OPENING, COMPONENT_INSTANCE, and FOUNDATION_SYSTEM — none of which are in the static list — a 3D click (or the 2D searchBox-miss fallback, since gpuPick promotes FLOOR children to FLOOR_SYSTEM handles via docPromoteFloorChildOfFloorSystemToFloorSystem) can return types the 2D primary path filters out. This is still a strict subset of the pre-fix unfiltered return, so it does not re-introduce the bug this PR fixes; flagging only the branch asymmetry in case the missing conjunct is unintentional.",
+                    "_boop": {
+                      "id": "gpupick-filter-missing-static-allowlist-conjunct",
+                      "expert": "silent-fallbacks",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/studio/manips/EntitySelectorManip.tsx",
+                    "line": 212,
+                    "claim": "Non-Issues: audited fallbacks in the changed region do not re-introduce the pre-fix unfiltered behavior\n\nThe gpuPick fallback branch (EntitySelectorManip.tsx:212-221) is now fail-closed: under every realistic input it returns a subset of the pre-fix result, and when `props.selectionMode` is empty — a real state, e.g. caseworkCmd.ts:166 sets `selectionMode: []` — it returns `[]` exactly like the 2D searchBox branch, so the '3D clicks ignore the filter' bug cannot recur through any path in getSelection (double-click, Tab cycling, and the mouseUp path all route through this same filtered branch). The `handle.type as SelectionMode` cast mirrors the existing cast at line 175 and `.includes` compares exactly, failing closed for unknown types; the `isClick → [selectionHandles[0]]` shortcut at line 218 operates on the already-filtered list. Not flagging any of these.",
+                    "_boop": {
+                      "id": "gpupick-fallback-audited-fail-closed",
+                      "expert": "silent-fallbacks",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "2272d12d724b3f21f903c04346969f0645859d51",
+              "_boopCounts": {
+                "posted": 3,
+                "rejected": 1,
+                "droppedNoPath": 1
+              }
+            },
+            {
+              "card": {
+                "pr": 21644,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "packages/building-generation/generationTools/generateAnnotationTools.ts",
+                    "line": 73,
+                    "claim": "System-tag label policy is decided inline in the entry point, and its plan-label tuple now has three copies in this file\n\naddDrawingTemplateInstanceAnnotation now embeds a product policy (\"system room tag templates get the standard plan labels\") inline before forwarding to the walker, spelled out as the literal tuple makeBuiltInLabelTable(\"addToFloorPlan\", \"addToBrochurePlan\", \"addToShowroomPlan\") at line 75 — the exact same tuple already appears at lines 363 and 379 in generateLevelAnnotation, and ceilingDefaults.ts builds a different 5-label set from the same helper. The label policy will change on its own cadence (e.g. a new plan type or a shift to the generalized filtering system that makeBuiltInLabelTable's @deprecated TODO anticipates), and today that means grep-and-edit across copies. A named helper (e.g. standardPlanLabels() next to makeBuiltInLabelTable in doc/utils/labelTools, or the policy co-located with isTagTemplate/isSystemContentTemplateId in doc/contentTemplateTools) would give the \"labels that make an entity appear on standard plans\" concept one home.",
+                    "_boop": {
+                      "id": "system-tag-label-policy-inline-no-named-home",
+                      "expert": "mixed-responsibilities",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/generationTools/generateAnnotationTools.ts",
+                    "line": 140,
+                    "claim": "Two default-stamping rules now live in different layers with different blast radii\n\nThe label substitution (lines 71–76) sits in the public wrapper and is gated to system tag templates, while the new NOTE font-size default (lines 140–143) sits inside addDrawingTemplateInstanceAnnotationRecursive with no template gate, so it applies to every NOTE under every drawing template instance — including non-tag templates reached via generateAnnotation.ts and componentAnnotations.ts. If the font-size rule is intentionally general (matching drawing-preview rendering per its comment), this split is fine; if it was meant for the system-tag fix, it belongs behind the same kind of gate, and future default-stamping rules will face the same \"which layer?\" question. Unable to verify author intent from the code alone; to confirm, need the SDO-5795 ticket or the author's statement on the font-size rule's intended scope.",
+                    "_boop": {
+                      "id": "default-stamping-split-across-walker-layers",
+                      "expert": "mixed-responsibilities",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/generationTools/generateAnnotationTools.ts",
+                    "line": 75,
+                    "claim": "Verified non-issue: the ternary's else branch (drawing.labels) is distinct-input, not a bug-shape re-introduction\n\nThe fallback `: drawing.labels` in the new labels ternary only executes when `isTagTemplate(instanceNode.template) && isSystemContentTemplateId(instanceNode.template.id)` is false, i.e. for user-authored tag templates and non-tag drawings — inputs the fix never targeted. For actual system room tags, both predicates are static, id/type-based checks with no realistic false negative: `docGetContentTemplate` (packages/doc/docGetContentTemplates.ts:97) resolves the node's template via `doc.contentTemplates[id] ?? SystemDrawingTemplates[id]`, all five system tag templates in packages/doc/systemDrawingTemplates.ts have `drawingType: \"TAG\"`, and `isSystemContentTemplateId` matches by id against the same static table. Verified non-issue — not flagging.",
+                    "_boop": {
+                      "id": "silent-fallback-nonissue-ternary-else-branch",
+                      "expert": "silent-fallbacks",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/generationTools/generateAnnotationTools.ts",
+                    "claim": "Non-issues (explicitly verified)\n\nPlacing the label decision in the public wrapper rather than inside the recursive walker is deliberate and sound: all seven call sites (generateAnnotation.ts ×6, componentAnnotations.ts ×1) funnel through it, so the policy applies uniformly and the walker stays mechanical — not flagging the wrapper/walker split itself. Also checked: the 15-parameter signature and the never-read docContentTemplateInstances/contentTemplateAnnotation params threaded through the walker are pre-existing and untouched by this diff (only the labels argument's value changed), so they are not charged to this change.",
+                    "_boop": {
+                      "id": "non-issues-explicitly-verified",
+                      "expert": "mixed-responsibilities",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/generationTools/generateAnnotationTools.ts",
+                    "line": 107,
+                    "claim": "drawingInstanceLabels no longer always holds the drawing instance's labels\n\nThe new ternary at lines 73-75 makes the value flowing into addDrawingTemplateInstanceAnnotationRecursive either drawing.labels or a synthesized makeBuiltInLabelTable(...) for system room tags, but the parameter at line 107 and the adjacent comments at lines 134 and 160 still describe it purely by provenance (\"Labels from the instance can override labels from individual annotations\", \"Containers always override labels from their children\"). Someone trusting the name could add a \"only override when the drawing actually carries labels\" guard or provenance-based filtering that silently misbehaves on the tag path, where the table is always non-empty and synthetic, and line 160's child-merge then propagates that synthetic table over child-container labels under a comment claiming it's container labels. A provenance-neutral rename (inheritedLabels or effectiveLabels) is cheap here — the recursive function is file-private with only two call sites (lines 78 and 148), and the caller's local `labels` at line 73 would read better matching it.\n\n(severity revised by challenge pass: follow-up → optional — The name/comment drift is real, but it only misleads future readers about provenance semantics and the code behavior is correct, making this a nice-to-have rename/comment update rather than a follow-up.)",
+                    "_boop": {
+                      "id": "drawing-instance-labels-name-drift",
+                      "expert": "naming-clarity",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/generationTools/generateAnnotationTools.ts",
+                    "claim": "Non-issues (explicitly verified)\n\nPlacing the label decision in the public wrapper rather than inside the recursive walker is deliberate and sound: all seven call sites (generateAnnotation.ts ×6, componentAnnotations.ts ×1) funnel through it, so the policy applies uniformly and the walker stays mechanical — not flagging the wrapper/walker split itself. Also checked: the 15-parameter signature and the never-read docContentTemplateInstances/contentTemplateAnnotation params threaded through the walker are pre-existing and untouched by this diff (only the labels argument's value changed), so they are not charged to this change.",
+                    "_boop": {
+                      "id": "non-issues-explicitly-verified",
+                      "expert": "mixed-responsibilities",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "79c08036f4008b9693d85b30d1bd7845f3adcc7d",
+              "_boopCounts": {
+                "posted": 6,
+                "rejected": 2,
+                "droppedNoPath": 2
+              }
+            },
+            {
+              "card": {
+                "pr": 21824,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "lib/options/generateExportedPlanOptions.ts",
+                    "line": 102,
+                    "claim": "MODIFY-intersection sellability rule now exists in only one of the two export paths in the same module\n\nThe new guard at lib/options/generateExportedPlanOptions.ts:102 makes `expandLocationPlanExportOptions` drop MODIFY intersecting sets, but the sibling `exportedPlanOptionsFromOptionSelections` (same file, line 137) still emits active MODIFY intersection options as `ExportedPlanOption` rows via `calculateExportedOptions` → `exportedIntersectingOptions` (packages/doc/options/optionsStateCore.ts:43-61). That sibling feeds both the location-plan export's baseOptions/totalPrice (packages/services/plans/planService.ts:2883, consumed at :2920 by the very function this PR fixes) and the home-plan ERP export (packages/services/lambdas/handlers/GeneratePlanOptions.ts:40), so the \"which intersections are sellable\" policy is now two hand-synced shapes in one module — if home-plan exports also reach Homesoft, the phantom-option fix does not reach them, and the next person debugging will look at the function that was just fixed. Consider one shared named predicate (e.g. beside `isModifyIntersection` in packages/doc/options/intersecting/intersectingOptionSetTools.ts:34) applied by both paths, or at minimum a cross-referencing comment on `exportedPlanOptionsFromOptionSelections` stating the divergence is deliberate.",
+                    "_boop": {
+                      "id": "mr-split-intersection-export-policy",
+                      "expert": "mixed-responsibilities",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/options/generateExportedPlanOptions.ts",
+                    "line": 102,
+                    "claim": "Non-issues (explicitly verified): guard composition and module shape\n\nThe two-predicate guard at line 102 is required type narrowing, not redundant domain logic — `isModifyIntersection` only accepts `IntersectingOptionSet` while the loop variable is `DocOptionSet`, and the same composition is already the established pattern inside doc/options (`getIntersectionTargetedOptionSetIds`). The module's pre-existing three-function shape (pricing map, row expansion, bridge) was not flagged: all three serve the same ERP-export-shaping concern and are consumed together in planService.ts.",
+                    "_boop": {
+                      "id": "mr-nonissues-verified",
+                      "expert": "mixed-responsibilities",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/options/generateExportedPlanOptions.ts",
+                    "line": 102,
+                    "claim": "New MODIFY skip silently removes the only line-item carrier of an active modification's price while totalPrice still includes it\n\nThe skip at lib/options/generateExportedPlanOptions.ts:102 drops MODIFY intersecting sets even when one of their options is the plan's active/base selection — such an option reaches baseOptions.options via exportedIntersectingOptions in calculateExportedOptions (packages/doc/options/optionsStateCore.ts:61, keyed by the MODIFY set's own id) — while the exported total passed through at packages/services/plans/planService.ts:2925 (totalPrice: baseOptions.totalPrice) still counts that option's price, because calculatePricingDirect sums every activeOptions entry (lib/options/calculatePricing.ts:195). The doc comment's justification that the injection is 'already reflected in that target set's exported prices' does not hold on this path: calculateExportedOptions runs with withIntersectionModificationsRendered=false, so the target option is priced with raw optionPrice (intersectingOptionSetPrice.ts:57-60) both in baseOptions and in the expansion's non-base rows, meaning a consumer pricing from line items can no longer reproduce totalPrice when a MODIFY intersection matches the plan's default choices (empty conditions matches vacuously per matchIntersectingOption). Unable to verify — whether Homesoft/ERP recomputes totals from line items or trusts totalPrice; to confirm, need the Homesoft consumption contract for the location-plan options payload.",
+                    "_boop": {
+                      "id": "sf-modify-skip-drops-price-delta-from-line-items",
+                      "expert": "silent-fallbacks",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/options/generateExportedPlanOptions.ts",
+                    "line": 137,
+                    "claim": "Unchanged sibling export path still returns the pre-fix phantom MODIFY line items\n\nexportedPlanOptionsFromOptionSelections (lib/options/generateExportedPlanOptions.ts:137), which the diff did not touch, still emits MODIFY intersecting options as sellable line items because generateExportedPlanOptions → calculateExportedOptions spreads exportedIntersectingOptions (packages/doc/options/optionsStateCore.ts:61) — the exact INT-406 bug shape, served by the home-plan options export via packages/services/lambdas/handlers/GeneratePlanOptions.ts:40 and packages/controllers/homePlans/homePlanController.ts:723,870. This is outside the diff's callers, so it may be deliberately out of INT-406 scope; unable to verify — whether home-plan exports are consumed by the same downstream ERPs and whether home plans carry MODIFY intersections under their optionChoices.",
+                    "_boop": {
+                      "id": "sf-home-plan-export-still-emits-modify-lines",
+                      "expert": "silent-fallbacks",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/config/generateExportedPlanOptions.test.ts",
+                    "line": 751,
+                    "claim": "Test variable `userId` holds an option-set ID but reads as the location-plan owner identifier\n\nIn the new mixed-set test, `const userId = optionSetIdNew()` (test/unit/config/generateExportedPlanOptions.test.ts:751) holds the ID of a user-type option set, but in the location-plan domain this module exports into, `userId` is an established field meaning the plan's owner (packages/api-types/locationPlans/locationPlansResponses.ts:30, imported via the same `ExportedPlanOption` types this function feeds). A reader grepping `userId` in export code lands here and misreads an option-set ID as a user identity; the siblings `modifyId`/`generateId` are named after set roles, so `userSetId` would match both them and the file's existing `selectedId`/`disabledDefaultId` convention. Test-local with no runtime risk, hence optional — but the rename is a one-line fix.",
+                    "_boop": {
+                      "id": "naming-userid-optionset-id",
+                      "expert": "naming-clarity",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/options/generateExportedPlanOptions.ts",
+                    "line": 102,
+                    "claim": "Non-issues (explicitly verified)\n\nThe new guard's names at lib/options/generateExportedPlanOptions.ts:102 are accurate as written: `isIntersectingOptionSet` (optionSetType === \"INTERSECTING\", packages/doc/options/optionChoicesTools.ts:23) and `isModifyIntersection` (effect.type === \"MODIFY\", packages/doc/options/intersecting/intersectingOptionSetTools.ts:34) are pre-existing, used in the same pair-composition in `getIntersectionTargetedOptionSetIds` (intersectingOptionSetTools.ts:50-55), and the guard order is forced by the type-guard signature, so the slight word redundancy is the domain's existing vocabulary, not a misread. The `modifyIntersecting` test factory reads as a verb phrase at first glance but in context communicates \"MODIFY intersecting set fixture\" and matches the test titles; deliberately not flagged. The JSDoc wording change to \"generating intersections\" is consistent with `isGenerateIntersection` naming.",
+                    "_boop": {
+                      "id": "naming-non-issues",
+                      "expert": "naming-clarity",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "0052b6f524898615adc7b31865d8a515b23f0b9c",
+              "_boopCounts": {
+                "posted": 6,
+                "rejected": 1,
+                "droppedNoPath": 1
+              }
+            },
+            {
+              "card": {
+                "pr": 21859,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "packages/ui/styles/global/_datgui.scss",
+                    "line": 15,
+                    "claim": "Debug GUI placement was moved out of the code that owns the element into a stylesheet in another package with no import-time link\n\nThe inline `position/top/right/zIndex` that used to sit next to `gui.domElement`'s creation in `THREEViewerRenderer.initGUI()` is gone, and the only thing now placing the element is the `.dg.main` rule in `packages/ui/styles/global/_datgui.scss`. That stylesheet is imported solely by `apps/web/pages/__root.tsx` (verified — no other importer of `ui/styles/global` exists), so the guarantee \"the gfx debug GUI is positioned\" now depends on the host app importing a package that `packages/gfx` never references; the file header's \"always loaded\" claim is really \"loaded by apps/web only\". Every current `THREEViewerRenderer` consumer lives inside apps/web, so nothing breaks today, but a future host (electron shell, storybook, isolated viewer render) would silently get an unpositioned GUI in normal document flow instead of an error. Cheapest insurance: keep a minimal position/z-index fallback inline at the creation site in `initGUI()`, or ship the placement rules from `packages/gfx` itself so the concern stays with the element's owner.",
+                    "_boop": {
+                      "id": "gfx-gui-positioning-now-lives-in-unlinked-ui-stylesheet",
+                      "expert": "mixed-responsibilities",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/gfx/THREEViewerRenderer.ts",
+                    "line": 718,
+                    "claim": "initGUI() now carries a 24-line, 7-listener block for a single 'absorb pointer events' policy inside the method that builds GUI controls\n\nLines 715–739 are seven near-identical `addEventListener(..., e => e.stopPropagation())` calls implementing one containment policy, interleaved with the folder/controller wiring that is `initGUI()`'s real job; the two halves change for different reasons (where the host page listens for camera/selection events vs. which debug controls the renderer exposes). A small helper — `absorbPointerEvents(guiDom)` looping over the event-name list — would collapse this to a few lines and give the policy one obvious place to grow (e.g. `wheel`, `contextmenu`, or capture-phase variants) if the containment list needs extending.",
+                    "_boop": {
+                      "id": "initgui-inlines-seven-listeners-for-one-policy",
+                      "expert": "mixed-responsibilities",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/ui/styles/global/_datgui.scss",
+                    "line": 16,
+                    "claim": "GUI positioning guarantee moved from unconditional inline styles to an import-dependent, cascade-contestable global CSS rule\n\nPre-PR, `initGUI()` set `position: absolute; top: 0; right: 0; z-index: 10000` as inline styles — applied unconditionally and unbeatable in the cascade. Post-PR these values live in `.dg.main` in `packages/ui/styles/global/_datgui.scss` (line 16), so if the host doesn't import `ui/styles/global/index.scss` (only `apps/web/pages/__root.tsx` does) or dat.gui's runtime-injected stylesheet wins a same-specificity `.dg.main` tie, the GUI silently falls back to dat.gui's unpositioned in-flow layout — the pre-inline-style bug shape — with no error. Today every consumer (all `lib/components/*` viewers and debug pages) renders under the apps/web root route that imports the globals, so this works for all current inputs, which is why this is not blocking. Unable to verify — whether dat.gui@0.7.9's injected stylesheet defines competing `.dg.main` position/overflow rules; the author's own `!important` on `.close-button.close-bottom` ('needed to override dat.gui's style') confirms dat.gui's injected sheet can win the cascade. To confirm, need node_modules/dat.gui/src/dat/gui/style.scss (deps not installed in this clone).",
+                    "_boop": {
+                      "id": "gui-positioning-now-depends-on-global-css-import-and-cascade",
+                      "expert": "silent-fallbacks",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/gfx/THREEViewerRenderer.ts",
+                    "line": 715,
+                    "claim": "Leading comment \"Stop mouse event propagation if user clicks in GUI\" misdescribes the unconditional listeners below it\n\nThe seven listeners at packages/gfx/THREEViewerRenderer.ts:718-736 call `stopPropagation()` on every pointerdown/up/move, mousedown/up/move, and click event — no click condition exists. The comment's \"if user clicks\" framing invites a maintainer to conclude move events still propagate (and that the pointermove/mousemove listeners are redundant), yet absorbing move events is precisely the drag-inside-GUI case this PR fixes; the same misread could lead someone to prune three of the seven listeners. Reword to something like \"Stop propagation of all pointer/mouse events from the GUI element so the viewer canvas never sees them\" — a named handler (e.g. `stopGuiEventPropagation`) wired to all seven events would make the code self-describing too.\n\n(severity revised by challenge pass: follow-up → optional — The comment misdescription is real ('if user clicks' understates unconditional move/pointer listeners), but it is a one-line comment fix with speculative downstream harm, making it optional rather than follow-up.)",
+                    "_boop": {
+                      "id": "naming-gui-comment-understates-scope",
+                      "expert": "naming-clarity",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "732c8f6753906508e77fdf0a2bdc43a397704e56",
+              "_boopCounts": {
+                "posted": 5,
+                "rejected": 1,
+                "droppedNoPath": 2
+              }
+            },
+            {
+              "card": {
+                "pr": 23080,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "lib/house/plans/computeLayoutMap.ts",
+                    "line": 91,
+                    "claim": "Brochure plan-type membership lives in two places with different failure modes (collector filter vs resolver switch)\n\nThe policy \"which plan types participate in brochure layout sharing\" is now stated twice: as an `if` filter in `brochureUnionAABBByLayoutKey` (lib/house/plans/computeLayoutMap.ts:91-92) and as switch cases in `resolveLayoutSettingsInPlan` (lib/house/plans/computeLayoutMap.ts:154-155). When a third brochure summary type is added to PlanType, the resolver is compiler-guarded (exhaustive switch with a declared `Plan` return under strictNullChecks), but the collector's `if` silently skips the new type's levels — its key's union then omits them and every plan sharing that layoutKey gets a Write scale fitted without them, quietly reintroducing the exact clipping this PR fixes, for the new type only. A shared predicate (e.g. `isBrochureSummaryPlan(planType)`) used by both spots, or collecting key→levels for all level-bearing plans and letting the resolver decide membership, keeps the policy in one place.",
+                    "_boop": {
+                      "id": "sho-481b-brochure-plan-type-policy-duplicated",
+                      "expert": "mixed-responsibilities",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/computeLayoutMap.ts",
+                    "line": 54,
+                    "claim": "forEachPlan doc comment claims traversal can't diverge from the resolver, but the resolver still has its own duplicated switch\n\nThe comment on `forEachPlan` (lib/house/plans/computeLayoutMap.ts:54) says it is shared \"so its traversal cannot diverge from the resolver's\", but `resolveLayoutSettingsInSheetNode` (lib/house/plans/computeLayoutMap.ts:129-144) keeps its own GROUP/PAGE/PLAN switch and never calls `forEachPlan` — the extraction deduplicated the collector's recursion (formerly `collectBrochureLevelIds`), not the resolver's. If a child-bearing SheetNode type is ever added, both switches still need hand-syncing while the comment implies the helper already guarantees it; either drive the resolver's recursion from the same walk or reword the comment to what the helper actually does.",
+                    "_boop": {
+                      "id": "sho-481b-foreachplan-comment-overclaims-sharing",
+                      "expert": "mixed-responsibilities",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/computeLayoutMap.ts",
+                    "line": 159,
+                    "claim": "Brochure plan with no layoutKey now resolves to layoutSettings: undefined and is silently dropped at render, where pre-fix rendered it per-level\n\nWhen `getLayoutKey` returns undefined (`layoutSettings` absent, or a LayoutSettings with no `layoutKey` — it is optional in packages/doc/plans/layout.ts:25), the collector also skips the plan's level (computeLayoutMap.ts:96) and the resolver passes `contentBB = undefined` (computeLayoutMap.ts:159). Pre-fix the fallback was `aabbs[plan.levelId] ?? undefined`, so such a plan rendered with a per-level zoom-to-fit; post-fix `selectLayout`'s zoom-to-fit path hits `contentBB === undefined`, console.asserts and returns undefined, `plan.layoutSettings` becomes undefined, and `planSheetNodeOutput` returns on `!layoutSettings` (lib/house/plans/nodes/planSheetNode.ts:43) — the floor plan vanishes from the brochure with no error beyond a console.assert. Both shipped producers (makeBrochureFloorPlanBlock, makeBrochureElectricalFloorPlanBlock) always set layoutKey, so nothing reaches this today, but the 'no per-level fallback' comment (computeLayoutMap.ts:156-157) only argues the keyed case and a future block variant or hand-built sheet hits an invisible failure; consider restoring the per-level fallback only for the `key === undefined` case, or at least a console.error matching selectLayout's other missing-key paths.",
+                    "_boop": {
+                      "id": "keyless-brochure-plan-silently-dropped",
+                      "expert": "silent-fallbacks",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/computeLayoutMap.ts",
+                    "line": 46,
+                    "claim": "Same value carries two names: producer says 'unionAABB', consumers say 'content'\n\nThe map built by `brochureUnionAABBByLayoutKey` is bound to `brochureContentByKey` (line 46) and threaded under that name through `resolveLayoutSettingsInSheetNode`/`resolveLayoutSettingsInPlan` (lines 127, 151), then read as `contentBB` at the `selectLayout` call (line 159). 'Content' reads like the brochure's plan nodes or page items, not a union of level AABBs, so a reader tracing the value has to reconcile two different names for one thing — and could reach for `brochureContentByKey` expecting node collections when they want the extent (or vice versa). Suggested approach: rename the variable/params to `brochureUnionAABBByKey` to match the producer; the local `contentBB` can stay since it mirrors `selectLayout`'s own parameter name.\n\n(severity revised by challenge pass: follow-up → optional — Real readability inconsistency ('unionAABB' producer vs 'content' consumers), but it is a pure rename with no behavior or divergence risk — nice to have, not fix-soon.)",
+                    "_boop": {
+                      "id": "naming-brochurecontentbykey-vs-producer-name",
+                      "expert": "naming-clarity",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/computeLayoutMap.ts",
+                    "line": 54,
+                    "claim": "`forEachPlan` doc comment promises divergence-prevention the code doesn't provide\n\nThe comment on `forEachPlan` (line 54) says its traversal 'cannot diverge from the resolver's', but the resolver's walk in `resolveLayoutSettingsInSheetNode` (lines 129–144) is a separate hand-written switch that never calls this helper — only the collector at line 89 uses it. A reader editing one traversal (e.g. adding a new SheetNodeType branch) can trust the comment and assume the other follows automatically. Reword to 'kept in sync with resolveLayoutSettingsInSheetNode's traversal' or actually route the resolver's GROUP/PAGE/PLAN cases through the helper.\n\n(severity revised by challenge pass: follow-up → optional — Same real finding as sho-481b-foreachplan-comment-overclaims-sharing (comment promises divergence-prevention the resolver's hand-written switch doesn't get), but a misleading comment is a wording fix — optional, not follow-up.)",
+                    "_boop": {
+                      "id": "naming-foreachplan-comment-overclaims-sharing",
+                      "expert": "naming-clarity",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/computeLayoutMap.ts",
+                    "claim": "Non-Issues (explicitly verified)\n\nChecked and deliberately not flagged: `forEachPlan`, `getLayoutKey`, and `levelIdsByKey` say exactly what they hold/do; the short names `ls`, `bb`, `set`, `cb` all live in ≤6-line scopes where the expansion is visible; test helpers (`firstFloorBB`, `secondFloorExtendsBB`/`secondFloorContainedBB`, `makeBrochurePlan` vs `makeFloorPlan`, `makeBrochureGroup`) are self-describing and match the plan types they build.",
+                    "_boop": {
+                      "id": "naming-nonissues-verified",
+                      "expert": "naming-clarity",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/computeLayoutMap.ts",
+                    "claim": "Non-Issues (explicitly verified)\n\nChecked and deliberately not flagged: `forEachPlan`, `getLayoutKey`, and `levelIdsByKey` say exactly what they hold/do; the short names `ls`, `bb`, `set`, `cb` all live in ≤6-line scopes where the expansion is visible; test helpers (`firstFloorBB`, `secondFloorExtendsBB`/`secondFloorContainedBB`, `makeBrochurePlan` vs `makeFloorPlan`, `makeBrochureGroup`) are self-describing and match the plan types they build.",
+                    "_boop": {
+                      "id": "naming-nonissues-verified",
+                      "expert": "naming-clarity",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "e763efd92d1fc7935611c40104048ccc8bc631f6",
+              "_boopCounts": {
+                "posted": 8,
+                "rejected": 3,
+                "droppedNoPath": 4
+              }
+            },
+            {
+              "card": {
+                "pr": 23104,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": []
+              },
+              "_boopSha": "53c030c47b30b96c3a3410e637175e39cf2e113e",
+              "_boopCounts": {
+                "posted": 0,
+                "rejected": 0,
+                "droppedNoPath": 0
+              }
+            },
+            {
+              "card": {
+                "pr": 23244,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "lib/components/procure/components/CustomCategoryComponentContext.tsx",
+                    "line": 181,
+                    "claim": "Create-custom-category success path writes globalFilters.category, a field the new ProcureGlobalFilters no longer has\n\nWalking the 'create a custom category' flow end-to-end: after the API call succeeds, the state updater at lib/components/procure/components/CustomCategoryComponentContext.tsx:179-182 writes `globalFilters: { ...prev.globalFilters, category: { type: \"CUSTOM_CATEGORY_TYPE\", customCategoryId: createdCategory.id } }`, but the reshaped `ProcureGlobalFilters` (procureState.ts:87-90) only declares `categories: ProcureCategory[]`. I confirmed the error shape with standalone tsc (`{ ...prev, category: ... }` against an interface with only `categories` yields TS2353 excess-property), so the repo typecheck should fail; if types are bypassed by the build, the write silently no-ops and the Components viewport opens unfiltered while the comment claims it is 'filtered to the category that was just created'. The sibling delete path in the same file (line 209-219) correctly writes `categories: remaining`, which confirms the intended shape — this one site was missed by the 'address review comments' pass. The fix is `categories: [{ type: \"CUSTOM_CATEGORY_TYPE\", customCategoryId: createdCategory.id }]`.",
+                    "_boop": {
+                      "id": "custom-category-create-writes-removed-category-key",
+                      "expert": "scenario-walk",
+                      "severity": "blocking",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/procure/stores/procureState.ts",
+                    "line": 87,
+                    "claim": "Unable to verify whether persisted ProcureBaseState needs a migration for the globalFilters reshape\n\nUnable to verify — `ProcureBaseState` is documented as state that 'should persist across the session', and the filter moved from a scalar `category` to a `categories` array mid-stack (the net diff introduces `globalFilters` fresh, so only intermediate dev builds of this branch could have written the old shape). If the context state is restored from storage without per-key default merging, a saved `globalFilters: { category }` would deserialize with `categories` undefined and crash the first consumer that reads `.length` (e.g. `matchesAnyCategory`) or `.filter` (CustomCategoryComponentContext.tsx:210). To confirm, need packages/ui/hooks/useContextState.tsx persistence behavior and any storage-restore path for ProcureState; if only the viewports slice is persisted (as viewportTypes.ts states), this is a non-issue.",
+                    "_boop": {
+                      "id": "globalfilters-persisted-shape-unverified",
+                      "expert": "scenario-walk",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/procure/hooks/useCategoryFilter.ts",
+                    "line": 47,
+                    "claim": "Non-issues (explicitly verified)\n\nWalked the primary scenario end-to-end (pick Roofs + Wall Framing in the nav filter → BOM rows, node tree, viewers, and Components sections all narrow; empty selection restores everything via the NO_CATEGORIES stable identity). Three paths checked and deliberately not flagged: (1) `categorySelectionsEqual` is order-sensitive, but CategoryPicker rebuilds selections in `orderedValues` list order, so re-picking the same categories never produces a false mismatch; (2) switching between two single built-in categories re-runs ProcureViewer3D's view3DFilter effect because `entityConfigMap[categories[0].type]` returns distinct stable references per category, so stale view filters can't linger; (3) deleting a custom category prunes it from the filter and restores the stable `NO_CATEGORIES` identity when the selection empties, so row memos keyed on selection identity don't re-fire.",
+                    "_boop": {
+                      "id": "walkthrough-nonissues-verified",
+                      "expert": "scenario-walk",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/procure/components/CustomCategoryComponentContext.tsx",
+                    "line": 181,
+                    "claim": "createCustomCategory writes the retired singular `globalFilters.category` instead of `categories`, so the new Components viewport opens unfiltered\n\nThe handler at CustomCategoryComponentContext.tsx:181 sets `globalFilters: { ...prev.globalFilters, category: {...} }`, but `ProcureGlobalFilters` (procureState.ts) only has `categories` — so the created category never enters the filter: consumers read the selection via `useCategoryFilter()` (ComponentsView → AllComponents falls back to `useVisibleCategories()`), and the viewport the handler opens shows every category, contradicting the handler's own \"filtered to the category that was just created\" comment. The stray `category` value then sits in persisted base state that no consumer reads (grep confirms zero readers; `deleteCustomCategory` at line 209 updates the correct `categories` field, making the divergence between the two paths in the same file easy to see). The literal also no longer matches `ProcureGlobalFilters`, so it should fail typecheck unless the `useSetProcureStatePartial` typing is loose — worth confirming the build actually checks this file. Related drift: the comment at lib/components/procure/viewports/viewportTypes.ts:16 still says the viewport scope comes from `globalFilters.category`.",
+                    "_boop": {
+                      "id": "create-custom-category-writes-retired-global-filters-category-field",
+                      "expert": "mixed-responsibilities",
+                      "severity": "blocking",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/procure/components/CustomCategoryComponentContext.tsx",
+                    "line": 179,
+                    "claim": "CustomCategoryComponentProvider hand-shapes globalFilters and viewports state, bypassing the global-filter setters\n\ncreateCustomCategory/deleteCustomCategory now mutate three concerns in one batch — custom-category data, the global filter scope, and viewport layout (`viewportsOpenKind`) — with the `globalFilters` object assembled by hand rather than through the `useGlobalFilter`/`useCategoryFilter` setters every other consumer goes through, and it is exactly this bypass where the create path drifted to the retired shape. Keeping the atomic batch is fine, but funneling the filter/viewport writes through one typed helper (or a shared action) would give `ProcureGlobalFilters` a single source of truth so the next shape change can't silently re-break this provider.",
+                    "_boop": {
+                      "id": "custom-category-provider-writes-filter-and-viewport-state-directly",
+                      "expert": "mixed-responsibilities",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/procure/components/CustomCategoryComponentContext.tsx",
+                    "line": 181,
+                    "claim": "createCustomCategory still writes the pre-PR single-category filter shape, so new categories no longer scope the viewport\n\n`createCustomCategory` sets `globalFilters: { ...prev.globalFilters, category: { type: \"CUSTOM_CATEGORY_TYPE\", ... } }` (line 181) — a `category` field that no longer exists on `ProcureGlobalFilters` — and never touches `categories`, so the executing path is: create category → store keeps `categories: NO_CATEGORIES` plus the stray key → the opened Components viewport reads `categories: []` → `soleCategory` returns null → `AllComponents` renders every category, directly contradicting the code's own comment \"Reveal a Components viewport, filtered to the category that was just created\". This is also a type error against the reshaped interface as far as I can tell; my typecheck run was inconclusive (the pipelined `grep | head` masked tsc's exit), so confirm with a clean `tsc -p tsconfig.all.json`. It is currently masked from users only because no UI can reach this callback (see the orphaned-CRUD finding).",
+                    "_boop": {
+                      "id": "create-custom-category-writes-dead-category-field",
+                      "expert": "cross-module-coupling",
+                      "severity": "blocking",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/procure/components/CustomCategoryComponentContext.tsx",
+                    "line": 216,
+                    "claim": "globalFilters is written directly by two call sites that re-implement the filter's semantics instead of going through useCategoryFilter\n\n`CustomCategoryComponentContext` mutates `prev.globalFilters` directly at the create site (line 179) and the delete handler (lines 216–219) rather than through `useCategoryFilter`'s setter, so the filter's invariants — content-equality dedupe, `NO_CATEGORIES` as the stable empty selection — are re-implemented per writer; the `NO_CATEGORIES` doc comment in categoryMatching.ts even blesses \"a direct write to the store\", institutionalizing the reach-in. The delete site gets it right today, but the create site already drifted (see the blocking finding above), which is the concrete cost of the pattern. Routing both writes through the filter hook's setter, or one shared store-level helper, keeps the next filter-shape change to a single place.",
+                    "_boop": {
+                      "id": "global-filter-direct-writes-bypass-useCategoryFilter",
+                      "expert": "cross-module-coupling",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/procure/utils/categoryUtils.ts",
+                    "line": 29,
+                    "claim": "The matchingQueryIds set-build pass is duplicated across the two BOM matcher factories and was edited in lockstep\n\n`makeBOMRowCategoryMatcher` (lib/components/procure/utils/categoryUtils.ts:29) and `makeBOMNodeCategoryMatcher` (lib/components/procure/utils/bomNodeCategory.ts:19) both loop over the queries map calling the same predicate to build an identical `matchingQueryIds` set, and this PR had to change both loops identically (`matchesCategory` → `matchesAnyCategory`) — that is the drift risk in miniature. A shared `matchingQueryIds(queries, categories)` helper in `procure/utils/categoryMatching`, which both files already import from, would collapse the duplication. Current code is correct, so this is cleanup, not a defect.",
+                    "_boop": {
+                      "id": "duplicated-matching-query-id-set-build",
+                      "expert": "cross-module-coupling",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/procure/categories/CategoryPicker.tsx",
+                    "claim": "Custom-category create/edit/delete UI is unreachable: the CategoryPicker rewrite severed the only imports of CustomCategoriesModal and CustomCategoryMenu\n\nAt the base of this stack `CategoryPicker` was the sole non-test importer of `CustomCategoriesModal` and `CustomCategoryMenu` and the only caller of `setCustomCategoryEditMode({ mode: \"CREATE\" })`; the MultiSelect rewrite dropped all of that, and a non-test grep across lib shows no remaining importer of either component and no remaining caller that sets CREATE/EDIT mode — so `customCategoryEditMode`/`customCategoryDeleteMode` in `CustomCategoryComponentContext` can never be triggered and the two components are dead. The author actively maintained the delete flow's coupling to the new array-shaped filter (lines 209–219) while removing its only UI entry point, which reads as accident rather than intent; if management intentionally moved to another surface, that surface is not in this diff.",
+                    "_boop": {
+                      "id": "custom-category-crud-entry-points-orphaned",
+                      "expert": "cross-module-coupling",
+                      "severity": "blocking",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/procure/stores/procureState.ts",
+                    "claim": "Non-issues (explicitly verified)\n\nThe `category` → `categories` reshape needs no migration/back-compat work: ProcureState is an in-memory React context (packages/ui/hooks/useContextState.tsx) remounted per builder via `<ProcureProvider key={builderId}>`, and no persistence layer (localStorage/persist) matched grep, so `defaultProcureState`'s `{ categories: NO_CATEGORIES }` is always the starting shape. Also, the retained single-category `matchesCategory` is not a stale duplicate of `matchesAnyCategory`: its remaining callers (packages/procure/utils/components.ts:45 and a local variable in ProcureSettings.tsx) genuinely hold one category, and `matchesAnyCategory` delegates to it rather than re-implementing the comparison.",
+                    "_boop": {
+                      "id": "verified-non-issues",
+                      "expert": "cross-module-coupling",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "a529b5241eedf1fc18597306d6ae944a2250cf61",
+              "_boopCounts": {
+                "posted": 8,
+                "rejected": 3,
+                "droppedNoPath": 1
+              }
+            },
+            {
+              "card": {
+                "pr": 23294,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "lib/house/pdf/renderPDFPage.ts",
+                    "line": 142,
+                    "claim": "PDF export hard-fails on elevation auto-note placement failure, discarding the marker the PR promises to render\n\nTracing the ticket scenario end-to-end: an auto-note with no valid perimeter position reports ElevationAnnotationPlacementError (annotateEntitiesInView.ts:1506), generateElevationSheetGeometry.ts:421 emits it as severity:\"ERROR\", nodeOutput's elevation overlay forwards it, and renderPDFPage.ts:142 throws PDFUserFacingError after the page renders — so the entire plan-set export fails and the marker geometry added at generateElevationSheetGeometry.ts:365 is thrown away with the unsent PDF, whereas pre-PR the same scenario logged a warning (nodeOutput's onWarning) and produced the export. The new renderPDFPage test encodes the rejection, so the abort looks deliberate, but it contradicts the commit message's \"non-fatal ... render a large centered marker ... in live previews and exports\": PDF users get neither marker nor document, and DXF/Studio behave oppositely for the identical ERROR diagnostic. Either the elevation diagnostic needs WARNING severity for the PDF path or the abort-vs-marker story needs reconciling in the docs.",
+                    "_boop": {
+                      "id": "scenario-pdf-abort-contradicts-nonfatal-marker-intent",
+                      "expert": "scenario-walk",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/pdf/planSetComputeProvider.ts",
+                    "line": 78,
+                    "claim": "SingleBuildingPlanSetComputeProvider silently drops the new onDiagnostic argument, making the per-page wrapper a no-op for built-in plan pages\n\ngetPlanGeometry (planSetComputeProvider.ts:78) still takes only (plan, layout) and ignores the interface's new fifth parameter, and its planGenerationContext carries no generationDiagnostics field, so planSetComputeProviderWithDiagnostics — applied per page in renderPDFPages and renderDXFPages — does nothing for built-in single-building plan pages: SECTION_VIEW_CALLOUT_OVERLAP warnings recorded in Studio never surface in the standard single-building PDF/DXF export. This gap predates the PR, but the new plumbing now implies support that doesn't exist; wiring the callback alone won't fix it without threading diagnostics through makeBuiltInPlanGeometryList.",
+                    "_boop": {
+                      "id": "single-building-provider-drops-ondiagnostic",
+                      "expert": "scenario-walk",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/nodes/nodeOutput.ts",
+                    "line": 349,
+                    "claim": "PDF/DXF elevation-overlay diagnostics carry no viewportName, so the user-facing PDF error omits the viewport the PR advertises\n\nnodeOutput.ts:349 builds the ElevationGenerationContext with sheetName but not viewportOrViewName, so in the PDF/DXF overlay path drawing.viewportOrViewName is undefined and the diagnostic renders as \"Elevation view note placement failed in sheet \\\"X\\\": ...\" — while the Studio path sets it (planSetComputeServiceBase.ts:1776) and gets the per-viewport message. The renderPDFPage test only asserts viewport context because it injects the diagnostic directly instead of exercising the real overlay path.",
+                    "_boop": {
+                      "id": "pdf-elevation-diagnostic-missing-viewportname",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/workers/pdfDownloads.ts",
+                    "line": 206,
+                    "claim": "downloadHomePlan passes no onDiagnostic, so WARNING diagnostics are dropped entirely in the builder home-plan download flow\n\npdfDownloads.ts:206 calls downloadPlanSetPDF without the new onDiagnostic argument, and nodeOutput's old `onWarning = console.warn` default was removed, so WARNING-severity diagnostics (e.g. section callout overlap) in this flow vanish with no log anywhere; ERROR diagnostics still surface via the new PDFUserFacingError catch, but the warning channel is now silently dead for this export path while getPDFCmd and editorExportActions wire it.",
+                    "_boop": {
+                      "id": "downloadhomeplan-drops-warning-diagnostics",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/house/plans/elevationAnnotationBoundingBox.test.ts",
+                    "line": 185,
+                    "claim": "Missing: no test exercises the real placement-failure path the PR is about — only seam-level injections\n\nMissing: nothing in-repo drives the reported scenario end-to-end (a real elevation whose auto-note placement genuinely fails → `placeEntityAnnotationsOnBoxPerimeter` fires `onError` → PDF/DXF export completes with the red marker instead of aborting). The only coverage is seam-level: `elevationAnnotationBoundingBox.test.ts` hand-injects `ElevationAnnotationPlacementError`s through the synthetic `generator` callback (test/unit/house/plans/elevationAnnotationBoundingBox.test.ts:185), and `renderPDFPage.test.ts`/`renderDXFPage.test.ts` inject diagnostics through mocked providers. The PR adds no integration test or failing-placement config; `test/integration/input/Elevation_Annotations.home` predates this PR (already on develop via d0f7fafe5e) and its existing baselines all render successfully, so the wiring through `generateSlowElevationAnnotations`' onError forwarding (generateElevationSheetGeometry.ts:934) is never executed by a test.",
+                    "_boop": {
+                      "id": "testgap-e2e-placement-failure-scenario",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/house/plans/planGeometrySource.test.ts",
+                    "line": 264,
+                    "claim": "Missing: generator-result diagnostics reaching SlowPlanGeometryGeneratorEvent is untested; the updated test only adapts the happy path\n\n`planGeometrySource.test.ts:264` only adapts the existing happy-path assertion (`expect(event.error).toBeUndefined()`), so the added forwarding of `geometriesAndGroups.diagnostics` into `SlowPlanGeometryGeneratorEvent` (packages/doc/plans/planGeometrySource.ts) has no test in this diff — including the branch where a generator returns both fatal `errors` and `diagnostics` and the callback receives `{error, diagnostics}`. Every downstream test (viewportContent, renderElevationAnnotation, threeSheetGeometryOutput) hand-builds the event instead, so a regression that drops `diagnostics` from the event or mishandles the error+diagnostics combination would ship green.",
+                    "_boop": {
+                      "id": "testgap-planGeometrySource-event-forwarding",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/house/plans/multiBuildingPlanSetComputeProvider.test.ts",
+                    "line": 48,
+                    "claim": "Multi-building forwarding fixture can't distinguish dedupe from dropped second-building diagnostics\n\nThe fixture makes both stubbed buildings' `renderPlan` promises resolve with the same `generationDiagnostics` yet expects `onDiagnostic` to fire exactly once (multiBuildingPlanSetComputeProvider.test.ts:48), so it cannot tell 'dedupes identical diagnostics' from 'drops the second building's diagnostics' — and the real both-buildings-fail case (two distinct per-building diagnostics) is untested. Unable to verify — whether the forwarding implementation dedupes or only reports one building; to confirm, need `lib/house/plans/multiBuildingPlanSetComputeProvider.ts` forwarding logic or a run of this suite with a variant emitting distinct diagnostics per building.",
+                    "_boop": {
+                      "id": "testgap-multibuilding-forwarding-ambiguous",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/workers/pdfDownloads.ts",
+                    "line": 204,
+                    "claim": "Missing: PDFUserFacingError retry exemption and PDFErrorType.USER routing in pdfDownloads.ts are untested\n\nThe new retry predicate `(error) => !isPDFUserFacingError(error)` on `downloadPlanSetTemplate` and the `PDFErrorType.USER` early-return catch in `downloadHomePlan` (lib/workers/pdfDownloads.ts:204) decide whether a placement-failure export surfaces as a user error or loops through three retries, and no test in the diff covers either; an inverted predicate or wrong `errorType` would fail silently on every failed export.",
+                    "_boop": {
+                      "id": "testgap-pdfdownloads-retry-exemption",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/planGeometryGenerationDiagnostic.ts",
+                    "line": 23,
+                    "claim": "Missing: formatPlanGeometryGenerationDiagnostic's generic branch has zero coverage\n\nAll three tests that reach the formatter use `ELEVATION_AUTO_NOTE_PLACEMENT_FAILED`, so the generic branch (lib/house/plans/planGeometryGenerationDiagnostic.ts:23 — the `Warning|Error in ${category} generation…` wording, the severity label, and the ' on sheet' phrasing that differs from the elevation branch's ' in sheet') is never executed, even though `SECTION_VIEW_CALLOUT_OVERLAP` diagnostics flow through it in production via the Studio viewer logs.",
+                    "_boop": {
+                      "id": "testgap-formatter-generic-branch",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/house/render/renderElevationAnnotation.test.ts",
+                    "line": 107,
+                    "claim": "Missing: renderElevationAnnotation's rewritten fatal-error branch (captureException) is untested\n\nThe new test at renderElevationAnnotation.test.ts:107 exercises only the diagnostics branch of the rewritten `slowGeneratorCallback`; the fatal branch (`hasErroredOut` + `captureException`) and the diagnostics-before-error ordering are untested, even though the PR removed the `isElevationAnnotationPlacementError` early-return that previously shaped that branch — a regression re-routing placement errors into `captureException` would not be caught.",
+                    "_boop": {
+                      "id": "testgap-elevation-fatal-error-branch",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/studio/cmds/getPDFCmd.ts",
+                    "claim": "Missing: Studio export-command diagnostic logging and console.error-skip rule untested\n\nThe export-command plumbing changed in this PR (`getPDFCmd.ts` named-operation diagnostic logs, `editorExportActions.tsx`, `PlanSetTemplateConfigInspector.tsx`, and the skip-`console.error` rule for `PDFUserFacingError`) has no test in the diff; the no-Sentry/no-console invariant is only verified on the viewer side (renderElevationAnnotation.test.ts). No test existed for these paths before either, so this is Missing, not a regression.",
+                    "_boop": {
+                      "id": "testgap-studio-export-command-logging",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/house/plans/elevationAnnotationBoundingBox.test.ts",
+                    "claim": "Non-issue: injected error messages match the real production message shape\n\nThe hand-built messages in elevationAnnotationBoundingBox.test.ts match how production constructs them — `annotateEntitiesInView.ts:1444` wraps with the `elevation view note placement failed: ` prefix and line 1506 emits the reworded `No valid positions for entity \"X\".` — so the prefix-strip (`elevationAnnotationPlacementErrorDetail`) and `\\n` join in `generateSheetGeometryElevationAutoAnnotations` are exercised against the reported scenario's exact message format. The fixture is ticket-faithful; not flagging as mis-shaped.",
+                    "_boop": {
+                      "id": "nonissue-fixture-message-shape-matches-production",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/studio/viewportContent.test.ts",
+                    "claim": "Non-issue: deleting the viewportContent placement-error propagation test is sound\n\nThe removed 'preserves elevation annotation placement errors when adding viewport context' test (lib/studio/viewportContent.test.ts) guarded a rejection path that is now unreachable: all placement errors are reported via `onError?.(makeError(...))` (annotateEntitiesInView.ts:1261, 1506, 1628) rather than thrown, so no geometry promise rejects with `ElevationAnnotationPlacementError` anymore. The retained viewport-context error test still covers the generic error wrapping. Not flagging.",
+                    "_boop": {
+                      "id": "nonissue-deleted-viewportcontent-placement-test",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/nodes/nodeOutput.ts",
+                    "line": 236,
+                    "claim": "Generation diagnostics are silently dropped whenever a caller omits onDiagnostic; the old console.warn default was removed\n\noutputSheetNodeWrapped dropped its `onWarning = console.warn` default (nodeOutput.ts:236) and now reports only via `onDiagnostic?.(...)` (nodeOutput.ts:364), so any caller that doesn't opt in silently loses every diagnostic where it previously at least hit console.warn. The DXF path makes this concrete: renderDXFPages passes `onDiagnostic: reportDiagnostic` through to renderDXFPage (renderDXFPage.ts:~148), and `reportDiagnostic` is undefined whenever the export caller omits `onDiagnostic`, so those DXF exports drop ELEVATION_AUTO_NOTE_PLACEMENT_FAILED and SECTION_VIEW_CALLOUT_OVERLAP entirely; renderPDFPages has the same gap for WARNING-severity diagnostics (ERRORs still buffer into PDFUserFacingError).",
+                    "_boop": {
+                      "id": "uf-nodeoutput-diagnostics-silently-dropped",
+                      "expert": "unhandled-failures",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/pdf/planSetComputeProvider.ts",
+                    "line": 50,
+                    "claim": "Unable to verify whether the single-building PlanSetComputeProvider forwards the new onDiagnostic argument — an implementation that ignores it drops diagnostics with no error\n\nThe diff adds the optional 5th `onDiagnostic` param to `PlanSetComputeProvider.getPlanGeometry` and the `planSetComputeProviderWithDiagnostics` wrapper (planSetComputeProvider.ts:50), but the only implementation shown consuming `payload.generationDiagnostics` is MultiBuildingPlanSetComputeProvider; the changed-file list shows no other provider implementation being updated. If the single-building/service-backed provider used by renderPDFPlans/renderDXFPlans ignores the new argument or the payload field, plan-computation diagnostics (e.g., SECTION_VIEW_CALLOUT_OVERLAP) vanish silently on single-building exports while the separate nodeOutput elevation route still fires — no error anywhere. Unable to verify — whether every PlanSetComputeProvider implementation forwards the new callback. To confirm, need the implementation(s) constructed in renderPDFPlans.ts/renderDXFPlans.ts and the remainder of lib/house/pdf/planSetComputeProvider.ts.",
+                    "_boop": {
+                      "id": "uf-provider-ondiag-coverage-unverified",
+                      "expert": "unhandled-failures",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/render/ElevationAnnotationWorkerHost.ts",
+                    "line": 96,
+                    "claim": "Worker host no longer reports result errors at all, so errors beyond the first per slow generator are now invisible everywhere\n\nRemoving the error loop from ElevationAnnotationWorkerHost.onAnnotationsReady (line ~96) means the worker result's `errors` are no longer logged at the host; they surface only via the PlanGeometrySource slow-generator callback, which reports just `errors[0]` and bails once `slowError`/`hasErroredOut` is set. Errors beyond the first per generator, or arriving after a fatal one, were previously still visible through the host's console.error/onError fallback and now go nowhere. The first fatal error still surfaces (captureException + console.error in planSetComputeServiceBase; reject in nodeOutput), so this only narrows visibility for the multi-error edge case, but that guard now has no compensating log anywhere.",
+                    "_boop": {
+                      "id": "uf-workerhost-error-visibility-narrowed",
+                      "expert": "unhandled-failures",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/workers/pdfDownloads.ts",
+                    "claim": "Non-issues (explicitly verified)\n\nChecked and deliberately not flagging: (1) MultiBuildingPlanSetComputeProvider's `promisesWithReportedDiagnostics` Set guards double-reporting when the same renderPlan promise resolves through multiple mapped promises, and rejections still propagate to callers awaiting the mapped promises — no swallowed rejection introduced by the new .then reporting. (2) pdfDownloads.ts `downloadPlanSetTemplate`'s new retry predicate `(error) => !isPDFUserFacingError(error)` correctly exempts user-facing aborts from retry while non-user-facing failures still retry and reach captureException; the downloadHomePlan Safari-branch catch rethrows non-PDFUserFacingError rather than swallowing it.",
+                    "_boop": {
+                      "id": "uf-nonissues-verified",
+                      "expert": "unhandled-failures",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/studio/cmds/getPDFCmd.ts",
+                    "claim": "Missing: Studio export-command diagnostic logging and console.error-skip rule untested\n\nThe export-command plumbing changed in this PR (`getPDFCmd.ts` named-operation diagnostic logs, `editorExportActions.tsx`, `PlanSetTemplateConfigInspector.tsx`, and the skip-`console.error` rule for `PDFUserFacingError`) has no test in the diff; the no-Sentry/no-console invariant is only verified on the viewer side (renderElevationAnnotation.test.ts). No test existed for these paths before either, so this is Missing, not a regression.",
+                    "_boop": {
+                      "id": "testgap-studio-export-command-logging",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/house/plans/elevationAnnotationBoundingBox.test.ts",
+                    "claim": "Non-issue: injected error messages match the real production message shape\n\nThe hand-built messages in elevationAnnotationBoundingBox.test.ts match how production constructs them — `annotateEntitiesInView.ts:1444` wraps with the `elevation view note placement failed: ` prefix and line 1506 emits the reworded `No valid positions for entity \"X\".` — so the prefix-strip (`elevationAnnotationPlacementErrorDetail`) and `\\n` join in `generateSheetGeometryElevationAutoAnnotations` are exercised against the reported scenario's exact message format. The fixture is ticket-faithful; not flagging as mis-shaped.",
+                    "_boop": {
+                      "id": "nonissue-fixture-message-shape-matches-production",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/studio/viewportContent.test.ts",
+                    "claim": "Non-issue: deleting the viewportContent placement-error propagation test is sound\n\nThe removed 'preserves elevation annotation placement errors when adding viewport context' test (lib/studio/viewportContent.test.ts) guarded a rejection path that is now unreachable: all placement errors are reported via `onError?.(makeError(...))` (annotateEntitiesInView.ts:1261, 1506, 1628) rather than thrown, so no geometry promise rejects with `ElevationAnnotationPlacementError` anymore. The retained viewport-context error test still covers the generic error wrapping. Not flagging.",
+                    "_boop": {
+                      "id": "nonissue-deleted-viewportcontent-placement-test",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/workers/pdfDownloads.ts",
+                    "claim": "Non-issues (explicitly verified)\n\nChecked and deliberately not flagging: (1) MultiBuildingPlanSetComputeProvider's `promisesWithReportedDiagnostics` Set guards double-reporting when the same renderPlan promise resolves through multiple mapped promises, and rejections still propagate to callers awaiting the mapped promises — no swallowed rejection introduced by the new .then reporting. (2) pdfDownloads.ts `downloadPlanSetTemplate`'s new retry predicate `(error) => !isPDFUserFacingError(error)` correctly exempts user-facing aborts from retry while non-user-facing failures still retry and reach captureException; the downloadHomePlan Safari-branch catch rethrows non-PDFUserFacingError rather than swallowing it.",
+                    "_boop": {
+                      "id": "uf-nonissues-verified",
+                      "expert": "unhandled-failures",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "753b63870e076328486856e0de0b44af6f43f9b8",
+              "_boopCounts": {
+                "posted": 18,
+                "rejected": 5,
+                "droppedNoPath": 2
+              }
+            },
+            {
+              "card": {
+                "pr": 23401,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "test/unit/house/floor/floorFraming.test.ts",
+                    "line": 616,
+                    "claim": "New unit test is ticket-faithful and discriminates the sign flip\n\ntest/unit/house/floor/floorFraming.test.ts:616-662 builds a real rotated opening (60x60 polyline rotated 30° around [120,120] via polyLine2Rotate) and asserts every header rail angle lies in {30°, 120°}. Under the pre-fix code (angle negated to -30°) the framing vectors land at -30°/60°, whose canonical header angles 60°/150° are outside the allowed set, so the test fails on the bug shape it claims to catch — this is proper coverage, not a mis-shaped green check. One caveat on discriminative power: the opening is a square, so the optimal bounding box angle is axis-ambiguous (30° and 120° are both minimal), which is why the assertion accepts both; a non-square rotated rectangle would pin the expected angle more tightly, though it would still catch the regression.",
+                    "_boop": {
+                      "id": "test-fixture-faithful-unit-test",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/house/floor/floorFraming.test.ts",
+                    "line": 656,
+                    "claim": "New test accepts headers on either axis, so it cannot distinguish a partial fix (e.g. both clip pairs landing on the same axis)\n\nIn test/unit/house/floor/floorFraming.test.ts:656-658, every header only has to match ONE of the two true axes {30°, 120°}. On the square test opening both clip-pair selections (pair1 → perp axis, pair2 → dir axis) produce valid real-axis headers by construction, so a regression that collapsed both clip pairs to a single direction, or flipped the pair-selection heuristic, would still pass. Asserting that at least one header exists on EACH axis (or pinning header count and per-header angle deterministically) would make this test catch the class of error the walkthrough is looking for, not just the gross 60°/150° mirror.",
+                    "_boop": {
+                      "id": "walk-unit-test-weak-assertion",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/integration/input/FloorSystems_4.home",
+                    "claim": "Unable to verify — integration fixture change (rotated opening scene + regenerated baseline) is LFS pointer-only in this checkout\n\ntest/integration/input/FloorSystems_4.home (oid 3ed21845…, size 88234 vs prior 87865) and test/integration/baselines/faceDiff/FloorSystems_4.home.tgz exist only as LFS pointer files here; the objects are not cached and network fetch is unavailable. Unable to verify — that the scene actually contains a rotated opening exercising the fixed code path and that the baseline was regenerated from this exact diff (commit f228276960 → cbf17afeff → d860b112e8 suggests it was, but the content can't be inspected). To confirm, need the LFS objects for the two oids, or a green integration/faceDiff CI run on 3b71ee2.",
+                    "_boop": {
+                      "id": "walk-lfs-fixtures-unverifiable",
+                      "expert": "scenario-walk",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/elements/structural-framing/floor/floorFraming.ts",
+                    "line": 374,
+                    "claim": "Non-Issues (explicitly verified)\n\n(1) Walked the new unit test's scenario end-to-end numerically (square rotated +30° about (120,120), opening edge angles 30°/120°, optimalBB.rotationAngleRadians = +30°): with the fixed sign, the projected min/max vertices land on true opening corners and the implied header axes are exactly 120° (pair1) and 30° (pair2) — matching the test's expectation and the ticket's intent; with the old negated sign they were 60°/150°, confirming the fix is on the reported path and not just the new code shape. (2) Existing axis-aligned openings are unaffected by the sign removal: rotationAngleRadians = 0 there, so -0 and +0 both canonicalize to the same direction/perp vectors, and the regenerated baselines differing only in the rotated-opening content is consistent with no incidental change to axis-aligned output.",
+                    "_boop": {
+                      "id": "walk-non-issues-verified",
+                      "expert": "scenario-walk",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/house/floor/floorFraming.test.ts",
+                    "line": 640,
+                    "claim": "New test's expected axis set masks which bounding-box edge the fix selects\n\nfloorFraming.test.ts accepts header angles of 30° or 120° for a square opening rotated 30°; because the opening is a square, `computeOptimalBoundingBox` can legitimately return either edge as its rotation, so `correctAxisAngles = [30, 120]` makes the assertion pass under both conventions for one of the two header pairs. The test does verify the sign flip (the pre-fix code would produce −30°/−60°-ish axes), but a non-square rotated opening (e.g. 80×40 at 30°) would pin the expected axis uniquely. Optional tightening, not a defect.\n\n(severity revised by challenge pass: info → optional — The observation is real (square opening lets computeOptimalBoundingBox return either edge, masking which convention is selected) but it is the same actionable suggestion as walk-unit-test-weak-assertion (use a non-square opening to pin the axis), making it a nice-to-have rather than pure context.)",
+                    "_boop": {
+                      "id": "cc-2-test-accepts-either-bbox-axis",
+                      "expert": "coupled-constants",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/integration/input/FloorSystems_4.home",
+                    "claim": "Integration coverage rides on LFS binaries that cannot be inspected here\n\nThe scenario is also exercised end-to-end via test/integration/input/FloorSystems_4.home and its faceDiff baseline (both LFS pointer updates in the diff). Unable to verify — whether the pointer swap actually encodes a rotated opening and a regenerated correct baseline. To confirm, need the LFS-resolved contents of both files and a run of the faceDiff integration suite.",
+                    "_boop": {
+                      "id": "integration-fixture-unverifiable-lfs",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/integration/input/FloorSystems_4.home",
+                    "claim": "Unable to verify — integration fixture change (rotated opening scene + regenerated baseline) is LFS pointer-only in this checkout\n\ntest/integration/input/FloorSystems_4.home (oid 3ed21845…, size 88234 vs prior 87865) and test/integration/baselines/faceDiff/FloorSystems_4.home.tgz exist only as LFS pointer files here; the objects are not cached and network fetch is unavailable. Unable to verify — that the scene actually contains a rotated opening exercising the fixed code path and that the baseline was regenerated from this exact diff (commit f228276960 → cbf17afeff → d860b112e8 suggests it was, but the content can't be inspected). To confirm, need the LFS objects for the two oids, or a green integration/faceDiff CI run on 3b71ee2.",
+                    "_boop": {
+                      "id": "walk-lfs-fixtures-unverifiable",
+                      "expert": "scenario-walk",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/integration/input/FloorSystems_4.home",
+                    "claim": "Integration coverage rides on LFS binaries that cannot be inspected here\n\nThe scenario is also exercised end-to-end via test/integration/input/FloorSystems_4.home and its faceDiff baseline (both LFS pointer updates in the diff). Unable to verify — whether the pointer swap actually encodes a rotated opening and a regenerated correct baseline. To confirm, need the LFS-resolved contents of both files and a run of the faceDiff integration suite.",
+                    "_boop": {
+                      "id": "integration-fixture-unverifiable-lfs",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/elements/structural-framing/framingGeneratorBase.ts",
+                    "line": 47,
+                    "claim": "Same sign-flip bug shape survives one method over, on the perimeter path (framingDirectionAndPerpDirectionVecs still negates rotationAngleRadians)\n\nWalking the production path: createFramedFloorAssembly → buildFloorFramingInputs → FloorFramingGenerator constructor → framingDirectionAndPerpDirectionVecs (framingGeneratorBase.ts:42 and :47) computes framingDirectionAngle = -optimalBB.rotationAngleRadians from the island perimeter. I replicated the math numerically: a rectangular island (240x120) rotated 30° has optimalBB.rotationAngleRadians = +30° (matching the convention fixed in this PR and used by the sibling implementations calculateMinAreaAABB2 and elements/floor/floorFraming.ts, both of which store the positive edge angle and let consumers apply the negation at the rotation call site). With the negation in place, SHORTEST_SPAN yields a joist axis of 150° and LONGEST_SPAN yields 60°, neither of which is the actual edge axis (30°); the corrected convention gives 30°/120°. So for any rotated floor-bay perimeter with an auto span direction (SpanDirection.SHORTEST_SPAN/LONGEST_SPAN, the default when floor.framingAngle is unset), joists run skewed relative to the building edges — the exact bug shape this PR fixes for openings. The PR fixes the opening instance and leaves the perimeter instance; if the negation is wrong for openings, it is wrong for perimeters, and the two consumers now disagree with each other on what rotationAngleRadians means.",
+                    "_boop": {
+                      "id": "walk-twin-negation-perimeter-span",
+                      "expert": "scenario-walk",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/elements/structural-framing/framingGeneratorBase.ts",
+                    "line": 42,
+                    "claim": "Same rotationAngleRadians field now read with opposite signs at two call sites\n\nThis PR fixes floorFraming.ts:374 to use +openingBoundingBox.rotationAngleRadians, but `FramingGeneratorBase.framingDirectionAndPerpDirectionVecs` (framingGeneratorBase.ts:42,47) still derives angles as `-optimalBB.rotationAngleRadians (+ PI/2)` from the same `computeOptimalBoundingBox` output — floorFraming.ts:124 feeds the *perimeter* through it. The base-class path computes framing direction for the same rotated-edge data with the negated convention the PR just removed for openings, so at least one of the two sites encodes the wrong axis for non-axis-aligned perimeters (likely the base class, since the rotated perimeter was produced via `polyLine2Rotate(pl, -edgeAngle)` and needs +edgeAngle to map back). Unable to verify which site is wrong end-to-end — to confirm, need a rotated-perimeter fixture exercising `floorFraming.generate()` with a non-axis-aligned floor outline, same as the new opening test.",
+                    "_boop": {
+                      "id": "cc-1-sign-convention-split-on-rotationAngleRadians",
+                      "expert": "coupled-constants",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "3b71ee200121a4cc75f0e1fb97d76cab2b2aa95d",
+              "_boopCounts": {
+                "posted": 7,
+                "rejected": 5,
+                "droppedNoPath": 2
+              }
+            },
+            {
+              "card": {
+                "pr": 23477,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": ".circleci/config.yml",
+                    "line": 3465,
+                    "claim": "CI migration inlines ~89 shell helpers into a 4,485-line .circleci/config.yml, merging pipeline topology, deployment mechanics, and Slack payloads into one file\n\nThe migration deleted `.circleci/scripts/*.sh` (including its `.shellcheckrc`) and moved that logic inline: config.yml grew 98,987 → 183,244 bytes with 144 `run:` steps, e.g. the \"Notify releases\" job builds a Block Kit JSON heredoc and curls `https://slack.com/api/chat.postMessage` directly inside YAML (`.circleci/config.yml:3438-3472`, bearer-token calls also at lines 4030, 4093, 4153, 4189, 4310, 4347, 4405). Changing a Slack message, an S3 cache-control header, or an ECS restart now means editing a 4.5k-line YAML blob that no linter or test can reach, and the boundary is already inconsistent — `.circleci/scripts/resolve-pr-deploy-email.sh` survived as the lone script. The GitHub side shows the cleaner shape this repo already knows (workflows stay thin, shell logic stays in `.github/scripts/*.sh`); consider keeping non-trivial shell in scripts so the config holds only the job graph. This slows the next CI change but breaks nothing today.",
+                    "_boop": {
+                      "id": "circleci-config-now-carries-shell-and-notification-concerns",
+                      "expert": "mixed-responsibilities",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionCatalogs/optionCatalogService.ts",
+                    "line": 1,
+                    "claim": "optionCatalogService.ts absorbs the deleted sync/ package: one 2,831-line file now owns sync decisions, instance lifecycle, usage remap, diffing, and logging\n\nOn `develop` this file was 210 lines and the sync machinery lived in `packages/services/optionCatalogs/sync/` (11 files: optionCatalogSyncDocSource.ts 1,414 lines, optionCatalogSyncCommon.ts 629, typed SyncContext, per-concern utils); this PR deletes that directory and inlines ~35 private functions into `optionCatalogService.ts` (2,831 lines, +2,721/−100) spanning doc→catalog action decisions (`determineOptionSetAction`), instance detach/reattach lifecycle (`detachExistingOptionSetInstance`, `reattachExistingOptionSetInstance`), join remap collection, cleanup, master-plan template edits, attribute diffing (`diffStudioOptionSetAttributes`, `diffBuilderOptionSetAttributes`), and result logging — while `remapBuilderOptionsUsagesPins.ts`/`...Procure.ts` stay separate, so the module boundary is now inconsistent. These concerns change for different reasons (sync policy vs. instance migration mechanics vs. diff rules), and the deleted `sync/` split is evidence they already diverged once; the next change to any one of them now edits the same 2.8k-line file and re-imports its full closure.",
+                    "_boop": {
+                      "id": "option-catalog-service-re-monolithed",
+                      "expert": "mixed-responsibilities",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionSets/optionSetsService.ts",
+                    "line": 438,
+                    "claim": "New optionSetsService.ts combines catalog CRUD, doc-attachment validation, and catalog promotion (with its own option diffing) in one module\n\nThe new 588-line service layers three concerns: pagination/CRUD helpers (lines 21-106), `attachOptionSetsToStudioDocs` (line 347, permission checks plus nested Prisma create machinery), and `pushToCatalog` (line 438, parent-record resolution, a hand-rolled optionsToCreate/Update/Delete diff, and catalog create/update). `pushToCatalog`'s three-way option diff duplicates territory already covered by `areOptionSetsEqual`/`areOptionsEqual` in `optionCatalogUtils.ts` and the diff helpers in optionCatalogService, so the two option diff implementations will likely drift. Fine at this scale today; consider extracting the push/diff logic if the catalog feature grows.",
+                    "_boop": {
+                      "id": "option-sets-service-mixes-crud-attach-and-catalog-push",
+                      "expert": "mixed-responsibilities",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/studio/inspector/DocBuilderRefInspector.tsx",
+                    "line": 27,
+                    "claim": "DocBuilderRefInspector vs DocBuilderRefsInspector differ by one character but render entirely different UIs\n\nBoth files are added by this range: DocBuilderRefInspector.tsx is the per-entity inspector for a single BUILDER_REF handle (catalog list for one builder), while DocBuilderRefsInspector.tsx is the aggregate \"Option Catalogs\" panel over all builderRefs. At a glance — in imports, in DocEntityInspectorComponents.ts, in a stack trace, or in a PR diff — the singular/plural pair reads as a typo, and a maintainer looking for \"the option catalog panel\" has a ~50% chance of opening the wrong file. A name that carries the distinction in more than one trailing letter (e.g. DocBuilderRefCatalogInspector for the per-handle one) would survive the misread.",
+                    "_boop": {
+                      "id": "naming-docbuilderref-inspector-pair",
+                      "expert": "naming-clarity",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/studio/inspector/DocBuilderRefInspector.tsx",
+                    "line": 72,
+                    "claim": "Same logical ID called docOptionSetId, optionSetId, databaseId, and databaseOptionSetId depending on file\n\nThe doc-side option set identifier is named docOptionSetId on the DB/API side (clientOptionSetSchema in packages/api-types/optionSets/optionSetsResponses.ts:10, ServiceOptionSetInputData in packages/services/optionSets/optionSetTypes.ts) but plain optionSetId on the doc-side ref (packages/building-types/options/optionSetRef.ts) — so the \"doc\" prefix lands on the database-side field, inverting the intuition, and one line in DocBuilderRefInspector.tsx compares both names for the same value: `ref.optionSetId === optionSet.docOptionSetId`. Layer on top that \"the database UUID\" is databaseId in packages/services/studioDocs/docAdapterUtils.ts but databaseOptionSetId on the ref, and the new packages/doc/builderRefCatalog.ts adds an undocumented `docOptionSetIdMap: { [key: string]: string }` with no indication which side is key vs value. Anyone touching the catalog sync paths has to re-derive the identity of these fields from call sites each time; picking one term per layer would remove that tax.",
+                    "_boop": {
+                      "id": "naming-optionset-id-vocabulary",
+                      "expert": "naming-clarity",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/building/entityIntegerSourceImpl.ts",
+                    "line": 81,
+                    "claim": "get* prefix spans pure lookups and mutating allocation in EntityIntegerSource\n\nIn packages/building-generation/building/entityIntegerSourceImpl.ts:81, getBuildingEntityInteger allocates — it can fabricate a GENERATED_ENTITY handle and insert into entityToInteger/integerToEntity via this.allocate — but its \"get\" name promises a lookup, and the sibling getInteger on the same class genuinely is pure. Whether the no-handle call mutates or returns 0 silently depends on the hidden enableGeneratedEntityAllocation flag, so identical call sites (e.g. generateUtil.ts:51 `integerId ?? entityIntegerSource.getBuildingEntityInteger(\"ANALYTIC_BREP\", id)`) behave differently under a state a reader can't see in the name. Renaming to getOrAllocateBuildingEntityInteger (or splitting the flag-gated path out) would make the side effect legible; the stale `\"DocEntityIntegerAllocator: Out of integers\"` assert string in the same class shows a prior rename already left debris here.",
+                    "_boop": {
+                      "id": "naming-getBuildingEntityInteger-allocates",
+                      "expert": "naming-clarity",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/showroom2/options/showroomSort.ts",
+                    "line": 14,
+                    "claim": "a/b in showroomSort mean prev/next sort order but the letters don't say which is which\n\nIn the new lib/components/showroom2/options/showroomSort.ts (line 14 and again in getUpdatedSortOrder), `a` and `b` hold the previous/next neighbors' globalSortOrder, and the meaning flips contextually: in getInsertedSortOrder `a` is entities[i] (the item before the insertion gap) while in getUpdatedSortOrder `a` is entities[i-1]. The comments paper over this by using a/b in the formulas, but prevSortOrder/nextSortOrder would let a reader verify the math instead of reconstructing which neighbor each letter is.",
+                    "_boop": {
+                      "id": "naming-showroomSort-ab",
+                      "expert": "naming-clarity",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/studio/CatalogOptionSetRefUpdater.tsx",
+                    "line": 30,
+                    "claim": "inCatalog prop reads as a predicate but holds an array of doc-reference entities\n\nCatalogOptionSetRefUpdater's only prop, `inCatalog: DocRefEligibleEntity<\"OPTION_SET\">[]` (lib/components/studio/CatalogOptionSetRefUpdater.tsx:30), is shaped like a boolean flag; skimming `catalogOptionSetIds = inCatalog.map(({ id }) => id)` a reader has to backtrack to learn it's a list of OPTION_SET doc refs that have a matching catalog entry awaiting import. Something like catalogCandidates or optionSetRefsInCatalog would signal \"collection of things\" at the call site in DocRefInspector.tsx:452.",
+                    "_boop": {
+                      "id": "naming-inCatalog-list-prop",
+                      "expert": "naming-clarity",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/studio/inspector/DocBuilderRefInspector.tsx",
+                    "line": 96,
+                    "claim": "updatedOptionSets holds catalog matches, not updated sets\n\nInside the Update-all-from-catalog onClick in DocBuilderRefInspector.tsx, `updatedOptionSets` is the catalog-side option sets whose docOptionSetId equals one outdated ref's optionSetId — nothing has been updated yet, and the value can be empty or contain several matches, which the following `if (updatedOptionSets)` then treats uniformly. A name like matchingCatalogOptionSets would not imply a mutation that happens downstream in addOptionSetRefs.",
+                    "_boop": {
+                      "id": "naming-updatedOptionSets-local",
+                      "expert": "naming-clarity",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "apps/collab-worker/src/collabDurableObject.ts",
+                    "claim": "Non-issues (explicitly verified)\n\n(1) `apps/collab-worker/src/collabDurableObject.ts` — despite the reset, the phase-1 DO stays narrow: connection lifecycle, Cognito auth, and handshake only, with session bookkeeping in `SessionManager`, rate limiting in `rateLimiter`, and persistence genuinely deleted rather than stubbed; the doc comment's promised future phases (bootstrap, lease, persistence) are intent, not present-day mixing, so not flagged. (2) `.github/scripts/*` — the GitHub-side release jobs keep the opposite (and consistent) convention of the CircleCI side: workflows invoke standalone `bash .github/scripts/*.sh` helpers, so workflow YAML and shell logic remain cleanly separated there.",
+                    "_boop": {
+                      "id": "non-issues-verified",
+                      "expert": "mixed-responsibilities",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/dxf/import/parseDXF.ts",
+                    "line": 139,
+                    "claim": "Rewritten parseDXFContentInfo scan treats value lines as group-code lines, silently corrupting geometryLayers\n\nThe rewrite swapped develop's strict code/value pair scan (`for i += 2`, `code === \"2\"`) for a bare-content match: `if (line === \"2\") { ... if (currentEntity === \"LAYER\") geometryLayers.push(entityName) }` reads lines[i+1] as a layer name from ANY line whose text is \"2\". In every R2000+ DXF, each LAYER table entry contains `330` (owner handle) whose value is literally \"2\" while currentEntity is still \"LAYER\", so the fast path pushes the following code line \"100\" as a phantom layer before the real name — and color/flag values of \"2\" push more junk (e.g. \"6\", \"62\"). This is silent in the failure sense that matters here: the `if (!geometryAABB2) → full parse` fallback only triggers on missing extents, so files with valid $EXTMIN/$EXTMAX return the polluted layer list from uploadDXF's fileContentInfo. Unable to verify — consumer impact of the corrupted layer list; to confirm, need the callers of DXFContentInfo.geometryLayers downstream of uploadDXF.",
+                    "_boop": {
+                      "id": "dxf-fastpath-bare-line-match-pollutes-layers",
+                      "expert": "silent-fallbacks",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/threePlanSetRendererTools.ts",
+                    "claim": "threePlanSetRendererTools: blank-texture fallback passed as the third argument to loadWithoutRetry — may resolve on progress or never on error\n\nThe new loader wiring is `loadWithoutRetry(url, (loadedTexture) => resolve(loadedTexture), () => resolve(fallback), undefined, fallback)`. three.js's TextureLoader.load signature is (url, onLoad, onProgress, onError), so if loadWithoutRetry mirrors it, the silent fallback fires on the first progress event (yielding a blank material that is correctly not cached, but blank) and the error slot is `undefined`, leaving load failures to only the `.catch` — or hanging the inFlightLoads promise if load() returns a Texture rather than a promise. Unable to verify — the loadWithoutRetry callback contract; to confirm, need the ExtendedTextureLoader.loadWithoutRetry definition (it may legitimately be (url, onLoad, onError, ?, fallbackTexture), in which case this is fine).",
+                    "_boop": {
+                      "id": "texture-fallback-callback-slot",
+                      "expert": "silent-fallbacks",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "apps/collab-worker/src/collabDurableObject.ts",
+                    "line": 81,
+                    "claim": "Non-issue: token-less identity fabrication in CollabDurableObject is correctly gated\n\nAudited the `isIntegrationTest && !token` fallback that fabricates a fixed identity. Distinct from any pre-fix path: it requires ENVIRONMENT === \"local\" AND COLLAB_INTEGRITION_TEST === \"true\" as an exact-string allowlist, matching packages/worker-common/src/env.ts bypass semantics (allowlist, not denylist; exact 'true' only), and a connection presenting a real token still routes through validateCognitoJWT. Harness wiring (spawnCollabWorker --var, .dev.vars.example=false, vitest config=false) keeps it inert elsewhere. Not flagging.",
+                    "_boop": {
+                      "id": "nonissue-collab-integration-test-bypass",
+                      "expert": "silent-fallbacks",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/dxf/import/parseDXF.ts",
+                    "claim": "Non-issue: `|| \"Unitless\"` and no-extents full-parse fallbacks in parseDXFContentInfo are moved code with parity\n\nAudited the `DXF_UNIT_CODES[unitCode] || \"Unitless\"` fallback and the `if (!geometryAABB2) → parseDXFContent` fallback. Both exist verbatim in develop's version, and the new value-line-relative peek offsets (j+1/j+2 for $INSUNITS, j+2/j+4 for $EXTMIN/$EXTMAX) resolve to the same lines as develop's code-line-relative peeks (i+2/i+3, i+3/i+5). Same inputs return the same fallback values; not a re-introduction. The `lastVersion ?? \"0\"` in collabDurableObject.fetch is likewise an unchanged carried-over line. Not flagging.",
+                    "_boop": {
+                      "id": "nonissue-dxf-unit-and-fullparse-fallbacks",
+                      "expert": "silent-fallbacks",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/studioDocs/docAdapterUtils.ts",
+                    "claim": "filterOptionSetsAndRefs results are named as if option sets were partitioned, but validOptionSets is unfiltered and deletedOptionSets holds refs\n\nIn packages/services/studioDocs/docAdapterUtils.ts, `validOptionSets` is just `Object.values(optionSets)` — nothing was filtered into it — while the actual classification loop only sorts optionSetRefs into invalidOptionSetRefs and deletedOptionSets; and `deletedOptionSets` is typed OptionSetRef[] holding refs whose database record *should be* deleted, though the past-tense name reads as \"sets already deleted\". The JSDoc still titles the function `filterOptionSetRefs`, evidence the name has already drifted once. A reader of the call site in docAdapterParse assumes some doc option sets were excluded when none were; renaming to something like unclassifiedRefs / refsToDelete / allDocOptionSets would match what the code does.",
+                    "_boop": {
+                      "id": "naming-filterOptionSetsAndRefs",
+                      "expert": "naming-clarity",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": ".github/scripts/_helpers.sh",
+                    "claim": "Non-issues (explicitly verified)\n\nChecked .github/scripts/_helpers.sh's `get_commit_shas_diff_refs` whose arg-count error still says \"pr_commits expects 2 arguments\": the range's only change to that file is deleting the `# shellcheck shell=bash` header, so the stale error text is pre-existing and not flagged. Also checked the renames test/e2e/suites/estimate → estimates and componentInstancePickHandle.test.ts → componentInstanceIntegerId.test.ts — both make names more accurate, not less; the collab-worker phase-1 files (parseTokenFromSubprotocol, ensureStateRestored, SessionManager) read clearly and are not flagged.",
+                    "_boop": {
+                      "id": "naming-nonissues-verified",
+                      "expert": "naming-clarity",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "apps/collab-worker/src/collabDurableObject.ts",
+                    "claim": "Non-issues (explicitly verified)\n\n(1) `apps/collab-worker/src/collabDurableObject.ts` — despite the reset, the phase-1 DO stays narrow: connection lifecycle, Cognito auth, and handshake only, with session bookkeeping in `SessionManager`, rate limiting in `rateLimiter`, and persistence genuinely deleted rather than stubbed; the doc comment's promised future phases (bootstrap, lease, persistence) are intent, not present-day mixing, so not flagged. (2) `.github/scripts/*` — the GitHub-side release jobs keep the opposite (and consistent) convention of the CircleCI side: workflows invoke standalone `bash .github/scripts/*.sh` helpers, so workflow YAML and shell logic remain cleanly separated there.",
+                    "_boop": {
+                      "id": "non-issues-verified",
+                      "expert": "mixed-responsibilities",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/plans/threePlanSetRendererTools.ts",
+                    "claim": "threePlanSetRendererTools: blank-texture fallback passed as the third argument to loadWithoutRetry — may resolve on progress or never on error\n\nThe new loader wiring is `loadWithoutRetry(url, (loadedTexture) => resolve(loadedTexture), () => resolve(fallback), undefined, fallback)`. three.js's TextureLoader.load signature is (url, onLoad, onProgress, onError), so if loadWithoutRetry mirrors it, the silent fallback fires on the first progress event (yielding a blank material that is correctly not cached, but blank) and the error slot is `undefined`, leaving load failures to only the `.catch` — or hanging the inFlightLoads promise if load() returns a Texture rather than a promise. Unable to verify — the loadWithoutRetry callback contract; to confirm, need the ExtendedTextureLoader.loadWithoutRetry definition (it may legitimately be (url, onLoad, onError, ?, fallbackTexture), in which case this is fine).",
+                    "_boop": {
+                      "id": "texture-fallback-callback-slot",
+                      "expert": "silent-fallbacks",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/dxf/import/parseDXF.ts",
+                    "claim": "Non-issue: `|| \"Unitless\"` and no-extents full-parse fallbacks in parseDXFContentInfo are moved code with parity\n\nAudited the `DXF_UNIT_CODES[unitCode] || \"Unitless\"` fallback and the `if (!geometryAABB2) → parseDXFContent` fallback. Both exist verbatim in develop's version, and the new value-line-relative peek offsets (j+1/j+2 for $INSUNITS, j+2/j+4 for $EXTMIN/$EXTMAX) resolve to the same lines as develop's code-line-relative peeks (i+2/i+3, i+3/i+5). Same inputs return the same fallback values; not a re-introduction. The `lastVersion ?? \"0\"` in collabDurableObject.fetch is likewise an unchanged carried-over line. Not flagging.",
+                    "_boop": {
+                      "id": "nonissue-dxf-unit-and-fullparse-fallbacks",
+                      "expert": "silent-fallbacks",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/studioDocs/docAdapterUtils.ts",
+                    "claim": "filterOptionSetsAndRefs results are named as if option sets were partitioned, but validOptionSets is unfiltered and deletedOptionSets holds refs\n\nIn packages/services/studioDocs/docAdapterUtils.ts, `validOptionSets` is just `Object.values(optionSets)` — nothing was filtered into it — while the actual classification loop only sorts optionSetRefs into invalidOptionSetRefs and deletedOptionSets; and `deletedOptionSets` is typed OptionSetRef[] holding refs whose database record *should be* deleted, though the past-tense name reads as \"sets already deleted\". The JSDoc still titles the function `filterOptionSetRefs`, evidence the name has already drifted once. A reader of the call site in docAdapterParse assumes some doc option sets were excluded when none were; renaming to something like unclassifiedRefs / refsToDelete / allDocOptionSets would match what the code does.",
+                    "_boop": {
+                      "id": "naming-filterOptionSetsAndRefs",
+                      "expert": "naming-clarity",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": ".github/scripts/_helpers.sh",
+                    "claim": "Non-issues (explicitly verified)\n\nChecked .github/scripts/_helpers.sh's `get_commit_shas_diff_refs` whose arg-count error still says \"pr_commits expects 2 arguments\": the range's only change to that file is deleting the `# shellcheck shell=bash` header, so the stale error text is pre-existing and not flagged. Also checked the renames test/e2e/suites/estimate → estimates and componentInstancePickHandle.test.ts → componentInstanceIntegerId.test.ts — both make names more accurate, not less; the collab-worker phase-1 files (parseTokenFromSubprotocol, ensureStateRestored, SessionManager) read clearly and are not flagged.",
+                    "_boop": {
+                      "id": "naming-nonissues-verified",
+                      "expert": "naming-clarity",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "4896c4d6d749a21e09257f592697d3eaefb9c888",
+              "_boopCounts": {
+                "posted": 16,
+                "rejected": 5,
+                "droppedNoPath": 0
+              }
+            },
+            {
+              "card": {
+                "pr": 23492,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "lib/components/studio/inspector/docRefInspector2ConfigTools.ts",
+                    "line": 405,
+                    "claim": "Exported sibling APIs keep the unchecked direct-eligible cast the PR just taught the collect path to distrust\n\n`getDocRefRootEntityTreeFromHandle` (line 405) and `buildDocRefRootEntityTreeNodeFromHandle` (line 426) take the identical `handle: DocRefDirectEligibleEntityHandle` contract that the PR now validates in `getDocRefRootNodeForHandleCollection` (line 529), but still do the bare `as DocRefDirectEligibleEntityNode` cast, so a corrupt indirect-eligible root passed to them builds a tree via `getDocRefDefaultDocEntityNodeTree` (which doesn't throw or validate) instead of being skipped like the collect path. Both exports currently have no production callers, so this is latent; but their docstrings invite wiring to 'e.g. CDM updates' with persisted roots — the same corrupt population the PR is working around until the SDO-6298 repair lands. Consider routing both through the validated helper (e.g. export `getDocRefRootNodeForHandleCollection` or factor the `isDocRefDirectEligibleNode` check into a shared resolve step) so all entry points with this contract skip corrupt roots identically.",
+                    "_boop": {
+                      "id": "api-guard-asymmetry-exported-tree-builders",
+                      "expert": "api-surface",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/studio/entityRefSourceTools.ts",
+                    "line": 175,
+                    "claim": "New Sentry signal fires per update cycle with no doc identity, so it cannot answer \"how many docs still carry bad roots\"\n\nThe event at lib/studio/entityRefSourceTools.ts:175 carries only hash samples and counts — no docRefId/docId (the function doesn't receive one), so every affected doc produces byte-identical events and Sentry's event count for the single grouped issue measures update frequency, not distinct docs, which is the stated purpose in the code comment. Volume also double-fires per CDM update: once in the update thunk (lib/components/studio/asyncEditorActions.ts:423) and again unconditionally in the UPDATE_DOC_REF_ENTITY_REF_SOURCES reducer even when precomputed sources are supplied (lib/studio/editorMutableDocRefReducer.ts:281 runs before the `action.precomputedEntityRefSources ??` fallback at line 290). Both call sites have the docRef handle in scope, so passing it in and adding it to `extra`/`tags` would make the count collapsible to distinct docs.",
+                    "_boop": {
+                      "id": "sentry-sizing-signal-lacks-doc-identity",
+                      "expert": "scenario-walk",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/studio/inspector/docRefInspector2ConfigTools.ts",
+                    "line": 400,
+                    "claim": "getDocRefRootEntityTreeFromHandle keeps the same unvalidated direct-eligible cast the collect walk just fixed\n\nlib/components/studio/inspector/docRefInspector2ConfigTools.ts:400 (cast ~line 403) still does `DocEntityNodeRegistry.getNode(doc, handle) as DocRefDirectEligibleEntityNode` with no `isDocRefDirectEligibleNode` check, so a corrupt root routed through `buildDocRefRootEntityTreeNodeFromHandle` builds a DIRECT_ENTITY tree node wrapping an indirect node instead of skipping it. Repo-wide grep shows no production callers today (only test/unit/studio/docRefInspector2ConfigTools.test.ts:95), so nothing is reachable now — but its docstring names \"CDM updates\" as the intended use, and live corrupt docs exist while SDO-6298 is outstanding, so the same guard will be needed the moment a real caller wires roots into it.",
+                    "_boop": {
+                      "id": "sibling-root-handle-path-still-unvalidated",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/studio/docRefInspector2ConfigTools.test.ts",
+                    "line": 911,
+                    "claim": "Scoping test asserts the annotation is NOT collected, so it cannot verify its own 'still collected as a dependency' claim\n\nThe test \"collectRequiredDocRefNodeHandles* still expand valid roots that depend on an annotation\" never builds its named scenario: `annotation-sibling-annotation-id` is added to the doc as a standalone entity with no dependency edge from the settings-set root, and the expected output (lines 911-914) lists only the settings-set and settings ids — so a passing run proves the annotation is absent from the closure, the opposite of the comment's claim that \"an annotation reachable as a dependency of a legitimate root is still collected, which is why dropping the self-root loses no entityRefs.\" The underlying code behavior is plausibly correct (`collectFromIndirectNode` pushes indirect-eligible dependencies), but this fixture is mis-shaped: it looks like regression coverage for the skip being root-scoped and verifies nothing of the kind. To make it real, the fixture must wire the annotation into the settings-set's dependency closure and assert `annotation-sibling-annotation-id` appears in the collected pairs. (Jest could not be executed in this checkout — node_modules absent, `yarn install` fails offline — so this rests on the fixture/assertion logic, which is visible in the diff.)\n\n(severity revised by challenge pass: blocking → follow-up — The test genuinely asserts the opposite of its comment's claim so it verifies nothing about the intended scenario, but it is a test-quality gap on a hypothetical input, not a merge-blocking production defect.)",
+                    "_boop": {
+                      "id": "mis-shaped-annotation-sibling-scoping-test",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/components/studio/inspector/docRefInspector2ConfigTools.ts",
+                    "line": 465,
+                    "claim": "Tree-based collection path still throws \"Invalid node type with id\" on the same corrupt root, with no test for that input\n\nThe PR guards and tests only the handle-based collectors and the `includedBy` filter, but the sibling tree-based path — `getDocRefRootEntityTreeFromHandle` (no indirect-eligibility check, unlike `getDocRefRootNodeForHandleCollection`) feeding `collectRequiredDocRefNodeHandlesFromRootEntityTree`, which throws \"Invalid node type with id\" at docRefInspector2ConfigTools.ts:465 — would crash on the exact corrupt ANNOTATION root from SDO-6298, and no test covers it. A repo-wide grep finds no production callers despite the docstring's \"e.g. CDM updates\" claim, so the crash is likely dormant today, but if any caller is wired up later the reported failure mode returns unguarded and untested. Unable to verify the caller inventory beyond grep — to confirm, search all workspaces (including build outputs and dynamic imports) for `buildDocRefRootEntityTreeNodeFromHandle` / `collectRequiredDocRefNodeHandlesFromRootEntityTree` before deciding to guard-plus-test or delete.",
+                    "_boop": {
+                      "id": "tree-collector-path-unguarded-and-untested",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/studio/entityRefSourceTools.test.ts",
+                    "line": 107,
+                    "claim": "Non-issues (explicitly verified): corrupt-root collector fixture is ticket-faithful; Sentry block is well-shaped\n\nThe new corrupt-root collector test is ticket-faithful, not a synthetic stand-in: it builds a real ANNOTATION mock (ANNOTATION confirmed indirect-eligible at packages/building-types/entities/docRefIndirectEligibleEntities.ts:18), asserts `isDocRefDirectEligibleHandle` is false before the cast that mirrors the persisted type lie, and on pre-fix code that input reaches the `Invalid node type with id` throw at docRefInspector2ConfigTools.ts:766/868 — so it is a true regression test for both sync and async paths. Likewise the `getIncludedBysFromEntityRefSources` block covers the clean path (no console.error/Sentry), the stable-message grouping contract, cross-source dedup of a shared bad root, and the all-roots-ineligible empty case; the hand-built source-set fixture with its commented cast matches the described on-disk corruption shape. Not flagging either.",
+                    "_boop": {
+                      "id": "nonissues-verified-fixtures",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "acbba7ea0eba73641d91a17347a8007a0c723025",
+              "_boopCounts": {
+                "posted": 8,
+                "rejected": 2,
+                "droppedNoPath": 4
+              }
+            },
+            {
+              "card": {
+                "pr": 23506,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "packages/services/optionCatalogs/migrations/repair/deduplicateBuilderOptionSets.ts",
+                    "line": 875,
+                    "claim": "Backfill-ambiguity warning labels the keeper by a raw id that is a set id for set collisions but an option id for option collisions, with nothing distinguishing them\n\nWalking the ambiguity path's user-visible output: both resolve calls feed into the single `collectBackfillAmbiguitySkips` template `Keeper ${ambiguity.keeperId}: duplicate sets ...` (deduplicateBuilderOptionSets.ts:875), where `keeperId` is a keeper BOS id for set-override ambiguities but a keeper builder-option id for option-override ambiguities. An operator doing the manual reconciliation this warning exists to trigger gets an unlabeled id in one of two different tables (and the scope label in the same message uses encoded ids while the set/option ids are raw), so the first triage step is guessing which table to query. Consider prefixing with `keeper set` vs `keeper option` (the set id is recoverable via `keeperSetIdByKeeperOptionId` at this point in the function).",
+                    "_boop": {
+                      "id": "scenario-walk-ambiguity-warning-keeper-id-polysemous",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionCatalogs/migrations/repair/deduplicateBuilderOptionSets.ts",
+                    "line": 852,
+                    "claim": "`isMasterPlanReachableInGroup` gives `keeperId` two meanings; correctness rests on a `?? keeperId` fallback and a `?? true` default\n\nIn every trace I ran, the dual-keying holds: option groups key `keeperId` by keeper option id, resolved through `keeperSetIdByKeeperOptionId` (built from kept sets' options, which is exactly where `optionIdRemap` values come from), and set groups hit the `?? keeperId` fallback. But if the lookup ever misses for an option group (e.g. a keeper set missing from the remap-phase hydration), `groupMasterPlanIdsByKeeperId.get(...)` returns undefined and the `?? true` silently degrades to \"always ambiguous\" — over-skipping, never data loss, so the failure mode is safe but invisible. Worth a comment or an assert on the lookup so the dual semantics don't rot when a third call site appears; no behavior change needed today.",
+                    "_boop": {
+                      "id": "scenario-walk-keeperid-dual-meaning-fallback",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionCatalogs/migrations/repair/deduplicateBuilderOptionSets.ts",
+                    "line": 903,
+                    "claim": "Cross-scope invariant 'skipped sets contribute no backfill winners' has no test\n\nThe winner-queueing guard `dupeSetIdsToSkipFromBackfillAmbiguity.has(winner.dupeSetId)` (packages/services/optionCatalogs/migrations/repair/deduplicateBuilderOptionSets.ts:903 and :913) encodes the coupled invariant stated in the master-plan-links comment — keeper-keyed queues contain work only for sets still in `setIdRemap` — but every one of the eight new db tests gives each duplicate exactly one override, so no test creates a set that loses an ambiguity on one scope AND wins a backfill on another. If that guard regressed, a skipped (still-live) set's override would be remapped onto the keeper while the set survives undeleted, producing a phantom override, and nothing in the suite would fail. Suggested approach: one test where duplicateA holds both an ambiguous colliding override on scope X and a sole-candidate override on scope Y, asserting the scope-Y override is not remapped to the keeper.",
+                    "_boop": {
+                      "id": "composition-ambiguity-plus-winner-same-set-untested",
+                      "expert": "composition-tests",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionCatalogs/migrations/catalogMigrationServiceUtils.ts",
+                    "line": 221,
+                    "claim": "Most likely real-world collision shape — identical backfill candidates — is untested and its skip outcome unpinned\n\nAll new collision tests give the two candidates distinct payloads (\"from-duplicate-a\"/\"from-duplicate-b\"), but real duplicates are copies, so the common shape is two byte-identical overrides colliding on a keeper-absent scope — and today that lands in `ambiguities.push` (packages/services/optionCatalogs/migrations/catalogMigrationServiceUtils.ts:221), skipping both sets for manual reconciliation even though either choice is lossless. No test pins whether that over-conservatism is intended, so a future relaxation (or an accidental auto-merge of ambiguous data) would be invisible to the suite. Unable to verify — whether the pre-existing \"processes duplicate sets with identical scope-conflicting overrides\" test (deduplicateBuilderOptionSets.db.test.ts:879) covers the dupe-vs-dupe identical backfill case or only the keeper-vs-dupe divergence path. To confirm, need that test's body or a green run of the suite (the checkout here lacks @swc/jest, so jest could not execute).",
+                    "_boop": {
+                      "id": "composition-identical-candidates-path-unpinned",
+                      "expert": "composition-tests",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionCatalogs/migrations/repair/deduplicateBuilderOptionSets.ts",
+                    "claim": "End-to-end traces of the new resolver held up; no blocking findings from the walk\n\nTraced end-to-end: (1) the ticket scenario (two dupes, same uncovered scope, one linked to the override's master plan) — sole-reachable wins, loser cascade-deletes, output matches the new tests; (2) cross-scope interaction where dupe A loses an ambiguous scope but wins a sole-candidate scope — the `dupeSetIdsToSkipFromBackfillAmbiguity` guard on both winner loops (lines ~903, ~913) drops A's surviving-scope backfill and A survives whole, no partial remap; (3) ambiguity skips interacting with optimistic merge — `finalizeOptimisticMergeTuples` filters already-queued value-merge tuples by `scheduledDeleteDuplicateIds` after the skip, so no phantom merge onto a keeper for a dupe that was pulled out; (4) resumability — skipped sets persist via `scan.skippedBuilderOptionSetIds`, are filtered from rescan, and a fresh no-priorResult run re-detects and re-warns; partial-apply resumes re-run idempotent `updateMany` remaps. Deliberately not flagged: the reachable-blank-filled-beats-unreachable-data outcome (asserted by the test at deduplicateBuilderOptionSets.db.test.ts:608 with a link to the review thread — sanctioned product decision) and the arbitrary `candidates[0]` pick for provably-dead scopes (test at line 650 asserts the winner is unspecified).",
+                    "_boop": {
+                      "id": "scenario-walk-nonissues-verified",
+                      "expert": "scenario-walk",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionCatalogs/migrations/repair/deduplicateBuilderOptionSets.ts",
+                    "line": 902,
+                    "claim": "Backfill winner-skip guard (lines 902/912) has zero coverage — deleting it would not turn any test red\n\nThe queue loops guard winners with `if (dupeSetIdsToSkipFromBackfillAmbiguity.has(winner.dupeSetId)) continue;` (deduplicateBuilderOptionSets.ts:902 for option overrides, :912 for set overrides), but none of the eight new fixtures builds the scenario the guard exists for: a duplicate set that is the sole/sole-reachable backfill candidate on one scope while also being an ambiguity participant on another scope. This is a realistic shape (a dupe set routinely carries overrides at several scopes), and the guard is load-bearing — winners are computed from groups collected before the ambiguity skip removes the set from `setIdRemap`, so without the guard the skipped set's override is silently remapped onto the keeper while the set stays alive. Missing gap with a destructive-migration failure mode (an override is reparented off a set the run explicitly decided not to touch); a two-override dupe fixture would pin it.\n\n(severity revised by challenge pass: blocking → follow-up — Same real gap as composition-ambiguity-plus-winner-same-set-untested (guard at 902/912 untested), but a missing test that the author can dispute as follow-up work does not block merge; blocking is inflated.)",
+                    "_boop": {
+                      "id": "tgt-backfill-winner-skip-guard-untested",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionCatalogs/migrations/deduplicateBuilderOptionSets.db.test.ts",
+                    "line": 767,
+                    "claim": "Sibling-duplicate-provides-reachability variant of the dead-scope rule is untested; only the keeper-linked variant (test at :767) is covered\n\nThe resolver's doc comment (catalogMigrationServiceUtils.ts:186-190) and the repair comment at deduplicateBuilderOptionSets.ts:810-812 justify the zero-reachable resolution by distinguishing a provably-dead scope from one that 'will still go live via a sibling's master plan link', but the only fixture for the live-via-someone-else branch is 'skips both duplicate sets when neither is linked to the master plan but the keeper itself is' (deduplicateBuilderOptionSets.db.test.ts:767), which exercises only the keeper-seeding path. The sibling variant flows through the dupe-links seeding loop at deduplicateBuilderOptionSets.ts:820-826, where the sibling's link is also remapped onto the keeper post-merge; if that loop regressed or was dropped, all eight new tests stay green while the dead-scope rule starts auto-merging scopes that are about to go live. Missing gap — needs a three-set fixture (two colliding unlinked dupes plus a sibling linked to the master plan).",
+                    "_boop": {
+                      "id": "tgt-sibling-linked-reachability-untested",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionCatalogs/migrations/deduplicateBuilderOptionSets.db.test.ts",
+                    "line": 1216,
+                    "claim": "No resume/priorResult test includes a backfill-ambiguity skip, so the skip's interaction with resume filtering is unpinned\n\nThe three existing resume tests (:1197, :1216, :1281) never build a backfill collision, so there is no fixture proving that a set skipped for ambiguity in run 1 stays skipped on resume (it relies on the skip having removed the set from both `skippedSetIds` and `setIdRemap` before serialization at deduplicateBuilderOptionSets.ts:942-957). Missing gap; the current ordering looks correct by inspection, so this is only worth adding if the resume path gets touched again.",
+                    "_boop": {
+                      "id": "tgt-resume-with-ambiguity-skips-untested",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/optionCatalogs/migrations/repair/deduplicateBuilderOptionSets.ts",
+                    "claim": "End-to-end traces of the new resolver held up; no blocking findings from the walk\n\nTraced end-to-end: (1) the ticket scenario (two dupes, same uncovered scope, one linked to the override's master plan) — sole-reachable wins, loser cascade-deletes, output matches the new tests; (2) cross-scope interaction where dupe A loses an ambiguous scope but wins a sole-candidate scope — the `dupeSetIdsToSkipFromBackfillAmbiguity` guard on both winner loops (lines ~903, ~913) drops A's surviving-scope backfill and A survives whole, no partial remap; (3) ambiguity skips interacting with optimistic merge — `finalizeOptimisticMergeTuples` filters already-queued value-merge tuples by `scheduledDeleteDuplicateIds` after the skip, so no phantom merge onto a keeper for a dupe that was pulled out; (4) resumability — skipped sets persist via `scan.skippedBuilderOptionSetIds`, are filtered from rescan, and a fresh no-priorResult run re-detects and re-warns; partial-apply resumes re-run idempotent `updateMany` remaps. Deliberately not flagged: the reachable-blank-filled-beats-unreachable-data outcome (asserted by the test at deduplicateBuilderOptionSets.db.test.ts:608 with a link to the review thread — sanctioned product decision) and the arbitrary `candidates[0]` pick for provably-dead scopes (test at line 650 asserts the winner is unspecified).",
+                    "_boop": {
+                      "id": "scenario-walk-nonissues-verified",
+                      "expert": "scenario-walk",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "362370cefb8e08074dc42b6a0a42415d478f21b8",
+              "_boopCounts": {
+                "posted": 9,
+                "rejected": 2,
+                "droppedNoPath": 2
+              }
+            },
+            {
+              "card": {
+                "pr": 23514,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "packages/gfx/HighlightDataTexture.ts",
+                    "line": 19,
+                    "claim": "New 512-wide highlight texture is only tested CPU-side; the shader's id→UV math must also know the new width\n\nWalked the highlight output path: the PR raises HIGHLIGHT_TEX_WIDTH 256→512 (packages/gfx/HighlightDataTexture.ts:19) and adds a test, but the test writes the CPU Uint8Array directly (test/unit/gfx/gpuPicking.test.ts, \"addresses the highest picking id\" case) and never exercises the GLSL that samples the texture. That shader must compute the lookup UV as id/W; if it hardcodes 256.0 (plausible pre-PR, when the width never changed), then after this PR id 5 resolves to pixel (5.5/256)*512 ≈ 11 — every highlight below id 256 lands on the wrong pixel, and the added test cannot catch it because it bypasses the texture sampling entirely. Unable to verify — the highlight shader (wherever the id→UV math lives) wasn't inspected. To confirm, grep the GLSL for 256 / HIGHLIGHT_TEX_WIDTH and check how the width reaches the shader.",
+                    "_boop": {
+                      "id": "scenario-walk-highlight-shader-width",
+                      "expert": "scenario-walk",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/gfx/pickIdRegistry.ts",
+                    "line": 10,
+                    "claim": "Pick ids are allocated in emit order, which is nondeterministic under Promise.all stage execution — id-keyed state won't survive a rebuild\n\nTraced a rebuild: renderInternal runs the stages of a phase concurrently (buildingRenderer.ts, `promises.push(evalRenderStage(...))` + `await Promise.all(promises)`), so the order in which THREEGeometryCollector.emit interns handles varies run to run, and after clear()/reset() the same entity can get a different id than it had before. The module doc's claim is scoped correctly (\"for a given emission order\"), and today nothing user-visible breaks because the legacy generation-time integerId still reaches the GPU. But the moment the interned id becomes the emitted id (this PR's stated end state), any id-keyed state that survives a scene rebuild — e.g. sceneState.highlightDataTexture, which lives outside the registry and outside this reset — silently re-points at a different entity. Worth an explicit plan for re-applying selection/highlight state from handles rather than ids when that switch happens.\n\n(severity revised by challenge pass: follow-up → info — The finding itself concedes the module doc scopes the guarantee to a given emission order and nothing user-visible breaks today; nondeterministic ids across rebuilds are documented behavior, not a defect to fix soon.)",
+                    "_boop": {
+                      "id": "scenario-walk-emit-order-id-instability",
+                      "expert": "scenario-walk",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/render/RenderContext.ts",
+                    "line": 46,
+                    "claim": "THREEViewerBase.clear() empties the scene without resetting the registry, so the documented lifetime invariant only holds on BuildingRenderer.clear paths\n\nRenderContext.ts:46 documents \"its lifetime matches the scene contents, so it is reset when the renderer clears the scene\", but packages/gfx/THREEViewerBase.ts:787-789 calls scene.clear(false) directly, removing the geometry while leaving nextId and idByHash intact. I traced BuildingRenderer's own paths (pipeline change, viewer/services/scene change, screenshotOfBuilding) and all reset correctly, so I could not build a failing scenario today; the residual risk is capacity growth across viewer.clear() cycles — ids are never reused until a BuildingRenderer.clear happens, and after enough rebuilds internUnmemoized's HIGHLIGHT_ID_CAPACITY guard starts returning OCCLUDER (silent in production, since console.assert doesn't throw). Unable to verify — whether any shipped flow calls viewer.clear() outside a subsequent BuildingRenderer render. To confirm, grep callers of THREEViewerBase.clear.",
+                    "_boop": {
+                      "id": "scenario-walk-viewer-clear-bypasses-reset",
+                      "expert": "scenario-walk",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/geometry/buildingGeometry.ts",
+                    "line": 477,
+                    "claim": "reportedPickHandleMismatches dedupe set is module-level, never cleared, and suppresses re-detection after the condition is fixed\n\nlib/house/geometry/buildingGeometry.ts:477 keeps mismatch keys in a module-level Set with no reset, so once a pickHash|pipelineHash pair is reported it is silenced for the whole page session — including across the scene rebuilds where a reset registry would legitimately re-expose the disagreement — and the set grows unboundedly in dev. Dev-only (legacyPickHandleForId is undefined in production so the path is unreachable there), so this is a debugging-fidelity nit, but clearing it in the same place the registry resets would keep the dev signal per-scene like everything else.",
+                    "_boop": {
+                      "id": "scenario-walk-mismatch-dedupe-set-never-cleared",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/gfx/pickIdRegistry.ts",
+                    "line": 158,
+                    "claim": "Registry capacity guard is coupled to the highlight-texture ceiling; the GPU picking encoder's 2^18 ceiling exists only as a re-derived test constant\n\npickIdRegistry.ts:158 caps allocation at HIGHLIGHT_ID_CAPACITY, and the new test pins texture ≥ picking with a locally re-derived `PICKING_ID_CAPACITY = 2 ** 18` (test/unit/gfx/gpuPicking.test.ts:6) — the encoder's ceiling is otherwise implicit in the `& 63` bit packing in gpuPicking.ts encodeIdToVec4. If the encoder packing ever shrinks (e.g. 5 bits/channel → 2^15), the texture-comparison test still passes and the registry keeps handing out ids the encoder silently aliases (id ≥ 2^18 encodes as id 0), reproducing exactly the silent-failure mode this PR's own comment warns about, just on the other ceiling. Exporting a PICKING_ID_CAPACITY from gpuPicking.ts and capping the registry on min(both ceilings) would put the invariant in code instead of author memory.",
+                    "_boop": {
+                      "id": "pickid-registry-cap-tracks-texture-not-encoder",
+                      "expert": "coupled-invariants",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/render/buildingRenderer.ts",
+                    "line": 104,
+                    "claim": "'reset() only when id-bearing geometry is gone' is enforced by convention at a single call site; other public scene-clear paths never reset the registry\n\npickIdRegistry.reset() is called only from BuildingRenderer.clear() (buildingRenderer.ts:104), but scene content can also be cleared via THREEViewerBase.clear() (packages/gfx/THREEViewerBase.ts:788, `this.scene.clear(false)`) and the public THREEViewerScene.clear(), none of which touch the registry. Today the failure direction is benign (stale handleFor/existingId entries and monotonic id growth that eventually hits the capacity guard and returns INTEGER_ID_OCCLUDER for new geometry), and the dangerous direction — reset while pick-id geometry survives — is avoided only because nothing else calls reset(). Unable to verify — whether any caller rebuilds building geometry through THREEViewerBase.clear() or whether pick-id-bearing rows can land in scene.staticContent, which survives clear(clearStaticContent=false) while the registry is reset; to confirm, enumerate callers of THREEViewerBase.clear and what render stages add to staticContent.",
+                    "_boop": {
+                      "id": "pickid-reset-paired-only-at-one-clear-site",
+                      "expert": "coupled-invariants",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "lib/house/render/buildingRenderer.ts",
+                    "line": 161,
+                    "claim": "Selectability policy is computed in entityIntegerSource and mirrored into PickIdRegistry by a per-render copy, and the dev mismatch bridge deliberately cannot see divergence\n\nbuildingRenderer.ts:161-162 copies getSelectableWhitelist()/getEnableGeneratedEntityAllocation() from the eager source into the registry at render start, but registerPickHandle's dev cross-check skips `pipelineId === INTEGER_ID_TRANSPARENT` and `INTEGER_ID_OCCLUDER` (lib/house/geometry/buildingGeometry.ts:465-468), which is precisely where a registry-vs-source verdict disagreement for non-selectable handles would surface — so the two allocators can drift with no signal on either path. It holds today because the sync happens before emission and nothing mutates the sets in place, but once `integerId` is retired the legacy cross-check disappears and this assignment becomes the only definition; a dev-mode parity assert (intern result vs entityIntegerSource.getInteger for emitted rows) would keep the transition honest.",
+                    "_boop": {
+                      "id": "pickid-policy-mirror-has-no-parity-check",
+                      "expert": "coupled-invariants",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/gfx/pickIdRegistry.ts",
+                    "line": 100,
+                    "claim": "Policy setters invalidate the memo only on reference inequality, so an in-place mutation of the passed whitelist Set leaves stale memoized verdicts\n\nsetSelectableWhitelist/setAllocateGeneratedEntities early-return when the Set reference (or boolean) is unchanged (pickIdRegistry.ts:101-103), but the memo cache's verdicts depend on the Set's *contents*; a caller that does getSelectableWhitelist().add(...) would keep serving pre-mutation intern results for handle objects already in the WeakMap. No in-repo caller mutates the Set today (only defaultEditor.ts:55 touches the allocation flag, and nothing sets a whitelist), so this is inert — accepting ReadonlySet<string> or documenting the no-mutation contract would close it cheaply.",
+                    "_boop": {
+                      "id": "pickid-memo-invalidation-by-set-reference",
+                      "expert": "coupled-invariants",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/unit/gfx/pickIdRegistry.test.ts",
+                    "line": 93,
+                    "claim": "Policy-change tests never exercise the memo path — deleting both `this.memo = new WeakMap()` invalidation lines leaves the suite green\n\nWeak-boundary: every policy-change test (\"makes handles outside the whitelist transparent\", \"goes transparent... when allocation is on\", etc.) runs against a registry built fresh in beforeEach, so the invalidation swaps in `setSelectableWhitelist` and `setAllocateGeneratedEntities` (packages/gfx/pickIdRegistry.ts:105 and :118) are never behaviorally loaded — the one test that interns before a policy flip (\"leaves ids already handed out alone\", test/unit/gfx/pickIdRegistry.test.ts:93) expects the same id either way because `idByHash` still holds it. Remove both memo swaps and all 149 test lines still pass, yet the shipped regression is real: the registry persists across render passes (BuildingRenderer owns one instance), so a handle memoized as INTEGER_ID_TRANSPARENT under one view's whitelist keeps that sentinel after `setSelectableWhitelist(undefined)` on a view change. Add the sequence no test covers: intern BLOCK_1 under whitelist [\"LEVEL\"] → TRANSPARENT, then clear the whitelist and intern the same handle again → expect a real id > 0 (fails today if the memo swap is removed, and symmetrically for setAllocateGeneratedEntities with GENERATED_WALL: OCCLUDER then allocated).\n\n(severity revised by challenge pass: blocking → follow-up — The gap is real — the memo-invalidation lines are never behaviorally loaded — but a missing unit test that requires a mutation test to prove does not block merge; the shipped tests still pin the corrected behavior, so follow-up.)",
+                    "_boop": {
+                      "id": "testgap-memo-invalidation-weak-boundary",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/building/entityIntegerSourceImpl.ts",
+                    "line": 38,
+                    "claim": "Raising HIGHLIGHT_TEX_WIDTH breaks the legacy allocator's stated coupling between its 65,535-id queue and the texture capacity\n\nentityIntegerSourceImpl.ts still allocates from rangeBetween(1, 65535) with a comment saying the limit is 'purposely limited by the capacity in HighlightDataTexture', which this PR changed from 65,536 to 262,144 — the two coexisting allocators now have different ceilings, and at legacy exhaustion the dev bridge sees pipelineId === INTEGER_ID_OCCLUDER and silently skips the mismatch check. Behavior matches legacy (the baked integerId still wins on GPU), but the stale comment invites someone to 'fix' the queue to the new capacity mid-transition; updating the comment or pointing both ceilings at shared constants would keep the transition window legible.",
+                    "_boop": {
+                      "id": "pickid-legacy-allocator-ceiling-comment-now-false",
+                      "expert": "coupled-invariants",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "cd24edd4dfc7ddc7c1877e74ec95e842e5d0327a",
+              "_boopCounts": {
+                "posted": 14,
+                "rejected": 6,
+                "droppedNoPath": 10
+              }
+            },
+            {
+              "card": {
+                "pr": 23520,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "packages/services/plans/planService.ts",
+                    "line": 1966,
+                    "claim": "No-op split guard (customerIdentityDiffers) measures different fields than the in-place write below it — omitted email still clears the shared customer\n\nThe new guard at packages/services/plans/planService.ts:1966 certifies \"only when something's actually changing\" using customerIdentityDiffers, which is built on buildCustomerIdentityUpdateData's absent-field-means-leave-alone semantics (packages/services/customers/customerService.ts:107-121). But the legacy rewrite it gates (the `customer: { connect, update }` block, email line ~2157 in updateHomePlan) uses `email: customerInfo?.email?.trim() || null`, which coerces an omitted email to null. So when plans A and B share customer C (stored email set) and a client resubmits `{ name, phone }` with no email, the guard sees no diff, skips the split, and the nested update wipes C's email for plan B too — the exact in-place-edit hazard the comment says the guard prevents. The pairing is enforced only by author memory: the contract flow writes identity via buildCustomerIdentityUpdateData (homePlanContractService.ts:440), where the predicate and the write do agree, so only planService has the mismatch. To confirm/catch it, the new \"resubmit unchanged\" db test (planService.db.test.ts) needs a variant where the shared customer has a stored email and the resubmit omits it.",
+                    "_boop": {
+                      "id": "ci-guard-predicate-email-wipe",
+                      "expert": "coupled-invariants",
+                      "severity": "blocking",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/homePlanContracts/homePlanContractService.ts",
+                    "line": 335,
+                    "claim": "Split creates a customer under different minimum-identity rules in the two flows\n\nWhen the split fires, updateHomePlan always creates a customer for any truthy customerInfo (`customerInfo && !customerId` → nested create at ~line 2169, even if only externalId was submitted, yielding a row with no name/email), while updateHomePlanContract's split falls through to a create gated on `customerInfo.email || customerInfo.name || customerInfo.phone` (~line 335), so an externalId-only edit splits in one flow and silently no-ops in the other. Edge-input divergence, but it's the same semantic operation implemented twice with no shared constant; worth consolidating on one create predicate.",
+                    "_boop": {
+                      "id": "ci-split-fallback-divergence",
+                      "expert": "coupled-invariants",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/models/customers/customerModel.ts",
+                    "line": 79,
+                    "claim": "Non-Issues (explicitly verified)\n\n1) isLinkedToOtherHomePlans' exclusion granularity is correct for both callers: HomePlanContract.homePlanId is non-nullable and `@@unique([homePlanId, customerId])` (prisma/models/plans.prisma:159) makes two contracts on one plan sharing a customer impossible, so excluding by home plan matches each call site's edit scope (the docstring's two-contracts example is schema-impossible but harmless). 2) The `existingCustomFields = matchedCustomer && customerId ? ... : null` gating was traced across all four matchedCustomer states (null/undefined/matched-current/matched-other) against both the connect+update and create branches: merged custom fields only ever land on the customer whose fields were merged, including the split path, so the head commit's added comment is accurate. 3) The removed `!!currentCustomer` is safe at runtime since editsCurrentCustomer begins with `currentCustomer !== undefined` on const locals.",
+                    "_boop": {
+                      "id": "ci-non-issues-verified",
+                      "expert": "coupled-invariants",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/plans/planService.db.test.ts",
+                    "line": 2341,
+                    "claim": "Missing test: the split-off customer's custom-fields freshness (the behavior the new planService comment documents) has no coverage\n\nThe comment added at packages/services/plans/planService.ts:1972-1974 documents that when the shared-customer split fires, `existingCustomFields` is null so the new customer starts fresh rather than inheriting the shared customer's customFields — behavior that only differs from the old `matchedCustomer ? matchedCustomer.customFields : null` when the shared customer HAS customFields and the update passes customerCustomFields. Neither new db test sets customerCustomFields or reads back the new customer's customFields, so reverting the `&& customerId` guard to a bare `matchedCustomer ?` (which reads exactly like the kind of redundant-null-guard cleanup this PR stream invites) would pass both suites. Category: Missing. Adding a customFields fixture to the existing rename test at packages/services/plans/planService.db.test.ts:2341 (assert the post-split new customer has null/only-submitted customFields while the shared customer keeps theirs) closes it.",
+                    "_boop": {
+                      "id": "testgap-split-customfields-freshness-untested",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/plans/planService.db.test.ts",
+                    "line": 2366,
+                    "claim": "Weak-boundary: both split tests assert the id changed but never read back the new customer's stored identity\n\nIn packages/services/plans/planService.db.test.ts:2366 the rename test asserts `editedA.homePlan.customerId !== sharedCustomerId` but never reads `models.customers.findOne(newId)` to confirm a row exists with the new name; the contract-side twin at packages/services/homePlanContracts/homePlanContractService.db.test.ts:370 likewise stops at `updatedA.customerId !== sharedCustomerId`. The new id comes from `resolveFinalCustomerId(undefined, customerInfo)` minting a fresh UUID (planService.ts:816), so if the new-customer creation ever broke while the id write succeeded, these tests stay green while the plan/contract points at a blank or dangling customer. One extra findOne assertion per test pins the actual outcome of the split.",
+                    "_boop": {
+                      "id": "testgap-split-tests-never-verify-new-customer-row",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/customers/customerService.ts",
+                    "line": 119,
+                    "claim": "Missing test: empty-string-submitted fields now trigger a customer split, and no test pins that edge of customerIdentityDiffers\n\ncustomerIdentityDiffers (packages/services/customers/customerService.ts:~119) compares submitted empty strings against stored values, and buildCustomerIdentityUpdateData treats a submitted empty string as a clear — so submitting `{ name, email: \"\" }` against a shared customer with an email now yields differs=true and splits off a new customer with a blank email instead of clearing the shared record's email in place. That is plausibly the desired post-fix behavior, but no test (db or unit) exercises an empty-string submission through the new predicate, so the semantics are unpinned. Category: Missing; a one-line unit test on customerIdentityDiffers or an extension of the resubmit tests would do.",
+                    "_boop": {
+                      "id": "testgap-identitydiffers-empty-string-edge",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/plans/planService.ts",
+                    "line": 1961,
+                    "claim": "updateHomePlan's split guard only sees the customer exposed by a sole presented contract, so a shared customer linked any other way still gets rewritten in place\n\nTracing updateHomePlan's edit-in-place path: the split guard (planService.ts:1961-1970) requires `currentCustomer` truthy, and `currentCustomer` comes only from `getHomePlanCustomer` (line 1951), which returns the sole presented contract's customer or null. When a plan's linked customer is not surfaced that way — a plan with zero contracts (the state `resolveContractDomainWrites` already flags via Sentry as a data anomaly) or a plan whose only contract is non-presented — `currentCustomer` is undefined, the guard is skipped, matchCustomer still resolves the shared customer by name+phone, and the nested `customer.connect+update` (planService.ts:~2150) rewrites the shared customer's identity exactly as before this PR. Unable to verify how often that state occurs — need `presentedContracts` in packages/models/homePlanContracts/homePlanContractModel.ts and migration/resync behavior to confirm reachability; if it is reachable, the guard should key off the plan's actual linked customer rather than the contract-presented one.",
+                    "_boop": {
+                      "id": "scenario-walk-1-presented-contract-guard-hole",
+                      "expert": "scenario-walk",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/homePlanContracts/homePlanContractService.ts",
+                    "line": 331,
+                    "claim": "Editing only externalId on a shared customer: contract path silently drops the edit, plan path creates a nameless duplicate customer\n\nWhen customerInfo = { externalId } differs on a shared customer, `customerIdentityDiffers` is true and the split fires in both services, but `customerService.customerIdentityDiffers` then no branch in updateHomePlanContract can act: the in-place branch is suppressed by `sharedCurrentCustomer`, and the create fallback (homePlanContractService.ts:~331) requires email/name/phone, so `customerId` stays the shared customer's id and the submitted externalId is silently discarded. In updateHomePlan the same input passes `resolveFinalCustomerId(undefined, customerInfo)` and creates a brand-new customer whose name/email/phone are all null, i.e. a nameless duplicate row that still doesn't carry the externalId onto any existing record. Neither path applies the externalId edit safely; the fix shape is probably either excluding externalId-only submissions from the split or rejecting them explicitly.",
+                    "_boop": {
+                      "id": "scenario-walk-2-externalid-only-shared-edit",
+                      "expert": "scenario-walk",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/models/customers/customerModel.ts",
+                    "line": 79,
+                    "claim": "Two contracts on the same plan sharing a customer: renaming via one contract still rewrites the sibling's customer in place\n\n`isLinkedToOtherHomePlans` deliberately excludes by home plan, not contract (customerModel.ts:79 docstring), so when homePlanContracts is enabled and contracts A and B on the same plan both point at customer C, editing A's customer name takes the in-place branch and rewrites C, which contract B still displays. The docstring marks this as deliberate, but it is the same shared-rewrite hazard the PR fixes across plans, and the new db tests only cover cross-plan sharing — worth a sibling-contract test or a follow-up ticket recording the accepted behavior.",
+                    "_boop": {
+                      "id": "scenario-walk-3-same-plan-sibling-contract-rename",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/services/plans/planService.ts",
+                    "line": 1967,
+                    "claim": "Split decision is a non-transactional check-then-act; a concurrent link between check and write reintroduces the shared rewrite\n\nIn both call sites (planService.ts:1967, homePlanContractService.ts:316) `isLinkedToOtherHomePlans` reads via the reader outside the subsequent write, so a contract or plan linking the same customer in that window still gets its identity rewritten. The split already narrows the pre-existing window substantially and the whole flow is read-modify-write elsewhere, so this is inherent to the approach rather than a defect in this change — noting it so the residual race is a known accepted gap like the concurrent name+phone duplicate already documented in resolvePublicCaptureCustomerId.",
+                    "_boop": {
+                      "id": "scenario-walk-4-split-toctou",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/models/customers/customerModel.ts",
+                    "line": 79,
+                    "claim": "Two contracts on the same plan sharing a customer: renaming via one contract still rewrites the sibling's customer in place\n\n`isLinkedToOtherHomePlans` deliberately excludes by home plan, not contract (customerModel.ts:79 docstring), so when homePlanContracts is enabled and contracts A and B on the same plan both point at customer C, editing A's customer name takes the in-place branch and rewrites C, which contract B still displays. The docstring marks this as deliberate, but it is the same shared-rewrite hazard the PR fixes across plans, and the new db tests only cover cross-plan sharing — worth a sibling-contract test or a follow-up ticket recording the accepted behavior.",
+                    "_boop": {
+                      "id": "scenario-walk-3-same-plan-sibling-contract-rename",
+                      "expert": "scenario-walk",
+                      "severity": "optional",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "cc03f805568185f33c86326ff06f66e77ec54bda",
+              "_boopCounts": {
+                "posted": 10,
+                "rejected": 1,
+                "droppedNoPath": 0
+              }
+            },
+            {
+              "card": {
+                "pr": 23586,
+                "defectsTotal": 0,
+                "defectsCaught": 0,
+                "totalBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtBySeverity": {
+                  "broken": 0,
+                  "should-fix": 0,
+                  "latent-bug": 0,
+                  "nit": 0
+                },
+                "caughtWeight": 0,
+                "totalWeight": 0,
+                "defectMatches": 0,
+                "knownTrapFPs": 0,
+                "defectHits": [],
+                "trapHits": [],
+                "nearMiss": [],
+                "netNew": [
+                  {
+                    "file": "packages/schemas-common/docSchema.ts",
+                    "line": 18702,
+                    "claim": "Non-issues (explicitly verified): consistent with roof/dormer precedent; generated schema provably matches its source\n\nVerified and deliberately not flagged: (1) `slope?: number | Formula` (awningSettings.ts:12) is byte-identical in name and shape to roofSettings.ts:64 and dormerSettings.ts:36, and the schema encoding `union([undef, num, id(\"Formula\")])` (docSchema.ts:18702) matches the four existing instances (5011, 14936, 15576, 15710); (2) docSchema.ts is generated from building-types via tools/genDocSchema.ts → tools/schemas/genSchema.ts, and the roof/dormer outputs prove the widened TS type regenerates exactly the committed line, so there is no hand-edit drift risk; (3) the sole arithmetic consumer, awnings.ts:107-109, already narrows via isFormula and evalFormulas (predating this PR — last touched in #22719), so the widening makes existing consumer code correctly typed rather than breaking it, and numeric defaults (defaultSettings.ts:171, redTreeSettings.ts:23) remain valid. Note: tests could not be executed in this checkout (missing @swc/jest transform), but the new describe block matches the file's conventions and imports the sanctioned formulaNew constructor.",
+                    "_boop": {
+                      "id": "api-surface-nonissues-verified",
+                      "expert": "api-surface",
+                      "severity": "info",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/integration/validateDocSchema.test.ts",
+                    "line": 132,
+                    "claim": "Formula-slope fixture passes with a no-op FK validator, so the committed formula string is never validated\n\nThe fixture `formulaNew(\"2/3\")` (test/integration/validateDocSchema.test.ts:132) is weak-boundary: `FormulaSchema.formula` is `id(\"OptionSetForeignKeyString\")` (docSchema.ts:7448 → fkStrOf([\"OPTION_SET\",\"OPTION\",\"ELEVATION\"]) at 13028), but `assertValidatesSchema` builds `SchemaValidator(DocSchemaLibrary)` with the default FK validator `() => []` (packages/common/data/schemaValidator.ts:150,222), so the test only proves the `{type:\"FORMULA\", formula: string}` shape is admitted — the string content gets no OptionSetForeignKeyString treatment. Since the reported failure was in the awning update path's full-schema validation (which does inject real FK validators), a committed slope-formula string that fails that layer would leave the user-facing bug alive with this test green. Unable to verify — the inspector's committed formula string and the update path's validator wiring are outside this checkout. To confirm, need the slope inspector commit code (likely in the studio app) or a corpus home fixture with a formula slope run through FK-injected validation.",
+                    "_boop": {
+                      "id": "test-gap-shed-awning-formula-slope-fk-vacuous",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "test/integration/validateDocSchema.test.ts",
+                    "line": 12,
+                    "claim": "Missing: no corpus home fixture exercises ShedAwningSettings through production-shaped (FK-injected) validation\n\nThe only validation runs that inject entity-reference/primary-key validators are `runValidatorOnTestCases` over `test/integration/input` and `validateDocSchemaInput` (validateDocSchema.test.ts:12-19), and grep for `AWNING_SETTINGS|awningType` returns nothing in either directory — so a shed awning with a formula slope is never validated end-to-end the way the failing update path does it. The new unit tests are the sole coverage and run with vacuous FK checks (see related finding). Adding a home fixture with a shed awning whose slope is a formula would close the gap between the schema-level green check and the reported scenario.",
+                    "_boop": {
+                      "id": "test-gap-awning-corpus-fixture-missing",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  },
+                  {
+                    "file": "packages/building-generation/elements/awnings.ts",
+                    "line": 109,
+                    "claim": "Missing: the newly-live evalFormulas branch in shed-awning generation has no test\n\nBefore this PR a Formula slope could not pass any SchemaValidator run, so the `evalFormulas(slopeOrig)` branch at packages/building-generation/elements/awnings.ts:109 was effectively dead for validated docs; the schema widening revives it, yet no test file references `shedAwning`/`ShedAwning` generation at all (only validateDocSchema.test.ts matches). `evalFormulas` has its own unit tests, but not at this call site, so a bad interaction (e.g. an unevaluable committed string yielding NaN into `depth * slope` at awnings.ts:161) would ship untested. A generation-level test with `slope: formulaNew(\"2/3\")` pinning the produced height would cover the path this PR unlocks.",
+                    "_boop": {
+                      "id": "test-gap-awning-generation-formula-branch-untested",
+                      "expert": "test-gap-taxonomy",
+                      "severity": "follow-up",
+                      "posted": true
+                    }
+                  }
+                ]
+              },
+              "_boopSha": "86b215e41de5518097eea5a9a825f5ec75311ba5",
+              "_boopCounts": {
+                "posted": 5,
+                "rejected": 4,
+                "droppedNoPath": 5
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

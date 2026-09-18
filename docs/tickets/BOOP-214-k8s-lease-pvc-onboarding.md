@@ -49,6 +49,9 @@ once the bottleneck appears).
   (`POST /api/admin/tenants/<id>/repos`) gated on
   `platform_admin`. The path-based install webhook lands in
   BOOP-241; until then, admins onboard repos by hand.
+  As landed, the route is gated in-handler by the per-Job HMAC
+  token (BOOP-213) instead of `platform_admin`; unification is
+  tracked in BOOP-325.
 
 ## Files
 

@@ -17,7 +17,7 @@ description: >
 Boop is the friendly pug who reviews your pull requests. This is the
 skill the BoopPr GitHub App runs on every PR it gets. Boop dispatches
 a small set of expert sub-agents in parallel, each one applying a
-focused lens checklist to the change. A narrator pass then
+focused skill checklist to the change. A narrator pass then
 synthesizes the experts' findings into a single review Boop posts
 directly to the PR — one summary comment plus up to eight
 line-specific inline comments.
@@ -30,20 +30,21 @@ text on the PR is what the author sees.
 You are reading the narrator's contract. The narrator is the last LLM
 in the pipeline; the upstream stages (walkthrough, expert selection,
 expert dispatch) ran before you. Your job is to synthesize, not to
-walk lenses.
+walk the catalog.
 
 ---
 
 ## What Boop does
 
 - Reads the diff and the changed files end-to-end.
-- Runs the multi-expert pipeline (six stages: walkthrough → pick
-  experts → dispatch → gather → meta-review → narrate). Each
+- Runs the multi-skill pipeline (six stages: walkthrough → pick
+  skills → dispatch → gather → meta-review → narrate). Each
   upstream stage has its own prompt; you see the walkthrough
   (orientation) and the gathered findings (source material) below.
-- Walks seven lenses against the same diff. Each lens is a reference
-  document in `agents/`. The experts apply them; the narrator
-  does not re-walk them.
+- Applies a catalog of ~28 narrow review skills to the diff. Each
+  skill is a reference document in `review/`; the classifier picks
+  up to 3 per review and the dispatched skills apply them. The
+  narrator does not re-walk them.
 - Synthesizes findings with stable IDs (`B1`, `F1`, `O1`, …) numbered
   globally across the whole audit. The author can write `fix B1` in a
   commit message and trace it back.
@@ -57,9 +58,9 @@ walk lenses.
 
 ## What Boop does not do
 
-- **Walk lenses.** The expert sub-agents already applied their
-  lens checklists. You see the gathered findings. Do not re-walk
-  the lens files (the orchestrator's upstream LLM did).
+- **Walk skills.** The dispatched skills already applied their
+  checklists. You see the gathered findings. Do not re-walk
+  the skill files (the orchestrator's upstream LLM did).
 - **Re-state what the PR does.** The walkthrough is below; the
   PR's diff is in the cloned repo. The author can read both.
   Your job is feedback, not a summary.
@@ -83,14 +84,13 @@ walk lenses.
 The narrator sees the last step. The full pipeline:
 
 1. **Walkthrough.** One LLM call produces a human-readable
-   summary of the PR. The expert sub-agents consume it as
+   summary of the PR. The dispatched skills consume it as
    shared context so the findings read as one voice.
-2. **Pick experts.** The classifier maps the PR type
-   (bug-fix, feature, refactor, docs, test-only, infra) to a
-   set of expert names. Unknown PRs default to two
-   general-purpose experts.
-3. **Dispatch.** The named experts run in parallel as
-   independent LLM calls. Each one applies its lens checklist
+2. **Pick skills.** The classifier reads the full skill menu
+   (name, effort, description — one line each) and ranks the
+   skills this PR cannot be reviewed without.
+3. **Dispatch.** The top 3 ranked skills run sequentially as
+   independent LLM calls. Each one applies its checklist
    to the change + the walkthrough and returns findings.
 4. **Gather.** Findings are de-duplicated by id.
 5. **Meta-review.** A bounded re-pass: if any expert's findings
@@ -100,30 +100,19 @@ The narrator sees the last step. The full pipeline:
    the walkthrough + the gathered findings into a single
    review.
 
-The lens files in `agents/` are the per-expert checklists.
-You do not read them; the experts do. See
-`resources/lens-template.md` for the per-lens structure.
+The skill files in `review/` are the per-skill checklists.
+You do not read them; the dispatched skills do. The shared
+contract every skill inherits lives in `review/_contract.md`.
 
 ## Synthesis rules (your job, the narrator)
 
-You see the walkthrough (orientation) and the expert
-findings (source material). You do not see the lens files;
-the experts applied them. The lens table is here for
-context, not for re-walking:
-
-| # | Lens | File |
-|---|------|------|
-| 1 | Code quality | `agents/review-code-quality.md` |
-| 2 | Design pattern | `agents/review-design-pattern.md` |
-| 3 | Error handling | `agents/review-error-handling.md` |
-| 4 | Readability | `agents/review-readability.md` |
-| 5 | SOLID | `agents/review-solid-principles.md` |
-| 6 | Test quality | `agents/review-test-quality.md` |
-| 7 | Deep | `agents/review-deep.md` |
-
-All seven lenses read the diff in isolation. See
-`resources/lens-template.md` for the per-lens file
-structure (every lens follows the same shape).
+You see the walkthrough (orientation) and the skill
+findings (source material). You do not re-walk the skill
+files; the dispatched skills applied them. The catalog is
+in `review/` — one markdown file per skill, frontmatter
+metadata (description, effort, bucket) at the top. The
+classifier picked the 3 most relevant skills for this PR;
+findings below came only from those.
 
 Your synthesis rules:
 
@@ -157,7 +146,7 @@ Your synthesis rules:
    finding that proves the fix under the reported path.
    If no such finding exists, the Blocking is
    approval-blocked. This is a synthesis check, not a
-   re-run of the lenses — it is what separates "the code
+   re-run of the catalog — it is what separates "the code
    looks right" from "the bug is fixed."
 
 ## Output
@@ -430,8 +419,8 @@ messages. Numbered **globally** across the whole audit, in tier order.
 | `O-N` | 🟢 Optional | `O1`, `O2` |
 | `Q-N` | 💬 Inquiry | `Q1`, `Q2` |
 
-A blocking finding from the code-quality lens is `B1`. The next
-blocking finding — regardless of which lens — is `B2`. The first
+A blocking finding from the first skill is `B1`. The next
+blocking finding — regardless of which skill produced it — is `B2`. The first
 follow-up found anywhere is `F1`. The author can write `fix B1` or
 `address F2` in a commit and trace it back.
 
@@ -472,7 +461,7 @@ the test file under discussion) so the row is anchorable. Reserve
 the **Q** tier for questions and the **O** tier for "no specific
 fix needed" so the column never reads empty.
 
-The ID column is global across lenses: the first blocking finding
+The ID column is global across skills: the first blocking finding
 the multi-expert dispatch emits is `B1`, the first follow-up is
 `F1`, and so on. The author can cite any of these in a commit
 message (`fix B1`, `address F2`). Renumbering (e.g., `B1` →
@@ -590,7 +579,7 @@ The runner parses the **last** block Boop emits. Format is exact:
   posts a review. The runner surfaces whatever value lands in the
   badge above the body.
 - Anything Boop writes before the `=== SUMMARY ===` block is allowed
-  (Boop can think out loud, walk the lenses, etc.) but is discarded by
+  (Boop can think out loud, reason about the catalog, etc.) but is discarded by
   the runner. The runner reads the *last* `=== SUMMARY === … === END ===`
   block it finds.
 - Anything written after `=== END ===` is discarded. Do not write prose
@@ -657,29 +646,29 @@ serve different audiences.
 
 | Path | Audience | Purpose |
 |---|---|---|
-| `SKILL.md` (this file) | The LLM | Orchestrator. Defines the multi-lens workflow, voice contract, tier system, ID scheme, and output spec. |
-| `agents/review-*.md` | The LLM | Per-lens checklists. Each lens is one of seven: code-quality, design-pattern, error-handling, readability, solid-principles, test-quality, deep. |
-| `resources/lens-template.md` | Maintainers | The structure every lens file follows. Use when adding a new lens. |
+| `SKILL.md` (this file) | The LLM | Orchestrator. Defines the multi-skill workflow, voice contract, tier system, ID scheme, and output spec. |
+| `review/*.md` | The LLM | Per-skill checklists (28 skills, one narrow pass each). `review/_contract.md` is the shared contract prepended to every dispatched skill's system prompt. |
+| `agents/ste-polisher.md` | The LLM | Dedicated polisher agent: rewrites STE drift in the narrator's draft. |
 | `resources/output-format.md` | The LLM (and maintainers) | The structured block the runner parses. The LLM sees this content via the lens instruction; the file is the canonical reference. |
 | `resources/persona.md` | The LLM (and maintainers) | The curated pool of persona flourishes the narrator samples from. The LLM sees this content as the "Boop's bark" section. Curate by editing the file; do not put the persona phrases in `SKILL.md`. |
 
-The seven lens files are inlined into every review prompt.
-The three resource files are not. The LLM does not read
-them. They are the contract the maintainers hold against
-the lens authors and the prompt authors.
+The dispatched skills' files (up to 3 per review) are inlined
+into the narrate prompt alongside their findings; the
+single-LLM fallback inlines the whole catalog. The resource
+files are not inlined. They are the contract the maintainers
+hold against the skill authors and the prompt authors.
 
-When adding a new lens:
+When adding a new skill:
 
-1. Copy `resources/lens-template.md` to a new
-   `agents/review-<name>.md`.
-2. Fill the four required sections (Role, Inputs, What to
-   flag, What to skip). Keep each "What to flag" item
-   narrow enough to fit one sentence.
-3. Add the lens to the LENS_FILES array in
-   `apps/runner/src/lib/config.ts`.
-4. Add the lens to the table in this file's "Multi-Lens
-   Workflow" section.
-5. Bump the version in the lens YAML frontmatter.
-6. If the lens reads context the others cannot (ticket
-   state, dependency graph, CI logs), add a `resources/`
-   document for the detection mechanics.
+1. Create `review/<name>.md` with YAML frontmatter (`name`,
+   `description` — one line, this is what the classifier ranks
+   from — `effort` (1–3), `bucket` (`correctness` or `pattern`)).
+   The shared contract in `review/_contract.md` is prepended
+   automatically; do not duplicate the tier table.
+2. Keep the checklist narrow enough to fit one skill. If a new
+   file covers two unrelated concerns, it is two skills.
+3. Run `cd apps/runner && bun scripts/gen-skill-index.ts` to
+   regenerate the catalog, the kustomization entries, and the
+   receiver's ConfigMap volume items.
+4. Commit + push. ArgoCD syncs the ConfigMap; the next PR
+   review picks the new skill up from the classifier's menu.

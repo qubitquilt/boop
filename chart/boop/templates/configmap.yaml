@@ -22,7 +22,7 @@ data:
      them to new OpenRouter({...}) so every outbound call lands
      on OpenRouter's marketplace under "BoopPr". All three are
      optional; the helper drops empty strings so unset values
-     do not produce blank HTTP-Referer / X-Title headers. */ -}}
+     do not produce blank HTTP-Referer / X-OpenRouter-Title headers. */ -}}
   {{- if .Values.openrouterHttpReferer }}
   OPENROUTER_HTTP_REFERER: {{ .Values.openrouterHttpReferer | quote }}
   {{- end }}

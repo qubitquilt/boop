@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { killFilter } from "./kill_filter.ts";
+import { killFilter, detectTestGapClusters, isTestGapTitle } from "./kill_filter.ts";
 import type { Finding } from "../types.ts";
 
 function finding(overrides: Partial<Finding>): Finding {
@@ -64,4 +64,70 @@ test("killFilter: tallies emitted = kept + rejected", () => {
   ]);
   assert.equal(out.keptCount, 1);
   assert.equal(out.rejectedCount, 2);
+});
+
+// --- BOOP-323: sibling test-gap consolidation signal ---------------------
+
+test("isTestGapTitle: gap-class titles match, topic-only titles do not", () => {
+  // Gap class: topic (test/coverage) + a lack cue.
+  assert.equal(isTestGapTitle("Route registration table has no coverage test"), true);
+  assert.equal(isTestGapTitle("Cross-tenant repo access path not explicitly tested"), true);
+  assert.equal(isTestGapTitle("LoadByTags coverage unverified through the entry point"), true);
+  // Topic without a lack cue ("add tests here") is not a gap.
+  assert.equal(isTestGapTitle("Add tests for the retry path"), false);
+  assert.equal(isTestGapTitle("Coverage report should be attached"), false);
+  // Lack cue without the topic is not a test gap.
+  assert.equal(isTestGapTitle("No error handling in the parser"), false);
+});
+
+test("detectTestGapClusters: 3 same-shape test-gap findings in one package form one cluster", () => {
+  // The canon#5 shape: same theme, different anchors, one
+  // parent directory.
+  const cluster = detectTestGapClusters([
+    finding({ id: "F2", severity: "follow-up", title: "Route registration table has no coverage test", path: "internal/apiserver/server.go", line: 75 }),
+    finding({ id: "F4", severity: "follow-up", title: "Cross-tenant repo access path not explicitly tested", path: "internal/apiserver/endpoints.go", line: 115 }),
+    finding({ id: "F5", severity: "follow-up", title: "LoadByTags coverage unverified through the entry point", path: "internal/apiserver/server.go", line: 95 }),
+  ]);
+  assert.equal(cluster.length, 1);
+  assert.equal(cluster[0].theme, "test-gap");
+  assert.equal(cluster[0].severity, "follow-up");
+  assert.deepEqual(cluster[0].ids, ["F2", "F4", "F5"]);
+  assert.deepEqual(cluster[0].paths, [
+    "internal/apiserver/server.go",
+    "internal/apiserver/endpoints.go",
+    "internal/apiserver/server.go",
+  ]);
+});
+
+test("detectTestGapClusters: below three siblings, different directories, severities, or themes → no cluster", () => {
+  // Two siblings is noise, not a theme.
+  assert.equal(detectTestGapClusters([
+    finding({ id: "a", severity: "follow-up", title: "No coverage test for the route matrix", path: "internal/apiserver/server.go", line: 1 }),
+    finding({ id: "b", severity: "follow-up", title: "No coverage test for the route matrix", path: "internal/apiserver/endpoints.go", line: 2 }),
+  ]).length, 0);
+  // Different parent directories → different subsystems.
+  assert.equal(detectTestGapClusters([
+    finding({ id: "a", severity: "follow-up", title: "No coverage test", path: "internal/apiserver/server.go", line: 1 }),
+    finding({ id: "b", severity: "follow-up", title: "No coverage test", path: "internal/rulesvc/rulesvc.go", line: 2 }),
+    finding({ id: "c", severity: "follow-up", title: "No coverage test", path: "internal/store/store.go", line: 3 }),
+  ]).length, 0);
+  // Mixed severities never merge (the matrix finding keeps the
+  // highest sibling's severity; a cluster must not blur tiers).
+  assert.equal(detectTestGapClusters([
+    finding({ id: "a", severity: "blocking", title: "No coverage test", path: "internal/apiserver/server.go", line: 1 }),
+    finding({ id: "b", severity: "follow-up", title: "No coverage test", path: "internal/apiserver/endpoints.go", line: 2 }),
+    finding({ id: "c", severity: "blocking", title: "No coverage test", path: "internal/apiserver/main.go", line: 3 }),
+  ]).length, 0);
+  // Findings that merely share a file are not a theme.
+  assert.equal(detectTestGapClusters([
+    finding({ id: "a", severity: "info", title: "Naming nit in the parser", path: "internal/apiserver/server.go", line: 1 }),
+    finding({ id: "b", severity: "info", title: "Magic value in the parser", path: "internal/apiserver/server.go", line: 2 }),
+    finding({ id: "c", severity: "info", title: "Silent fallback in the parser", path: "internal/apiserver/server.go", line: 3 }),
+  ]).length, 0);
+  // Pathless findings never cluster.
+  assert.equal(detectTestGapClusters([
+    finding({ id: "a", severity: "info", title: "No coverage test" }),
+    finding({ id: "b", severity: "info", title: "No coverage test" }),
+    finding({ id: "c", severity: "info", title: "No coverage test" }),
+  ]).length, 0);
 });

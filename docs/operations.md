@@ -37,37 +37,30 @@ runner pod.
 **Why it happens.** The receiver crashed between
 `UpsertRun` (which establishes the parent row) and the
 reconciler's terminal-Job release pass. The Lease is still
-held by the (now-gone) holder's Job name; the K8s API
-server has not aged it because the Lease spec does not
-set `leaseDurationSeconds`.
+held by the (now-gone) holder's Job name. K8s never expires
+Lease objects server-side — `leaseDurationSeconds` is a
+contract between clients, not an API-server GC — and
+`AcquireLease` has no staleness check for a foreign holder
+(it polls until the deadline, then errors).
 
-**Recovery.** Two paths; pick by whether the runner pod is
-still alive.
+**Recovery.** A stale held Lease blocks resubmits until
+something releases it. Two paths; pick by whether the
+runner pod is still alive.
 
 1. **Runner pod is gone** (the canonical case): the Lease
-   will not be released automatically. The K8s API
-   server's lease-duration expiry is the safety net — the
-   default lease duration is 15 s after the last
-   `renewTime`. The receiver's `AcquireLease` does not
-   refresh `renewTime` (the runner does not touch the
-   Lease), so within ~15 s of the crash the Lease falls
-   into "expired" state. A follow-up acquire succeeds and
-   the new review runs.
-   - Verify: `kubectl get lease boop-<tenant>-<owner>-<name>-lock
-     -n dev-tools -o jsonpath='{.spec.renewTime}'`. If the
-     timestamp is older than 30 s, the API server has
-     already expired the Lease; an immediate resubmit
-     succeeds.
-   - To unblock faster, force-release the Lease:
-     ```
-     kubectl patch lease boop-<tenant>-<owner>-<name>-lock -n dev-tools --type=merge \
-       -p '{"spec":{"holderIdentity":null,"acquireTime":null,"renewTime":null}}'
-     ```
-     Then resubmit the review. The compare-and-set on
-     `holderIdentity` in `ReleaseLease` means a manual
-     patch cannot collide with a healthy release from a
-     live runner pod (the live runner's release will see
-     `holderIdentity == nil` and silently no-op).
+   will not be released automatically. Either wait for the
+   receiver's reconciler to observe a terminal state for a
+   Job (it cannot here — the Job is gone, so this branch
+   never fires) or force-release the Lease by hand:
+   ```
+   kubectl patch lease boop-<tenant>-<owner>-<name>-lock -n dev-tools --type=merge \
+     -p '{"spec":{"holderIdentity":null,"acquireTime":null,"renewTime":null}}'
+   ```
+   Then resubmit the review. The compare-and-set on
+   `holderIdentity` in `ReleaseLease` means a manual
+   patch cannot collide with a healthy release from a
+   live runner pod (the live runner's release will see
+   `holderIdentity == nil` and silently no-op).
 
 2. **Runner pod is alive** (rare; usually a stuck OOMKilled
    loop or an ArgoCD rollout that left the old pod behind):
@@ -85,12 +78,12 @@ still alive.
 
 **Prevention.** None — a process crash between the receiver
 acquiring and the reconciler releasing is an inherent
-window. The receiver's own recovery path is the
-`MarkOrphanedRuns` reconciler pass (QUB-135): once the Job
-TTL kicks in (1h after completion), the row is marked
-orphaned and surfaced on the dashboard. The Lease expiry
-is the actual unblock; the orphan-mark is the operator
-breadcrumb.
+window. The unblock is always the reconciler's release
+(where it can fire) or the manual patch above; there is no
+server-side expiry. The receiver's `MarkOrphanedRuns`
+reconciler pass (QUB-135) marks the run row orphaned once
+the Job TTL (1h after completion) has passed and the Job is
+gone — that is the operator breadcrumb, not the unblock.
 
 **Related tickets.** BOOP-214 (Lease + PVC provisioning),
 BOOP-215 (cached-path checkout), BOOP-216 (this runbook
@@ -101,35 +94,37 @@ bottleneck).
 ### SubmitJob waits on Lease (BOOP-216)
 
 **Background.** A webhook submission against a tenant-repo
-whose Lease is held by an in-flight review blocks the
-receiver until the holder releases. The submitJob path
-emits a structured `waiting on lease` log line so the
-dashboard surfaces the queue depth; the wait budget is
-30 min (`leaseAcquireTimeout` in `apps/receiver/internal/webhook/lease.go`).
+whose Lease is held by an in-flight review blocks until the
+holder releases. `leaseAcquireMaxWait` is 5 min
+(lease.go:70), but every caller passes the webhook's
+8-second context (`webhookTimeout`, handler.go:492), so the
+effective wait is 8s: a queued review fails with a 500
+inside 8s and GitHub redelivers (with backoff). It does NOT
+block the receiver for 30 min. The submitJob path emits a
+structured `waiting on lease` log line so the dashboard
+surfaces the queue depth.
 
 **Symptoms.**
 
 - `kubectl logs -n dev-tools deploy/boop-receiver` shows
   `waiting on lease boop-<tenant>-<owner>-<name>-lock`
-  with no follow-up `job created` line within a few
-  minutes.
+  followed by `waiting on lease failed` and a 500 response.
 - GitHub's webhook delivery retries the call after the
-  receiver's 500 response (the receiver writes 500 when
-  the Lease acquire times out).
+  receiver's 500 response.
 
-**Why it happens.** Two reviews submitted within ~30 min
-on the same repo with no release between them. The second
-review's submitJob blocks on the Lease acquire; the
-holder's Job is still running (e.g. a 25-min walkthrough
-on a slow OpenRouter model).
+**Why it happens.** Two reviews submitted while an earlier
+one on the same repo is still in flight. The second
+review's submitJob polls the Lease acquire (5s cadence)
+until the webhook context expires; the holder's Job is
+still running (e.g. a 25-min walkthrough on a slow
+OpenRouter model).
 
-**Recovery.** No operator action required. The receiver's
-acquire will resolve once the in-flight review's
-terminal-Job reconciler pass releases the Lease. If the
-wait is consistently > 10 min, file a ticket against
+**Recovery.** No operator action required. GitHub
+redelivers, and the acquire resolves once the in-flight
+review's terminal-Job reconciler pass releases the Lease.
+If the wait is consistently > 10 min, file a ticket against
 BOOP-300 — the Lease becomes the throughput bottleneck
-once a single repo needs more than one concurrent
-review.
+once a single repo needs more than one concurrent review.
 
 **Diagnosis.**
 
@@ -156,8 +151,8 @@ skipped in this branch.
 **Symptoms.**
 
 - `kubectl logs -n dev-tools deploy/boop-receiver` shows
-  `tenant_repo onboarding not ready; falling back to
-  legacy clone path`.
+  `lease not provisioned; falling back to legacy work volume`
+  (handler.go:1684).
 - The runner Job spec mounts an EmptyDir at `/work`
   rather than the per-tenant PVC.
 
@@ -186,3 +181,40 @@ on a heavy clone.
    idempotent on already-exists.
 
 **Related tickets.** BOOP-214, BOOP-216.
+
+### IngressRoute CR drift (BOOP-240)
+
+The receiver's router controller reconciles one
+`boop-webhook-<slug>` IngressRoute per tenant every 30s.
+It treats already-exists as success and corrects drift by
+delete + recreate (update/patch are not granted). If a
+tenant's webhook 404s, check
+`kubectl get ingressroute -n dev-tools | grep boop-webhook-`:
+a missing CR means the tenants row is missing or the
+controller cannot list CRs (RBAC drift); a stale host
+matcher fixes itself on the next tick.
+
+### RustFS artifact presign 503s (BOOP-220/221)
+
+The presign trio (`/api/runs/{id}/artifacts/presign`,
+`/index`, `/presign-get`) returns 503 while
+`RUSTFS_ACCESS_KEY`/`RUSTFS_SECRET_KEY` are unset — the
+preset shape of a fresh deployment before the
+`rustfs-admin` Secret has been populated. The startup log
+line (`rustfs` with `credentials_set=false`,
+main.go:323-331) shows the state without firing a webhook.
+Populate the Secret and restart; the endpoints recover
+without any other action.
+
+### Per-Job token rotation
+
+Runner POSTs authenticate with a per-Job HMAC token minted
+from `BOOP_JOB_TOKEN_SECRET` (in `boop-secrets`), scoped to
+the Job name and expiring at the Job's
+`activeDeadlineSeconds` + grace (5 min). Verification is
+stateless against the receiver's current secret, so
+rotating the secret requires a receiver restart, and the
+restart invalidates tokens held by in-flight runners —
+their final telemetry/status POSTs will 401 until a
+re-delivery or rerun. Rotate only when a token leak is
+suspected, and expect to requeue in-flight reviews.

@@ -15,71 +15,47 @@
 // line. The estimate is still useful for triage — "is this
 // prompt huge?" — even when it is off by 5-15%.
 //
-// Caching:
-//   The BPE encoder is expensive to load on the first call
-//   (~30ms for o200k_base). gpt-tokenizer memoizes the merge
-//   ranks inside the encoder; we memoize the resolved encoder
-//   on the function so a 100-call review doesn't pay the
-//   30ms cost 100 times. The memo is a Map keyed by the
-//   encoding name; tests inject a counter via the
-//   `encodeCounterForTest` seam to verify the cache fires.
+// BOOP-310: the pre-BOOP-310 module claimed to memoize the
+// resolved encoder per model name via an ENCODER_CACHE Map
+// and exposed an `encodeCounterForTest` seam to verify the
+// cache fired. The cache was write-never (no production code
+// ever called `.set()`), so the memoization described in the
+// header comment did not exist — every call fell through to
+// the o200k_base fallback path. The BPE encoder itself
+// memoizes merge ranks inside `gpt-tokenizer`, so the
+// cross-call cost is bounded by that library's own cache.
+// The dead code is removed; tests no longer reference the
+// seam.
 //
 // API:
 //   - `estimatePromptTokens(text, model?)` returns the BPE
 //     token count for `text`.
-//   - `estimateSystemTokens(system, model?)` is the same call
-//     with a more honest name (the narrator's system prompt
-//     is the largest single contributor to the prompt byte
-//     count).
 //   - `estimateInlineCommentTokens` is unused today but
 //     reserved for a future per-inline budget check.
-//   - `formatTokenEstimate(tokens, model)` produces the
+//   - `formatTokenEstimate(tokens, meta?)` produces the
 //     "(~N tokens, o200k_base)" string the SDK wrapper logs.
-import { encode, default as defaultEncoder } from "gpt-tokenizer";
+import { encode } from "gpt-tokenizer";
 
-// Encoders are memoized per encoding name so a multi-call
-// review doesn't pay the BPE-load cost on every call. The map
-// is small (gpt-tokenizer ships 7 encodings) and the cache
-// lives for the lifetime of the runner process.
 type Encoder = (input: string) => number[];
 
-const ENCODER_CACHE: Map<string, Encoder> = new Map();
-
-// resolveEncoder picks the best BPE encoding for the given
-// model name. gpt-tokenizer maps OpenAI model names to
-// encodings; for non-OpenAI models it falls back to o200k_base
-// (the modern OpenAI default). The fallback is documented in
-// the returned estimate so an operator can read the run log
-// and know which tokenizer produced the count.
+// resolveEncoder picks the BPE encoding for the given model.
+// gpt-tokenizer does not expose a model-name → encoding map;
+// today every model resolves to o200k_base (the modern
+// OpenAI default). The fallback is documented in the returned
+// estimate so an operator can read the run log and know which
+// tokenizer produced the count. For DeepSeek / Anthropic /
+// Qwen / etc, this is an approximation — typically within
+// 5-15% of the model's own tokenizer. The estimate is still
+// useful for "is this prompt huge?" triage.
 //
-// Today the encoder is a no-op mapping (the table ships with
-// OpenAI model names only). A future enhancement can route
-// DeepSeek to its own vocab when an open BPE file is
-// available; for now the o200k_base fallback is consistent
-// across vendors and predictable enough for triage.
-function resolveEncoder(model: string | null | undefined): {
+// BOOP-310: simplified — the per-model memoization is gone
+// (was write-never dead code). The BPE encoder's internal
+// caching handles the load cost.
+function resolveEncoder(_model: string | null | undefined): {
   encoder: Encoder;
   encodingName: string;
   isExactMatch: boolean;
 } {
-  const cached = model && ENCODER_CACHE.get(model);
-  if (cached) {
-    return {
-      encoder: cached,
-      encodingName: model,
-      isExactMatch: true,
-    };
-  }
-  // gpt-tokenizer does not expose model-name resolution
-  // directly; we use o200k_base as the default for every model
-  // that isn't already in the cache. The encode/decode
-  // functions take a string and return the o200k_base
-  // BPE-encoded token IDs (which is what OpenAI's
-  // gpt-4o/gpt-4.1/gpt-5 family uses). For DeepSeek / Anthropic
-  // / Qwen / etc, this is an approximation — typically within
-  // 5-15% of the model's own tokenizer. The estimate is still
-  // useful for "is this prompt huge?" triage.
-  void defaultEncoder;
   return {
     encoder: encode as unknown as Encoder,
     encodingName: "o200k_base",
@@ -168,19 +144,4 @@ export function formatTokenEstimate(
   return `${prefix}${tokens.toLocaleString()} tokens${
     meta ? ` (${meta.encodingName})` : ""
   }`;
-}
-
-// encodeCounterForTest is a test-only seam that lets the test
-// suite reset / inspect the encoder cache. Production code
-// never touches this — it's exported so the tests can run
-// with a fresh cache and verify the memoization path without
-// dragging in jest-style global mutation.
-export function encodeCounterForTest(): {
-  reset(): void;
-  cacheSize(): number;
-} {
-  return {
-    reset: () => ENCODER_CACHE.clear(),
-    cacheSize: () => ENCODER_CACHE.size,
-  };
 }

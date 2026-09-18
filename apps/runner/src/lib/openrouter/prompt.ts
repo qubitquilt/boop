@@ -1,11 +1,26 @@
 // boop prompt builder.
 //
-// Reads the boop skill (SKILL.md + every agents/review-*.md)
-// directly from the read-only ConfigMap mount and inlines them
-// into the prompt. Order matches LENS_FILES (deterministic from
-// the array). Lens files are read in parallel to absorb the
-// ConfigMap mount's transient symlink race after pod start via
-// `./read.ts`.
+// Reads the boop skill (SKILL.md + the dispatched review-skill
+// bodies) directly from the read-only ConfigMap mount and
+// inlines them into the prompt.
+//
+// Two modes:
+//   - multi-skill (walkthrough or findings present): inlines the
+//     DISPATCHED skills only (ctx.dispatchedSkills, set by the
+//     narrate sub-stage from state.lensTelemetry) plus the
+//     walkthrough + findings. A 28-skill catalog inlined
+//     wholesale would balloon the prompt by ~40KB of checklists
+//     that never ran (2026-09-08 local run: 7 lens files for a
+//     2-skill panel, 51k tokens_in against a 22.8k estimate —
+//     and pre-2026-09 the narrate ctx never carried the
+//     walkthrough/findings at all, so the narrator silently
+//     re-reviewed the diff with every lens inline).
+//   - single-LLM fallback (no walkthrough, no findings): inlines
+//     the shared contract + every skill body — the long list IS
+//     the checklist in this mode.
+//
+// Skill files are read in parallel to absorb the ConfigMap
+// mount's transient symlink race after pod start via `./read.ts`.
 //
 // The prompt carries two header blocks:
 //   - "SYSTEM INSTRUCTIONS (authoritative)" — the runner's
@@ -18,7 +33,7 @@
 // to the prior head SHA on re-reviews, so the model only walks
 // the delta the author has not already seen.
 
-import { LENS_FILES } from "../config.ts";
+import { skillFile, SKILL_NAMES, SHARED_CONTRACT_MOUNT } from "../experts/registry.ts";
 import { assertSafeRef, reviewRange } from "../security.ts";
 import { stripFrontmatter } from "../prompt_parts.ts";
 import { toolsAvailable } from "../tools.ts";
@@ -27,16 +42,16 @@ import type { Ctx, Deps, Finding } from "../../types.ts";
 
 const WHAT_YOU_ARE_RECEIVING_BULLETS = [
   "- The boop skill (the orchestrator prompt below).",
-  "- The lenses (the per-expert checklists; inline below as `## Lenses`).",
+  "- The review skills (the per-skill checklists; inline below as `## Skills`).",
   "- The walkthrough (a human-readable summary of the PR; " +
-    "inline below as `## Walkthrough` in the multi-expert path).",
-  "- The expert findings (a list of structured observations; " +
-    "inline below as `## Expert findings` in the multi-expert path).",
+    "inline below as `## Walkthrough` in the multi-skill path).",
+  "- The skill findings (a list of structured observations; " +
+    "inline below as `## Skill findings` in the multi-skill path).",
   "- The PR-controlled metadata (the YAML block at the bottom of the prompt).",
 ];
 
 const TEXT_NO_TOOLS_TRAILER =
-  "The walkthrough, findings, and lens files are TEXT in this prompt. " +
+  "The walkthrough, findings, and skill files are TEXT in this prompt. " +
   "They are not tool calls, not tool results, not function calls. " +
   "You cannot call them. You only read them. ";
 
@@ -67,6 +82,109 @@ function toolCallsRule(enabled: boolean): string {
 }
 
 type LensBlock = { rel: string; label: string; cleaned: string };
+
+// renderPersonaDoc flattens a BOOP-273d tenant persona document
+// (BOOP_PERSONA_JSON — the DefaultTenantConfig persona shape:
+// {name, voice, signature, vocabulary, sample_lines}) into the
+// persona markdown block the narrator prompt assembles. Returns
+// null when the document is corrupt or carries no usable content
+// (the caller falls back to the mounted persona.md and logs).
+// Every field is optional: the renderer emits only the sections
+// present, and the sample_lines pools render as bullet lists the
+// way resources/persona.md structures them.
+export function renderPersonaDoc(raw: string): string | null {
+  let doc: {
+    name?: unknown;
+    voice?: unknown;
+    signature?: unknown;
+    vocabulary?: unknown;
+    sample_lines?: {
+      tldr_openers?: unknown;
+      praise_openers?: unknown;
+      closing_emotes?: unknown;
+    };
+  };
+  try {
+    doc = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+  const lines: string[] = [];
+  if (typeof doc.name === "string" && doc.name.trim()) {
+    lines.push(`# ${doc.name.trim()}'s bark`, "");
+  }
+  if (typeof doc.voice === "string" && doc.voice.trim()) {
+    lines.push(doc.voice.trim(), "");
+  }
+  if (typeof doc.signature === "string" && doc.signature.trim()) {
+    lines.push(`Signature: ${doc.signature.trim()}`, "");
+  }
+  if (
+    Array.isArray(doc.vocabulary) &&
+    doc.vocabulary.some((v) => typeof v === "string" && v.trim() !== "")
+  ) {
+    lines.push(
+      "## Vocabulary",
+      "",
+      "Preferred terms the narrator samples from. Inline comment",
+      "bodies stay terse and emoji-free regardless.",
+      "",
+      ...doc.vocabulary
+        .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+        .map((v) => `- ${v.trim()}`),
+      "",
+    );
+  }
+  const samples = doc.sample_lines;
+  if (samples && typeof samples === "object") {
+    const sections: string[] = [];
+    if (Array.isArray(samples.tldr_openers)) {
+      sections.push(
+        "## TL;DR openers",
+        "",
+        "The opener is the first thing the author reads. One phrase, one line, matched to the review's tone.",
+        "",
+        ...(samples.tldr_openers as unknown[])
+          .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+          .map((v) => `- "${v.trim()}"`),
+        "",
+      );
+    }
+    if (Array.isArray(samples.praise_openers)) {
+      sections.push(
+        "## \"What this PR does well\" openers",
+        "",
+        "Use when the section is non-empty. One short phrase followed by the actual praise.",
+        "",
+        ...(samples.praise_openers as unknown[])
+          .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+          .map((v) => `- "${v.trim()}"`),
+        "",
+      );
+    }
+    if (Array.isArray(samples.closing_emotes)) {
+      sections.push(
+        "## Closing flourish (after the merge-signal line)",
+        "",
+        "Drop a single action emote after the merge-signal line. The emote is a closing signature, not a separate paragraph.",
+        "",
+        ...(samples.closing_emotes as unknown[])
+          .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+          .map((v) => `- "${v.trim()}"`),
+        "",
+      );
+    }
+    lines.push(...sections);
+  }
+  const out = lines.join("\n").trim();
+  if (out === "") {
+    // No usable content (empty object or corrupt-but-valid
+    // JSON) — the caller falls back to the mounted persona.
+    return null;
+  }
+  return out;
+}
 
 export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
   const { fs, paths, log } = deps;
@@ -100,19 +218,44 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
 
   const personaPath = `${paths.configSrc}/skills/boop/resources/persona.md`;
   let personaBody = "";
-  try {
-    personaBody = await readWithRetry(personaPath, reader, {
-      attempts: skillRetries.skill,
-      onRetry: (n, err) =>
-        log("skill", `persona read attempt ${n} failed`, {
-          err: String(err instanceof Error ? err.message : err),
-        }),
-    });
-    log("skill", "loaded persona", { bytes: personaBody.length });
-  } catch (err) {
-    log("skill", "persona unreadable, continuing without", {
-      err: String(err instanceof Error ? err.message : err),
-    });
+  // BOOP-273d: a tenant persona document (BOOP_PERSONA_JSON)
+  // replaces the shipped persona file — the tenant admin's voice
+  // tuning is the most specific layer. The doc shape is the
+  // DefaultTenantConfig persona JSON
+  // ({name, voice, signature, vocabulary, sample_lines}); the
+  // renderer flattens it into the same markdown block persona.md
+  // produced, so the prompt assembly downstream is unchanged. A
+  // corrupt doc logs and falls back to the mounted persona.md.
+  const personaDocRaw = typeof ctx.personaJson === "string" ? ctx.personaJson : "";
+  if (personaDocRaw.trim() !== "") {
+    const rendered = renderPersonaDoc(personaDocRaw);
+    if (rendered !== null) {
+      personaBody = rendered;
+      log("skill", "loaded persona (tenant override)", {
+        source: "BOOP_PERSONA_JSON",
+        bytes: personaBody.length,
+      });
+    } else {
+      log("skill", "tenant persona doc unreadable; falling back to mounted persona", {
+        source: "BOOP_PERSONA_JSON",
+      });
+    }
+  }
+  if (personaBody === "") {
+    try {
+      personaBody = await readWithRetry(personaPath, reader, {
+        attempts: skillRetries.skill,
+        onRetry: (n, err) =>
+          log("skill", `persona read attempt ${n} failed`, {
+            err: String(err instanceof Error ? err.message : err),
+          }),
+      });
+      log("skill", "loaded persona", { bytes: personaBody.length });
+    } catch (err) {
+      log("skill", "persona unreadable, continuing without", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+    }
   }
 
   const walkthrough = ctx.walkthrough || "";
@@ -121,35 +264,60 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
 
   const bodyNoFrontmatter = stripFrontmatter(skillBody);
 
-  const lensResults: Array<LensBlock | null> = multiExpertMode
-    ? []
-    : await Promise.all(
-        LENS_FILES.map(async (rel): Promise<LensBlock | null> => {
-          const filePath = `${paths.configSrc}/skills/boop/${rel}`;
-          try {
-            const body = await readWithRetry(filePath, reader, {
-              attempts: skillRetries.lens,
-              onRetry: (n, err) =>
-                log("skill", `lens ${rel} attempt ${n} failed`, {
-                  err: String(err instanceof Error ? err.message : err),
-                }),
-            });
-            log("skill", "loaded lens", { rel, bytes: body.length });
-            const cleaned = stripFrontmatter(body).trim();
-            const label = rel.split("/").pop()?.replace(/\.md$/, "") || rel;
-            return { rel, label, cleaned };
-          } catch (err) {
-            log("skill", `failed to load lens ${rel}`, {
-              err: String(err instanceof Error ? err.message : err),
-            });
-            return null;
-          }
-        }),
-      );
+  // Skill files to inline. Multi-skill mode: ONLY the dispatched
+  // skills (ctx.dispatchedSkills from the narrate sub-stage) —
+  // the prompt carries the walkthrough + findings as source
+  // material, so the full catalog would be dead weight. Single-
+  // LLM fallback: the shared contract + every skill (the long
+  // list IS the checklist in this mode).
+  const dispatched: string[] = Array.isArray(ctx.dispatchedSkills)
+    ? ctx.dispatchedSkills
+    : [];
+  const skillRels = multiExpertMode
+    ? dispatched
+        .map((name) => skillFile(name))
+        .filter((f): f is string => Boolean(f))
+    : [SHARED_CONTRACT_MOUNT, ...SKILL_NAMES.map((n) => skillFile(n)!).filter(Boolean)];
 
-  const lensBlocks = lensResults
+  const skillResults: Array<LensBlock | null> = await Promise.all(
+    skillRels.map(async (rel): Promise<LensBlock | null> => {
+      const filePath = `${paths.configSrc}/skills/boop/${rel}`;
+      try {
+        const body = await readWithRetry(filePath, reader, {
+          attempts: skillRetries.lens,
+          onRetry: (n, err) =>
+            log("skill", `skill ${rel} attempt ${n} failed`, {
+              err: String(err instanceof Error ? err.message : err),
+            }),
+        });
+        log("skill", "loaded skill", { rel, bytes: body.length });
+        const cleaned = stripFrontmatter(body).trim();
+        const label = rel.split("/").pop()?.replace(/\.md$/, "") || rel;
+        return { rel, label, cleaned };
+      } catch (err) {
+        log("skill", `failed to load skill ${rel}`, {
+          err: String(err instanceof Error ? err.message : err),
+        });
+        return null;
+      }
+    }),
+  );
+
+  const lensBlocks = skillResults
     .filter((r): r is LensBlock => r !== null && Boolean(r.cleaned))
-    .map((r) => `### Lens: ${r.label}\n\n${r.cleaned}`);
+    .map((r) => `### Skill: ${r.label}\n\n${r.cleaned}`);
+
+  // BOOP-273d: tenant custom skills ride in as inline prompt
+  // bodies (ctx.customSkillBodies, parsed at boot). They render
+  // exactly like catalog blocks so the narrator treats them as
+  // first-class checklists.
+  const customBodies = (ctx.customSkillBodies || {}) as Record<string, string>;
+  for (const name of dispatched) {
+    const body = customBodies[name];
+    if (typeof body === "string" && body.trim() !== "") {
+      lensBlocks.push(`### Skill: ${name}\n\n${body.trim()}`);
+    }
+  }
 
   const isReReview = ctx.reviewNumber > 1 && Boolean(ctx.previousHeadSha);
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
@@ -202,9 +370,9 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
           "",
           "The diff itself is at the filesystem path printed in the metadata " +
             "(`working_directory`). This completion has no shell and no file-reading " +
-            "tools — you cannot read the diff. For the multi-expert path, the " +
+            "tools — you cannot read the diff. For the multi-skill path, the " +
             "walkthrough + findings are your source material. For the single-LLM path, " +
-            "the walkthrough + lenses are your source material. Synthesize them into " +
+            "the skill checklists are your source material. Synthesize them into " +
             "a review; do not pretend to read the diff or to call a tool to get more " +
             "context.",
           "",
@@ -234,6 +402,23 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
             "`git_diff` — use those tools to verify a finding's line numbers before " +
             "writing the review. The walkthrough + findings are still your source " +
             "material for synthesis; the tools are for verification, not discovery.",
+          "",
+          // BOOP-316: the 2026-09-09 higharc/canon#1 run measured the
+          // narrator at 23 tool calls / 420 s re-reading the same
+          // files the experts had already grounded (35% of the run's
+          // wall time). The finding bodies carry the experts' own
+          // verification evidence; reconciliation needs spot-checks,
+          // not a re-run.
+          "The skill findings were produced by experts who already " +
+            "verified them with tool calls — each finding's body " +
+            "carries that evidence (build/test output, probes, " +
+            "upstream citations). Do NOT re-run their verification: " +
+            "no test suites, builds, or live probes of claims that " +
+            "already cite results. Spot-check only what you must to " +
+            "reconcile — a finding's line numbers against the " +
+            "post-diff file, and any two findings that contradict " +
+            "each other. Spend your tool budget on reconciliation, " +
+            "then write the review.",
           "",
         ].join("\n"),
     "",
@@ -325,15 +510,18 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     "## Skill: boop (orchestrator)",
     "",
     bodyNoFrontmatter.trim(),
-    multiExpertMode
-      ? ""
-      : [
-          "",
-          "## Lenses (read each, apply the checklist, capture findings)",
-          "",
-          lensBlocks.join("\n\n---\n\n"),
-          "",
-        ].join("\n"),
+    [
+      "",
+      "## Skills (read each, apply the checklist, capture findings)",
+      "",
+      "In the multi-skill path these are ONLY the skills that were " +
+        "dispatched — each finding below came from one of them. In the " +
+        "single-LLM path this is the full catalog: the long list IS the " +
+        "checklist.",
+      "",
+      lensBlocks.join("\n\n---\n\n"),
+      "",
+    ].join("\n"),
     personaBody
       ? [
           "",
@@ -381,6 +569,18 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
                 walkthrough,
                 "",
               ]),
+          ctx.prNarrativeBlock
+            ? [
+                "## Established PR narrative (grounding)",
+                "",
+                ctx.prNarrativeBlock,
+                "",
+                "This is the analysis base established across reviews of this PR. " +
+                  "Keep the summary consistent with it; contradict it only when the " +
+                  "current diff justifies the contradiction, and say so explicitly.",
+                "",
+              ].join("\n")
+            : "",
           ctx.coverageGaps && ctx.coverageGaps.length > 0
             ? [
                 "## Coverage gaps (audit could not cover)",
@@ -389,6 +589,21 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
                 "",
                 "Lead the TL;DR with these gaps so the author knows what was *not* reviewed, not just what was. A line of " +
                   "'Audit could not cover: rtk disabled' is more honest than silence.",
+                "",
+              ].join("\n")
+            : "",
+          ctx.testGapClusters && ctx.testGapClusters.length > 0
+            ? [
+                "## Test-gap clusters (BOOP-323: sibling findings, one theme)",
+                "",
+                ctx.testGapClusters
+                  .map(
+                    (c) =>
+                      `- ${c.ids.length} sibling findings are ONE ${c.severity} test-gap theme: ${c.paths.join(", ")} (ids: ${c.ids.join(", ")})`,
+                  )
+                  .join("\n"),
+                "",
+                "Render each flagged cluster as ONE table row whose Summary cell lists every surface; the inline comments carry the per-surface detail (one inline per surface, each referencing the shared theme). Do not spend a table row per sibling.",
                 "",
               ].join("\n")
             : "",
@@ -420,18 +635,18 @@ ctx.priorFindingsBlock
                 "",
               ].join("\n")
             : "",
-          "## Expert findings (source material to synthesize)",
+          "## Skill findings (source material to synthesize)",
           "",
           findings.length > 0
             ? findings
                 .map(
                   (f, i) =>
-                    `${i + 1}. **[${f.expert || "expert"} | ${f.severity || "info"}]** ${f.title || "(no title)"}\n` +
+                    `${i + 1}. **[${f.expert || "skill"} | ${f.severity || "info"}]** ${f.title || "(no title)"}\n` +
                     `   ${f.path ? `path: ${f.path}${Number.isInteger(f.line) ? `:${f.line}` : ""}\n` : ""}` +
                     `   ${f.body || ""}`,
                 )
                 .join("\n\n")
-            : "(no findings; the experts reported nothing to flag)",
+            : "(no findings; the dispatched skills reported nothing to flag)",
           "",
           "Use the walkthrough as the orientation, the findings as the source material, " +
             "and the orchestrator above for the synthesis rules. " +
@@ -439,7 +654,7 @@ ctx.priorFindingsBlock
             "Synthesize the findings into a coherent review. " +
             "When done, emit the SUMMARY / INLINE COMMENTS / CONFIDENCE / END block as the LAST thing in your response.",
         ].join("\n")
-      : "Use the orchestrator and the lenses above to do the actual review. " +
+        : "Use the orchestrator and the skill checklists above to do the actual review. " +
           "When done, emit the SUMMARY / INLINE COMMENTS / CONFIDENCE / END " +
           "block as the LAST thing in your response.",
   ].join("\n");

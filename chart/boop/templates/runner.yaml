@@ -65,7 +65,7 @@ spec:
             - name: BOOP_REPO_DIR
               value: /work/repo
             - name: BOOP_CONFIG_SRC
-              value: /home/opencode/.config/opencode
+              value: /home/runner/.config/runner
             {{- with .Values.imagePullSecrets }}
             {{- /* pulled into volumeMounts through the
                kubelet's per-image pull-secret selectors,

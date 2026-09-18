@@ -71,7 +71,19 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
   const { diffRange, paths } = ctx;
   const range = diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
   const toolsOn = toolsAvailable(ctx, deps);
+  // BOOP-PR-META: the grounding narrative (when present) orients
+  // the walkthrough call so it refines the established analysis
+  // instead of re-deriving intent from scratch.
+  const narrativeBlock = ctx.prNarrativeBlock
+    ? [
+        "# Established PR narrative (grounding — refine, do not contradict)",
+        "",
+        ctx.prNarrativeBlock,
+        "",
+      ]
+    : [];
   return [
+    ...narrativeBlock,
     "# Task",
     "",
     "Read the diff at the range below and produce a short walkthrough.",

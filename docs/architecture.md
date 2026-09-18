@@ -8,67 +8,78 @@ End-to-end view of how a webhook becomes a PR review.
                                    ┌─────────────────┐
                                    │  OpenRouter LLM │
                                    └────────▲────────┘
-                                            │ HTTPS (parallel + serial calls)
+                                            │ HTTPS (sequential + serial calls)
                                             │
-   GitHub (PR / comment)                    │
+   GitHub (PR / comment / install)          │
         │ webhook                           │
         ▼                                   │
 ┌──────────────────┐  submit Job    ┌───────┴──────────────────────────────┐
 │  boop-receiver   │ ──────────────▶│  boop-runner                         │
-│  (Deployment,    │                │  (Job, 1 pod / PR)                   │
+│  (Deployment,    │  (Lease-guard) │  (Job, 1 pod / PR)                   │
 │   1 replica,     │                │                                       │
 │   in-cluster)    │ ◀── telemetry  │  - clone PR         [fetch]          │
-│                  │      status    │  - walkthrough      [1 SDK call]     │
-│  - HMAC verify   │                │  - classify         [1 SDK call]     │
-│  - filter events │                │  - N experts        [N parallel]     │
-│  - dedupe by SHA │                │  - gather           [in-process]     │
-│  - post 🐾       │                │  - meta-review      [1 SDK call]     │
-│  - react 👀      │                │  - narrate          [1 SDK call]     │
-│  - mint comments │                │  - ste-lint-mech.   [mechanical]     │
-│  - data layer    │                │  - ste-lint-polisher [adaptive LLM]   │
-│   (SQLite +      │                │  - post summary                      │
-│    PVC)          │                │  - post inlines                      │
+│                  │    status      │  - walkthrough      [1 SDK call]     │
+│  - slug-first    │    artifacts   │  - classify         [1 SDK call]     │
+│    HMAC verify   │                │  - top-3 experts    [sequential]     │
+│  - filter events │                │  - gather           [in-process]     │
+│  - dedupe: SHA + │                │  - kill-filter      [mechanical]     │
+│    delivery ring │                │  - prior-findings   [ledger seed]    │
+│  - session+RBAC  │                │  - validator loop   [≤2 passes]      │
+│  - pricing tier  │                │  - narrate          [1 SDK call]     │
+│    cap + Class   │                │  - ste-lint-mech.   [mechanical]     │
+│  - post 🐾       │                │  - ste-lint-polisher [adaptive LLM]   │
+│  - react 👀      │                │  - artifacts        [presign upload]  │
+│  - SQLite (v15)  │                │  - post summary + inlines            │
 │                  │                │  - post final reaction (QUB-114)     │
 └────────▲─────────┘                └───────▲──────────────────────────────┘
          │                                  │
          │     ┌────────────────────────┐   │
          └──── │  Kubernetes API server │ ──┘
                │  (in-cluster)          │
+               │  + RustFS artifacts    │
                └────────────────────────┘
 ```
 
-Two services, one pipeline. The receiver is a long-lived HTTP server. The
-runner is a one-shot Kubernetes Job per PR. The runner's N-expert
-pipeline (one walkthrough + N parallel experts + gather + meta-review +
-narrate) spans the LLM box; the receiver and the K8s API sit between
-GitHub and the runner.
+Two services, one pipeline. The receiver is a long-lived HTTP server.
+The runner is a one-shot Kubernetes Job per PR. The runner's multi-expert
+pipeline (one walkthrough + one classify + the top-3 sequential experts +
+kill-filter + prior-findings + validator loop + narrate) spans the LLM
+box; the receiver and the K8s API sit between GitHub and the runner.
 
 ## Components
 
 ### boop-receiver (`apps/receiver/`)
 
-Long-lived. Validates HMAC, filters events, dedupes by head SHA, posts the
-"reviewing…" status comment, submits a Job. Stateless across requests —
-all state lives in the K8s API and the GitHub API.
+Long-lived. Validates per-tenant HMAC signatures, filters events,
+dedupes (head SHA + delivery-ID ring), posts the "reviewing…" status
+comment, submits a Job. Multi-tenant: each tenant onboards its own
+GitHub App (BOOP-241) and answers on `/webhook/{slug}` behind a
+Traefik IngressRoute CR the receiver's controller manages.
 
-- **Image:** `ghcr.io/qubitquilt/boop-receiver` (Go 1.23, distroless).
-- **Replicas:** 1 (eventually consistent — duplicates are deduped by head
-  SHA, not by receiver instance).
-- **Endpoints:** `POST /webhook`, `GET /health`, `GET /api/reviews` (the
-  latter for dashboards; see [receiver.md](./receiver.md#apireviews));
-  plus the data-layer endpoints `GET /api/installations`,
-  `GET /api/runs`, `GET /api/stats`, and the runner POST endpoints
-  `POST /api/runs/{id}/telemetry`, `POST /api/runs/{id}/status`.
-- **Cluster scope:** namespace `dev-tools`. Creates Jobs in the same
-  namespace.
-- **GitHub App auth:** uses the App creds to post the "reviewing…"
-  comment and to fetch PR metadata for `@BoopPr review` triggers.
+- **Image:** `ghcr.io/qubitquilt/boop-receiver` (Go 1.26, distroless).
+- **Replicas:** 1 (eventually consistent — duplicates are deduped by
+  head SHA + delivery ID, not by receiver instance).
+- **Endpoints:** `POST /webhook/{slug}` + `POST /webhook/legacy`,
+  `GET /health`, `GET /metrics`, the OAuth + session surface
+  (`/auth/tenant/{slug}/login|callback`, `/auth/logout`, `/api/me`),
+  the RBAC-gated tenant API (`/api/tenants/{id}` + config/runs/prs/
+  feedback/reports/audit/kpis), `/api/admin/metrics`, the artifact
+  presign trio, the runner instrumentation POSTs, and the legacy
+  dashboard reads. Full inventory in [receiver.md](./receiver.md).
+- **Cluster scope:** namespace `dev-tools`. Creates Jobs, Leases, and
+  `boop-webhook-<slug>` IngressRoute CRs; onboards per-tenant PVCs.
+- **GitHub App auth:** per-tenant App creds (KMS-encrypted on the
+  tenant row) post the "reviewing…" comment and fetch PR metadata
+  for `@BoopPr review` triggers.
+- **Serialization + tiering:** one Lease per (tenant, repo) serializes
+  reviews (acquire on submit, release in the reconciler's terminal
+  pass); the pricing ladder stamps the tenant's PriorityClass and
+  enforces a daily cap with a `rate_limited` ack (BOOP-231).
 - **Data layer:** a SQLite file on a PVC backs the data-layer
-  endpoints. The receiver writes the run row on Job submit; the
-  runner posts the telemetry + status updates as the run
-  progresses. The data layer is opt-in: a missing or unopenable
-  `DB_PATH` returns 503 on the new endpoints without affecting
-  the webhook path or `/api/reviews`.
+  endpoints (schema v15, 18 tables). The receiver writes the run row
+  on Job submit; the runner posts telemetry + status as the run
+  progresses. Opt-in: a missing or unopenable `DB_PATH` returns 503
+  on those endpoints without affecting the webhook path.
 
 See [receiver.md](./receiver.md).
 
@@ -79,12 +90,13 @@ multi-expert review pipeline via the OpenRouter Agent SDK
 in-process, posts the result.
 
 - **Image:** `ghcr.io/qubitquilt/boop-runner` (Ubuntu 24.04, Node 22,
-  `@openrouter/agent` from npm, `rtk` 0.44.2 binary). The image is
+  `@openrouter/agent` 0.11 from npm, `rtk` 0.44.2 binary, BOOP-203
+  toolchains — Go, Python, Ruby, Java, Rust, arm64-only). The image is
   ~250 MB; rtk adds ~25 MB.
 - **Lifetime:** 1 pod, started by the receiver, runs to completion or 30
   min (`activeDeadlineSeconds: 1800`), GC'd 1 h after finish.
 - **Workspace:** `/work/repo` (the cloned PR). The skill ConfigMap
-  mounts read-only at `/home/opencode/.config/opencode`; the runner
+  mounts read-only at `/home/runner/.config/runner`; the runner
   reads skill files directly from the mount, going through the
   [rtk adapter](#file-reads-rtk-adapter-qub-85) when rtk is present.
 - **No outbound network** except: GitHub (clone + API), OpenRouter (LLM).
@@ -96,26 +108,40 @@ in-process, posts the result.
 
 The runner's `lib/workflow.ts` walks six macro stages:
 **handshake → fetch → sniff → summary → inlines → cleanup**. The
-`sniff` stage wraps a six-step sub-workflow (`REVIEW_SUB_STAGES`):
+`sniff` stage wraps an eleven-step sub-workflow (`REVIEW_SUB_STAGES`):
 
-1. **walkthrough** — one LLM call reads the diff and produces a
+1. **pr-narrative** — local-run only (no-op in prod): the PR
+   grounding narrative for the developer flow.
+2. **walkthrough** — one LLM call reads the diff and produces a
    10-20 sentence human-readable summary. Every expert reads it
    as shared context. (Failure is non-fatal: experts can fall back
    to reading the diff directly.)
-2. **classify** — one LLM call tags the PR type
-   (`bug fix | feature | refactor | docs | test-only | infra`).
-3. **dispatch** — N parallel LLM calls, one per active lens, with
-   the lens file as system prompt and walkthrough + diff as user
-   message. Each expert returns `{ findings: Finding[] }`.
-4. **gather** — de-duplicates and flattens the expert findings.
-5. **meta-review** — scans the gathered findings for things that
-   "stick out as potentially wrong" and, if any, requests a
-   bounded re-pass of the specific experts that produced them.
-   Bounded to one re-pass per run (no loops).
-6. **narrate** — one final LLM call synthesizes the walkthrough
-   and gathered findings into the structured
-   `=== SUMMARY === / === INLINE COMMENTS === / === END ===`
-   block the runner parses.
+3. **classify** — one LLM call tags the PR type
+   (`bug fix | feature | refactor | docs | test-only | infra`) and
+   picks the day's experts from the 28-skill catalog (default
+   top-3, sequential).
+4. **dispatch** — the picked experts run **sequentially** (one
+   agent call each, partial-failure tolerant, in-flight snapshot
+   to `expert-progress.json`). Each expert returns
+   `{ findings: Finding[] }`.
+5. **gather** — de-duplicates and flattens the expert findings.
+6. **kill-filter** — mechanical gate: drops findings that violate
+   the skill's rules, reconciles duplicates and canonical folds.
+7. **prior-findings** — seeds the ledger's earlier adjudications
+   (dashboard endpoint or the local `runs.jsonl` ledger) so
+   experts and the narrator see what previous runs concluded.
+8. **meta-review / validator loop** — a challenge → refine loop
+   bounded by `BOOP_META_REVIEW_PASSES` (default 2): the validator
+   issues per-finding `confirmed / rejected / revised` verdicts;
+   rejected findings never reach the narrator. With
+   `BOOP_VALIDATE_ENABLED=0` a one-shot meta-review scans for
+   findings that "stick out as potentially wrong" instead.
+9. **narrate** — one final LLM call synthesizes the walkthrough
+   and surviving findings into the structured
+   `=== SUMMARY === / === INLINE COMMENTS === / === CONFIDENCE ===
+   / === END ===` block the runner parses. On narrator failure the
+   runner synthesizes a partial-failure review from the experts'
+   findings so the work still ships (confidence `low`).
 
 The narrator picks up the persona
 (`apps/k8s/base/runner-config/skills/boop/resources/persona.md`) —
@@ -136,30 +162,31 @@ After parse, the review sub-workflow's two STE stages take over:
    `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two
    consecutive iterations without improvement), or the iteration
    budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted.
-   The polisher's prompt is narrow — the draft + a surface-scoped
-   violation list. It does not see the walkthrough, findings,
-   or lens context; that's the narrator's job.
+   BOOP-316 adds a small-drift budget: ≤2 drift items get at most
+   2 iterations. The polisher's prompt is narrow — the draft + a
+   surface-scoped violation list. It does not see the walkthrough,
+   findings, or lens context; that's the narrator's job.
 
 See [runner.md](./runner.md).
 
 ### File reads: rtk adapter (QUB-85)
 
 Every file read the runner does — the orchestrator
-(`SKILL.md`), the seven lens files
-(`agents/review-*.md`), and the persona resource
-(`resources/persona.md`) — routes through `lib/rtk.ts`. The
-adapter shells out to `rtk read` for compression; when rtk is
-missing or `BOOP_RTK_DISABLED=1` is set, the adapter falls back
-to raw `fs.readFile` transparently. The adapter is the single
-place rtk is invoked.
+(`SKILL.md`), the 28-skill catalog (`agents/*.md`), and the
+persona resource (`resources/persona.md`) — routes through
+`lib/rtk.ts`. The adapter shells out to `rtk read` for
+compression; when rtk is missing or `BOOP_RTK_DISABLED=1` is
+set, the adapter falls back to raw `fs.readFile` transparently.
+The adapter is the single place rtk is invoked.
 
 The image bakes the rtk binary (`/usr/local/bin/rtk`), the rtk
-config (`/home/opencode/.config/rtk/config.toml`), the boop
+config (`/home/runner/.config/rtk/config.toml`), the boop
 filter bundle (`filters.toml`), and the trust store populated
 at build time (`rtk trust --yes`). Telemetry is off at three
 layers (config, baked env, per-call env). The custom filter
-caps lens file reads at 400 lines / 500 chars/line so a
-runaway file cannot blow up the prompt context.
+caps skill file reads at `max_lines = 10000` with truncation
+at 4000 lines so a runaway file cannot blow up the prompt
+context.
 
 See [runner.md](./runner.md#rtk-adapter-qub-85).
 
@@ -168,20 +195,19 @@ See [runner.md](./runner.md#rtk-adapter-qub-85).
 `apps/k8s/base/runner-config/` packs into the `boop-runner-config`
 ConfigMap. Contents:
 
-| Key | Path | Purpose |
+| Key pattern | Path | Purpose |
 |---|---|---|
 | `skill-boop` | `…/skills/boop/SKILL.md` | orchestrator |
-| `skill-boop-agent-code-quality` | `…/skills/boop/agents/review-code-quality.md` | lens 1 |
-| `skill-boop-agent-design-pattern` | `…/skills/boop/agents/review-design-pattern.md` | lens 2 |
-| `skill-boop-agent-error-handling` | `…/skills/boop/agents/review-error-handling.md` | lens 3 |
-| `skill-boop-agent-readability` | `…/skills/boop/agents/review-readability.md` | lens 4 |
-| `skill-boop-agent-solid-principles` | `…/skills/boop/agents/review-solid-principles.md` | lens 5 |
-| `skill-boop-agent-test-quality` | `…/skills/boop/agents/review-test-quality.md` | lens 6 |
-| `skill-boop-agent-deep` | `…/skills/boop/agents/review-deep.md` | lens 7 |
+| `skill-boop-agent-*` (28) | `…/skills/boop/agents/*.md` | the 28-skill review catalog |
 | `skill-boop-agent-ste-polisher` | `…/skills/boop/agents/ste-polisher.md` | dedicated STE polisher agent (system prompt for the runner's adaptive loop) |
-| `skill-boop-resource-persona` | `…/skills/boop/resources/persona.md` | curated persona pool (QUB-114) |
+| `skill-boop-resource-*` | `…/skills/boop/resources/*.md` | persona pool (QUB-114) and other resources |
 
-The `resources/lens-template.md` and `resources/output-format.md`
+The catalog is generated: edit a skill file, run
+`bun scripts/gen-skill-index.ts`, and commit the regenerated
+`skill_index.gen.ts` + kustomization + `skillvolumes_gen.go` (the
+editing flow lives in [skills.md](./skills.md)).
+
+The `resources/output-format.md`
 files exist on disk and are referenced by maintainers (and the
 SKILL.md), but they are NOT mounted into the runner pod — they
 do not need to be in the ConfigMap. The narrator gets the
@@ -189,10 +215,11 @@ template / output-format contract through the `SKILL.md` body
 inlined into its prompt, and the polisher's rewrite contract is
 encoded directly in `ste-polisher.md`.
 
-The model name comes from the `OPENROUTER_MODEL` Job env var (set
-by the receiver from the cluster default). QUB-98 removed the
-`opencode.json` ConfigMap key; the model is no longer sourced
-from the ConfigMap.
+Model routing: `OPENROUTER_MODEL` (set by the receiver from the
+cluster default) is the base; per-stage overrides come from
+`agents.yaml` + `BOOP_AGENT_*_MODEL` / `BOOP_AGENT_*_TEMPERATURE`,
+tenant config arrives as `BOOP_MODELS_JSON`, and
+`BOOP_OPENROUTER_MODEL_FALLBACKS` supplies the fallback array.
 
 ConfigMap limit: 1 MB (etcd hard cap). The current payload is well under.
 Bumping against the limit would require moving to a git-sync init
@@ -209,42 +236,54 @@ they differ in the user-visible surface only.
 ### PR-opened path (status-thread surface)
 
 ```
-T+0s   GitHub delivers a pull_request webhook to /webhook
-T+0s   Receiver verifies X-Hub-Signature-256 (HMAC-SHA256, constant-time)
-T+0s   Receiver parses, filters, dedupes by Job name (= head SHA)
+T+0s   GitHub delivers a pull_request webhook to /webhook/{slug}
+T+0s   Receiver looks up the tenant by slug, verifies
+       X-Hub-Signature-256 against the tenant's KMS-decrypted secret
+T+0s   Receiver dedupes by delivery ID (FIFO ring), parses, filters,
+       dedupes by Job name (= head SHA); every pull_request event
+       upserts the tracked_prs row before the review gates
+T+0s   Receiver checks the daily cap + pause state
+       (rate_limited ack with next-UTC-midnight reset when blocked)
 T+0s   Receiver posts 🐾 status comment (no trigger attribution;
        no label change for first review)
-T+0s   Receiver renders Job template, submits Job
+T+0s   Receiver acquires the repo Lease (waits ≤ the 8s webhook
+       context; a queued review 500s and GitHub redelivers)
+T+0s   Receiver builds the Job via jobbuilder.go (tenant config
+       inlined as BOOP_*_JSON), submits it
 T+1s   Job pod starts; runner mints installation token
 T+1s   runner PATCHes status → 🤝 paw-shaken in
-T+2s   runner clones PR (`git clone --depth 50` + `fetch --depth 200`)
+T+2s   runner clones PR (`git clone --depth 50` + `fetch --depth 200`,
+       tenant PVC checkout when provisioned)
 T+5s   runner PATCHes status → 🥎 fetched
 T+5s   runner PATCHes status → 👃 sniffing (sniff macro-stage starts)
 T+5s     walkthrough LLM call (1 SDK call)
 T+5s     classify LLM call (1 SDK call)
-T+5s     N expert LLM calls in parallel (7 today)
-T+?s       meta-review may re-pass up to N experts (bounded once)
+T+5s     top-3 expert LLM calls, sequential
+T+5s     kill-filter (mechanical) + prior-findings (ledger seed)
+T+?s       validator loop: challenge → refine (≤ BOOP_META_REVIEW_PASSES)
 T+?s     narrate LLM call (1 SDK call) → structured block
 T+?s     ste-lint-mechanical runs (no LLM call, records drift)
 T+?s     ste-lint-polisher adaptive loop (0..N LLM calls until drift ≤ threshold)
 T+60s..120s   runner parses the structured block (best version)
 T+60s..120s   runner posts summary comment + 0-8 inline comments
+T+60s..120s   runner POSTs telemetry + artifacts presign upload
 T+60s..120s   runner PATCHes status → 🦴 bone delivered
 T+fail   on any error: PATCH status → ❌ lost the bone
+T+done   reconciler's terminal pass releases the Lease
 ```
 
 ### Comment-triggered path (reaction surface, QUB-114)
 
 ```
-T+0s   GitHub delivers an issue_comment webhook to /webhook
-T+0s   Receiver verifies, parses, drops self-mentions and reference
-       mentions; only `@BoopPr review` (per the request grammar)
-       submits a Job
+T+0s   GitHub delivers an issue_comment webhook to /webhook/{slug}
+T+0s   Receiver verifies against the tenant's secret, parses, drops
+       self-mentions and reference mentions; only `@BoopPr review`
+       (per the request grammar) submits a Job
 T+0s   Receiver dedupes by Job name; if a Job for the same head
        already succeeded, post "Already sniffed" and ack duplicate
 T+0s   Receiver reacts 👀 on the trigger comment (NOT a 🐾 post)
-T+0s   Receiver renders Job template with BOOP_NO_STATUS_COMMENT=1,
-       submits Job
+T+0s   Receiver builds the Job with BOOP_NO_STATUS_COMMENT=1,
+       submits it (Lease + cap checks as above)
 T+1s   runner mints installation token; postStatus wrapper is
        a no-op (no octokit yet, no status comment id)
 T+?s   runner clones PR
@@ -261,10 +300,11 @@ no PATCH loop.
 ### Total wall-clock
 
 1-3 minutes for a typical PR. Dominated by the LLM calls.
-- One walkthrough + one classify + N expert calls (N=7 today,
-  in parallel) + one narrate is the LLM budget per review.
-  Meta-review adds at most one more pass through the experts it
-  flags, never a loop.
+- One walkthrough + one classify + the top-3 expert calls
+  (sequential, so their times add) + one narrate is the core LLM
+  budget per review. The validator loop adds at most
+  `BOOP_META_REVIEW_PASSES` (default 2) refine passes; the polisher
+  adds 0..N calls until the drift threshold.
 - The SDK call has a 25-min hard ceiling; the Job's
   `activeDeadlineSeconds` is 30 min, leaving 5 min of headroom for
   post-review work.
@@ -276,21 +316,26 @@ State lives in four places:
 1. **Kubernetes API.** The Job object is the deduplication unit. Its
    name encodes the head SHA (`boop-<owner>-<repo>-<number>-<sha7>`). Its
    status (`active` / `succeeded` / `failed` / `missing`) drives the
-   dedup logic.
+   dedup logic. One Lease per (tenant, repo) serializes reviews; the
+   reconciler's terminal pass releases it.
 2. **GitHub API.** The status comment, the summary comment, and the
    inline comments. Each is keyed by its own GitHub ID. The status
    comment ID is passed to the runner via `BOOP_STATUS_COMMENT_ID` so it
    can PATCH the same one the receiver created.
 3. **In-memory caches.** Both services cache GitHub App installation
    tokens for up to (token expiry − 5 min). On cache miss, a new App JWT
-   is minted and exchanged. The receiver also caches the App
-   installation list (5 min) so the dashboard's poll does not hammer
-   GitHub. No persistent local state.
-4. **SQLite (data layer).** A single file on a PVC stores every run
-   and its telemetry. The receiver writes the run row on Job submit;
-   the runner POSTs the final telemetry at the end of the review. The
-   data layer is the source of truth for runs older than the Job TTL
-   (1h after finish) and for all the dashboard's aggregations.
+   is minted and exchanged. The receiver caches per-tenant App creds
+   (KMS-decrypted), the RBAC membership lookups (60s LRU, fail-closed),
+   and the App installation list (5 min) so the dashboard's poll does
+   not hammer GitHub. No persistent local state.
+4. **SQLite (data layer).** A single file on a PVC (schema v15, 18
+   tables) stores every run and its telemetry plus the tenant state:
+   tenants, tenant_repos, tenant_config, tenant_memberships,
+   review_feedback, tracked_prs, artifacts, audit_events. The receiver
+   writes the run row on Job submit; the runner POSTs the final
+   telemetry at the end of the review. The data layer is the source of
+   truth for runs older than the Job TTL (1h after finish) and for all
+   the dashboard's aggregations.
 
 The receiver and runner share no state directly. The handoff is the Job
 spec the receiver submits; everything after that is a clean pod start.
@@ -299,12 +344,15 @@ spec the receiver submits; everything after that is a clean pod start.
 
 | Failure | Effect | Recovery |
 |---|---|---|
-| Webhook signature invalid | 401, request dropped | Re-deliver from GitHub; check `WEBHOOK_SECRET` |
+| Webhook signature invalid | 401, request dropped; pass/fail lands in the `audit_events` HMAC ledger | Re-deliver from GitHub; check the tenant's webhook secret |
+| Tenant over daily cap or paused | `rate_limited` ack; reason `daily_cap` / `tenant_paused`, reset next UTC midnight | Wait for the UTC reset or resume the tenant (`tenant_config`) |
+| Lease held for (tenant, repo) | Submit waits within the 8s webhook context, then 500; GitHub redelivers | The reconciler releases on terminal pass; a stale Lease needs the manual force-release (see [operations.md](./operations.md)) |
 | Job already `active` for head SHA | 202 `duplicate` ack; no new Job | Job will post when it finishes; re-reviews need a new SHA |
 | Job already `succeeded` for head SHA | 202 `duplicate` ack; for `@BoopPr review` triggers, a short "Already sniffed" PR reply is posted | Push a new commit to trigger a fresh review |
 | Job already `failed` for head SHA | Old Job is deleted, a new one is submitted | Re-delivery from GitHub will hit the same path; transient K8s issues clear on the next event |
-| Token mint fails | 502 from receiver (`/webhook` for issue_comment) or 500 (Job fails) | Re-deliver; check `GITHUB_APP_PRIVATE_KEY` and `installation-id` |
+| Token mint fails | 502 from receiver (`/webhook/{slug}` for issue_comment) or 500 (Job fails) | Re-deliver; check the tenant row's KMS-encrypted App creds |
 | LLM times out | `postStatus("failed")` (or terminal ❌ reaction in reaction mode), Job exits non-zero | The 25-min hard ceiling means a hung call is killed; the failure is visible in the status thread / on the trigger comment |
+| Narrator fails / returns no text | The runner synthesizes a partial-failure review from the experts' findings (confidence `low`); findings still ship | Visible in the status thread; the run is not lost |
 | LLM returns empty / unparseable output | Status gate rejects with `summary parse failed: <reason>` | Same; the runner exits 1, the pod is GC'd by the TTL |
 | ConfigMap missing / unreadable | Status thread sees a `failed` with `lens … read attempt N failed` detail | The skill body is read with retry + 1s backoff to absorb transient `..data` symlink races right after pod start. Reads go through the rtk adapter, which falls back to `fs.readFile` if rtk is missing |
 | Orphan status comment between postStatus and createJob (QUB-99) | The receiver pre-creates the status comment only after Job submit succeeds. A failed Job submit on the FIRST event does not leave an orphan 🐾; a redelivery posts one. | Re-deliver the event; the receiver now reports `queued` in the ack on the path where the Job submit is still in flight |
@@ -332,11 +380,15 @@ spec the receiver submits; everything after that is a clean pod start.
 - **GitHub-side:** the status thread is the user-visible observability.
   Each stage appears as a one-liner; the final stage carries the
   pass/fail signal.
-- **No metrics endpoint today.** Add a `/metrics` handler on the receiver
-  if/when Prometheus scraping is needed.
+- **Metrics:** the receiver exposes `GET /metrics` (Prometheus
+  format). The runner's per-stage telemetry lands in SQLite via the
+  instrumentation POSTs; export dedupe is tracked as BOOP-321.
 
 ## See also
 
 - [webhook-contract.md](./webhook-contract.md) — accepted events, dedup, status thread.
+- [infrastructure.md](./infrastructure.md) — infra map, external dependencies, outage effects.
+- [pricing.md](./pricing.md) — the tier ladder the receiver enforces.
+- [operations.md](./operations.md) — Lease runbook + operator procedures.
 - [deployment.md](./deployment.md) — how this all gets deployed.
 - [secrets.md](./secrets.md) — credentials and where they live.

@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -34,11 +35,11 @@ const (
 
 	// Volume and mount names. Kept short and stable so a kubectl
 	// describe on a failed Job reads naturally.
-runnerConfigVolume        = "runner-config"
-	privateKeyVolume          = "github-app-private-key"
-	openrouterKeyVolume       = "openrouter-api-key"
-	workVolume                = "work"
-	tmpVolume                   = "tmp"
+	runnerConfigVolume  = "runner-config"
+	privateKeyVolume    = "github-app-private-key"
+	openrouterKeyVolume = "openrouter-api-key"
+	workVolume          = "work"
+	tmpVolume           = "tmp"
 	// BOOP-215: tenant PVC volume. Mounted at the same
 	// /work path as the legacy EmptyDir work volume,
 	// but with a subPath that scopes the mount to a
@@ -49,10 +50,10 @@ runnerConfigVolume        = "runner-config"
 	// when templateVars.PVCName is non-empty (the BOOP-214
 	// onboarding path). Legacy single-tenant clusters
 	// (no BOOP-214) keep the EmptyDir work volume.
-	tenantRepoVolume         = "tenant-repo"
+	tenantRepoVolume          = "tenant-repo"
 	privateKeyMountPath       = "/secrets/github-app-private-key"
 	openrouterKeyMountPath    = "/secrets/openrouter-api-key"
-	runnerConfigMountPath     = "/home/opencode/.config/opencode"
+	runnerConfigMountPath     = "/home/runner/.config/runner"
 	workMountPath             = "/work"
 	tmpMountPath              = "/tmp"
 	boopRunnerConfigConfigMap = "boop-runner-config"
@@ -67,11 +68,9 @@ runnerConfigVolume        = "runner-config"
 	secretFileMode int32 = 0o400
 
 	// Job timing knobs. The runner has a 25-min hard kill on
-	// the OpenRouter SDK call (see OPENCODE_TIMEOUT_MS in
-	// apps/runner/src/lib/config.mjs; the constant name is
-	// preserved from the opencode era for dashboards that key
-	// off the 25-min budget), leaving 5 min of headroom against
-	// the 30-min active deadline.
+	// the OpenRouter SDK call (see RUNNER_CALL_TIMEOUT_MS in
+	// apps/runner/src/lib/config.ts), leaving 5 min of
+	// headroom against the 30-min active deadline.
 	jobTTLSeconds = 3600
 	// jobBackoffLimit is 0 (QUB-102). Combined with RestartPolicy
 	// Never, a single pod failure ends the Job in `Failed` state
@@ -219,6 +218,17 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 	trueVal := true
 	falseVal := false
 
+	// BOOP-273d: the tenant's pod-spec overrides. The image and
+	// resource docs are parsed here (not inlined as env vars) —
+	// the pod spec is where their effect lives. Unusable docs
+	// fall back to the receiver defaults, never fail the submit.
+	jobImage := tenantRunnerImage(v.Image, v.RunnerImage)
+	tenantRequests, tenantLimits, tenantDeadline := tenantRunnerResources(v.RunnerResources)
+	if tenantDeadline > 0 {
+		deadline = tenantDeadline
+	}
+	// Keep the Job token's lifetime in sync with the (possibly
+	// overridden) deadline — see mintJobToken below.
 	jobName := store.BuildJobName(v.Owner, v.Repo, number, v.SHA)
 
 	// BOOP-213: mint a per-Job token. The deadline matches
@@ -311,14 +321,14 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 					// `InvalidPriorityClass`, so we
 					// only stamp a class name the
 					// operator can recognise.
-					PriorityClassName: priorityClassNameOrEmpty(v.PriorityClass),
+					PriorityClassName:  priorityClassNameOrEmpty(v.PriorityClass),
 					RestartPolicy:      corev1.RestartPolicyNever,
 					ServiceAccountName: boopJobServiceAccount,
 					SecurityContext:    podSec,
 					Containers: []corev1.Container{
 						{
 							Name:  "review",
-							Image: v.Image,
+							Image: jobImage,
 							// imagePullPolicy: IfNotPresent pairs with
 							// digest-pinned images (see sync-image-digests
 							// workflow). Skips the registry round-trip on
@@ -326,135 +336,32 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// change because the kubelet compares the
 							// resolved manifest digest, not the tag.
 							ImagePullPolicy: corev1.PullIfNotPresent,
-							Env: append([]corev1.EnvVar{
-								{Name: "PR_OWNER", Value: v.Owner},
-								{Name: "PR_REPO", Value: v.Repo},
-								{Name: "PR_NUMBER", Value: v.Number},
-								{Name: "PR_HEAD_SHA", Value: v.SHA},
-								{Name: "PR_BASE_REF", Value: v.BaseRef},
-								{Name: "PR_PREVIOUS_HEAD_SHA", Value: v.PreviousHeadSHA},
-								{
-									Name: "GITHUB_APP_ID",
-									ValueFrom: &corev1.EnvVarSource{
-										SecretKeyRef: &corev1.SecretKeySelector{
-											LocalObjectReference: corev1.LocalObjectReference{Name: boopSecretsName},
-											Key:                  "GITHUB_APP_ID",
-										},
-									},
-								},
-								{Name: "GITHUB_APP_INSTALLATION_ID", Value: v.InstallationID},
-								// GITHUB_APP_PRIVATE_KEY and OPENROUTER_API_KEY
-								// are NOT exposed as env. They are mounted as
-								// files (defaultMode 0400) and the runner
-								// reads them via fs.readFile. A
-								// prompt-injected LLM reaching them via
-								// /proc/self/environ would otherwise be a
-								// trivial secret exfil path.
-							{Name: "BOOP_STATUS_COMMENT_ID", Value: v.StatusCommentID},
-							{Name: "BOOP_REACTION_COMMENT_ID", Value: v.ReactionCommentID},
-							// QUB-114: in reaction mode (issue_comment trigger)
-							// the runner does not post a status comment. It
-							// adds a single terminal reaction to the
-							// trigger comment instead. "1" / ""; the
-							// runner's loadConfig treats any non-"1"
-							// value as "comment thread mode".
-							{Name: "BOOP_NO_STATUS_COMMENT", Value: v.NoStatusComment},
-							{Name: "BOOP_REVIEW_NUMBER", Value: v.ReviewNumber},
-								// QUB-99: the issue_comment sender login
-								// (empty for pull_request-driven runs).
-								// The runner uses this to render the
-								// "Triggered by @user" line on the
-								// initial status comment it creates
-								// on its first postStatus call.
-								{Name: "BOOP_SENDER_LOGIN", Value: v.TriggeredBy},
-								{Name: "BOOP_BOT_LOGIN", Value: v.BotLogin},
-							{Name: "BOOP_SKIP_SKILL", Value: "0"},
-							// QUB-94 / QUB-98: cluster-wide SDK
-							// flag. The runner's only invocation path
-							// is the in-process OpenRouter SDK, so the
-							// flag no longer selects between branches
-							// — it is preserved for the QUB-N
-							// rollout. New reviews on clusters that
-							// have not yet flipped the default to "1"
-							// still go through the in-process SDK; a
-							// future PR removes the flag entirely.
-							{Name: "BOOP_USE_OPENROUTER_SDK", Value: v.OpenRouterSDKEnabled},
-							// QUB-106: model id forwarded to the
-							// runner as OPENROUTER_MODEL. The
-							// runner reads it as
-							// ctx.openrouterModel and calls
-							// the OpenRouter SDK with it
-							// (openrouter.mjs:43). An empty
-							// value here triggers the
-							// "OPENROUTER_MODEL is unset or
-							// empty" throw — desired, so a
-							// misconfigured receiver
-							// Deployment surfaces a loud
-							// failure on the first review
-							// instead of silently landing a
-							// Job that always fails.
-							{Name: "OPENROUTER_MODEL", Value: v.OpenRouterModel},
-							// App identity forwarded onto every
-							// runner Job. The runner's sdk.ts
-							// reads these via buildAppIdentity
-							// and passes the populated subset
-							// to new OpenRouter({...}) so every
-							// outbound call carries the BoopPr
-							// HTTP-Referer / X-Title /
-							// X-App-Categories headers. Empty
-							// values land as empty env vars;
-							// buildAppIdentity drops them so a
-							// half-configured cluster does not
-							// ship a blank header.
-							{Name: "OPENROUTER_HTTP_REFERER", Value: v.OpenRouterHTTPReferer},
-							{Name: "OPENROUTER_APP_TITLE", Value: v.OpenRouterAppTitle},
-							{Name: "OPENROUTER_APP_CATEGORIES", Value: v.OpenRouterAppCategories},
-							// Tell the runner where on disk to find
-							// each mounted secret. The runner reads
-							// the file at process start and stops
-							// referencing the path.
-							{Name: "BOOP_GITHUB_APP_PRIVATE_KEY_PATH", Value: privateKeyMountPath},
-							{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: openrouterKeyMountPath},
-							// Dashboard data layer. The
-							// BOOP_DASHBOARD_URL is empty
-							// when the operator hasn't
-							// opted in (RUNNER_TOKEN
-							// unset); the runner treats
-							// the empty pair as "no
-							// telemetry".
-							{Name: "BOOP_DASHBOARD_URL", Value: v.DashboardURL},
-							// BOOP-213: per-Job token
-							// minted from
-							// v.JobTokenSecret; see
-							// dashboard.go:mintJobToken.
-							// The token is scoped to
-							// this jobName and expires
-							// at jobTokenDeadline(now,
-							// activeDeadline +
-							// grace).
-							{Name: "BOOP_DASHBOARD_TOKEN", Value: jobToken},
-							{Name: "BOOP_JOB_NAME", Value: v.JobName},
-							// BOOP-215: tenant PVC env vars. The
-							// subPath is `<tenant>/<owner>-<name>`
-							// so the runner's Ctx can log which
-							// mount it is on without re-deriving.
-							// BOOP-231: BOOP_DAILY_REVIEW_LIMIT +
-							// BOOP_DAILY_REVIEW_USED land on
-							// the same Job env block so the
-							// runner's status summary can
-							// render "5/5 reviews today"
-							// without a separate API call.
-						}, append(tenantPVCJobEnvVars(v.PVCName, v.PVCSubPath), tenantPVCJobEnvVarsForCap(v.DailyLimit, v.DailyUsed)...)...),
+							// BOOP-215: tenant PVC env vars are appended
+							// inside reviewJobEnvVars so the env
+							// block stays auditable in one place;
+							// see reviewJobEnvVars below.
+							Env: reviewJobEnvVars(v, jobToken),
 							SecurityContext: contSec,
 							Resources: corev1.ResourceRequirements{
-								Requests: corev1.ResourceList{
-									corev1.ResourceCPU:    resource.MustParse(jobCPURequest),
-									corev1.ResourceMemory: resource.MustParse(jobMemRequest),
-								},
-								Limits: corev1.ResourceList{
-									corev1.ResourceCPU:    resource.MustParse(jobCPULimit),
-									corev1.ResourceMemory: resource.MustParse(jobMemLimit),
-								},
+								// BOOP-273d: the tenant's
+								// runner_resources doc wins per
+								// field; unset fields keep the
+								// receiver defaults (mirrored from
+								// the old job-template.yaml).
+								Requests: mergeResourceList(
+									corev1.ResourceList{
+										corev1.ResourceCPU:    resource.MustParse(jobCPURequest),
+										corev1.ResourceMemory: resource.MustParse(jobMemRequest),
+									},
+									tenantRequests,
+								),
+								Limits: mergeResourceList(
+									corev1.ResourceList{
+										corev1.ResourceCPU:    resource.MustParse(jobCPULimit),
+										corev1.ResourceMemory: resource.MustParse(jobMemLimit),
+									},
+									tenantLimits,
+								),
 							},
 							VolumeMounts: []corev1.VolumeMount{
 								{
@@ -497,24 +404,19 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							VolumeSource: corev1.VolumeSource{
 								ConfigMap: &corev1.ConfigMapVolumeSource{
 									LocalObjectReference: corev1.LocalObjectReference{Name: boopRunnerConfigConfigMap},
-									Items: []corev1.KeyToPath{
-										// QUB-98: the opencode.json key is
-										// gone from the ConfigMap. The
-										// runner reads its model name from
-										// OPENROUTER_MODEL (a Job env var)
-										// and calls the OpenRouter SDK
+									Items: append([]corev1.KeyToPath{
+										// The runner reads its model name from OPENROUTER_MODEL
+										// (a Job env var) and calls the OpenRouter SDK
 										// in-process.
 										{Key: "skill-boop", Path: "skills/boop/SKILL.md"},
-										{Key: "skill-boop-agent-code-quality", Path: "skills/boop/agents/review-code-quality.md"},
-										{Key: "skill-boop-agent-design-pattern", Path: "skills/boop/agents/review-design-pattern.md"},
-										{Key: "skill-boop-agent-error-handling", Path: "skills/boop/agents/review-error-handling.md"},
-										{Key: "skill-boop-agent-readability", Path: "skills/boop/agents/review-readability.md"},
-										{Key: "skill-boop-agent-solid-principles", Path: "skills/boop/agents/review-solid-principles.md"},
-										{Key: "skill-boop-agent-test-quality", Path: "skills/boop/agents/review-test-quality.md"},
-										{Key: "skill-boop-agent-deep", Path: "skills/boop/agents/review-deep.md"},
 										{Key: "skill-boop-agent-ste-polisher", Path: "skills/boop/agents/ste-polisher.md"},
 										{Key: "skill-boop-resource-persona", Path: "skills/boop/resources/persona.md"},
-									},
+										// Review-skill catalog: generated
+										// by apps/runner/scripts/gen-skill-
+										// index.ts (one ConfigMap key per
+										// skill file under skills/boop/
+										// review/). See skillvolumes_gen.go.
+									}, boopReviewSkillItems...),
 								},
 							},
 						},
@@ -738,4 +640,284 @@ func dailyLimitJobEnvVars() []corev1.EnvVar {
 		{Name: "BOOP_DAILY_REVIEW_LIMIT", Value: "0"},
 		{Name: "BOOP_DAILY_REVIEW_USED", Value: "0"},
 	}
+}
+
+// inlineConfigEnvVars returns the BOOP-273d per-tenant
+// config env vars for the Job, omitting any field whose
+// value is "" (table default or missing row). Every name in
+// this list has a runner reader (BOOP_PERSONA_JSON → prompt
+// persona block, BOOP_MODELS_JSON → agents-config merge,
+// BOOP_DEFAULT_SKILL_SET_JSON / BOOP_CUSTOM_SKILLS_JSON →
+// dispatch panel) — the review of 2026-09-16 (B1) found the
+// first two dead-ended at unread env vars and the skill docs
+// never delivered at all. The budget / runner_image /
+// runner_resources fields are NOT inlined: the receiver
+// enforces or applies them directly (the monthly-budget gate,
+// the pod spec below). The runner's loadConfig applies its
+// built-in default when the env var is absent, so a "set"
+// field is the only thing the inline ever carries — keeps the
+// Job's env surface clean and makes the runner's diff in
+// `kubectl describe job` tell the operator exactly what the
+// tenant has tuned.
+func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
+	var out []corev1.EnvVar
+	if v.PersonaConfig != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_PERSONA_JSON", Value: v.PersonaConfig})
+	}
+	if v.ModelsConfig != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_MODELS_JSON", Value: v.ModelsConfig})
+	}
+	if v.DefaultSkillSet != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_DEFAULT_SKILL_SET_JSON", Value: v.DefaultSkillSet})
+	}
+	if v.CustomSkills != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_CUSTOM_SKILLS_JSON", Value: v.CustomSkills})
+	}
+	return out
+}
+
+// tenantRunnerImage resolves the container image for the Job:
+// the receiver's configured image by default, overridden by the
+// tenant's runner_image document ({repository, tag, digest}).
+// Returns the default when the doc is empty, the table default,
+// or unusable (missing repository with no digest) — a malformed
+// doc never fails a submit (the PATCH validator rejects unknown
+// keys, so reaching here with garbage requires a raw store
+// write). The tag must be non-empty when repository is present
+// (the same rule the PATCH validator enforces; a digest-only
+// override falls back to the default because the receiver
+// cannot verify digests it did not pin).
+func tenantRunnerImage(defaultImage, doc string) string {
+	if strings.TrimSpace(doc) == "" {
+		return defaultImage
+	}
+	var parsed struct {
+		Repository string `json:"repository"`
+		Tag        string `json:"tag"`
+		Digest     string `json:"digest"`
+	}
+	if err := json.Unmarshal([]byte(doc), &parsed); err != nil {
+		return defaultImage
+	}
+	if parsed.Repository == "" {
+		return defaultImage
+	}
+	if parsed.Tag == "" {
+		return defaultImage
+	}
+	image := fmt.Sprintf("%s:%s", parsed.Repository, parsed.Tag)
+	if strings.TrimSpace(parsed.Digest) != "" {
+		digest := strings.TrimSpace(parsed.Digest)
+		if !strings.Contains(digest, ":") {
+			// Normalize a bare hex digest to the sha256 form.
+			digest = "sha256:" + digest
+		}
+		image += "@" + digest
+	}
+	return image
+}
+
+// tenantRunnerResources parses the tenant's runner_resources
+// document into the pod overrides: container requests/limits
+// and the Job's activeDeadlineSeconds. Zero/empty fields keep
+// the receiver's defaults. per_stage_timeouts has no pod-spec
+// mapping (stage timeouts are runner-internal) and stays
+// stored-only. The returned deadline is 0 when the doc does not
+// set one (the caller keeps jobActiveDeadlineSecs).
+func tenantRunnerResources(doc string) (requests, limits corev1.ResourceList, deadline int64) {
+	requests = corev1.ResourceList{}
+	limits = corev1.ResourceList{}
+	deadline = 0
+	if strings.TrimSpace(doc) == "" {
+		return nil, nil, 0
+	}
+	var parsed struct {
+		CPURequest             string `json:"cpu_request"`
+		CPULimit               string `json:"cpu_limit"`
+		MemoryRequest          string `json:"memory_request"`
+		MemoryLimit            string `json:"memory_limit"`
+		ActiveDeadlineSeconds  int64  `json:"active_deadline_seconds"`
+		PerStageTimeouts       map[string]any `json:"per_stage_timeouts"`
+	}
+	if err := json.Unmarshal([]byte(doc), &parsed); err != nil {
+		return nil, nil, 0
+	}
+	req := corev1.ResourceList{}
+	lim := corev1.ResourceList{}
+	parse := func(v string) (resource.Quantity, bool) {
+		q, err := resource.ParseQuantity(strings.TrimSpace(v))
+		if err != nil || q.Value() < 0 {
+			return resource.Quantity{}, false
+		}
+		return q, true
+	}
+	if parsed.CPURequest != "" {
+		if q, ok := parse(parsed.CPURequest); ok {
+			req[corev1.ResourceCPU] = q
+		}
+	}
+	if parsed.MemoryRequest != "" {
+		if q, ok := parse(parsed.MemoryRequest); ok {
+			req[corev1.ResourceMemory] = q
+		}
+	}
+	if parsed.CPULimit != "" {
+		if q, ok := parse(parsed.CPULimit); ok {
+			lim[corev1.ResourceCPU] = q
+		}
+	}
+	if parsed.MemoryLimit != "" {
+		if q, ok := parse(parsed.MemoryLimit); ok {
+			lim[corev1.ResourceMemory] = q
+		}
+	}
+	dl := int64(0)
+	if parsed.ActiveDeadlineSeconds > 0 {
+		dl = parsed.ActiveDeadlineSeconds
+	}
+	if len(req) == 0 && len(lim) == 0 && dl == 0 {
+		// Nothing usable in the doc — keep the receiver defaults
+		// (nil maps mean "no override" at the merge site).
+		return nil, nil, 0
+	}
+	return req, lim, dl
+}
+
+// mergeResourceList overlays the tenant overrides onto the
+// receiver defaults, per key. An unset tenant key keeps the
+// default value; a set one replaces it.
+func mergeResourceList(base, overrides corev1.ResourceList) corev1.ResourceList {
+	if len(overrides) == 0 {
+		return base
+	}
+	out := corev1.ResourceList{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range overrides {
+		out[k] = v
+	}
+	return out
+}
+
+// reviewJobEnvVars returns the full Env block for the
+// review Job, including the BOOP-273d per-tenant config
+// inline. The helper exists because the inline slice
+// literal cannot spread a variadic helper, and reading
+// the entire block in one place keeps the env surface
+// auditable — every BOOP_* env var the runner sees lives
+// here.
+func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
+	env := []corev1.EnvVar{
+		{Name: "PR_OWNER", Value: v.Owner},
+		{Name: "PR_REPO", Value: v.Repo},
+		{Name: "PR_NUMBER", Value: v.Number},
+		{Name: "PR_HEAD_SHA", Value: v.SHA},
+		{Name: "PR_BASE_REF", Value: v.BaseRef},
+		{Name: "PR_PREVIOUS_HEAD_SHA", Value: v.PreviousHeadSHA},
+		{
+			Name: "GITHUB_APP_ID",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: boopSecretsName},
+					Key:                  "GITHUB_APP_ID",
+				},
+			},
+		},
+		{Name: "GITHUB_APP_INSTALLATION_ID", Value: v.InstallationID},
+		// GITHUB_APP_PRIVATE_KEY and OPENROUTER_API_KEY
+		// are NOT exposed as env. They are mounted as files
+		// (defaultMode 0400) and the runner reads them via
+		// fs.readFile. A prompt-injected LLM reaching them
+		// via /proc/self/environ would otherwise be a trivial
+		// secret exfil path.
+		{Name: "BOOP_STATUS_COMMENT_ID", Value: v.StatusCommentID},
+		{Name: "BOOP_REACTION_COMMENT_ID", Value: v.ReactionCommentID},
+		// QUB-114: in reaction mode (issue_comment trigger)
+		// the runner does not post a status comment; it
+		// adds a single terminal reaction to the trigger
+		// comment instead. "1" / ""; the runner's loadConfig
+		// treats any non-"1" value as "comment thread mode".
+		{Name: "BOOP_NO_STATUS_COMMENT", Value: v.NoStatusComment},
+		{Name: "BOOP_REVIEW_NUMBER", Value: v.ReviewNumber},
+		// QUB-99: the issue_comment sender login (empty for
+		// pull_request-driven runs). The runner uses this to
+		// render the "Triggered by @user" line on the initial
+		// status comment it creates on its first postStatus
+		// call.
+		{Name: "BOOP_SENDER_LOGIN", Value: v.TriggeredBy},
+		{Name: "BOOP_BOT_LOGIN", Value: v.BotLogin},
+		{Name: "BOOP_SKIP_SKILL", Value: "0"},
+		// QUB-94 / QUB-98: cluster-wide SDK flag. The
+		// runner's only invocation path is the in-process
+		// OpenRouter SDK, so the flag no longer selects
+		// between branches — it is preserved for the QUB-N
+		// rollout. New reviews on clusters that have not yet
+		// flipped the default to "1" still go through the
+		// in-process SDK; a future PR removes the flag
+		// entirely.
+		{Name: "BOOP_USE_OPENROUTER_SDK", Value: v.OpenRouterSDKEnabled},
+		// QUB-106: model id forwarded to the runner as
+		// OPENROUTER_MODEL. The runner reads it as
+		// ctx.openRouterModel and calls the OpenRouter SDK
+		// with it (openrouter.mjs:43). An empty value here
+		// triggers the "OPENROUTER_MODEL is unset or empty"
+		// throw — desired, so a misconfigured receiver
+		// Deployment surfaces a loud failure on the first
+		// review instead of silently landing a Job that
+		// always fails.
+		{Name: "OPENROUTER_MODEL", Value: v.OpenRouterModel},
+		// App identity forwarded onto every runner Job. The
+		// runner's sdk.ts reads these via buildAppIdentity
+		// and passes the populated subset to new OpenRouter({...})
+		// so every outbound call carries the BoopPr
+		// HTTP-Referer / X-Title / X-App-Categories
+		// headers. Empty values land as empty env vars;
+		// buildAppIdentity drops them so a half-configured
+		// cluster does not ship a blank header.
+		{Name: "OPENROUTER_HTTP_REFERER", Value: v.OpenRouterHTTPReferer},
+		{Name: "OPENROUTER_APP_TITLE", Value: v.OpenRouterAppTitle},
+		{Name: "OPENROUTER_APP_CATEGORIES", Value: v.OpenRouterAppCategories},
+		// Tell the runner where on disk to find each mounted
+		// secret. The runner reads the file at process start
+		// and stops referencing the path.
+		{Name: "BOOP_GITHUB_APP_PRIVATE_KEY_PATH", Value: privateKeyMountPath},
+		{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: openrouterKeyMountPath},
+		// BOOP_CONFIG_SRC points the runner at the mounted
+		// runner-config ConfigMap. The runner has the same
+		// literal as its built-in default (config.ts:317),
+		// but setting it explicitly makes the pairing a single
+		// decision in this file — no cross-language literal
+		// that a future rename in one place has to remember
+		// to update in the other.
+		{Name: "BOOP_CONFIG_SRC", Value: runnerConfigMountPath},
+		// Dashboard data layer. The BOOP_DASHBOARD_URL is
+		// empty when the operator hasn't opted in
+		// (RUNNER_TOKEN unset); the runner treats the empty
+		// pair as "no telemetry".
+		{Name: "BOOP_DASHBOARD_URL", Value: v.DashboardURL},
+		// BOOP-213: per-Job token minted from
+		// v.JobTokenSecret; see dashboard.go:mintJobToken.
+		// The token is scoped to this jobName and expires at
+		// jobTokenDeadline(now, activeDeadline + grace).
+		{Name: "BOOP_DASHBOARD_TOKEN", Value: jobToken},
+		{Name: "BOOP_JOB_NAME", Value: v.JobName},
+	}
+	// BOOP-273d: per-tenant config inline. Each env var
+	// carries the JSON document verbatim; the runner parses
+	// via json_loads and falls back to its built-in
+	// defaults when the env var is absent. The
+	// "BOOP_*_JSON" suffix makes the payload kind
+	// self-documenting in the runner's loadConfig.
+	env = append(env, inlineConfigEnvVars(v)...)
+	// BOOP-215: tenant PVC env vars. The subPath is
+	// `<tenant>/<owner>-<name>` so the runner's Ctx can log
+	// which mount it is on without re-deriving.
+	env = append(env, tenantPVCJobEnvVars(v.PVCName, v.PVCSubPath)...)
+	// BOOP-231: BOOP_DAILY_REVIEW_LIMIT + BOOP_DAILY_REVIEW_USED
+	// land on the same Job env block so the runner's
+	// status summary can render "5/5 reviews today" without
+	// a separate API call.
+	env = append(env, tenantPVCJobEnvVarsForCap(v.DailyLimit, v.DailyUsed)...)
+	return env
 }

@@ -54,7 +54,7 @@ func newTestHandlerWithStoreAndKube(t *testing.T) *Handler {
 			// the buildJobForwardsAppIdentity assertion below.
 			OpenRouterHTTPReferer:   "https://qubitquilt.dev/boop",
 			OpenRouterAppTitle:      "BoopPr",
-			OpenRouterAppCategories: "Developer tools",
+			OpenRouterAppCategories: "cloud-agent",
 		},
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		store:  s,
@@ -184,14 +184,14 @@ func TestCreateRerunJob_CreatesK8sJob(t *testing.T) {
 	}
 
 	// QUB-<identity>: the OpenRouter app identity (HTTP-Referer,
-	// X-Title, X-App-Categories) must survive the rerun path.
+	// X-OpenRouter-Title, X-OpenRouter-Categories) must survive the rerun path.
 	// Without these, the runner's sdk.ts falls back to the SDK's
 	// env-fill behaviour (anonymous), which silently breaks the
 	// OpenRouter-side attribution on every dashboard requeue.
 	expected := map[string]string{
 		"OPENROUTER_HTTP_REFERER":   "https://qubitquilt.dev/boop",
 		"OPENROUTER_APP_TITLE":      "BoopPr",
-		"OPENROUTER_APP_CATEGORIES": "Developer tools",
+		"OPENROUTER_APP_CATEGORIES": "cloud-agent",
 	}
 	for name, want := range expected {
 		var got string
