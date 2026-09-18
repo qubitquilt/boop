@@ -32,6 +32,145 @@ const ARTIFACT_TIMEOUT_MS = 5000;
 const ARTIFACT_RETRIES = 1;
 const CIRCUIT_BREAKER_THRESHOLD = 3;
 
+// ---------------------------------------------------------------------------
+// Runner wiring (BOOP-222b-222e hook side).
+//
+// The call paths (openrouter/sdk.ts callOpenRouter, tools.ts
+// run_command + git_diff, index.ts end-of-run) do not thread an
+// artifact ctx/state through their existing signatures. These helpers
+// resolve it from the per-Job env instead: the runner container always
+// carries BOOP_JOB_NAME + BOOP_DASHBOARD_URL + BOOP_DASHBOARD_TOKEN,
+// a fresh process handles exactly one Job (so a module singleton is
+// the per-run state), and every helper no-ops when the env is absent
+// — which is also every test's default, so tests that inject fake
+// fetches never see an artifact call without opting in.
+// ---------------------------------------------------------------------------
+
+export interface ArtifactCtx {
+  jobName: string;
+  dashboardUrl: string;
+  dashboardToken: string;
+}
+
+interface RunnerArtifacts {
+  ctx: ArtifactCtx;
+  state: ArtifactState;
+  /** 222c: the diff text uploads once per run; subsequent reads skip. */
+  diffCaptured: boolean;
+}
+
+let runnerArtifacts: RunnerArtifacts | null = null;
+
+export function artifactCtxFromEnv(
+  env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
+): ArtifactCtx {
+  return {
+    jobName: env.BOOP_JOB_NAME || "",
+    dashboardUrl: env.BOOP_DASHBOARD_URL || "",
+    dashboardToken: env.BOOP_DASHBOARD_TOKEN || "",
+  };
+}
+
+/** The per-run singleton shared by every capture path (222b-222e). */
+export function getRunnerArtifacts(env = process.env): RunnerArtifacts | null {
+  if (runnerArtifacts) return runnerArtifacts;
+  const ctx = artifactCtxFromEnv(env as Record<string, string | undefined>);
+  if (!ctx.jobName || !ctx.dashboardUrl || !ctx.dashboardToken) {
+    return null;
+  }
+  runnerArtifacts = { ctx, state: new ArtifactState(), diffCaptured: false };
+  return runnerArtifacts;
+}
+
+export function resetRunnerArtifacts(): void {
+  runnerArtifacts = null;
+}
+
+function runnerDeps(log: LogFn, errlog?: LogFn): ArtifactsDeps {
+  return {
+    fetchImpl: (globalThis as { fetch: FetchLike }).fetch,
+    log,
+    errlog: errlog ?? log,
+  } as Pick<Deps, "fetchImpl" | "log" | "errlog">;
+}
+
+/**
+ * captureRunnerPromptResponse is the 222b hook callOpenRouter fires
+ * after every SDK call returns. Best-effort + fire-and-forget: the
+ * upload (and any retry it earns) must not extend the stage's wall
+ * time, and uploadArtifact already swallows failures into the
+ * circuit-breaker. A runner without the artifact env (tests, local
+ * runs) no-ops.
+ */
+export function captureRunnerPromptResponse(
+  envelope: {
+    stage: string;
+    prompt: unknown;
+    response: unknown;
+    tokenUsage: unknown;
+    model?: string;
+    temperature?: number | null;
+    system?: string;
+  },
+  log: LogFn = () => {},
+  errlog: LogFn = () => {},
+): void {
+  const ra = getRunnerArtifacts();
+  if (!ra) return;
+  void recordPromptResponse(
+    envelope,
+    ra.ctx,
+    runnerDeps(log, errlog),
+    ra.state,
+    log,
+  ).catch(() => {});
+}
+
+/**
+ * captureRunnerToolInvocation is the 222d hook the run_command tool
+ * fires after each execution, before the result returns to the model.
+ */
+export function captureRunnerToolInvocation(
+  rec: {
+    tool: string;
+    args: unknown;
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+  },
+  log: LogFn = () => {},
+  errlog: LogFn = () => {},
+): void {
+  const ra = getRunnerArtifacts();
+  if (!ra) return;
+  void recordToolInvocation(rec, ra.ctx, runnerDeps(log, errlog), ra.state).catch(() => {});
+}
+
+/**
+ * captureRunnerDiff is the 222c hook: the diff text is stored once per
+ * run, at `<artifactBase>/diff.json`, the first time the full diff is
+ * read. Later reads of the same diff skip (the flag).
+ */
+export function captureRunnerDiff(
+  diff: string,
+  log: LogFn = () => {},
+  errlog: LogFn = () => {},
+): void {
+  const ra = getRunnerArtifacts();
+  if (!ra || ra.diffCaptured || !diff) return;
+  ra.diffCaptured = true;
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({ diff, recorded_at: new Date().toISOString() }),
+  );
+  log("artifacts", "capture diff", { bytes: bytes.byteLength });
+  void uploadArtifact(
+    { kind: "diff", filename: "diff.json", bytes },
+    ra.ctx,
+    runnerDeps(log, errlog),
+    ra.state,
+  ).catch(() => {});
+}
+
 export type ArtifactKind =
   | "prompt"
   | "response"
@@ -149,6 +288,12 @@ export async function recordPromptResponse(
     prompt: unknown;
     response: unknown;
     tokenUsage: unknown;
+    /** Replayability (222b): the model the call dispatched to. */
+    model?: string;
+    /** Replayability (222b): the per-stage temperature override. */
+    temperature?: number | null;
+    /** Replayability (222b): the system prompt, when the stage used one. */
+    system?: string;
   },
   ctx: { jobName: string; dashboardUrl: string; dashboardToken: string },
   deps: ArtifactsDeps,
@@ -157,6 +302,9 @@ export async function recordPromptResponse(
 ): Promise<void> {
   const payload = {
     stage: envelope.stage,
+    ...(envelope.model !== undefined ? { model: envelope.model } : {}),
+    ...(envelope.temperature !== undefined ? { temperature: envelope.temperature } : {}),
+    ...(envelope.system !== undefined ? { system: envelope.system } : {}),
     prompt: envelope.prompt,
     response: envelope.response,
     token_usage: envelope.tokenUsage,
@@ -326,7 +474,16 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
     return "";
   }
   try {
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    // @types/node >= 26 narrows `crypto.subtle.digest`'s input to
+    // BufferSource backed by an exact ArrayBuffer; every other era
+    // (and DOM lib) accepts Uint8Array directly. Cast through
+    // `unknown` so both type eras compile without a dependency lock.
+    const input = new Uint8Array(
+      bytes.buffer as ArrayBuffer,
+      bytes.byteOffset,
+      bytes.byteLength,
+    ) as unknown as Parameters<typeof crypto.subtle.digest>[1];
+    const digest = await crypto.subtle.digest("SHA-256", input);
     return Array.from(new Uint8Array(digest))
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
