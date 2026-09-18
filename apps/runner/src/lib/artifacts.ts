@@ -63,18 +63,30 @@ export class ArtifactCircuitOpen extends Error {
 
 type ArtifactsDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 
+/**
+ * uploadArtifact attempts the presign → PUT → index chain
+ * and reports whether the artifact is fully recorded (the
+ * receiver received the /index POST). Reviewers of the 2026
+ * wave found the entry-ledger needs this: an upload that
+ * failed (breaker open, presign 5xx) must NOT stay in the
+ * runtime's index, or the end-of-run batch advertises
+ * objects RustFS never received.
+ */
 export async function uploadArtifact(
   envelope: ArtifactEnvelope,
   ctx: { jobName: string; dashboardUrl: string; dashboardToken: string },
   deps: ArtifactsDeps,
   state: ArtifactState,
-): Promise<void> {
+): Promise<boolean> {
   if (state.circuitBreakerOpen()) {
-    deps.log("artifacts", "skip (circuit-breaker open)", { kind: envelope.kind });
-    return;
+    // The message the BOOP-222f exit criterion greps for.
+    deps.log("artifacts", "RustFS circuit-breaker open, skipping artifacts for this run", {
+      kind: envelope.kind,
+    });
+    return false;
   }
   if (!ctx.dashboardUrl || !ctx.dashboardToken || !ctx.jobName) {
-    return;
+    return false;
   }
   const base = `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(ctx.jobName)}/artifacts`;
   try {
@@ -84,7 +96,7 @@ export async function uploadArtifact(
       retention_days: envelope.retentionDays ?? 0,
     });
     if (!presign.url) {
-      return;
+      return false;
     }
     await putBytes(deps, presign.url, envelope.bytes, deps.log);
     await postJson(deps, `${base}/index`, ctx.dashboardToken, {
@@ -94,6 +106,7 @@ export async function uploadArtifact(
       sha256: await sha256Hex(envelope.bytes),
     });
     state.recordSuccess();
+    return true;
   } catch (err) {
     state.recordFailure();
     const emit = deps.errlog || deps.log;
@@ -102,6 +115,7 @@ export async function uploadArtifact(
       err: err instanceof Error ? err.message : String(err),
       failure_count: state.failureCount(),
     });
+    return false;
   }
 }
 
@@ -138,10 +152,12 @@ export class ArtifactState {
 }
 
 /**
- * Capture a complete prompt + response + token usage
- * payload as a single JSON artifact. The runner calls
- * this after every LLM call returns, before handing the
- * response back to the caller.
+ * Record a complete prompt + response + token usage
+ * payload as JSON artifacts (one `prompt` upload + one
+ * `response` upload, same envelope bytes). BOOP-222b
+ * calls this from the SDK wrapper after every LLM call
+ * returns; `model` + `temperature` ride the payload so
+ * the bundle is replayable.
  */
 export async function recordPromptResponse(
   envelope: {
@@ -149,6 +165,8 @@ export async function recordPromptResponse(
     prompt: unknown;
     response: unknown;
     tokenUsage: unknown;
+    model?: string;
+    temperature?: number | null;
   },
   ctx: { jobName: string; dashboardUrl: string; dashboardToken: string },
   deps: ArtifactsDeps,
@@ -160,6 +178,10 @@ export async function recordPromptResponse(
     prompt: envelope.prompt,
     response: envelope.response,
     token_usage: envelope.tokenUsage,
+    ...(envelope.model ? { model: envelope.model } : {}),
+    ...(typeof envelope.temperature === "number"
+      ? { temperature: envelope.temperature }
+      : {}),
     recorded_at: new Date().toISOString(),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
@@ -336,18 +358,221 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * postRunnerArtifactsIfAny is the BOOP-222f entry point
- * the runner's end-of-run path calls. It aggregates any
- * pending artifact index entries and posts a single
- * index batch. Today the index is implicit (each
- * uploadArtifact already POSTs /index), so this helper
- * is a no-op placeholder retained for the future
- * batch-shaped index.
+ * ArtifactIndexEntry is one row of the end-of-run index:
+ * the artifact list with byte counts and sha256s
+ * (BOOP-222e). Each individual uploadArtifact already
+ * POSTs /index to the receiver; this entry is the
+ * runner-side ledger the end-of-run batch rides.
+ */
+export interface ArtifactIndexEntry {
+  kind: ArtifactKind;
+  filename: string;
+  bytes: number;
+  sha256: string;
+  recorded_at: string;
+}
+
+/**
+ * ArtifactsRuntime is the object the runner's call sites
+ * reach artifacts through (BOOP-222b–e). One instance per
+ * Job (built in index.ts at boot, attached to the shared
+ * Deps bag, threaded into CallDeps via the existing
+ * `...deps` spread). The methods enqueue the upload and
+ * never throw: a RustFS outage degrades into stderr lines
+ * + the circuit-breaker, never a broken review
+ * (BOOP-222f).
+ */
+export interface ArtifactsRuntime {
+  /**
+   * Capture prompt + response + usage for one LLM call.
+   * The artifact filename is unique per call (a
+   * timestamp qualify): stages that fire more than once
+   * per run (STE polisher iterations, retried calls)
+   * must not overwrite each other — the receiver keys
+   * objects by `<jobName>/<kind>/<filename>`, so same
+   * filenames collide in RustFS.
+   */
+  recordPromptResponse(entry: {
+    stage: string;
+    prompt: unknown;
+    response: unknown;
+    tokenUsage: unknown;
+    model?: string;
+    temperature?: number | null;
+  }): void;
+  /** Capture one tool invocation as it happens. */
+  recordToolInvocation(entry: {
+    tool: string;
+    args: unknown;
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+  }): void;
+  /**
+   * Capture the diff text once per run (222c). A diff
+   * exceeding the 50 KB tool cap arrives with
+   * `truncated: true` — it is still recorded (the
+   * truncated bytes are what the runner actually served
+   * the model, so they are the replayable truth), with the
+   * flag in the envelope so a reviewer knows the full diff
+   * is on GitHub, not in the bundle.
+   */
+  recordDiff(diff: string, opts?: { truncated?: boolean }): void;
+  /** Tracked index entries so far. */
+  indexEntries(): ArtifactIndexEntry[];
+  /**
+   * Await every pending upload, then post the batched
+   * end-of-run index artifact (kind `telemetry`, the
+   * catch-all upload kind). A no-op when nothing was
+   * captured.
+   */
+  flush(): Promise<void>;
+}
+
+/**
+ * createArtifactsRuntime builds the per-Job runtime. The
+ * ctx is the dashboard coordinates the per-Job token
+ * anchors on; deps is the runner's shared fetch/log bag.
+ * Built conditionally by index.ts — a runner without
+ * dashboard wiring never constructs one, and every hook
+ * point guards on the field being set.
+ */
+export function createArtifactsRuntime(
+  ctx: { jobName: string; dashboardUrl: string; dashboardToken: string },
+  deps: ArtifactsDeps,
+): ArtifactsRuntime {
+  const state = new ArtifactState();
+  const index: ArtifactIndexEntry[] = [];
+  const pending: Promise<void>[] = [];
+  let diffCaptured = false;
+
+  const enqueue = (op: Promise<void>): void => {
+    pending.push(op);
+    // Never let a rejected upload surface as an unhandled
+    // rejection: uploadArtifact already swallows errors,
+    // this is belt-and-suspenders for the wrapper code
+    // itself.
+    op.catch(() => {});
+  };
+
+  // recordArtifact registers the entry synchronously (so
+  // indexEntries() reflects the capture immediately) and
+  // enqueues the digest + upload; the enqueued promise
+  // back-fills the entry's sha256 when it settles (222e).
+  // recordArtifact registers the entry synchronously (so
+  // indexEntries() reflects the capture immediately) and
+  // enqueues the digest + upload. When the upload fails
+  // (breaker open, presign 5xx) the entry is REMOVED from
+  // the ledger — the end-of-run index must only advertise
+  // objects RustFS actually holds.
+  const recordArtifact = (kind: ArtifactKind, filename: string, bytes: Uint8Array): void => {
+    const entry: ArtifactIndexEntry = {
+      kind,
+      filename,
+      bytes: bytes.byteLength,
+      sha256: "",
+      recorded_at: new Date().toISOString(),
+    };
+    index.push(entry);
+    enqueue(
+      (async () => {
+        const ok = await uploadArtifact({ kind, filename, bytes }, ctx, deps, state);
+        if (ok) {
+          entry.sha256 = await sha256Hex(bytes);
+        } else {
+          const idx = index.indexOf(entry);
+          if (idx >= 0) index.splice(idx, 1);
+        }
+      })(),
+    );
+  };
+
+  // artifactTimestamp makes repeated calls to the same
+  // stage unique: `<jobName>/<kind>/<filename>` is the
+  // receiver's object key, so `$stage-$ts-prompt.json`
+  // never overwrites a prior iteration's bundle
+  // (2026 review, BOOP-222b finding 1). Monotonic per
+  // runtime via a process counter — Date.now() alone can
+  // collide across two calls in the same millisecond.
+  let artifactSeq = 0;
+  const artifactStamp = (): string => `${Date.now().toString(36)}${(artifactSeq++).toString(36)}`;
+
+  return {
+    recordPromptResponse(entry) {
+      const payload = {
+        stage: entry.stage,
+        prompt: entry.prompt,
+        response: entry.response,
+        token_usage: entry.tokenUsage,
+        ...(entry.model ? { model: entry.model } : {}),
+        ...(typeof entry.temperature === "number" ? { temperature: entry.temperature } : {}),
+        recorded_at: new Date().toISOString(),
+      };
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      const stamp = artifactStamp();
+      void recordArtifact("prompt", `${entry.stage}-${stamp}-prompt.json`, bytes);
+      void recordArtifact("response", `${entry.stage}-${stamp}-response.json`, bytes);
+    },
+    recordToolInvocation(entry) {
+      const trunc = (s: string): { value: string; truncated: boolean } =>
+        s.length > 65_536 ? { value: `${s.slice(0, 65_536)}\n[truncated]`, truncated: true } : { value: s, truncated: false };
+      const so = trunc(entry.stdout);
+      const se = trunc(entry.stderr);
+      const payload = {
+        tool: entry.tool,
+        args: entry.args,
+        exit_code: entry.exitCode,
+        stdout: so.value,
+        stderr: se.value,
+        stdout_truncated: so.truncated,
+        stderr_truncated: se.truncated,
+        recorded_at: new Date().toISOString(),
+      };
+      void recordArtifact("tool_invocation", `${entry.tool}-${Date.now().toString(36)}.json`, new TextEncoder().encode(JSON.stringify(payload)));
+    },
+    recordDiff(diff, opts) {
+      if (diffCaptured || !diff) return;
+      diffCaptured = true;
+      const truncated = opts?.truncated === true;
+      void recordArtifact(
+        "diff",
+        "diff.json",
+        new TextEncoder().encode(JSON.stringify({ diff, truncated, recorded_at: new Date().toISOString() })),
+      );
+    },
+    indexEntries: () => [...index],
+    async flush() {
+      // Settle every queued upload before posting the
+      // batch. The per-artifact /index POSTs already ran
+      // through uploadArtifact; the batch here is the
+      // 222e end-of-run ledger with byte counts + digest.
+      await Promise.all(pending);
+      if (index.length === 0) return;
+      const batch = {
+        job_name: ctx.jobName,
+        artifacts: index,
+        recorded_at: new Date().toISOString(),
+      };
+      await uploadArtifact(
+        { kind: "telemetry", filename: "artifact-index.json", bytes: new TextEncoder().encode(JSON.stringify(batch)) },
+        ctx,
+        deps,
+        state,
+      );
+    },
+  };
+}
+
+/**
+ * postRunnerArtifactsIfAny is the BOOP-222e entry point
+ * the runner's end-of-run path calls
+ * (index.ts postRunnerTelemetryIfAny). It awaits every
+ * pending artifact upload, then posts the batched index —
+ * the artifact list with byte counts and sha256s.
  */
 export function postRunnerArtifactsIfAny(
-  _ctx: { jobName: string; dashboardUrl: string; dashboardToken: string },
-  _deps: ArtifactsDeps,
-  _state: ArtifactState,
+  runtime: ArtifactsRuntime | null | undefined,
 ): Promise<void> {
-  return Promise.resolve();
+  if (!runtime) return Promise.resolve();
+  return runtime.flush();
 }

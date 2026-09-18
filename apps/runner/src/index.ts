@@ -62,6 +62,10 @@ import {
   startHeartbeat,
 } from "./lib/dashboard.ts";
 import { createRtkAdapter } from "./lib/rtk.ts";
+import {
+  createArtifactsRuntime,
+  postRunnerArtifactsIfAny,
+} from "./lib/artifacts.ts";
 import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -299,6 +303,21 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     runId: ctx.reviewId,
     ...(env.BOOP_STREAMS_DIR ? { streamsDir: env.BOOP_STREAMS_DIR } : {}),
   };
+  // BOOP-222: the per-Job artifact runtime. Built only when
+  // the dashboard credentials exist (production K8s always;
+  // ad-hoc local runs without a receiver skip it) and
+  // attached to the deps bag so the call sites' existing
+  // `...deps` spread threads it into callOpenRouter and
+  // buildAgentTools without further plumbing.
+  if (ctx.dashboardUrl && ctx.dashboardToken && ctx.jobName) {
+    deps.artifacts = createArtifactsRuntime(
+      { jobName: ctx.jobName, dashboardUrl: ctx.dashboardUrl, dashboardToken: ctx.dashboardToken },
+      { fetchImpl: deps.fetchImpl, log: deps.log, errlog: deps.errlog },
+    );
+    log.log("artifacts", "capture runtime attached", {
+      job_name: ctx.jobName,
+    });
+  }
   // Wire the default STE polisher loop into overrides so
   // tests can inject a stub the same way they override
   // classify / narrate / generateWalkthrough. Production
@@ -492,6 +511,12 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
 }
 
 async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Promise<void> {
+  // BOOP-222e: at end-of-run, settle the pending artifact
+  // uploads and post the batched index (the artifact list
+  // with byte counts and sha256s). Best-effort: a RustFS
+  // outage degrades to stderr lines + the circuit-breaker,
+  // never to a failed review.
+  await postRunnerArtifactsIfAny(deps.artifacts);
   if (state.review && state.review.telemetry) {
     await postTelemetry(state.review.telemetry, ctx, {
       log: deps.log,

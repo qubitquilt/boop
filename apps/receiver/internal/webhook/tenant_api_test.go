@@ -10,6 +10,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -85,7 +86,7 @@ func newTenantAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/tenants/{id}", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantSummary)))
 	mux.HandleFunc("GET /api/tenants/{id}/runs", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantRuns)))
-	mux.HandleFunc("GET /api/admin/metrics", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminMetrics)))
+	mux.HandleFunc("GET /api/admin/metrics", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminMetricsKpi)))
 	mux.HandleFunc("GET /api/me", authH.RequireSession(authH.Me))
 
 	srv := httptest.NewServer(mux)
@@ -124,6 +125,116 @@ func tenantAPIGet(t *testing.T, srv *httptest.Server, tok, path string) (int, st
 		t.Fatalf("read: %v", err)
 	}
 	return resp.StatusCode, string(body)
+}
+
+// TestTenantRuns_LimitStatusValidation is the BOOP-326
+// acceptance surface: an unparseable ?limit is a 400 with the
+// field named (same field+reason shape the tenant-config API
+// uses, at bad-request status), a non-positive limit is a 400,
+// an unknown ?status is a 400, and absent params keep today's
+// defaults (the default page, no status filter).
+func TestTenantRuns_LimitStatusValidation(t *testing.T) {
+	srv, st := newTenantAPIFixture(t)
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	member := sessionToken(t, sessions, "acme", 777, store.RoleMember)
+
+	decodeParamError := func(t *testing.T, body string) (string, string) {
+		t.Helper()
+		var got struct {
+			Field   string `json:"field"`
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode param error: %v; body=%s", err, body)
+		}
+		return got.Field, got.Message
+	}
+
+	for _, tc := range []struct{ name, query string }{
+		{"unparseable limit", "/api/tenants/acme/runs?limit=abc"},
+		{"zero limit", "/api/tenants/acme/runs?limit=0"},
+		{"negative limit", "/api/tenants/acme/runs?limit=-1"},
+		{"unknown status", "/api/tenants/acme/runs?status=bogus"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, body := tenantAPIGet(t, srv, member, tc.query)
+			if code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body=%s", code, body)
+			}
+			field, message := decodeParamError(t, body)
+			want := "limit"
+			if strings.Contains(tc.query, "status") {
+				want = "status"
+			}
+			if field != want {
+				t.Errorf("field = %q, want %q", field, want)
+			}
+			if message == "" {
+				t.Errorf("message empty (reason not named)")
+			}
+		})
+	}
+
+	t.Run("absent params keep defaults", func(t *testing.T) {
+		code, body := tenantAPIGet(t, srv, member, "/api/tenants/acme/runs")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantRunsResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(got.Runs) != 2 {
+			t.Errorf("runs = %d, want 2 (no status filter applied)", len(got.Runs))
+		}
+	})
+
+	t.Run("valid status filters", func(t *testing.T) {
+		code, body := tenantAPIGet(t, srv, member, "/api/tenants/acme/runs?status=running")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantRunsResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(got.Runs) != 1 || got.Runs[0].ID != "boop-acme-boop-2-bbbbbbb" {
+			t.Errorf("runs = %+v, want only the running run", got.Runs)
+		}
+	})
+
+	t.Run("valid limit truncates the page", func(t *testing.T) {
+		// Seed enough runs above the store's default for a
+		// smaller page size to be observable.
+		ctx := context.Background()
+		base := time.Now().UTC().Add(-2 * time.Hour)
+		for i := 0; i < 5; i++ {
+			seed := store.Run{
+				ID:    fmt.Sprintf("boop-acme-boop-paged-%d-cccccc%d", i, i),
+				Owner: "acme", Repo: "boop", PRNumber: 100 + i,
+				CommitSHA: "cccccc", BaseRef: "main", ReviewNumber: 1,
+				InstallationID: 1, Status: store.StatusSucceeded,
+				StartedAt: base.Add(time.Duration(i) * time.Minute), TenantID: "acme",
+			}
+			if _, err := st.UpsertRun(ctx, seed); err != nil {
+				t.Fatalf("seed paged run %d: %v", i, err)
+			}
+		}
+		code, body := tenantAPIGet(t, srv, member, "/api/tenants/acme/runs?limit=3")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantRunsResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(got.Runs) != 3 {
+			t.Errorf("runs = %d, want 3", len(got.Runs))
+		}
+	})
 }
 
 // BOOP-251 exit criterion: a member reads their tenant's
@@ -257,14 +368,18 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("metrics: status = %d, want 200; body=%s", code, body)
 		}
-		var got AdminMetricsResponse
+		var got store.PlatformKPIBlock
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		// 3 tenants: acme + other from the fixture plus
-		// the powers row the plan-limits subtest seeded.
-		if got.Tenants != 3 || got.Runs != 3 {
-			t.Errorf("metrics = %+v, want 3 tenants / 3 runs", got)
+		// BOOP-275a: /api/admin/metrics is the KPI block
+		// now. 3 tenants: acme + other from the fixture
+		// plus the powers row the plan-limits subtest
+		// seeded; the 3 seeded runs started within the
+		// last hour (the fixture clock), so runs_today
+		// counts all 3.
+		if got.ActiveTenants != 3 || got.RunsToday != 3 {
+			t.Errorf("metrics = %+v, want 3 active tenants / 3 runs today", got)
 		}
 		if code, _ := tenantAPIGet(t, srv, platformAdmin, "/api/tenants/acme"); code != http.StatusForbidden {
 			t.Errorf("platform admin without membership: status = %d, want 403", code)

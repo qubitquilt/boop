@@ -415,6 +415,30 @@ func (s *Store) UpsertTenantConfig(ctx context.Context, c TenantConfig) (TenantC
 // exact gap the compliance view exists to catch, and the
 // merge-patch is idempotent so the caller's retry is safe.
 func (s *Store) PatchTenantConfigField(ctx context.Context, tenantID string, field TenantConfigField, value json.RawMessage, actor, ip string) (TenantConfig, error) {
+	return s.patchTenantConfigFieldWithAction(ctx, tenantID, field, value, actor, ip, "config."+string(field)+".update", nil)
+}
+
+// PatchTenantConfigFieldOverride is the BOOP-275f admin
+// path: the same merge-patch, but the audit row carries the
+// `admin.config.<field>.override` action — distinct from the
+// tenant-side `config.<field>.update` so the compliance view
+// can separate "the tenant changed their own config" from
+// "platform ops changed it for them" — and the override
+// reason from the handler rides the details blob.
+func (s *Store) PatchTenantConfigFieldOverride(ctx context.Context, tenantID string, field TenantConfigField, value json.RawMessage, actor, ip, overrideReason string) (TenantConfig, error) {
+	if overrideReason == "" {
+		return TenantConfig{}, errors.New("store: PatchTenantConfigFieldOverride: empty override_reason")
+	}
+	return s.patchTenantConfigFieldWithAction(ctx, tenantID, field, value, actor, ip, "admin.config."+string(field)+".override", map[string]any{
+		"override_reason": overrideReason,
+	})
+}
+
+// patchTenantConfigFieldWithAction is the shared body of
+// the tenant-side PATCH and the BOOP-275f admin override.
+// The audit action differs per surface; everything else is
+// identical by construction.
+func (s *Store) patchTenantConfigFieldWithAction(ctx context.Context, tenantID string, field TenantConfigField, value json.RawMessage, actor, ip, action string, extraDetails map[string]any) (TenantConfig, error) {
 	if tenantID == "" {
 		return TenantConfig{}, errors.New("store: PatchTenantConfigField: empty tenant_id")
 	}
@@ -476,15 +500,19 @@ func (s *Store) PatchTenantConfigField(ctx context.Context, tenantID string, fie
 		oldRaw = json.RawMessage(old.String)
 	}
 	diff := diffRFC6902(oldRaw, json.RawMessage(newValue.String))
+	details := map[string]any{
+		"field": string(field),
+		"patch": diff,
+		"ip":    ip,
+	}
+	for k, v := range extraDetails {
+		details[k] = v
+	}
 	if _, err := s.RecordAuditEvent(ctx, AuditEvent{
-		Action:   "config." + string(field) + ".update",
+		Action:   action,
 		Actor:    actor,
 		TargetID: tenantID,
-		Details: MarshalDetails(map[string]any{
-			"field": string(field),
-			"patch": diff,
-			"ip":    ip,
-		}),
+		Details:  MarshalDetails(details),
 	}); err != nil {
 		return TenantConfig{}, fmt.Errorf("store: patch tenant config: audit: %w", err)
 	}

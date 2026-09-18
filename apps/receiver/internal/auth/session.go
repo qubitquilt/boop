@@ -23,6 +23,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -37,6 +38,12 @@ import (
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// meTenantsQueryTimeout bounds the live-membership lookup
+// behind /api/me/tenants (BOOP-328). The endpoint is the
+// switcher's per-page-load fetch; a stalled SQLite read
+// should not hold the sidebar's request open past ~10s.
+const meTenantsQueryTimeout = 10 * time.Second
 
 // SessionCookieName is the cookie the session JWT travels
 // in. The install flow (BOOP-241) hands the JWT to the
@@ -381,32 +388,66 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 }
 
 // MeTenants is the GET /api/me/tenants handler
-// (BOOP-274h). Behind RequireSession it returns the
-// verified JWT's tenants[] claim, scoped to the
-// lightweight `{id, role}` shape the dashboard's
-// TenantSwitcher (BOOP-280b) needs. The full /api/me
-// body is unchanged — this endpoint is the cheap
-// sidebar-fetch the switcher uses on every page
-// load, so it lands without a session-refresh round
-// trip. A user with no tenant claims gets a 200 with
-// an empty array (not null) — the switcher renders
-// the no-tenant empty state.
+// (BOOP-274h; BOOP-328 shifts it to live memberships).
+// Behind RequireSession it answers "tenants the caller
+// belongs to" from the store, not from the JWT's mint-time
+// tenants[] claim: the claim carries exactly one entry (the
+// tenant whose OAuth flow or install produced the token)
+// until refresh-on-use rewrites it, so a TenantSwitcher
+// built on the claim can never see the caller's other
+// tenants — the same staleness the authorization layer
+// (RequireTenantRole) deliberately distrusts one layer
+// down. The handler projects store.ListMemberships onto
+// the same lightweight `{id, role}` shape the switcher
+// consumes; the 60s user-keyed cache (BOOP-328 sub-item 2)
+// keeps the per-page-load fetch cheap.
+//
+// /api/me is unchanged — it stays the verified-claims echo.
+// A user with no memberships gets a 200 with an empty
+// array (not null) — the switcher renders the no-tenant
+// empty state.
 func (h *Handler) MeTenants(w http.ResponseWriter, r *http.Request) {
 	claims, ok := ClaimsFromContext(r.Context())
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	tenants := claims.Tenants
-	if tenants == nil {
-		tenants = []SessionTenantClaim{}
+	if h.requireStoreForMeTenants(w) {
+		userID, err := strconv.ParseInt(claims.Subject, 10, 64)
+		if err != nil || userID == 0 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), meTenantsQueryTimeout)
+		defer cancel()
+		tenants, err := h.meTenantClaims(ctx, userID)
+		if err != nil {
+			h.logger.Error("resolve /api/me/tenants memberships", "user", userID, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+		if tenants == nil {
+			tenants = []SessionTenantClaim{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"tenants": tenants,
+		}); err != nil {
+			h.logger.Error("encode /api/me/tenants", "err", err)
+		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(map[string]any{
-		"tenants": tenants,
-	}); err != nil {
-		h.logger.Error("encode /api/me/tenants", "err", err)
+}
+
+// requireStoreForMeTenants is MeTenants' data-layer check.
+// A nil store (the legal boot mode) keeps the endpoint
+// honest with a 503 rather than answering from the
+// mint-time claim BOOP-328 just retired.
+func (h *Handler) requireStoreForMeTenants(w http.ResponseWriter) bool {
+	if h.cfg.Store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return false
 	}
+	return true
 }
 
 // randomHex returns a random n-byte hex string (2n chars).

@@ -17,7 +17,9 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -32,6 +34,19 @@ import (
 // ceiling keeps a slow SQLite read from holding a dashboard
 // fetch open.
 const storeQueryTimeout = 5 * time.Second
+
+// writeListParamError is the BOOP-326 error shape for the
+// tenant runs list: 400 with the offending query param and
+// reason in a JSON body — the same field+reason shape the
+// tenant-config API's 422 uses, at bad-request status.
+func writeListParamError(w http.ResponseWriter, field, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"field":   field,
+		"message": message,
+	})
+}
 
 // TenantSummaryResponse is the body of GET /api/tenants/{id}
 // (BOOP-251b matrix row 1, member role). The shape is the
@@ -142,12 +157,36 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		Cursor:   q.Get("cursor"),
 	}
 	if s := q.Get("status"); s != "" {
-		f.Status = store.RunStatus(s)
+		// BOOP-326: validate ?status against the four the
+		// runs table persists. An unknown value would
+		// reach the store filter and render as an empty
+		// page — a 400 names the typo instead.
+		switch rs := store.RunStatus(s); rs {
+		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed:
+			f.Status = rs
+		default:
+			writeListParamError(w, "status", fmt.Sprintf("must be one of: pending, running, succeeded, failed"))
+			return
+		}
 	}
 	if s := q.Get("limit"); s != "" {
-		if n, err := strconv.Atoi(s); err == nil {
-			f.Limit = n
+		// BOOP-326: present-but-unparseable ?limit used to
+		// be silently dropped (the caller read the default
+		// page as if they had asked for it). Now it is a
+		// 400 with the field named — the same asymmetry
+		// the from/to checks already enforce. <=0 is a
+		// store clamp today; rejecting it up front keeps
+		// the typo from reading as "give me defaults".
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			writeListParamError(w, "limit", "must be an integer")
+			return
 		}
+		if n <= 0 {
+			writeListParamError(w, "limit", "must be a positive integer")
+			return
+		}
+		f.Limit = n
 	}
 	if s := q.Get("from"); s != "" {
 		t, err := time.Parse(time.RFC3339Nano, s)
@@ -245,12 +284,12 @@ type TenantRunResponse struct {
 	Error        string          `json:"error,omitempty"`
 	TenantID     string          `json:"tenant_id,omitempty"`
 	// Telemetry slice — the member-facing spend/usage numbers.
-	Model       string  `json:"model"`
-	InputTokens int64   `json:"input_tokens"`
-	OutputTokens int64  `json:"output_tokens"`
-	TotalTokens int64   `json:"total_tokens"`
-	CostUSD     float64 `json:"cost_usd"`
-	StepCount   int     `json:"step_count"`
+	Model        string  `json:"model"`
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	TotalTokens  int64   `json:"total_tokens"`
+	CostUSD      float64 `json:"cost_usd"`
+	StepCount    int     `json:"step_count"`
 }
 
 // newTenantRunResponse projects one joined row onto the
@@ -274,50 +313,5 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		Model:        rt.Telemetry.Model,
 		InputTokens:  rt.Telemetry.InputTokens,
 		OutputTokens: rt.Telemetry.OutputTokens,
-		TotalTokens:  rt.Telemetry.TotalTokens,
-		CostUSD:      rt.Telemetry.CostUSD,
-		StepCount:    rt.Telemetry.StepCount,
 	}
-}
-
-// AdminMetricsResponse is the body of GET /api/admin/metrics
-// (BOOP-251d's platform-admin surface). This is the
-// minimal platform view — raw counts — that BOOP-275
-// grows into the full metrics + audit + billing surface.
-type AdminMetricsResponse struct {
-	Tenants     int       `json:"tenants"`
-	Runs        int64     `json:"runs"`
-	Telemetry   int64     `json:"telemetry"`
-	GeneratedAt time.Time `json:"generated_at"`
-}
-
-// AdminMetrics handles GET /api/admin/metrics. Every caller
-// that reaches the handler carries a verified platform_admin
-// claim (RequirePlatformAdmin in main.go's composition); the
-// handler itself only reads counts.
-func (h *Handler) AdminMetrics(w http.ResponseWriter, r *http.Request) {
-	if h.store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
-	defer cancel()
-	stats, err := h.store.Stats(ctx)
-	if err != nil {
-		h.logger.Warn("admin metrics stats", "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
-		return
-	}
-	tenants, err := h.store.ListTenants(ctx)
-	if err != nil {
-		h.logger.Warn("admin metrics tenants", "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, http.StatusOK, AdminMetricsResponse{
-		Tenants:     len(tenants),
-		Runs:        stats.Runs,
-		Telemetry:   stats.Telemetry,
-		GeneratedAt: time.Now().UTC(),
-	})
 }

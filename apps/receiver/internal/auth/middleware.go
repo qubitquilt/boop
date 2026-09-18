@@ -301,6 +301,150 @@ func (h *Handler) tenantRole(ctx context.Context, userID int64, tenantID string)
 	return m.Role, true, nil
 }
 
+// userTenantCacheTTL is the freshness bound for the
+// /api/me/tenants membership list (BOOP-328). Same 60s
+// number as rbacCacheTTL: short enough that a membership
+// change reaches the TenantSwitcher within the minute,
+// long enough that a page load firing the fetch on every
+// navigation does not SELECT per hit.
+const userTenantCacheTTL = time.Minute
+
+// userTenantCacheMax caps the cache's memory, same shape
+// and reasoning as rbacCacheMax: the burst of one-off
+// user ids a scanner can generate must not grow the map.
+const userTenantCacheMax = 1024
+
+// userTenantEntry is one cached membership list. Empty
+// lists are cached like the RBAC negative: no
+// memberships anywhere is a definitive answer, not a
+// "unknown".
+type userTenantEntry struct {
+	tenants   []SessionTenantClaim
+	expiresAt time.Time
+}
+
+// userTenantCache is the BOOP-328 user-keyed cache. It is
+// a deliberately simpler structure than the (user, tenant)
+// LRU above: the value is the whole list for one user, so
+// there is no per-pair distinguishability to preserve and
+// a plain map with lazy expiry prune + LRU eviction at
+// capacity is sufficient. Read-refresh on hit keeps the
+// TTL rolling the way the rbacCache does.
+type userTenantCache struct {
+	mu      sync.Mutex
+	entries map[int64]userTenantEntry
+	order   map[int64]struct{}
+	orderL  []int64 // insertion order; eviction is FIFO
+	// (hits do not refresh order). Bounded-memory eviction
+	// is the requirement — hit-recency ordering would be
+	// an optimization without a consumer.
+	now func() time.Time
+}
+
+func newUserTenantCache() *userTenantCache {
+	return &userTenantCache{
+		entries: make(map[int64]userTenantEntry, userTenantCacheMax),
+		order:   make(map[int64]struct{}, userTenantCacheMax),
+		now:     time.Now,
+	}
+}
+
+// get returns the cached tenant list for userID, or
+// ok=false on a miss (absent or expired). An expired hit
+// is dropped inline.
+func (c *userTenantCache) get(userID int64) ([]SessionTenantClaim, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[userID]
+	if !ok {
+		return nil, false
+	}
+	if !e.expiresAt.After(c.now()) {
+		delete(c.entries, userID)
+		delete(c.order, userID)
+		return nil, false
+	}
+	return e.tenants, true
+}
+
+// put records the list for userID, pruning expired entries
+// and evicting the oldest when at capacity.
+func (c *userTenantCache) put(userID int64, tenants []SessionTenantClaim) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	// Lazy prune of expired entries.
+	for id, e := range c.entries {
+		if !e.expiresAt.After(now) {
+			delete(c.entries, id)
+			delete(c.order, id)
+		}
+	}
+	if _, ok := c.entries[userID]; ok && len(c.entries) < userTenantCacheMax {
+		c.entries[userID] = userTenantEntry{tenants: tenants, expiresAt: now.Add(userTenantCacheTTL)}
+		return
+	}
+	if len(c.entries) >= userTenantCacheMax {
+		// Evict the oldest-tracked id.
+		for i, id := range c.orderL {
+			if _, live := c.entries[id]; live {
+				delete(c.entries, id)
+				delete(c.order, id)
+				c.orderL = append(c.orderL[:i], c.orderL[i+1:]...)
+				break
+			}
+		}
+	}
+	c.entries[userID] = userTenantEntry{tenants: tenants, expiresAt: now.Add(userTenantCacheTTL)}
+	if _, seen := c.order[userID]; !seen {
+		c.order[userID] = struct{}{}
+		c.orderL = append(c.orderL, userID)
+	}
+}
+
+// SetNow swaps the clock. Test-only.
+func (c *userTenantCache) SetNow(f func() time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = f
+}
+
+// meTenantClaims resolves the caller's live tenant list
+// (BOOP-328): the user-keyed 60s cache first, then
+// store.ListMemberships. The store is the authority — the
+// JWT's tenants claim is a mint-time snapshot and would
+// keep the TenantSwitcher blind to memberships minted
+// after the token was signed. Store failures fail closed
+// with 500; the cache is never poisoned by an error.
+func (h *Handler) meTenantClaims(ctx context.Context, userID int64) ([]SessionTenantClaim, error) {
+	if h.meTenants == nil {
+		h.meTenants = newUserTenantCache()
+	}
+	if tenants, ok := h.meTenants.get(userID); ok {
+		return tenants, nil
+	}
+	ms, err := h.cfg.Store.ListMemberships(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	// Ordered like ListMemberships (tenant_id asc) and
+	// kept as a lightweight {id, role} projection — the
+	// switcher's shape.
+	tenants := make([]SessionTenantClaim, 0, len(ms))
+	for _, m := range ms {
+		tenants = append(tenants, SessionTenantClaim{ID: m.TenantID, Role: string(m.Role)})
+	}
+	h.meTenants.put(userID, tenants)
+	return tenants, nil
+}
+
+// rbacCache reuse note (BOOP-328): RequireTenantRole's
+// (user_id, tenant_id) LRU continues to own per-route
+// authorization; this cache is read-side only. A role
+// change therefore surfaces in the switcher within
+// userTenantCacheTTL and on the tenant surface within
+// rbacCacheTTL — each stays consistent with its own TTL.
+
 // RequireTenantRole is the BOOP-251a middleware for every
 // /api/tenants/<id>/* route. It must sit INSIDE
 // RequireSession (the claims come from the context the

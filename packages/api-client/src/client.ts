@@ -1,0 +1,233 @@
+/**
+ * BOOP-276c: the typed fetcher for the boop receiver API.
+ *
+ * Types come from ./types.gen.ts (GENERATED from
+ * apps/api/openapi.yaml — regenerate with `make api-gen`,
+ * never hand-edit). This module is the thin runtime wrapper
+ * the Next.js admin + tenant UIs consume: one
+ * `BoopApiClient` per base URL, cookie-forwarding auth
+ * (the boop_session cookie travels with the browser's own
+ * request), JSON body parsing, and error surfacing with
+ * the field+reason shape the receiver's 400/422 bodies
+ * use.
+ */
+
+import type { components, operations } from "./types.gen.ts";
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+/** Parse a ParamError body ({field, message}) when present. */
+function parseParamError(raw: string): { field: string; message: string } | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (isRecord(parsed) && typeof parsed["field"] === "string" && typeof parsed["message"] === "string") {
+      return { field: parsed["field"], message: parsed["message"] };
+    }
+  } catch {
+    // plain-text error body
+  }
+  return null;
+}
+
+export class BoopApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    /** {field, message} when the receiver sent the structured shape. */
+    readonly param?: { field: string; message: string },
+  ) {
+    super(message);
+    this.name = "BoopApiError";
+  }
+}
+
+export type { components, operations };
+
+// Me is the GET /api/me body shape (BOOP-250): the verified
+// claims echo. Typed off the spec's SessionMe schema via the
+// generated components.
+export type Me = {
+  sub: string;
+  exp: number;
+  iat: number;
+  jti: string;
+  tenants: components["schemas"]["SessionTenantClaim"][];
+  platform_admin?: boolean;
+};
+
+/**
+ * BoopApiClient is the typed fetcher. `fetchImpl` defaults
+ * to the global fetch; tests inject a fake. Credential
+ * handling: `credentials: "include"` lets a browser UI ride
+ * the boop_session cookie; server-side callers pass a
+ * Cookie header via the init headers.
+ */
+export class BoopApiClient {
+  constructor(
+    readonly baseUrl: string,
+    private fetchImpl: typeof fetch = ((url, init) => fetch(url, init)) as typeof fetch,
+  ) {}
+
+  private async dispatch(path: string, init: RequestInit): Promise<unknown> {
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        ...(isRecord(init.headers) ? init.headers : {}),
+        ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+    });
+    const raw = await res.text();
+    if (!res.ok) {
+      throw new BoopApiError(res.status, `boop api ${res.status}: ${raw.slice(0, 200)}`, parseParamError(raw) ?? undefined);
+    }
+    if (!raw) return {};
+    try {
+      return JSON.parse(raw);
+    } catch {
+      // A 2xx with a non-JSON body is server misbehavior;
+      // surface it rather than handing the caller junk.
+      throw new BoopApiError(res.status, `boop api ${res.status}: non-JSON body`, undefined);
+    }
+  }
+
+  private get(path: string): Promise<unknown> {
+    return this.dispatch(path, { method: "GET" });
+  }
+
+  private post(path: string, body?: unknown): Promise<unknown> {
+    return this.dispatch(path, { method: "POST", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  }
+
+  private patch(path: string, body?: unknown): Promise<unknown> {
+    return this.dispatch(path, { method: "PATCH", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  }
+
+  // --- typed aliases for the routes the UIs hit ------------
+
+  async me(): Promise<Me> {
+    return (await this.get("/api/me")) as Me;
+  }
+
+  async meTenants(): Promise<components["schemas"]["MeTenantsResponse"]> {
+    return (await this.get("/api/me/tenants")) as components["schemas"]["MeTenantsResponse"];
+  }
+
+  async tenantSummary(id: string): Promise<components["schemas"]["TenantSummary"]> {
+    return (await this.get(`/api/tenants/${encodeURIComponent(id)}`)) as components["schemas"]["TenantSummary"];
+  }
+
+  async tenantConfig(id: string): Promise<components["schemas"]["TenantConfig"]> {
+    return (await this.get(`/api/tenants/${encodeURIComponent(id)}/config`)) as components["schemas"]["TenantConfig"];
+  }
+
+  async adminTenantConfig(id: string): Promise<components["schemas"]["TenantConfig"]> {
+    return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/config`)) as components["schemas"]["TenantConfig"];
+  }
+
+  async tenantRuns(id: string, query = ""): Promise<components["schemas"]["TenantRunsResponse"]> {
+    return (await this.get(`/api/tenants/${encodeURIComponent(id)}/runs${query ? `?${query}` : ""}`)) as components["schemas"]["TenantRunsResponse"];
+  }
+
+  async tenantPRs(id: string, query = ""): Promise<components["schemas"]["PRsResponse"]> {
+    return (await this.get(`/api/tenants/${encodeURIComponent(id)}/prs${query ? `?${query}` : ""}`)) as components["schemas"]["PRsResponse"];
+  }
+
+  async tenantRunArtifacts(id: string, runId: string): Promise<components["schemas"]["TenantArtifactsResponse"]> {
+    return (await this.get(`/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/artifacts`)) as components["schemas"]["TenantArtifactsResponse"];
+  }
+
+  async tenantRunFeedback(id: string, runId: string): Promise<components["schemas"]["FeedbackListResponse"]> {
+    return (await this.get(`/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/feedback`)) as components["schemas"]["FeedbackListResponse"];
+  }
+
+  async tenantAudit(id: string, query = ""): Promise<components["schemas"]["TenantAuditResponse"]> {
+    return (await this.get(`/api/tenants/${encodeURIComponent(id)}/audit${query ? `?${query}` : ""}`)) as components["schemas"]["TenantAuditResponse"];
+  }
+
+  async tenantKPIs(id: string): Promise<components["schemas"]["TenantKpi"]> {
+    return (await this.get(`/api/tenants/${encodeURIComponent(id)}/kpis`)) as components["schemas"]["TenantKpi"];
+  }
+
+  async tenantReport(
+    id: string,
+    dimension: "by-model" | "by-skill" | "by-user" | "by-repo",
+    query = "",
+  ): Promise<unknown> {
+    return this.get(`/api/tenants/${encodeURIComponent(id)}/reports/${dimension}${query ? `?${query}` : ""}`);
+  }
+
+  async triggerReview(
+    id: string,
+    owner: string,
+    repo: string,
+    number: number,
+  ): Promise<components["schemas"]["OnDemandReviewResponse"]> {
+    const body = await this.post(
+      `/api/tenants/${encodeURIComponent(id)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}/review`,
+    );
+    return body as components["schemas"]["OnDemandReviewResponse"];
+  }
+
+  async patchTenantConfigField(id: string, field: string, doc: unknown): Promise<components["schemas"]["TenantConfig"]> {
+    return (await this.patch(`/api/tenants/${encodeURIComponent(id)}/config/${encodeURIComponent(field)}`, doc)) as components["schemas"]["TenantConfig"];
+  }
+
+  async adminMetrics(): Promise<components["schemas"]["KpiBlock"]> {
+    return (await this.get("/api/admin/metrics")) as components["schemas"]["KpiBlock"];
+  }
+
+  async adminSeries(query = ""): Promise<components["schemas"]["TimeSeriesResponse"]> {
+    return (await this.get(`/api/admin/metrics/series${query ? `?${query}` : ""}`)) as components["schemas"]["TimeSeriesResponse"];
+  }
+
+  async adminByTenant(query = ""): Promise<components["schemas"]["ByTenantResponse"]> {
+    return (await this.get(`/api/admin/metrics/by-tenant${query ? `?${query}` : ""}`)) as components["schemas"]["ByTenantResponse"];
+  }
+
+  async adminBilling(): Promise<components["schemas"]["BillingResponse"]> {
+    return (await this.get("/api/admin/billing")) as components["schemas"]["BillingResponse"];
+  }
+
+  async adminAudit(query = ""): Promise<components["schemas"]["PlatformAuditResponse"]> {
+    return (await this.get(`/api/admin/audit${query ? `?${query}` : ""}`)) as components["schemas"]["PlatformAuditResponse"];
+  }
+
+  async adminTenants(query = ""): Promise<components["schemas"]["AdminTenantListResponse"]> {
+    return (await this.get(`/api/admin/tenants${query ? `?${query}` : ""}`)) as components["schemas"]["AdminTenantListResponse"];
+  }
+
+  async patchAdminConfigField(
+    id: string,
+    field: string,
+    doc: unknown,
+    overrideReason: string,
+  ): Promise<components["schemas"]["TenantConfig"]> {
+    return (await this.patch(
+      `/api/admin/tenants/${encodeURIComponent(id)}/config/${encodeURIComponent(field)}`,
+      { doc, override_reason: overrideReason },
+    )) as components["schemas"]["TenantConfig"];
+  }
+
+  async pauseTenant(id: string): Promise<components["schemas"]["TenantPauseAction"]> {
+    return (await this.post(`/api/admin/tenants/${encodeURIComponent(id)}/pause`)) as components["schemas"]["TenantPauseAction"];
+  }
+
+  async resumeTenant(id: string): Promise<components["schemas"]["TenantPauseAction"]> {
+    return (await this.post(`/api/admin/tenants/${encodeURIComponent(id)}/resume`)) as components["schemas"]["TenantPauseAction"];
+  }
+
+  async onboardTenantRepo(id: string, owner: string, name: string): Promise<components["schemas"]["OnboardTenantRepoResponse"]> {
+    return (await this.post(`/api/admin/tenants/${encodeURIComponent(id)}/repos`, { owner, name })) as components["schemas"]["OnboardTenantRepoResponse"];
+  }
+
+  /**
+   * logout revokes the session jti (BOOP-250c). The route
+   * clears the cookie; the response is 200 with no body.
+   */
+  async logout(): Promise<void> {
+    await this.post("/auth/logout");
+  }
+}

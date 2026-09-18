@@ -414,8 +414,22 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
       // the model verify two paths in parallel (e.g. test +
       // lint) without exhausting the runner pod.
       maxConcurrency: 2,
-      execute: async ({ command }: { command: string }) =>
-        runCommand(execFile, repoDir, command, caps.runCommand),
+      execute: async ({ command }: { command: string }) => {
+        const result = await runCommand(execFile, repoDir, command, caps.runCommand);
+        // BOOP-222d: capture the run_command invocation as it
+        // happens. stdout / stderr are truncated at 64 KB
+        // each inside the runtime's record (truncated flag
+        // included). Fire-and-forget; observability, not
+        // correctness.
+        deps.artifacts?.recordToolInvocation({
+          tool: "run_command",
+          args: { command },
+          exitCode: result.exitCode,
+          stdout: result.stdout,
+          stderr: result.stderr,
+        });
+        return result;
+      },
     }),
     tool({
       name: "read_file",
@@ -469,7 +483,21 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
             errorName: "no_range",
           };
         }
-        return runGitDiff(execFile, repoDir, range, p, caps.gitDiff);
+        const out = await runGitDiff(execFile, repoDir, range, p, caps.gitDiff);
+        // BOOP-222c: capture the diff text on first read.
+        // The runtime's once-per-run guard skips subsequent
+        // reads of the same diff. Truncated diffs are still
+        // recorded: the 50 KB-capped bytes are exactly what
+        // the runner served the model, so they are the
+        // replayable truth, and the `truncated` flag in the
+        // envelope tells the reviewer the full diff lives on
+        // GitHub (2026 wave-review finding 2: silently
+        // dropping large diffs — the interesting ones —
+        // broke the exit criterion).
+        if (out.diff) {
+          deps.artifacts?.recordDiff(out.diff, { truncated: out.truncated });
+        }
+        return out;
       },
     }),
   ];

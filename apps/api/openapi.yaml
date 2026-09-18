@@ -1,0 +1,1205 @@
+# BOOP-276: the authoritative OpenAPI 3.1 spec for every
+# endpoint the admin + tenant UIs call.
+#
+# Scope (per the ticket):
+#   - every route from BOOP-273 (tenant config) through
+#     BOOP-275 (admin metrics / audit / billing / tenants),
+#   - the auth routes from BOOP-250 (/auth/*, /api/me*),
+#   - the on-demand review trigger from BOOP-274c.
+#
+# The Go receiver generates server types from it via
+# oapi-codegen (apps/receiver/internal/api/types.gen.go);
+# the Next.js apps generate client types from it
+# (packages/api-client/src/types.gen.ts). CI regenerates
+# both on every PR and fails on drift (make api-gen &&
+# git diff --exit-code).
+#
+# Conventions:
+#   - Response shapes mirror the handlers' structs
+#     field-for-field (snake_case keys, the Go json tags).
+#   - Error bodies are {field, message} for 400/422 and
+#     plain text {error: ...} for the legacy http.Error
+#     paths; both are the Error model here.
+#   - Auth is the boop_session cookie (BOOP-250) on every
+#     route except the auth entry points themselves.
+
+openapi: "3.1.0"
+info:
+  title: Boop receiver API
+  description: |
+    The tenant + admin API surface of the boop receiver.
+    All reads are gated on a session cookie minted by the
+    per-tenant GitHub OAuth flow (BOOP-250) and the RBAC
+    middlewares (BOOP-251): tenant-role gated at
+    /api/tenants/*, platform-admin gated at /api/admin/*.
+    Writes with validation failures return 422 with the
+    field + reason; malformed list params return 400 with
+    the field named (BOOP-326 convention).
+  license:
+    name: MIT
+    identifier: MIT
+  version: "1.0.0"
+servers:
+  - url: http://localhost:8080
+    description: local receiver
+tags:
+  - name: auth
+    description: Per-tenant GitHub OAuth, session identity (BOOP-250), and the live-membership lookups the switcher uses (BOOP-328).
+  - name: tenant
+    description: The /api/tenants/{id}/* surface — tenant-role gated (BOOP-251), config (BOOP-273), runs + feedback + reports + audit + KPIs (BOOP-274), artifacts (BOOP-274d), and the on-demand review trigger (BOOP-274c).
+  - name: admin
+    description: "The /api/admin/* surface — platform-admin gated (BOOP-251d): metrics + audit + billing + tenant management (BOOP-275)."
+paths:
+  /auth/tenant/{slug}/login:
+    get:
+      tags: [auth]
+      operationId: startTenantLogin
+      summary: Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is GET below.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "2XX":
+          description: Redirect to GitHub's authorize URL (or 404 when the slug has no OAuth surface).
+        "404":
+          description: Unknown tenant or no client_id provisioned.
+          content:
+            text/plain:
+              schema: { type: string }
+  /auth/tenant/{slug}/callback:
+    get:
+      tags: [auth]
+      operationId: finishTenantLogin
+      summary: OAuth callback; verifies the tenant_memberships row and issues the boop_session cookie.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+      responses:
+        "2XX":
+          description: Redirect to the tenant home with the session cookie set (or an error redirect when the code/state is bad).
+        "404":
+          description: Unknown tenant, missing client_id, or the OAuth code exchange failed membership check.
+          content:
+            text/plain:
+              schema: { type: string }
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      security: []
+      summary: "Revoke the session jti (BOOP-250c). The logout route is unauthenticated by design: a replayed/dead cookie still clears the browser's session."
+      responses:
+        "200":
+          description: Logout accepted, cookie cleared.
+        "400":
+          description: No session cookie present.
+          content:
+            text/plain:
+              schema: { type: string }
+  /api/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: |
+        The verified session claims (BOOP-251c). /api/me stays
+        the claims echo — the mint-time tenants[] snapshot is
+        part of it; /api/me/tenants is the live lookup the
+        switcher uses (BOOP-328).
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The verified JWT claims.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionMe" }
+        "401":
+          description: Missing or invalid session.
+          content:
+            text/plain:
+              schema: { type: string }
+  /api/me/tenants:
+    get:
+      tags: [auth]
+      operationId: listMeTenants
+      summary: |
+        Live memberships for the caller (BOOP-328). Resolved
+        through the store behind a 60s cache; NOT the JWT's
+        mint-time tenants[] claim. A user with no memberships
+        gets a 200 with an empty array (the TenantSwitcher's
+        no-tenant empty state).
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The membership list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeTenantsResponse" }
+        "401":
+          description: Unauthorized.
+        "500":
+          description: Store failure (fail closed, BOOP-328).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParamError" }
+        "503":
+          description: Data layer disabled.
+  /api/tenants/{id}:
+    get:
+      tags: [tenant]
+      operationId: getTenantSummary
+      summary: Tenant summary (BOOP-251b row 1; member role).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The tenant row's member-facing projection.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantSummary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/config:
+    get:
+      tags: [tenant]
+      operationId: getTenantConfig
+      summary: The full tenant_config row (BOOP-273; tenant admin).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The merged config row (documents + lists).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantConfig" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantConfigNotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/config/{field}:
+    patch:
+      tags: [tenant]
+      operationId: patchTenantConfigField
+      summary: |
+        Merge-patch one tenant config field (BOOP-273; tenant
+        admin). The body is the raw JSON document for the
+        field. Validation failure is 422 {field, message};
+        the write is audited as `config.<field>.update`.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/FieldRef" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FieldDocument" }
+      responses:
+        "200":
+          description: The patched config row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantConfig" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantConfigNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/tenants/{id}/runs:
+    get:
+      tags: [tenant]
+      operationId: listTenantRuns
+      summary: The tenant's run page (BOOP-251b row 2; member; BOOP-274a filters).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: query, schema: { type: string } }
+        - { name: repo, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/RunStatus" } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, default: 50 }, description: "Unparseable or <=0 is a 400 with the field named (BOOP-326)." }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: "RFC3339; unparseable is 400." }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: "RFC3339; unparseable is 400." }
+        - { name: mine, in: query, schema: { type: string, enum: ["true", "1"] } }
+        - { name: triggered_by, in: query, schema: { type: string, enum: ["true", "1"] } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of tenant runs + the next cursor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRunsResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/prs:
+    get:
+      tags: [tenant]
+      operationId: listTenantPRs
+      summary: The tracked PRs feed (BOOP-274c; member).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: repo, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/TrackedPRReviewStatus" }, description: "Unknown value is a 400." }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: mine, in: query, schema: { type: string, enum: ["true", "1"] } }
+        - { name: triggered_by, in: query, schema: { type: string, enum: ["true", "1"] } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Page of tracked PRs + cursor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PRsResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/prs/{owner}/{repo}/{number}/review:
+    post:
+      tags: [tenant]
+      operationId: triggerOnDemandReview
+      summary: |
+        On-demand review trigger (BOOP-274c; member). Rate
+        limited at 10 reviews/hour/tenant; the 10/hr token is
+        consumed only when about to submit. Duplicate head SHA
+        is 409.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string } }
+        - { name: repo, in: path, required: true, schema: { type: string } }
+        - { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "202":
+          description: Job accepted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OnDemandReviewResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/artifacts:
+    get:
+      tags: [tenant]
+      operationId: listTenantRunArtifacts
+      summary: The run's artifact index (BOOP-274d; member).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+      responses:
+        "200":
+          description: The artifact list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantArtifactsResponse" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/artifacts/{kind}/download:
+    get:
+      tags: [tenant]
+      operationId: presignTenantArtifactDownload
+      summary: Mint a presigned GET URL (5-min TTL; BOOP-274d).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+        - { $ref: "#/components/parameters/ArtifactKind" }
+      responses:
+        "200":
+          description: Presigned URL + expiry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArtifactDownload" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/feedback:
+    post:
+      tags: [tenant]
+      operationId: recordTenantFeedback
+      summary: "Record review feedback (BOOP-274b; member). Audit row: feedback.create."
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FeedbackRequest" }
+      responses:
+        "201":
+          description: The created feedback row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReviewFeedback" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    get:
+      tags: [tenant]
+      operationId: listTenantRunFeedback
+      summary: The feedback the run has received (BOOP-274b; member).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+      responses:
+        "200":
+          description: The run's feedback rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeedbackListResponse" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/reports/{dimension}:
+    get:
+      tags: [tenant]
+      operationId: getTenantReport
+      summary: |
+        Per-dimension time series (BOOP-274e; member).
+        dimension: by-model | by-skill | by-user | by-repo.
+        Default window: 30 days, day-bucketed. Bad bucket /
+        date is a 400.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: dimension, in: path, required: true, schema: { type: string, enum: [by-model, by-skill, by-user, by-repo] } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: bucket, in: query, schema: { $ref: "#/components/schemas/Bucket" } }
+      responses:
+        "200":
+          description: The bucketed series; shape depends on dimension.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/ReportByModel" }
+                  - { $ref: "#/components/schemas/ReportBySkill" }
+                  - { $ref: "#/components/schemas/ReportByUser" }
+                  - { $ref: "#/components/schemas/ReportByRepo" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/audit:
+    get:
+      tags: [tenant]
+      operationId: listTenantAudit
+      summary: The tenant-scoped audit page (BOOP-274f; member). Ordered occurred_at desc.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: target_id, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        "200":
+          description: The tenant's audit rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAuditResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/kpis:
+    get:
+      tags: [tenant]
+      operationId: getTenantKPIs
+      summary: The six-number tenant KPI block (BOOP-274g; member).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: reviews_today + limits + success_rate + spend.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantKpi" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/metrics:
+    get:
+      tags: [admin]
+      operationId: getAdminMetrics
+      summary: |
+        The platform KPI block (BOOP-275a). Wrapped in
+        RequireSession(RequirePlatformAdmin(...)); every
+        non-admin is 403.
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The platform KPI block.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KpiBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/metrics/series:
+    get:
+      tags: [admin]
+      operationId: getPlatformSeries
+      summary: |
+        The bucketed platform time series (BOOP-275b):
+        {ts, runs, cost, errors, byok_pct} per bucket.
+        Bucket: hour | day | week (default day).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: bucket, in: query, schema: { $ref: "#/components/schemas/Bucket" } }
+      responses:
+        "200":
+          description: The series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeSeriesResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/metrics/by-tenant:
+    get:
+      tags: [admin]
+      operationId: getPlatformByTenant
+      summary: |
+        The per-tenant leaderboard (BOOP-275c). Sort:
+        runs | cost | errors (default runs, descending).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: sort, in: query, schema: { type: string, enum: [runs, cost, errors], default: runs } }
+      responses:
+        "200":
+          description: The leaderboard rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ByTenantResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/audit:
+    get:
+      tags: [admin]
+      operationId: listPlatformAudit
+      summary: |
+        The platform-wide audit read (BOOP-275d). Cursor-
+        paginated, ordered created_at (occurred_at) desc.
+        target_type is the action namespace (config, feedback,
+        rerun, install, tenant, platform); unknown values 400.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: target_type, in: query, schema: { $ref: "#/components/schemas/AuditTargetType" } }
+        - { name: target_id, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        "200":
+          description: The audit rows (newest first).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformAuditResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/billing:
+    get:
+      tags: [admin]
+      operationId: getPlatformBilling
+      summary: |
+        The per-tenant billing overview (BOOP-275e). The
+        Stripe fields are stubbed (empty customer /
+        subscription, status "stubbed"); the real integration
+        lands in a follow-up.
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: Per-tenant billing overview.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants:
+    get:
+      tags: [admin]
+      operationId: listAdminTenants
+      summary: |
+        The filtered tenant list (BOOP-275g). q matches
+        display-name or id substrings; created_at-ascending
+        keyset cursor pagination.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: The page of tenants.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminTenantListResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants/{id}/config:
+    get:
+      tags: [admin]
+      operationId: getAdminTenantConfig
+      summary: Admin view of one tenant's config — same shape as the tenant-side endpoint (BOOP-275f).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The tenant config row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantConfig" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantConfigNotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants/{id}/config/{field}:
+    patch:
+      tags: [admin]
+      operationId: patchAdminTenantConfigField
+      summary: |
+        The platform-side config override (BOOP-275f; used by
+        BOOP-286b's config tab). Body is
+        {doc, override_reason} where doc is the same field
+        document shape the tenant PATCH accepts. Audited as
+        `admin.config.<field>.override` distinct from
+        `config.<field>.update`; the reason rides the audit
+        details.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/FieldRef" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminOverrideRequest" }
+      responses:
+        "200":
+          description: The patched config row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantConfig" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantConfigNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/admin/tenants/{id}/pause:
+    post:
+      tags: [admin]
+      operationId: pauseTenant
+      summary: Pause the tenant (BOOP-275g). Audited as tenant.pause.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The paused state echo.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantPauseAction" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants/{id}/resume:
+    post:
+      tags: [admin]
+      operationId: resumeTenant
+      summary: Resume the tenant (BOOP-275g). Audited as tenant.resume.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The paused state echo.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantPauseAction" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/tenants/{id}/repos:
+    post:
+      tags: [admin]
+      operationId: onboardTenantRepo
+      summary: |
+        Provision the tenant's repo resources (PVC, Lease,
+        init Job — BOOP-214e re-used by 275g; BOOP-325 moved
+        the gate onto the standard session + platform_admin
+        model). 202 with the assigned K8s names.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OnboardTenantRepoRequest" }
+      responses:
+        "202":
+          description: Provisioning started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OnboardTenantRepoResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+components:
+  securitySchemes:
+    boopSession:
+      description: The boop_session cookie — the 24h HS256 session JWT minted by the OAuth callback (BOOP-250) or the install webhook header.
+      type: apiKey
+      in: cookie
+      name: boop_session
+  parameters:
+    TenantID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+      description: The tenant slug.
+    RunID:
+      name: runID
+      in: path
+      required: true
+      schema: { type: string }
+    FieldRef:
+      name: field
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/TenantConfigField" }
+    ArtifactKind:
+      name: kind
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ArtifactKind" }
+  schemas:
+    TenantConfigField:
+      type: string
+      enum:
+        - persona
+        - models
+        - default_skill_set
+        - budget
+        - runner_image
+        - runner_resources
+        - setup_manifest
+        - retention
+        - allowed_repos
+        - custom_skills
+    SessionMe:
+      type: object
+      description: The verified /api/me claims (BOOP-250). Tenants stay the mint-time snapshot here; /api/me/tenants is the live lookup.
+      properties:
+        sub:
+          type: string
+          description: The GitHub user id (the JWT sub).
+        tenants:
+          type: array
+          items: { $ref: "#/components/schemas/SessionTenantClaim" }
+        platform_admin:
+          type: boolean
+          description: |
+            Present (true) only for ids on the
+            BOOP_PLATFORM_ADMIN_IDS allow list.
+        exp:
+          type: number
+        iat:
+          type: number
+        jti:
+          type: string
+    SessionTenantClaim:
+      type: object
+      properties:
+        id:
+          type: string
+        role:
+          type: string
+          enum: [admin, member]
+    MeTenantsResponse:
+      type: object
+      required: [tenants]
+      properties:
+        tenants:
+          type: array
+          items: { $ref: "#/components/schemas/SessionTenantClaim" }
+          description: Live memberships (BOOP-328), ordered tenant_id asc.
+    TenantSummary:
+      type: object
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        plan: { type: string }
+        plan_limits: { $ref: "#/components/schemas/PlanLimits" }
+        paused: { type: boolean }
+        repo_count: { type: integer }
+        created_at: { type: string, format: date-time }
+    PlanLimits:
+      type: object
+      properties:
+        priority_class: { type: string }
+        storage_quota_gb: { type: integer }
+        daily_review_limit: { type: integer }
+        monthly_review_limit: { type: integer }
+    TenantConfig:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        persona: { $ref: "#/components/schemas/FieldDocument" }
+        models: { $ref: "#/components/schemas/FieldDocument" }
+        default_skill_set:
+          type: array
+          items: { type: string }
+        budget: { $ref: "#/components/schemas/FieldDocument" }
+        runner_image: { $ref: "#/components/schemas/FieldDocument" }
+        runner_resources: { $ref: "#/components/schemas/FieldDocument" }
+        setup_manifest: { $ref: "#/components/schemas/FieldDocument" }
+        retention: { $ref: "#/components/schemas/FieldDocument" }
+        allowed_repos:
+          type: array
+          items: { type: string }
+        custom_skills: { $ref: "#/components/schemas/FieldDocument" }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    FieldDocument:
+      oneOf:
+        - type: object
+        - type: array
+          items: { type: string }
+    AdminOverrideRequest:
+      type: object
+      required: [doc, override_reason]
+      properties:
+        doc: { $ref: "#/components/schemas/FieldDocument" }
+        override_reason:
+          type: string
+          description: Required; audited.
+    RunStatus:
+      type: string
+      enum: [pending, running, succeeded, failed]
+    TenantRun:
+      type: object
+      properties:
+        id: { type: string }
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer }
+        commit_sha: { type: string }
+        review_number: { type: integer }
+        reason: { type: string }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        duration_ms: { type: integer }
+        error: { type: string }
+        tenant_id: { type: string }
+        model: { type: string }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        total_tokens: { type: integer }
+        cost_usd: { type: number }
+        step_count: { type: integer }
+    TenantRunsResponse:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items: { $ref: "#/components/schemas/TenantRun" }
+        next_cursor:
+          type: string
+    TrackedPRReviewStatus:
+      type: string
+      enum: [none, in_flight, reviewed, skipped, failed]
+    TenantPR:
+      type: object
+      properties:
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer }
+        head_sha: { type: string }
+        author_login: { type: string }
+        author_user_id: { type: integer }
+        title: { type: string }
+        state:
+          type: string
+          enum: [open, closed, merged]
+        last_seen_at: { type: string, format: date-time }
+        last_review_run_id: { type: string }
+        review_status: { $ref: "#/components/schemas/TrackedPRReviewStatus" }
+        triggered_by_user_id: { type: integer }
+        triggered_by_login: { type: string }
+    PRsResponse:
+      type: object
+      required: [prs]
+      properties:
+        prs:
+          type: array
+          items: { $ref: "#/components/schemas/TenantPR" }
+        next_cursor: { type: string }
+    OnDemandReviewResponse:
+      type: object
+      properties:
+        run_id: { type: string }
+        status: { type: string }
+    ArtifactMeta:
+      type: object
+      properties:
+        id: { type: integer }
+        run_id: { type: string }
+        kind: { type: string, enum: [prompt, response, diff, tool_invocation, telemetry] }
+        s3_key: { type: string }
+        size_bytes: { type: integer }
+        sha256: { type: string }
+        uploaded: { type: boolean }
+        created_at: { type: string, format: date-time }
+    ArtifactKind:
+      type: string
+      enum: [prompt, response, diff, tool_invocation, telemetry]
+    TenantArtifactsResponse:
+      type: object
+      required: [run_id, artifacts]
+      properties:
+        run_id: { type: string }
+        artifacts:
+          type: array
+          items: { $ref: "#/components/schemas/ArtifactMeta" }
+    ArtifactDownload:
+      type: object
+      required: [url, key, expires_at]
+      properties:
+        url: { type: string }
+        key: { type: string }
+        expires_at: { type: string, format: date-time }
+    FeedbackRequest:
+      type: object
+      required: [rating, category]
+      properties:
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        category: { type: string, enum: [wrong, noisy, missed, outdated, other] }
+        comment: { type: string }
+        finding_pks:
+          type: array
+          items: { type: integer }
+    ReviewFeedback:
+      type: object
+      properties:
+        id: { type: string }
+        run_id: { type: string }
+        tenant_id: { type: string }
+        submitted_by_user_id: { type: integer }
+        rating: { type: integer }
+        category: { type: string, enum: [wrong, noisy, missed, outdated, other] }
+        comment: { type: string }
+        finding_pks:
+          type: array
+          items: { type: integer }
+        created_at: { type: string, format: date-time }
+    FeedbackListResponse:
+      type: object
+      required: [run_id, feedback]
+      properties:
+        run_id: { type: string }
+        feedback:
+          type: array
+          items: { $ref: "#/components/schemas/ReviewFeedback" }
+    Bucket:
+      type: string
+      enum: [hour, day, week]
+    TenantKpi:
+      type: object
+      properties:
+        reviews_today: { type: integer }
+        daily_review_limit: { type: integer }
+        success_rate: { type: number }
+        cost_this_month: { type: number }
+        monthly_budget_usd: { type: number }
+        active_members: { type: integer }
+    ReportByModel:
+      type: object
+      properties:
+        bucket: { $ref: "#/components/schemas/Bucket" }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        buckets:
+          type: array
+          items:
+            type: object
+            properties:
+              bucket_start: { type: string, format: date-time }
+              model: { type: string }
+              runs: { type: integer }
+              cost_usd: { type: number }
+    ReportBySkill:
+      type: object
+      properties:
+        bucket: { $ref: "#/components/schemas/Bucket" }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        buckets:
+          type: array
+          items:
+            type: object
+            properties:
+              bucket_start: { type: string, format: date-time }
+              skill: { type: string }
+              runs: { type: integer }
+              cost_usd: { type: number }
+    ReportByUser:
+      type: object
+      properties:
+        bucket: { $ref: "#/components/schemas/Bucket" }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        buckets:
+          type: array
+          items:
+            type: object
+            properties:
+              bucket_start: { type: string, format: date-time }
+              user_id: { type: integer }
+              login: { type: string }
+              runs: { type: integer }
+    ReportByRepo:
+      type: object
+      properties:
+        bucket: { $ref: "#/components/schemas/Bucket" }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        buckets:
+          type: array
+          items:
+            type: object
+            properties:
+              bucket_start: { type: string, format: date-time }
+              owner: { type: string }
+              repo: { type: string }
+              runs: { type: integer }
+              cost_usd: { type: number }
+    TenantAuditResponse:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/LegacyAuditEvent" }
+        next_cursor: { type: string }
+    LegacyAuditEvent:
+      type: object
+      description: The store.AuditEvent row shape the tenant audit page renders.
+      properties:
+        ID: { type: integer }
+        Action: { type: string }
+        Actor: { type: string }
+        TargetID: { type: string }
+        OccurredAt: { type: string, format: date-time }
+        Details: { type: string }
+    AuditTargetType:
+      type: string
+      enum: [config, feedback, rerun, install, tenant, platform]
+      description: The action namespace — the action's first dotted segment.
+    KpiBlock:
+      type: object
+      required: [active_tenants, runs_today, success_rate, cost_today, mrr, error_budget_pct]
+      properties:
+        active_tenants: { type: integer }
+        runs_today: { type: integer }
+        success_rate: { type: number, minimum: 0, maximum: 1 }
+        cost_today: { type: number }
+        mrr: { type: integer, description: The plan ladder's list price summed over active tenants (0 for Enterprise). }
+        error_budget_pct: { type: number, minimum: 0, maximum: 1, description: Remaining error budget against the 95% success SLO. }
+        generated_at: { type: string, format: date-time }
+    TimeSeriesPoint:
+      type: object
+      required: [ts, runs, cost, errors, byok_pct]
+      properties:
+        ts: { type: string, format: date-time }
+        runs: { type: integer }
+        cost: { type: number }
+        errors: { type: integer }
+        byok_pct: { type: number, minimum: 0, maximum: 100 }
+    TimeSeriesResponse:
+      type: object
+      required: [bucket, from, to, points]
+      properties:
+        bucket: { $ref: "#/components/schemas/Bucket" }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        points:
+          type: array
+          items: { $ref: "#/components/schemas/TimeSeriesPoint" }
+    TenantRollup:
+      type: object
+      required: [tenant_id, display_name, plan, paused, runs, cost, errors, byok_pct]
+      properties:
+        tenant_id: { type: string }
+        display_name: { type: string }
+        plan: { type: string }
+        paused: { type: boolean }
+        runs: { type: integer }
+        cost: { type: number }
+        errors: { type: integer }
+        byok_pct: { type: number, minimum: 0, maximum: 100 }
+    ByTenantResponse:
+      type: object
+      required: [window, tenants]
+      properties:
+        window:
+          type: object
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+        tenants:
+          type: array
+          items: { $ref: "#/components/schemas/TenantRollup" }
+    PlatformAuditEvent:
+      type: object
+      required: [id, action, actor, target_type, target_id, occurred_at]
+      properties:
+        id: { type: integer }
+        action: { type: string }
+        actor: { type: string }
+        target_type: { $ref: "#/components/schemas/AuditTargetType" }
+        target_id: { type: string }
+        occurred_at: { type: string, format: date-time }
+        details:
+          type: string
+          description: The per-action JSON blob (passed through verbatim when valid JSON).
+    PlatformAuditResponse:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformAuditEvent" }
+        next_cursor: { type: string }
+    BillingRow:
+      type: object
+      required: [tenant_id, display_name, plan, plan_display_name, monthly_price_usd, paused, reviews_today, daily_review_limit, monthly_review_limit, spend_this_month_usd, monthly_budget_usd]
+      properties:
+        tenant_id: { type: string }
+        display_name: { type: string }
+        plan: { type: string }
+        plan_display_name: { type: string }
+        monthly_price_usd:
+          type: integer
+          description: The ladder's list price; 0 = custom (Enterprise).
+        paused: { type: boolean }
+        reviews_today: { type: integer }
+        daily_review_limit: { type: integer }
+        monthly_review_limit: { type: integer }
+        spend_this_month_usd: { type: number }
+        monthly_budget_usd: { type: number }
+        stripe_customer_id:
+          type: string
+          description: Stubbed "" until the follow-up integration lands.
+        stripe_subscription_id: { type: string }
+        stripe_status: { type: string }
+    BillingResponse:
+      type: object
+      required: [tenants]
+      properties:
+        tenants:
+          type: array
+          items: { $ref: "#/components/schemas/BillingRow" }
+    AdminTenantEntry:
+      type: object
+      required: [id, display_name, plan, paused, repo_count, created_at]
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        plan: { type: string }
+        paused: { type: boolean }
+        repo_count: { type: integer }
+        created_at: { type: string, format: date-time }
+    AdminTenantListResponse:
+      type: object
+      required: [tenants]
+      properties:
+        tenants:
+          type: array
+          items: { $ref: "#/components/schemas/AdminTenantEntry" }
+        next_cursor: { type: string }
+    TenantPauseAction:
+      type: object
+      required: [tenant_id, paused]
+      properties:
+        tenant_id: { type: string }
+        paused: { type: boolean }
+    OnboardTenantRepoRequest:
+      type: object
+      required: [owner, name]
+      properties:
+        owner: { type: string }
+        name: { type: string }
+    OnboardTenantRepoResponse:
+      type: object
+      required: [tenant_id, owner, name, pvc_name, lease_name, onboarding_state]
+      properties:
+        tenant_id: { type: string }
+        owner: { type: string }
+        name: { type: string }
+        pvc_name: { type: string }
+        lease_name: { type: string }
+        onboarding_state: { type: string, enum: [provisioning, ready] }
+    ParamError:
+      type: object
+      required: [field, message]
+      properties:
+        field: { type: string }
+        message: { type: string }
+  responses:
+    Unauthorized:
+      description: Missing or invalid session.
+      content:
+        text/plain:
+          schema: { type: string }
+    Forbidden:
+      description: The caller lacks the role (member/admin/platform_admin) for the route.
+      content:
+        text/plain:
+          schema: { type: string }
+    NotFound:
+      description: The referenced entity does not exist (or the run is outside the tenant).
+      content:
+        text/plain:
+          schema: { type: string }
+    TenantConfigNotFound:
+      description: The tenant_config row was pruned or never existed.
+      content:
+        text/plain:
+          schema: { type: string }
+    BadParam:
+      description: A malformed query parameter. Body names the offending field + reason (BOOP-326).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ParamError" }
+    ValidationFailed:
+      description: |
+        A schema validation failure on a write. The body is
+        {field, message} — the same field+reason shape the bad
+        params use, at 422 status.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ParamError" }
+    DataLayerDisabled:
+      description: The store is not wired (the legal boot mode); the endpoint refuses.
+      content:
+        text/plain:
+          schema: { type: string }

@@ -555,6 +555,28 @@ const resolvedPromptCacheKey =
           ...extractAggregateUsage(aggregate),
         }
       : perRound;
+    // BOOP-222b: capture prompt + response + token usage
+    // after the SDK returns, before the wrapper hands the
+    // result back. `model` (resolved from the response, so a
+    // fallback's model id is what replays) and the per-stage
+    // `temperature` ride the payload so the artifact bundle
+    // is replayable. Fire-and-forget: uploadArtifact is
+    // best-effort (222f); the call's own result is not
+    // gated on the artifact POST landing.
+    if (deps.artifacts) {
+      try {
+        deps.artifacts.recordPromptResponse({
+          stage: streamSink?.stage ?? "openrouter",
+          prompt: system ? { system, user: prompt } : prompt,
+          response: { text, id: typeof response?.id === "string" ? response.id : undefined },
+          tokenUsage: usage,
+          model: response?.model || model,
+          temperature: typeof temperature === "number" ? temperature : null,
+        });
+      } catch {
+        // Artifact capture is observability, not correctness.
+      }
+    }
     return {
       text,
       usage,
