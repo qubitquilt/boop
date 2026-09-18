@@ -143,11 +143,20 @@ later tickets depend on earlier ones.
   Artifacts + tier wave: RustFS StatefulSet + bucket (220),
   receiver artifact presign endpoints (221), runner artifact
   capture + upload per call (222 — the `lib/artifacts.ts`
-  module; not yet wired into the workflow's call path),
+  module; wired into the call path in the wave-1 branch:
+  222b–e record prompt/response, diff, and tool invocations
+  from `callOpenRouter` + `buildAgentTools`, and
+  `postRunnerTelemetryIfAny` flushes the end-of-run index),
   PriorityClass definitions (230), tier enforcement —
   per-tenant PriorityClass + daily cap with a `rate_limited`
   ack (231).
-- **Open (in stack order):** BOOP-275 → 292.
+- **Landed:** BOOP-275, 276, 325, 326, 328 (wave-1-api-completion
+  branch). Admin metrics + audit + billing + tenant
+  management endpoints (275), the OpenAPI 3.1 spec + two
+  codegen targets + drift CI + redocly lint (276), the
+  unified /api/admin/ auth model (325), TenantRuns
+  limit/status 400s (326), and live memberships on
+  /api/me/tenants (328).
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
   305, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327,
   328, 329, 330, 331, 332, 333, 334 (305 covers runner

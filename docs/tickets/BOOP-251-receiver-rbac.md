@@ -38,11 +38,13 @@ based on the session JWT claims (BOOP-250). `admin` and
   ship on this matrix — it lives at
   `POST /api/admin/tenants/<id>/repos`, gated in-handler by the
   per-Job HMAC token (BOOP-214e as landed), not by a tenant role.
-  Final state (BOOP-325): the route now runs the platform-admin
-  gate — `RequireSession(RequirePlatformAdmin(...))` wired in
-  main.go — the same session + `platform_admin` claim model as
-  `GET /api/admin/metrics`; the intermediate in-handler per-Job
-  token gate is retired.
+  Unifying it onto `RequirePlatformAdmin` (or moving it out of
+  `/api/admin/`) was tracked in BOOP-325 and is now final:
+  the route sits under
+  `RequireSession(RequirePlatformAdmin(...))` in main.go
+  (the whole `/api/admin/` prefix enforces one auth model),
+  and the init Job's completion callback keeps its per-Job
+  token at `/api/internal/onboarding/.../complete`.
 
 - 251c: `GET /api/me` returns the JWT claims with no tenant
   filter (already requires `RequireSession`).

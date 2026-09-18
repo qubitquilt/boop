@@ -358,6 +358,13 @@ export type Deps = {
   stageBackoffBaseMs?: number;
   stageBackoffMaxMs?: number;
 
+  // BOOP-222: the per-Job artifact runtime (see CallDeps
+  // above). Built once in index.ts; the call sites spread it
+  // into their callOpenRouter args, tools reads it for
+  // run_command + git_diff captures, and the end-of-run path
+  // flushes it via postRunnerArtifactsIfAny.
+  artifacts?: import("./lib/artifacts.ts").ArtifactsRuntime;
+
   // Test seam — callOpenRouter override for the SDK call
   callOpenRouter?: (prompt: string, deps: CallDeps) => Promise<CallResult>;
 
@@ -857,6 +864,13 @@ export type StreamSink = {
 export type CallDeps = {
   model: string;
   env: { OPENROUTER_API_KEY: string } & Record<string, string>;
+  // BOOP-222b: the per-Job artifact runtime. When present, the
+  // SDK wrapper records every call's prompt + response + usage
+  // (and the sender passes stage metadata alongside). Built
+  // once in index.ts and threaded via the `...deps` spread the
+  // call sites already use; absent on talk-to-disk_disabled
+  // runs (no dashboard credentials) and on tests.
+  artifacts?: import("./lib/artifacts.ts").ArtifactsRuntime;
   client?: unknown;
   callModel?: (req: unknown, opts: unknown) => Promise<ModelResult>;
   tools?: unknown[];

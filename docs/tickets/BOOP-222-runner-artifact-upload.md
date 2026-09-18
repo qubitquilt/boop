@@ -1,5 +1,10 @@
 # BOOP-222: runner — capture + upload artifacts per call
 
+> **Landed with 2026 wave-review amendments** (see the four
+> notes appended below — they document deliberate deviations
+> from the letter of the sub-tickets where the running
+> system's constraints made the literal shape worse).
+
 ## Goal
 
 The runner captures the prompt and response of every LLM call,
@@ -107,12 +112,44 @@ end-of-run.
 - `apps/runner/src/index.ts` (post the index)
 - `apps/runner/src/lib/artifacts.test.ts` (new)
 
+## Landed deviations (accepted, from the 2026 wave review)
+
+1. **Tool invocations arrive as one
+   `tool_invocation` JSON artifact per call** (filename
+   `<tool>-<ts>.json`) rather than one appended
+   `tool-invocations.jsonl`. The receiver's object keys are
+   `<jobName>/<kind>/<filename>`, and the presign endpoint
+   PUTs whole objects — appending to one growing object
+   would mean re-uploading the entire JSONL on every tool
+   call. The dashboard list endpoint reads kind-filtered
+   rows, so a one-object-per-call shape serves it
+   identically; grep the `ArtifactsRuntime` ledger or the
+   end-of-run `artifact-index.json` batch for the per-call
+   list the JSONL would have provided.
+2. **Truncation is layered.** `tools.ts` caps subprocess
+   output at ~20 KB before the artifact envelope is built
+   (`RUN_COMMAND_OUTPUT_CAP_BYTES`); the runtime then
+   applies the ticket's 64 KB envelope cap. The 64 KB layer
+   protects the *artifact* (a pathologically long single
+   stream that survived the subprocess cap); the 20 KB
+   layer bounds memory/retrievability. Both `*_truncated`
+   flags travel in the envelope so a consumer can tell
+   which layer fired.
+3. **Prompt/response artifacts are unique per call**
+   (`<stage>-<stamp>-prompt.json`): the receiver derives
+   `<jobName>/<kind>/<filename>` keys, so repeated calls to
+   the same stage (polisher iterations, retries) must not
+   share a filename or each upload overwrites the previous.
+4. **Truncated diffs are recorded with a `truncated` flag**
+   rather than dropped: the 50 KB cap is what the model
+   saw, so the capped bytes are the replayable truth.
+
 ## Exit criterion
 
 A review produces an artifact bundle containing: prompt +
 response for every LLM call (walkthrough, classify, each of 7
 experts, narrate, STE polisher iterations), the diff text,
-the tool-invocations JSONL. The bundle lives in RustFS. The
+the tool-invocation records. The bundle lives in RustFS. The
 `GET /api/runs/<jobName>/artifacts` dashboard endpoint lists
 the bundle. Killing RustFS mid-review does not block the
 review from completing; the missing artifacts show up in the

@@ -23,6 +23,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -37,6 +38,12 @@ import (
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// meTenantsQueryTimeout bounds the live-membership lookup
+// behind /api/me/tenants (BOOP-328). The endpoint is the
+// switcher's per-page-load fetch; a stalled SQLite read
+// should not hold the sidebar's request open past ~10s.
+const meTenantsQueryTimeout = 10 * time.Second
 
 // SessionCookieName is the cookie the session JWT travels
 // in. The install flow (BOOP-241) hands the JWT to the
@@ -381,79 +388,66 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 }
 
 // MeTenants is the GET /api/me/tenants handler
-// (BOOP-274h; live memberships per BOOP-328). Behind
-// RequireSession it answers "tenants the caller belongs
-// to" from the store — `Store.ListMemberships(ctx, userID)`
-// — projected to the lightweight `{id, role}` shape the
-// dashboard's TenantSwitcher (BOOP-280b) needs. The JWT's
-// `tenants[]` claim is a mint-time snapshot: both mint
-// paths stamp exactly one tenant (the tenant whose OAuth
-// flow or install produced the session), so a member of
-// tenants A and B who logs in via A gets only A for the
-// life of the token. The same release distrusts that claim
-// for authorization (`RequireTenantRole` resolves the role
-// from the store); serving the snapshot as the switcher's
-// source of truth would re-introduce the staleness one
-// layer up. A role change in the store is therefore
-// visible within the 60s tenants-cache TTL (the
-// RequireTenantRole cache, keyed per user — see
-// middleware.go).
+// (BOOP-274h; BOOP-328 shifts it to live memberships).
+// Behind RequireSession it answers "tenants the caller
+// belongs to" from the store, not from the JWT's mint-time
+// tenants[] claim: the claim carries exactly one entry (the
+// tenant whose OAuth flow or install produced the token)
+// until refresh-on-use rewrites it, so a TenantSwitcher
+// built on the claim can never see the caller's other
+// tenants — the same staleness the authorization layer
+// (RequireTenantRole) deliberately distrusts one layer
+// down. The handler projects store.ListMemberships onto
+// the same lightweight `{id, role}` shape the switcher
+// consumes; the 60s user-keyed cache (BOOP-328 sub-item 2)
+// keeps the per-page-load fetch cheap.
 //
-// /api/me is unchanged — it stays the verified-claims echo
-// (BOOP-251c). No memberships anywhere → 200 with an
-// empty array (not null): the switcher renders the
-// no-tenant empty state.
-//
-// A nil store is the data-layer-disabled boot mode: 503,
-// same as the tenant API surface.
+// /api/me is unchanged — it stays the verified-claims echo.
+// A user with no memberships gets a 200 with an empty
+// array (not null) — the switcher renders the no-tenant
+// empty state.
 func (h *Handler) MeTenants(w http.ResponseWriter, r *http.Request) {
 	claims, ok := ClaimsFromContext(r.Context())
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if h.cfg.Store == nil {
-		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
-		return
-	}
-	userID, err := strconv.ParseInt(claims.Subject, 10, 64)
-	if err != nil || userID == 0 {
-		// The subject is opaque to this endpoint when it
-		// does not resolve to a GitHub user id: deny
-		// without echoing why (same posture as
-		// RequireTenantRole's unresolvable-subject case).
-		h.logger.Debug("me/tenants: unresolvable subject", "subject", claims.Subject)
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	tenants, ok := h.tenants.get(userID)
-	if !ok {
-		memberships, err := h.cfg.Store.ListMemberships(r.Context(), userID)
-		if err != nil {
-			// Transient store failure on a read endpoint: 503
-			// so the switcher (BOOP-280b) can distinguish an
-			// error from the empty state it renders for a
-			// 200-with-[]-body. Fail-closed 403 stays for the
-			// unresolvable-subject case only.
-			h.logger.Warn("me/tenants: membership lookup failed", "user", userID, "err", err)
-			http.Error(w, "data layer unavailable", http.StatusServiceUnavailable)
+	if h.requireStoreForMeTenants(w) {
+		userID, err := strconv.ParseInt(claims.Subject, 10, 64)
+		if err != nil || userID == 0 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		tenants = make([]SessionTenantClaim, 0, len(memberships))
-		for _, m := range memberships {
-			tenants = append(tenants, SessionTenantClaim{
-				ID:   m.TenantID,
-				Role: string(m.Role),
-			})
+		ctx, cancel := context.WithTimeout(r.Context(), meTenantsQueryTimeout)
+		defer cancel()
+		tenants, err := h.meTenantClaims(ctx, userID)
+		if err != nil {
+			h.logger.Error("resolve /api/me/tenants memberships", "user", userID, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
 		}
-		h.tenants.put(userID, tenants)
+		if tenants == nil {
+			tenants = []SessionTenantClaim{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"tenants": tenants,
+		}); err != nil {
+			h.logger.Error("encode /api/me/tenants", "err", err)
+		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(map[string]any{
-		"tenants": tenants,
-	}); err != nil {
-		h.logger.Error("encode /api/me/tenants", "err", err)
+}
+
+// requireStoreForMeTenants is MeTenants' data-layer check.
+// A nil store (the legal boot mode) keeps the endpoint
+// honest with a 503 rather than answering from the
+// mint-time claim BOOP-328 just retired.
+func (h *Handler) requireStoreForMeTenants(w http.ResponseWriter) bool {
+	if h.cfg.Store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return false
 	}
+	return true
 }
 
 // randomHex returns a random n-byte hex string (2n chars).

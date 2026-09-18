@@ -1,7 +1,7 @@
 IMAGE ?= ghcr.io/michaelruelas/boop-receiver:latest
 GO ?= go
 
-.PHONY: build test vet tidy run docker-build docker-push clean
+.PHONY: build test vet tidy run docker-build docker-push clean api-gen api-drift
 
 build:
 	$(GO) build -trimpath -o bin/receiver ./cmd/receiver
@@ -14,6 +14,25 @@ vet:
 
 tidy:
 	$(GO) mod tidy
+
+# BOOP-276b: regenerate the Go server types from the spec.
+# The OAPI_CODEGEN version is pinned so CI and local runs
+# produce byte-identical output — a bumped version that
+# changes the generated file lands as a separate PR, never
+# as silent drift inside an unrelated change.
+SPEC      := ../api/openapi.yaml
+GEN_VER   := v2.4.1
+OUT       := internal/api/types.gen.go
+
+api-gen:
+	$(GO) run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(GEN_VER) \
+		-config oapi-codegen.yaml $(SPEC)
+
+# api-drift regenerates and fails when the committed
+# types.gen.go no longer matches the spec. CI runs this on
+# every PR; locally `make api-drift` is the pre-commit gate.
+api-drift: api-gen
+	git diff --exit-code -- $(OUT) || (echo "BOOP-276: $(OUT) drifted from $(SPEC) — run make api-gen and commit."; exit 1)
 
 run: build
 	./bin/receiver

@@ -1,0 +1,36 @@
+# BOOP-276d: redocly lint configuration for
+# apps/api/openapi.yaml. The spec must lint clean with zero
+# errors before any endpoint is added; CI runs
+# `redocly lint` with this file (see
+# packages/api-client/Makefile lint target and
+# .github/workflows/api-drift.yaml).
+#
+# The `recommended` rule set is the baseline. The rules
+# tuned for a running API rather than a public product:
+# error shapes ARE the contract (the field+reason 400/422
+# bodies), so every operation must declare one, and a
+# missing operationId breaks the drift-check granularity.
+
+extends:
+  - recommended
+
+rules:
+  # The spec documents every route the UIs call; a route
+  # without an id breaks the drift-check granularity.
+  operation-operationId: error
+  # Every operation declares its auth (security: [] on the
+  # unauthenticated /auth/* entries).
+  security-defined: error
+  # A component schema that nothing references is dead
+  # weight — the drift check works off components; unused
+  # ones hide shape changes.
+  no-unused-components: error
+  # The receiver's 400/422 bodies are contracted
+  # ({field, message}); force them to be declared.
+  operation-4xx-response: error
+  operation-2xx-response: error
+  # Info block is complete (contact + license are the page
+  # footer of the rendered docs, not lint-gated here).
+  info-contact: off
+  info-license-url: off
+  no-server-example.com: off

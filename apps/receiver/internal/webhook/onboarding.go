@@ -549,22 +549,21 @@ type OnboardTenantRepoResponse struct {
 
 // AdminOnboardTenantRepo handles POST
 // /api/admin/tenants/{id}/repos. The route is the
-// platform-admin path: an admin onboards repos by hand
-// before any per-tenant GitHub App onboarding flow exists.
+// platform-admin path: until BOOP-241 lands the
+// per-tenant GitHub App onboarding, an admin onboard
+// repos by hand.
 //
-// BOOP-325: the auth gate is the dashboard session +
-// platform-admin claim — the same model as
-// GET /api/admin/metrics. main.go wires
-// RequireSession(RequirePlatformAdmin(...)) around this
-// handler, so every route under /api/admin/* enforces one
-// gate (the in-handler per-Job token check that BOOP-213
-// provisioned while the dashboard identity layer was
-// pending was retired when BOOP-251d landed; the BOOP-251d
-// middleware is the per-route gate the earlier comment
-// anticipated). The init Job's completion callback keeps
-// its own per-Job token gate — its caller is the machine
-// (the init Job), not a dashboard session, so it lives
-// under /api/internal.
+// BOOP-325: the auth gate is the dashboard session + the
+// platform_admin claim (RequireSession(RequirePlatformAdmin
+// in main.go), the same model every other /api/admin/*
+// route uses. The per-Job token gate BOOP-214 originally
+// shipped here is gone — its callers were operator-driven
+// (the admin UI / CLI), so the in-handler checkJobToken
+// was the second auth model on the /api/admin/ prefix;
+// unifying on the session gate left the completion
+// callback (which re-uses checkJobToken via its own
+// InternalOnboardingComplete handler at /api/internal/)
+// as the only per-Job-token route.
 //
 // Body shape: { "owner": "...", "name": "..." }.
 // Missing owner / name is a 400. The handler writes

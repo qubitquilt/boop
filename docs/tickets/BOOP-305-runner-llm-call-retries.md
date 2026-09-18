@@ -1,5 +1,12 @@
 # BOOP-305: runner — retry brittle LLM calls (classifier, error-handling expert)
 
+> **Closed as superseded by BOOP-307** (bookkeeping only, backlog triage
+> wave): the SDK-native retry path landed in BOOP-307 — the runner now
+> passes `retries` + `retryCodes` on the per-call `RequestOptions`
+> (`apps/runner/src/lib/openrouter/sdk.ts`) and the manual retry loop this
+> ticket would have built is deleted (see sdk.ts BOOP-307 note). No further
+> work here.
+
 ## Goal
 
 Close the two LLM-call reliability gaps the 2026-09-04 review-all

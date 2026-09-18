@@ -419,8 +419,33 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantAudit))))
 	mux.HandleFunc("GET /api/tenants/{id}/kpis", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantKPIs))))
+	// BOOP-251 / BOOP-275: the admin API surface.
+	// BOOP-275 mounts the rest of the matrix off the same
+	// two middlewares as the /api/admin/metrics seed:
+	// RequireSession outermost, RequirePlatformAdmin
+	// inside. /api/admin/metrics now returns the full
+	// 275a KPI block (the BOOP-251d raw-count seed is
+	// retired with it).
 	mux.HandleFunc("GET /api/admin/metrics", enforceJSONAccept(
-		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminMetrics))))
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminMetricsKpi))))
+	mux.HandleFunc("GET /api/admin/metrics/series", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminMetricsSeries))))
+	mux.HandleFunc("GET /api/admin/metrics/by-tenant", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminMetricsByTenant))))
+	mux.HandleFunc("GET /api/admin/audit", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminAudit))))
+	mux.HandleFunc("GET /api/admin/billing", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminBilling))))
+	mux.HandleFunc("GET /api/admin/tenants", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantList))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/config", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminGetTenantConfig))))
+	mux.HandleFunc("PATCH /api/admin/tenants/{id}/config/{field}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchTenantConfigField))))
+	mux.HandleFunc("POST /api/admin/tenants/{id}/pause", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantPause))))
+	mux.HandleFunc("POST /api/admin/tenants/{id}/resume", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantResume))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
@@ -468,15 +493,17 @@ func main() {
 	// "complete" route is the init Job's callback —
 	// it flips onboarding_state from "provisioning"
 	// to "ready" once the heavy clone finishes.
-	// Admin routes share one auth model (BOOP-325):
-	// the dashboard session + platform-admin claim,
-	// wired by RequirePlatformAdmin here rather than
-	// checked in-handler. The per-Job token gate that
-	// BOOP-213 provisioned while the dashboard
-	// identity layer was pending is retired from the
-	// /api/admin/ surface; the init Job's completion
-	// callback keeps its per-Job token gate on
-	// /api/internal (machine caller).
+	// Both routes are per-Job token gated (BOOP-213).
+	//
+	// BOOP-325: the admin repos route moved under the
+	// same session + platform-admin gate as the rest of
+	// /api/admin/* — its callers are operator-driven
+	// (dashboard / CLI / curl-with-session), so one auth
+	// model covers the whole prefix now. The internal
+	// completion callback keeps its per-Job token gate
+	// (its caller is the init Job, not a browser) and
+	// intentionally sits at /api/internal/, not
+	// /api/admin/.
 	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminOnboardTenantRepo))))
 	mux.HandleFunc("POST /api/internal/onboarding/{tenant}/{owner}/{name}/complete", h.InternalOnboardingComplete)

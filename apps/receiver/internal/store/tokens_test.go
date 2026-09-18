@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // BOOP-211: MintDashboardToken returns a 64-char hex
@@ -183,10 +184,13 @@ func TestListDashboardTokens_OrderedNewestFirst(t *testing.T) {
 		if _, err := s.MintDashboardToken(ctx, "acme", label); err != nil {
 			t.Fatalf("mint %s: %v", label, err)
 		}
-		// Mint so fast the timestamps may tie; add a
-		// hair of delay so the secondary sort (label
-		// ASC) is unambiguous but the primary order
-		// (created_at DESC) is the load-bearing one.
+		// Mint so fast the timestamps may tie — three
+		// mints inside one millisecond share a created_at,
+		// and then the label ASC tiebreak orders first/
+		// second/third ascending, which beats the DESC
+		// order the assertion expects. Sleep a hair so
+		// each mint's created_at strictly decreases.
+		time.Sleep(2 * time.Millisecond)
 	}
 	got, err := s.ListDashboardTokens(ctx, "acme")
 	if err != nil {

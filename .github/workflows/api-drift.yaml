@@ -1,0 +1,57 @@
+# BOOP-276b/c/d: the API-spec drift + lint CI check.
+#
+# Runs on every PR: regenerates both codegen targets from
+# apps/api/openapi.yaml (the Go types on the receiver and
+# the TS client types in packages/api-client) and fails the
+# build when the committed output drifts from the spec.
+# Adds `redocly lint` (zero errors required), the gate any
+# new endpoint must clear.
+#
+# Pins: oapi-codegen v2.4.1 (apps/receiver/Makefile
+# GEN_VER), openapi-typescript + @redocly/cli from
+# packages/api-client/package.json (bun.lock pins the
+# resolved versions so local runs and CI are identical).
+
+name: api-spec-drift
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  api-drift:
+    name: openapi spec drift + lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/receiver/go.mod
+          cache-dependency-path: apps/receiver/go.sum
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+      # The drift check regenerates both targets and fails
+      # on diff. Regenerating in one job keeps the failure
+      # message in one place ("run make api-gen and commit")
+      # for whichever output drifted.
+      - name: Generate Go types from the spec (BOOP-276b)
+        run: make api-gen
+        working-directory: apps/receiver
+      - name: Check Go types have not drifted
+        run: git diff --exit-code -- apps/receiver/internal/api/types.gen.go
+      - name: Generate TS client types from the spec (BOOP-276c)
+        run: |
+          cd packages/api-client
+          bun install --frozen-lockfile
+          make api-gen
+      - name: Check TS types have not drifted
+        run: git diff --exit-code -- packages/api-client/src/types.gen.ts
+      - name: Lint the spec (BOOP-276d)
+        run: |
+          cd packages/api-client
+          make lint

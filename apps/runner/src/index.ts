@@ -36,8 +36,6 @@ import { assertSafeRef, assertSafeSha } from "./lib/security.ts";
 import { createCleanupRegistry, cloneRepo } from "./lib/git.ts";
 import { runStages } from "./lib/workflow.ts";
 import { runSteLint as defaultRunSteLint } from "./lib/ste-lint-runner.ts";
-import { reviewRange } from "./lib/security.ts";
-import { GIT_DIFF_OUTPUT_CAP_BYTES } from "./lib/tools.ts";
 import {
   applyInlineModelsDoc,
   loadAgentSettings,
@@ -65,10 +63,7 @@ import {
 } from "./lib/dashboard.ts";
 import { createRtkAdapter } from "./lib/rtk.ts";
 import {
-  ArtifactState,
-  captureRunnerDiff,
-  drainRunnerArtifacts,
-  getRunnerArtifacts,
+  createArtifactsRuntime,
   postRunnerArtifactsIfAny,
 } from "./lib/artifacts.ts";
 import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from "./types.ts";
@@ -308,6 +303,21 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     runId: ctx.reviewId,
     ...(env.BOOP_STREAMS_DIR ? { streamsDir: env.BOOP_STREAMS_DIR } : {}),
   };
+  // BOOP-222: the per-Job artifact runtime. Built only when
+  // the dashboard credentials exist (production K8s always;
+  // ad-hoc local runs without a receiver skip it) and
+  // attached to the deps bag so the call sites' existing
+  // `...deps` spread threads it into callOpenRouter and
+  // buildAgentTools without further plumbing.
+  if (ctx.dashboardUrl && ctx.dashboardToken && ctx.jobName) {
+    deps.artifacts = createArtifactsRuntime(
+      { jobName: ctx.jobName, dashboardUrl: ctx.dashboardUrl, dashboardToken: ctx.dashboardToken },
+      { fetchImpl: deps.fetchImpl, log: deps.log, errlog: deps.errlog },
+    );
+    log.log("artifacts", "capture runtime attached", {
+      job_name: ctx.jobName,
+    });
+  }
   // Wire the default STE polisher loop into overrides so
   // tests can inject a stub the same way they override
   // classify / narrate / generateWalkthrough. Production
@@ -463,7 +473,6 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
 
     if (state.parseFailed) {
       await postRunnerTelemetryIfAny(state, ctx, deps);
-      await postRunnerArtifactsEnd(state, ctx, deps);
       await postDashboardStatus(
         "failed",
         ctx,
@@ -474,7 +483,6 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     }
 
     await postRunnerTelemetryIfAny(state, ctx, deps);
-    await postRunnerArtifactsEnd(state, ctx, deps);
     await postDashboardStatus("done", ctx, { log: deps.log, errlog: deps.errlog, fetchImpl: deps.fetchImpl });
     await deps.postStatus("done");
     if (ctx.noStatusComment) {
@@ -483,7 +491,6 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   } catch (err) {
     log.errlog("review", "staged workflow failed", { error: String(err instanceof Error ? err.message : err) });
     await postRunnerTelemetryIfAny(state, ctx, deps);
-    await postRunnerArtifactsEnd(state, ctx, deps);
     const reason = state.failureReason || String(err instanceof Error ? err.message : err);
     await postDashboardStatus(
       "failed",
@@ -503,69 +510,13 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   return state;
 }
 
-async function postRunnerArtifactsEnd(state: State, ctx: Ctx, deps: Deps): Promise<void> {
-  // BOOP-222e: the end-of-run entry point. The per-artifact
-  // /index POST already happens in uploadArtifact (implicit
-  // index); here we (a) best-effort capture the diff text if
-  // the model never read a full-range diff (222c fallback:
-  // per-path-only reads would otherwise leave the run without
-  // a diff artifact), (b) drain any captures still in flight
-  // (review F1: the run's final prompt/response rows and the
-  // last run_command record race the awaited flush), then
-  // (c) flush the per-run ledger as the `kind: "index"` bundle
-  // the dashboard enumerates. All steps no-op without the
-  // artifact env.
-  const ra = getRunnerArtifacts();
-  if (ra) {
-    await captureDiffFallback(state, ctx, deps, ra);
-    await drainRunnerArtifacts(ra);
-  }
-  const artifactCtx = ra?.ctx ?? {
-    jobName: ctx.jobName || "",
-    dashboardUrl: ctx.dashboardUrl || "",
-    dashboardToken: ctx.dashboardToken || "",
-  };
-  await postRunnerArtifactsIfAny(
-    artifactCtx,
-    { fetchImpl: deps.fetchImpl, log: deps.log, errlog: deps.errlog },
-    ra?.state ?? new ArtifactState(),
-    ra?.ledger,
-  );
-}
-
-// The 222c fallback: if the artifact singleton recorded no diff
-// capture (the model only requested per-path git_diff slices, or
-// the failing path died before any read), run the full-range diff
-// once and capture. Strictly bounded and best-effort: breaker
-// open, missing repo dir, or an unresolvable range all skip, and
-// any exec error is swallowed — a diff artifact must never be the
-// thing that fails a review.
-async function captureDiffFallback(
-  _state: State,
-  ctx: Ctx,
-  deps: Deps,
-  ra: { state: ArtifactState; diffCaptured: boolean },
-): Promise<void> {
-  if (ra.state.circuitBreakerOpen()) return;
-  if (ra.diffCaptured) return;
-  if (!ctx.repoDir || !deps.execFile) return;
-  const range = ctx.diffRange || reviewRange(ctx);
-  if (!range) return;
-  try {
-    const out = await deps.execFile("git", ["diff", range], {
-      cwd: ctx.repoDir,
-      timeout: 30_000,
-      maxBuffer: GIT_DIFF_OUTPUT_CAP_BYTES,
-    });
-    if (out?.stdout) {
-      captureRunnerDiff(String(out.stdout).slice(0, GIT_DIFF_OUTPUT_CAP_BYTES), undefined, undefined, deps.fetchImpl);
-    }
-  } catch {
-    // Best-effort only; the index flush below proceeds either way.
-  }
-}
-
 async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Promise<void> {
+  // BOOP-222e: at end-of-run, settle the pending artifact
+  // uploads and post the batched index (the artifact list
+  // with byte counts and sha256s). Best-effort: a RustFS
+  // outage degrades to stderr lines + the circuit-breaker,
+  // never to a failed review.
+  await postRunnerArtifactsIfAny(deps.artifacts);
   if (state.review && state.review.telemetry) {
     await postTelemetry(state.review.telemetry, ctx, {
       log: deps.log,
