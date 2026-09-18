@@ -1,0 +1,24 @@
+# BOOP-276b: oapi-codegen v2 configuration.
+# Invoked by `make api-gen` (see apps/receiver/Makefile):
+#   go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.4.1 \
+#     -config oapi-codegen.yaml ../api/openapi.yaml
+# `models` is the type-checking surface: the receiver's
+# handlers stay hand-registered in main.go; the generated
+# package lets a handler DTO be asserted against the spec's
+# schema shapes (types MUST NOT be hand-edited — regenerate).
+generate:
+  models: true
+output: internal/api/types.gen.go
+
+# Accepted risk (2026 wave review, finding 5): oapi-codegen
+# v2 prints "OpenAPI 3.1 is not yet supported" and models
+# 3.1 specs as 3.0 — nullable constructs degrade silently.
+# The spec stays 3.1 (redocly + openapi-typescript both
+# target it, and the drift check compares against the spec
+# we actually serve). Defenses keeping the drift meaningful:
+# every shared shape is a plain object schema (no 3.1-only
+# must-understand constructs), and admin_api_test.go runs
+# the real handlers' structs against the wire, so a silent
+# degradation shows up as a failing test, not a slipped
+# regression. Revisit if oapi-codegen lands 3.1 (issue #373).
+

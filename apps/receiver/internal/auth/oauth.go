@@ -115,6 +115,12 @@ type Handler struct {
 	// unconditionally; a nil store still 503s before the
 	// cache is ever consulted.
 	rbac *rbacCache
+	// meTenants is the BOOP-328 live-membership cache
+	// behind MeTenants: keyed by user id, 60s TTL.
+	// Built unconditionally in NewHandler; a nil-cache
+	// Handler (tests constructing Handler{} literally)
+	// lazily builds on first use.
+	meTenants *userTenantCache
 }
 
 // NewHandler wires the auth handlers. Sessions is required;
@@ -128,10 +134,11 @@ func NewHandler(cfg Config, logger *slog.Logger) (*Handler, error) {
 		logger = slog.Default()
 	}
 	return &Handler{
-		cfg:    cfg,
-		logger: logger,
-		gh:     newGitHubOAuthClient(),
-		rbac:   newRBACCache(),
+		cfg:       cfg,
+		logger:    logger,
+		gh:        newGitHubOAuthClient(),
+		rbac:      newRBACCache(),
+		meTenants: newUserTenantCache(),
 	}, nil
 }
 

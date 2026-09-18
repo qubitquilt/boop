@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -313,26 +314,59 @@ func TestCompleteTenantRepoOnboarding(t *testing.T) {
 	}
 }
 
+// adminOnboardSessionToken mints a session JWT carrying the
+// platform_admin claim (BOOP-325: the onboarding repos route
+// gates on a platform admin, not the per-Job token).
+func adminOnboardSessionToken(t *testing.T, secret string) string {
+	t.Helper()
+	sessions, err := auth.NewSessionManager(secret)
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	claims := auth.SessionClaims{}
+	claims.Subject = "9090"
+	tok, err := sessions.Sign(&claims)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	return tok
+}
+
 // BOOP-214: AdminOnboardTenantRepo returns the assigned
 // names in the JSON response. The dashboard's admin UI
 // reads this body to show "PVC created, Lease created,
 // init Job submitted".
+//
+// BOOP-325: the route is registered under the session +
+// platform-admin gate the rest of /api/admin/* uses; the
+// test composes the middleware like main.go and
+// authenticates with a session cookie.
 func TestAdminOnboardTenantRepo_HappyPath(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", h.AdminOnboardTenantRepo)
-
-	// The per-Job token is minted for the tenant slug
-	// (the URL's :id anchor). This matches the gate
-	// until BOOP-251's RBAC middleware replaces it.
-	tok, err := mintJobToken(h.cfg.JobTokenSecret, "acme", time.Now().Add(time.Hour))
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
 	if err != nil {
-		t.Fatalf("mint: %v", err)
+		t.Fatalf("session manager: %v", err)
 	}
+	sessions.SetPlatformAdminIDs([]int64{9090})
+	authH, err := auth.NewHandler(auth.Config{Sessions: sessions, Store: h.store}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("auth handler: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/admin/tenants/{id}/repos",
+		authH.RequireSession(authH.RequirePlatformAdmin(h.AdminOnboardTenantRepo)))
+
+	claims := auth.SessionClaims{}
+	claims.Subject = "9090"
+	tok, err := sessions.Sign(&claims)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+
 	body := `{"owner":"alpha","name":"boop"}`
 	req := httptest.NewRequest("POST", "/api/admin/tenants/acme/repos", stringReader(body))
-	req.Header.Set("X-BOOP-Runner-Token", tok)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tok})
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
@@ -351,26 +385,63 @@ func TestAdminOnboardTenantRepo_HappyPath(t *testing.T) {
 	}
 }
 
+// BOOP-325: a non-platform-admin session is 403 on the
+// onboarding route — the former per-Job-token callers were
+// operator-driven, and a dashboard session without the
+// platform_admin claim never had admin privileges anywhere
+// else on the prefix.
+func TestAdminOnboardTenantRepo_NonAdminForbidden(t *testing.T) {
+	h, _ := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	sessions.SetPlatformAdminIDs([]int64{9090})
+	authH, err := auth.NewHandler(auth.Config{Sessions: sessions, Store: h.store}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("auth handler: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/admin/tenants/{id}/repos",
+		authH.RequireSession(authH.RequirePlatformAdmin(h.AdminOnboardTenantRepo)))
+	claims := auth.SessionClaims{}
+	claims.Subject = "777"
+	tok, err := sessions.Sign(&claims)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+
+	body := `{"owner":"alpha","name":"boop"}`
+	req := httptest.NewRequest("POST", "/api/admin/tenants/acme/repos", stringReader(body))
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tok})
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", w.Code)
+	}
+}
+
 // BOOP-214: AdminOnboardTenantRepo rejects missing
 // owner/name in the body. The admin UI's form validation
 // is client-side, but a CLI caller might bypass that.
 func TestAdminOnboardTenantRepo_RejectsEmptyFields(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
 	seedTenant(t, h.store, "acme")
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", h.AdminOnboardTenantRepo)
-	tok, _ := mintJobToken(h.cfg.JobTokenSecret, "acme", time.Now().Add(time.Hour))
-
 	for _, body := range []string{
 		`{"owner":"","name":"boop"}`,
 		`{"owner":"alpha","name":""}`,
 		`{}`,
 	} {
 		req := httptest.NewRequest("POST", "/api/admin/tenants/acme/repos", stringReader(body))
-		req.Header.Set("X-BOOP-Runner-Token", tok)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminOnboardSessionToken(t, "test-session-jwt-secret")})
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
+		// Only the handler is exercised here: with the
+		// middleware composed in the happy-path test, this
+		// subtest pins the field validation itself.
+		h.AdminOnboardTenantRepo(w, req)
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("body=%q: status = %d, want 400", body, w.Code)
 		}

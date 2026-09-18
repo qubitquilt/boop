@@ -553,16 +553,17 @@ type OnboardTenantRepoResponse struct {
 // per-tenant GitHub App onboarding, an admin onboard
 // repos by hand.
 //
-// BOOP-213: the auth gate is the per-Job token. The
-// admin client mints a per-Job token against the URL's
-// :id (the tenant slug) — the gate's jobName anchor is
-// the tenant slug because there is no Job to anchor on
-// (this call creates one). The check is best-effort:
-// the BOOP-251 RBAC middleware (which gates on a
-// platform_admin role on /api/admin/*) is the future
-// replacement; today every authenticated dashboard
-// caller can hit the admin route. main.go's
-// BOOP_JOB_TOKEN_SECRET env var is the only gate.
+// BOOP-325: the auth gate is the dashboard session + the
+// platform_admin claim (RequireSession(RequirePlatformAdmin
+// in main.go), the same model every other /api/admin/*
+// route uses. The per-Job token gate BOOP-214 originally
+// shipped here is gone — its callers were operator-driven
+// (the admin UI / CLI), so the in-handler checkJobToken
+// was the second auth model on the /api/admin/ prefix;
+// unifying on the session gate left the completion
+// callback (which re-uses checkJobToken via its own
+// InternalOnboardingComplete handler at /api/internal/)
+// as the only per-Job-token route.
 //
 // Body shape: { "owner": "...", "name": "..." }.
 // Missing owner / name is a 400. The handler writes
@@ -576,14 +577,6 @@ func (h *Handler) AdminOnboardTenantRepo(w http.ResponseWriter, r *http.Request)
 	tenantID := r.PathValue("id")
 	if tenantID == "" {
 		http.Error(w, "missing tenant id", http.StatusBadRequest)
-		return
-	}
-	// BOOP-213: token gate against the tenant slug. A
-	// future BOOP-251 middleware moves this check up
-	// to a per-route middleware so admin routes share
-	// one gate instead of per-handler checks.
-	if !h.checkJobToken(r, tenantID) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body OnboardTenantRepoRequest

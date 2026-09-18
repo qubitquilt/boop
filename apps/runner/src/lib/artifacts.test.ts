@@ -10,6 +10,8 @@ import {
   ArtifactState,
   uploadArtifact,
   recordPromptResponse,
+  createArtifactsRuntime,
+  type ArtifactsRuntime,
 } from "./artifacts.ts";
 
 type Call = {
@@ -131,3 +133,140 @@ test("uploadArtifact skips when circuit-breaker open", async () => {
   );
   assert.equal(calls.length, 0, "skipped while breaker is open");
 });
+
+// --- BOOP-222b-e: the per-Job runtime wiring -----------------------------
+
+function mockRuntimeFetch() {
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetchImpl: any = async (url: string, init: any) => {
+    calls.push({
+      url,
+      method: init?.method ?? "GET",
+      body: init?.body
+        ? typeof init.body === "string"
+          ? init.body
+          : new TextDecoder().decode(new Uint8Array(init.body))
+        : undefined,
+    });
+    if (url.includes("/presign")) {
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({ url: `https://rustfs.example/put/${calls.length}`, key: `k${calls.length}` }),
+      };
+    }
+    return { status: 200, text: async () => "" };
+  };
+  return { calls, deps: { fetchImpl, log: () => {}, errlog: () => {} } };
+}
+
+const RT_CTX = { jobName: "boop-j", dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
+
+test("runtime recordPromptResponse enqueues two artifacts and flush posts the index", async () => {
+  const { calls, deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.recordPromptResponse({
+    stage: "walkthrough",
+    prompt: "you are",
+    response: "hi",
+    tokenUsage: { input: 1 },
+    model: "claude-x",
+    temperature: 0.5,
+  });
+  assert.equal(rt.indexEntries().length, 2);
+  await rt.flush();
+  // prompt upload (3 ops) + response upload (3 ops) + index batch (3 ops) = 9
+  assert.equal(calls.length, 9);
+  // The batch rides a kind=telemetry upload: presign (0), PUT
+  // bytes (1), /index (2) — last three calls.
+  const upload = calls.slice(-3);
+  assert.equal(upload[1].method, "PUT");
+  const batch = JSON.parse(upload[1].body || "{}");
+  assert.equal(batch.artifacts.length, 2);
+  assert.equal(batch.artifacts[0].kind, "prompt");
+  assert.ok(batch.artifacts[0].sha256.length === 64);
+  assert.equal(batch.artifacts[0].model, undefined);
+  assert.equal(upload[2].url.includes("/artifacts/index"), true);
+});
+
+test("runtime recordDiff records truncated diffs with the flag", async () => {
+  const { calls, deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.recordDiff("x".repeat(100), { truncated: true });
+  assert.equal(rt.indexEntries().length, 1);
+  await rt.flush();
+  const envelope = JSON.parse(calls[1].body || "{}");
+  assert.equal(envelope.truncated, true);
+});
+
+test("runtime recordDiff captures once per run", () => {
+  const { deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.recordDiff("a");
+  rt.recordDiff("b"); // second read of the same diff: skipped
+  rt.recordDiff("");
+  const entries = rt.indexEntries();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].kind, "diff");
+  assert.equal(entries[0].filename, "diff.json");
+});
+
+test("uploadArtifact failure drops the entry from the ledger", async () => {
+  const calls: Call[] = [];
+  const failing: any = async (url: string, init: any) => {
+    calls.push({ url, method: init?.method ?? "GET" });
+    if (url.includes("/presign")) {
+      return { status: 500, text: async () => "boom" };
+    }
+    return { status: 400, text: async () => "" };
+  };
+  const rt: ArtifactsRuntime = createArtifactsRuntime(
+    RT_CTX,
+    { fetchImpl: failing, log: () => {}, errlog: () => {} },
+  );
+  rt.recordPromptResponse({ stage: "walkthrough", prompt: "p", response: "r", tokenUsage: {} });
+  await rt.flush();
+  // The upload failed on presign; the ledger must NOT
+  // advertise the artifact.
+  assert.equal(rt.indexEntries().length, 0);
+});
+
+test("prompt/response filenames are unique per call", async () => {
+  const { calls, deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.recordPromptResponse({ stage: "polisher", prompt: "a", response: "b", tokenUsage: {} });
+  rt.recordPromptResponse({ stage: "polisher", prompt: "c", response: "d", tokenUsage: {} });
+  await rt.flush();
+  // Four per-call artifacts + the batch upload (which is
+  // itself a kind=telemetry artifact) = 15 calls (5 x 3 ops).
+  assert.equal(calls.length, 15);
+  const presigns = calls.filter((c) => c.method === "POST" && c.url.includes("/presign"));
+  const filenames = presigns.map(
+    (c) => (JSON.parse(c.body || "{}") as { filename: string }).filename,
+  );
+  // The 4 prompt/response filenames are distinct (the
+  // artifactStamp counter guarantees uniqueness even within
+  // one millisecond); artifact-index.json is the batch.
+  const stageFilenames = filenames.filter((n) => n !== "artifact-index.json");
+  assert.equal(filenames.length, 5);
+  assert.equal(stageFilenames.length, 4);
+  assert.equal(new Set(stageFilenames).size, 4, "each upload should carry a distinct filename");
+});
+
+test("runtime recordToolInvocation truncates oversized streams at 64 KB", async () => {
+  const { calls, deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  const big = "x".repeat(70_000);
+  rt.recordToolInvocation({ tool: "run_command", args: { command: "npm test" }, exitCode: 1, stdout: big, stderr: "" });
+  assert.equal(rt.indexEntries().length, 1);
+  await rt.flush();
+  // one tool upload (3 ops) + the index batch (3 ops) = 6
+  assert.equal(calls.length, 6);
+  assert.equal(calls[0].method, "POST"); // presign
+  assert.equal(calls[1].method, "PUT");
+  const envelope = JSON.parse(calls[1].body || "{}");
+  assert.equal(envelope.stdout_truncated, true);
+  assert.equal(envelope.exit_code, 1);
+  assert.ok(envelope.stdout.length <= 65_536 + "[truncated]".length + 1);
+});
+
