@@ -35,9 +35,13 @@ import (
 //   - error_budget_pct : remaining error budget against
 //     a 95% success SLO, computed over
 //     the same 30-day window as
-//     success_rate. 100 on an empty
-//     window (nothing burned); clamped
-//     to 0 (over budget).
+//     success_rate, on the same 0-100
+//     scale as byok_pct (2026 wave
+//     review FU-1: one `_pct`
+//     convention per response block).
+//     100 on an empty window (nothing
+//     burned); clamped to 0 (over
+//     budget).
 type PlatformKPIBlock struct {
 	ActiveTenants  int       `json:"active_tenants"`
 	RunsToday      int64     `json:"runs_today"`
@@ -121,12 +125,13 @@ func (s *Store) PlatformKPIs(ctx context.Context) (PlatformKPIBlock, error) {
 	}
 
 	return PlatformKPIBlock{
-		ActiveTenants:  active,
-		RunsToday:      runsToday,
-		SuccessRate:    successRate,
-		CostToday:      costToday,
-		MRR:            mrr,
-		ErrorBudgetPct: errorBudget,
+		ActiveTenants: active,
+		RunsToday:     runsToday,
+		SuccessRate:   successRate,
+		CostToday:     costToday,
+		MRR:           mrr,
+		// 0-100 scale, matching byok_pct (FU-1).
+		ErrorBudgetPct: errorBudget * 100,
 		GeneratedAt:    now,
 	}, nil
 }
@@ -526,6 +531,10 @@ func (s *Store) PlatformListTenants(ctx context.Context, nameFilter string, curs
 }
 
 // joinConds joins the WHERE fragments with AND.
+// Precondition: conds is non-empty — seed the list with
+// "1=1" when every filter is optional (OPT-2: one join
+// helper whose precondition is documented beats two
+// helpers).
 func joinConds(conds []string) string {
 	out := ""
 	for i, c := range conds {
@@ -538,10 +547,10 @@ func joinConds(conds []string) string {
 }
 
 // AuditTargetTypeFilter is the BOOP-275d target_type filter
-// vocabulary. The audit_events table carries no target_type
+// vocabulary: config, feedback, rerun, install, tenant,
+// platform. The audit_events table carries no target_type
 // column (BOOP-261's split never landed); the type is the
-// action's first dotted segment — "config", "feedback",
-// "rerun", "install", "platform" — so the filter compiled
+// action's first dotted segment, so the filter compiled
 // against real data is an action-prefix match.
 type AuditTargetType string
 
@@ -589,7 +598,10 @@ func (s *Store) PlatformListAuditEvents(ctx context.Context, f ListAuditEventsFi
 	if limit > 500 {
 		limit = 500
 	}
-	var conds []string
+	// Seed the cond list with a tautology so joinConds'
+	// non-empty precondition is structural, not
+	// conventional (OPT-2).
+	conds := []string{"1=1"}
 	var args []any
 	if targetType != "" {
 		if !ValidAuditTargetType(AuditTargetType(targetType)) {
@@ -633,7 +645,7 @@ func (s *Store) PlatformListAuditEvents(ctx context.Context, f ListAuditEventsFi
 		SELECT id, action, actor, COALESCE(target_id, ''),
 			occurred_at, COALESCE(details, '')
 		FROM audit_events
-		WHERE ` + joinCondsOr(conds) + `
+		WHERE ` + joinConds(conds) + `
 		ORDER BY occurred_at DESC, id DESC
 		LIMIT ?
 	`
@@ -674,16 +686,6 @@ func (s *Store) PlatformListAuditEvents(ctx context.Context, f ListAuditEventsFi
 		out = []PlatformAuditEvent{}
 	}
 	return PlatformAuditPage{Events: out, NextCursor: next}, nil
-}
-
-// joinCondsOr is joinConds' "always at least one cond"
-// variant (the platform list never has an empty conds
-// list, but the helper documents the intent).
-func joinCondsOr(conds []string) string {
-	if len(conds) == 0 {
-		return "1=1"
-	}
-	return joinConds(conds)
 }
 
 // actionTargetType derives the wire target_type from the

@@ -154,9 +154,10 @@ func TestTenantRuns_LimitStatusValidation(t *testing.T) {
 	}
 
 	for _, tc := range []struct{ name, query string }{
-		{"unparseable limit", "/api/tenants/acme/runs?limit=abc"},
-		{"zero limit", "/api/tenants/acme/runs?limit=0"},
-		{"negative limit", "/api/tenants/acme/runs?limit=-1"},
+	{"unparseable limit", "/api/tenants/acme/runs?limit=abc"},
+	{"zero limit", "/api/tenants/acme/runs?limit=0"},
+	{"negative limit", "/api/tenants/acme/runs?limit=-1"},
+	{"above max", "/api/tenants/acme/runs?limit=201"},
 		{"unknown status", "/api/tenants/acme/runs?status=bogus"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

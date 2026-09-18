@@ -19,7 +19,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -165,7 +164,7 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed:
 			f.Status = rs
 		default:
-			writeListParamError(w, "status", fmt.Sprintf("must be one of: pending, running, succeeded, failed"))
+			writeListParamError(w, "status", "must be one of: pending, running, succeeded, failed")
 			return
 		}
 	}
@@ -184,6 +183,16 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		if n <= 0 {
 			writeListParamError(w, "limit", "must be a positive integer")
+			return
+		}
+		// FU-6 (2026 wave review): the runs list gets the
+		// same explicit out-of-range 400 the other list
+		// endpoints use instead of relying on the store's
+		// silent clamp. 200 matches the store's own cap
+		// (ListRunsFilter limit is clamped 1..200) and the
+		// PRs list's bound.
+		if n > 200 {
+			writeListParamError(w, "limit", "must be between 1 and 200")
 			return
 		}
 		f.Limit = n

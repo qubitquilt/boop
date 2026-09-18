@@ -1023,7 +1023,7 @@ components:
         success_rate: { type: number, minimum: 0, maximum: 1 }
         cost_today: { type: number }
         mrr: { type: integer, description: The plan ladder's list price summed over active tenants (0 for Enterprise). }
-        error_budget_pct: { type: number, minimum: 0, maximum: 1, description: Remaining error budget against the 95% success SLO. }
+        error_budget_pct: { type: number, minimum: 0, maximum: 100, description: "Remaining error budget (%) against the 95% success SLO — the same 0-100 scale as byok_pct in the series response (FU-1: one `_pct` convention per block)." }
         generated_at: { type: string, format: date-time }
     TimeSeriesPoint:
       type: object

@@ -280,7 +280,7 @@ type KpiBlock struct {
 	ActiveTenants int     `json:"active_tenants"`
 	CostToday     float32 `json:"cost_today"`
 
-	// ErrorBudgetPct Remaining error budget against the 95% success SLO.
+	// ErrorBudgetPct Remaining error budget (%) against the 95% success SLO — the same 0-100 scale as byok_pct in the series response (FU-1: one `_pct` convention per block).
 	ErrorBudgetPct float32    `json:"error_budget_pct"`
 	GeneratedAt    *time.Time `json:"generated_at,omitempty"`
 

@@ -328,8 +328,10 @@ type userTenantEntry struct {
 // LRU above: the value is the whole list for one user, so
 // there is no per-pair distinguishability to preserve and
 // a plain map with lazy expiry prune + LRU eviction at
-// capacity is sufficient. Read-refresh on hit keeps the
-// TTL rolling the way the rbacCache does.
+// capacity is sufficient. The TTL is FIXED at 60s from the
+// last put - unlike rbacCache, a get() does not refresh the
+// entry (FU-2: the earlier comment promised a sliding TTL the
+// code never delivered).
 type userTenantCache struct {
 	mu      sync.Mutex
 	entries map[int64]userTenantEntry
@@ -367,27 +369,43 @@ func (c *userTenantCache) get(userID int64) ([]SessionTenantClaim, bool) {
 	return e.tenants, true
 }
 
-// put records the list for userID, pruning expired entries
-// and evicting the oldest when at capacity.
+// put records the list for userID. Expired entries are
+// pruned (their order ids too) before an insert; when the
+// cache is at capacity the order list is compacted before
+// the FIFO-tail eviction runs, keeping orderL bounded by
+// live entries (FU-4: the naive loop skipped dead ids
+// forever).
 func (c *userTenantCache) put(userID int64, tenants []SessionTenantClaim) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
-	// Lazy prune of expired entries.
-	for id, e := range c.entries {
-		if !e.expiresAt.After(now) {
-			delete(c.entries, id)
-			delete(c.order, id)
+	if len(c.entries) >= userTenantCacheMax {
+		// Lazy prune of expired entries; the order list is
+		// rebuilt in the same pass so dead ids do not
+		// accumulate.
+		for id, e := range c.entries {
+			if !e.expiresAt.After(now) {
+				delete(c.entries, id)
+				delete(c.order, id)
+			}
 		}
+		live := c.orderL[:0]
+		for _, id := range c.orderL {
+			if _, isLive := c.entries[id]; isLive {
+				live = append(live, id)
+			}
+		}
+		c.orderL = live
 	}
-	if _, ok := c.entries[userID]; ok && len(c.entries) < userTenantCacheMax {
+	if _, ok := c.entries[userID]; ok {
+		// Re-put refreshes the TTL; FIFO position is kept.
 		c.entries[userID] = userTenantEntry{tenants: tenants, expiresAt: now.Add(userTenantCacheTTL)}
 		return
 	}
 	if len(c.entries) >= userTenantCacheMax {
-		// Evict the oldest-tracked id.
+		// Evict the oldest live id.
 		for i, id := range c.orderL {
-			if _, live := c.entries[id]; live {
+			if _, isLive := c.entries[id]; isLive {
 				delete(c.entries, id)
 				delete(c.order, id)
 				c.orderL = append(c.orderL[:i], c.orderL[i+1:]...)
@@ -417,10 +435,15 @@ func (c *userTenantCache) SetNow(f func() time.Time) {
 // after the token was signed. Store failures fail closed
 // with 500; the cache is never poisoned by an error.
 func (h *Handler) meTenantClaims(ctx context.Context, userID int64) ([]SessionTenantClaim, error) {
-	if h.meTenants == nil {
-		h.meTenants = newUserTenantCache()
+	// OPT-3: a nil cache (test-literal Handlers) uses a
+	// request-local cache instead of an unsynchronized field
+	// write on the request path. Production handlers get the
+	// field from NewHandler and share it.
+	cache := h.meTenants
+	if cache == nil {
+		cache = newUserTenantCache()
 	}
-	if tenants, ok := h.meTenants.get(userID); ok {
+	if tenants, ok := cache.get(userID); ok {
 		return tenants, nil
 	}
 	ms, err := h.cfg.Store.ListMemberships(ctx, userID)
@@ -434,7 +457,7 @@ func (h *Handler) meTenantClaims(ctx context.Context, userID int64) ([]SessionTe
 	for _, m := range ms {
 		tenants = append(tenants, SessionTenantClaim{ID: m.TenantID, Role: string(m.Role)})
 	}
-	h.meTenants.put(userID, tenants)
+	cache.put(userID, tenants)
 	return tenants, nil
 }
 

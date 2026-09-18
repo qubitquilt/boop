@@ -681,7 +681,12 @@ export function createArtifactsRuntime(
         stderr_truncated: se.truncated,
         recorded_at: new Date().toISOString(),
       };
-      void recordArtifact("tool_invocation", `${entry.tool}-${Date.now().toString(36)}.json`, new TextEncoder().encode(JSON.stringify(payload)));
+      // FU-3: same-millisecond tool calls need the same
+      // monotonic qualification recordPromptResponse got —
+      // Date.now() alone can collide inside one ms and the
+      // receiver keys objects by `<jobName>/<kind>/<filename>`,
+      // so a collision silently overwrites the first record.
+      void recordArtifact("tool_invocation", `${entry.tool}-${artifactStamp()}.json`, new TextEncoder().encode(JSON.stringify(payload)));
     },
     recordDiff(diff, opts) {
       if (diffCaptured || !diff) return;

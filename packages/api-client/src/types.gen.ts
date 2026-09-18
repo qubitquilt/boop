@@ -809,7 +809,7 @@ export interface components {
             cost_today: number;
             /** @description The plan ladder's list price summed over active tenants (0 for Enterprise). */
             mrr: number;
-            /** @description Remaining error budget against the 95% success SLO. */
+            /** @description Remaining error budget (%) against the 95% success SLO — the same 0-100 scale as byok_pct in the series response (FU-1: one `_pct` convention per block). */
             error_budget_pct: number;
             /** Format: date-time */
             generated_at?: string;
