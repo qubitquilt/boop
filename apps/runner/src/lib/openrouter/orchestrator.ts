@@ -78,6 +78,7 @@ export async function runNarrator(
     callResult = await callFn(prompt, {
       ...deps,
       model,
+      stage: "narrate",
       tools,
       ...(typeof narratorTemperature === "number" ? { temperature: narratorTemperature } : {}),
     });

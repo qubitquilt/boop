@@ -532,3 +532,61 @@ var errEOF = readEOF{}
 type readEOF struct{}
 
 func (readEOF) Error() string { return "EOF" }
+
+// BOOP-325: every route under /api/admin/* now runs the same
+// dashboard-session + platform-admin gate. main.go wires
+// RequireSession(RequirePlatformAdmin(h.AdminOnboardTenantRepo));
+// these pin that composition: a platform-admin session is
+// accepted past the gate (and proceeds to provisioning), a
+// member session is 403 at the middleware, and a session
+// token is required — the old in-handler per-Job token gate
+// no longer decides this route.
+func TestAdminOnboardTenantRepo_SessionGate(t *testing.T) {
+	h, _ := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	sessions.SetPlatformAdminIDs([]int64{4242})
+	authH, err := auth.NewHandler(auth.Config{Sessions: sessions}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("auth handler: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/admin/tenants/{id}/repos",
+		authH.RequireSession(authH.RequirePlatformAdmin(h.AdminOnboardTenantRepo)))
+
+	doPost := func(tok string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/admin/tenants/acme/repos", stringReader(`{"owner":"alpha","name":"boop"}`))
+		req.Header.Set("Content-Type", "application/json")
+		if tok != "" {
+			req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tok})
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+
+	tok, err := sessions.Mint("acme", 4242, store.RoleAdmin)
+	if err != nil {
+		t.Fatalf("mint platform admin: %v", err)
+	}
+	if w := doPost(tok); w.Code != http.StatusAccepted {
+		t.Errorf("platform admin status = %d, want 202; body=%s", w.Code, w.Body.String())
+	}
+
+	memberTok, err := sessions.Mint("acme", 777, store.RoleMember)
+	if err != nil {
+		t.Fatalf("mint member: %v", err)
+	}
+	if w := doPost(memberTok); w.Code != http.StatusForbidden {
+		t.Errorf("member status = %d, want 403", w.Code)
+	}
+
+	if w := doPost(""); w.Code != http.StatusUnauthorized {
+		t.Errorf("no session status = %d, want 401", w.Code)
+	}
+}

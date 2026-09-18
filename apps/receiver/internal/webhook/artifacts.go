@@ -37,16 +37,19 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// artifactKind whitelists the five values BOOP-221
-// defines. Anything else is rejected at handler time
-// so a future BOOP-X adding a sixth kind is a one-line
-// edit here and a one-line edit in the runner.
+// artifactKind whitelists the six values BOOP-221
+// defines (BOOP-222e added `index` for the end-of-run
+// artifact-index bundle the runner flushes). Anything
+// else is rejected at handler time so a future BOOP-X
+// adding another kind is a one-line edit here and a
+// one-line edit in the runner.
 var artifactKinds = map[string]bool{
 	"prompt":          true,
 	"response":        true,
 	"diff":            true,
 	"tool_invocation": true,
 	"telemetry":       true,
+	"index":           true,
 }
 
 // objectKeyRe enforces a safe object key. The receiver
@@ -120,22 +123,22 @@ type artifactsPresignRequest struct {
 // row in the artifacts table (v11); the run detail
 // page (BOOP-281d) lists them.
 type artifactsIndexRequest struct {
-	Kind       string `json:"kind"`
-	Key        string `json:"key"`
-	SizeBytes  int64  `json:"size_bytes"`
-	SHA256     string `json:"sha256"`
+	Kind      string `json:"kind"`
+	Key       string `json:"key"`
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
 }
 
 // artifactRow is the row shape recorded in the
 // artifacts table. Reflects the v11 migration.
 type artifactRow struct {
-	RunID       string
-	Kind        string
-	S3Key       string
-	SizeBytes   int64
-	SHA256      string
-	Uploaded    bool
-	CreatedAt   time.Time
+	RunID     string
+	Kind      string
+	S3Key     string
+	SizeBytes int64
+	SHA256    string
+	Uploaded  bool
+	CreatedAt time.Time
 }
 
 // artifactKey builds the S3 key for a Job's

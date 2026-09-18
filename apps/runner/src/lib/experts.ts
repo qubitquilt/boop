@@ -156,6 +156,7 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
     const callResult = await callOpenRouterFn(userPrompt, {
       ...deps,
       model: expertModel,
+      stage: `expert:${name}`,
       timeoutMs: EXPERT_TIMEOUT_MS,
       system: systemPrompt,
       tools: expertTools,
@@ -420,6 +421,7 @@ async function defaultExpert(
     callResult = await callOpenRouterFn(userPrompt, {
       ...deps,
       model: expertModel,
+      stage: `expert:${name}`,
       timeoutMs: EXPERT_TIMEOUT_MS,
       system: systemPrompt,
       tools: expertTools,

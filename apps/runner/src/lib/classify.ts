@@ -229,6 +229,7 @@ export async function defaultClassify(
     const callResult = await callOpenRouterFn(prompt, {
       ...deps,
       model,
+      stage: "classify",
       timeoutMs: CLASSIFY_TIMEOUT_MS,
       // Routing decision, not deep analysis. A reasoning model
       // left at default effort burns the entire 30s budget on

@@ -179,6 +179,7 @@ async function llmPass(
     const callResult = await callOpenRouterFn(prompt, {
       ...deps,
       model,
+      stage: "findings-validator",
       timeoutMs: VALIDATE_TIMEOUT_MS,
       // Same contract as the classifier: a bounded challenge
       // pass, not deep analysis. Low reasoning effort keeps a

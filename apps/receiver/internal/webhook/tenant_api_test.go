@@ -409,3 +409,54 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		}
 	})
 }
+
+// BOOP-326: GET /api/tenants/{id}/runs query-param validation
+// is uniform — every present-but-invalid ?from/?to/?status/
+// ?limit is a 400 naming the field, while absent params keep
+// the defaults. These pin the HTTP branches end-to-end
+// (RequireSession → RequireTenantRole → handler) the way
+// main.go composes them.
+func TestTenantRuns_QueryValidation(t *testing.T) {
+	srv, _ := newTenantAPIFixture(t)
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	member := sessionToken(t, sessions, "acme", 777, store.RoleMember)
+
+	for _, row := range []struct {
+		path string
+		want int
+	}{
+		{"/api/tenants/acme/runs", http.StatusOK},
+		{"/api/tenants/acme/runs?limit=abc", http.StatusBadRequest},
+		{"/api/tenants/acme/runs?limit=0", http.StatusBadRequest},
+		{"/api/tenants/acme/runs?limit=-3", http.StatusBadRequest},
+		{"/api/tenants/acme/runs?status=bogus", http.StatusBadRequest},
+		{"/api/tenants/acme/runs?limit=", http.StatusOK},
+	} {
+		t.Run(row.path, func(t *testing.T) {
+			code, body := tenantAPIGet(t, srv, member, row.path)
+			if code != row.want {
+				t.Errorf("status = %d, want %d; body=%s", code, row.want, body)
+			}
+			if row.want == http.StatusBadRequest && body == "" {
+				t.Errorf("400 body must name the field; got %q", body)
+			}
+		})
+	}
+
+	t.Run("valid filters still work", func(t *testing.T) {
+		code, body := tenantAPIGet(t, srv, member, "/api/tenants/acme/runs?status=succeeded&limit=1")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d; body=%s", code, body)
+		}
+		var got TenantRunsResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(got.Runs) != 1 {
+			t.Errorf("runs = %d, want 1 (only the seeded succeeded run)", len(got.Runs))
+		}
+	})
+}

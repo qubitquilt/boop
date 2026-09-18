@@ -193,6 +193,7 @@ async function callPolisher(
   const result = await callOpenRouterFn(prompt, {
     ...deps,
     model,
+    stage: "ste-polisher",
     system,
     tools: undefined,
     stepCap: 1,

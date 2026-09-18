@@ -193,6 +193,7 @@ export async function generateWalkthrough(
     callResult = await callOpenRouterFn(prompt, {
       ...deps,
       model: walkthroughModel,
+      stage: "walkthrough",
       timeoutMs,
       ...(walkthroughTools.length > 0 ? { tools: walkthroughTools } : {}),
       ...(typeof walkthroughTemperature === "number" ? { temperature: walkthroughTemperature } : {}),

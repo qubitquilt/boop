@@ -41,6 +41,17 @@ end-of-run.
   `<artifactBase>/diff.json` once per run. Skip on subsequent
   reads of the same diff.
 
+  Landed state (BOOP-222 completion): captured in the
+  `git_diff` tool (tools.ts) on the first successful
+  full-range read (the model's diff choke point). Fallback:
+  at end-of-run, if no diff was captured (the model only
+  requested per-path slices, or the run died early), the
+  runner runs `git diff <range>` once, capped and
+  time-bounded, and captures that — a run can no longer
+  end without a diff artifact while RustFS is up. Skipped
+  when the circuit-breaker is open, the repo dir is
+  missing, or no range is resolvable.
+
 - 222d: capture `run_command` invocations in
   `apps/runner/src/lib/tools.ts` as they happen. Append one
   record per call to
@@ -48,10 +59,37 @@ end-of-run.
   code, stdout + stderr truncated to 64 KB each, truncated
   flag).
 
+  Landed deviation (2026-09-18 review): one standalone
+  artifact per invocation (filename `run_command.json`,
+  64 KB truncation each on stdout/stderr) instead of a
+  single JSONL append. The receiver presigns unique object
+  keys per upload, so N invocations yield N distinct bundle
+  entries (the dashboard lists them by sha256; no collision).
+  Changing the wire to an append-shaped JSONL index is a
+  receiver-format change left for a follow-up ticket.
+
 - 222e: at end-of-run, post the artifact index. Add the call
   to `postRunnerTelemetryIfAny` in
   `apps/runner/src/index.ts`. The index is the artifact list
   with byte counts and sha256s.
+
+  Landed state (BOOP-222 completion): the run keeps a ledger
+  (kind, filename, bytes, sha256 — the sha256 recorded at
+  uploadArtifact success time) of every artifact uploaded
+  during the run. At end-of-run the runner flushes that
+  ledger as ONE artifact bundle (`kind: "index"`,
+  `artifact_index.json`) through the same presign → PUT →
+  index path, so the dashboard's artifact list (BOOP-281d)
+  can enumerate the run's bundle. The per-artifact /index
+  POST from 222a stays (implicit index). The runner-side
+  `postRunnerArtifactsIfAny(ctx, deps, state, ledger)` is
+  called from `postRunnerTelemetryIfAny`'s three end-of-run
+  sites via `postRunnerArtifactsEnd` (apps/runner/src/index.ts);
+  it clears the ledger only after the bundle lands (a failed
+  flush retries on the next call). The receiver's kind
+  whitelist gained `index` (one line +
+  internal/webhook/artifact_kind_test.go) so the bundle does
+  not masquerade as telemetry.
 
 - 222f: when artifact upload fails (network, presign expiry),
   record the failure in the runner's stderr log and continue.
