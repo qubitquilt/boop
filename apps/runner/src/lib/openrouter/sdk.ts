@@ -47,6 +47,7 @@ import { extractUsage, extractAggregateUsage, type AggregateUsage } from "./usag
 import { stampErrorContext } from "./telemetry.ts";
 import { estimatePromptTokensWithMeta } from "./tokens.ts";
 import { openStreamSink, type StreamSinkWriter } from "../streams.ts";
+import { captureRunnerPromptResponse } from "../artifacts.ts";
 import type { CallDeps, CallResult, ChatResult, Ctx, ModelResult, ProviderPreferences } from "../../types.ts";
 
 // STEP_CAP is the default step cap when ctx doesn't carry
@@ -123,6 +124,11 @@ export async function callOpenRouter(
     streamSink,
     log = () => {},
     errlog = () => {},
+    // BOOP-222b: artifact capture's stage annotation. Every dispatch
+    // call site names its stage so the artifact bundle's prompt row
+    // is replayable; unset (rare: injected call sites) degrades to
+    // "llm".
+    stage,
   } = deps;
 
   if (!model) {
@@ -555,7 +561,7 @@ const resolvedPromptCacheKey =
           ...extractAggregateUsage(aggregate),
         }
       : perRound;
-    return {
+    const callResult: CallResult = {
       text,
       usage,
       model: response?.model || model,
@@ -565,6 +571,31 @@ const resolvedPromptCacheKey =
       promptTokens: totalPromptTokens,
       ...(reasoningChunks.length > 0 ? { reasoning: reasoningChunks } : {}),
     };
+    // BOOP-222b: capture the prompt + response + token usage of every
+    // LLM call after the SDK returns, before the wrapper hands the
+    // response back to the caller. The artifact bundle is replayable:
+    // the model id and the per-stage temperature ride along with the
+    // prompt. Best-effort + fire-and-forget (see
+    // captureRunnerPromptResponse); a runner without the artifact env
+    // no-ops.
+    captureRunnerPromptResponse(
+      {
+        stage: stage || "llm",
+        prompt,
+        ...(system ? { system } : {}),
+        response: {
+          text,
+          model_id: response?.model || model,
+          request_id: callResult.requestId,
+        },
+        tokenUsage: usage,
+        model: callResult.model,
+        ...(typeof temperature === "number" ? { temperature } : {}),
+      },
+      log,
+      errlog,
+    );
+    return callResult;
   } finally {
     // BOOP-315: close the sink no matter how the call ended. The
     // drain is awaited first so events still buffered when

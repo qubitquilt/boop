@@ -916,14 +916,19 @@ reasoning?: {
    // matches the cache-stability of each stage's prefix.
    promptCacheKey?: string;
    // BOOP-315: per-stage stream sink. When present, callOpenRouter
-   // drains `getFullResponsesStream()` concurrently with
-   // getText/getResponse and appends one JSON line per SDK event to
-   // `path`, then writes `<stage>.summary.md` + `meta.json` next to
-   // it on close. Opened in the call's try block, closed in the
-   // corresponding finally — a thrown SDK error, AbortError,
-   // maxCost stop, or maxTokensUsed stop leaves the partial stream
-   // on disk (the Failure-4 smoking-gun case).
-   streamSink?: StreamSink;
+    // drains `getFullResponsesStream()` concurrently with
+    // getText/getResponse and appends one JSON line per SDK event to
+    // `path`, then writes `<stage>.summary.md` + `meta.json` next to
+    // it on close. Opened in the call's try block, closed in the
+    // corresponding finally — a thrown SDK error, AbortError,
+    // maxCost stop, or maxTokensUsed stop leaves the partial stream
+    // on disk (the Failure-4 smoking-gun case).
+    streamSink?: StreamSink;
+  // BOOP-222b: the stage name the artifact capture annotates every
+  // prompt/response bundle with (walkthrough, classify, the expert
+  // name, narrate, the STE polisher iterations). Unset callers get
+  // the neutral "llm" fallback so every LLM call is still captured.
+  stage?: string;
   log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };

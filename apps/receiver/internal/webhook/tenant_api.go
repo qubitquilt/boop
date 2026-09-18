@@ -141,13 +141,34 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		Repo:     q.Get("repo"),
 		Cursor:   q.Get("cursor"),
 	}
+	// BOOP-326: query-param validation is uniform. Any
+	// present-but-invalid ?from / ?to / ?status / ?limit is
+	// a 400 that names the field — a typo'd limit must not
+	// silently fall back to the store's 50-row default and
+	// read as the caller's requested page size, and an
+	// unknown status must not read as an empty result set.
+	// Absent params keep the defaults (limit 0 → the
+	// store's default; status "" → no status filter).
 	if s := q.Get("status"); s != "" {
-		f.Status = store.RunStatus(s)
+		switch store.RunStatus(s) {
+		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed:
+			f.Status = store.RunStatus(s)
+		default:
+			http.Error(w, "invalid status", http.StatusBadRequest)
+			return
+		}
 	}
 	if s := q.Get("limit"); s != "" {
-		if n, err := strconv.Atoi(s); err == nil {
-			f.Limit = n
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			http.Error(w, "invalid limit", http.StatusBadRequest)
+			return
 		}
+		if n <= 0 {
+			http.Error(w, "limit must be > 0", http.StatusBadRequest)
+			return
+		}
+		f.Limit = n
 	}
 	if s := q.Get("from"); s != "" {
 		t, err := time.Parse(time.RFC3339Nano, s)

@@ -549,20 +549,22 @@ type OnboardTenantRepoResponse struct {
 
 // AdminOnboardTenantRepo handles POST
 // /api/admin/tenants/{id}/repos. The route is the
-// platform-admin path: until BOOP-241 lands the
-// per-tenant GitHub App onboarding, an admin onboard
-// repos by hand.
+// platform-admin path: an admin onboards repos by hand
+// before any per-tenant GitHub App onboarding flow exists.
 //
-// BOOP-213: the auth gate is the per-Job token. The
-// admin client mints a per-Job token against the URL's
-// :id (the tenant slug) — the gate's jobName anchor is
-// the tenant slug because there is no Job to anchor on
-// (this call creates one). The check is best-effort:
-// the BOOP-251 RBAC middleware (which gates on a
-// platform_admin role on /api/admin/*) is the future
-// replacement; today every authenticated dashboard
-// caller can hit the admin route. main.go's
-// BOOP_JOB_TOKEN_SECRET env var is the only gate.
+// BOOP-325: the auth gate is the dashboard session +
+// platform-admin claim — the same model as
+// GET /api/admin/metrics. main.go wires
+// RequireSession(RequirePlatformAdmin(...)) around this
+// handler, so every route under /api/admin/* enforces one
+// gate (the in-handler per-Job token check that BOOP-213
+// provisioned while the dashboard identity layer was
+// pending was retired when BOOP-251d landed; the BOOP-251d
+// middleware is the per-route gate the earlier comment
+// anticipated). The init Job's completion callback keeps
+// its own per-Job token gate — its caller is the machine
+// (the init Job), not a dashboard session, so it lives
+// under /api/internal.
 //
 // Body shape: { "owner": "...", "name": "..." }.
 // Missing owner / name is a 400. The handler writes
@@ -576,14 +578,6 @@ func (h *Handler) AdminOnboardTenantRepo(w http.ResponseWriter, r *http.Request)
 	tenantID := r.PathValue("id")
 	if tenantID == "" {
 		http.Error(w, "missing tenant id", http.StatusBadRequest)
-		return
-	}
-	// BOOP-213: token gate against the tenant slug. A
-	// future BOOP-251 middleware moves this check up
-	// to a per-route middleware so admin routes share
-	// one gate instead of per-handler checks.
-	if !h.checkJobToken(r, tenantID) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var body OnboardTenantRepoRequest

@@ -253,6 +253,100 @@ func (c *rbacCache) SetNow(f func() time.Time) {
 	c.now = f
 }
 
+// tenantsCache is the BOOP-328 user-keyed variant of the
+// RequireTenantRole LRU. rbacKey is (user_id, tenant_id) —
+// a pair — but MeTenants needs the caller's whole
+// membership list, which no single pair keys. The cache is
+// one entry per user_id, holding the projected
+// `{id, role}` slice the endpoint answers with. Same 60s
+// TTL + bounded map as the RBAC cache: a role change (or a
+// membership added between page loads) is visible within
+// a minute, and a burst of one-off lookups cannot grow
+// the map.
+//
+// The cached value is the final wire body (never nil): a
+// caller with no memberships is cached as an empty slice
+// so a probing non-member costs one SELECT per TTL.
+//
+// The map is bounded by tenantsCacheMax distinct users;
+// after the lazy prune, a still-full insert evicts the
+// entry with the earliest expiresAt — expiry-ordered
+// eviction, not LRU (a plain map has no recency list, and
+// a full LRU over per-user lists would be disproportionate
+// for a cache that a single-replica receiver never fills).
+const tenantsCacheMax = 1024
+
+type tenantsCache struct {
+	mu      sync.Mutex
+	entries map[int64]tenantsEntry
+	now     func() time.Time
+}
+
+type tenantsEntry struct {
+	tenants   []SessionTenantClaim
+	expiresAt time.Time
+}
+
+func newTenantsCache() *tenantsCache {
+	return &tenantsCache{
+		entries: make(map[int64]tenantsEntry, tenantsCacheMax),
+		now:     time.Now,
+	}
+}
+
+func (c *tenantsCache) get(userID int64) ([]SessionTenantClaim, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[userID]
+	if !ok || !e.expiresAt.After(c.now()) {
+		if ok {
+			delete(c.entries, userID)
+		}
+		return nil, false
+	}
+	return e.tenants, true
+}
+
+func (c *tenantsCache) put(userID int64, tenants []SessionTenantClaim) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	// Lazy prune: drop every expired entry. The map is
+	// bounded by live keys, so this walk is amortized
+	// cheap; running it only when the cache is full keeps
+	// the hot path (get) allocation-free.
+	if len(c.entries) >= tenantsCacheMax {
+		for id, e := range c.entries {
+			if !e.expiresAt.After(now) {
+				delete(c.entries, id)
+			}
+		}
+	}
+	// Still full after the prune: evict the entry whose
+	// expiry lands first (the closest one to rotating out
+	// on its own). O(n) at n = tenantsCacheMax, ran only
+	// on inserts into a full cache.
+	if len(c.entries) >= tenantsCacheMax {
+		var oldestID int64
+		var oldest time.Time
+		first := true
+		for id, e := range c.entries {
+			if first || e.expiresAt.Before(oldest) {
+				oldestID, oldest, first = id, e.expiresAt, false
+			}
+		}
+		delete(c.entries, oldestID)
+	}
+	c.entries[userID] = tenantsEntry{tenants: tenants, expiresAt: now.Add(rbacCacheTTL)}
+}
+
+// SetNow swaps the clock. Test-only.
+func (c *tenantsCache) SetNow(f func() time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = f
+}
+
 // roleRank orders the two RBAC roles. admin (2) outranks
 // member (1); anything unknown ranks 0 and grants nothing.
 // RequireTenantRole(RoleMember) therefore admits admins

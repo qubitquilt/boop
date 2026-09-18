@@ -53,6 +53,7 @@ import path from "node:path";
 import { tool } from "@openrouter/agent";
 import { z } from "zod";
 import { reviewRange } from "./security.ts";
+import { captureRunnerDiff, captureRunnerToolInvocation } from "./artifacts.ts";
 import { isSetupManifestPath } from "./setup.ts";
 import type { Ctx, Deps, ExecFileLike, FsLike } from "../types.ts";
 
@@ -414,8 +415,23 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
       // the model verify two paths in parallel (e.g. test +
       // lint) without exhausting the runner pod.
       maxConcurrency: 2,
-      execute: async ({ command }: { command: string }) =>
-        runCommand(execFile, repoDir, command, caps.runCommand),
+      execute: async ({ command }: { command: string }) => {
+        // BOOP-222d: capture the invocation as it happens — one
+        // record per call (name, args, exit code, stdout + stderr
+        // truncated to 64 KB each by recordToolInvocation). The
+        // capture is fire-and-forget so the tool's wall time never
+        // includes an upload; a runner without the artifact env
+        // no-ops.
+        const out = await runCommand(execFile, repoDir, command, caps.runCommand);
+        captureRunnerToolInvocation({
+          tool: "run_command",
+          args: { command },
+          exitCode: out.exitCode,
+          stdout: out.stdout,
+          stderr: out.stderr,
+        });
+        return out;
+      },
     }),
     tool({
       name: "read_file",
@@ -469,7 +485,16 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
             errorName: "no_range",
           };
         }
-        return runGitDiff(execFile, repoDir, range, p, caps.gitDiff);
+        const out = await runGitDiff(execFile, repoDir, range, p, caps.gitDiff);
+        // BOOP-222c: the diff text is stored once per run — the
+        // first full-range read (p omitted) wins; a per-path
+        // slice never overwrites it. captureRunnerDiff guards
+        // on its flag as well, so "skip on subsequent reads of
+        // the same diff" holds regardless of call order.
+        if (!p && !out.error && out.diff) {
+          captureRunnerDiff(out.diff);
+        }
+        return out;
       },
     }),
   ];

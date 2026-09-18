@@ -74,21 +74,24 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Health | GET | `/metrics` | Prometheus metrics. |
 | Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. |
 | Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
-| Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims; tenants from the session's mint-time claim (live membership lookup tracked in BOOP-328). |
+| Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | `/api/me` echoes the verified session claims. `/api/me/tenants` (BOOP-328) answers from live store memberships — `{id, role}` rows, not the mint-time `tenants[]` snapshot the JWT carries — with a 60s per-user cache. |
 | Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
-| Admin (BOOP-251) | GET | `/api/admin/metrics` | Platform-admin gated. |
-| Onboarding | POST | `/api/admin/tenants/{id}/repos`, `/api/internal/onboarding/{tenant}/{owner}/{name}/complete` | BOOP-214 provisioning + the init Job's completion callback. Per-Job token gated. |
+| Admin (BOOP-251) | GET/POST | `/api/admin/metrics`, `/api/admin/tenants/{id}/repos` | Platform-admin gated (session + `platform_admin` claim). One auth model per route under the prefix (BOOP-325). |
+| Onboarding | POST | `/api/internal/onboarding/{tenant}/{owner}/{name}/complete` | BOOP-214 the init Job's completion callback. Per-Job token gated (BOOP-213 machine caller). |
 | Legacy reads | GET | `/api/reviews`, `/api/installations`, `/api/runs`, `/api/runs/{id}`, `/api/stats` | Data-layer reads (Accept: application/json enforced). |
 | Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). |
 | Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. The rerun POST is the one endpoint gated by the legacy `RUNNER_TOKEN`. |
 | Dashboard | GET/POST | `/dashboard/*` | Operator HTML UI. `BOOP_DASHBOARD_TOKEN` gated; disabled (401) when unset. |
 
-Note: the `/api/admin/` prefix spans two auth models —
-`/api/admin/metrics` wants a dashboard session holding
-platform-admin, while `/api/admin/tenants/{id}/repos` wants the
-per-Job HMAC token (BOOP-214). The prefix alone doesn't tell a
-caller which gate applies; migrating the repos route onto the RBAC
-gate is a known follow-up.
+Note: every route under `/api/admin/` runs the same gate
+since BOOP-325 — a dashboard session holding platform-admin
+(wired via `RequireSession(RequirePlatformAdmin(...))` in
+main.go). The per-Job token gate that BOOP-214/213 put on the
+repos route while the dashboard identity layer was pending was
+retired when BOOP-251d landed. The init Job's completion
+callback keeps its per-Job token gate under `/api/internal/`
+(its caller is the init Job, a machine, not a dashboard
+session).
 
 See [BOOP-240](#webhook-routing-slug--legacy-boop-240) and
 [BOOP-250](#session-auth-boop-250) below for the routing and identity

@@ -468,10 +468,17 @@ func main() {
 	// "complete" route is the init Job's callback —
 	// it flips onboarding_state from "provisioning"
 	// to "ready" once the heavy clone finishes.
-	// Per-Job token gate on both routes (BOOP-213);
-	// BOOP-251 will replace it with RBAC middleware
-	// once the dashboard identity layer lands.
-	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", h.AdminOnboardTenantRepo)
+	// Admin routes share one auth model (BOOP-325):
+	// the dashboard session + platform-admin claim,
+	// wired by RequirePlatformAdmin here rather than
+	// checked in-handler. The per-Job token gate that
+	// BOOP-213 provisioned while the dashboard
+	// identity layer was pending is retired from the
+	// /api/admin/ surface; the init Job's completion
+	// callback keeps its per-Job token gate on
+	// /api/internal (machine caller).
+	mux.HandleFunc("POST /api/admin/tenants/{id}/repos", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminOnboardTenantRepo))))
 	mux.HandleFunc("POST /api/internal/onboarding/{tenant}/{owner}/{name}/complete", h.InternalOnboardingComplete)
 	// BOOP-221: artifact upload + presign endpoints.
 	// All three are per-Job token gated; the runner

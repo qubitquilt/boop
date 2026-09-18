@@ -361,6 +361,7 @@ async function callNarrativeLlm(
     deps.callOpenRouter || (await import("./openrouter.ts")).callOpenRouter;
   try {
     const result = await callOpenRouterFn(prompt, {
+      stage: "narrate",
       ...deps,
       model,
       timeoutMs:
