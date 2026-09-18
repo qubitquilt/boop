@@ -429,7 +429,7 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
           exitCode: out.exitCode,
           stdout: out.stdout,
           stderr: out.stderr,
-        });
+        }, undefined, undefined, deps.fetchImpl);
         return out;
       },
     }),
@@ -492,7 +492,7 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
         // on its flag as well, so "skip on subsequent reads of
         // the same diff" holds regardless of call order.
         if (!p && !out.error && out.diff) {
-          captureRunnerDiff(out.diff);
+          captureRunnerDiff(out.diff, undefined, undefined, deps.fetchImpl);
         }
         return out;
       },

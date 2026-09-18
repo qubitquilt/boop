@@ -67,6 +67,7 @@ import { createRtkAdapter } from "./lib/rtk.ts";
 import {
   ArtifactState,
   captureRunnerDiff,
+  drainRunnerArtifacts,
   getRunnerArtifacts,
   postRunnerArtifactsIfAny,
 } from "./lib/artifacts.ts";
@@ -508,12 +509,16 @@ async function postRunnerArtifactsEnd(state: State, ctx: Ctx, deps: Deps): Promi
   // index); here we (a) best-effort capture the diff text if
   // the model never read a full-range diff (222c fallback:
   // per-path-only reads would otherwise leave the run without
-  // a diff artifact), then (b) flush the per-run ledger as the
-  // `kind: "index"` bundle the dashboard enumerates. Both
-  // steps no-op without the artifact env.
+  // a diff artifact), (b) drain any captures still in flight
+  // (review F1: the run's final prompt/response rows and the
+  // last run_command record race the awaited flush), then
+  // (c) flush the per-run ledger as the `kind: "index"` bundle
+  // the dashboard enumerates. All steps no-op without the
+  // artifact env.
   const ra = getRunnerArtifacts();
   if (ra) {
     await captureDiffFallback(state, ctx, deps, ra);
+    await drainRunnerArtifacts(ra);
   }
   const artifactCtx = ra?.ctx ?? {
     jobName: ctx.jobName || "",
@@ -553,7 +558,7 @@ async function captureDiffFallback(
       maxBuffer: GIT_DIFF_OUTPUT_CAP_BYTES,
     });
     if (out?.stdout) {
-      captureRunnerDiff(String(out.stdout).slice(0, GIT_DIFF_OUTPUT_CAP_BYTES));
+      captureRunnerDiff(String(out.stdout).slice(0, GIT_DIFF_OUTPUT_CAP_BYTES), undefined, undefined, deps.fetchImpl);
     }
   } catch {
     // Best-effort only; the index flush below proceeds either way.

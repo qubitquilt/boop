@@ -74,6 +74,8 @@ interface RunnerArtifacts {
   diffCaptured: boolean;
   /** 222e: artifacts uploaded this run, flushed as the index bundle. */
   ledger: ArtifactLedgerEntry[];
+  /** In-flight captures, drained by the end-of-run flush (the review's F1). */
+  pending: Promise<unknown>[];
 }
 
 let runnerArtifacts: RunnerArtifacts | null = null;
@@ -100,6 +102,7 @@ export function getRunnerArtifacts(env = process.env): RunnerArtifacts | null {
     state: new ArtifactState(),
     diffCaptured: false,
     ledger: [],
+    pending: [],
   };
   return runnerArtifacts;
 }
@@ -108,12 +111,49 @@ export function resetRunnerArtifacts(): void {
   runnerArtifacts = null;
 }
 
-function runnerDeps(log: LogFn, errlog?: LogFn): ArtifactsDeps {
+function runnerDeps(log: LogFn, errlog?: LogFn, fetchImpl?: unknown): ArtifactsDeps {
   return {
-    fetchImpl: (globalThis as { fetch: FetchLike }).fetch,
+    // Callers that have an injected transport (Deps.fetchImpl)
+    // thread it in; the rest (sdk.ts's CallDeps carries no
+    // fetch) rely on the runner's global fetch, which is the
+    // production shape for every call path.
+    fetchImpl: fetchImpl ?? (globalThis as { fetch: FetchLike }).fetch,
     log,
     errlog: errlog ?? log,
   } as Pick<Deps, "fetchImpl" | "log" | "errlog">;
+}
+
+// trackPending registers one in-flight capture so the end-of-run
+// flush (222e) can drain before it serializes the ledger — without
+ // it, the run's final prompt/response rows and the last
+// run_command record race the awaited index bundle and such can
+// land after the flush. Entries self-remove on settle; upload
+// failures are already swallowed inside uploadArtifact, so
+// allSettled semantics are enough.
+function trackPending(ra: RunnerArtifacts, p: Promise<unknown>): void {
+  ra.pending.push(p);
+  void p.catch(() => {}).finally(() => {
+    const i = ra.pending.indexOf(p);
+    if (i >= 0) ra.pending.splice(i, 1);
+  });
+}
+
+/**
+ * drainRunnerArtifacts awaits the captures still in flight so the
+ * end-of-run index bundle sees the complete ledger (the review
+ * flagged F1: the last stage's prompt/response and the final
+ * run_command upload are typically still in flight when the flush
+ * serializes). Passes are capped — each upload can chain at most
+ * one retry inside uploadArtifact, so two passes are the ceiling;
+ * the third is a pure safety net against future capture-side
+ * chaining. Unsettleable promises (failed uploads) are fine:
+ * allSettled semantics keep the flush best-effort (222f).
+ */
+export async function drainRunnerArtifacts(ra: RunnerArtifacts): Promise<void> {
+  for (let pass = 0; pass < 3 && ra.pending.length > 0; pass++) {
+    const inFlight = ra.pending.splice(0, ra.pending.length);
+    await Promise.allSettled(inFlight);
+  }
 }
 
 /**
@@ -139,14 +179,17 @@ export function captureRunnerPromptResponse(
 ): void {
   const ra = getRunnerArtifacts();
   if (!ra) return;
-  void recordPromptResponse(
-    envelope,
-    ra.ctx,
-    runnerDeps(log, errlog),
-    ra.state,
-    log,
-    ra.ledger,
-  ).catch(() => {});
+  trackPending(
+    ra,
+    recordPromptResponse(
+      envelope,
+      ra.ctx,
+      runnerDeps(log, errlog),
+      ra.state,
+      log,
+      ra.ledger,
+    ).catch(() => {}),
+  );
 }
 
 /**
@@ -163,11 +206,15 @@ export function captureRunnerToolInvocation(
   },
   log: LogFn = () => {},
   errlog: LogFn = () => {},
+  fetchImpl?: unknown,
 ): void {
   const ra = getRunnerArtifacts();
   if (!ra) return;
-  void recordToolInvocation(rec, ra.ctx, runnerDeps(log, errlog), ra.state, ra.ledger).catch(
-    () => {},
+  trackPending(
+    ra,
+    recordToolInvocation(rec, ra.ctx, runnerDeps(log, errlog, fetchImpl), ra.state, ra.ledger).catch(
+      () => {},
+    ),
   );
 }
 
@@ -180,6 +227,7 @@ export function captureRunnerDiff(
   diff: string,
   log: LogFn = () => {},
   errlog: LogFn = () => {},
+  fetchImpl?: unknown,
 ): void {
   const ra = getRunnerArtifacts();
   if (!ra || ra.diffCaptured || !diff) return;
@@ -188,13 +236,16 @@ export function captureRunnerDiff(
     JSON.stringify({ diff, recorded_at: new Date().toISOString() }),
   );
   log("artifacts", "capture diff", { bytes: bytes.byteLength });
-  void uploadArtifact(
-    { kind: "diff", filename: "diff.json", bytes },
-    ra.ctx,
-    runnerDeps(log, errlog),
-    ra.state,
-    ra.ledger,
-  ).catch(() => {});
+  trackPending(
+    ra,
+    uploadArtifact(
+      { kind: "diff", filename: "diff.json", bytes },
+      ra.ctx,
+      runnerDeps(log, errlog, fetchImpl),
+      ra.state,
+      ra.ledger,
+    ).catch(() => {}),
+  );
 }
 
 export type ArtifactKind =

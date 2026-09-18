@@ -364,3 +364,79 @@ test("postRunnerArtifactsIfAny retains the ledger when the flush fails", async (
   );
   assert.equal(ledger.length, 1, "failed flush retains the payload for retry");
 });
+
+// Review F1: the awaited end-of-run flush must include captures that
+// were in flight when it ran. captureRunnerToolInvocation is
+// fire-and-forget; with a deliberately slow transport, flushing
+// without a drain would serialize the ledger before the capture's
+// ledger push. drainRunnerArtifacts (called by index.ts before the
+// flush) waits for those, so the bundle carries the entry.
+test("flush-after-drain includes the slow in-flight capture", async () => {
+  const { drainRunnerArtifacts } = await import("./artifacts.ts");
+  const savedFetch = (globalThis as any).fetch;
+  const seen: { url: string; method: string; body?: string }[] = [];
+  const delayedFetch: any = (url: string, init: any) =>
+    new Promise((resolve) =>
+      setTimeout(() => {
+        seen.push({
+          url,
+          method: init?.method ?? "GET",
+          body:
+            typeof init?.body === "string"
+              ? init.body
+              : init?.body instanceof Uint8Array
+                ? new TextDecoder().decode(init.body)
+                : undefined,
+        });
+        if (url.includes("/presign")) {
+          resolve({
+            status: 200,
+            text: async () =>
+              JSON.stringify({ url: "https://rustfs.example/put", key: "k", retention_days: 90, expires_at: "x" }),
+          });
+        } else {
+          resolve({ status: 204, text: async () => "" });
+        }
+      }, 30),
+    );
+  (globalThis as any).fetch = delayedFetch;
+  const saved: Record<string, string | undefined> = {};
+  for (const k of RUNNER_ENV_KEYS) saved[k] = process.env[k];
+  for (const k of RUNNER_ENV_KEYS) process.env[k] = FAKE_ENV[k];
+  resetRunnerArtifacts();
+  try {
+    captureRunnerToolInvocation({
+      tool: "run_command",
+      args: { command: "final check" },
+      exitCode: 0,
+      stdout: "ok",
+      stderr: "",
+    });
+    // Drain with the capture still in flight (the review's F1 race).
+    await drainRunnerArtifacts(getRunnerArtifacts()!);
+    await postRunnerArtifactsIfAny(
+      { jobName: FAKE_ENV.BOOP_JOB_NAME, dashboardUrl: FAKE_ENV.BOOP_DASHBOARD_URL, dashboardToken: FAKE_ENV.BOOP_DASHBOARD_TOKEN },
+      { fetchImpl: delayedFetch, log: () => {}, errlog: () => {} },
+      getRunnerArtifacts()!.state,
+      getRunnerArtifacts()!.ledger,
+    );
+    const put = seen.find((c) => c.method === "PUT" && c.url === "https://rustfs.example/put" && c.body?.includes("final check"));
+    assert.ok(put, "the in-flight run_command upload completed before the bundle");
+    const bundlePuts = seen.filter((c) => c.method === "PUT");
+    const bundle = bundlePuts
+      .map((c) => JSON.parse(c.body ?? "{}"))
+      .find((b) => b.artifacts !== undefined);
+    assert.ok(bundle, "an index bundle was flushed");
+    assert.ok(
+      bundle.artifacts.some((a: any) => a.kind === "tool_invocation"),
+      "bundle includes the in-flight capture",
+    );
+  } finally {
+    (globalThis as any).fetch = savedFetch;
+    for (const k of RUNNER_ENV_KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    resetRunnerArtifacts();
+  }
+});
