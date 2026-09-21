@@ -101,7 +101,7 @@ If you are creating a new App (or rotating the existing one's key):
    Apps → New GitHub App.
 2. **Name:** `BoopPr`. **Homepage URL:** whatever (it is not linked
    from the bot's PR footer). **Webhook URL:** per-tenant —
-   `https://boop.qubitquilt.dev/webhook/<slug>` (the receiver's
+   `https://hooks.booppr.com/webhook/<slug>` (the receiver's
    IngressRoute controller creates the matching CR; see
    [deployment.md](./deployment.md#github-app-setup)). **Webhook
    secret:** a fresh 32-byte hex string. This is stored KMS-encrypted

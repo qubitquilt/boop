@@ -46,17 +46,25 @@ spec:
     # hostile flood before it reaches the receiver's HMAC
     # verify; the receiver's own limiter (20 req/s) is the
     # inner guard if the Traefik limit is bypassed.
+    #
+    # Dedicated webhook surface (BOOP-240): the route controller
+    # stamps per-tenant CRs (PathPrefix /webhook/<slug>) against
+    # BOOP_WEBHOOK_HOST; this static route fronts the whole
+    # /webhook tree on the same host.
     - kind: Rule
-      match: Host(`boop.qubitquilt.dev`) && PathPrefix(`/webhook`)
+      match: Host(`hooks.booppr.com`) && PathPrefix(`/webhook`)
       middlewares:
         - name: rate-limit-webhook
       services:
         - name: boop-receiver
           port: http
 
-    # Read-only public API: rate limit only, no body cap
+    # Read-only public API: rate limit only, no body cap.
+    # The old boop.qubitquilt.dev hosts stay matched during the
+    # migration window (existing CLI / agent consumers); drop
+    # them once every consumer points at api.booppr.com.
     - kind: Rule
-      match: (Host(`boop.qubitquilt.dev`) || Host(`api.boop.qubitquilt.dev`)) && PathPrefix(`/api/`) && Method(`GET`)
+      match: (Host(`api.booppr.com`) || Host(`boop.qubitquilt.dev`) || Host(`api.boop.qubitquilt.dev`)) && PathPrefix(`/api/`) && Method(`GET`)
       middlewares:
         - name: rate-limit-api
       services:
@@ -67,7 +75,7 @@ spec:
     # enforced at the receiver handler (X-BOOP-Runner-Token
     # check). The Ingress forwards the header.
     - kind: Rule
-      match: (Host(`boop.qubitquilt.dev`) || Host(`api.boop.qubitquilt.dev`)) && PathPrefix(`/api/`)
+      match: (Host(`api.booppr.com`) || Host(`boop.qubitquilt.dev`) || Host(`api.boop.qubitquilt.dev`)) && PathPrefix(`/api/`)
       middlewares:
         - name: rate-limit-api
         - name: body-limit
@@ -79,7 +87,7 @@ spec:
     # auth at the receiver (BOOP_DASHBOARD_TOKEN). Per-user
     # identity is a follow-up.
     - kind: Rule
-      match: Host(`boop.qubitquilt.dev`) && PathPrefix(`/dashboard/`)
+      match: (Host(`dashboard.booppr.com`) || Host(`boop.qubitquilt.dev`)) && PathPrefix(`/dashboard/`)
       middlewares:
         - name: rate-limit-dashboard
         - name: body-limit
