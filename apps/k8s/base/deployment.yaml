@@ -185,6 +185,16 @@ spec:
                   name: boop-secrets
                   key: BOOP_JOB_TOKEN_SECRET
                   optional: false
+            # BOOP-241/250: HS256 secret for dashboard session JWTs.
+            # Boot-required (main.go exits 1 without it). Sourced from
+            # boop-secrets via the ExternalSecret in the cluster repo;
+            # generate with `openssl rand -hex 32`.
+            - name: BOOP_SESSION_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: BOOP_SESSION_JWT_SECRET
+                  optional: false
             # BOOP-213 legacy: RUNNER_TOKEN gates only the
             # /api/runs/{id}/rerun API surface (the only
             # runner-side endpoint that cannot anchor on a

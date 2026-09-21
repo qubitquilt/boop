@@ -52,17 +52,12 @@ The receiver exits(1) at boot without these (main.go:202-216):
 - `BOOP_JOB_TOKEN_SECRET` — wired: `boop-secrets` key of the same
   name (deployment.yaml:182-187).
 - `BOOP_SESSION_JWT_SECRET` — HS256 secret for session JWTs
-  (BOOP-241/250).
+  (BOOP-241/250). Wired: `boop-secrets` key of the same name
+  (deployment.yaml) and the ExternalSecret in the cluster repo
+  (homelab-infra `apps/dev-tools/boop`), populated from the
+  `session-jwt-secret` OpenBao key.
 - `BOOP_PLATFORM_ADMIN_IDS` — comma-separated GitHub user IDs;
   unset = `/api/admin/*` 403s every caller (warned at boot).
-
-> **Known wiring gap:** `BOOP_SESSION_JWT_SECRET` is boot-required
-> but referenced by ZERO manifests — not in `apps/k8s/base`, not in
-> the `pugquilt` overlay, not in `chart/boop`. As manifested, the
-> receiver cannot boot (the pod crashes before serving `/health`).
-> Set it on the Deployment by hand (or via OpenBao/ExternalSecret)
-> until the manifest lands. This documents the gap; no wiring exists
-> to describe.
 
 ### Optional surface
 
