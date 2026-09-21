@@ -195,6 +195,18 @@ spec:
                   name: boop-secrets
                   key: BOOP_SESSION_JWT_SECRET
                   optional: false
+            # BOOP-210→212: seed the homelab tenant row at boot so
+            # the legacy /webhook path (the GitHub App's current
+            # webhook URL) resolves a tenant by installation id
+            # instead of 401ing every delivery. The seed is a no-op
+            # once any tenant row exists; WEBHOOK_SECRET is
+            # encrypted into tenants.webhook_secret_enc by the KMS
+            # provider. 149974124 is the BoopPr App's installation
+            # id on the qubitquilt org (from job-creation logs).
+            - name: BOOP_HOMELAB_TENANT_ID
+              value: "homelab"
+            - name: BOOP_HOMELAB_INSTALLATION_ID
+              value: "149974124"
             # BOOP-213 legacy: RUNNER_TOKEN gates only the
             # /api/runs/{id}/rerun API surface (the only
             # runner-side endpoint that cannot anchor on a
