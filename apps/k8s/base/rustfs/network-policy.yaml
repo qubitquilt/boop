@@ -62,12 +62,20 @@ spec:
     - Ingress
     - Egress
   ingress:
+    # Namespace-local clients first: the bootstrap-bucket Job
+    # and any ad-hoc mc client in `rustfs` reach the replicas
+    # on 9000. The empty podSelector matches every pod in the
+    # namespace.
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 9000
     # Receiver + runner pods live in `dev-tools`. The
-    # empty podSelector matches every app=boop* pod in
-    # that namespace (the receiver has app=boop-receiver;
-    # the per-Job runner has app=boop). Both reach the
-    # RustFS Service on port 9000 for presigned PUTs and
-    # GETs.
+    # namespaceSelector matches every pod in that namespace
+    # (the receiver has app=boop-receiver; the per-Job runner
+    # has app=boop). Both reach the RustFS Service on port
+    # 9000 for presigned PUTs and GETs.
     - from:
         - namespaceSelector:
             matchLabels:
@@ -76,17 +84,17 @@ spec:
         - protocol: TCP
           port: 9000
   egress:
-    # In-cluster only, with the IMDS block. The RustFS
-    # pods do not reach GitHub, OpenRouter, or any
-    # external service.
+    # Namespace-local only, on the S3 port: sibling replicas
+    # hand off shards to each other, and the bootstrap Job /
+    # mc clients talk to the replicas on 9000. The previous
+    # version of this rule allowed 9000 to 0.0.0.0/0 EXCEPT
+    # all RFC1918 ranges — which includes the cluster pod
+    # CIDR (10.42.0.0/16), so even sibling-to-sibling traffic
+    # was rejected (k3s netpol REJECTs → "connection
+    # refused"). DNS egress is allow-dns, above; there is no
+    # external egress.
     - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              - 169.254.0.0/16
-              - 10.0.0.0/8
-              - 172.16.0.0/12
-              - 192.168.0.0/16
+        - podSelector: {}
       ports:
         - protocol: TCP
           port: 9000

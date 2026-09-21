@@ -157,6 +157,19 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+    - # BOOP-220: the RustFS artifact store (namespace rustfs).
+      # The receiver calls the S3 API on 9000 for presign
+      # signing and per-artifact retention. The RustFS
+      # ingress policy (apps/k8s/base/rustfs/network-policy.yaml)
+      # allows dev-tools pods on 9000; this is the egress half
+      # of that contract.
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: rustfs
+      ports:
+        - protocol: TCP
+          port: 9000
 ---
 # allow-runner: the review Job (label app=boop) needs to reach
 # three external services:
