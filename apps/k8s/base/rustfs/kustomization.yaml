@@ -10,7 +10,13 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - configmap.yaml
-  - pvc.yaml
+  - externalsecret.yaml
   - statefulset.yaml
   - network-policy.yaml
   - bootstrap-bucket-job.yaml
+
+# pvc.yaml was removed: the StatefulSet provisions per-replica
+# PVCs via volumeClaimTemplates (data-rustfs-*), so the manually
+# named `rustfs-data` PVC it shipped never bound (no consumer,
+# WaitForFirstConsumer forever) and only added a confusing
+# Pending object next to the real per-replica claims.
