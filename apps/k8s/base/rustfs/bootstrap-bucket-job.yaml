@@ -16,11 +16,14 @@
 # time; setting it later is not possible. A second
 # invocation against an existing bucket is a no-op.
 #
-# Image: the official `minio/mc` image pinned at the
-# release the operator resolved. The Job is one-shot; if
-# it fails, ArgoCD / kubectl retry semantics apply on
-# the next `kubectl apply`, which matches the BOOP-220
-# ticket's "delete job and rerun" exit-criterion step.
+# Image: the official `minio/mc` image. MinIO stopped
+# publishing mc to Docker Hub; the images live on
+# quay.io/minio/mc. Pinned at the multi-arch release
+# verified to carry linux/arm64 (the cluster is arm64
+# only). The Job is one-shot; if it fails, ArgoCD /
+# kubectl retry semantics apply on the next `kubectl
+# apply`, which matches the BOOP-220 ticket's
+# "delete job and rerun" exit-criterion step.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -52,7 +55,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: bootstrap
-          image: minio/mc:RELEASE.2024-10-29T15-34-59Z
+          image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z
           imagePullPolicy: IfNotPresent
           env:
             - name: RUSTFS_ENDPOINT
@@ -131,5 +134,7 @@ kind: ServiceAccount
 metadata:
   name: rustfs-bootstrap
   namespace: rustfs
-imagePullSecrets:
-  - name: ghcr-pull
+# No imagePullSecrets: the Job pulls only the public
+# quay.io/minio/mc image, and the ghcr-pull secret lives in
+# dev-tools only (referencing it here produces a
+# FailedToRetrieveImagePullSecret warning on every pull).
