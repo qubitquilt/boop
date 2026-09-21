@@ -94,22 +94,66 @@ spec:
         - protocol: TCP
           port: 6443
     - # GitHub API. The receiver mints installation tokens and
-      # fetches PR metadata via api.github.com. Ranges from
-      # https://api.github.com/meta (hooks + api blocks).
-      # Refresh when GitHub publishes new ranges.
-      #
-      # 20.29.134.0/24 covers the Azure-fronted api.github.com
-      # endpoint that 8.8.8.8 (and the cluster's CoreDNS) resolves
-      # to. Without this block the receiver's @BoopPr re-trigger
-      # and background installation polls fail with
-      # "dial tcp 20.29.134.17:443: connect: connection refused".
+      # fetches PR metadata via api.github.com. api.github.com is
+      # fronted by round-robin DNS that rotates across GitHub's
+      # classic and Azure ranges, so allowlisting a subset fails
+      # with "connection refused" (k3s netpol REJECTs egress to
+      # any IP outside the allowlist) whenever GitHub rotates an
+      # address. This is the full IPv4 set from
+      # https://api.github.com/meta .api (IPv6 omitted; the
+      # cluster is IPv4-only). Regenerate with:
+      #   curl -fsS https://api.github.com/meta \
+      #     | jq -r '.api[]' | grep -v ':'
+      # and refresh when GitHub publishes new ranges.
       to:
-        - ipBlock:
-            cidr: 140.82.112.0/20
         - ipBlock:
             cidr: 192.30.252.0/22
         - ipBlock:
-            cidr: 20.29.134.0/24
+            cidr: 185.199.108.0/22
+        - ipBlock:
+            cidr: 140.82.112.0/20
+        - ipBlock:
+            cidr: 143.55.64.0/20
+        - ipBlock:
+            cidr: 4.237.22.34/32
+        - ipBlock:
+            cidr: 4.228.31.149/32
+        - ipBlock:
+            cidr: 4.225.11.201/32
+        - ipBlock:
+            cidr: 4.208.26.200/32
+        - ipBlock:
+            cidr: 4.249.131.166/32
+        - ipBlock:
+            cidr: 20.27.177.116/32
+        - ipBlock:
+            cidr: 20.29.134.17/32
+        - ipBlock:
+            cidr: 20.175.192.149/32
+        - ipBlock:
+            cidr: 20.199.39.228/32
+        - ipBlock:
+            cidr: 20.200.245.245/32
+        - ipBlock:
+            cidr: 20.201.28.148/32
+        - ipBlock:
+            cidr: 20.205.243.168/32
+        - ipBlock:
+            cidr: 20.207.73.85/32
+        - ipBlock:
+            cidr: 20.217.135.0/32
+        - ipBlock:
+            cidr: 20.233.83.146/32
+        - ipBlock:
+            cidr: 20.26.156.210/32
+        - ipBlock:
+            cidr: 20.87.245.6/32
+        - ipBlock:
+            cidr: 48.202.248.39/32
+        - ipBlock:
+            cidr: 48.204.201.2/32
+        - ipBlock:
+            cidr: 172.182.252.137/32
       ports:
         - protocol: TCP
           port: 443

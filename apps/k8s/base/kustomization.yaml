@@ -12,7 +12,15 @@ resources:
   - deployment.yaml
   - config.yaml
   - priority-class.yaml
-  - rustfs
+
+# rustfs is NOT part of this build. The rustfs stack (BOOP-220) lives
+# in its own namespace, and a single kustomize build cannot mix
+# namespaces: the pugquilt overlay's global `namespace: dev-tools`
+# transform would rename the rustfs Namespace into dev-tools and
+# collide with the base namespace.yaml (ID conflict, breaking
+# `kustomize build` and ArgoCD). It is deployed by a dedicated
+# ArgoCD Application (pugquilt-dev-tools-boop-rustfs in
+# homelab-infra) pointing at apps/k8s/base/rustfs directly.
 
 configMapGenerator:
   - name: boop-runner-config
