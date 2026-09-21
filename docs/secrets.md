@@ -73,15 +73,17 @@ The receiver exits(1) at boot without these (main.go:202-216):
 
 ### Updating a secret
 
+> **Prefer `bao kv patch` over `bao kv put`.** `kv put` replaces the
+> entire data map — any key you omit is gone from the new version.
+> `kv patch` is a read-modify-write that merges the given keys and
+> leaves the rest intact. KV v2 keeps prior versions either way
+> (`bao kv rollback -version=<n> <path>` recovers), but the patch
+> form avoids needing it.
+
 ```
-# Via the OpenBao CLI
-bao kv put secret/dev-tools/boop \
-    webhook-secret="$(openssl rand -hex 32)" \
-    app-id=... \
-    installation-id=... \
-    private-key=@/path/to/key.pem \
-    openrouter-api-key=... \
-    runner-token="$(openssl rand -hex 32)"
+# Via the OpenBao CLI — merges; existing keys not listed are kept
+bao kv patch secret/dev-tools/boop \
+    openrouter-api-key=...
 
 # External Secrets Operator resyncs the K8s Secret on its poll interval
 # (or via a manual annotation: kubectl annotate externalsecret boop-secrets -n dev-tools force-sync=$(date +%s))
