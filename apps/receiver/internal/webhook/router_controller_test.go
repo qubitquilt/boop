@@ -40,6 +40,39 @@ func TestIngressRouteHost(t *testing.T) {
 	}
 }
 
+// BOOP-240: the webhook host is where per-tenant IngressRoutes are
+// stamped. BOOP_WEBHOOK_HOST splits the webhook surface onto its own
+// subdomain; without it the controller falls back to PUBLIC_API_URL.
+func TestWebhookHostFromEnv(t *testing.T) {
+	cases := []struct {
+		name          string
+		webhookHost   string
+		publicAPIURL  string
+		want          string
+	}{
+		{"dedicated wins", "https://hooks.booppr.com", "https://api.booppr.com", "hooks.booppr.com"},
+		{"falls back to public api", "", "https://api.booppr.com", "api.booppr.com"},
+		{"empty webhook host falls back", "  ", "https://api.booppr.com", "api.booppr.com"},
+		{"neither set", "", "", "boop.invalid"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			getenv := func(key string) string {
+				switch key {
+				case "BOOP_WEBHOOK_HOST":
+					return c.webhookHost
+				case "PUBLIC_API_URL":
+					return c.publicAPIURL
+				}
+				return ""
+			}
+			if got := ingressRouteHost(webhookHostFromEnv(getenv)); got != c.want {
+				t.Errorf("webhookHostFromEnv() = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // BOOP-240: the IngressRoute CR the controller emits
 // matches the static ingressroute.yaml shape. Lock the
 // host, path, service, and middleware fields so a refactor

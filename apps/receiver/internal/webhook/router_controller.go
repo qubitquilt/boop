@@ -139,12 +139,12 @@ func (h *Handler) StartIngressRouteController(ctx context.Context, interval time
 		interval = 5 * time.Second
 	}
 	opts := ingressRouteControllerOptions{
-		Store:     h.store,
-		Dynamic:   dyn,
+		Store:   h.store,
+		Dynamic: dyn,
 		Namespace: h.cfg.TargetNamespace,
-		Host:      os.Getenv("PUBLIC_API_URL"),
-		Logger:    h.logger,
-		Interval:  interval,
+		Host:    webhookHostFromEnv(os.Getenv),
+		Logger:  h.logger,
+		Interval: interval,
 	}
 	ctrl := newIngressRouteReconciler(opts)
 	h.logger.Info("ingress route controller starting", "interval", interval, "namespace", opts.Namespace, "host", opts.Host)
@@ -216,6 +216,20 @@ func newIngressRouteReconciler(opts ingressRouteControllerOptions) *ingressRoute
 // intentionally not used: catching every vhost in a
 // multi-tenant system would route unrelated traffic to the
 // receiver.
+// webhookHostFromEnv resolves the host the ingress route
+// controller stamps into per-tenant IngressRoutes. Per-tenant
+// GitHub App webhook URLs point here
+// (https://<host>/webhook/<slug>). BOOP_WEBHOOK_HOST wins so a
+// deployment can split the webhook surface onto its own subdomain
+// while the API stays on PUBLIC_API_URL; without it the controller
+// falls back to PUBLIC_API_URL (single-host deployments).
+func webhookHostFromEnv(getenv func(string) string) string {
+	if host := strings.TrimSpace(getenv("BOOP_WEBHOOK_HOST")); host != "" {
+		return host
+	}
+	return getenv("PUBLIC_API_URL")
+}
+
 func ingressRouteHost(raw string) string {
 	v := strings.TrimSpace(raw)
 	if v == "" {

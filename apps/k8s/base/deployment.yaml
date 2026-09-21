@@ -249,7 +249,16 @@ spec:
             # validate the URL — the operator is responsible
             # for the value.
             - name: PUBLIC_API_URL
-              value: "https://boop.qubitquilt.dev"
+              value: "https://api.booppr.com"
+            # BOOP-240: dedicated webhook surface. The ingress
+            # route controller stamps per-tenant IngressRoutes
+            # (PathPrefix /webhook/<slug>) against this host, and
+            # each tenant's GitHub App webhook URL points here.
+            # Falls back to PUBLIC_API_URL when unset (single-
+            # host deployments). Empty = boop.invalid placeholder
+            # CRs that match nothing.
+            - name: BOOP_WEBHOOK_HOST
+              value: "https://hooks.booppr.com"
             # QUB-106: model id forwarded to every runner
             # Job as OPENROUTER_MODEL. The receiver's
             # main.go reads this and puts it on every

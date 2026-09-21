@@ -44,7 +44,7 @@ push to main / v* tag
     ┌────────────────┐
     │ Deployment     │ boop-receiver
     │ Service        │ boop-receiver (ClusterIP)
-    │ IngressR.      │ boop.qubitquilt.dev → /webhook (overlay) + receiver-managed boop-webhook-<slug> CRs per tenant
+    │ IngressR.      │ hooks.booppr.com → /webhook (overlay) + receiver-managed boop-webhook-<slug> CRs per tenant
     │ ConfigMap      │ boop-config, boop-runner-config
     │ Secret         │ boop-secrets (synced from OpenBao)
     │ RBAC           │ Role, RoleBinding, ServiceAccounts
@@ -407,7 +407,7 @@ The home cluster. Pins to image digests (updated by the
 `sync-image-digests` workflow on every push). For reproducible rollouts,
 pin a specific digest by hand. Sets `namespace: dev-tools` and adds the
 `cluster: pugquilt` label (non-selector). Ingress: Traefik
-`IngressRoute` for `Host(boop.qubitquilt.dev) && PathPrefix(/webhook)`
+`IngressRoute` for `Host(hooks.booppr.com) && PathPrefix(/webhook)`
 → `boop-receiver:http` on `websecure`.
 
 To add a new cluster:
@@ -441,7 +441,7 @@ and `chart/README.md`.
 Each tenant onboards its own GitHub App (BOOP-241). Required
 configuration per App:
 
-- **Webhook URL:** per-tenant — `https://boop.qubitquilt.dev/webhook/<slug>`
+- **Webhook URL:** per-tenant — `https://hooks.booppr.com/webhook/<slug>`
   (the slug is the tenant id; the receiver's Traefik IngressRoute
   controller creates the matching `boop-webhook-<slug>` CR). The legacy
   single-App URL was `…/webhook`, now `/webhook/legacy`.
