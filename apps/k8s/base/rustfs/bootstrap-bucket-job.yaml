@@ -51,13 +51,22 @@ spec:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+      volumes:
+        - name: mc-config
+          emptyDir: {}
       containers:
         - name: bootstrap
           image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z
           imagePullPolicy: IfNotPresent
           env:
+            # mc persists its alias config under $HOME/.mc;
+            # with readOnlyRootFilesystem the root filesystem is
+            # not writable, so point HOME at the scratch volume.
+            - name: HOME
+              value: /tmp
             - name: RUSTFS_ENDPOINT
               valueFrom:
                 configMapKeyRef:
@@ -123,6 +132,13 @@ spec:
             limits:
               cpu: 200m
               memory: 256Mi
+          volumeMounts:
+            # Scratch space for mc's ~/.mc alias config (the root
+            # filesystem is read-only). fsGroup on the pod
+            # securityContext makes the emptyDir writable by the
+            # non-root uid.
+            - name: mc-config
+              mountPath: /tmp
 ---
 # ServiceAccount the bootstrap Job uses. The Job only
 # needs no cluster-level access — it talks to RustFS via
