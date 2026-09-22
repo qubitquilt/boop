@@ -2,45 +2,49 @@
 // contract: BOOP_FEATURE_FLAGS_JSON carries the receiver's
 // RESOLVED map (key → true); absent / empty / malformed
 // resolve to an empty set and never fail a review.
+//
+// node:test (not bun:test) — the runner's suite runs under
+// `node --test --experimental-strip-types` in CI.
 
-import { describe, expect, test } from "bun:test";
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
 import { isEnabled, parseFeatureFlags } from "./flags.ts";
 
 describe("parseFeatureFlags", () => {
-  test("absent / empty resolve to an empty set", () => {
-    expect(parseFeatureFlags(undefined)).toEqual({});
-    expect(parseFeatureFlags("")).toEqual({});
-    expect(parseFeatureFlags("   ")).toEqual({});
-    expect(parseFeatureFlags(null)).toEqual({});
+  it("absent / empty resolve to an empty set", () => {
+    assert.deepEqual(parseFeatureFlags(undefined), {});
+    assert.deepEqual(parseFeatureFlags(""), {});
+    assert.deepEqual(parseFeatureFlags("   "), {});
+    assert.deepEqual(parseFeatureFlags(null), {});
   });
 
-  test("the receiver's resolution shape parses", () => {
-    expect(parseFeatureFlags('{"sample":true}')).toEqual({ sample: true });
-    expect(parseFeatureFlags('{"sample":false}')).toEqual({ sample: false });
-    expect(parseFeatureFlags('{"a":true,"b":true,"c":false}')).toEqual({
+  it("the receiver's resolution shape parses", () => {
+    assert.deepEqual(parseFeatureFlags('{"sample":true}'), { sample: true });
+    assert.deepEqual(parseFeatureFlags('{"sample":false}'), { sample: false });
+    assert.deepEqual(parseFeatureFlags('{"a":true,"b":true,"c":false}'), {
       a: true,
       b: true,
       c: false,
     });
   });
 
-  test("malformed JSON resolves to an empty set", () => {
-    expect(parseFeatureFlags("{not json")).toEqual({});
-    expect(parseFeatureFlags("[1,2,3]")).toEqual({});
-    expect(parseFeatureFlags("true")).toEqual({});
-    expect(parseFeatureFlags("null")).toEqual({});
+  it("malformed JSON resolves to an empty set", () => {
+    assert.deepEqual(parseFeatureFlags("{not json"), {});
+    assert.deepEqual(parseFeatureFlags("[1,2,3]"), {});
+    assert.deepEqual(parseFeatureFlags("true"), {});
+    assert.deepEqual(parseFeatureFlags("null"), {});
   });
 
-  test("non-boolean entries are dropped, not coerced", () => {
-    expect(parseFeatureFlags('{"sample":"yes","ok":true}')).toEqual({ ok: true });
-    expect(parseFeatureFlags('{"n":1}')).toEqual({});
+  it("non-boolean entries are dropped, not coerced", () => {
+    assert.deepEqual(parseFeatureFlags('{"sample":"yes","ok":true}'), { ok: true });
+    assert.deepEqual(parseFeatureFlags('{"n":1}'), {});
   });
 });
 
 describe("isEnabled", () => {
-  test("absent is false; only true enables", () => {
-    expect(isEnabled({ sample: true }, "sample")).toBe(true);
-    expect(isEnabled({ sample: false }, "sample")).toBe(false);
-    expect(isEnabled({}, "sample")).toBe(false);
+  it("absent is false; only true enables", () => {
+    assert.equal(isEnabled({ sample: true }, "sample"), true);
+    assert.equal(isEnabled({ sample: false }, "sample"), false);
+    assert.equal(isEnabled({}, "sample"), false);
   });
 });
