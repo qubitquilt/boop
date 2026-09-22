@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { TenantMember } from "@boop/api-client/src/tenant";
+import type { TenantMember } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 /**

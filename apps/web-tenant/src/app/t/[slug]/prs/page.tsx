@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { PrStatusBadge } from "@boop/ui";
-import type { PRsResponse, TrackedPRReviewStatus } from "@boop/api-client/src/tenant";
+import type { PRsResponse, TrackedPRReviewStatus } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 /**

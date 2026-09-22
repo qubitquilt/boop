@@ -14,6 +14,7 @@ package webhook
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"time"
@@ -63,8 +64,14 @@ func (h *Handler) TenantRunGet(w http.ResponseWriter, r *http.Request) {
 	}
 	telemetry, err := h.store.GetTelemetry(ctx, runID)
 	if err != nil {
-		// sql.ErrNoRows is the expected "no telemetry yet"
-		// case; the store zero-values it, but be safe.
+		// Only sql.ErrNoRows is the expected "no telemetry
+		// yet" case (a queued/running run) — a real store
+		// failure must not render as $0.00 (review F1).
+		if !errors.Is(err, sql.ErrNoRows) {
+			h.logger.Warn("tenant run get telemetry", "tenant", id, "run", runID, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
 		telemetry = store.Telemetry{}
 	}
 	writeJSON(w, http.StatusOK, newTenantRunResponse(store.RunWithTelemetry{Run: run, Telemetry: telemetry}))
@@ -74,19 +81,19 @@ func (h *Handler) TenantRunGet(w http.ResponseWriter, r *http.Request) {
 // findings row (BOOP-281b). Column-for-column with the
 // store row, minus the internals the UI never renders.
 type TenantFinding struct {
-	PK              int64      `json:"pk"`
-	ID              string     `json:"id"`
-	RunID           string     `json:"run_id"`
-	Lens            string     `json:"lens"`
-	Severity        string     `json:"severity"`
-	Path            *string    `json:"path,omitempty"`
-	Line            *int       `json:"line,omitempty"`
-	Headline        string     `json:"headline"`
-	Rationale       string     `json:"rationale"`
-	Posted          bool       `json:"posted"`
-	PostedCommentID *int64     `json:"posted_comment_id,omitempty"`
-	RejectedReason  *string    `json:"rejected_reason,omitempty"`
-	RecordedAt      string     `json:"recorded_at"`
+	PK              int64   `json:"pk"`
+	ID              string  `json:"id"`
+	RunID           string  `json:"run_id"`
+	Lens            string  `json:"lens"`
+	Severity        string  `json:"severity"`
+	Path            *string `json:"path,omitempty"`
+	Line            *int    `json:"line,omitempty"`
+	Headline        string  `json:"headline"`
+	Rationale       string  `json:"rationale"`
+	Posted          bool    `json:"posted"`
+	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
+	RejectedReason  *string `json:"rejected_reason,omitempty"`
+	RecordedAt      string  `json:"recorded_at"`
 }
 
 // TenantFindingsResponse is the body of
@@ -165,23 +172,23 @@ type TenantLensTelemetry struct {
 // completion cost split, cache ratio inputs, BYOK flag)
 // plus the per-skill rows the tab's stage table renders.
 type TenantRunTelemetryResponse struct {
-	RunID              string                `json:"run_id"`
-	Model              string                `json:"model"`
-	Provider           string                `json:"provider,omitempty"`
-	InputTokens        int64                 `json:"input_tokens"`
-	OutputTokens       int64                 `json:"output_tokens"`
-	TotalTokens        int64                 `json:"total_tokens"`
-	ReasoningTokens    int64                 `json:"reasoning_tokens"`
-	CacheReadTokens    int64                 `json:"cache_read_tokens"`
-	CacheWriteTokens   int64                 `json:"cache_write_tokens"`
-	CostUSD            float64               `json:"cost_usd"`
-	CostPromptUSD      float64               `json:"cost_prompt_usd"`
-	CostCompletionUSD  float64               `json:"cost_completion_usd"`
-	CostUpstreamUSD    float64               `json:"cost_upstream_usd"`
-	IsByok             bool                  `json:"is_byok"`
-	StepCount          int                   `json:"step_count"`
-	DurationMS         *int64                `json:"duration_ms,omitempty"`
-	Lenses             []TenantLensTelemetry `json:"lenses"`
+	RunID             string                `json:"run_id"`
+	Model             string                `json:"model"`
+	Provider          string                `json:"provider,omitempty"`
+	InputTokens       int64                 `json:"input_tokens"`
+	OutputTokens      int64                 `json:"output_tokens"`
+	TotalTokens       int64                 `json:"total_tokens"`
+	ReasoningTokens   int64                 `json:"reasoning_tokens"`
+	CacheReadTokens   int64                 `json:"cache_read_tokens"`
+	CacheWriteTokens  int64                 `json:"cache_write_tokens"`
+	CostUSD           float64               `json:"cost_usd"`
+	CostPromptUSD     float64               `json:"cost_prompt_usd"`
+	CostCompletionUSD float64               `json:"cost_completion_usd"`
+	CostUpstreamUSD   float64               `json:"cost_upstream_usd"`
+	IsByok            bool                  `json:"is_byok"`
+	StepCount         int                   `json:"step_count"`
+	DurationMS        *int64                `json:"duration_ms,omitempty"`
+	Lenses            []TenantLensTelemetry `json:"lenses"`
 }
 
 // TenantRunTelemetry handles GET .../runs/{runID}/telemetry
@@ -208,6 +215,15 @@ func (h *Handler) TenantRunTelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 	telemetry, err := h.store.GetTelemetry(ctx, runID)
 	if err != nil {
+		// Review F1: only the expected "no telemetry yet"
+		// row miss renders as the zero-value empty state; a
+		// store failure is a 500 so the tab never shows $0.00
+		// for data that exists.
+		if !errors.Is(err, sql.ErrNoRows) {
+			h.logger.Warn("tenant run telemetry", "tenant", id, "run", runID, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
 		telemetry = store.Telemetry{}
 	}
 	lenses, err := h.store.ListLensTelemetry(ctx, runID)

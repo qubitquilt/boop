@@ -1,4 +1,4 @@
-import type { TenantFinding, TenantRun } from "@boop/api-client/src/tenant";
+import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
 
 /**
  * BOOP-281b: the findings tab. One row per finding — lens,

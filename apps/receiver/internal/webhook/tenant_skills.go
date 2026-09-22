@@ -87,11 +87,11 @@ type ModelTestRequest struct {
 // model (BOOP-282 D3): the fields the models screen
 // renders beside the dropdown.
 type ModelTestResponse struct {
-	ID                        string  `json:"id"`
-	Name                      string  `json:"name"`
-	ContextLength             int64   `json:"context_length"`
-	PromptCostUSDPerMTok      float64 `json:"prompt_cost_usd_per_mtok"`
-	CompletionCostUSDPerMTok  float64 `json:"completion_cost_usd_per_mtok"`
+	ID                       string  `json:"id"`
+	Name                     string  `json:"name"`
+	ContextLength            int64   `json:"context_length"`
+	PromptCostUSDPerMTok     float64 `json:"prompt_cost_usd_per_mtok"`
+	CompletionCostUSDPerMTok float64 `json:"completion_cost_usd_per_mtok"`
 }
 
 // writeParamError is the {field, message} 400 the
@@ -135,8 +135,12 @@ func (h *Handler) TenantModelTest(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	models, err := openRouterModelsFetch(ctx, h.cfg.OpenRouterAPIKey)
 	if err != nil {
+		// Review F5: the detail (dial/DNS/provider text) is
+		// already logged above; the body stays generic so a
+		// transport failure does not leak infrastructure
+		// detail to the browser.
 		h.logger.Warn("openrouter models probe", "err", err)
-		http.Error(w, fmt.Sprintf("openrouter probe failed: %v", err), http.StatusBadGateway)
+		http.Error(w, "openrouter probe failed", http.StatusBadGateway)
 		return
 	}
 	for _, m := range models {

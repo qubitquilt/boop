@@ -1,0 +1,51 @@
+"use client";
+
+/**
+ * F4: the app-level error boundary. Server pages that hit
+ * a store/receiver failure (any status other than the 404
+ * the pages fold themselves) land here with a branded
+ * retry surface instead of Next's unbranded
+ * "Application error" screen.
+ */
+
+const shell: React.CSSProperties = {
+  minHeight: "60vh",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "0.75rem",
+  padding: "2rem",
+};
+
+export default function TenantAppError({
+  error,
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
+  return (
+    <div style={shell} role="alert">
+      <strong style={{ fontSize: "1.1rem" }}>Something went sideways loading this page</strong>
+      <p style={{ color: "var(--boop-color-fg-muted, #666)", fontSize: "0.85rem", textAlign: "center", maxWidth: 420 }}>
+        The receiver answered with an error the page could not render. This is usually temporary — retry, and if it
+        keeps failing the audit log screen will show recent receiver activity.
+        {error.digest ? <span style={{ display: "block", marginTop: "0.35rem" }}>ref: {error.digest}</span> : null}
+      </p>
+      <button
+        onClick={reset}
+        style={{
+          padding: "0.45rem 0.9rem",
+          border: "1px solid var(--boop-color-border)",
+          borderRadius: "var(--boop-radius-md, 8px)",
+          background: "var(--boop-color-fg)",
+          color: "var(--boop-color-bg, #fff)",
+          cursor: "pointer",
+        }}
+      >
+        Try again
+      </button>
+    </div>
+  );
+}

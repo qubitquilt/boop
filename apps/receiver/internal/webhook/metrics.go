@@ -53,14 +53,14 @@ import (
 type metricsCounters struct {
 	mu sync.RWMutex
 
-	runsByLens        map[string]map[string]uint64 // lens → outcome → count
-	findingsByLens    map[string]map[string]uint64 // lens → tier → count (emitted)
-	findingsPosted    map[string]map[string]uint64 // lens → tier → count (posted)
-	findingsRejected  map[string]map[string]uint64 // lens → reason → count
-	costByLens        map[string]float64           // lens → USD total
-	reactionsByTier   map[string]map[string]uint64 // tier → reaction_type → count
-	botFindingsByBot  map[string]uint64           // bot → count
-	runDurationsByLens map[string][]float64       // lens → durations (for histogram)
+	runsByLens         map[string]map[string]uint64 // lens → outcome → count
+	findingsByLens     map[string]map[string]uint64 // lens → tier → count (emitted)
+	findingsPosted     map[string]map[string]uint64 // lens → tier → count (posted)
+	findingsRejected   map[string]map[string]uint64 // lens → reason → count
+	costByLens         map[string]float64           // lens → USD total
+	reactionsByTier    map[string]map[string]uint64 // tier → reaction_type → count
+	botFindingsByBot   map[string]uint64            // bot → count
+	runDurationsByLens map[string][]float64         // lens → durations (for histogram)
 
 	startedAt time.Time
 }

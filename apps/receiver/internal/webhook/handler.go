@@ -76,14 +76,14 @@ func requestsReview(body string) bool {
 }
 
 type Config struct {
-	Port                string
-	WebhookSecret       string
-	JobImage            string
-	TargetNamespace     string
-	BotLogin            string        // GitHub login of the bot, used to ignore self-comments
-	DBPath              string        // sqlite path; empty disables the data layer (legacy mode)
-	RunnerToken         string        // BOOP-213: legacy shared secret for the runner's POST endpoints. Deprecated — JobTokenSecret replaces it for per-Job tokens. Empty + JobTokenSecret empty rejects all runner posts.
-	JobTokenSecret      string        // BOOP-213: HMAC secret for mintJobToken / validateJobToken. The receiver refuses to start if this is unset; main.go maps BOOP_JOB_TOKEN_SECRET into it. Rotated independently of WebhookSecret.
+	Port            string
+	WebhookSecret   string
+	JobImage        string
+	TargetNamespace string
+	BotLogin        string // GitHub login of the bot, used to ignore self-comments
+	DBPath          string // sqlite path; empty disables the data layer (legacy mode)
+	RunnerToken     string // BOOP-213: legacy shared secret for the runner's POST endpoints. Deprecated — JobTokenSecret replaces it for per-Job tokens. Empty + JobTokenSecret empty rejects all runner posts.
+	JobTokenSecret  string // BOOP-213: HMAC secret for mintJobToken / validateJobToken. The receiver refuses to start if this is unset; main.go maps BOOP_JOB_TOKEN_SECRET into it. Rotated independently of WebhookSecret.
 	// BOOP-241 / BOOP-250: the HS256 session-JWT
 	// signer shared with /auth/tenant/<slug>/callback.
 	// main.go builds one auth.SessionManager from
@@ -92,7 +92,7 @@ type Config struct {
 	// start without it. Kept separate from
 	// JobTokenSecret so a session rotation does not
 	// invalidate runner auth and vice versa.
-	Sessions *auth.SessionManager
+	Sessions            *auth.SessionManager
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
 	// KMSProvider is the envelope-encryption provider used
 	// to decrypt per-tenant webhook secrets stored in
@@ -154,8 +154,8 @@ type Config struct {
 	// OPENROUTER_APP_CATEGORIES. The runner's sdk.ts reads
 	// them via buildAppIdentity and passes the populated
 	// subset to new OpenRouter({...}) so every outbound
- 	// call carries the BoopPr HTTP-Referer /
- 	// X-OpenRouter-Title / X-OpenRouter-Categories headers. Empty values are preserved
+	// call carries the BoopPr HTTP-Referer /
+	// X-OpenRouter-Title / X-OpenRouter-Categories headers. Empty values are preserved
 	// (no override) so a half-configured cluster does not
 	// ship a blank header — the runner's buildAppIdentity
 	// drops them.
@@ -192,8 +192,8 @@ type Config struct {
 	// presign handlers surface this as the per-call
 	// default; a request can override the value with
 	// a per-artifact `retention_days` integer.
-	RustFSPutTTLSeconds     int
-	RustFSGetTTLSeconds     int
+	RustFSPutTTLSeconds int
+	RustFSGetTTLSeconds int
 }
 
 // ghClientAPI captures the GitHub client surface the webhook
@@ -1285,10 +1285,10 @@ type jobSlotStatus int
 
 const (
 	jobSlotClaimable jobSlotStatus = iota
-	jobSlotActive                     // a Job exists and is still running
-	jobSlotSucceeded                  // a Job exists and finished successfully
-	jobSlotFailed                     // a Job exists in failed state (deletes + claims)
-	jobSlotError                      // a kube read error — caller renders 500
+	jobSlotActive                  // a Job exists and is still running
+	jobSlotSucceeded               // a Job exists and finished successfully
+	jobSlotFailed                  // a Job exists in failed state (deletes + claims)
+	jobSlotError                   // a kube read error — caller renders 500
 )
 
 // checkJobSlot probes the K8s namespace for an
@@ -1436,10 +1436,10 @@ type submitJobOutcome int
 var errBuildJobSpec = errors.New("submitJobCore: build job spec")
 
 const (
-	outcomeAccepted submitJobOutcome = iota
-	outcomeDuplicate                  // a Job already exists for this head SHA
-	outcomeRateLimited                // tenant_paused, daily_cap, or monthly_budget
-	outcomeRefused                    // repo_not_allowed — a policy refusal, never a retry
+	outcomeAccepted    submitJobOutcome = iota
+	outcomeDuplicate                    // a Job already exists for this head SHA
+	outcomeRateLimited                  // tenant_paused, daily_cap, or monthly_budget
+	outcomeRefused                      // repo_not_allowed — a policy refusal, never a retry
 )
 
 // submitJobResult is the structured result of
@@ -1702,6 +1702,23 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// and the Lease name by the acquire call below.
 	pvcName, pvcSubPath, leaseName := h.resolveTenantPVCLease(ctx, args.installationID, args.owner, args.repo)
 
+	// BOOP-283 (review B1): the tenant's BYOK OpenRouter
+	// key resolves BEFORE buildJob and the run-row write —
+	// a stored key the KMS cannot decrypt fails the
+	// submission (5xx; GitHub redelivers, the on-demand POST
+	// surfaces the error) rather than silently downgrading
+	// the Job to the platform key while the tenant believes
+	// BYOK is active.
+	byokKey, byokErr := h.TenantOpenRouterKey(ctx, tenantID)
+	if byokErr != nil {
+		h.logger.Error("tenant BYOK key decrypted for job failed; refusing submit", "tenant", tenantID, "delivery", args.delivery, "err", byokErr)
+		// The run row is not yet written and no Job exists —
+		// the vectors are clean. GitHub's 5xx retry policy
+		// replays the delivery once the KMS issue clears; the
+		// on-demand POST answers 500 the same way.
+		return res, byokErr
+	}
+
 	job, err := buildJob(templateVars{
 		Owner:             args.owner,
 		Repo:              args.repo,
@@ -1804,12 +1821,11 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		FeatureFlags:    featureFlagsJSON,
 		RunnerImage:     inlineRunnerImage(inline),
 		RunnerResources: inlineRunnerResources(inline),
-		// BOOP-283: the tenant's BYOK OpenRouter key.
-		// Decrypt happens here (after the gates, only for
-		// jobs that actually submit); empty when no key is
-		// stored or the KMS round trip fails, and the
-		// platform key stays the fallback.
-		TenantOpenRouterKey: h.TenantOpenRouterKey(ctx, tenantID),
+		// BOOP-283 (review B1): decrypted above, after the
+		// gates. A decrypt failure already returned — the
+		// value is either "" (no stored key; the platform
+		// key applies) or the tenant's real key.
+		TenantOpenRouterKey: byokKey,
 	})
 	if err != nil {
 		// Base-ref or installation-id validation
@@ -2166,13 +2182,13 @@ type prMeta struct {
 	// are the PR author (nullable on GitHub for ghost
 	// accounts). PRState is the payload's open/closed;
 	// Merged flips a closed PR to the merged state.
-	BaseSHA       string
-	AuthorLogin   string
-	AuthorUserID  int64
-	Title         string
-	PRState       string
-	Merged        bool
-	Labels        []string
+	BaseSHA      string
+	AuthorLogin  string
+	AuthorUserID int64
+	Title        string
+	PRState      string
+	Merged       bool
+	Labels       []string
 }
 
 // skipReviewLabel is the GitHub label that opts a PR out of Boop
@@ -2587,17 +2603,17 @@ func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64)
 // should be rejected (with a `rate_limited` ack):
 //
 //   - "tenant_paused"  — operator-paused tenant. Short-
-//                        circuits before any count query
-//                        so a paused tenant doesn't pay
-//                        for the round-trip.
+//     circuits before any count query
+//     so a paused tenant doesn't pay
+//     for the round-trip.
 //   - "daily_cap"      — tenant's daily_review_limit is
-//                        reached. The count is computed
-//                        once upstream (by
-//                        tenantDailyCapSnapshot) and
-//                        passed in; this keeps the
-//                        count and the Job's
-//                        DailyLimit/DailyUsed env vars in
-//                        agreement.
+//     reached. The count is computed
+//     once upstream (by
+//     tenantDailyCapSnapshot) and
+//     passed in; this keeps the
+//     count and the Job's
+//     DailyLimit/DailyUsed env vars in
+//     agreement.
 //
 // Paused tenants are still subject to the daily-cap
 // query: the count only matters when the gate trips.
@@ -2687,10 +2703,10 @@ func nextUTCMonthStart(now time.Time) time.Time {
 // the document as opaque bytes, so the webhook layer owns the
 // read-side parse.
 type tenantBudgetDoc struct {
-	MonthlyUSDCap    float64 `json:"monthly_usd_cap"`
-	PeriodStart      string  `json:"period_start"`
+	MonthlyUSDCap     float64 `json:"monthly_usd_cap"`
+	PeriodStart       string  `json:"period_start"`
 	AlertThresholdPct float64 `json:"alert_threshold_pct"`
-	OnCapBehavior    string  `json:"on_cap_behavior"`
+	OnCapBehavior     string  `json:"on_cap_behavior"`
 }
 
 // checkAllowedRepos is the BOOP-273e repo allowlist gate.
@@ -2736,6 +2752,7 @@ func (h *Handler) checkAllowedRepos(ctx context.Context, tenantID, owner, repo s
 //     boundary;
 //   - "continue" / "continue_bill_overage" → the review
 //     proceeds (warned).
+//
 // A corrupt budget doc or a failed spend query fails open
 // (logged) — the gate is best-effort, like the daily cap.
 func (h *Handler) checkMonthlyBudget(ctx context.Context, tenantID string) (string, time.Time) {

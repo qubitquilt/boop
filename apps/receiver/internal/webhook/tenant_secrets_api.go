@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -171,22 +172,37 @@ func (h *Handler) TenantSecretPut(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// TenantOpenRouterKey decrypts the tenant's stored
+// errTenantSecretDecrypt is the sentinel the BYOK
+// submit path surfaces when a stored key exists but the
+// KMS round trip fails (BOOP-283 review B1): the submit
+// fails closed rather than silently downgrading the Job
+// to the platform key while the tenant believes BYOK is
+// active.
+var errTenantSecretDecrypt = errors.New("tenant BYOK key decrypt failed")
+
+// TenantOpenRouterKey resolves the tenant's stored
 // OpenRouter key for the submitJob injection path
-// (BOOP-283 D4). Returns "" when no key is stored (the
-// platform key stays the fallback) or when the KMS round
-// trip fails — a decrypt failure logs loudly but must not
-// wedge the review; the platform key keeps the Job alive.
-func (h *Handler) TenantOpenRouterKey(ctx context.Context, tenantID string) string {
+// (BOOP-283 D4, review B1). Outcomes:
+//
+//   - no row stored  → ("", nil): no BYOK intent; the
+//     platform key is the honest fallback.
+//   - decrypt failure (or an unexpected store error) →
+//     ("", err): the caller fails the submission. A
+//     silently-downgraded Job would shift tenant spend to
+//     the platform key with no tenant-visible signal, so
+//     the 5xx (GitHub retries; the on-demand POST surfaces
+//     it) beats the downgrade.
+func (h *Handler) TenantOpenRouterKey(ctx context.Context, tenantID string) (string, error) {
 	if h.store == nil || h.kmsProvider == nil {
-		return ""
+		return "", nil
 	}
 	sec, err := h.store.GetTenantSecret(ctx, tenantID, store.SecretOpenRouter)
 	if err != nil {
-		if !errors.Is(err, store.ErrUnknownTenantSecret) {
-			h.logger.Warn("tenant secret get for job", "tenant", tenantID, "err", err)
+		if errors.Is(err, store.ErrUnknownTenantSecret) {
+			return "", nil
 		}
-		return ""
+		h.logger.Warn("tenant secret get for job", "tenant", tenantID, "err", err)
+		return "", fmt.Errorf("%w: store read: %v", errTenantSecretDecrypt, err)
 	}
 	plain, err := h.kmsProvider.Decrypt(ctx, sec.Enc)
 	if err != nil {
@@ -195,7 +211,7 @@ func (h *Handler) TenantOpenRouterKey(ctx context.Context, tenantID string) stri
 		} else {
 			h.logger.Warn("tenant secret decrypt for job", "tenant", tenantID, "err", err)
 		}
-		return ""
+		return "", fmt.Errorf("%w: tenant %s (fingerprint %s): %v", errTenantSecretDecrypt, tenantID, sec.Fingerprint, err)
 	}
-	return string(plain)
+	return string(plain), nil
 }

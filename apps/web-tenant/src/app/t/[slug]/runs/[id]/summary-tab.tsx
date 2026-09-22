@@ -1,5 +1,5 @@
 import { serverGet } from "@/lib/server-api";
-import type { TenantArtifactsResponse, TenantRun } from "@boop/api-client/src/tenant";
+import type { TenantArtifactsResponse, TenantRun } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
 
 /**

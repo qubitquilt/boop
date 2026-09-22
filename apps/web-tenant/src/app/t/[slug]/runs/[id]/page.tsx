@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { RunStatusBadge } from "@boop/ui";
-import { serverGet } from "@/lib/server-api";
+import { serverGet, ServerApiError } from "@/lib/server-api";
 import type {
   FeedbackListResponse,
   TenantArtifactsResponse,
@@ -8,7 +9,7 @@ import type {
   TenantRun,
   TenantRunTelemetry,
   TenantRunsResponse,
-} from "@boop/api-client/src/tenant";
+} from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
 import { SummaryTab } from "./summary-tab";
 import { FindingsTab } from "./findings-tab";
@@ -53,7 +54,16 @@ export default async function RunDetailPage({
     ? (searchParams.tab ?? "summary")
     : "summary";
 
-  const run = await serverGet<TenantRun>(`/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}`);
+  // Review F4: a 404 run id (or a 403 membership miss the
+  // middleware fallback somehow passed) folds to the branded
+  // not-found; other failures bubble to the error boundary.
+  let run: TenantRun;
+  try {
+    run = await serverGet<TenantRun>(`/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}`);
+  } catch (err) {
+    if (err instanceof ServerApiError && (err.status === 404 || err.status === 403)) notFound();
+    throw err;
+  }
   const [findings, telemetry, artifacts, feedback, recentRuns] = await Promise.all([
     serverGet<TenantFindingsResponse>(`/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/findings`),
     serverGet<TenantRunTelemetry>(`/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/telemetry`),

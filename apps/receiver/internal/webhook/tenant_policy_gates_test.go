@@ -127,7 +127,7 @@ func TestMonthlyBudgetGate_PausedAtCapAndResetAt(t *testing.T) {
 	}
 	// Seed spend: a run this month with $7 of telemetry.
 	now := time.Now().UTC()
-if _, err := st.UpsertRun(ctx, store.Run{
+	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: "run-b1", Owner: "acme", Repo: "alpha", PRNumber: 1,
 		TenantID: "acme", Status: store.StatusSucceeded,
 		StartedAt: now.Add(-time.Hour), UpdatedAt: now,
@@ -159,7 +159,7 @@ func TestMonthlyBudgetGate_ContinueBehaviorProceeds(t *testing.T) {
 		t.Fatalf("upsert config: %v", err)
 	}
 	now := time.Now().UTC()
-if _, err := st.UpsertRun(ctx, store.Run{
+	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: "run-b2", Owner: "acme", Repo: "boop", PRNumber: 2,
 		TenantID: "acme", Status: store.StatusSucceeded,
 		StartedAt: now.Add(-time.Hour), UpdatedAt: now,

@@ -45,7 +45,12 @@ async function claimHasTenant(token: string, slug: string): Promise<boolean> {
 // liveHasTenant is the BOOP-328 fallback: a 60s-cached live
 // membership lookup through the app's own /api proxy, so a
 // freshly granted membership works without re-login.
-async function liveHasTenant(request: NextRequest, slug: string): Promise<boolean> {
+// Review F3: the answer branches on status — 401/403 is a
+// definitive not-a-member (redirect to login), while any
+// other failure (receiver outage, store down) responds
+// 503 rather than silently folding an authenticated member
+// into the login redirect.
+async function liveHasTenant(request: NextRequest, slug: string): Promise<{ member: boolean; ok: boolean }> {
   try {
     const origin = request.nextUrl.origin;
     const res = await fetch(`${origin}/api/me/tenants`, {
@@ -54,11 +59,19 @@ async function liveHasTenant(request: NextRequest, slug: string): Promise<boolea
         accept: "application/json",
       },
     });
-    if (!res.ok) return false;
-    const body = (await res.json()) as { tenants?: { id?: string }[] };
-    return (body.tenants ?? []).some((t) => t.id === slug);
+    if (res.ok) {
+      const body = (await res.json()) as { tenants?: { id?: string }[] };
+      return { member: (body.tenants ?? []).some((t) => t.id === slug), ok: true };
+    }
+    if (res.status === 401 || res.status === 403) {
+      // Auth-level denial: the answer is "not a member" (the
+      // gateway verified the caller before this point).
+      return { member: false, ok: true };
+    }
+    // Receiver/store fault — not an authorization answer.
+    return { member: false, ok: false };
   } catch {
-    return false;
+    return { member: false, ok: false };
   }
 }
 
@@ -87,8 +100,18 @@ export async function middleware(request: NextRequest) {
   }
   // Claim snapshot missed the slug — verify against the
   // live membership list before bouncing (D2's fallback).
-  if (await liveHasTenant(request, slug)) {
+  // A receiver/store failure is NOT an authorization
+  // answer (review F3): fail closed with an honest 503
+  // rather than parking an authenticated member on /login.
+  const verdict = await liveHasTenant(request, slug);
+  if (verdict.member) {
     return NextResponse.next();
+  }
+  if (!verdict.ok) {
+    return new NextResponse("session check unavailable — the receiver is not answering; try again shortly", {
+      status: 503,
+      headers: { "Content-Type": "text/plain" },
+    });
   }
   return NextResponse.redirect(loginURL);
 }

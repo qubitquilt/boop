@@ -9,8 +9,9 @@
   "exports": {
     ".": "./src/client.ts",
     "./admin": "./src/admin.ts",
-    "./types.gen": "./src/types.gen.ts",
-    "./admin-tenant": "./src/admin-tenant.ts"
+    "./admin-tenant": "./src/admin-tenant.ts",
+    "./tenant": "./src/tenant.ts",
+    "./types.gen": "./src/types.gen.ts"
   },
   "scripts": {
     "api-gen": "bun x openapi-typescript ../../apps/api/openapi.yaml -o src/types.gen.ts",

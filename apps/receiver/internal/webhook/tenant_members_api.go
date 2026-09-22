@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/google/go-github/v68/github"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -127,8 +128,23 @@ func (h *Handler) TenantMemberInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	client := h.ghClient.ClientFor(*tenant.GitHubAppID)
 	user, err := client.FetchUserByLogin(ctx, body.Login)
-	if err != nil || user == nil || user.ID == 0 {
+	if err != nil {
+		// Review F2: "GitHub says no such user" (404) is the
+		// admin's typo → 400. Every other failure (rate
+		// limit, token mint, outage) is receiver/GitHub
+		// fault and answers a retryable 5xx — answering 400
+		// there would tell an admin a real user does not
+		// exist exactly when a retry would succeed.
+		if st, ok := githubErrorStatus(err); ok && st == http.StatusNotFound {
+			writeParamError(w, "login", "unknown GitHub login")
+			return
+		}
 		h.logger.Warn("member invite lookup", "tenant", id, "login", body.Login, "err", err)
+		http.Error(w, "github lookup failed", http.StatusBadGateway)
+		return
+	}
+	if user == nil || user.ID == 0 {
+		h.logger.Warn("member invite lookup empty profile", "tenant", id, "login", body.Login)
 		writeParamError(w, "login", "unknown GitHub login")
 		return
 	}
@@ -162,6 +178,19 @@ func parseUserIDPath(r *http.Request) (int64, bool) {
 		return 0, false
 	}
 	return uid, true
+}
+
+// githubErrorStatus unwraps a go-github ErrorResponse's
+// HTTP status from a FetchUserByLogin error chain (review
+// F2). ok=false means the error is not a structured
+// GitHub response (an outage/timeout) — the caller maps
+// those to a 5xx.
+func githubErrorStatus(err error) (int, bool) {
+	var ghErr *github.ErrorResponse
+	if errors.As(err, &ghErr) && ghErr.Response != nil {
+		return ghErr.Response.StatusCode, true
+	}
+	return 0, false
 }
 
 // TenantMemberRole handles PATCH .../members/{userID}

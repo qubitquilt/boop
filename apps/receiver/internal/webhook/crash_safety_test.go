@@ -139,11 +139,11 @@ func newHandlerWithKubeAndGH(t *testing.T, kube *fake.Clientset, mgr *boopgithub
 			BotLogin:        "booppr[bot]",
 			JobTokenSecret:  "test-job-token-secret",
 		},
-		kube:    kube,
+		kube:     kube,
 		ghClient: mgr,
-		logger:  slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		dedup:   newDeliveryDedup(4096),
-		limiter: nil,
+		logger:   slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		dedup:    newDeliveryDedup(4096),
+		limiter:  nil,
 	}
 }
 

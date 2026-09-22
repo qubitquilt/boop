@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { serverGet } from "@/lib/server-api";
-import type { Me } from "@boop/api-client/src/client";
-import type { TenantSummary } from "@boop/api-client/src/tenant";
+import { serverGet, serverGetTyped } from "@/lib/server-api";
+import type { MeTenantsResponse, TenantSummary } from "@boop/api-client/tenant";
 
 /**
  * BOOP-280: the /t/[slug] segment shell. The slug IS the
@@ -12,6 +11,15 @@ import type { TenantSummary } from "@boop/api-client/src/tenant";
  * renders the member surface; the Settings link is the
  * admin surface's entry (the settings layout re-checks the
  * role server-side — the nav link alone is not the gate).
+ *
+ * Review B2/F3: the role comes from the LIVE
+ * /api/me/tenants (60s-cached, BOOP-328), not the
+ * mint-time claim snapshot — the snapshot carries the
+ * tenant the session was minted for, so an invited admin
+ * of a second tenant would be locked out of settings for
+ * the session. 401/403 is an auth answer (honest notFound
+ * on the shell); other failures rethrow into the error
+ * boundary rather than folding into not-a-member.
  */
 
 const nav: React.CSSProperties = {
@@ -27,6 +35,20 @@ const link: React.CSSProperties = {
   textDecoration: "none",
 };
 
+// resolveRole reads the live membership for one slug.
+async function resolveRole(slug: string): Promise<string | null> {
+  const { status, body } = await serverGetTyped<MeTenantsResponse>("/api/me/tenants");
+  if (status === 200 && body) {
+    return (body.tenants ?? []).find((t) => t.id === slug)?.role ?? null;
+  }
+  if (status === 401 || status === 403) {
+    return null;
+  }
+  // Receiver/store fault — throw so the error boundary
+  // renders an honest failure instead of a member-role lie.
+  throw new Error(`membership check failed with status ${status}`);
+}
+
 export default async function TenantLayout({
   children,
   params,
@@ -36,11 +58,11 @@ export default async function TenantLayout({
 }) {
   const slug = decodeURIComponent(params.slug);
   let summary: TenantSummary | null = null;
-  let me: Me | null = null;
+  let role: string | null = null;
   try {
-    [summary, me] = await Promise.all([
+    [summary, role] = await Promise.all([
       serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
-      serverGet<Me>("/api/me"),
+      resolveRole(slug),
     ]);
   } catch {
     // The middleware verified the session + membership; a
@@ -48,8 +70,7 @@ export default async function TenantLayout({
     // keeps the shell honest without a custom error route.
     notFound();
   }
-  const claimRole = (me?.tenants ?? []).find((t) => t.id === slug)?.role;
-  const isAdmin = claimRole === "admin";
+  const isAdmin = role === "admin";
 
   return (
     <>

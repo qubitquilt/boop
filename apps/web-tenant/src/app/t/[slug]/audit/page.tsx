@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { TimeRangePicker } from "@boop/ui";
-import type { TenantAuditResponse } from "@boop/api-client/src/tenant";
-import type { components } from "@boop/api-client/src/types.gen";
+import type { TenantAuditResponse } from "@boop/api-client/tenant";
+import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 /**

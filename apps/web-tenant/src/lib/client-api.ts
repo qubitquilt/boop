@@ -1,5 +1,5 @@
-import { TenantApiClient } from "@boop/api-client/src/tenant";
-import { BoopApiError } from "@boop/api-client/src/client";
+import { TenantApiClient } from "@boop/api-client/tenant";
+import { BoopApiError } from "@boop/api-client";
 
 /**
  * The browser-side API handle. Empty base URL = relative

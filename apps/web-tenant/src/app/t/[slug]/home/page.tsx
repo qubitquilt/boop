@@ -1,12 +1,13 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { KpiCard, RunStatusBadge } from "@boop/ui";
-import { serverGet } from "@/lib/server-api";
+import { serverGet, ServerApiError } from "@/lib/server-api";
 import type {
   TenantConfig,
   TenantKpi,
   TenantRunsResponse,
   TenantSummary,
-} from "@boop/api-client/src/tenant";
+} from "@boop/api-client/tenant";
 
 /**
  * BOOP-280c / D5: the tenant home. Three parallel server
@@ -28,12 +29,20 @@ function fmtUSD(v: number): string {
 
 export default async function TenantHome({ params }: { params: { slug: string } }) {
   const slug = decodeURIComponent(params.slug);
-  const [summary, config, kpis, runs] = await Promise.all([
-    serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
-    serverGet<TenantConfig>(`/api/tenants/${encodeURIComponent(slug)}/config`),
-    serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
-    serverGet<TenantRunsResponse>(`/api/tenants/${encodeURIComponent(slug)}/runs?limit=10`),
-  ]);
+  let summary, config, kpis, runs;
+  try {
+    [summary, config, kpis, runs] = await Promise.all([
+      serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
+      serverGet<TenantConfig>(`/api/tenants/${encodeURIComponent(slug)}/config`),
+      serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
+      serverGet<TenantRunsResponse>(`/api/tenants/${encodeURIComponent(slug)}/runs?limit=10`),
+    ]);
+  } catch (err) {
+    // Review F4: an unknown tenant is an honest 404; any
+    // other failure falls through to the error boundary.
+    if (err instanceof ServerApiError && (err.status === 404 || err.status === 403)) notFound();
+    throw err;
+  }
 
   const personaName =
     config.persona && typeof config.persona === "object" && !Array.isArray(config.persona)

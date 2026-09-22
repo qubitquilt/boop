@@ -342,13 +342,17 @@ BOOP-306–316★ runner: OpenRouter + audit-hardening wave (`4ffe6ff`)
 
 Not in the current stack. Listed so the design stays visible.
 
+## Future work
+
+Not in the current stack. Listed so the design stays visible.
+
 ```
 BOOP-300  CoW clone per review (replaces BOOP-216)
 BOOP-301  prebuilt Ruby toolchain + image signing + SBOM
 BOOP-302  multi-cluster rollout + per-cluster KMS
 BOOP-303  templated TL;DR fallback for narrator failures
 BOOP-304  build-time URL liveness check for toolchain pins
-BOOP-305  runner: LLM-call retries (classifier empty-text + expert-failure fallbacks)
+BOOP-335  receiver: mount the tenant BYOK OpenRouter key into the review Job (env becomes the pointer) so the plaintext env Value lands in etcd never again — closes the BOOP-283 review F6 follow-up. Rotation review is the mitigation until then.
 BOOP-317  runner: prior-findings fix-credit via anchor-window comparison
 BOOP-318  runner: seeded prior adjudications in expert prompts
 BOOP-319  runner: refine merge re-gates findings + dedupes telemetry

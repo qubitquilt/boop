@@ -2,8 +2,8 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { tenantLoginURL, type MeTenantsResponse } from "@boop/api-client/src/tenant";
-import { BoopApiError } from "@boop/api-client/src/client";
+import { tenantLoginURL, type MeTenantsResponse } from "@boop/api-client/tenant";
+import { BoopApiError } from "@boop/api-client";
 
 /**
  * BOOP-280 login page. Three states, per the exit
@@ -60,7 +60,7 @@ function LoginInner() {
   const params = useSearchParams();
   const slug = params.get("slug") ?? "";
   const returnTo = params.get("return") ?? "/";
-  const [state, setState] = useState<"loading" | "signed-out" | "has-tenants" | "no-tenants">("loading");
+  const [state, setState] = useState<"loading" | "signed-out" | "has-tenants" | "no-tenants" | "unavailable">("loading");
   const [tenants, setTenants] = useState<{ id: string; role: string }[]>([]);
 
   useEffect(() => {
@@ -68,8 +68,14 @@ function LoginInner() {
     (async () => {
       try {
         const res = await fetch("/api/me/tenants", { headers: { accept: "application/json" } });
-        if (res.status === 401) {
+        if (res.status === 401 || res.status === 403) {
+          // Auth-level answers only — never fold a receiver
+          // outage into not-a-member (review F3).
           if (alive) setState("signed-out");
+          return;
+        }
+        if (!res.ok) {
+          if (alive) setState("unavailable");
           return;
         }
         const body = (await res.json()) as MeTenantsResponse;
@@ -82,7 +88,7 @@ function LoginInner() {
           setState("has-tenants");
         }
       } catch {
-        if (alive) setState("signed-out");
+        if (alive) setState("unavailable");
       }
     })();
     return () => {
@@ -95,6 +101,11 @@ function LoginInner() {
       <div style={card}>
         <strong style={{ fontSize: "1.4rem" }}>boop</strong>
         {state === "loading" ? <p style={muted}>Checking your session…</p> : null}
+        {state === "unavailable" ? (
+          <p role="alert">
+            Could not check your session right now — the receiver is not answering. Try again shortly.
+          </p>
+        ) : null}
 
         {state === "signed-out" ? (
           <>

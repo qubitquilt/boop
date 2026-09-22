@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BarSeriesChart, TimeSeriesChart, TimeRangePicker } from "@boop/ui";
-import type { components } from "@boop/api-client/src/types.gen";
+import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 
 /**

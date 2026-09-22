@@ -94,19 +94,19 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 	if _, err := st.UpsertTrackedPR(ctx, store.TrackedPR{
 		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 1,
 		HeadSHA: "aaaaaaa", Title: "Add the thing",
-		State: store.PRStateOpen,
-		AuthorLogin:      "alice",
-		AuthorUserID:     4242,
+		State:             store.PRStateOpen,
+		AuthorLogin:       "alice",
+		AuthorUserID:      4242,
 		TriggeredByUserID: 4242,
 		TriggeredByLogin:  "alice",
-		LastSeenAt: now.Add(-time.Hour),
+		LastSeenAt:        now.Add(-time.Hour),
 	}); err != nil {
 		t.Fatalf("seed acme tracked_pr: %v", err)
 	}
 	if _, err := st.UpsertTrackedPR(ctx, store.TrackedPR{
 		TenantID: "other", Owner: "other", Repo: "repo", PRNumber: 1,
 		HeadSHA: "ccccccc", Title: "Other PR",
-		State: store.PRStateOpen,
+		State:        store.PRStateOpen,
 		AuthorLogin:  "carol",
 		AuthorUserID: 888,
 		LastSeenAt:   now.Add(-2 * time.Hour),
@@ -114,11 +114,11 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 		t.Fatalf("seed other tracked_pr: %v", err)
 	}
 	if err := st.ReplaceFindings(ctx, "boop-acme-boop-1-aaaaaaa", []store.Finding{{
-		ID:       "finding-1",
-		RunID:    "boop-acme-boop-1-aaaaaaa",
-		Lens:     "code-quality",
-		Severity: "info",
-		Headline: "Consider using a struct",
+		ID:        "finding-1",
+		RunID:     "boop-acme-boop-1-aaaaaaa",
+		Lens:      "code-quality",
+		Severity:  "info",
+		Headline:  "Consider using a struct",
 		Rationale: "Plain function takes 5 args.",
 	}}); err != nil {
 		t.Fatalf("seed finding on run 1: %v", err)
@@ -130,11 +130,11 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 	// validateFindingPKsExist would have accepted
 	// it. Used by TestBOOP274_FindingPKsScopedToRun.
 	if err := st.ReplaceFindings(ctx, "boop-acme-boop-2-bbbbbbb", []store.Finding{{
-		ID:       "finding-2",
-		RunID:    "boop-acme-boop-2-bbbbbbb",
-		Lens:     "code-quality",
-		Severity: "info",
-		Headline: "Same struct advice",
+		ID:        "finding-2",
+		RunID:     "boop-acme-boop-2-bbbbbbb",
+		Lens:      "code-quality",
+		Severity:  "info",
+		Headline:  "Same struct advice",
 		Rationale: "Other run, same lens.",
 	}}); err != nil {
 		t.Fatalf("seed finding on run 2: %v", err)
@@ -149,9 +149,9 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 	}
 
 	wh := &Handler{
-		cfg:    Config{JobTokenSecret: "test-job-token-secret"},
-		store:  st,
-		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		cfg:                    Config{JobTokenSecret: "test-job-token-secret"},
+		store:                  st,
+		logger:                 slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		feedbackLimiters:       map[int64]*rate.Limiter{},
 		onDemandReviewLimiters: map[string]*rate.Limiter{},
 	}

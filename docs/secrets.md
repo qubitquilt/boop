@@ -217,10 +217,17 @@ path. The tenant settings UI generates rotation suggestions locally and
 replaces via `PUT /api/tenants/{id}/secrets/openrouter`; every write
 audits `secret.update` (visible on the secrets screen and the audit
 log). At submit time `submitJob` decrypts the tenant key and rides it
-onto the Job as `BOOP_OPENROUTER_API_KEY` (same exposure class as the
-platform key's Job surface); the platform key stays the fallback when
-no tenant key is stored, and a KMS decrypt failure at submit time falls
-back rather than wedging the review.
+onto the Job as `BOOP_OPENROUTER_API_KEY`; the platform key stays the
+fallback when no tenant key is stored, and a KMS decrypt failure at
+submit time **refuses the submission** (a 5xx — GitHub redelivers and
+the on-demand POST answers 500) rather than silently downgrading the
+run to the platform key while the tenant believes BYOK is active.
+
+Known tradeoff: the value rides the Job as a plaintext env Value
+until the follow-up moves it to a receiver-held mounted Secret (the
+platform key uses a 0400 mounted file today, so the env is a weaker —
+but documented, and rotation-reviewed — posture; see the BOOP-335
+future-work entry in docs/tickets/README.md).
 
 ## Audit
 

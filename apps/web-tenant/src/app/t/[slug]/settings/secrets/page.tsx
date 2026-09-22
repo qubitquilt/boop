@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { SecretInput } from "@boop/ui";
-import type { TenantAuditResponse, TenantSecretStamp } from "@boop/api-client/src/tenant";
+import type { TenantAuditResponse, TenantSecretStamp } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 /**

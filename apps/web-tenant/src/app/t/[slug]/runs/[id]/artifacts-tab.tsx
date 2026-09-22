@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { TenantArtifactsResponse } from "@boop/api-client/src/tenant";
+import type { TenantArtifactsResponse } from "@boop/api-client/tenant";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**

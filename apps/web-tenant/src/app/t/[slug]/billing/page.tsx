@@ -1,6 +1,7 @@
-import { serverGet } from "@/lib/server-api";
+import { notFound } from "next/navigation";
+import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtUSD } from "@/lib/client-api";
-import type { TenantKpi, TenantSummary } from "@boop/api-client/src/tenant";
+import type { TenantKpi, TenantSummary } from "@boop/api-client/tenant";
 
 /**
  * BOOP-285c / D5: the billing view. Plan card from
@@ -36,10 +37,19 @@ function Meter({ ratio, warn = 0.8 }: { ratio: number; warn?: number }) {
 
 export default async function TenantBillingPage({ params }: { params: { slug: string } }) {
   const slug = decodeURIComponent(params.slug);
-  const [summary, kpis] = await Promise.all([
-    serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
-    serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
-  ]);
+  // Review F4: unknown tenant / membership miss → branded
+  // not-found; other failures bubble to the error boundary.
+  let summary: TenantSummary;
+  let kpis: TenantKpi;
+  try {
+    [summary, kpis] = await Promise.all([
+      serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
+      serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
+    ]);
+  } catch (err) {
+    if (err instanceof ServerApiError && (err.status === 404 || err.status === 403)) notFound();
+    throw err;
+  }
 
   const costRatio = kpis.monthly_budget_usd > 0 ? kpis.cost_this_month / kpis.monthly_budget_usd : 0;
   const dailyRatio = kpis.daily_review_limit > 0 ? kpis.reviews_today / kpis.daily_review_limit : 0;

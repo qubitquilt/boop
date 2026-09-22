@@ -256,13 +256,13 @@ func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
 	}
 	env := job.Spec.Template.Spec.Containers[0].Env
 	want := map[string]string{
-		"BOOP_INIT_MODE":       "1",
-		"PR_OWNER":            "alpha",
-		"PR_REPO":             "boop",
-		"PR_DEFAULT_BRANCH":   "main",
-		"BOOP_TENANT_ID":      "acme",
-		"BOOP_DASHBOARD_URL":  "http://boop-receiver.dev-tools.svc.cluster.local:8080",
-		"BOOP_JOB_NAME":       "boop-init-acme-alpha-boop",
+		"BOOP_INIT_MODE":     "1",
+		"PR_OWNER":           "alpha",
+		"PR_REPO":            "boop",
+		"PR_DEFAULT_BRANCH":  "main",
+		"BOOP_TENANT_ID":     "acme",
+		"BOOP_DASHBOARD_URL": "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		"BOOP_JOB_NAME":      "boop-init-acme-alpha-boop",
 	}
 	for _, e := range env {
 		if w, ok := want[e.Name]; ok {

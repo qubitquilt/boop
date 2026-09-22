@@ -43,25 +43,25 @@ type TenantReportsResponseByModel struct {
 
 // TenantReportsResponseBySkill is the lens-side mirror.
 type TenantReportsResponseBySkill struct {
-	BucketSize string                     `json:"bucket"`
-	From       time.Time                  `json:"from"`
-	To         time.Time                  `json:"to"`
+	BucketSize string                      `json:"bucket"`
+	From       time.Time                   `json:"from"`
+	To         time.Time                   `json:"to"`
 	Buckets    []store.TenantReportBySkill `json:"buckets"`
 }
 
 // TenantReportsResponseByUser is the user-side mirror.
 type TenantReportsResponseByUser struct {
-	BucketSize string                    `json:"bucket"`
-	From       time.Time                 `json:"from"`
-	To         time.Time                 `json:"to"`
+	BucketSize string                     `json:"bucket"`
+	From       time.Time                  `json:"from"`
+	To         time.Time                  `json:"to"`
 	Buckets    []store.TenantReportByUser `json:"buckets"`
 }
 
 // TenantReportsResponseByRepo is the repo-side mirror.
 type TenantReportsResponseByRepo struct {
-	BucketSize string                    `json:"bucket"`
-	From       time.Time                 `json:"from"`
-	To         time.Time                 `json:"to"`
+	BucketSize string                     `json:"bucket"`
+	From       time.Time                  `json:"from"`
+	To         time.Time                  `json:"to"`
 	Buckets    []store.TenantReportByRepo `json:"buckets"`
 }
 

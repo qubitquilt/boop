@@ -12,6 +12,8 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -272,6 +274,54 @@ func TestTenantRunDetailReads(t *testing.T) {
 	})
 }
 
+// TestTenantRunDetail_TelemetryStoreFailure is review F1: a
+// real store failure must not render as the "no telemetry
+// yet" zero state — only sql.ErrNoRows does.
+func TestTenantRunDetail_TelemetryStoreFailure(t *testing.T) {
+	_, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
+	// Point the server's routes at a handler whose store
+	// reads fail via a closed store. Simplest honest break:
+	// build a second handler over a store opened and
+	// immediately closed, mounted on the same mux shape.
+	stBroken, err := store.Open(filepath.Join(t.TempDir(), "broken.db"))
+	if err != nil {
+		t.Fatalf("open broken store: %v", err)
+	}
+	if err := stBroken.Close(); err != nil {
+		t.Fatalf("close broken store: %v", err)
+	}
+	sessions2, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	_ = sessions2
+	whBroken := &Handler{
+		cfg:         Config{JobTokenSecret: "k"},
+		store:       stBroken,
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		kmsProvider: kms.NewNoop(),
+	}
+	// Bare mux — no auth middleware. The RBAC layer fails
+	// closed (403) on a broken store before the handler ever
+	// runs, so this test pins the handlers' own behavior.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}", whBroken.TenantRunGet)
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/telemetry", whBroken.TenantRunTelemetry)
+	srv2 := httptest.NewServer(mux)
+	t.Cleanup(srv2.Close)
+
+	for path, want := range map[string]int{
+		"/api/tenants/acme/runs/boop-acme-boop-1-aaaaaaa":           http.StatusInternalServerError,
+		"/api/tenants/acme/runs/boop-acme-boop-1-aaaaaaa/telemetry": http.StatusInternalServerError,
+	} {
+		code, _ := phase12Do(t, srv2, "", http.MethodGet, path, "")
+		if code != want {
+			t.Errorf("%s: status = %d, want %d (store failure must not be the zero state)", path, code, want)
+		}
+	}
+	_ = sessions
+}
+
 // TestTenantSkillsCatalog is BOOP-282 D4: the catalog the
 // runner mounts is what the API returns.
 func TestTenantSkillsCatalog(t *testing.T) {
@@ -323,6 +373,21 @@ func TestTenantModelTest(t *testing.T) {
 		code, _ := phase12Do(t, srv, admin, http.MethodPost, "/api/tenants/acme/models/test", `{"model":"anthropic/claude-3.5-sonnet"}`)
 		if code != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d, want 503", code)
+		}
+	})
+
+	t.Run("probe transport failure returns the generic body (review F5)", func(t *testing.T) {
+		openRouterModelsFetch = func(ctx context.Context, apiKey string) ([]openRouterModel, error) {
+			return nil, fmt.Errorf("dial tcp 10.0.0.9:443: connect: host unreachable; secret detail")
+		}
+		srv, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{openRouterAPIKey: "test-key"})
+		admin := phase12Token(t, sessions, "acme", 4242, store.RoleAdmin)
+		code, body := phase12Do(t, srv, admin, http.MethodPost, "/api/tenants/acme/models/test", `{"model":"anthropic/claude-3.5-sonnet"}`)
+		if code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502", code)
+		}
+		if strings.Contains(body, "dial tcp") || strings.Contains(body, "secret detail") {
+			t.Errorf("body leaked the transport detail: %s", body)
 		}
 	})
 
@@ -476,6 +541,14 @@ func TestTenantMembersEndpoints(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"id": 31337, "login": "newbie", "avatar_url": "https://avatars/newbie.png"})
 				return
 			}
+			if login == "rate-limited" {
+				// Review F2: a real GitHub rate-limit response is
+				// a structured non-404 error — the endpoint must
+				// answer a retryable 5xx, not "unknown login".
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+				return
+			}
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
 			return
@@ -554,6 +627,19 @@ func TestTenantMembersEndpoints(t *testing.T) {
 		}
 		if !strings.Contains(body, "login") {
 			t.Errorf("body = %s, want the field named", body)
+		}
+	})
+
+	t.Run("invite during a GitHub outage is a retryable 5xx (review F2)", func(t *testing.T) {
+		// "rate-limited" gets a structured GitHub 403 from the
+		// stub: not a user miss, so the answer must be a
+		// retryable 5xx (never "unknown GitHub login").
+		code, body := phase12Do(t, srv, admin, http.MethodPost, "/api/tenants/acme/members", `{"login":"rate-limited"}`)
+		if code < 500 {
+			t.Fatalf("status = %d, want a 5xx; body=%s", code, body)
+		}
+		if strings.Contains(body, "unknown GitHub login") {
+			t.Errorf("body collapsed the outage into not-a-member: %s", body)
 		}
 	})
 
@@ -645,20 +731,25 @@ func TestTenantReposEndpoints(t *testing.T) {
 
 // TestTenantOpenRouterKeyDecrypt is BOOP-283 D4's submitJob
 // half: the handler decrypts the stored key for the Job env
-// and the jobbuilder injects BOOP_OPENROUTER_API_KEY.
+// and the jobbuilder injects BOOP_OPENROUTER_API_KEY. The
+// three outcomes are the review-B1 contract: no row →
+// ("", nil), stored + decryptable → the key, stored +
+// decrypt failure → ("", err) and the submit path refuses.
 func TestTenantOpenRouterKeyDecrypt(t *testing.T) {
 	_, st, _ := newPhase12Fixture(t, phase12FixtureOpts{})
 	ctx := context.Background()
+	noop := kms.NewNoop()
 	wh := &Handler{
 		cfg:         Config{JobTokenSecret: "k"},
 		store:       st,
 		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		kmsProvider: kms.NewNoop(),
+		kmsProvider: noop,
 	}
-	if got := wh.TenantOpenRouterKey(ctx, "acme"); got != "" {
-		t.Fatalf("no-secret tenant returned %q", got)
+	key, err := wh.TenantOpenRouterKey(ctx, "acme")
+	if err != nil || key != "" {
+		t.Fatalf("no-secret tenant = (%q, %v), want (\"\", nil)", key, err)
 	}
-	enc, err := wh.kmsProvider.Encrypt(ctx, []byte("sk-or-byok"))
+	enc, err := noop.Encrypt(ctx, []byte("sk-or-byok"))
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
@@ -668,10 +759,35 @@ func TestTenantOpenRouterKeyDecrypt(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	if got := wh.TenantOpenRouterKey(ctx, "acme"); got != "sk-or-byok" {
-		t.Fatalf("decrypted key = %q", got)
+	key, err = wh.TenantOpenRouterKey(ctx, "acme")
+	if err != nil || key != "sk-or-byok" {
+		t.Fatalf("decrypted key = (%q, %v), want (\"sk-or-byok\", nil)", key, err)
+	}
+
+	// Review B1: a decrypt failure is an error, never a
+	// silent empty-string platform downgrade.
+	wh.kmsProvider = failingKMS{}
+	key, err = wh.TenantOpenRouterKey(ctx, "acme")
+	if err == nil {
+		t.Fatalf("decrypt failure returned (%q, nil), want an error", key)
+	}
+	if !errors.Is(err, errTenantSecretDecrypt) {
+		t.Errorf("error = %v, want it to wrap errTenantSecretDecrypt", err)
 	}
 }
+
+// failingKMS is the review-B1 test double: a KMS provider
+// whose Decrypt always fails (as an unreachable OpenBao
+// would).
+type failingKMS struct{}
+
+func (failingKMS) Encrypt(context.Context, []byte) ([]byte, error) {
+	return nil, errors.New("kms down")
+}
+func (failingKMS) Decrypt(context.Context, []byte) ([]byte, error) {
+	return nil, errors.New("kms down")
+}
+func (failingKMS) Name() string { return "failing" }
 
 // TestJobEnvTenantOpenRouterKey pins the jobbuilder half of
 // BOOP-283 D4: the env var appears only when the key is set.

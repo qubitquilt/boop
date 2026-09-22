@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { RunStatusBadge } from "@boop/ui";
-import type { RunStatus, TenantRun, TenantRunsResponse } from "@boop/api-client/src/tenant";
+import type { RunStatus, TenantRun, TenantRunsResponse } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDuration, fmtUSD, tenantApi } from "@/lib/client-api";
 
 /**

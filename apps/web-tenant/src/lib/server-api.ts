@@ -67,6 +67,21 @@ export async function serverGet<T>(path: string): Promise<T> {
   return JSON.parse(raw) as T;
 }
 
+/**
+ * serverGetTyped is the review-F3 shape: status plus the
+ * decoded body, so callers can branch on 401/403 (auth)
+ * versus other statuses (receiver/store fault) instead of
+ * folding every failure into "not a member".
+ */
+export async function serverGetTyped<T>(path: string): Promise<{ status: number; body: T | null }> {
+  const res = await serverFetch(path);
+  const raw = await res.text();
+  if (!res.ok) {
+    return { status: res.status, body: null };
+  }
+  return { status: res.status, body: JSON.parse(raw) as T };
+}
+
 /** Batched GETs the home page runs in parallel. */
 export function serverGetAll<T>(paths: string[]): Promise<T[]> {
   return Promise.all(paths.map((p) => serverGet<T>(p)));

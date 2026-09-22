@@ -1,4 +1,4 @@
-import type { TenantRunTelemetry } from "@boop/api-client/src/tenant";
+import type { TenantRunTelemetry } from "@boop/api-client/tenant";
 
 /**
  * BOOP-281c: the telemetry tab — aggregate token counts,

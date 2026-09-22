@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { budgetSchema, ON_CAP_BEHAVIORS, type BudgetDoc } from "@/lib/config-schemas";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
-import type { TenantKpi } from "@boop/api-client/src/tenant";
+import type { TenantKpi } from "@boop/api-client/tenant";
 
 /**
  * BOOP-283a / D1: the budget screen. Monthly USD cap,

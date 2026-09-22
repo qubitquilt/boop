@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { RunStatusBadge } from "@boop/ui";
-import type { TenantRun } from "@boop/api-client/src/tenant";
+import type { TenantRun } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
 
 /**
