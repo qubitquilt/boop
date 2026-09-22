@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 export type TimeRangeValue = { from: string; to: string };
 
@@ -39,11 +39,11 @@ export function TimeRangePicker({
   onChange,
   presets = defaultPresets,
 }: TimeRangePickerProps) {
-  const custom = !presets.some((p) => isoDaysAgo(p.days) === value.from);
-  const activeLabel = custom
-    ? "custom"
-    : (presets.find((p) => isoDaysAgo(p.days) === value.from)?.label ??
-      "custom");
+  // Track which preset the user selected by label — recomputing
+  // isoDaysAgo(p.days) per render drifts against a frozen value.from
+  // (millisecond drift), so strict timestamp equality never sticks.
+  const [activeLabel, setActiveLabel] = useState<string>("custom");
+  const custom = activeLabel === "custom";
 
   return (
     <div
@@ -68,9 +68,13 @@ export function TimeRangePicker({
                 }
               : {}),
           }}
-          onClick={() =>
-            onChange({ from: isoDaysAgo(p.days), to: new Date().toISOString() })
-          }
+          onClick={() => {
+            setActiveLabel(p.label);
+            onChange({
+              from: isoDaysAgo(p.days),
+              to: new Date().toISOString(),
+            });
+          }}
         >
           {p.label}
         </button>
@@ -87,7 +91,7 @@ export function TimeRangePicker({
               }
             : {}),
         }}
-        onClick={() => onChange({ from: value.from, to: value.to })}
+        onClick={() => setActiveLabel("custom")}
       >
         Custom
       </button>

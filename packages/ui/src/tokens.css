@@ -31,3 +31,14 @@
   --boop-accent-warn: var(--boop-status-canceled-fg);
   --boop-accent-bad: var(--boop-status-failed-fg);
 }
+
+/* "running" indicator pulse (RunStatusBadge) */
+@keyframes boop-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}

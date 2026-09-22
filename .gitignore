@@ -31,13 +31,10 @@ dist/
 next-env.d.ts
 *.tsbuildinfo
 .eslintcache
-.next-env.d.ts
 storybook-static/
 pnpm-debug.log
 
-# Node.js (apps/runner)
-apps/runner/node_modules/
-packages/api-client/node_modules/
+# Node.js extras (apps/runner)
 apps/runner/.npm/
 apps/runner/coverage/
 apps/runner/.nyc_output/

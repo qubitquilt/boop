@@ -2,9 +2,9 @@
 
 import { useState, type CSSProperties } from "react";
 import type { components } from "@boop/api-client";
+import { z } from "zod";
 
 type FeedbackRequest = components["schemas"]["FeedbackRequest"];
-import { z } from "zod";
 
 export type FeedbackFinding = {
   pk: number;
