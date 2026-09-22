@@ -61,6 +61,18 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # eslint-config-next must move in lockstep with next (the
+      # eslint plugin is version-pinned to the config), so majors
+      # ride the next-major upgrade PR instead of opening standalone
+      # and desyncing the rules.
+      - dependency-name: eslint-config-next
+        update-types: ["version-update:semver-major"]
+      # eslint majors (9, 10) pair with the next-16 lint migration
+      # (next lint is removed in 16 and the workspace flat config +
+      # typescript-eslint move in the same wave).
+      - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /apps/web-tenant
@@ -78,6 +90,12 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # Same lockstep + lint-migration rationale as web-admin.
+      - dependency-name: eslint-config-next
+        update-types: ["version-update:semver-major"]
+      - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /packages/ui
@@ -89,6 +107,12 @@ updates:
     labels:
       - dependencies
       - skip-review
+    ignore:
+      # TypeScript 7 (tsgo) is a workspace-wide decision — the root
+      # tsconfig.base.json and every package's toolchain move
+      # together, not just this package.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
