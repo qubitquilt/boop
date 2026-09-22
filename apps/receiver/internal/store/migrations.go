@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 20
+const currentSchemaVersion = 21
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -723,6 +723,22 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 20: %w", err)
 		}
 		v = 20
+	}
+	// v21 (BOOP-291): persona ownership moves to the DB.
+	// personas carries the platform-authored voices (body
+	// JSONB with addendum_slots + hard/soft rules; tier_min
+	// pre-gates 292's full ladder); tenant_config gains
+	// persona_id (nullable, resolver falls back to direct)
+	// and persona_addendum (JSONB, RFC-7396-validated object,
+	// GIN-indexed for the admin keyword search, notes capped
+	// at 2kB by CHECK). The data migration folds every
+	// legacy persona blob into persona_addendum.notes so
+	// tenant-side customization survives the cutover.
+	if v < 21 {
+		if err := applyBlock(ctx, db, 21, "migrateV21", migrateV21); err != nil {
+			return fmt.Errorf("migration 21: %w", err)
+		}
+		v = 21
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1733,5 +1749,39 @@ func migrateV20(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v20")
 	m.addColumn("tenants", "allowed_cli_client_ids", "JSONB NOT NULL DEFAULT '[]'::jsonb")
 	m.exec(`UPDATE tenants SET allowed_cli_client_ids = '["boop-cli"]'::jsonb WHERE allowed_cli_client_ids = '[]'::jsonb`)
+	return m.migrationError()
+}
+
+func migrateV21(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v21")
+	m.createTable(`CREATE TABLE IF NOT EXISTS personas (
+			id           TEXT PRIMARY KEY,
+			display_name TEXT NOT NULL,
+			description  TEXT NOT NULL DEFAULT '',
+			body         JSONB NOT NULL,
+			tier_min     TEXT NOT NULL DEFAULT 'solo',
+			created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`)
+	m.addColumn("tenant_config", "persona_id", "TEXT REFERENCES personas(id)")
+	m.addColumn("tenant_config", "persona_addendum", "JSONB")
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_config_addendum ON tenant_config USING gin(persona_addendum)`)
+	// persona_addendum must be null or a JSON object; notes
+	// inside it is capped at 2000 chars (291i's 2kB cap,
+	// enforced at the data layer so a raw API bypass cannot
+	// smuggle an essay past the Zod-shaped validators).
+	m.exec(`ALTER TABLE tenant_config DROP CONSTRAINT IF EXISTS tenant_config_addendum_object`)
+	m.exec(`ALTER TABLE tenant_config ADD CONSTRAINT tenant_config_addendum_object
+		CHECK (persona_addendum IS NULL OR jsonb_typeof(persona_addendum) = 'object')`)
+	m.exec(`ALTER TABLE tenant_config DROP CONSTRAINT IF EXISTS tenant_config_addendum_notes_cap`)
+	m.exec(`ALTER TABLE tenant_config ADD CONSTRAINT tenant_config_addendum_notes_cap
+		CHECK (persona_addendum IS NULL OR COALESCE(jsonb_typeof(persona_addendum->'notes'), 'null') = 'null' OR length(persona_addendum->>'notes') <= 2000)`)
+	// Data migration (291c): legacy persona blobs land in
+	// persona_addendum.notes as JSON-encoded text; persona_id
+	// stays NULL so the resolver falls back to 'direct'.
+	// Idempotent via the persona_id IS NULL guard.
+	m.exec(`UPDATE tenant_config
+		SET persona_addendum = jsonb_build_object('notes', persona::text)
+		WHERE persona_id IS NULL AND persona IS NOT NULL AND persona <> 'null'::jsonb`)
 	return m.migrationError()
 }

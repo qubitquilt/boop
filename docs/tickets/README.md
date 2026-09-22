@@ -327,7 +327,7 @@ BOOP-287★ web-admin: metrics + audit + billing + settings
 BOOP-288★ receiver: remove old Go-rendered dashboard
 BOOP-289★ cli: multi-tenancy refactor (OAuth + tenant + role-based commands)
 BOOP-290★ store: Postgres migration (drop SQLite; Postgres in dev + prod)
-BOOP-291  store: personas table + three seeded personas + tenant addendum
+BOOP-291★ store: personas table + three seeded personas + tenant addendum
 BOOP-292  store: experts table + dynamic registry + tier gating
 ```
 

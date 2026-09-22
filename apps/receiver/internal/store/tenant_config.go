@@ -113,6 +113,14 @@ var tenantConfigArrayFields = map[TenantConfigField]bool{
 type TenantConfig struct {
 	TenantID        string          `json:"tenant_id"`
 	Persona         json.RawMessage `json:"persona"`
+	// PersonaID is the BOOP-291 persona picker's value.
+	// NULL on the wire ("" here) means "not picked yet";
+	// the resolver falls back to 'direct'.
+	PersonaID string `json:"persona_id,omitempty"`
+	// PersonaAddendum is the organization-specific layer
+	// the persona assembly honors per the persona's
+	// addendum_slots. nil = not set.
+	PersonaAddendum json.RawMessage `json:"persona_addendum,omitempty"`
 	Models          json.RawMessage `json:"models"`
 	DefaultSkillSet []string        `json:"default_skill_set"`
 	Budget          json.RawMessage `json:"budget"`
@@ -278,7 +286,8 @@ func parseStringArray(field TenantConfigField, raw string) ([]string, error) {
 const tenantConfigSelectColumns = `
 	tenant_id, persona, models, default_skill_set, budget,
 	runner_image, runner_resources, setup_manifest, retention,
-	allowed_repos, custom_skills, updated_at, updated_by
+	allowed_repos, custom_skills, updated_at, updated_by,
+	COALESCE(persona_id, ''), COALESCE(persona_addendum, 'null'::jsonb)
 `
 
 // scanTenantConfig reads one row (the caller has already
@@ -298,10 +307,13 @@ func scanTenantConfig(row *sql.Row) (TenantConfig, error) {
 		lenses    string
 		updatedAt string
 	)
+	var personaID string
+	var personaAddendum string
 	if err := row.Scan(
 		&c.TenantID, &persona, &models, &lensSet, &budget,
 		&image, &resources, &manifest, &retention,
 		&allowed, &lenses, &updatedAt, &c.UpdatedBy,
+		&personaID, &personaAddendum,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TenantConfig{}, ErrUnknownTenantConfig
@@ -316,6 +328,10 @@ func scanTenantConfig(row *sql.Row) (TenantConfig, error) {
 	c.SetupManifest = json.RawMessage(manifest)
 	c.Retention = json.RawMessage(retention)
 	c.CustomSkills = json.RawMessage(lenses)
+	c.PersonaID = personaID
+	if personaAddendum != "" && personaAddendum != "null" {
+		c.PersonaAddendum = json.RawMessage(personaAddendum)
+	}
 	var err error
 	if c.DefaultSkillSet, err = parseStringArray(FieldDefaultSkillSet, lensSet); err != nil {
 		return TenantConfig{}, err
@@ -366,8 +382,9 @@ func (s *Store) UpsertTenantConfig(ctx context.Context, c TenantConfig) (TenantC
 		INSERT INTO tenant_config (
 			tenant_id, persona, models, default_skill_set, budget,
 			runner_image, runner_resources, setup_manifest, retention,
-			allowed_repos, custom_skills, updated_at, updated_by
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			allowed_repos, custom_skills, updated_at, updated_by,
+			persona_id, persona_addendum
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT(tenant_id) DO UPDATE SET
 			persona          = excluded.persona,
 			models           = excluded.models,
@@ -380,12 +397,15 @@ func (s *Store) UpsertTenantConfig(ctx context.Context, c TenantConfig) (TenantC
 			allowed_repos    = excluded.allowed_repos,
 			custom_skills    = excluded.custom_skills,
 			updated_at       = excluded.updated_at,
-			updated_by       = excluded.updated_by
+			updated_by       = excluded.updated_by,
+			persona_id       = excluded.persona_id,
+			persona_addendum = excluded.persona_addendum
 	`,
 		c.TenantID, string(c.Persona), string(c.Models), string(lensSet), string(c.Budget),
 		string(c.RunnerImage), string(c.RunnerResources), string(c.SetupManifest), string(c.Retention),
 		string(allowed), string(c.CustomSkills),
 		now.Format(time.RFC3339Nano), c.UpdatedBy,
+		personaIDArg(c.PersonaID), personaAddendumArg(c.PersonaAddendum),
 	)
 	if err != nil {
 		return TenantConfig{}, fmt.Errorf("store: upsert tenant config: %w", err)
@@ -626,4 +646,88 @@ func equalJSONValue(a, b any) bool {
 	ab, _ := json.Marshal(a)
 	bb, _ := json.Marshal(b)
 	return string(ab) == string(bb)
+}
+
+// personaIDArg binds the persona_id column: empty string
+// means "not picked" and lands as NULL so the FK doesn't
+// fire on a slug-less config row.
+func personaIDArg(id string) any {
+	if id == "" {
+		return nil
+	}
+	return id
+}
+
+// personaAddendumArg binds the persona_addendum column:
+// nil/empty lands as NULL (the CHECK allows null or object).
+func personaAddendumArg(raw json.RawMessage) any {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	return []byte(raw)
+}
+
+// PatchTenantPersona writes the BOOP-291 persona pick:
+// persona_id + persona_addendum columns, one audited
+// statement. It exists apart from PatchTenantConfigField
+// because the persona pick lives in its own columns (the
+// legacy persona FieldDocument column is display-only
+// after the v21 data migration) — a merge-patch into the
+// old column would silently drop the pick on the floor.
+// extraDetails rides into the audit envelope (the admin
+// override path adds override_reason).
+func (s *Store) PatchTenantPersonaWithAction(ctx context.Context, tenantID string, personaID string, addendum json.RawMessage, actor, ip, action string, extraDetails map[string]any) (TenantConfig, error) {
+	now := time.Now().UTC()
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO tenant_config (tenant_id, persona_id, persona_addendum, updated_at, updated_by)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT(tenant_id) DO UPDATE SET
+			persona_id       = excluded.persona_id,
+			persona_addendum = excluded.persona_addendum,
+			updated_at       = excluded.updated_at,
+			updated_by       = excluded.updated_by
+	`,
+		tenantID, personaIDArg(personaID), personaAddendumArg(addendum),
+		now.Format(time.RFC3339Nano), actor,
+	); err != nil {
+		return TenantConfig{}, fmt.Errorf("store: patch tenant persona: %w", err)
+	}
+	if _, err := s.RecordAuditEvent(ctx, AuditEvent{
+		Action:   action,
+		Actor:    actor,
+		TargetID: tenantID,
+		OccurredAt: now,
+		Details: auditDetailsJSON(func() map[string]any {
+			m := map[string]any{
+				"persona_id":       personaID,
+				"persona_addendum": json.RawMessage(addendum),
+				"ip":               ip,
+			}
+			for k, v := range extraDetails {
+				m[k] = v
+			}
+			return m
+		}()),
+	}); err != nil {
+		return TenantConfig{}, fmt.Errorf("store: patch tenant persona audit: %w", err)
+	}
+	return s.GetTenantConfig(ctx, tenantID)
+}
+
+// auditDetailsJSON marshals the audit details envelope; a
+// marshal failure yields an empty object rather than
+// failing the write (the envelope carries the same facts
+// the log line does).
+func auditDetailsJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
+
+// PatchTenantPersona is the tenant-side wrapper (the
+// config.persona.update audit action).
+func (s *Store) PatchTenantPersona(ctx context.Context, tenantID string, personaID string, addendum json.RawMessage, actor, ip string) (TenantConfig, error) {
+	return s.PatchTenantPersonaWithAction(ctx, tenantID, personaID, addendum, actor, ip, "config.persona.update", nil)
 }

@@ -99,6 +99,14 @@ const (
 	OnboardTenantRepoResponseOnboardingStateStale        OnboardTenantRepoResponseOnboardingState = "stale"
 )
 
+// Defines values for PersonaTierMin.
+const (
+	PersonaTierMinEnterprise PersonaTierMin = "enterprise"
+	PersonaTierMinPowerSolo  PersonaTierMin = "power_solo"
+	PersonaTierMinSolo       PersonaTierMin = "solo"
+	PersonaTierMinTeam       PersonaTierMin = "team"
+)
+
 // Defines values for ReviewFeedbackCategory.
 const (
 	ReviewFeedbackCategoryMissed   ReviewFeedbackCategory = "missed"
@@ -129,16 +137,16 @@ const (
 
 // Defines values for TenantConfigField.
 const (
-	AllowedRepos    TenantConfigField = "allowed_repos"
-	Budget          TenantConfigField = "budget"
-	CustomSkills    TenantConfigField = "custom_skills"
-	DefaultSkillSet TenantConfigField = "default_skill_set"
-	Models          TenantConfigField = "models"
-	Persona         TenantConfigField = "persona"
-	Retention       TenantConfigField = "retention"
-	RunnerImage     TenantConfigField = "runner_image"
-	RunnerResources TenantConfigField = "runner_resources"
-	SetupManifest   TenantConfigField = "setup_manifest"
+	TenantConfigFieldAllowedRepos    TenantConfigField = "allowed_repos"
+	TenantConfigFieldBudget          TenantConfigField = "budget"
+	TenantConfigFieldCustomSkills    TenantConfigField = "custom_skills"
+	TenantConfigFieldDefaultSkillSet TenantConfigField = "default_skill_set"
+	TenantConfigFieldModels          TenantConfigField = "models"
+	TenantConfigFieldPersona         TenantConfigField = "persona"
+	TenantConfigFieldRetention       TenantConfigField = "retention"
+	TenantConfigFieldRunnerImage     TenantConfigField = "runner_image"
+	TenantConfigFieldRunnerResources TenantConfigField = "runner_resources"
+	TenantConfigFieldSetupManifest   TenantConfigField = "setup_manifest"
 )
 
 // Defines values for TenantMemberRole.
@@ -177,6 +185,14 @@ const (
 	Cost   GetPlatformByTenantParamsSort = "cost"
 	Errors GetPlatformByTenantParamsSort = "errors"
 	Runs   GetPlatformByTenantParamsSort = "runs"
+)
+
+// Defines values for PatchPersonaJSONBodyTierMin.
+const (
+	PatchPersonaJSONBodyTierMinEnterprise PatchPersonaJSONBodyTierMin = "enterprise"
+	PatchPersonaJSONBodyTierMinPowerSolo  PatchPersonaJSONBodyTierMin = "power_solo"
+	PatchPersonaJSONBodyTierMinSolo       PatchPersonaJSONBodyTierMin = "solo"
+	PatchPersonaJSONBodyTierMinTeam       PatchPersonaJSONBodyTierMin = "team"
 )
 
 // Defines values for GetAdminTenantReportParamsDimension.
@@ -572,6 +588,20 @@ type ParamError struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`
 }
+
+// Persona defines model for Persona.
+type Persona struct {
+	Body        map[string]interface{} `json:"body"`
+	CreatedAt   time.Time              `json:"created_at"`
+	Description string                 `json:"description"`
+	DisplayName string                 `json:"display_name"`
+	Id          string                 `json:"id"`
+	TierMin     PersonaTierMin         `json:"tier_min"`
+	UpdatedAt   time.Time              `json:"updated_at"`
+}
+
+// PersonaTierMin defines model for Persona.TierMin.
+type PersonaTierMin string
 
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
@@ -1014,6 +1044,24 @@ type GetPlatformSeriesParams struct {
 	Bucket *Bucket    `form:"bucket,omitempty" json:"bucket,omitempty"`
 }
 
+// PatchPersonaJSONBody defines parameters for PatchPersona.
+type PatchPersonaJSONBody struct {
+	Body        *map[string]interface{}      `json:"body,omitempty"`
+	Description *string                      `json:"description,omitempty"`
+	DisplayName *string                      `json:"display_name,omitempty"`
+	TierMin     *PatchPersonaJSONBodyTierMin `json:"tier_min,omitempty"`
+}
+
+// PatchPersonaJSONBodyTierMin defines parameters for PatchPersona.
+type PatchPersonaJSONBodyTierMin string
+
+// PreviewPersonaJSONBody defines parameters for PreviewPersona.
+type PreviewPersonaJSONBody struct {
+	Addendum    *map[string]interface{} `json:"addendum,omitempty"`
+	DiffSummary string                  `json:"diff_summary"`
+	Walkthrough string                  `json:"walkthrough"`
+}
+
 // ListAdminTenantsParams defines parameters for ListAdminTenants.
 type ListAdminTenantsParams struct {
 	Q      *string `form:"q,omitempty" json:"q,omitempty"`
@@ -1142,6 +1190,12 @@ type StartTenantLoginParams struct {
 
 // StartTenantLoginParamsCli defines parameters for StartTenantLogin.
 type StartTenantLoginParamsCli string
+
+// PatchPersonaJSONRequestBody defines body for PatchPersona for application/json ContentType.
+type PatchPersonaJSONRequestBody PatchPersonaJSONBody
+
+// PreviewPersonaJSONRequestBody defines body for PreviewPersona for application/json ContentType.
+type PreviewPersonaJSONRequestBody PreviewPersonaJSONBody
 
 // GrantPlatformAdminJSONRequestBody defines body for GrantPlatformAdmin for application/json ContentType.
 type GrantPlatformAdminJSONRequestBody = AdminAdminGrantRequest

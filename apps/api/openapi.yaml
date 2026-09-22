@@ -800,6 +800,31 @@ paths:
             text/plain:
               schema: { type: string }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/personas:
+    get:
+      tags: [tenant]
+      operationId: listTenantPersonas
+      summary: The persona picker's data (BOOP-291) — personas whose tier_min the tenant's plan covers.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+      responses:
+        "200":
+          description: Tier-filtered personas + the plan they were filtered against.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [personas, plan]
+                properties:
+                  personas:
+                    type: array
+                    items: { $ref: "#/components/schemas/Persona" }
+                  plan:
+                    type: string
+                    enum: [solo, power_solo, team, enterprise]
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/reports/{dimension}:
     get:
       tags: [tenant]
@@ -1383,6 +1408,117 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/personas:
+    get:
+      tags: [admin]
+      operationId: listPersonas
+      summary: All platform personas (BOOP-291h; platform-admin).
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The persona rows, ordered by id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [personas]
+                properties:
+                  personas:
+                    type: array
+                    items: { $ref: "#/components/schemas/Persona" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/personas/{id}:
+    get:
+      tags: [admin]
+      operationId: getPersona
+      summary: One persona (BOOP-291h; platform-admin).
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The persona row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Persona" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [admin]
+      operationId: patchPersona
+      summary: Update a persona's body/description/tier_min (BOOP-291h). Audited as persona.<id>.update with the old/new diff.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name: { type: string }
+                description: { type: string }
+                body: { type: object }
+                tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+      responses:
+        "200":
+          description: The saved persona.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Persona" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/personas/{id}/preview:
+    post:
+      tags: [admin]
+      operationId: previewPersona
+      summary: Compose a fake review under the proposed persona + addendum and return one model-produced finding (BOOP-291h; the BOOP-287f preview pane's data). Rate-limited 10/hour/admin — the call spends the platform LLM key.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [walkthrough, diff_summary]
+              properties:
+                walkthrough: { type: string }
+                diff_summary: { type: string }
+                addendum: { type: object }
+      responses:
+        "200":
+          description: The preview finding + the assembled prompt text.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [finding, rendered]
+                properties:
+                  finding:
+                    type: object
+                    required: [severity, title, body, path, line, rationale]
+                    properties:
+                      severity: { type: string }
+                      title: { type: string }
+                      body: { type: string }
+                      path: { type: string }
+                      line: { type: integer }
+                      rationale: { type: string }
+                  rendered: { type: string }
+        "429": { $ref: "#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/settings/secret-rotation:
     get:
       tags: [admin]
@@ -1494,6 +1630,17 @@ components:
           type: array
           items: { $ref: "#/components/schemas/SessionTenantClaim" }
           description: Live memberships (BOOP-328), ordered tenant_id asc.
+    Persona:
+      type: object
+      required: [id, display_name, description, body, tier_min, created_at, updated_at]
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        description: { type: string }
+        body: { type: object }
+        tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     CLICallbackRequest:
       type: object
       required: [code, state]

@@ -271,7 +271,23 @@ func (h *Handler) AdminPatchTenantConfigField(w http.ResponseWriter, r *http.Req
 	ip := clientIP(r)
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	cfg, err := h.store.PatchTenantConfigFieldOverride(ctx, tenantID, store.TenantConfigField(fieldName), envelope.Doc, actor, ip, envelope.OverrideReason)
+	var cfg store.TenantConfig
+	if store.TenantConfigField(fieldName) == store.FieldPersona {
+		// BOOP-291: the persona override targets the new
+		// columns via PatchTenantPersona (the audit action
+		// below stays the admin one), not the legacy blob.
+		var pick struct {
+			PersonaID       string          `json:"persona_id"`
+			PersonaAddendum json.RawMessage `json:"persona_addendum"`
+		}
+		if err := json.Unmarshal(envelope.Doc, &pick); err != nil {
+			writeValidationError(w, tenantconfig.FieldName(fieldName), "persona doc must be {persona_id, persona_addendum}")
+			return
+		}
+		cfg, err = h.store.PatchTenantPersonaWithAction(ctx, tenantID, pick.PersonaID, pick.PersonaAddendum, actor, ip, "admin.config.persona.override", map[string]any{"override_reason": envelope.OverrideReason})
+	} else {
+		cfg, err = h.store.PatchTenantConfigFieldOverride(ctx, tenantID, store.TenantConfigField(fieldName), envelope.Doc, actor, ip, envelope.OverrideReason)
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenantConfig) {
 			http.Error(w, "tenant config not found", http.StatusNotFound)

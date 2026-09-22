@@ -307,6 +307,10 @@ type Handler struct {
 	// (rate.Reserve) is heavier and we don't need it.
 	feedbackLimiters       map[int64]*rate.Limiter
 	feedbackLimitersMu     sync.Mutex
+	// previewLimiters is the BOOP-291h per-admin persona
+	// preview limiter (10/hour; the call spends LLM budget).
+	previewLimiters   map[string]*rate.Limiter
+	previewLimitersMu sync.Mutex
 	onDemandReviewLimiters map[string]*rate.Limiter
 	onDemandReviewMu       sync.Mutex
 }
@@ -429,6 +433,7 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		// never hits that path.
 		feedbackLimiters:       make(map[int64]*rate.Limiter),
 		onDemandReviewLimiters: make(map[string]*rate.Limiter),
+		previewLimiters:        make(map[string]*rate.Limiter),
 	}
 	if cfg.DBPath != "" {
 		// BOOP-290b: DBPath now carries the Postgres DSN
@@ -1818,6 +1823,8 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// enforced by the BOOP-273e gate above; the
 		// image + resources docs override the pod spec.
 		PersonaConfig:   inlinePersona(inline),
+		PersonaAddendum: inlinePersonaAddendum(inline),
+		PersonaSlug:     inlinePersonaSlug(inline),
 		ModelsConfig:    inlineModels(inline),
 		DefaultSkillSet: inlineDefaultSkillSet(inline),
 		CustomSkills:    inlineCustomSkills(inline),
@@ -2113,7 +2120,9 @@ type templateVars struct {
 	// built-in defaults. The strings are the JSON
 	// documents verbatim (the runner parses them with
 	// JSON.parse).
-	PersonaConfig   string // BOOP_PERSONA_JSON — prompt persona block
+	PersonaConfig   string // BOOP_PERSONA_JSON — the assembled persona (BOOP-291e)
+	PersonaAddendum string // BOOP_PERSONA_ADDENDUM_JSON — the raw tenant addendum
+	PersonaSlug     string // BOOP_PERSONA_SLUG — the resolved persona id
 	ModelsConfig    string // BOOP_MODELS_JSON — agents-config merge
 	DefaultSkillSet string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
 	CustomSkills    string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool

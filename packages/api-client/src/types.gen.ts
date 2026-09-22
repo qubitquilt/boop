@@ -573,6 +573,23 @@ export interface paths {
         patch: operations["updateTenantMemberRole"];
         trace?: never;
     };
+    "/api/tenants/{id}/personas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The persona picker's data (BOOP-291) — personas whose tier_min the tenant's plan covers. */
+        get: operations["listTenantPersonas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/reports/{dimension}": {
         parameters: {
             query?: never;
@@ -1056,6 +1073,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/personas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** All platform personas (BOOP-291h; platform-admin). */
+        get: operations["listPersonas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/personas/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One persona (BOOP-291h; platform-admin). */
+        get: operations["getPersona"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a persona's body/description/tier_min (BOOP-291h). Audited as persona.<id>.update with the old/new diff. */
+        patch: operations["patchPersona"];
+        trace?: never;
+    };
+    "/api/admin/personas/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compose a fake review under the proposed persona + addendum and return one model-produced finding (BOOP-291h; the BOOP-287f preview pane's data). Rate-limited 10/hour/admin — the call spends the platform LLM key. */
+        post: operations["previewPersona"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/settings/secret-rotation": {
         parameters: {
             query?: never;
@@ -1118,6 +1187,18 @@ export interface components {
         MeTenantsResponse: {
             /** @description Live memberships (BOOP-328), ordered tenant_id asc. */
             tenants: components["schemas"]["SessionTenantClaim"][];
+        };
+        Persona: {
+            id: string;
+            display_name: string;
+            description: string;
+            body: Record<string, never>;
+            /** @enum {string} */
+            tier_min: "solo" | "power_solo" | "team" | "enterprise";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         CLICallbackRequest: {
             /** @description The one-time exchange code from the loopback redirect. */
@@ -2885,6 +2966,35 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    listTenantPersonas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tier-filtered personas + the plan they were filtered against. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        personas: components["schemas"]["Persona"][];
+                        /** @enum {string} */
+                        plan: "solo" | "power_solo" | "team" | "enterprise";
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     getTenantReport: {
         parameters: {
             query?: {
@@ -3648,6 +3758,129 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listPersonas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The persona rows, ordered by id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        personas: components["schemas"]["Persona"][];
+                    };
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getPersona: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The persona row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Persona"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchPersona: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    display_name?: string;
+                    description?: string;
+                    body?: Record<string, never>;
+                    /** @enum {string} */
+                    tier_min?: "solo" | "power_solo" | "team" | "enterprise";
+                };
+            };
+        };
+        responses: {
+            /** @description The saved persona. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Persona"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewPersona: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    walkthrough: string;
+                    diff_summary: string;
+                    addendum?: Record<string, never>;
+                };
+            };
+        };
+        responses: {
+            /** @description The preview finding + the assembled prompt text. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        finding: {
+                            severity: string;
+                            title: string;
+                            body: string;
+                            path: string;
+                            line: number;
+                            rationale: string;
+                        };
+                        rendered: string;
+                    };
+                };
+            };
+            429: components["responses"]["NotFound"];
+            502: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

@@ -50,7 +50,11 @@ func TestV20_BackfillAndRoundTrip(t *testing.T) {
 	if _, err := s1.db.ExecContext(ctx, `ALTER TABLE tenants DROP COLUMN allowed_cli_client_ids`); err != nil {
 		t.Fatalf("drop column: %v", err)
 	}
-	if _, err := s1.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 20`); err != nil {
+	// Rewind past v20 so the re-open re-applies it. The
+	// later migrations (v21+) re-run too — their addColumn
+	// guards make that a no-op, matching the real upgrade
+	// path.
+	if _, err := s1.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version >= 20`); err != nil {
 		t.Fatalf("rewind schema_migrations: %v", err)
 	}
 	if err := s1.Close(); err != nil {

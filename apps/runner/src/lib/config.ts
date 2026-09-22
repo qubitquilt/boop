@@ -271,6 +271,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // Null when the env var is absent (the tenant has not
   // tuned anything; built-in defaults apply).
   personaJson: string | null;
+  // BOOP-291f: the persona bundle siblings. The addendum is
+  // logged (never re-parsed for decisions); the slug is what
+  // the Job-start log line shows.
+  personaAddendumJson: string | null;
+  personaSlug: string | null;
   modelsJson: string | null;
   defaultSkillSetJson: string | null;
   customSkillsJson: string | null;
@@ -490,6 +495,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // consumers parse + validate at their seam. Absent env var
     // → null → built-in defaults apply.
     personaJson: env.BOOP_PERSONA_JSON || null,
+    personaAddendumJson: env.BOOP_PERSONA_ADDENDUM_JSON || null,
+    personaSlug: env.BOOP_PERSONA_SLUG || null,
     modelsJson: env.BOOP_MODELS_JSON || null,
     defaultSkillSetJson: env.BOOP_DEFAULT_SKILL_SET_JSON || null,
     customSkillsJson: env.BOOP_CUSTOM_SKILLS_JSON || null,

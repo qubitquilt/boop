@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
+	"github.com/michaelruelas/boop-receiver/internal/persona"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/tenantconfig"
 )
@@ -124,11 +125,42 @@ func (h *Handler) PatchTenantConfigField(w http.ResponseWriter, r *http.Request)
 	ip := clientIP(r)
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
+	// BOOP-291i: the persona field's deep checks — the
+	// addendum's caps/slider ranges (422s) and the tier gate
+	// (a solo tenant cannot pick a team persona). The
+	// tenantconfig validator already checked the shape.
+	if tenantconfig.FieldName(fieldName) == tenantconfig.FieldPersona {
+		if verr := h.validatePersonaPatch(ctx, tenantID, body); verr != nil {
+			if ve, ok := persona.IsValidationError(verr); ok {
+				writeValidationError(w, tenantconfig.FieldName(fieldName), ve.Message)
+				return
+			}
+			h.logger.Warn("persona patch validation", "tenant", tenantID, "err", verr)
+			http.Error(w, "validation error", http.StatusUnprocessableEntity)
+			return
+		}
+	}
 	// TenantConfigField is an alias of tenantconfig.FieldName
 	// (the store imports it), so this is an identity — the
 	// validated name flows to the store with no cast that can
 	// desync a parallel enum.
-	cfg, err := h.store.PatchTenantConfigField(ctx, tenantID, tenantconfig.FieldName(fieldName), body, actor, ip)
+	var cfg store.TenantConfig
+	if tenantconfig.FieldName(fieldName) == tenantconfig.FieldPersona {
+		// BOOP-291: the persona pick writes its own columns
+		// (see PatchTenantPersona) — the persona
+		// FieldDocument column is display-only now.
+		var pick struct {
+			PersonaID       string          `json:"persona_id"`
+			PersonaAddendum json.RawMessage `json:"persona_addendum"`
+		}
+		if err := json.Unmarshal(body, &pick); err != nil {
+			writeValidationError(w, tenantconfig.FieldName(fieldName), "not a JSON object")
+			return
+		}
+		cfg, err = h.store.PatchTenantPersona(ctx, tenantID, pick.PersonaID, pick.PersonaAddendum, actor, ip)
+	} else {
+		cfg, err = h.store.PatchTenantConfigField(ctx, tenantID, tenantconfig.FieldName(fieldName), body, actor, ip)
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenantConfig) {
 			http.Error(w, "tenant config not found", http.StatusNotFound)
@@ -266,7 +298,7 @@ func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string
 		h.logger.Debug("tenant config for inline", "tenant", tenantID, "err", err)
 		return nil
 	}
-	return &tenantInline{
+	inline := &tenantInline{
 		Persona:         skipTableDefault(cfg.Persona),
 		Models:          skipTableDefault(cfg.Models),
 		DefaultSkillSet: skipStringArray(cfg.DefaultSkillSet),
@@ -274,6 +306,20 @@ func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string
 		RunnerImage:     skipTableDefault(cfg.RunnerImage),
 		RunnerResources: skipTableDefault(cfg.RunnerResources),
 	}
+	// BOOP-291e: the persona bundle replaces the raw blob.
+	// The assembly resolves persona_id (default: direct) +
+	// the addendum into the final prompt document; the
+	// legacy blob stays the fallback so a missing persona
+	// row never fails a review.
+	if bundle, aerr := persona.Assemble(ctx, h.store, tenantID, cfg.PersonaID); aerr == nil {
+		inline.Persona = string(bundle.Resolved)
+		inline.PersonaAddendum = string(bundle.Addendum)
+		inline.PersonaSlug = bundle.Slug
+	} else {
+		h.logger.Warn("persona assembly failed; using the config blob",
+			"tenant", tenantID, "err", aerr)
+	}
+	return inline
 }
 
 // skipStringArray returns "" when the allowlist column is the
@@ -317,6 +363,8 @@ func skipTableDefault(raw json.RawMessage) string {
 // receiver's defaults, a set doc overrides the Job spec.
 type tenantInline struct {
 	Persona         string
+	PersonaAddendum string
+	PersonaSlug     string
 	Models          string
 	DefaultSkillSet string
 	CustomSkills    string
@@ -334,6 +382,23 @@ func inlinePersona(in *tenantInline) string {
 		return ""
 	}
 	return in.Persona
+}
+
+// inlinePersonaAddendum / inlinePersonaSlug unwrap the
+// BOOP-291 persona bundle fields (nil-safe like their
+// siblings).
+func inlinePersonaAddendum(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.PersonaAddendum
+}
+
+func inlinePersonaSlug(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.PersonaSlug
 }
 
 func inlineModels(in *tenantInline) string {
@@ -369,4 +434,41 @@ func inlineRunnerResources(in *tenantInline) string {
 		return ""
 	}
 	return in.RunnerResources
+}
+
+// validatePersonaPatch runs the BOOP-291i deep checks on a
+// PATCH config/persona body: the addendum's caps and slider
+// ranges, and the tier gate against the tenant's plan. body
+// is the combined {persona_id, persona_addendum} document
+// (shape already validated by tenantconfig).
+func (h *Handler) validatePersonaPatch(ctx context.Context, tenantID string, body []byte) error {
+	var doc struct {
+		PersonaID       string          `json:"persona_id"`
+		PersonaAddendum json.RawMessage `json:"persona_addendum"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return persona.ValidationError{Field: "persona", Message: "not a JSON object"}
+	}
+	if doc.PersonaAddendum != nil {
+		if err := persona.ValidateAddendum(doc.PersonaAddendum); err != nil {
+			return err
+		}
+	}
+	if doc.PersonaID != "" {
+		p, err := h.store.GetPersona(ctx, doc.PersonaID)
+		if err != nil {
+			if errors.Is(err, store.ErrUnknownPersona) {
+				return persona.ValidationError{Field: "persona_id", Message: "unknown persona " + doc.PersonaID}
+			}
+			return fmt.Errorf("persona read: %w", err)
+		}
+		tenant, err := h.store.GetTenant(ctx, tenantID)
+		if err != nil {
+			return fmt.Errorf("tenant read: %w", err)
+		}
+		if err := persona.ValidatePersonaChoice(string(p.TierMin), string(tenant.Plan)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

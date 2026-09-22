@@ -117,3 +117,10 @@ The ladder source is
 (`/t/<slug>/billing`, BOOP-285c) reads the limits from the
 tenant row via `GET /api/tenants/<id>` — no separate
 endpoint.
+
+## Persona tier floor (BOOP-291)
+
+Personas carry a `tier_min` (default `solo`). A tenant can only
+pick a persona whose floor its plan covers — a `team` persona is
+invisible to a `solo` tenant's picker, and a raw PATCH that names
+one 422s. The same gate shape governs 292's skill ceilings.

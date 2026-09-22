@@ -20,6 +20,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/webhook"
+	"github.com/michaelruelas/boop-receiver/personas"
 )
 
 // acceptsJSON reports whether the Accept header is
@@ -463,6 +464,10 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedback)))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/feedback", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedbackList))))
+	// BOOP-291: the persona picker's data (tier-filtered to
+	// the tenant's plan).
+	mux.HandleFunc("GET /api/tenants/{id}/personas", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantListPersonas))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-model", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByModel))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-skill", enforceJSONAccept(
@@ -596,6 +601,17 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminSecretRotation))))
 	mux.HandleFunc("GET /api/admin/metrics/models", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminModelMix))))
+	// BOOP-291h: the admin persona CRUD + preview. The
+	// preview spends LLM budget; it is rate-limited
+	// 10/hour/admin inside the handler.
+	mux.HandleFunc("GET /api/admin/personas", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminListPersonas))))
+	mux.HandleFunc("GET /api/admin/personas/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminGetPersona))))
+	mux.HandleFunc("PATCH /api/admin/personas/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchPersona))))
+	mux.HandleFunc("POST /api/admin/personas/{id}/preview", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPersonaPreview))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
@@ -829,6 +845,24 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	if _, err := st.UpsertTenant(ctx, tenant); err != nil {
 		return fmt.Errorf("upsert homelab tenant: %w", err)
 	}
+	// BOOP-291b: seed the platform personas (direct /
+	// lighthearted / formal) from the embedded fixtures.
+	// Idempotent — existing rows are never overwritten
+	// (persona editing is the admin API's job).
+	fixtures := map[string][]byte{}
+	for _, slug := range []string{"direct", "lighthearted", "formal"} {
+		raw, err := personas.FS.ReadFile(slug + ".json")
+		if err != nil {
+			logger.Error("persona fixture missing", "slug", slug, "err", err)
+			os.Exit(1)
+		}
+		fixtures[slug] = raw
+	}
+	if err := st.SeedPersonas(ctx, fixtures); err != nil {
+		logger.Error("seed personas", "err", err)
+		os.Exit(1)
+	}
+
 	// BOOP-270c: seed the homelab tenant's review config
 	// with the current persona (the Boop voice the runner
 	// ships) and the no-op defaults — empty override

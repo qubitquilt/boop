@@ -75,6 +75,9 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Health | GET | `/metrics` | Prometheus metrics. |
 | Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-289): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie. |
 | Auth (BOOP-289) | POST | `/auth/tenant/{slug}/cli-callback` | Trades the loopback exchange code (`{code, state}`) for `{session_jwt, tenant_id, role, expires_at}`. Single-use, 2 min TTL; re-checks the tenant's `allowed_cli_client_ids`. |
+| Personas (BOOP-291) | GET | `/api/tenants/{id}/personas` | The persona picker's data — personas whose `tier_min` the tenant's plan covers (member gated). |
+| Personas (BOOP-291) | GET/PATCH | `/api/admin/personas[/{id}]` | Platform persona CRUD (platform-admin). PATCH audits `persona.<id>.update` with the body diff. |
+| Personas (BOOP-291) | POST | `/api/admin/personas/{id}/preview` | One model-produced finding under the proposed persona + addendum (BOOP-287f's preview pane). 10 calls/hour/admin; the platform key pays. |
 | Auth (BOOP-289) | POST | `/auth/tenant/{slug}/refresh` | Session-gated refresh for the CLI; answers the fresh JWT in the body. The path slug must match the session's tenant claim. |
 | Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
 | Auth (BOOP-279) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin OIDC SSO; callback verifies the ID token (nonce), matches a `platform_admins` row (subject OR verified email), issues the `boop_admin_session` cookie, and 302s to the admin UI. A verified non-admin gets a receiver-rendered 403 page. |
@@ -566,6 +569,19 @@ issues the `boop_session` cookie (24h HS256 JWT,
 <6h remaining are refreshed on use (new jti, same cookie). The
 `installation` flow's setup header and the OAuth callback mint through
 the same session manager.
+
+**Persona assembly (BOOP-291).** `internal/persona` resolves the
+review voice: the `personas` row (seeded from the embedded
+`personas/*.json` fixtures — direct/lighthearted/formal — on first
+boot; edits go through the admin PATCH, never the fixtures) plus the
+tenant's `persona_addendum` produce the final prompt document. The
+addendum algorithm fills only the slots the persona declares:
+vocabulary overrides → soft rules, forbidden terms/behaviors →
+`addendum_constraints`, tone sliders + naming/notes →
+`addendum_guidance`. `hard_rules` survive every mutation and the
+runner feeds them as the non-negotiable `<hard_rules>` block. The
+Job carries `BOOP_PERSONA_JSON` (resolved), `BOOP_PERSONA_ADDENDUM_JSON`
+(raw), and `BOOP_PERSONA_SLUG`.
 
 **CLI loopback flow (BOOP-289).** `login?cli=1&client_id=boop-cli&state=<csrf>&port=<port>`
 carries the CLI's loopback context through the OAuth dance; the

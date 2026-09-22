@@ -664,6 +664,15 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	if v.PersonaConfig != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_PERSONA_JSON", Value: v.PersonaConfig})
 	}
+	// BOOP-291e: the persona bundle siblings. The addendum
+	// is logged (never re-read) by the runner; the slug is
+	// what the run-detail view shows as "persona".
+	if v.PersonaAddendum != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_PERSONA_ADDENDUM_JSON", Value: v.PersonaAddendum})
+	}
+	if v.PersonaSlug != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_PERSONA_SLUG", Value: v.PersonaSlug})
+	}
 	if v.ModelsConfig != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_MODELS_JSON", Value: v.ModelsConfig})
 	}
