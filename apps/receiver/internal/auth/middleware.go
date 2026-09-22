@@ -50,31 +50,76 @@ func ClaimsFromContext(ctx context.Context) (SessionClaims, bool) {
 // response may also carry a refreshed boop_session cookie
 // when the incoming token was inside the refresh window
 // (BOOP-250e).
+//
+// BOOP-279a fallback: when the tenant cookie is absent or
+// fails to verify, the middleware tries the admin session
+// cookie (boop_admin_session, BOOP_ADMIN_SESSION_JWT_SECRET)
+// and admits the caller when it verifies with the
+// platform_admin claim. This is what lets the admin UI's
+// same-origin-proxied /api/admin/* calls authenticate with
+// the SSO mint alone — the two UIs never collide (distinct
+// cookie + secret), and a tenant session never gains admin
+// access this way (the admin cookie's claims carry no
+// tenants). Admin tokens do not refresh-on-use: the mint
+// stamps the claim unconditionally (MintAdminSession), and
+// running the tenant refresh path here would re-sign the
+// admin token with the wrong secret under the wrong cookie
+// name. 24h fixed window; expiry means a new SSO round
+// trip.
 func (h *Handler) RequireSession(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie(SessionCookieName)
-		if err != nil || cookie.Value == "" {
+		claims, viaAdmin, ok := h.sessionFromCookies(w, r)
+		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		claims, err := h.cfg.Sessions.Verify(cookie.Value)
-		if err != nil {
-			h.logger.Debug("session verify failed", "err", err)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		// BOOP-250e: refresh-on-use. A token inside the
-		// 6-hour window is re-signed with a fresh jti and
-		// re-set as the same cookie, so an active browser
-		// rolls its 24h expiry forward without a second
-		// OAuth round trip. The old jti is not revoked —
-		// a lost refresh response must not log the user
-		// out.
-		if tok, refreshed, err := h.cfg.Sessions.RefreshIfDue(claims); err == nil && refreshed {
-			h.cfg.Sessions.SetCookie(w, tok)
+		// BOOP-250e: refresh-on-use (tenant sessions only —
+		// see the admin-cookie note above). A token inside
+		// the 6-hour window is re-signed with a fresh jti
+		// and re-set as the same cookie, so an active
+		// browser rolls its 24h expiry forward without a
+		// second OAuth round trip. The old jti is not
+		// revoked — a lost refresh response must not log
+		// the user out.
+		if !viaAdmin {
+			if tok, refreshed, err := h.cfg.Sessions.RefreshIfDue(claims); err == nil && refreshed {
+				h.cfg.Sessions.SetCookie(w, tok)
+			}
 		}
 		next(w, r.WithContext(withClaims(r.Context(), claims)))
 	}
+}
+
+// sessionFromCookies resolves the request's identity: the
+// tenant cookie first (the historic behaviour — a caller
+// carrying both cookies acts as the tenant session), then
+// the admin cookie as the BOOP-279a fallback. ok=false when
+// neither cookie verifies; the caller answers 401.
+func (h *Handler) sessionFromCookies(w http.ResponseWriter, r *http.Request) (SessionClaims, bool, bool) {
+	if cookie, err := r.Cookie(SessionCookieName); err == nil && cookie.Value != "" {
+		claims, err := h.cfg.Sessions.Verify(cookie.Value)
+		if err != nil {
+			h.logger.Debug("session verify failed", "err", err)
+		} else {
+			return claims, false, true
+		}
+	}
+	if h.cfg.AdminSessions != nil {
+		if cookie, err := r.Cookie(AdminSessionCookieName); err == nil && cookie.Value != "" {
+			claims, err := h.cfg.AdminSessions.Verify(cookie.Value)
+			if err != nil {
+				h.logger.Debug("admin session verify failed", "err", err)
+			} else if claims.PlatformAdmin {
+				return claims, true, true
+			} else {
+				// A minted admin token always carries
+				// the claim; a token without it is not
+				// one of ours. Treat as absent.
+				h.logger.Debug("admin session missing platform_admin claim", "subject", claims.Subject)
+			}
+		}
+	}
+	return SessionClaims{}, false, false
 }
 
 // rbacCacheTTL bounds how stale an RBAC decision may be

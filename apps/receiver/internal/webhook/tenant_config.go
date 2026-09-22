@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
@@ -180,17 +181,23 @@ func writeValidationError(w http.ResponseWriter, field tenantconfig.FieldName, m
 	})
 }
 
-// sessionActor pulls the subject (GitHub user id) from
-// the JWT claims RequireSession attached. The "github:"
-// prefix mirrors ActorFromToken's prefix discipline: the
-// audit query can split dashboard vs runner actions by
-// prefix.
+// sessionActor pulls the subject from the JWT claims
+// RequireSession attached. A numeric subject is a GitHub
+// user id (tenant sessions, BOOP-250); anything else is an
+// OIDC subject (admin SSO sessions, BOOP-279a). The prefix
+// mirrors ActorFromToken's prefix discipline: the audit
+// query can split dashboard vs runner actions by prefix,
+// and github:/oidc: splits tenant-surface vs admin-surface
+// actors.
 func sessionActor(r *http.Request) string {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok || claims.Subject == "" {
 		return "github:unknown"
 	}
-	return "github:" + claims.Subject
+	if _, err := strconv.ParseInt(claims.Subject, 10, 64); err == nil {
+		return "github:" + claims.Subject
+	}
+	return "oidc:" + claims.Subject
 }
 
 // clientIP returns the client's IP from the request,

@@ -218,3 +218,42 @@ restart invalidates tokens held by in-flight runners —
 their final telemetry/status POSTs will 401 until a
 re-delivery or rerun. Rotate only when a token leak is
 suspected, and expect to requeue in-flight reviews.
+### Seeding platform admins (BOOP-279)
+
+The admin SSO flow (BOOP-279a) matches a caller against the
+`platform_admins` table — subject first, then verified
+email — before minting a `boop_admin_session`. Until
+BOOP-287e ships the management UI, the first row is seeded
+by hand against the receiver's SQLite database:
+
+```sql
+INSERT INTO platform_admins (oidc_sub, email, display_name, added_by)
+VALUES ('', 'operator@example.com', 'Operator Name', 'manual');
+```
+
+The empty `oidc_sub` is the by-email seeding shape: the
+subject is usually unknowable before the first login, so
+the row carries a placeholder and the login callback adopts
+the caller's real subject on first match (the row is
+re-keyed; the seed's `added_by` stamp survives). Seed by
+subject directly when it is known:
+
+```sql
+INSERT INTO platform_admins (oidc_sub, email, display_name, added_by)
+VALUES ('<idp-subject-claim>', 'operator@example.com', 'Operator Name', 'manual');
+```
+
+Notes:
+
+- The email column only matches when the IdP marks it
+  verified; an unverified address never grants admin.
+- `BOOP_PLATFORM_ADMIN_IDS` (the BOOP-251d env list) stays
+  the claim-stamp source for the tenant `boop_session`
+  JWTs — the two surfaces are documented separately in
+  docs/secrets.md until BOOP-287e unifies them.
+- Removing an admin before 287e: `DELETE FROM
+  platform_admins WHERE oidc_sub = '<sub>';` — the admin's
+  existing cookie still verifies until it expires (24h) or
+  the operator restarts the receiver (the revocation list
+  is in-memory). Rotate `BOOP_ADMIN_SESSION_JWT_SECRET` for
+  an immediate cutoff.

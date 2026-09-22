@@ -725,6 +725,18 @@ type ListTenantRunsParamsMine string
 // ListTenantRunsParamsTriggeredBy defines parameters for ListTenantRuns.
 type ListTenantRunsParamsTriggeredBy string
 
+// FinishAdminLoginParams defines parameters for FinishAdminLogin.
+type FinishAdminLoginParams struct {
+	Code  *string `form:"code,omitempty" json:"code,omitempty"`
+	State *string `form:"state,omitempty" json:"state,omitempty"`
+}
+
+// StartAdminLoginParams defines parameters for StartAdminLogin.
+type StartAdminLoginParams struct {
+	// Return Optional same-origin admin path to land on after a successful login (validated server-side; falls back to /tenants).
+	Return *string `form:"return,omitempty" json:"return,omitempty"`
+}
+
 // FinishTenantLoginParams defines parameters for FinishTenantLogin.
 type FinishTenantLoginParams struct {
 	Code  *string `form:"code,omitempty" json:"code,omitempty"`

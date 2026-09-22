@@ -1,8 +1,22 @@
 /** @type {import('next').NextConfig} */
+
+// BOOP-279 D4: same-origin proxy. /api/* and /auth/* are
+// rewritten to the receiver so the boop_admin_session cookie
+// is same-origin for both the middleware (which verifies it)
+// and the browser fetches (which ride it). Prod keeps one
+// origin behind Traefik; local dev points BOOP_API_PROXY_URL
+// at the receiver (default :8080).
+const receiverURL = process.env.BOOP_API_PROXY_URL ?? "http://localhost:8080";
+
 const nextConfig = {
-  // Deployable bundle: node apps/web-admin/.next/standalone/apps/web-admin/server.js (BOOP-277 D5).
   output: "standalone",
-  transpilePackages: ["@boop/ui"],
+  transpilePackages: ["@boop/ui", "@boop/api-client"],
+  async rewrites() {
+    return [
+      { source: "/api/:path*", destination: `${receiverURL}/api/:path*` },
+      { source: "/auth/:path*", destination: `${receiverURL}/auth/:path*` },
+    ];
+  },
 };
 
 export default nextConfig;

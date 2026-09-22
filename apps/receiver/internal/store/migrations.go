@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 15
+const currentSchemaVersion = 16
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -643,6 +643,45 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v15: write user_version: %w", err)
 		}
 		v = 15
+	}
+	// v16 (BOOP-279) creates the `platform_admins` table: the
+	// store-backed allow list the admin SSO flow (BOOP-279a)
+	// checks a caller against before minting a
+	// boop_admin_session JWT.
+	//
+	//   oidc_sub TEXT PRIMARY KEY — the IdP subject claim.
+	//       The authoritative key: emails rotate, subs do
+	//       not.
+	//   email TEXT — the verified email at add time. The
+	//       callback matches "sub OR verified email" so an
+	//       operator can seed an admin by email before the
+	//       first login (the row's sub is filled on upsert
+	//       at first successful login... no — the row keyed
+	//       by oidc_sub means an email-seeded row has a
+	//       placeholder sub; the callback's lookup runs
+	//       "sub = ? OR (email != '' AND email = ?)" so the
+	//       email row matches, and 287e's admin-management
+	//       endpoints keep the table current).
+	//   display_name TEXT — the IdP profile name at add /
+	//       login time.
+	//   added_at / added_by — audit stamping for "who got
+	//       platform admin, when, by whose instruction".
+	//       Until 287e manages the table these stay
+	//       SQL-seeded (docs/operations.md documents the
+	//       step).
+	//
+	// BOOP-251d's BOOP_PLATFORM_ADMIN_IDS env list stays the
+	// claim-stamp source for the tenant boop_session JWTs;
+	// this table is the admin-SSO surface's source of truth.
+	// Precedence is documented in docs/secrets.md.
+	if v < 16 {
+		if err := migrateV16(ctx, db); err != nil {
+			return fmt.Errorf("migration v16: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 16); err != nil {
+			return fmt.Errorf("migration v16: write user_version: %w", err)
+		}
+		v = 16
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1458,6 +1497,22 @@ func migrateV15(ctx context.Context, db *sql.DB) error {
 	// the dashboard's "runs I asked for" page is one
 	// B-tree descent per query.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tracked_prs_tenant_triggered ON tracked_prs(tenant_id, triggered_by_user_id, last_seen_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV16 (BOOP-279) creates the platform_admins table.
+// See the v16 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV16(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v16")
+	m.createTable(`CREATE TABLE IF NOT EXISTS platform_admins (
+			oidc_sub     TEXT PRIMARY KEY,
+			email        TEXT NOT NULL DEFAULT '',
+			display_name TEXT NOT NULL DEFAULT '',
+			added_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			added_by     TEXT NOT NULL DEFAULT ''
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_platform_admins_email ON platform_admins(email)`)
 	return m.migrationError()
 }
 

@@ -1,20 +1,33 @@
-import type { components } from "@boop/api-client";
+import { listAdminTenants } from "@boop/api-client/admin";
+import { adminApi } from "../../lib/admin-api";
+import { TenantsTable } from "./tenants-table";
 
-// D8: type-only import proves the @boop/api-client workspace link compiles
-// before any runtime fetch lands (BOOP-279).
-type AdminTenants = components["schemas"]["AdminTenantListResponse"];
-export type { AdminTenants };
+// BOOP-279c: the tenants list. Server component over
+// GET /api/admin/tenants (the middleware has already proven
+// the boop_admin_session cookie; the fetch forwards it to
+// the receiver). Rows link through to /tenants/[id] (the
+// BOOP-286 detail page); filters + bulk actions land with
+// BOOP-287.
 
-export default function Page() {
-  const _t: AdminTenants["tenants"][number] | null = null;
-  void _t;
+export const dynamic = "force-dynamic";
+
+export default async function TenantsPage() {
+  let tenants: Awaited<ReturnType<typeof listAdminTenants>>["tenants"] = [];
+  let error: string | null = null;
+  try {
+    const page = await listAdminTenants(adminApi());
+    tenants = page.tenants ?? [];
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+  }
   return (
     <div style={{ padding: "1rem" }}>
-      <h1>Tenants</h1>
-      <p>
-        Route shell placeholder — real tenant list (AdminTenantListResponse)
-        lands in BOOP-287.
-      </p>
+      <h1 style={{ marginTop: 0 }}>Tenants</h1>
+      {error ? (
+        <p style={{ color: "var(--boop-accent-bad)" }}>Failed to load tenants: {error}</p>
+      ) : (
+        <TenantsTable tenants={tenants} />
+      )}
     </div>
   );
 }

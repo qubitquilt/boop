@@ -104,6 +104,58 @@ paths:
           content:
             text/plain:
               schema: { type: string }
+  /auth/admin/login:
+    get:
+      tags: [auth]
+      operationId: startAdminLogin
+      summary: Start the platform-admin OIDC SSO flow (BOOP-279a). Redirects to the configured IdP's authorize endpoint; the callback is GET below.
+      security: []
+      parameters:
+        - name: return
+          in: query
+          required: false
+          description: Optional same-origin admin path to land on after a successful login (validated server-side; falls back to /tenants).
+          schema: { type: string }
+      responses:
+        "2XX":
+          description: Redirect to the IdP authorize URL with the state + nonce cookies seeded (or 503 when admin SSO is unconfigured).
+        "400":
+          description: The optional return parameter is present but not a safe same-origin admin path.
+          content:
+            text/plain:
+              schema: { type: string }
+        "503":
+          description: Admin SSO not configured (BOOP_ADMIN_OIDC_ISSUER / client id unset).
+          content:
+            text/plain:
+              schema: { type: string }
+  /auth/admin/callback:
+    get:
+      tags: [auth]
+      operationId: finishAdminLogin
+      summary: OIDC callback; exchanges the code, verifies the ID token (signature, audience, nonce), looks up the caller in platform_admins (subject OR verified email), and issues the boop_admin_session cookie. A verified caller with no platform_admins row gets the 403 page — the non-admin path never reaches the admin UI.
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+      responses:
+        "2XX":
+          description: Redirect to the admin UI landing (the ?return= path or /tenants) with the boop_admin_session cookie set.
+        "400":
+          description: Invalid state or missing code/nonce.
+          content:
+            text/plain:
+              schema: { type: string }
+        "403":
+          description: The verified identity has no platform_admins row (rendered HTML page).
+          content:
+            text/html:
+              schema: { type: string }
+        "502":
+          description: The OIDC token exchange or ID-token verification failed.
+          content:
+            text/plain:
+              schema: { type: string }
   /api/me:
     get:
       tags: [auth]

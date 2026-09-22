@@ -99,6 +99,34 @@ type Config struct {
 	// callback URL registered on the per-tenant App, so a
 	// stable value here is the operator-friendly path.
 	PublicBaseURL string
+
+	// AdminSessions is the BOOP-279a platform-admin session
+	// manager — a SECOND SessionManager instance signed with
+	// BOOP_ADMIN_SESSION_JWT_SECRET. Distinct instance (not
+	// just a distinct cookie) so the tenant and admin
+	// secrets and revocation lists never mix. Nil disables
+	// the admin surface: RequireSession falls back to
+	// nothing and the SSO routes 503.
+	AdminSessions *SessionManager
+
+	// BOOP-279a OIDC IdP coordinates (BOOP_ADMIN_OIDC_*).
+	// Issuer + client id are required for the flow to run;
+	// the secret may be empty for IdPs that do not use one
+	// (public clients). Unset issuer = admin SSO disabled
+	// (the login route 503s; everything else boots).
+	AdminOIDCIssuer       string
+	AdminOIDCClientID     string
+	AdminOIDCClientSecret string
+
+	// AdminUIURL is the admin UI origin
+	// (BOOP_ADMIN_UI_URL); a successful admin login 302s to
+	// <AdminUIURL>/tenants. Empty keeps the redirect
+	// same-origin (/tenants) — the same-origin proxy shape
+	// (BOOP-279d).
+	AdminUIURL string
+
+	// AdminOIDCClient overrides the IdP client. Test-only.
+	AdminOIDCClient adminOIDCAPI
 }
 
 // Handler serves the auth routes. main.go builds one and

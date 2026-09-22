@@ -26,6 +26,7 @@ apps/receiver/
 ├── internal/
 │   ├── auth/                     # BOOP-250: OAuth login/callback, session JWTs, RBAC middleware
 │   │   ├── oauth.go              # login + callback, CSRF nonce, boop_session cookie
+│   │   ├── admin.go              # BOOP-279: admin OIDC SSO (login/callback/logout), boop_admin_session cookie
 │   │   ├── session.go            # HS256 mint/verify, 24h TTL, refresh-on-use <6h, jti revocation
 │   │   ├── logout.go             # POST /auth/logout
 │   │   └── middleware.go         # RequireSession / RequireTenantRole / RequirePlatformAdmin
@@ -35,7 +36,7 @@ apps/receiver/
 │   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
 │   ├── dashboard/                # operator HTML dashboard (/dashboard/*, token-gated)
 │   ├── store/                    # SQLite data layer (schema v15, 18 tables)
-│   │   ├── migrations.go         # v1..v15 DDL
+│   │   ├── migrations.go         # v1..v16 DDL
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
 │   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
 │   │   ├── tokens.go, feedback.go, reports.go, tracked_prs.go, retention.go, backup.go …
@@ -74,6 +75,8 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Health | GET | `/metrics` | Prometheus metrics. |
 | Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. |
 | Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
+| Auth (BOOP-279) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin OIDC SSO; callback verifies the ID token (nonce), matches a `platform_admins` row (subject OR verified email), issues the `boop_admin_session` cookie, and 302s to the admin UI. A verified non-admin gets a receiver-rendered 403 page. |
+| Auth (BOOP-279) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
 | Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims (`/api/me`); live store memberships behind a 60s cache on `/api/me/tenants` (BOOP-328 landed — `RequireTenantRole` additionally re-resolves per route). |
 | Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
 | Admin (BOOP-251/275) | GET | `/api/admin/metrics[/series|/by-tenant]`, `/api/admin/audit`, `/api/admin/billing`, `/api/admin/tenants` | Platform-admin gated (275: KPI block, time series, by-tenant leaderboard, bulk audit read, billing overview w/ stubbed Stripe, filtered tenant list). |
@@ -542,6 +545,20 @@ issues the `boop_session` cookie (24h HS256 JWT,
 <6h remaining are refreshed on use (new jti, same cookie). The
 `installation` flow's setup header and the OAuth callback mint through
 the same session manager.
+
+**Admin SSO (BOOP-279a).** `GET /auth/admin/login` +
+`/auth/admin/callback` run the platform-admin OIDC flow against the
+configured IdP (`BOOP_ADMIN_OIDC_ISSUER` + client id/secret): state +
+nonce cookies, go-oidc ID-token verification, and a
+`platform_admins` lookup by subject or verified email before the
+`boop_admin_session` cookie is minted (`MintAdminSession` — a second
+session manager signed with `BOOP_ADMIN_SESSION_JWT_SECRET`). A
+verified identity with no `platform_admins` row gets a receiver-side
+403 page; the non-admin path never reaches the admin UI.
+`RequireSession` falls back to the admin cookie for the `/api/admin/*`
+gate (claims: `sub`, `platform_admin: true`, `exp`, `jti`; no
+refresh-on-use — 24h fixed window). Audit actors from admin sessions
+carry the `oidc:` prefix (`github:` for tenant sessions).
 
 ## RBAC middleware (BOOP-251)
 

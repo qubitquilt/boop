@@ -209,6 +209,36 @@ func (m *SessionManager) Mint(tenantID string, userID int64, role store.Role) (s
 // claims' flag is never trusted, so demotion propagates at
 // refresh time.
 func (m *SessionManager) Sign(claims *SessionClaims) (string, error) {
+	return m.sign(claims, true)
+}
+
+// MintAdminSession issues a 24h HS256 JWT for the admin SSO
+// flow (BOOP-279a). The caller sub is the IdP's subject —
+// rarely a GitHub user id — so the platform_admin claim is
+// stamped unconditionally instead of recomputed from the
+// BOOP_PLATFORM_ADMIN_IDS allow list: the mint only happens
+// after the callback has matched a platform_admins row, and
+// the recomputation would strip the claim for every
+// non-numeric subject. The token travels in the distinct
+// boop_admin_session cookie (SetAdminCookie), signed with
+// BOOP_ADMIN_SESSION_JWT_SECRET — a separate manager
+// instance from the tenant one, so the two secrets and the
+// two revocation lists never mix.
+func (m *SessionManager) MintAdminSession(sub string) (string, error) {
+	if sub == "" {
+		return "", errors.New("auth: mint admin session jwt: empty subject")
+	}
+	claims := SessionClaims{PlatformAdmin: true}
+	claims.Subject = sub
+	return m.sign(&claims, false)
+}
+
+// sign is the shared token builder. stampFromAllowList is
+// the tenant-session behaviour (recompute platform_admin
+// from the env allow list); the admin mint passes false to
+// keep the claim the caller set. Kept unexported so the two
+// call shapes stay explicit at every use site.
+func (m *SessionManager) sign(claims *SessionClaims, stampFromAllowList bool) (string, error) {
 	if m == nil || len(m.secret) == 0 {
 		return "", errors.New("auth: sign session jwt: BOOP_SESSION_JWT_SECRET is unset")
 	}
@@ -220,10 +250,12 @@ func (m *SessionManager) Sign(claims *SessionClaims) (string, error) {
 	claims.IssuedAt = jwt.NewNumericDate(now)
 	claims.ExpiresAt = jwt.NewNumericDate(now.Add(SessionJWTTTL))
 	claims.ID = jti
-	if uid, err := strconv.ParseInt(claims.Subject, 10, 64); err == nil {
-		claims.PlatformAdmin = m.isPlatformAdmin(uid)
-	} else {
-		claims.PlatformAdmin = false
+	if stampFromAllowList {
+		if uid, err := strconv.ParseInt(claims.Subject, 10, 64); err == nil {
+			claims.PlatformAdmin = m.isPlatformAdmin(uid)
+		} else {
+			claims.PlatformAdmin = false
+		}
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, *claims)
 	signed, err := tok.SignedString(m.secret)

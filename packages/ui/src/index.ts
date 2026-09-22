@@ -6,3 +6,5 @@ export * from "./secret-input";
 export * from "./time-range-picker";
 export * from "./role-gate";
 export * from "./feedback-form";
+export * from "./data-table";
+export * from "./csv";

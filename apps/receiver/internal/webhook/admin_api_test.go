@@ -50,7 +50,28 @@ func newAdminAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	}); err != nil {
 		t.Fatalf("seed membership: %v", err)
 	}
-	base := time.Now().UTC().Add(-2 * time.Hour)
+	// Anchor the seeds to a point that is inside TODAY
+	// (UTC) no matter what wall-clock hour the test runs
+	// at: "now - 2h" crosses UTC midnight when the suite
+	// runs between 00:00 and 02:00, which demoted one of
+	// the two runs to yesterday and flipped the
+	// runs_today assertion (seen 2026-09-22, 02:03 UTC).
+	// The audit timestamps ride the same anchor so their
+	// ordering (occurred_at desc) stays intact.
+	now := time.Now().UTC()
+	todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	base := todayMidnight.Add(8 * time.Hour)
+	if base.After(now) {
+		// The suite is running within the first 8 hours
+		// of the UTC day: step back to 03:00 UTC, which
+		// is inside today and comfortably in the past
+		// unless the suite starts before 03:00 — in that
+		// corner the clock itself provides the past.
+		base = todayMidnight.Add(3 * time.Hour)
+		if base.After(now) {
+			base = now.Add(-time.Minute)
+		}
+	}
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: "boop-acme-boop-1-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 1,
 		CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1, InstallationID: 1,

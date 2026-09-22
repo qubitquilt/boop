@@ -236,6 +236,36 @@ func main() {
 	}
 	cfg.Sessions = sessions
 
+	// BOOP-279a: the platform-admin SSO layer. The admin
+	// session secret is its own HS256 key (BOOP_ADMIN_SESSION_JWT_SECRET)
+	// so a tenant-session rotation never touches admin
+	// sessions and vice versa. The session manager exists
+	// whenever the secret is set — the RequireSession fallback
+	// (the admin UI's data path) needs only the signer — while
+	// the OIDC login route additionally needs the issuer.
+	// An issuer without a signing secret is a boot error; the
+	// reverse (secret without issuer) disables just the login
+	// route, which 503s.
+	adminOIDCIssuer := os.Getenv("BOOP_ADMIN_OIDC_ISSUER")
+	var adminSessions *auth.SessionManager
+	if adminSecret := os.Getenv("BOOP_ADMIN_SESSION_JWT_SECRET"); adminSecret != "" {
+		adminSessions, err = auth.NewSessionManager(adminSecret)
+		if err != nil {
+			logger.Error("init admin session manager", "err", err)
+			os.Exit(1)
+		}
+		if adminOIDCIssuer != "" {
+			logger.Info("admin SSO enabled", "issuer", adminOIDCIssuer, "client_id_set", os.Getenv("BOOP_ADMIN_OIDC_CLIENT_ID") != "")
+		} else {
+			logger.Info("admin session gate enabled; admin SSO login disabled (BOOP_ADMIN_OIDC_ISSUER unset, BOOP-279a)")
+		}
+	} else if adminOIDCIssuer != "" {
+		logger.Error("BOOP_ADMIN_SESSION_JWT_SECRET is required when BOOP_ADMIN_OIDC_ISSUER is set (BOOP-279a)")
+		os.Exit(1)
+	} else {
+		logger.Info("admin SSO disabled (BOOP_ADMIN_SESSION_JWT_SECRET unset, BOOP-279a)")
+	}
+
 	// BOOP-212: KMS provider. The webhook handler refuses
 	// to start without one; the noop provider is the dev /
 	// CI default and the only supported value today. A
@@ -369,6 +399,15 @@ func main() {
 		Store:         h.Store(),
 		KMS:           kmsProvider,
 		PublicBaseURL: os.Getenv("PUBLIC_API_URL"),
+		// BOOP-279a: the platform-admin SSO flow + its
+		// session manager. All four values may be empty —
+		// the admin surface then 503s instead of booting
+		// hot.
+		AdminSessions:         adminSessions,
+		AdminOIDCIssuer:       adminOIDCIssuer,
+		AdminOIDCClientID:     os.Getenv("BOOP_ADMIN_OIDC_CLIENT_ID"),
+		AdminOIDCClientSecret: os.Getenv("BOOP_ADMIN_OIDC_CLIENT_SECRET"),
+		AdminUIURL:            os.Getenv("BOOP_ADMIN_UI_URL"),
 	}, logger)
 	if err != nil {
 		logger.Error("init auth handler", "err", err)
@@ -377,6 +416,13 @@ func main() {
 	mux.HandleFunc("GET /auth/tenant/{slug}/login", authHandler.Login)
 	mux.HandleFunc("GET /auth/tenant/{slug}/callback", authHandler.Callback)
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
+	// BOOP-279a: the admin SSO flow. The login + callback
+	// paths are the ones the admin UI's /login button and
+	// the IdP both hit (through the web app's same-origin
+	// proxy); the logout is the admin nav's POST target.
+	mux.HandleFunc("GET /auth/admin/login", authHandler.AdminLogin)
+	mux.HandleFunc("GET /auth/admin/callback", authHandler.AdminCallback)
+	mux.HandleFunc("POST /auth/admin/logout", authHandler.AdminLogout)
 	mux.HandleFunc("GET /api/me", enforceJSONAccept(authHandler.RequireSession(authHandler.Me)))
 	mux.HandleFunc("GET /api/me/tenants", enforceJSONAccept(authHandler.RequireSession(authHandler.MeTenants)))
 	// BOOP-251: the RBAC-gated tenant + admin API surface.
