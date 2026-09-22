@@ -41,13 +41,14 @@ const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", 
 
 const TABS = ["summary", "findings", "telemetry", "artifacts", "feedback", "history"] as const;
 
-export default async function RunDetailPage({
-  params,
-  searchParams,
-}: {
-  params: { slug: string; id: string };
-  searchParams: { tab?: string };
-}) {
+export default async function RunDetailPage(
+  props: {
+    params: Promise<{ slug: string; id: string }>;
+    searchParams: Promise<{ tab?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const slug = decodeURIComponent(params.slug);
   const runID = decodeURIComponent(params.id);
   const tab = TABS.includes((searchParams.tab ?? "summary") as (typeof TABS)[number])

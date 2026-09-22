@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { customSkillsSchema, type CustomSkillsDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
@@ -51,7 +51,8 @@ const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)
 
 type Skill = { id: string; title: string };
 
-export default function SkillsSettingsPage({ params }: { params: { slug: string } }) {
+export default function SkillsSettingsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [catalog, setCatalog] = useState<Skill[]>([]);
   const [enabled, setEnabled] = useState<Set<string>>(new Set());

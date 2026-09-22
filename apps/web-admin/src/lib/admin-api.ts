@@ -12,7 +12,7 @@ import { createAdminApi } from "@boop/api-client/admin";
 export const receiverOrigin =
   process.env.BOOP_API_PROXY_URL ?? "http://localhost:8080";
 
-export function adminApi() {
-  const cookie = headers().get("cookie") ?? "";
+export async function adminApi() {
+  const cookie = (await headers()).get("cookie") ?? "";
   return createAdminApi({ baseUrl: receiverOrigin, cookie });
 }

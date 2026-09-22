@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import { SecretInput } from "@boop/ui";
 import type { TenantAuditResponse, TenantSecretStamp } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
@@ -36,7 +36,8 @@ function randomKeySuggestion(): string {
   return `sk-or-v1-${hex}`;
 }
 
-export default function SecretsSettingsPage({ params }: { params: { slug: string } }) {
+export default function SecretsSettingsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [stamps, setStamps] = useState<TenantSecretStamp[]>([]);
   const [audit, setAudit] = useState<TenantAuditResponse["events"]>([]);

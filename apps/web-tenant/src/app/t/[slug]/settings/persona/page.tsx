@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { ConfigForm } from "@boop/ui";
 import { personaSchema, type PersonaDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
@@ -34,7 +34,8 @@ The worker used to process peeked jobs serially; the Promise.all rewrite paralle
 — ${doc.signature || doc.name}`;
 }
 
-export default function PersonaSettingsPage({ params }: { params: { slug: string } }) {
+export default function PersonaSettingsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [value, setValue] = useState<PersonaDoc>({ name: "Boop", voice: "", signature: "", vocabulary: [], sample_lines: {} });
   const [serverError, setServerError] = useState<{ field: string; message: string } | null>(null);

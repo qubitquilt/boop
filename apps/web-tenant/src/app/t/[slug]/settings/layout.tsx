@@ -43,13 +43,18 @@ const SECTIONS = [
   ["members", "Members"],
 ] as const;
 
-export default async function SettingsLayout({
-  children,
-  params,
-}: {
-  children: ReactNode;
-  params: { slug: string };
-}) {
+export default async function SettingsLayout(
+  props: {
+    children: ReactNode;
+    params: Promise<{ slug: string }>;
+  }
+) {
+  const params = await props.params;
+
+  const {
+    children
+  } = props;
+
   const slug = decodeURIComponent(params.slug);
   // serverGetTyped never disagrees silently: 200 answers the
   // live role, 401/403 is an auth-level "not this caller"

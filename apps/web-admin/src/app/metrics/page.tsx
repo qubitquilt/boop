@@ -22,7 +22,7 @@ type AdminModelMixResponse = {
 };
 
 export default async function MetricsPage() {
-  const api = adminApi();
+  const api = await adminApi();
   let kpis: KpiBlock | null = null;
   let series: TimeSeriesResponse | null = null;
   let byTenant: ByTenantResponse | null = null;

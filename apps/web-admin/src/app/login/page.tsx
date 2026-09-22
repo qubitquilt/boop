@@ -5,11 +5,12 @@
 // IdP. The ?return= path the middleware attached rides
 // through so the admin lands where they started.
 
-export default function LoginPage({
-  searchParams,
-}: {
-  searchParams?: { return?: string };
-}) {
+export default async function LoginPage(
+  props: {
+    searchParams?: Promise<{ return?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   // Only same-origin admin paths are forwarded; anything
   // else the receiver's own validation would reject, so the
   // page just drops it and lets the receiver default.

@@ -9,11 +9,12 @@ import { TenantDetail } from "./tenant-detail";
 
 export const dynamic = "force-dynamic";
 
-export default async function TenantDetailPage({ params }: { params: { id: string } }) {
+export default async function TenantDetailPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   let summary: TenantSummary | null = null;
   let error: string | null = null;
   try {
-    summary = await getAdminTenantSummary(adminApi(), params.id);
+    summary = await getAdminTenantSummary(await adminApi(), params.id);
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
   }

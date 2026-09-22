@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import Link from "next/link";
 import { RunStatusBadge } from "@boop/ui";
 import type { RunStatus, TenantRun, TenantRunsResponse } from "@boop/api-client/tenant";
@@ -31,7 +31,8 @@ const label: React.CSSProperties = { display: "inline-flex", gap: "0.35rem", ali
 
 const STATUSES: (RunStatus | "")[] = ["", "pending", "running", "succeeded", "failed"];
 
-export default function TenantRunsPage({ params }: { params: { slug: string } }) {
+export default function TenantRunsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [repo, setRepo] = useState("");
   const [status, setStatus] = useState<RunStatus | "">("");

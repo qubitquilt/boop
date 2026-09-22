@@ -15,7 +15,7 @@ export default async function SecretRotationPage() {
   let secrets: SecretRotationEntry[] = [];
   let error: string | null = null;
   try {
-    const data = await adminApi().adminSecretRotation();
+    const data = await (await adminApi()).adminSecretRotation();
     secrets = data.secrets ?? [];
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);

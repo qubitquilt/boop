@@ -49,13 +49,18 @@ async function resolveRole(slug: string): Promise<string | null> {
   throw new Error(`membership check failed with status ${status}`);
 }
 
-export default async function TenantLayout({
-  children,
-  params,
-}: {
-  children: ReactNode;
-  params: { slug: string };
-}) {
+export default async function TenantLayout(
+  props: {
+    children: ReactNode;
+    params: Promise<{ slug: string }>;
+  }
+) {
+  const params = await props.params;
+
+  const {
+    children
+  } = props;
+
   const slug = decodeURIComponent(params.slug);
   let summary: TenantSummary | null = null;
   let role: string | null = null;
