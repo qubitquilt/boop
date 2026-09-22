@@ -14,6 +14,18 @@ const (
 	BoopSessionScopes = "boopSession.Scopes"
 )
 
+// Defines values for AdminTenantMembersResponseMembersRole.
+const (
+	AdminTenantMembersResponseMembersRoleAdmin  AdminTenantMembersResponseMembersRole = "admin"
+	AdminTenantMembersResponseMembersRoleMember AdminTenantMembersResponseMembersRole = "member"
+)
+
+// Defines values for AdminTenantReposResponseReposOnboardingState.
+const (
+	AdminTenantReposResponseReposOnboardingStateProvisioning AdminTenantReposResponseReposOnboardingState = "provisioning"
+	AdminTenantReposResponseReposOnboardingStateReady        AdminTenantReposResponseReposOnboardingState = "ready"
+)
+
 // Defines values for ArtifactKind.
 const (
 	ArtifactKindDiff           ArtifactKind = "diff"
@@ -60,8 +72,8 @@ const (
 
 // Defines values for OnboardTenantRepoResponseOnboardingState.
 const (
-	Provisioning OnboardTenantRepoResponseOnboardingState = "provisioning"
-	Ready        OnboardTenantRepoResponseOnboardingState = "ready"
+	OnboardTenantRepoResponseOnboardingStateProvisioning OnboardTenantRepoResponseOnboardingState = "provisioning"
+	OnboardTenantRepoResponseOnboardingStateReady        OnboardTenantRepoResponseOnboardingState = "ready"
 )
 
 // Defines values for ReviewFeedbackCategory.
@@ -83,8 +95,8 @@ const (
 
 // Defines values for SessionTenantClaimRole.
 const (
-	Admin  SessionTenantClaimRole = "admin"
-	Member SessionTenantClaimRole = "member"
+	SessionTenantClaimRoleAdmin  SessionTenantClaimRole = "admin"
+	SessionTenantClaimRoleMember SessionTenantClaimRole = "member"
 )
 
 // Defines values for TenantConfigField.
@@ -124,6 +136,14 @@ const (
 	Runs   GetPlatformByTenantParamsSort = "runs"
 )
 
+// Defines values for GetAdminTenantReportParamsDimension.
+const (
+	GetAdminTenantReportParamsDimensionByModel GetAdminTenantReportParamsDimension = "by-model"
+	GetAdminTenantReportParamsDimensionByRepo  GetAdminTenantReportParamsDimension = "by-repo"
+	GetAdminTenantReportParamsDimensionBySkill GetAdminTenantReportParamsDimension = "by-skill"
+	GetAdminTenantReportParamsDimensionByUser  GetAdminTenantReportParamsDimension = "by-user"
+)
+
 // Defines values for ListTenantPRsParamsMine.
 const (
 	ListTenantPRsParamsMineN1   ListTenantPRsParamsMine = "1"
@@ -138,10 +158,10 @@ const (
 
 // Defines values for GetTenantReportParamsDimension.
 const (
-	ByModel GetTenantReportParamsDimension = "by-model"
-	ByRepo  GetTenantReportParamsDimension = "by-repo"
-	BySkill GetTenantReportParamsDimension = "by-skill"
-	ByUser  GetTenantReportParamsDimension = "by-user"
+	GetTenantReportParamsDimensionByModel GetTenantReportParamsDimension = "by-model"
+	GetTenantReportParamsDimensionByRepo  GetTenantReportParamsDimension = "by-repo"
+	GetTenantReportParamsDimensionBySkill GetTenantReportParamsDimension = "by-skill"
+	GetTenantReportParamsDimensionByUser  GetTenantReportParamsDimension = "by-user"
 )
 
 // Defines values for ListTenantRunsParamsMine.
@@ -179,6 +199,45 @@ type AdminTenantListResponse struct {
 	NextCursor *string            `json:"next_cursor,omitempty"`
 	Tenants    []AdminTenantEntry `json:"tenants"`
 }
+
+// AdminTenantMembersResponse defines model for AdminTenantMembersResponse.
+type AdminTenantMembersResponse struct {
+	Members []struct {
+		AvatarUrl   *string                               `json:"avatar_url,omitempty"`
+		CreatedAt   *time.Time                            `json:"created_at,omitempty"`
+		GithubLogin string                                `json:"github_login"`
+		LastSeenAt  *time.Time                            `json:"last_seen_at,omitempty"`
+		Role        AdminTenantMembersResponseMembersRole `json:"role"`
+		UserId      int64                                 `json:"user_id"`
+	} `json:"members"`
+}
+
+// AdminTenantMembersResponseMembersRole defines model for AdminTenantMembersResponse.Members.Role.
+type AdminTenantMembersResponseMembersRole string
+
+// AdminTenantOffboardResponse defines model for AdminTenantOffboardResponse.
+type AdminTenantOffboardResponse struct {
+	DeletedCrs    []string `json:"deleted_crs"`
+	DeletedLeases []string `json:"deleted_leases"`
+	DeletedPvcs   []string `json:"deleted_pvcs"`
+	Offboarded    bool     `json:"offboarded"`
+	TenantId      string   `json:"tenant_id"`
+}
+
+// AdminTenantReposResponse defines model for AdminTenantReposResponse.
+type AdminTenantReposResponse struct {
+	Repos []struct {
+		DefaultBranch   *string                                      `json:"default_branch,omitempty"`
+		LeaseName       string                                       `json:"lease_name"`
+		Name            string                                       `json:"name"`
+		OnboardingState AdminTenantReposResponseReposOnboardingState `json:"onboarding_state"`
+		Owner           string                                       `json:"owner"`
+		PvcName         string                                       `json:"pvc_name"`
+	} `json:"repos"`
+}
+
+// AdminTenantReposResponseReposOnboardingState defines model for AdminTenantReposResponse.Repos.OnboardingState.
+type AdminTenantReposResponseReposOnboardingState string
 
 // ArtifactDownload defines model for ArtifactDownload.
 type ArtifactDownload struct {
@@ -655,6 +714,26 @@ type GetPlatformSeriesParams struct {
 // ListAdminTenantsParams defines parameters for ListAdminTenants.
 type ListAdminTenantsParams struct {
 	Q      *string `form:"q,omitempty" json:"q,omitempty"`
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAdminTenantAuditParams defines parameters for ListAdminTenantAudit.
+type ListAdminTenantAuditParams struct {
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAdminTenantPRsParams defines parameters for ListAdminTenantPRs.
+type ListAdminTenantPRsParams struct {
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// GetAdminTenantReportParamsDimension defines parameters for GetAdminTenantReport.
+type GetAdminTenantReportParamsDimension string
+
+// ListAdminTenantRunsParams defines parameters for ListAdminTenantRuns.
+type ListAdminTenantRunsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }

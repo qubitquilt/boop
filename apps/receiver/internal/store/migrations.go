@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 16
+const currentSchemaVersion = 17
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -682,6 +682,35 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v16: write user_version: %w", err)
 		}
 		v = 16
+	}
+	// v17 (BOOP-286) marks tenant offboarding on the tenants
+	// row. The offboard endpoint (DELETE /api/admin/tenants/{id})
+	// removes the tenant's IngressRoute CR + repo PVCs/Leases
+	// and stamps these columns instead of deleting the row:
+	//
+	//   offboarded_at — nullable RFC3339Nano UTC; NULL means
+	//       the tenant is live. Non-NULL: webhooks ack
+	//       "ignored / tenant offboarded" (202 — a non-2xx
+	//       would make GitHub retry against a dead tenant),
+	//       the tenants list renders the offboarded state,
+	//       and the row's history (runs, audit) survives for
+	//       the operator.
+	//   offboarded_by — the actor (session actor string)
+	//       that stamped it; pairs with the
+	//       `tenant.offboard` audit row.
+	//
+	// The row is NOT deleted: the FK-cascade columns declared
+	// on the referencing tables never fire (SQLite's foreign
+	// keys pragma stays off), and retention should keep
+	// deciding when history dies — not offboarding.
+	if v < 17 {
+		if err := migrateV17(ctx, db); err != nil {
+			return fmt.Errorf("migration v17: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 17); err != nil {
+			return fmt.Errorf("migration v17: write user_version: %w", err)
+		}
+		v = 17
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1513,6 +1542,16 @@ func migrateV16(ctx context.Context, db *sql.DB) error {
 			added_by     TEXT NOT NULL DEFAULT ''
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_platform_admins_email ON platform_admins(email)`)
+	return m.migrationError()
+}
+
+// migrateV17 (BOOP-286) adds the offboarding stamp to the
+// tenants table. See the v17 block in applyMigrations for
+// the rationale.
+func migrateV17(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v17")
+	m.addColumn("tenants", "offboarded_at", "TEXT")
+	m.addColumn("tenants", "offboarded_by", "TEXT NOT NULL DEFAULT ''")
 	return m.migrationError()
 }
 

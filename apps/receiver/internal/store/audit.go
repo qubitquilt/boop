@@ -162,6 +162,22 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 // action (exact), target_id (exact), from/to
 // (occurred_at bounds).
 func (s *Store) ListAuditEventsForTenant(ctx context.Context, tenantID string, f ListAuditEventsFilter, cursor string, limit int) ([]AuditEvent, string, error) {
+	return s.listAuditEventsForTenant(ctx, tenantID, f, cursor, limit, false)
+}
+
+// ListAuditEventsForTenantAdmin is the BOOP-286 admin-mirror
+// read: the same query, widened to also include events
+// TARGETING the tenant regardless of actor — the admin
+// surface's config overrides (actor oidc:…) and pause /
+// offboard rows are about the tenant but not BY a member, and
+// the tenant-detail audit tab must see them.
+func (s *Store) ListAuditEventsForTenantAdmin(ctx context.Context, tenantID string, f ListAuditEventsFilter, cursor string, limit int) ([]AuditEvent, string, error) {
+	return s.listAuditEventsForTenant(ctx, tenantID, f, cursor, limit, true)
+}
+
+// listAuditEventsForTenant is the shared body; includeTargets
+// widens the actor filter with `OR target_id = ?`.
+func (s *Store) listAuditEventsForTenant(ctx context.Context, tenantID string, f ListAuditEventsFilter, cursor string, limit int, includeTargets bool) ([]AuditEvent, string, error) {
 	if tenantID == "" {
 		return nil, "", errors.New("store: ListAuditEventsForTenant: empty tenant_id")
 	}
@@ -177,19 +193,31 @@ func (s *Store) ListAuditEventsForTenant(ctx context.Context, tenantID string, f
 		return nil, "", fmt.Errorf("store: list audit events for tenant members: %w", err)
 	}
 
-	// A tenant with zero members returns no events.
-	if len(memberIDs) == 0 {
+	// A tenant with zero members returns no events (unless
+	// the admin widening is on — an override-targeted row
+	// needs no member).
+	if len(memberIDs) == 0 && !includeTargets {
 		return nil, "", nil
 	}
 
 	conds := []string{}
 	args := []any{}
-	placeholders := make([]string, len(memberIDs))
-	for i, id := range memberIDs {
-		placeholders[i] = "?"
-		args = append(args, "github:"+strconv.FormatInt(id, 10))
+	if len(memberIDs) > 0 {
+		placeholders := make([]string, len(memberIDs))
+		for i, id := range memberIDs {
+			placeholders[i] = "?"
+			args = append(args, "github:"+strconv.FormatInt(id, 10))
+		}
+		actorCond := "actor IN (" + strings.Join(placeholders, ",") + ")"
+		if includeTargets {
+			actorCond = "(" + actorCond + " OR target_id = ?)"
+			args = append(args, tenantID)
+		}
+		conds = append(conds, actorCond)
+	} else {
+		conds = append(conds, "target_id = ?")
+		args = append(args, tenantID)
 	}
-	conds = append(conds, "actor IN ("+strings.Join(placeholders, ",")+")")
 	if f.Actor != "" {
 		conds = append(conds, "actor LIKE ?")
 		args = append(args, "%"+f.Actor+"%")

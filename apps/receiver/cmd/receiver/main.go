@@ -492,6 +492,39 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantPause))))
 	mux.HandleFunc("POST /api/admin/tenants/{id}/resume", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantResume))))
+	// BOOP-286: the tenant-detail mirrors. The runs / PRs /
+	// reports / audit / KPIs tabs reuse the tenant handlers
+	// verbatim — the admin session has no tenant membership,
+	// so the same handler code mounts behind
+	// RequirePlatformAdmin instead of RequireTenantRole
+	// (same handler, different gate; the thin-mirror rule).
+	// The summary / repos / members / offboard routes carry
+	// their own handlers (admin_tenant_detail.go +
+	// tenant_api.go).
+	mux.HandleFunc("GET /api/admin/tenants/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantSummary))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/repos", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantRepos))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/members", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantMembers))))
+	mux.HandleFunc("DELETE /api/admin/tenants/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantOffboard))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/runs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantRuns))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/prs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantPRs))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/reports/by-model", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantReportsByModel))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/reports/by-skill", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantReportsBySkill))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/reports/by-user", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantReportsByUser))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/reports/by-repo", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantReportsByRepo))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/audit", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantAudit))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/kpis", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantKPIs))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))

@@ -3,13 +3,14 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "Typed fetcher for the boop receiver API (BOOP-276c). Types are GENERATED from apps/api/openapi.yaml — do not edit types.gen.ts.",
+  "description": "Typed fetcher for the boop receiver API (BOOP-276c). Types are GENERATED from apps/api/openapi.yaml \u2014 do not edit types.gen.ts.",
   "main": "./src/client.ts",
   "types": "./src/types.gen.ts",
   "exports": {
     ".": "./src/client.ts",
     "./admin": "./src/admin.ts",
-    "./types.gen": "./src/types.gen.ts"
+    "./types.gen": "./src/types.gen.ts",
+    "./admin-tenant": "./src/admin-tenant.ts"
   },
   "scripts": {
     "api-gen": "bun x openapi-typescript ../../apps/api/openapi.yaml -o src/types.gen.ts",

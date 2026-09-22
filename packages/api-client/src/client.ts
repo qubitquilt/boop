@@ -223,6 +223,58 @@ export class BoopApiClient {
     return (await this.post(`/api/admin/tenants/${encodeURIComponent(id)}/repos`, { owner, name })) as components["schemas"]["OnboardTenantRepoResponse"];
   }
 
+  // --- BOOP-286: the tenant-detail admin mirrors -----------
+
+  async adminTenantSummary(id: string): Promise<components["schemas"]["TenantSummary"]> {
+    return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}`)) as components["schemas"]["TenantSummary"];
+  }
+
+  async adminTenantRuns(id: string, query = ""): Promise<components["schemas"]["TenantRunsResponse"]> {
+    return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/runs${query ? `?${query}` : ""}`)) as components["schemas"]["TenantRunsResponse"];
+  }
+
+  async adminTenantPRs(id: string, query = ""): Promise<components["schemas"]["PRsResponse"]> {
+    return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/prs${query ? `?${query}` : ""}`)) as components["schemas"]["PRsResponse"];
+  }
+
+  async adminTenantReport(
+    id: string,
+    dimension: "by-model" | "by-skill" | "by-user" | "by-repo",
+    query = "",
+  ): Promise<unknown> {
+    return this.get(`/api/admin/tenants/${encodeURIComponent(id)}/reports/${dimension}${query ? `?${query}` : ""}`);
+  }
+
+  async adminTenantAudit(id: string, query = ""): Promise<components["schemas"]["TenantAuditResponse"]> {
+    return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/audit${query ? `?${query}` : ""}`)) as components["schemas"]["TenantAuditResponse"];
+  }
+
+  async adminTenantKPIs(id: string): Promise<components["schemas"]["TenantKpi"]> {
+    return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/kpis`)) as components["schemas"]["TenantKpi"];
+  }
+
+  async adminTenantRepos(id: string): Promise<components["schemas"]["AdminTenantReposResponse"]> {
+    return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/repos`)) as components["schemas"]["AdminTenantReposResponse"];
+  }
+
+  async adminTenantMembers(id: string): Promise<components["schemas"]["AdminTenantMembersResponse"]> {
+    return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/members`)) as components["schemas"]["AdminTenantMembersResponse"];
+  }
+
+  /**
+   * adminTenantOffboard deletes the tenant's IngressRoute CR
+   * + repo PVCs/Leases and stamps offboarded_at (BOOP-286d).
+   * 409 = in-flight runs must drain first, or already
+   * offboarded.
+   */
+  async adminTenantOffboard(id: string): Promise<components["schemas"]["AdminTenantOffboardResponse"]> {
+    return (await this.del(`/api/admin/tenants/${encodeURIComponent(id)}`)) as components["schemas"]["AdminTenantOffboardResponse"];
+  }
+
+  private async del(path: string): Promise<unknown> {
+    return this.dispatch(path, { method: "DELETE" });
+  }
+
   /**
    * logout revokes the session jti (BOOP-250c). The route
    * clears the cookie; the response is 200 with no body.

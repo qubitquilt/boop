@@ -564,7 +564,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** The tenant's repo rows (owner, name, onboarding state, PVC/Lease names). Read-only admin mirror (BOOP-286). */
+        get: operations["listAdminTenantRepos"];
         put?: never;
         /**
          * Provision the tenant's repo resources (PVC, Lease,
@@ -573,6 +574,138 @@ export interface paths {
          *     model). 202 with the assigned K8s names.
          */
         post: operations["onboardTenantRepo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tenants/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin view of one tenant — the same shape as GET /api/tenants/{id} (BOOP-286a overview tab). */
+        get: operations["getAdminTenantSummary"];
+        put?: never;
+        post?: never;
+        /**
+         * Offboard the tenant (BOOP-286d): deletes the tenant's
+         *     IngressRoute CR + repo PVCs/Leases, pauses the tenant,
+         *     stamps offboarded_at/offboarded_by, and audits
+         *     `tenant.offboard`. Refused with 409 while runs are
+         *     pending/running (the PVC delete would fail the run
+         *     mid-flight) or when the tenant is already offboarded.
+         *     The tenant row is not deleted — history survives.
+         */
+        delete: operations["offboardTenant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tenants/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's membership rows. Read-only admin mirror. */
+        get: operations["listAdminTenantMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tenants/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's runs — same shape + filters as GET /api/tenants/{id}/runs. */
+        get: operations["listAdminTenantRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tenants/{id}/prs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's tracked PRs — same shape as GET /api/tenants/{id}/prs. */
+        get: operations["listAdminTenantPRs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tenants/{id}/reports/{dimension}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's dimension report (by-model / by-skill /
+         *     by-user / by-repo) — same oneOf shape as the
+         *     tenant-side endpoint.
+         */
+        get: operations["getAdminTenantReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tenants/{id}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's audit trail — same shape as GET /api/tenants/{id}/audit. */
+        get: operations["listAdminTenantAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/tenants/{id}/kpis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's KPI block — same shape as GET /api/tenants/{id}/kpis. */
+        get: operations["getAdminTenantKpis"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -948,6 +1081,38 @@ export interface components {
             lease_name: string;
             /** @enum {string} */
             onboarding_state: "provisioning" | "ready";
+        };
+        AdminTenantReposResponse: {
+            repos: {
+                owner: string;
+                name: string;
+                default_branch?: string;
+                /** @enum {string} */
+                onboarding_state: "provisioning" | "ready";
+                pvc_name: string;
+                lease_name: string;
+            }[];
+        };
+        AdminTenantMembersResponse: {
+            members: {
+                /** Format: int64 */
+                user_id: number;
+                /** @enum {string} */
+                role: "admin" | "member";
+                github_login: string;
+                avatar_url?: string;
+                /** Format: date-time */
+                created_at?: string;
+                /** Format: date-time */
+                last_seen_at?: string;
+            }[];
+        };
+        AdminTenantOffboardResponse: {
+            tenant_id: string;
+            offboarded: boolean;
+            deleted_crs: string[];
+            deleted_pvcs: string[];
+            deleted_leases: string[];
         };
         ParamError: {
             field: string;
@@ -1937,6 +2102,31 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listAdminTenantRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repo list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTenantReposResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     onboardTenantRepo: {
         parameters: {
             query?: never;
@@ -1963,6 +2153,232 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminTenantSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSummary"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    offboardTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The offboard echo with the deleted resource names. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTenantOffboardResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Already offboarded, or in-flight runs must drain first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error?: string;
+                        in_flight?: number;
+                        remediation?: string;
+                    };
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminTenantMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The member list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTenantMembersResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminTenantRuns: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runs page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRunsResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminTenantPRs: {
+        parameters: {
+            query?: {
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PRs page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PRsResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminTenantReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                dimension: "by-model" | "by-skill" | "by-user" | "by-repo";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportByModel"] | components["schemas"]["ReportBySkill"] | components["schemas"]["ReportByUser"] | components["schemas"]["ReportByRepo"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminTenantAudit: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The audit page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantAuditResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminTenantKpis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The KPI block. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantKpi"];
+                };
+            };
             403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };

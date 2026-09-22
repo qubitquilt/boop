@@ -36,7 +36,7 @@ apps/receiver/
 │   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
 │   ├── dashboard/                # operator HTML dashboard (/dashboard/*, token-gated)
 │   ├── store/                    # SQLite data layer (schema v15, 18 tables)
-│   │   ├── migrations.go         # v1..v16 DDL
+│   │   ├── migrations.go         # v1..v17 DDL
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
 │   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
 │   │   ├── tokens.go, feedback.go, reports.go, tracked_prs.go, retention.go, backup.go …
@@ -640,3 +640,24 @@ row is written. Idempotent; a no-op on a non-empty tenants table.
   edge cases, status thread semantics.
 - [deployment.md](./deployment.md) — how this gets deployed.
 - [secrets.md](./secrets.md) — credential sourcing.
+
+## Tenant-detail admin mirrors (BOOP-286)
+
+`GET /api/admin/tenants/{id}` (summary), `/runs`, `/prs`,
+`/reports/by-{model,skill,user,repo}`, `/audit`, `/kpis`
+reuse the tenant handlers VERBATIM behind
+RequirePlatformAdmin instead of RequireTenantRole — the
+admin session has no tenant membership, so the member gate
+cannot admit it (same handler, different gate; the thin-
+mirror rule keeps BOOP-290's Postgres move on one code
+path). The audit mirror uses the widened store read
+(`ListAuditEventsForTenantAdmin`): events TARGETING the
+tenant (admin overrides, pause / offboard) render next to
+the members' actions. `GET /api/admin/tenants/{id}/repos` +
+`/members` are new read-only mirrors; `DELETE
+/api/admin/tenants/{id}` offboards (IngressRoute + PVC +
+Lease deletes, `tenant.offboard` audit, 409 while runs are
+in flight). A tenant pause now acks the webhook path with
+the rate_limited class (`status: tenant_paused`, matching
+the submitJob path); an offboarded tenant's webhooks ack
+`ignored / tenant offboarded` after HMAC verify.

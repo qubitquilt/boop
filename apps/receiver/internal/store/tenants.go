@@ -75,8 +75,15 @@ type Tenant struct {
 	PriorityClass            string
 	StorageQuotaGB           int
 	Paused                   bool
-	CreatedAt                time.Time
-	UpdatedAt                time.Time
+	// OffboardedAt / OffboardedBy are the BOOP-286
+	// offboarding stamp (migration v17). OffboardedAt nil =
+	// live tenant; non-nil = offboarded (webhooks ack
+	// "ignored / tenant offboarded", the tenants list
+	// renders the state).
+	OffboardedAt *time.Time
+	OffboardedBy string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // TenantRepo is one row in the tenant_repos table. The
@@ -180,6 +187,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 			openrouter_monthly_budget_usd,
 			daily_review_limit, monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
+			offboarded_at, COALESCE(offboarded_by, ''),
 			created_at, updated_at
 		FROM tenants WHERE id = ?
 	`, id)
@@ -192,6 +200,8 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		openrouter   []byte
 		budget       sql.NullFloat64
 		paused       int
+		offboardedAt sql.NullString
+		offboardedBy string
 		createdAt    string
 		updatedAt    string
 	)
@@ -202,6 +212,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&budget,
 		&t.DailyReviewLimit, &t.MonthlyReviewLimit,
 		&t.PriorityClass, &t.StorageQuotaGB, &paused,
+		&offboardedAt, &offboardedBy,
 		&createdAt, &updatedAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -222,6 +233,12 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		t.OpenRouterMonthlyBudget = &v
 	}
 	t.Paused = paused != 0
+	if offboardedAt.Valid {
+		if o, err := time.Parse(time.RFC3339Nano, offboardedAt.String); err == nil {
+			t.OffboardedAt = &o
+		}
+	}
+	t.OffboardedBy = offboardedBy
 	if t, err := parseTenantTimes(t, createdAt, updatedAt); err != nil {
 		return Tenant{}, err
 	} else {
@@ -582,4 +599,79 @@ func (s *Store) CountTenantReviewsToday(ctx context.Context, tenantID string, mi
 		return 0, fmt.Errorf("store: count tenant reviews today: %w", err)
 	}
 	return count, nil
+}
+
+// OffboardTenant stamps the BOOP-286 offboarding columns.
+// The offboard endpoint deletes the tenant's IngressRoute CR
+// + repo PVCs/Leases FIRST and calls this last, so a failed
+// K8s cleanup leaves the tenant live and retryable. An
+// already-offboarded tenant is a no-op (idempotent
+// re-offboard: the stamp wins). Unknown tenants return
+// ErrUnknownTenant.
+func (s *Store) OffboardTenant(ctx context.Context, id, offboardedBy string) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tenants
+		SET offboarded_at = ?, offboarded_by = ?, paused = 1, updated_at = ?
+		WHERE id = ? AND offboarded_at IS NULL
+	`, now, offboardedBy, now, id)
+	if err != nil {
+		return fmt.Errorf("store: offboard tenant: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// Either unknown or already offboarded — distinguish
+		// for the caller's 404 vs 409 mapping.
+		if _, err := s.GetTenant(ctx, id); err != nil {
+			return err
+		}
+		return nil
+	}
+	return nil
+}
+
+// ListTenantMembers returns every membership row for one
+// tenant, ordered by user_id (the members tab's read,
+// BOOP-286). ListTenantMemberIDs stays the cheap actor-key
+// lookup; this carries the display fields.
+func (s *Store) ListTenantMembers(ctx context.Context, tenantID string) ([]Membership, error) {
+	if tenantID == "" {
+		return nil, errors.New("store: ListTenantMembers: empty tenant_id")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT tenant_id, user_id, role, github_login,
+			COALESCE(avatar_url, ''), created_at, last_seen_at
+		FROM tenant_memberships
+		WHERE tenant_id = ?
+		ORDER BY user_id ASC
+	`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list tenant members: %w", err)
+	}
+	defer rows.Close()
+	out := []Membership{}
+	for rows.Next() {
+		var (
+			m       Membership
+			role    string
+			created string
+			seen    sql.NullString
+		)
+		if err := rows.Scan(&m.TenantID, &m.UserID, &role, &m.GitHubLogin, &m.AvatarURL, &created, &seen); err != nil {
+			return nil, fmt.Errorf("store: scan tenant member: %w", err)
+		}
+		m.Role = Role(role)
+		if t, err := time.Parse(time.RFC3339Nano, created); err == nil {
+			m.CreatedAt = t
+		}
+		if seen.Valid {
+			if t, err := time.Parse(time.RFC3339Nano, seen.String); err == nil {
+				m.LastSeenAt = &t
+			}
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list tenant members rows: %w", err)
+	}
+	return out, nil
 }

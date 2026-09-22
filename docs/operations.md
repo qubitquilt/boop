@@ -257,3 +257,39 @@ Notes:
   the operator restarts the receiver (the revocation list
   is in-memory). Rotate `BOOP_ADMIN_SESSION_JWT_SECRET` for
   an immediate cutoff.
+
+### Offboarding a tenant (BOOP-286)
+
+The tenant-detail page's danger zone (or `DELETE
+/api/admin/tenants/<id>` directly) offboards a tenant: the
+receiver pauses the tenant, deletes the `boop-webhook-<slug>`
+IngressRoute CR and the tenant's repo PVCs + Leases (the
+RBAC role has carried the delete verbs since BOOP-214/240
+for exactly this), stamps `tenants.offboarded_at/offboarded_by`,
+and audits `tenant.offboard`. The tenant row is NOT deleted —
+run + audit history survives; a webhook from an offboarded
+tenant acks 202 `ignored / tenant offboarded` after HMAC
+verify (GitHub stops retrying; the delivery is dropped).
+
+Ordering and refusals:
+
+- The endpoint REFUSES (409) while the tenant has
+  pending/running reviews — the PVC delete would fail a live
+  run mid-flight. Pause the tenant and let the runs drain,
+  then retry. (This replaces the plan's "cleanup Job waits
+  out the Lease" shape: the drain is the operator's pause +
+  wait; the deletes are direct API calls, no intermediary
+  Job image or RBAC actor exists.)
+- A partially-failed K8s cleanup still offboards the tenant
+  logically; the response + audit details name the resources
+  that WERE deleted. Orphans are cleaned by hand:
+
+  ```sh
+  kubectl -n dev-tools delete ingressroute boop-webhook-<slug>
+  kubectl -n dev-tools delete pvc -l boop.qubit/tenant=<slug>
+  kubectl -n dev-tools delete lease -l boop.qubit/tenant=<slug>
+  ```
+
+- Re-offboarding an offboarded tenant is a 409 (already
+  offboarded); there is no un-offboard — re-onboard the
+  tenant fresh if it comes back.

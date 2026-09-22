@@ -30,6 +30,7 @@ import (
 
 	"github.com/google/go-github/v68/github"
 	"golang.org/x/time/rate"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/michaelruelas/boop-receiver/internal/artifacts"
@@ -215,7 +216,12 @@ type Handler struct {
 	logger   *slog.Logger
 	kube     kubernetes.Interface
 	ghClient ghClientAPI
-	store    *store.Store // may be nil; nil disables the data layer (legacy mode)
+	// dyn is the dynamic client the BOOP-286 offboard
+	// endpoint uses for the IngressRoute delete. nil is
+	// legal (production builds it per call via
+	// newDynamicClient; tests inject a fake here).
+	dyn    dynamic.Interface
+	store  *store.Store // may be nil; nil disables the data layer (legacy mode)
 	// sessions mints the BOOP-241 / BOOP-250 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
@@ -727,6 +733,18 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	// BOOP-286: an offboarded tenant's deliveries ack as
+	// ignored (202) so GitHub stops retrying, but nothing
+	// runs. The check sits after the HMAC verify so only the
+	// legitimate sender learns the tenant is gone.
+	if tenantID != "" && h.store != nil {
+		if t, terr := h.store.GetTenant(ctx, tenantID); terr == nil && t.OffboardedAt != nil {
+			h.logger.Info("offboarded tenant, dropping webhook", "delivery", deliveryID, "tenant", tenantID)
+			writeAck(w, "ignored", "tenant offboarded", deliveryID)
+			return
+		}
+	}
+
 	switch event {
 	case "pull_request":
 		// BOOP-272: tenantID flows in so the tracked_prs
@@ -975,9 +993,11 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	}
 	// QUB-108: operator-controlled pause short-circuits the
 	// webhook before any K8s / GitHub work. The ack still
-	// goes out so GitHub doesn't retry.
-	if h.isPaused(ctx, delivery, installationID, tenantID) {
-		writeAck(w, "ignored", "installation paused", delivery)
+	// goes out so GitHub doesn't retry. BOOP-286: a tenant
+	// pause (admin surface) acks with the rate_limited class;
+	// an installation mute keeps the "ignored" shape.
+	if reason, paused := h.pausedReason(ctx, delivery, installationID, tenantID); paused {
+		h.writePausedAck(w, delivery, reason)
 		return
 	}
 	client := h.ghClient.ClientFor(installationID)
@@ -1030,9 +1050,10 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	}
 	// QUB-108: operator-controlled pause short-circuits the
 	// webhook before any K8s / GitHub work. The ack still
-	// goes out so GitHub doesn't retry.
-	if h.isPaused(ctx, delivery, installationID, tenantID) {
-		writeAck(w, "ignored", "installation paused", delivery)
+	// goes out so GitHub doesn't retry. BOOP-286: same
+	// tenant-vs-install split as the pull_request path.
+	if reason, paused := h.pausedReason(ctx, delivery, installationID, tenantID); paused {
+		h.writePausedAck(w, delivery, reason)
 		return
 	}
 	if ic.Action != "created" {
@@ -2253,9 +2274,33 @@ func isReviewableAction(a string) bool {
 // read per webhook. An error from the store is treated as
 // "not paused" (fail-open) so a transient DB hiccup
 // doesn't mute every install.
+//
+// BOOP-286 splits the two answers: pauseReason distinguishes
+// the tenant-pause (the admin surface's mute, acked with the
+// rate_limited class — see pausedReason) from the
+// installation-pause (the dashboard's mute, acked ignored).
 func (h *Handler) isPaused(ctx context.Context, delivery string, installationID int64, verifiedTenantID string) bool {
+	_, paused := h.pausedReason(ctx, delivery, installationID, verifiedTenantID)
+	return paused
+}
+
+// pausedReason resolves the operator mute state and returns
+// WHICH mute fired:
+//
+//   - "tenant_paused" — the admin surface paused the tenant
+//     (BOOP-275g / BOOP-286's danger zone). The ack carries
+//     the rate_limited class (writePausedAck), matching the
+//     submitJob path's tenant_paused reset reason: the exit
+//     criterion's "receiver starts rejecting webhooks with
+//     rate_limited" reads the same on both paths.
+//   - "install_paused" — the dashboard's per-installation
+//     mute (QUB-108). Acked as plain "ignored".
+//   - "" — nothing is muted.
+//
+// Fail-open on store errors, same as isPaused.
+func (h *Handler) pausedReason(ctx context.Context, delivery string, installationID int64, verifiedTenantID string) (string, bool) {
 	if h.store == nil {
-		return false
+		return "", false
 	}
 	paused, err := h.store.IsInstallationPaused(ctx, installationID)
 	if err != nil {
@@ -2263,19 +2308,31 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 	}
 	if paused {
 		h.logger.Info("installation paused, dropping webhook", "delivery", delivery, "installation", installationID)
-		return true
+		return "install_paused", true
 	}
 	if verifiedTenantID != "" {
 		tenant, terr := h.store.GetTenant(ctx, verifiedTenantID)
 		if terr != nil && !errors.Is(terr, store.ErrUnknownTenant) {
 			h.logger.Warn("tenant pause check", "delivery", delivery, "tenant", verifiedTenantID, "err", terr)
 		}
-		if terr == nil && tenant.Paused {
+		if terr == nil && (tenant.Paused || tenant.OffboardedAt != nil) {
 			h.logger.Info("tenant paused, dropping webhook", "delivery", delivery, "tenant", verifiedTenantID)
-			return true
+			return "tenant_paused", true
 		}
 	}
-	return false
+	return "", false
+}
+
+// writePausedAck answers a muted delivery. Tenant pauses get
+// the rate_limited class (status "tenant_paused", detail
+// naming the mute); installation mutes keep the historic
+// "ignored / installation paused" shape (QUB-108).
+func (h *Handler) writePausedAck(w http.ResponseWriter, delivery, reason string) {
+	if reason == "tenant_paused" {
+		writeAck(w, "tenant_paused", "rate_limited; tenant paused by a platform admin", delivery)
+		return
+	}
+	writeAck(w, "ignored", "installation paused", delivery)
 }
 
 // resolveTenantPVCLease looks up the per-tenant-repo
