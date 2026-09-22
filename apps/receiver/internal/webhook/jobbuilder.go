@@ -918,6 +918,16 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 	// "BOOP_*_JSON" suffix makes the payload kind
 	// self-documenting in the runner's loadConfig.
 	env = append(env, inlineConfigEnvVars(v)...)
+	// BOOP-283: per-tenant BYOK OpenRouter key. Decrypted
+	// at submit time from the tenant_secrets row (KMS
+	// envelope); empty = platform key fallback (the
+	// mounted Secret file the BOOP_OPENROUTER_API_KEY_PATH
+	// pointer above names). Same exposure class as the
+	// platform key's Job-visible surface — documented, not
+	// hidden (BOOP-283 risk note).
+	if v.TenantOpenRouterKey != "" {
+		env = append(env, corev1.EnvVar{Name: "BOOP_OPENROUTER_API_KEY", Value: v.TenantOpenRouterKey})
+	}
 	// BOOP-215: tenant PVC env vars. The subPath is
 	// `<tenant>/<owner>-<name>` so the runner's Ctx can log
 	// which mount it is on without re-deriving.

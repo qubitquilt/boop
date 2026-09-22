@@ -263,6 +263,51 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantConfigNotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+  /api/tenants/{id}/models/test:
+    post:
+      tags: [tenant]
+      operationId: testTenantModel
+      summary: |
+        Probe a model id against OpenRouter (BOOP-282; tenant
+        admin). The receiver holds the platform key; the
+        browser never does. Unknown model is 400 with the
+        provider error text; 200 returns the model metadata.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ModelTestRequest" }
+      responses:
+        "200":
+          description: The model metadata echo.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelTestResponse" }
+        "400":
+          description: Missing model or the OpenRouter probe failed (message carries the provider error).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParamError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/skills:
+    get:
+      tags: [tenant]
+      operationId: listSkills
+      summary: |
+        The platform review-skill catalog (BOOP-282). Session
+        gated, no tenant scope — the settings skill screen
+        renders toggles from it.
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The skill catalog.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SkillsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/tenants/{id}/runs:
     get:
       tags: [tenant]
@@ -289,6 +334,57 @@ paths:
         "400": { $ref: "#/components/responses/BadParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}:
+    get:
+      tags: [tenant]
+      operationId: getTenantRun
+      summary: One run with its telemetry (BOOP-281a; member). 404 when the run is outside the tenant.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+      responses:
+        "200":
+          description: The run + telemetry projection.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRun" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/findings:
+    get:
+      tags: [tenant]
+      operationId: listTenantRunFindings
+      summary: The run's findings rows (BOOP-281b; member).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+      responses:
+        "200":
+          description: The findings list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantFindingsResponse" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/telemetry:
+    get:
+      tags: [tenant]
+      operationId: getTenantRunTelemetry
+      summary: The run's token/cost telemetry + per-skill lens rows (BOOP-281c; member).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+      responses:
+        "200":
+          description: The telemetry block.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRunTelemetryResponse" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/prs:
     get:
@@ -412,6 +508,219 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/FeedbackListResponse" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/secrets:
+    get:
+      tags: [tenant]
+      operationId: listTenantSecrets
+      summary: |
+        The tenant's stored secrets (BOOP-283; tenant admin).
+        Fingerprints + stamps only — the encrypted bytes never
+        leave the store.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The secret stamps.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantSecretsResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/secrets/{kind}:
+    put:
+      tags: [tenant]
+      operationId: putTenantSecret
+      summary: |
+        Encrypt + store one tenant secret (BOOP-283; tenant
+        admin). Audited as `secret.update`. Returns the new
+        fingerprint.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: kind, in: path, required: true, schema: { $ref: "#/components/schemas/SecretKind" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantSecretPutRequest" }
+      responses:
+        "200":
+          description: The new fingerprint stamp.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantSecretStamp" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/repos:
+    get:
+      tags: [tenant]
+      operationId: listTenantRepos
+      summary: The tenant's onboarded repos + onboarding state (BOOP-284; tenant admin).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The repo rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantReposResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    post:
+      tags: [tenant]
+      operationId: onboardTenantScopedRepo
+      summary: |
+        Provision one repo's resources (PVC, Lease, init Job;
+        BOOP-284; tenant admin). Same path the admin endpoint
+        uses, tenant-scoped. 202 with the assigned K8s names.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OnboardTenantRepoRequest" }
+      responses:
+        "202":
+          description: Provisioning started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OnboardTenantRepoResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/repos/{owner}/{name}/resync:
+    post:
+      tags: [tenant]
+      operationId: resyncTenantRepo
+      summary: Re-run the repo's onboarding/sync step (BOOP-284; tenant admin).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string } }
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The updated repo row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRepo" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/repos/{owner}/{name}:
+    delete:
+      tags: [tenant]
+      operationId: removeTenantRepo
+      summary: |
+        Remove the repo from the tenant's allowlist and
+        schedule cleanup (BOOP-284; tenant admin). Audited as
+        `repo.remove`.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string } }
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "204":
+          description: Removed.
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/members:
+    get:
+      tags: [tenant]
+      operationId: listTenantMembers
+      summary: The tenant's members (BOOP-284; tenant admin).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The member rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantMembersResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    post:
+      tags: [tenant]
+      operationId: inviteTenantMember
+      summary: |
+        Invite a member by GitHub login (BOOP-284; tenant
+        admin). Resolves the login through the GitHub API,
+        upserts the membership as `member`, and audits
+        `member.invite`.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MemberInviteRequest" }
+      responses:
+        "201":
+          description: The upserted membership row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantMember" }
+        "400":
+          description: Unknown GitHub login (message carries the reason).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParamError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/members/{userID}:
+    patch:
+      tags: [tenant]
+      operationId: updateTenantMemberRole
+      summary: Change a member's role (BOOP-284; tenant admin). Audited as `member.role_update`.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: userID, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MemberRoleRequest" }
+      responses:
+        "200":
+          description: The updated membership row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantMember" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Removing the last admin's role is blocked (fail closed).
+          content:
+            text/plain:
+              schema: { type: string }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    delete:
+      tags: [tenant]
+      operationId: removeTenantMember
+      summary: |
+        Remove a member (BOOP-284; tenant admin). Audited as
+        `member.remove`. 409 when the removal would leave the
+        tenant with no admin (fail closed).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: userID, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204":
+          description: Removed.
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Last-admin guard — the tenant would be left without an admin.
+          content:
+            text/plain:
+              schema: { type: string }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/reports/{dimension}:
     get:
@@ -1109,6 +1418,7 @@ components:
           description: Live memberships (BOOP-328), ordered tenant_id asc.
     TenantSummary:
       type: object
+      required: [id, display_name, plan, plan_limits, paused, repo_count, created_at]
       properties:
         id: { type: string }
         display_name: { type: string }
@@ -1119,6 +1429,7 @@ components:
         created_at: { type: string, format: date-time }
     PlanLimits:
       type: object
+      required: [priority_class, storage_quota_gb, daily_review_limit, monthly_review_limit]
       properties:
         priority_class: { type: string }
         storage_quota_gb: { type: integer }
@@ -1162,6 +1473,7 @@ components:
       enum: [pending, running, succeeded, failed]
     TenantRun:
       type: object
+      required: [id, owner, repo, pr_number, commit_sha, review_number, status, started_at, model, input_tokens, output_tokens, total_tokens, cost_usd, step_count]
       properties:
         id: { type: string }
         owner: { type: string }
@@ -1191,11 +1503,78 @@ components:
           items: { $ref: "#/components/schemas/TenantRun" }
         next_cursor:
           type: string
+    TenantFinding:
+      type: object
+      required: [pk, id, run_id, lens, severity, headline, rationale, posted, recorded_at]
+      description: One findings row (BOOP-281b). Columns mirror the findings store table.
+      properties:
+        pk: { type: integer }
+        id: { type: string }
+        run_id: { type: string }
+        lens: { type: string }
+        severity: { type: string }
+        path: { type: string }
+        line: { type: integer }
+        headline: { type: string }
+        rationale: { type: string }
+        posted: { type: boolean }
+        posted_comment_id: { type: integer }
+        rejected_reason: { type: string }
+        recorded_at: { type: string, format: date-time }
+    TenantFindingsResponse:
+      type: object
+      required: [run_id, findings]
+      properties:
+        run_id: { type: string }
+        findings:
+          type: array
+          items: { $ref: "#/components/schemas/TenantFinding" }
+    LensTelemetry:
+      type: object
+      required: [lens, model, input_tokens, output_tokens, total_tokens, cache_read_tokens, cost_usd, step_count]
+      description: Per-skill telemetry row (the lens_telemetry store table).
+      properties:
+        lens: { type: string }
+        model: { type: string }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        total_tokens: { type: integer }
+        cache_read_tokens: { type: integer }
+        cost_usd: { type: number }
+        step_count: { type: integer }
+    TenantRunTelemetryResponse:
+      type: object
+      required: [run_id, input_tokens, output_tokens, total_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, cost_prompt_usd, cost_completion_usd, cost_upstream_usd, is_byok, step_count, lenses]
+      description: |
+        The run's aggregate telemetry (the telemetry store
+        row's member-facing slice) + the per-skill rows.
+        Zero-valued when the run has no telemetry yet.
+      properties:
+        run_id: { type: string }
+        model: { type: string }
+        provider: { type: string }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        total_tokens: { type: integer }
+        reasoning_tokens: { type: integer }
+        cache_read_tokens: { type: integer }
+        cache_write_tokens: { type: integer }
+        cost_usd: { type: number }
+        cost_prompt_usd: { type: number }
+        cost_completion_usd: { type: number }
+        cost_upstream_usd: { type: number }
+        is_byok: { type: boolean }
+        step_count: { type: integer }
+        duration_ms: { type: integer }
+        lenses:
+          type: array
+          items: { $ref: "#/components/schemas/LensTelemetry" }
     TrackedPRReviewStatus:
       type: string
       enum: [none, in_flight, reviewed, skipped, failed]
     TenantPR:
       type: object
+      required: [owner, repo, pr_number, state, last_seen_at, review_status]
       properties:
         owner: { type: string }
         repo: { type: string }
@@ -1227,6 +1606,7 @@ components:
         status: { type: string }
     ArtifactMeta:
       type: object
+      required: [id, run_id, kind, s3_key, size_bytes, sha256, uploaded, created_at]
       properties:
         id: { type: integer }
         run_id: { type: string }
@@ -1266,6 +1646,7 @@ components:
           items: { type: integer }
     ReviewFeedback:
       type: object
+      required: [id, run_id, tenant_id, submitted_by_user_id, rating, category, created_at]
       properties:
         id: { type: string }
         run_id: { type: string }
@@ -1291,6 +1672,7 @@ components:
       enum: [hour, day, week]
     TenantKpi:
       type: object
+      required: [reviews_today, daily_review_limit, success_rate, cost_this_month, monthly_budget_usd, active_members]
       properties:
         reviews_today: { type: integer }
         daily_review_limit: { type: integer }
@@ -1369,6 +1751,7 @@ components:
         next_cursor: { type: string }
     LegacyAuditEvent:
       type: object
+      required: [ID, Action, Actor, TargetID, OccurredAt, Details]
       description: The store.AuditEvent row shape the tenant audit page renders.
       properties:
         ID: { type: integer }
@@ -1664,6 +2047,110 @@ components:
               model: { type: string }
               runs: { type: integer }
               cost_usd: { type: number }
+    ModelTestRequest:
+      type: object
+      required: [model]
+      properties:
+        model:
+          type: string
+          description: The OpenRouter model id (for example anthropic/claude-3.5-sonnet).
+    ModelTestResponse:
+      type: object
+      required: [id, name, context_length, prompt_cost_usd_per_mtok, completion_cost_usd_per_mtok]
+      description: The OpenRouter model metadata (BOOP-282 D3), pass-through.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        context_length: { type: integer }
+        prompt_cost_usd_per_mtok: { type: number }
+        completion_cost_usd_per_mtok: { type: number }
+    Skill:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string }
+        title: { type: string }
+    SkillsResponse:
+      type: object
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items: { $ref: "#/components/schemas/Skill" }
+    SecretKind:
+      type: string
+      enum: [openrouter]
+    TenantSecretStamp:
+      type: object
+      required: [kind, fingerprint, rotated_at, updated_by]
+      properties:
+        kind: { $ref: "#/components/schemas/SecretKind" }
+        fingerprint:
+          type: string
+          description: Short verifiable hash of the stored value (sha256, first 12 hex).
+        rotated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    TenantSecretsResponse:
+      type: object
+      required: [secrets]
+      properties:
+        secrets:
+          type: array
+          items: { $ref: "#/components/schemas/TenantSecretStamp" }
+    TenantSecretPutRequest:
+      type: object
+      required: [value]
+      properties:
+        value:
+          type: string
+          description: The plaintext secret; encrypted server-side (KMS envelope), never echoed back.
+    TenantRepo:
+      type: object
+      required: [owner, name, default_branch, lfs_enabled, onboarding_state]
+      description: One tenant_repos row + onboarding state (BOOP-284).
+      properties:
+        owner: { type: string }
+        name: { type: string }
+        default_branch: { type: string }
+        lfs_enabled: { type: boolean }
+        onboarding_state: { type: string, enum: [pending, provisioning, ready, stale, failed] }
+        last_synced_at: { type: string, format: date-time }
+        last_synced_sha: { type: string }
+    TenantReposResponse:
+      type: object
+      required: [repos]
+      properties:
+        repos:
+          type: array
+          items: { $ref: "#/components/schemas/TenantRepo" }
+    TenantMember:
+      type: object
+      required: [user_id, login, role, created_at]
+      description: One tenant_memberships row (BOOP-284).
+      properties:
+        user_id: { type: integer }
+        login: { type: string }
+        avatar_url: { type: string }
+        role: { type: string, enum: [admin, member] }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+    TenantMembersResponse:
+      type: object
+      required: [members]
+      properties:
+        members:
+          type: array
+          items: { $ref: "#/components/schemas/TenantMember" }
+    MemberInviteRequest:
+      type: object
+      required: [login]
+      properties:
+        login: { type: string, description: The GitHub login to resolve + invite. }
+    MemberRoleRequest:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string, enum: [admin, member] }
     ParamError:
       type: object
       required: [field, message]

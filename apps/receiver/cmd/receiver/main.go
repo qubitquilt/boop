@@ -118,6 +118,12 @@ func main() {
 		// are the ticket numbers.
 		RustFSPutTTLSeconds: 15 * 60,
 		RustFSGetTTLSeconds: 5 * 60,
+		// BOOP-282: the platform-level OpenRouter key the
+		// models/test probe authenticates with. The receiver
+		// Deployment maps the boop-secrets OPENROUTER_API_KEY
+		// here (the runner's copy is the file mount); empty
+		// keeps the test-connection endpoint at 503.
+		OpenRouterAPIKey: os.Getenv("BOOP_OPENROUTER_API_KEY"),
 		// BOOP-213: per-Job HMAC secret. The receiver
 		// refuses to start without this; the legacy
 		// RUNNER_TOKEN env var is kept for the
@@ -465,6 +471,49 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantAudit))))
 	mux.HandleFunc("GET /api/tenants/{id}/kpis", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantKPIs))))
+	// BOOP-281: the run-detail reads. Member role; all three
+	// scope the run to the tenant via assertRunInTenant
+	// (cross-tenant run ids are 404, never 403).
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunGet))))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/findings", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunFindings))))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/telemetry", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRunTelemetry))))
+	// BOOP-282: the settings-config reads. /api/skills is
+	// session-gated (platform-wide catalog, no tenant
+	// scope); models/test is tenant-admin (it spends the
+	// platform key's goodwill on probes).
+	mux.HandleFunc("GET /api/skills", enforceJSONAccept(
+		authHandler.RequireSession(h.TenantSkills)))
+	mux.HandleFunc("POST /api/tenants/{id}/models/test", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantModelTest))))
+	// BOOP-283: the secrets surface. Tenant-admin only;
+	// GET renders fingerprints + stamps, PUT encrypts via
+	// KMS before the store sees bytes. Audited secret.update.
+	mux.HandleFunc("GET /api/tenants/{id}/secrets", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantSecretsGet))))
+	mux.HandleFunc("PUT /api/tenants/{id}/secrets/{kind}",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantSecretPut)))
+	// BOOP-284: repos + members management. Tenant-admin
+	// only; repos reuse the onboarding core, members guard
+	// the last admin in the store (409 on the block).
+	mux.HandleFunc("GET /api/tenants/{id}/repos", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantReposGet))))
+	mux.HandleFunc("POST /api/tenants/{id}/repos", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantRepoAdd))))
+	mux.HandleFunc("POST /api/tenants/{id}/repos/{owner}/{name}/resync", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantRepoResync))))
+	mux.HandleFunc("DELETE /api/tenants/{id}/repos/{owner}/{name}",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantRepoRemove)))
+	mux.HandleFunc("GET /api/tenants/{id}/members", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantMembersGet))))
+	mux.HandleFunc("POST /api/tenants/{id}/members", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantMemberInvite))))
+	mux.HandleFunc("PATCH /api/tenants/{id}/members/{userID}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantMemberRole))))
+	mux.HandleFunc("DELETE /api/tenants/{id}/members/{userID}",
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleAdmin, h.TenantMemberRemove)))
 	// BOOP-251 / BOOP-275: the admin API surface.
 	// BOOP-275 mounts the rest of the matrix off the same
 	// two middlewares as the /api/admin/metrics seed:

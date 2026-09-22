@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "boop-setup-manifest.schema.json",
+  "title": "boop setup.yaml manifest",
+  "description": "Client-side mirror of the runner's .boop/setup.yaml validator (apps/runner/src/lib/setup.ts, BOOP-202). The runner clamps timeout to [1s, 30min] and defaults missing name/run steps out with an error log; this schema pins the accepted shape so the settings editor can reject typos before a Job ever runs. One fixture is pinned against both sides in src/lib/setup-manifest.test.ts.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["version", "setup"],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "description": "SETUP_MANIFEST_VERSION in the runner; only 1 is accepted."
+    },
+    "env": {
+      "type": "object",
+      "description": "Environment entries set for every setup/test step.",
+      "additionalProperties": { "type": "string" }
+    },
+    "setup": {
+      "type": "array",
+      "minItems": 0,
+      "items": { "$ref": "#/$defs/step" }
+    },
+    "test": {
+      "type": "array",
+      "minItems": 0,
+      "items": { "$ref": "#/$defs/step" }
+    }
+  },
+  "$defs": {
+    "step": {
+      "type": "object",
+      "required": ["name", "run"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "run": { "type": "string", "minLength": 1 },
+        "depends_on": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "cache_key_files": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "timeout": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1800000,
+          "description": "Milliseconds; the runner clamps to SETUP_STEP_MAX_TIMEOUT_MS (30 min)."
+        }
+      }
+    }
+  }
+}

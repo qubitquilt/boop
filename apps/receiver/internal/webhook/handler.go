@@ -163,6 +163,14 @@ type Config struct {
 	OpenRouterAppTitle      string
 	OpenRouterAppCategories string
 
+	// BOOP-282: platform-level OpenRouter key the
+	// models/test probe authenticates with. The browser
+	// never holds the key; the receiver Deployment reads it
+	// from the boop-secrets Secret (key OPENROUTER_API_KEY)
+	// into the BOOP_OPENROUTER_API_KEY env var. Empty
+	// disables the test-connection endpoint (503).
+	OpenRouterAPIKey string
+
 	// BOOP-220: RustFS endpoint + admin credentials + bucket
 	// default retention. Endpoint is the in-cluster ClusterIP of
 	// the rustfs Service (apps/k8s/base/rustfs/statefulset.yaml);
@@ -1782,7 +1790,6 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// jobbuilder skips the env vars on empty so the
 		// runner's built-in defaults apply when the
 		// operator has not tuned anything.
-		// BOOP-273d: per-tenant config inline. The
 		// resolver returns nil for a missing row and
 		// empty strings for table-default documents;
 		// jobbuilder skips the env vars on empty so the
@@ -1797,6 +1804,12 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		FeatureFlags:    featureFlagsJSON,
 		RunnerImage:     inlineRunnerImage(inline),
 		RunnerResources: inlineRunnerResources(inline),
+		// BOOP-283: the tenant's BYOK OpenRouter key.
+		// Decrypt happens here (after the gates, only for
+		// jobs that actually submit); empty when no key is
+		// stored or the KMS round trip fails, and the
+		// platform key stays the fallback.
+		TenantOpenRouterKey: h.TenantOpenRouterKey(ctx, tenantID),
 	})
 	if err != nil {
 		// Base-ref or installation-id validation
@@ -2101,6 +2114,14 @@ type templateVars struct {
 	// the receiver's defaults.
 	RunnerImage     string
 	RunnerResources string
+	// BOOP-283: the tenant's decrypted OpenRouter key
+	// (KMS envelope in tenant_secrets). Empty = no BYOK
+	// key stored; the platform key (the mounted Secret
+	// file) stays the fallback. The env var value lands
+	// as BOOP_OPENROUTER_API_KEY — a distinct name from
+	// the platform key's *_PATH pointer, and the runner
+	// prefers it when present.
+	TenantOpenRouterKey string
 }
 
 // resolveFeatureFlagsForSubmit resolves the tenant's

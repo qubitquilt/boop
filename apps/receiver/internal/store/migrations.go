@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 18
+const currentSchemaVersion = 19
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -736,6 +736,32 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v18: write user_version: %w", err)
 		}
 		v = 18
+	}
+
+	// v19 (BOOP-283): the tenant_secrets table — per-tenant
+	// non-config secrets (kind-scoped, today only
+	// `openrouter`), KMS-envelope encrypted by the handler
+	// before the store ever sees the bytes. The store layer
+	// stays crypto-free (see internal/kms): enc is opaque
+	// []byte, and the fingerprint column is the short hash
+	// the UI renders instead of the value.
+	//
+	//   kind        TEXT — the secret's slot (openrouter);
+	//         PK'd with tenant_id so one secret per slot.
+	//   enc         BLOB — the KMS envelope ciphertext.
+	//   fingerprint TEXT — sha256(plaintext)[:12] hex; the
+	//         only thing the GET endpoint returns.
+	//   rotated_at  TEXT — RFC3339Nano stamp of the last PUT.
+	//   updated_by  TEXT — the actor ("github:<id>") of the
+	//         last PUT; surfaced on the secrets screen.
+	if v < 19 {
+		if err := migrateV19(ctx, db); err != nil {
+			return fmt.Errorf("migration v19: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 19); err != nil {
+			return fmt.Errorf("migration v19: write user_version: %w", err)
+		}
+		v = 19
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1615,5 +1641,19 @@ func migrateV18(ctx context.Context, db *sql.DB) error {
 			PRIMARY KEY (tenant_id, flag_key)
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_feature_flags_tenant ON feature_flags(tenant_id)`)
+	return m.migrationError()
+}
+
+func migrateV19(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v19")
+	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_secrets (
+		tenant_id   TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		kind        TEXT NOT NULL,
+		enc         BLOB NOT NULL,
+		fingerprint TEXT NOT NULL,
+		rotated_at  TEXT NOT NULL,
+		updated_by  TEXT NOT NULL,
+		PRIMARY KEY (tenant_id, kind)
+	)`)
 	return m.migrationError()
 }

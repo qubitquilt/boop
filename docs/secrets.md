@@ -206,6 +206,22 @@ provider. OpenRouter does its own rate limiting and per-key accounting.
 | `private-key` | on suspicion of leak (yearly recommended) | Generate new key in App settings; revoke old in App settings; update OpenBao. Old key stops working immediately on revoke. |
 | `openrouter-api-key` | on suspicion of leak; OpenBao key per environment | Generate in OpenRouter dashboard; update OpenBao. |
 
+### Per-tenant secrets (BOOP-283)
+
+Tenants can also store their own OpenRouter key. The store keeps it in
+the `tenant_secrets` table (kind + `enc` blob + `fingerprint` +
+`rotated_at` + `updated_by`); the receiver encrypts with the same KMS
+envelope the tenant credentials use, and the GET endpoint returns
+fingerprints + stamps only — the bytes never leave the store on a read
+path. The tenant settings UI generates rotation suggestions locally and
+replaces via `PUT /api/tenants/{id}/secrets/openrouter`; every write
+audits `secret.update` (visible on the secrets screen and the audit
+log). At submit time `submitJob` decrypts the tenant key and rides it
+onto the Job as `BOOP_OPENROUTER_API_KEY` (same exposure class as the
+platform key's Job surface); the platform key stays the fallback when
+no tenant key is stored, and a KMS decrypt failure at submit time falls
+back rather than wedging the review.
+
 ## Audit
 
 Receiver logs every job creation with `pr`, `sha`, `reason`,

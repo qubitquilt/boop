@@ -190,6 +190,49 @@ export interface paths {
         patch: operations["patchTenantConfigField"];
         trace?: never;
     };
+    "/api/tenants/{id}/models/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Probe a model id against OpenRouter (BOOP-282; tenant
+         *     admin). The receiver holds the platform key; the
+         *     browser never does. Unknown model is 400 with the
+         *     provider error text; 200 returns the model metadata.
+         */
+        post: operations["testTenantModel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The platform review-skill catalog (BOOP-282). Session
+         *     gated, no tenant scope — the settings skill screen
+         *     renders toggles from it.
+         */
+        get: operations["listSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/runs": {
         parameters: {
             query?: never;
@@ -199,6 +242,57 @@ export interface paths {
         };
         /** The tenant's run page (BOOP-251b row 2; member; BOOP-274a filters). */
         get: operations["listTenantRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/runs/{runID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One run with its telemetry (BOOP-281a; member). 404 when the run is outside the tenant. */
+        get: operations["getTenantRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/runs/{runID}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The run's findings rows (BOOP-281b; member). */
+        get: operations["listTenantRunFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/runs/{runID}/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The run's token/cost telemetry + per-skill lens rows (BOOP-281c; member). */
+        get: operations["getTenantRunTelemetry"];
         put?: never;
         post?: never;
         delete?: never;
@@ -296,6 +390,153 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tenant's stored secrets (BOOP-283; tenant admin).
+         *     Fingerprints + stamps only — the encrypted bytes never
+         *     leave the store.
+         */
+        get: operations["listTenantSecrets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/secrets/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Encrypt + store one tenant secret (BOOP-283; tenant
+         *     admin). Audited as `secret.update`. Returns the new
+         *     fingerprint.
+         */
+        put: operations["putTenantSecret"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's onboarded repos + onboarding state (BOOP-284; tenant admin). */
+        get: operations["listTenantRepos"];
+        put?: never;
+        /**
+         * Provision one repo's resources (PVC, Lease, init Job;
+         *     BOOP-284; tenant admin). Same path the admin endpoint
+         *     uses, tenant-scoped. 202 with the assigned K8s names.
+         */
+        post: operations["onboardTenantScopedRepo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/repos/{owner}/{name}/resync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-run the repo's onboarding/sync step (BOOP-284; tenant admin). */
+        post: operations["resyncTenantRepo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/repos/{owner}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove the repo from the tenant's allowlist and
+         *     schedule cleanup (BOOP-284; tenant admin). Audited as
+         *     `repo.remove`.
+         */
+        delete: operations["removeTenantRepo"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's members (BOOP-284; tenant admin). */
+        get: operations["listTenantMembers"];
+        put?: never;
+        /**
+         * Invite a member by GitHub login (BOOP-284; tenant
+         *     admin). Resolves the login through the GitHub API,
+         *     upserts the membership as `member`, and audits
+         *     `member.invite`.
+         */
+        post: operations["inviteTenantMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/members/{userID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a member (BOOP-284; tenant admin). Audited as
+         *     `member.remove`. 409 when the removal would leave the
+         *     tenant with no admin (fail closed).
+         */
+        delete: operations["removeTenantMember"];
+        options?: never;
+        head?: never;
+        /** Change a member's role (BOOP-284; tenant admin). Audited as `member.role_update`. */
+        patch: operations["updateTenantMemberRole"];
         trace?: never;
     };
     "/api/tenants/{id}/reports/{dimension}": {
@@ -845,20 +1086,20 @@ export interface components {
             tenants: components["schemas"]["SessionTenantClaim"][];
         };
         TenantSummary: {
-            id?: string;
-            display_name?: string;
-            plan?: string;
-            plan_limits?: components["schemas"]["PlanLimits"];
-            paused?: boolean;
-            repo_count?: number;
+            id: string;
+            display_name: string;
+            plan: string;
+            plan_limits: components["schemas"]["PlanLimits"];
+            paused: boolean;
+            repo_count: number;
             /** Format: date-time */
-            created_at?: string;
+            created_at: string;
         };
         PlanLimits: {
-            priority_class?: string;
-            storage_quota_gb?: number;
-            daily_review_limit?: number;
-            monthly_review_limit?: number;
+            priority_class: string;
+            storage_quota_gb: number;
+            daily_review_limit: number;
+            monthly_review_limit: number;
         };
         TenantConfig: {
             tenant_id?: string;
@@ -885,48 +1126,104 @@ export interface components {
         /** @enum {string} */
         RunStatus: "pending" | "running" | "succeeded" | "failed";
         TenantRun: {
-            id?: string;
-            owner?: string;
-            repo?: string;
-            pr_number?: number;
-            commit_sha?: string;
-            review_number?: number;
+            id: string;
+            owner: string;
+            repo: string;
+            pr_number: number;
+            commit_sha: string;
+            review_number: number;
             reason?: string;
-            status?: components["schemas"]["RunStatus"];
+            status: components["schemas"]["RunStatus"];
             /** Format: date-time */
-            started_at?: string;
+            started_at: string;
             /** Format: date-time */
             ended_at?: string;
             duration_ms?: number;
             error?: string;
             tenant_id?: string;
-            model?: string;
-            input_tokens?: number;
-            output_tokens?: number;
-            total_tokens?: number;
-            cost_usd?: number;
-            step_count?: number;
+            model: string;
+            input_tokens: number;
+            output_tokens: number;
+            total_tokens: number;
+            cost_usd: number;
+            step_count: number;
         };
         TenantRunsResponse: {
             runs: components["schemas"]["TenantRun"][];
             next_cursor?: string;
         };
+        /** @description One findings row (BOOP-281b). Columns mirror the findings store table. */
+        TenantFinding: {
+            pk: number;
+            id: string;
+            run_id: string;
+            lens: string;
+            severity: string;
+            path?: string;
+            line?: number;
+            headline: string;
+            rationale: string;
+            posted: boolean;
+            posted_comment_id?: number;
+            rejected_reason?: string;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        TenantFindingsResponse: {
+            run_id: string;
+            findings: components["schemas"]["TenantFinding"][];
+        };
+        /** @description Per-skill telemetry row (the lens_telemetry store table). */
+        LensTelemetry: {
+            lens: string;
+            model: string;
+            input_tokens: number;
+            output_tokens: number;
+            total_tokens: number;
+            cache_read_tokens: number;
+            cost_usd: number;
+            step_count: number;
+        };
+        /**
+         * @description The run's aggregate telemetry (the telemetry store
+         *     row's member-facing slice) + the per-skill rows.
+         *     Zero-valued when the run has no telemetry yet.
+         */
+        TenantRunTelemetryResponse: {
+            run_id: string;
+            model?: string;
+            provider?: string;
+            input_tokens: number;
+            output_tokens: number;
+            total_tokens: number;
+            reasoning_tokens: number;
+            cache_read_tokens: number;
+            cache_write_tokens: number;
+            cost_usd: number;
+            cost_prompt_usd: number;
+            cost_completion_usd: number;
+            cost_upstream_usd: number;
+            is_byok: boolean;
+            step_count: number;
+            duration_ms?: number;
+            lenses: components["schemas"]["LensTelemetry"][];
+        };
         /** @enum {string} */
         TrackedPRReviewStatus: "none" | "in_flight" | "reviewed" | "skipped" | "failed";
         TenantPR: {
-            owner?: string;
-            repo?: string;
-            pr_number?: number;
+            owner: string;
+            repo: string;
+            pr_number: number;
             head_sha?: string;
             author_login?: string;
             author_user_id?: number;
             title?: string;
             /** @enum {string} */
-            state?: "open" | "closed" | "merged";
+            state: "open" | "closed" | "merged";
             /** Format: date-time */
-            last_seen_at?: string;
+            last_seen_at: string;
             last_review_run_id?: string;
-            review_status?: components["schemas"]["TrackedPRReviewStatus"];
+            review_status: components["schemas"]["TrackedPRReviewStatus"];
             triggered_by_user_id?: number;
             triggered_by_login?: string;
         };
@@ -939,16 +1236,16 @@ export interface components {
             status?: string;
         };
         ArtifactMeta: {
-            id?: number;
-            run_id?: string;
+            id: number;
+            run_id: string;
             /** @enum {string} */
-            kind?: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry";
-            s3_key?: string;
-            size_bytes?: number;
-            sha256?: string;
-            uploaded?: boolean;
+            kind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry";
+            s3_key: string;
+            size_bytes: number;
+            sha256: string;
+            uploaded: boolean;
             /** Format: date-time */
-            created_at?: string;
+            created_at: string;
         };
         /** @enum {string} */
         ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry";
@@ -970,17 +1267,17 @@ export interface components {
             finding_pks?: number[];
         };
         ReviewFeedback: {
-            id?: string;
-            run_id?: string;
-            tenant_id?: string;
-            submitted_by_user_id?: number;
-            rating?: number;
+            id: string;
+            run_id: string;
+            tenant_id: string;
+            submitted_by_user_id: number;
+            rating: number;
             /** @enum {string} */
-            category?: "wrong" | "noisy" | "missed" | "outdated" | "other";
+            category: "wrong" | "noisy" | "missed" | "outdated" | "other";
             comment?: string;
             finding_pks?: number[];
             /** Format: date-time */
-            created_at?: string;
+            created_at: string;
         };
         FeedbackListResponse: {
             run_id: string;
@@ -989,12 +1286,12 @@ export interface components {
         /** @enum {string} */
         Bucket: "hour" | "day" | "week";
         TenantKpi: {
-            reviews_today?: number;
-            daily_review_limit?: number;
-            success_rate?: number;
-            cost_this_month?: number;
-            monthly_budget_usd?: number;
-            active_members?: number;
+            reviews_today: number;
+            daily_review_limit: number;
+            success_rate: number;
+            cost_this_month: number;
+            monthly_budget_usd: number;
+            active_members: number;
         };
         ReportByModel: {
             bucket?: components["schemas"]["Bucket"];
@@ -1059,13 +1356,13 @@ export interface components {
         };
         /** @description The store.AuditEvent row shape the tenant audit page renders. */
         LegacyAuditEvent: {
-            ID?: number;
-            Action?: string;
-            Actor?: string;
-            TargetID?: string;
+            ID: number;
+            Action: string;
+            Actor: string;
+            TargetID: string;
             /** Format: date-time */
-            OccurredAt?: string;
-            Details?: string;
+            OccurredAt: string;
+            Details: string;
         };
         /**
          * @description The action namespace — the action's first dotted segment.
@@ -1271,6 +1568,80 @@ export interface components {
                 runs: number;
                 cost_usd: number;
             }[];
+        };
+        ModelTestRequest: {
+            /** @description The OpenRouter model id (for example anthropic/claude-3.5-sonnet). */
+            model: string;
+        };
+        /** @description The OpenRouter model metadata (BOOP-282 D3), pass-through. */
+        ModelTestResponse: {
+            id: string;
+            name: string;
+            context_length: number;
+            prompt_cost_usd_per_mtok: number;
+            completion_cost_usd_per_mtok: number;
+        };
+        Skill: {
+            id: string;
+            title: string;
+        };
+        SkillsResponse: {
+            skills: components["schemas"]["Skill"][];
+        };
+        /** @enum {string} */
+        SecretKind: "openrouter";
+        TenantSecretStamp: {
+            kind: components["schemas"]["SecretKind"];
+            /** @description Short verifiable hash of the stored value (sha256, first 12 hex). */
+            fingerprint: string;
+            /** Format: date-time */
+            rotated_at: string;
+            updated_by: string;
+        };
+        TenantSecretsResponse: {
+            secrets: components["schemas"]["TenantSecretStamp"][];
+        };
+        TenantSecretPutRequest: {
+            /** @description The plaintext secret; encrypted server-side (KMS envelope), never echoed back. */
+            value: string;
+        };
+        /** @description One tenant_repos row + onboarding state (BOOP-284). */
+        TenantRepo: {
+            owner: string;
+            name: string;
+            default_branch: string;
+            lfs_enabled: boolean;
+            /** @enum {string} */
+            onboarding_state: "pending" | "provisioning" | "ready" | "stale" | "failed";
+            /** Format: date-time */
+            last_synced_at?: string;
+            last_synced_sha?: string;
+        };
+        TenantReposResponse: {
+            repos: components["schemas"]["TenantRepo"][];
+        };
+        /** @description One tenant_memberships row (BOOP-284). */
+        TenantMember: {
+            user_id: number;
+            login: string;
+            avatar_url?: string;
+            /** @enum {string} */
+            role: "admin" | "member";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_seen_at?: string;
+        };
+        TenantMembersResponse: {
+            members: components["schemas"]["TenantMember"][];
+        };
+        MemberInviteRequest: {
+            /** @description The GitHub login to resolve + invite. */
+            login: string;
+        };
+        MemberRoleRequest: {
+            /** @enum {string} */
+            role: "admin" | "member";
         };
         ParamError: {
             field: string;
@@ -1690,6 +2061,65 @@ export interface operations {
             422: components["responses"]["ValidationFailed"];
         };
     };
+    testTenantModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelTestRequest"];
+            };
+        };
+        responses: {
+            /** @description The model metadata echo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelTestResponse"];
+                };
+            };
+            /** @description Missing model or the OpenRouter probe failed (message carries the provider error). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParamError"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
     listTenantRuns: {
         parameters: {
             query?: {
@@ -1727,6 +2157,84 @@ export interface operations {
             400: components["responses"]["BadParam"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                runID: components["parameters"]["RunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run + telemetry projection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRun"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantRunFindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                runID: components["parameters"]["RunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The findings list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantFindingsResponse"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getTenantRunTelemetry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                runID: components["parameters"]["RunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The telemetry block. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRunTelemetryResponse"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };
@@ -1903,6 +2411,308 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationFailed"];
+        };
+    };
+    listTenantSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The secret stamps. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSecretsResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    putTenantSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                kind: components["schemas"]["SecretKind"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantSecretPutRequest"];
+            };
+        };
+        responses: {
+            /** @description The new fingerprint stamp. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSecretStamp"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repo rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantReposResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    onboardTenantScopedRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardTenantRepoRequest"];
+            };
+        };
+        responses: {
+            /** @description Provisioning started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardTenantRepoResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    resyncTenantRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                owner: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The updated repo row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRepo"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    removeTenantRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                owner: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listTenantMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The member rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantMembersResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    inviteTenantMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description The upserted membership row. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantMember"];
+                };
+            };
+            /** @description Unknown GitHub login (message carries the reason). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParamError"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    removeTenantMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                userID: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Last-admin guard — the tenant would be left without an admin. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    updateTenantMemberRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                userID: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated membership row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantMember"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Removing the last admin's role is blocked (fail closed). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            422: components["responses"]["ValidationFailed"];
+            503: components["responses"]["DataLayerDisabled"];
         };
     };
     getTenantReport: {

@@ -1,0 +1,698 @@
+package webhook
+
+// BOOP-281 / 282 / 283 / 284: the phase-12 tenant API
+// endpoints end-to-end, composed the way main.go wires
+// them. Follows the tenant_api_test.go fixture discipline
+// (acme / other tenants; alice admin, bob member) and adds
+// the phase-12 routes, a noop KMS provider, and an
+// optional GitHub manager for the invite-by-login path.
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/auth"
+	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
+	"github.com/michaelruelas/boop-receiver/internal/kms"
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// phase12FixtureOpts are the per-test handler seams: the
+// GitHub manager (invite lookup) and the platform
+// OpenRouter key (model probe).
+type phase12FixtureOpts struct {
+	gh               ghClientAPI
+	openRouterAPIKey string
+}
+
+// newPhase12Fixture wires a real store, a webhook handler
+// over it, and the auth middlewares in main.go's
+// composition — plus the phase-12 routes.
+func newPhase12Fixture(t *testing.T, opts phase12FixtureOpts) (*httptest.Server, *store.Store, *auth.SessionManager) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	for _, tc := range []struct{ id, name string }{
+		{"acme", "Acme Corp"},
+		{"other", "Other Inc"},
+	} {
+		if _, err := st.UpsertTenant(ctx, store.Tenant{ID: tc.id, DisplayName: tc.name, Plan: store.PlanSolo, StorageQuotaGB: 10}); err != nil {
+			t.Fatalf("seed tenant %s: %v", tc.id, err)
+		}
+	}
+	if _, err := st.UpsertTenantRepo(ctx, store.TenantRepo{TenantID: "acme", Owner: "acme", Name: "boop", DefaultBranch: "main"}); err != nil {
+		t.Fatalf("seed repo: %v", err)
+	}
+	for _, m := range []store.Membership{
+		{TenantID: "acme", UserID: 4242, Role: store.RoleAdmin, GitHubLogin: "alice"},
+		{TenantID: "acme", UserID: 777, Role: store.RoleMember, GitHubLogin: "bob"},
+		{TenantID: "acme", UserID: 555, Role: store.RoleAdmin, GitHubLogin: "carol"},
+		{TenantID: "other", UserID: 888, Role: store.RoleAdmin, GitHubLogin: "dave"},
+	} {
+		if _, err := st.UpsertMembership(ctx, m); err != nil {
+			t.Fatalf("seed membership: %v", err)
+		}
+	}
+	base := time.Now().UTC().Add(-time.Hour)
+	for _, run := range []store.Run{
+		{ID: "boop-acme-boop-1-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 1, CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusSucceeded, StartedAt: base, TenantID: "acme"},
+		{ID: "boop-acme-boop-2-bbbbbbb", Owner: "acme", Repo: "boop", PRNumber: 2, CommitSHA: "bbbbbbb", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusRunning, StartedAt: base.Add(time.Minute), TenantID: "acme"},
+	} {
+		if _, err := st.UpsertRun(ctx, run); err != nil {
+			t.Fatalf("seed run %s: %v", run.ID, err)
+		}
+	}
+	if err := st.ReplaceFindings(ctx, "boop-acme-boop-1-aaaaaaa", []store.Finding{
+		{ID: "f-1", RunID: "boop-acme-boop-1-aaaaaaa", Lens: "silent-fallbacks", Severity: "blocking", Path: strPtr("src/a.ts"), Line: intPtr(10), Headline: "Silent fallback", Rationale: "swallows the error", Posted: true, RecordedAt: base.Add(2 * time.Minute)},
+		{ID: "f-2", RunID: "boop-acme-boop-1-aaaaaaa", Lens: "magic-values", Severity: "info", Headline: "Magic number", Rationale: "unexplained constant", Posted: false, RejectedReason: strPtr("kill-filter"), RecordedAt: base.Add(2 * time.Minute)},
+	}); err != nil {
+		t.Fatalf("seed findings: %v", err)
+	}
+	if err := st.RecordTelemetry(ctx, store.Telemetry{
+		RunID: "boop-acme-boop-1-aaaaaaa", Model: "anthropic/claude-3.5-sonnet", Provider: "anthropic",
+		InputTokens: 1000, OutputTokens: 500, TotalTokens: 1500, ReasoningTokens: 50,
+		CacheReadTokens: 200, CostUSD: 0.01, CostPromptUSD: 0.006, CostCompletionUSD: 0.004,
+		StepCount: 7, RecordedAt: base.Add(2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("seed telemetry: %v", err)
+	}
+	if err := st.ReplaceLensTelemetry(ctx, "boop-acme-boop-1-aaaaaaa", []store.LensTelemetry{
+		{RunID: "boop-acme-boop-1-aaaaaaa", Lens: "silent-fallbacks", Model: "anthropic/claude-3.5-sonnet",
+			InputTokens: 400, OutputTokens: 200, CacheReadTokens: 100, CostUSD: 0.004, StepCount: 3, RecordedAt: base.Add(2 * time.Minute)},
+	}); err != nil {
+		t.Fatalf("seed lens telemetry: %v", err)
+	}
+
+	wh := &Handler{
+		cfg:         Config{JobTokenSecret: "test-job-token-secret", OpenRouterAPIKey: opts.openRouterAPIKey},
+		store:       st,
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		kmsProvider: kms.NewNoop(),
+		ghClient:    opts.gh,
+	}
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	authH, err := auth.NewHandler(auth.Config{Sessions: sessions, Store: st}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("auth handler: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantRunGet)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/findings", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantRunFindings)))
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/telemetry", authH.RequireSession(authH.RequireTenantRole(store.RoleMember, wh.TenantRunTelemetry)))
+	mux.HandleFunc("GET /api/skills", authH.RequireSession(wh.TenantSkills))
+	mux.HandleFunc("POST /api/tenants/{id}/models/test", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantModelTest)))
+	mux.HandleFunc("GET /api/tenants/{id}/secrets", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantSecretsGet)))
+	mux.HandleFunc("PUT /api/tenants/{id}/secrets/{kind}", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantSecretPut)))
+	mux.HandleFunc("GET /api/tenants/{id}/repos", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantReposGet)))
+	mux.HandleFunc("DELETE /api/tenants/{id}/repos/{owner}/{name}", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantRepoRemove)))
+	mux.HandleFunc("GET /api/tenants/{id}/members", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantMembersGet)))
+	mux.HandleFunc("POST /api/tenants/{id}/members", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantMemberInvite)))
+	mux.HandleFunc("PATCH /api/tenants/{id}/members/{userID}", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantMemberRole)))
+	mux.HandleFunc("DELETE /api/tenants/{id}/members/{userID}", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.TenantMemberRemove)))
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, st, sessions
+}
+
+func strPtr(s string) *string { return &s }
+func intPtr(i int) *int       { return &i }
+
+// phase12Do issues an authenticated request with a method +
+// body against the fixture server.
+func phase12Do(t *testing.T, srv *httptest.Server, tok, method, path, body string) (int, string) {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, srv.URL+path, reader)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if tok != "" {
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tok})
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	return resp.StatusCode, string(raw)
+}
+
+// sessionToken mints a session JWT for the actor (same
+// helper contract as tenant_api_test.go).
+func phase12Token(t *testing.T, sessions *auth.SessionManager, tenantID string, userID int64, role store.Role) string {
+	t.Helper()
+	return sessionToken(t, sessions, tenantID, userID, role)
+}
+
+// TestTenantRunDetailReads is BOOP-281's surface: one run,
+// its findings, and its telemetry — member-gated,
+// tenant-scoped (cross-tenant run ids are 404).
+func TestTenantRunDetailReads(t *testing.T) {
+	srv, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
+	admin := phase12Token(t, sessions, "acme", 4242, store.RoleAdmin)
+	member := phase12Token(t, sessions, "acme", 777, store.RoleMember)
+	other := phase12Token(t, sessions, "other", 888, store.RoleAdmin)
+
+	const runID = "boop-acme-boop-1-aaaaaaa"
+
+	t.Run("member reads the run", func(t *testing.T) {
+		code, body := phase12Do(t, srv, member, http.MethodGet, "/api/tenants/acme/runs/"+runID, "")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantRunResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.ID != runID || got.Model != "anthropic/claude-3.5-sonnet" || got.TotalTokens != 1500 {
+			t.Errorf("run = %+v", got)
+		}
+	})
+
+	t.Run("unknown run is 404", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, member, http.MethodGet, "/api/tenants/acme/runs/boop-nope-1-xxxxxxx", "")
+		if code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404", code)
+		}
+	})
+
+	t.Run("cross-tenant run is 404, not 403", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, other, http.MethodGet, "/api/tenants/other/runs/"+runID, "")
+		if code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404 (run outside tenant)", code)
+		}
+	})
+
+	t.Run("unauthenticated is 401", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, "", http.MethodGet, "/api/tenants/acme/runs/"+runID, "")
+		if code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", code)
+		}
+	})
+
+	t.Run("findings project the store rows", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodGet, "/api/tenants/acme/runs/"+runID+"/findings", "")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantFindingsResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.RunID != runID || len(got.Findings) != 2 {
+			t.Fatalf("findings = %+v", got)
+		}
+		if got.Findings[0].Headline != "Silent fallback" || !got.Findings[0].Posted {
+			t.Errorf("first finding = %+v, want the posted blocking row first", got.Findings[0])
+		}
+		if got.Findings[1].Posted || got.Findings[1].RejectedReason == nil {
+			t.Errorf("second finding = %+v, want the rejected row", got.Findings[1])
+		}
+	})
+
+	t.Run("telemetry aggregates + lens rows", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodGet, "/api/tenants/acme/runs/"+runID+"/telemetry", "")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantRunTelemetryResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.RunID != runID || got.TotalTokens != 1500 || got.CostPromptUSD != 0.006 {
+			t.Errorf("telemetry = %+v", got)
+		}
+		if len(got.Lenses) != 1 || got.Lenses[0].Lens != "silent-fallbacks" || got.Lenses[0].TotalTokens != 600 {
+			t.Errorf("lenses = %+v", got.Lenses)
+		}
+	})
+
+	t.Run("telemetry for a run without rows zero-values", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodGet, "/api/tenants/acme/runs/boop-acme-boop-2-bbbbbbb/telemetry", "")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantRunTelemetryResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.TotalTokens != 0 || got.Lenses == nil || len(got.Lenses) != 0 {
+			t.Errorf("telemetry = %+v, want zeroed with empty lenses", got)
+		}
+	})
+}
+
+// TestTenantSkillsCatalog is BOOP-282 D4: the catalog the
+// runner mounts is what the API returns.
+func TestTenantSkillsCatalog(t *testing.T) {
+	srv, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
+	member := phase12Token(t, sessions, "acme", 777, store.RoleMember)
+
+	code, body := phase12Do(t, srv, member, http.MethodGet, "/api/skills", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", code, body)
+	}
+	var got SkillsResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Skills) != 28 {
+		t.Errorf("skills = %d, want 28", len(got.Skills))
+	}
+	ids := map[string]bool{}
+	for _, s := range got.Skills {
+		ids[s.ID] = true
+		if s.Title == "" {
+			t.Errorf("skill %q has an empty title", s.ID)
+		}
+	}
+	for _, want := range []string{"silent-fallbacks", "unhandled-failures", "scenario-walk"} {
+		if !ids[want] {
+			t.Errorf("skill %q missing from catalog", want)
+		}
+	}
+	if ids["contract"] {
+		t.Errorf("the _contract fragment must not surface as a skill")
+	}
+
+	code, _ = phase12Do(t, srv, "", http.MethodGet, "/api/skills", "")
+	if code != http.StatusUnauthorized {
+		t.Fatalf("unauth status = %d, want 401", code)
+	}
+}
+
+// TestTenantModelTest is BOOP-282 D3: the probe uses the
+// receiver-held platform key; unknown models are 400s.
+func TestTenantModelTest(t *testing.T) {
+	orig := openRouterModelsFetch
+	t.Cleanup(func() { openRouterModelsFetch = orig })
+
+	t.Run("no platform key is a 503", func(t *testing.T) {
+		srv, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
+		admin := phase12Token(t, sessions, "acme", 4242, store.RoleAdmin)
+		code, _ := phase12Do(t, srv, admin, http.MethodPost, "/api/tenants/acme/models/test", `{"model":"anthropic/claude-3.5-sonnet"}`)
+		if code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", code)
+		}
+	})
+
+	t.Run("known model returns metadata", func(t *testing.T) {
+		openRouterModelsFetch = func(ctx context.Context, apiKey string) ([]openRouterModel, error) {
+			if apiKey != "test-key" {
+				t.Errorf("apiKey = %q, want the platform key", apiKey)
+			}
+			return []openRouterModel{{ID: "anthropic/claude-3.5-sonnet", Name: "Claude 3.5 Sonnet", ContextLength: 200000, PromptCost: 3, CompletionCost: 15}}, nil
+		}
+		srv, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{openRouterAPIKey: "test-key"})
+		admin := phase12Token(t, sessions, "acme", 4242, store.RoleAdmin)
+		code, body := phase12Do(t, srv, admin, http.MethodPost, "/api/tenants/acme/models/test", `{"model":"anthropic/claude-3.5-sonnet"}`)
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got ModelTestResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.ID != "anthropic/claude-3.5-sonnet" || got.ContextLength != 200000 || got.CompletionCostUSDPerMTok != 15 {
+			t.Errorf("response = %+v", got)
+		}
+	})
+
+	t.Run("unknown model is a 400 naming the field", func(t *testing.T) {
+		openRouterModelsFetch = func(ctx context.Context, apiKey string) ([]openRouterModel, error) {
+			return []openRouterModel{{ID: "openai/gpt-4o"}}, nil
+		}
+		srv, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{openRouterAPIKey: "test-key"})
+		admin := phase12Token(t, sessions, "acme", 4242, store.RoleAdmin)
+		code, body := phase12Do(t, srv, admin, http.MethodPost, "/api/tenants/acme/models/test", `{"model":"anthropic/nope"}`)
+		if code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400; body=%s", code, body)
+		}
+		var got struct {
+			Field string `json:"field"`
+		}
+		_ = json.Unmarshal([]byte(body), &got)
+		if got.Field != "model" {
+			t.Errorf("field = %q, want model", got.Field)
+		}
+	})
+
+	t.Run("member role is 403", func(t *testing.T) {
+		srv, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
+		member := phase12Token(t, sessions, "acme", 777, store.RoleMember)
+		code, _ := phase12Do(t, srv, member, http.MethodPost, "/api/tenants/acme/models/test", `{"model":"x"}`)
+		if code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("empty model is a 400", func(t *testing.T) {
+		srv, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{openRouterAPIKey: "test-key"})
+		admin := phase12Token(t, sessions, "acme", 4242, store.RoleAdmin)
+		code, _ := phase12Do(t, srv, admin, http.MethodPost, "/api/tenants/acme/models/test", `{}`)
+		if code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", code)
+		}
+	})
+}
+
+// TestTenantSecretsEndpoints is BOOP-283: PUT stores
+// ciphertext + fingerprint, GET returns stamps only.
+func TestTenantSecretsEndpoints(t *testing.T) {
+	srv, st, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
+	admin := phase12Token(t, sessions, "acme", 4242, store.RoleAdmin)
+	member := phase12Token(t, sessions, "acme", 777, store.RoleMember)
+	ctx := context.Background()
+
+	t.Run("put stores + returns the fingerprint", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/secrets/openrouter", `{"value":"sk-or-v1-abcdef0123456789"}`)
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var stamp TenantSecretStamp
+		if err := json.Unmarshal([]byte(body), &stamp); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if stamp.Kind != store.SecretOpenRouter || !strings.HasPrefix(stamp.Fingerprint, "sha256:") {
+			t.Fatalf("stamp = %+v", stamp)
+		}
+		if stamp.Fingerprint != secretFingerprint([]byte("sk-or-v1-abcdef0123456789")) {
+			t.Errorf("fingerprint = %q, want the sha256[:12] of the value", stamp.Fingerprint)
+		}
+		sec, err := st.GetTenantSecret(ctx, "acme", store.SecretOpenRouter)
+		if err != nil || sec.Fingerprint != stamp.Fingerprint || len(sec.Enc) == 0 {
+			t.Fatalf("store row = %+v err=%v", sec, err)
+		}
+		if sec.UpdatedBy != "github:4242" {
+			t.Errorf("updated_by = %q", sec.UpdatedBy)
+		}
+		events, _, err := st.ListAuditEventsForTenant(ctx, "acme", store.ListAuditEventsFilter{Action: "secret.update"}, "", 10)
+		if err != nil || len(events) != 1 {
+			t.Fatalf("audit rows = %d err=%v", len(events), err)
+		}
+	})
+
+	t.Run("get returns stamps only", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodGet, "/api/tenants/acme/secrets", "")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		if strings.Contains(body, "sk-or-v1") {
+			t.Fatalf("GET leaked the plaintext: %s", body)
+		}
+		var got TenantSecretsResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(got.Secrets) != 1 || got.Secrets[0].Kind != store.SecretOpenRouter {
+			t.Fatalf("secrets = %+v", got.Secrets)
+		}
+	})
+
+	t.Run("member is 403", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, member, http.MethodPut, "/api/tenants/acme/secrets/openrouter", `{"value":"x"}`)
+		if code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", code)
+		}
+	})
+
+	t.Run("bad kind is 422", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/secrets/bogus", `{"value":"x"}`)
+		if code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422", code)
+		}
+	})
+
+	t.Run("empty value is 422", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, admin, http.MethodPut, "/api/tenants/acme/secrets/openrouter", `{"value":""}`)
+		if code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422", code)
+		}
+	})
+}
+
+// TestTenantMembersEndpoints is BOOP-284 D2/D3: list,
+// invite-by-login (fake GitHub), role change, and the
+// last-admin guard.
+func TestTenantMembersEndpoints(t *testing.T) {
+	// Fake GitHub for the invite lookup: the Manager's base
+	// HTTP client is pointed at a stub server that answers
+	// GET /users/{login} (and the Apps token mint).
+	ghStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/users/") {
+			login := strings.TrimPrefix(r.URL.Path, "/users/")
+			if login == "newbie" {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 31337, "login": "newbie", "avatar_url": "https://avatars/newbie.png"})
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": "ghs_test", "expires_at": time.Now().UTC().Add(time.Hour).Format(time.RFC3339)})
+	}))
+	t.Cleanup(ghStub.Close)
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa.GenerateKey: %v", err)
+	}
+	mgr := boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv})
+	testURL, err := url.Parse(ghStub.URL)
+	if err != nil {
+		t.Fatalf("parse stub url: %v", err)
+	}
+	mgr.SetBaseHTTPForTest(&http.Client{Transport: &rewriteTransport{base: testURL, inner: http.DefaultTransport}})
+
+	srv, st, sessions := newPhase12Fixture(t, phase12FixtureOpts{gh: mgr})
+	ctx := context.Background()
+	acme, err := st.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get tenant: %v", err)
+	}
+	instID := int64(42)
+	acme.GitHubAppID = &instID
+	if _, err := st.UpsertTenant(ctx, acme); err != nil {
+		t.Fatalf("upsert tenant: %v", err)
+	}
+
+	admin := phase12Token(t, sessions, "acme", 4242, store.RoleAdmin)
+
+	t.Run("list members", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodGet, "/api/tenants/acme/members", "")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantMembersResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(got.Members) != 3 {
+			t.Fatalf("members = %d, want 3", len(got.Members))
+		}
+		byID := map[int64]TenantMember{}
+		for _, m := range got.Members {
+			byID[m.UserID] = m
+		}
+		if byID[4242].Role != "admin" || byID[4242].Login != "alice" {
+			t.Errorf("alice row = %+v", byID[4242])
+		}
+	})
+
+	t.Run("invite resolves the login", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodPost, "/api/tenants/acme/members", `{"login":"newbie"}`)
+		if code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201; body=%s", code, body)
+		}
+		var got TenantMember
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.UserID != 31337 || got.Role != "member" || got.Login != "newbie" {
+			t.Fatalf("member = %+v", got)
+		}
+		if _, err := st.GetMembership(ctx, "acme", 31337); err != nil {
+			t.Fatalf("membership not stored: %v", err)
+		}
+	})
+
+	t.Run("invite of an unknown login is 400", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodPost, "/api/tenants/acme/members", `{"login":"ghost"}`)
+		if code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400; body=%s", code, body)
+		}
+		if !strings.Contains(body, "login") {
+			t.Errorf("body = %s, want the field named", body)
+		}
+	})
+
+	t.Run("removing the last admin is blocked (store + HTTP)", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, admin, http.MethodPatch, "/api/tenants/acme/members/555", `{"role":"member"}`)
+		if code != http.StatusOK {
+			t.Fatalf("demote carol: status = %d", code)
+		}
+		code, body := phase12Do(t, srv, admin, http.MethodPatch, "/api/tenants/acme/members/4242", `{"role":"member"}`)
+		if code != http.StatusConflict {
+			t.Fatalf("demote last admin: status = %d, want 409; body=%s", code, body)
+		}
+		code, body = phase12Do(t, srv, admin, http.MethodDelete, "/api/tenants/acme/members/4242", "")
+		if code != http.StatusConflict {
+			t.Fatalf("remove last admin: status = %d, want 409; body=%s", code, body)
+		}
+		if err := st.RemoveTenantMember(ctx, "acme", 4242); err == nil {
+			t.Fatalf("store guard did not fire")
+		}
+	})
+
+	t.Run("remove a member", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodDelete, "/api/tenants/acme/members/777", "")
+		if code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204; body=%s", code, body)
+		}
+		if _, err := st.GetMembership(ctx, "acme", 777); err == nil {
+			t.Fatalf("bob's membership survived the delete")
+		}
+		events, _, err := st.ListAuditEventsForTenant(ctx, "acme", store.ListAuditEventsFilter{Action: "member.remove"}, "", 10)
+		if err != nil || len(events) != 1 {
+			t.Fatalf("member.remove audit rows = %d err=%v", len(events), err)
+		}
+		for _, action := range []string{"member.invite", "member.role_update"} {
+			rows, _, err := st.ListAuditEventsForTenant(ctx, "acme", store.ListAuditEventsFilter{Action: action}, "", 10)
+			if err != nil || len(rows) == 0 {
+				t.Errorf("%s audit rows = %d err=%v", action, len(rows), err)
+			}
+		}
+	})
+}
+
+// TestTenantReposEndpoints is BOOP-284 D1: list + remove.
+// (The onboarding POST paths need a kube client; their
+// core is exercised by the onboarding controller tests.)
+func TestTenantReposEndpoints(t *testing.T) {
+	srv, st, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
+	admin := phase12Token(t, sessions, "acme", 4242, store.RoleAdmin)
+	ctx := context.Background()
+
+	t.Run("list repos", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodGet, "/api/tenants/acme/repos", "")
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", code, body)
+		}
+		var got TenantReposResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(got.Repos) != 1 || got.Repos[0].Owner != "acme" || got.Repos[0].Name != "boop" {
+			t.Fatalf("repos = %+v", got.Repos)
+		}
+		if got.Repos[0].OnboardingState != "pending" {
+			t.Errorf("state = %q, want the seeded pending", got.Repos[0].OnboardingState)
+		}
+	})
+
+	t.Run("remove unknown repo is 404", func(t *testing.T) {
+		code, _ := phase12Do(t, srv, admin, http.MethodDelete, "/api/tenants/acme/repos/acme/nope", "")
+		if code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404", code)
+		}
+	})
+
+	t.Run("remove existing repo audits repo.remove", func(t *testing.T) {
+		code, body := phase12Do(t, srv, admin, http.MethodDelete, "/api/tenants/acme/repos/acme/boop", "")
+		if code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204; body=%s", code, body)
+		}
+		if _, err := st.GetTenantRepo(ctx, "acme", "acme", "boop"); err == nil {
+			t.Fatalf("repo row survived the delete")
+		}
+		events, _, err := st.ListAuditEventsForTenant(ctx, "acme", store.ListAuditEventsFilter{Action: "repo.remove"}, "", 10)
+		if err != nil || len(events) != 1 {
+			t.Fatalf("repo.remove audit rows = %d err=%v", len(events), err)
+		}
+	})
+}
+
+// TestTenantOpenRouterKeyDecrypt is BOOP-283 D4's submitJob
+// half: the handler decrypts the stored key for the Job env
+// and the jobbuilder injects BOOP_OPENROUTER_API_KEY.
+func TestTenantOpenRouterKeyDecrypt(t *testing.T) {
+	_, st, _ := newPhase12Fixture(t, phase12FixtureOpts{})
+	ctx := context.Background()
+	wh := &Handler{
+		cfg:         Config{JobTokenSecret: "k"},
+		store:       st,
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		kmsProvider: kms.NewNoop(),
+	}
+	if got := wh.TenantOpenRouterKey(ctx, "acme"); got != "" {
+		t.Fatalf("no-secret tenant returned %q", got)
+	}
+	enc, err := wh.kmsProvider.Encrypt(ctx, []byte("sk-or-byok"))
+	if err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	if _, err := st.UpsertTenantSecret(ctx, store.TenantSecret{
+		TenantID: "acme", Kind: store.SecretOpenRouter, Enc: enc,
+		Fingerprint: secretFingerprint([]byte("sk-or-byok")), UpdatedBy: "test",
+	}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if got := wh.TenantOpenRouterKey(ctx, "acme"); got != "sk-or-byok" {
+		t.Fatalf("decrypted key = %q", got)
+	}
+}
+
+// TestJobEnvTenantOpenRouterKey pins the jobbuilder half of
+// BOOP-283 D4: the env var appears only when the key is set.
+func TestJobEnvTenantOpenRouterKey(t *testing.T) {
+	base := templateVars{JobName: "boop-test", DashboardURL: "http://x", DashboardToken: "tok", JobTokenSecret: "k"}
+	env := reviewJobEnvVars(base, "tok")
+	for _, e := range env {
+		if e.Name == "BOOP_OPENROUTER_API_KEY" {
+			t.Fatalf("BYOK key env present without a tenant key")
+		}
+	}
+	withKey := base
+	withKey.TenantOpenRouterKey = "sk-or-byok"
+	env = reviewJobEnvVars(withKey, "tok")
+	found := false
+	for _, e := range env {
+		if e.Name == "BOOP_OPENROUTER_API_KEY" && e.Value == "sk-or-byok" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("BYOK key env missing with a tenant key set")
+	}
+}

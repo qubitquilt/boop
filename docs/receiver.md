@@ -35,8 +35,8 @@ apps/receiver/
 │   ├── artifacts/                # BOOP-221: presign request/response helpers + artifact kinds
 │   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
 │   ├── dashboard/                # operator HTML dashboard (/dashboard/*, token-gated)
-│   ├── store/                    # SQLite data layer (schema v15, 18 tables)
-│   │   ├── migrations.go         # v1..v18 DDL
+│   ├── store/                    # SQLite data layer (schema v19, 21 tables)
+│   │   ├── migrations.go         # v1..v19 DDL
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
 │   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
 │   │   ├── tokens.go, feedback.go, reports.go, tracked_prs.go, retention.go, backup.go …
@@ -79,6 +79,12 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Auth (BOOP-279) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
 | Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims (`/api/me`); live store memberships behind a 60s cache on `/api/me/tenants` (BOOP-328 landed — `RequireTenantRole` additionally re-resolves per route). |
 | Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
+| Run detail (BOOP-281) | GET | `/api/tenants/{id}/runs/{runID}`, `.../findings`, `.../telemetry` | Member gated; plain store reads scoped via `assertRunInTenant` (cross-tenant run ids are 404, never 403). Telemetry is the aggregate row + per-skill lens rows. |
+| Models probe (BOOP-282) | POST | `/api/tenants/{id}/models/test` | Tenant-admin gated. Probes OpenRouter's models list with the platform key (`BOOP_OPENROUTER_API_KEY` on the receiver Deployment); unknown model is a 400 naming the field. |
+| Skill catalog (BOOP-282) | GET | `/api/skills` | Session gated (no tenant scope). The 28 review-skill ids derived from the same generated slice the Job builder mounts (`skillvolumes_gen.go`). |
+| Secrets (BOOP-283) | GET/PUT | `/api/tenants/{id}/secrets`, `/api/tenants/{id}/secrets/{kind}` | Tenant-admin gated. GET returns fingerprints + stamps only; PUT KMS-encrypts before the store sees bytes and audits `secret.update`. `kind: openrouter` first; the decrypted key rides `BOOP_OPENROUTER_API_KEY` on the next Job (platform key stays the fallback). |
+| Tenant repos (BOOP-284) | GET/POST | `/api/tenants/{id}/repos`, `.../{owner}/{name}/resync`, `DELETE .../{owner}/{name}` | Tenant-admin gated. POST paths reuse the BOOP-214 onboarding core (no fork); DELETE removes the allowlist row audited as `repo.remove` (cluster cleanup is the offboard path's job). |
+| Tenant members (BOOP-284) | GET/POST | `/api/tenants/{id}/members`, `PATCH/DELETE .../members/{userID}` | Tenant-admin gated. Invite resolves the GitHub login through the tenant's App installation. The last-admin guard lives in the store (`store.ErrLastAdmin` → 409). |
 | Admin (BOOP-251/275) | GET | `/api/admin/metrics[/series|/by-tenant]`, `/api/admin/audit`, `/api/admin/billing`, `/api/admin/tenants` | Platform-admin gated (275: KPI block, time series, by-tenant leaderboard, bulk audit read, billing overview w/ stubbed Stripe, filtered tenant list). |
 | Admin config override (BOOP-275f) | GET/PATCH | `/api/admin/tenants/{id}/config[/{field}]` | Platform-admin gated. Same shapes as the tenant-side config API; the PATCH writes a distinct `admin.config.<field>.override` audit row carrying `override_reason`. |
 | Admin tenant pause (BOOP-275g) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. A tenant pause acks the WEBHOOK path with the rate_limited class (`status: tenant_paused`); an installation mute stays `ignored`. |
@@ -206,7 +212,7 @@ survives receiver restarts. Schema is auto-migrated on open. WAL
 journal mode + 5s busy timeout so the dashboard's reads and the
 receiver's writes do not block each other.
 
-Schema v15 (auto-migrated on open). 18 tables:
+Schema v16 (auto-migrated on open). 19 tables:
 
 | Table | Purpose |
 |---|---|
@@ -228,6 +234,7 @@ Schema v15 (auto-migrated on open). 18 tables:
 | `tenant_config` | BOOP-273 per-tenant review config (persona, models, resources). |
 | `review_feedback` | Author feedback rows (BOOP-274). |
 | `tracked_prs` | BOOP-272 PR feed; one row per tracked PR per tenant. |
+| `tenant_secrets` | BOOP-283 per-tenant secrets (kind + KMS-encrypted blob + fingerprint + rotation stamps). `openrouter` first. |
 
 ### Endpoints
 
@@ -295,6 +302,7 @@ missing (main.go:202-216).
 | `OPENROUTER_MODEL` | (empty) | Forwarded to every review Job. Empty = loud Warn + the runner's sniff-gate throw. |
 | `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES` | (empty) | App identity forwarded to the runner for OpenRouter attribution headers. |
 | `BOOP_USE_OPENROUTER_SDK` | `0` | Legacy SDK flag; the runner is SDK-only. |
+| `BOOP_OPENROUTER_API_KEY` | (empty) | BOOP-282/283: the platform-level OpenRouter key. The `models/test` probe authenticates with it (503 when unset); when a tenant stores its own BYOK key in `tenant_secrets`, that key takes precedence on the tenant's Jobs and this value is the fallback. Sourced from the `boop-secrets` Secret's `OPENROUTER_API_KEY` key in cluster manifests. |
 | `DB_RETENTION` / `DB_CLEANUP_INTERVAL` / `DB_VACUUM_INTERVAL` | store defaults | QUB-101 retention knobs (Go durations). |
 | `BACKUP_DIR` / `BACKUP_EVERY` / `BACKUP_KEEP` | `/backups` / store default / store default | QUB-101 backup loop; empty dir disables. |
 | `RECONCILER_INTERVAL` | store default | QUB-108 Job reconciler cadence. |
