@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 19
+const currentSchemaVersion = 20
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -762,6 +762,27 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v19: write user_version: %w", err)
 		}
 		v = 19
+	}
+	// v20 (BOOP-289): tenants.allowed_cli_client_ids — the
+	// per-tenant CLI allow-list the /auth/tenant/<slug>/
+	// cli-callback flow checks before minting a session.
+	// The ticket's `text[]` is the Postgres spelling; on
+	// SQLite the column is a JSON array TEXT (the same
+	// convention tenant_config uses for allowed_repos), and
+	// BOOP-290 ports it to a real text[] unchanged.
+	//
+	// Backfill: every existing tenant gets ["boop-cli"] so
+	// already-onboarded tenants can use the CLI without
+	// re-onboarding (the column is allow-list semantics —
+	// the well-known public client id, not a secret).
+	if v < 20 {
+		if err := migrateV20(ctx, db); err != nil {
+			return fmt.Errorf("migration v20: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 20); err != nil {
+			return fmt.Errorf("migration v20: write user_version: %w", err)
+		}
+		v = 20
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1655,5 +1676,16 @@ func migrateV19(ctx context.Context, db *sql.DB) error {
 		updated_by  TEXT NOT NULL,
 		PRIMARY KEY (tenant_id, kind)
 	)`)
+	return m.migrationError()
+}
+
+// migrateV20 adds tenants.allowed_cli_client_ids (BOOP-289)
+// and backfills the well-known CLI client id for every
+// existing tenant so the loopback login works without a
+// re-onboarding pass.
+func migrateV20(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v20")
+	m.addColumn("tenants", "allowed_cli_client_ids", "TEXT NOT NULL DEFAULT '[]'")
+	m.exec(`UPDATE tenants SET allowed_cli_client_ids = '["boop-cli"]' WHERE allowed_cli_client_ids = '[]'`)
 	return m.migrationError()
 }

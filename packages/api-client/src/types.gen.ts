@@ -11,10 +11,44 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is GET below. */
+        /** Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is GET below. The BOOP-289 CLI appends cli=1 + client_id + state + port to route the flow through the loopback hand-off. */
         get: operations["startTenantLogin"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/tenant/{slug}/cli-callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trade the one-time loopback exchange code for a session JWT (BOOP-289d). The code is minted by the OAuth callback in cli mode; single-use, 2 minute TTL, bound to the slug + the CLI's CSRF state. */
+        post: operations["cliCallback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/tenant/{slug}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Session-cookie gated refresh (BOOP-289j); answers the fresh JWT in the body for the CLI. The path slug must match the session's tenant claim. A token inside the refresh-on-use window is re-signed; otherwise the current token is returned as-is. */
+        post: operations["refreshTenantSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1085,6 +1119,22 @@ export interface components {
             /** @description Live memberships (BOOP-328), ordered tenant_id asc. */
             tenants: components["schemas"]["SessionTenantClaim"][];
         };
+        CLICallbackRequest: {
+            /** @description The one-time exchange code from the loopback redirect. */
+            code: string;
+            /** @description The CLI's CSRF state from `boop auth login`. */
+            state: string;
+        };
+        CLICallbackResponse: {
+            session_jwt: string;
+            tenant_id: string;
+            /** @enum {string} */
+            role: "admin" | "member";
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Present on the refresh endpoint; true when the token was re-signed. */
+            refreshed?: boolean;
+        };
         TenantSummary: {
             id: string;
             display_name: string;
@@ -1732,7 +1782,16 @@ export type $defs = Record<string, never>;
 export interface operations {
     startTenantLogin: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When 1, the login is a CLI loopback flow (BOOP-289): the callback 302s to http://127.0.0.1:<port>/callback with a one-time exchange code instead of setting the session cookie. */
+                cli?: "1";
+                /** @description The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1. */
+                client_id?: string;
+                /** @description The CLI's CSRF state */
+                state?: string;
+                /** @description The CLI's loopback listener port (1..65535). Required when cli=1. */
+                port?: number;
+            };
             header?: never;
             path: {
                 slug: string;
@@ -1741,6 +1800,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description cli=1 present but the loopback context is malformed (bad port, missing state/client_id). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description cli=1 and the client_id is not in the tenant's allowed_cli_client_ids. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Unknown tenant or no client_id provisioned. */
             404: {
                 headers: {
@@ -1756,6 +1833,99 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    cliCallback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CLICallbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Session minted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CLICallbackResponse"];
+                };
+            };
+            /** @description Malformed body, unknown/expired/replayed code, or a state mismatch. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The tenant's allowed_cli_client_ids no longer contains the flow's client id. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    refreshTenantSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fresh session payload. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CLICallbackResponse"];
+                };
+            };
+            /** @description No valid session cookie. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Session tenant does not match the path slug. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
             };
         };
     };

@@ -98,6 +98,19 @@ func (m *migration) addColumn(table, col, def string) *migration {
 	return m
 }
 
+// exec runs a bare statement (backfills, UPDATEs) and wraps
+// any error with the migration's name. Used by migrations
+// that need a data step after a DDL step.
+func (m *migration) exec(stmt string) *migration {
+	if m.err != nil {
+		return m
+	}
+	if _, err := m.db.ExecContext(m.ctx, stmt); err != nil {
+		m.err = fmt.Errorf("%s exec: %w", m.name, err)
+	}
+	return m
+}
+
 // migrationError returns the accumulated error, or nil if
 // every step succeeded. The framework wraps this with the
 // migration version ("migration v3: ...") so the operator

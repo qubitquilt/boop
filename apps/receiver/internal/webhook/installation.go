@@ -395,6 +395,11 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 		GitHubAppClientID:        meta.ClientID,
 		GitHubAppClientSecretEnc: clientSecretEnc,
 		WebhookSecretEnc:         webhookSecretEnc,
+		// BOOP-289: the well-known CLI client id rides onto
+		// the row at install time so `boop auth login` works
+		// against the tenant from day one. The allow-list is
+		// operator-editable (public client ids, not secrets).
+		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
 		// The spec's numbers ride onto the row so the
 		// BOOP-231 daily cap and the BOOP-214 PVC sizing
 		// enforce what the tier advertises. The display

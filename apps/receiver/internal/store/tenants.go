@@ -3,10 +3,18 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 )
+
+// WellKnownCLIClientID is the public OAuth client id the
+// boop CLI presents during the loopback login flow
+// (BOOP-289). It is not a secret (public client); the
+// allow-list exists so an operator can revoke CLI access
+// per tenant without touching the web OAuth surface.
+const WellKnownCLIClientID = "boop-cli"
 
 // TenantPlan is the pricing-tier a tenant is on. The values are
 // the same as the BOOP-260 plan ladder (solo / power_solo /
@@ -82,8 +90,15 @@ type Tenant struct {
 	// renders the state).
 	OffboardedAt *time.Time
 	OffboardedBy string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// AllowedCLIClientIDs is the BOOP-289 allow-list checked
+	// before /auth/tenant/<slug>/cli-callback mints a CLI
+	// session. Stored as a JSON array TEXT (migration v20;
+	// BOOP-290 ports it to a real text[]). Seeded with
+	// WellKnownCLIClientID at install time and backfilled
+	// for existing tenants by the migration.
+	AllowedCLIClientIDs []string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 // TenantRepo is one row in the tenant_repos table. The
@@ -139,8 +154,9 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			openrouter_monthly_budget_usd,
 			daily_review_limit, monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
+			allowed_cli_client_ids,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			display_name                = excluded.display_name,
 			plan                        = excluded.plan,
@@ -155,6 +171,7 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			priority_class              = excluded.priority_class,
 			storage_quota_gb            = excluded.storage_quota_gb,
 			paused                      = excluded.paused,
+			allowed_cli_client_ids      = excluded.allowed_cli_client_ids,
 			updated_at                  = excluded.updated_at
 	`,
 		t.ID, t.DisplayName, string(t.Plan), nullInt64Ptr(t.GitHubAppID),
@@ -165,6 +182,7 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 		nullFloat64Ptr(t.OpenRouterMonthlyBudget),
 		t.DailyReviewLimit, t.MonthlyReviewLimit,
 		t.PriorityClass, t.StorageQuotaGB, boolToInt(t.Paused),
+		marshalCLIClientIDs(t.AllowedCLIClientIDs),
 		t.CreatedAt.Format(time.RFC3339Nano), t.UpdatedAt.Format(time.RFC3339Nano),
 	)
 	if err != nil {
@@ -187,6 +205,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 			openrouter_monthly_budget_usd,
 			daily_review_limit, monthly_review_limit,
 			priority_class, storage_quota_gb, paused,
+			COALESCE(allowed_cli_client_ids, '[]'),
 			offboarded_at, COALESCE(offboarded_by, ''),
 			created_at, updated_at
 		FROM tenants WHERE id = ?
@@ -200,6 +219,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		openrouter   []byte
 		budget       sql.NullFloat64
 		paused       int
+		cliIDs       string
 		offboardedAt sql.NullString
 		offboardedBy string
 		createdAt    string
@@ -212,6 +232,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&budget,
 		&t.DailyReviewLimit, &t.MonthlyReviewLimit,
 		&t.PriorityClass, &t.StorageQuotaGB, &paused,
+		&cliIDs,
 		&offboardedAt, &offboardedBy,
 		&createdAt, &updatedAt,
 	); err != nil {
@@ -233,6 +254,11 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		t.OpenRouterMonthlyBudget = &v
 	}
 	t.Paused = paused != 0
+	cliList, derr := unmarshalCLIClientIDs(cliIDs)
+	if derr != nil {
+		return Tenant{}, fmt.Errorf("store: get tenant %s: %w", id, derr)
+	}
+	t.AllowedCLIClientIDs = cliList
 	if offboardedAt.Valid {
 		if o, err := time.Parse(time.RFC3339Nano, offboardedAt.String); err == nil {
 			t.OffboardedAt = &o
@@ -262,6 +288,38 @@ func parseTenantTimes(t Tenant, createdAt, updatedAt string) (Tenant, error) {
 		return t, fmt.Errorf("store: parse tenant updated_at: %w", err)
 	}
 	return t, nil
+}
+
+// marshalCLIClientIDs serializes the allow-list for the
+// tenants.allowed_cli_client_ids column. A nil/empty list
+// stores as '[]' (never NULL) so the migration's backfill
+// predicate stays simple.
+func marshalCLIClientIDs(ids []string) string {
+	if len(ids) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(ids)
+	if err != nil {
+		// json.Marshal on []string cannot fail; the
+		// guard keeps the signature total anyway.
+		return "[]"
+	}
+	return string(b)
+}
+
+// unmarshalCLIClientIDs parses the column back into the
+// struct field. Malformed JSON is a data error, not a
+// silent empty list — a corrupted allow-list would
+// otherwise flip CLI access open or shut without a trace.
+func unmarshalCLIClientIDs(s string) ([]string, error) {
+	if s == "" {
+		return nil, nil
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(s), &ids); err != nil {
+		return nil, fmt.Errorf("parse allowed_cli_client_ids: %w", err)
+	}
+	return ids, nil
 }
 
 // ListTenants returns every tenant row, ordered by id

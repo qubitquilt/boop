@@ -73,7 +73,9 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Webhook | POST | `/webhook/legacy` | Legacy single-App path for the migration window (`BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1`). A bare `/webhook` is a 404 (main.go:344-356). |
 | Health | GET | `/health` | Liveness/readiness. Returns `200 ok`. Used by the K8s probes. |
 | Health | GET | `/metrics` | Prometheus metrics. |
-| Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. |
+| Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-289): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie. |
+| Auth (BOOP-289) | POST | `/auth/tenant/{slug}/cli-callback` | Trades the loopback exchange code (`{code, state}`) for `{session_jwt, tenant_id, role, expires_at}`. Single-use, 2 min TTL; re-checks the tenant's `allowed_cli_client_ids`. |
+| Auth (BOOP-289) | POST | `/auth/tenant/{slug}/refresh` | Session-gated refresh for the CLI; answers the fresh JWT in the body. The path slug must match the session's tenant claim. |
 | Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
 | Auth (BOOP-279) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin OIDC SSO; callback verifies the ID token (nonce), matches a `platform_admins` row (subject OR verified email), issues the `boop_admin_session` cookie, and 302s to the admin UI. A verified non-admin gets a receiver-rendered 403 page. |
 | Auth (BOOP-279) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
@@ -556,6 +558,15 @@ issues the `boop_session` cookie (24h HS256 JWT,
 <6h remaining are refreshed on use (new jti, same cookie). The
 `installation` flow's setup header and the OAuth callback mint through
 the same session manager.
+
+**CLI loopback flow (BOOP-289).** `login?cli=1&client_id=boop-cli&state=<csrf>&port=<port>`
+carries the CLI's loopback context through the OAuth dance; the
+callback mints a one-time exchange code (2 min TTL) and 302s the
+browser to `http://127.0.0.1:<port>/callback?code=..&state=..`. The
+CLI trades it at `POST cli-callback` for the JWT in JSON. The tenant's
+`tenants.allowed_cli_client_ids` (migration v20, backfilled
+`["boop-cli"]`) gates the flow at login and again at exchange.
+`POST /auth/tenant/{slug}/refresh` re-issues the session for the CLI.
 
 **Admin SSO (BOOP-279a).** `GET /auth/admin/login` +
 `/auth/admin/callback` run the platform-admin OIDC flow against the

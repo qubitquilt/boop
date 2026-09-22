@@ -420,6 +420,8 @@ func main() {
 	}
 	mux.HandleFunc("GET /auth/tenant/{slug}/login", authHandler.Login)
 	mux.HandleFunc("GET /auth/tenant/{slug}/callback", authHandler.Callback)
+	mux.HandleFunc("POST /auth/tenant/{slug}/cli-callback", authHandler.CLICallback)
+	mux.HandleFunc("POST /auth/tenant/{slug}/refresh", authHandler.RequireSession(authHandler.Refresh))
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
 	// BOOP-279a: the admin SSO flow. The login + callback
 	// paths are the ones the admin UI's /login button and
@@ -791,6 +793,10 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 		StorageQuotaGB:     spec.StorageQuotaGB,
 		DailyReviewLimit:   spec.DailyReviewLimit,
 		MonthlyReviewLimit: spec.MonthlyReviewLimit,
+		// BOOP-289: the seeded tenant allows the CLI's
+		// well-known client id, matching the v20 backfill
+		// so a re-seed never narrows the allow-list.
+		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
 	}
 	if appIDRaw := os.Getenv("BOOP_HOMELAB_INSTALLATION_ID"); appIDRaw != "" {
 		appID, err := parseInt64(appIDRaw)

@@ -67,7 +67,7 @@ func TestRunWithTelemetryDecodesFlatShape(t *testing.T) {
 	if got.CommitSHA != "a1b2c3d4e5f67890" {
 		t.Errorf("CommitSHA = %q, want a1b2c3d4e5f67890", got.CommitSHA)
 	}
-	if got.Status != boopapi.StatusSucceeded {
+	if got.Status != boopapi.RunStatusSucceeded {
 		t.Errorf("Status = %q, want succeeded", got.Status)
 	}
 	if got.InstallationID != 12345 {
@@ -172,7 +172,7 @@ func TestCLITypeRoundTrip(t *testing.T) {
 			Owner:      "o",
 			PRNumber:   42,
 			CommitSHA:  "deadbee",
-			Status:     boopapi.StatusFailed,
+			Status:     boopapi.RunStatusFailed,
 			StartedAt:  time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC),
 			DurationMS: int64Ptr(5000),
 		},

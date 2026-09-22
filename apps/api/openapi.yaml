@@ -54,7 +54,77 @@ paths:
     get:
       tags: [auth]
       operationId: startTenantLogin
-      summary: Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is GET below.
+      summary: Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is GET below. The BOOP-289 CLI appends cli=1 + client_id + state + port to route the flow through the loopback hand-off.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - { name: cli, in: query, required: false, description: "When 1, the login is a CLI loopback flow (BOOP-289): the callback 302s to http://127.0.0.1:<port>/callback with a one-time exchange code instead of setting the session cookie.", schema: { type: string, enum: ["1"] } }
+        - { name: client_id, in: query, required: false, description: The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1., schema: { type: string } }
+        - { name: state, in: query, required: false, description: The CLI's CSRF state, echoed back on the loopback redirect. Required when cli=1., schema: { type: string } }
+        - { name: port, in: query, required: false, description: The CLI's loopback listener port (1..65535). Required when cli=1., schema: { type: integer } }
+      responses:
+        "2XX":
+          description: Redirect to GitHub's authorize URL (or 404 when the slug has no OAuth surface).
+        "400":
+          description: cli=1 present but the loopback context is malformed (bad port, missing state/client_id).
+          content:
+            text/plain:
+              schema: { type: string }
+        "403":
+          description: cli=1 and the client_id is not in the tenant's allowed_cli_client_ids.
+          content:
+            text/plain:
+              schema: { type: string }
+        "404":
+          description: Unknown tenant or no client_id provisioned.
+          content:
+            text/plain:
+              schema: { type: string }
+  /auth/tenant/{slug}/cli-callback:
+    post:
+      tags: [auth]
+      operationId: cliCallback
+      summary: Trade the one-time loopback exchange code for a session JWT (BOOP-289d). The code is minted by the OAuth callback in cli mode; single-use, 2 minute TTL, bound to the slug + the CLI's CSRF state.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CLICallbackRequest" }
+      responses:
+        "200":
+          description: Session minted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CLICallbackResponse" }
+        "400":
+          description: Malformed body, unknown/expired/replayed code, or a state mismatch.
+          content:
+            text/plain:
+              schema: { type: string }
+        "403":
+          description: The tenant's allowed_cli_client_ids no longer contains the flow's client id.
+          content:
+            text/plain:
+              schema: { type: string }
+        "503":
+          description: Data layer disabled.
+          content:
+            text/plain:
+              schema: { type: string }
+  /auth/tenant/{slug}/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshTenantSession
+      summary: Session-cookie gated refresh (BOOP-289j); answers the fresh JWT in the body for the CLI. The path slug must match the session's tenant claim. A token inside the refresh-on-use window is re-signed; otherwise the current token is returned as-is.
       security: []
       parameters:
         - name: slug
@@ -62,10 +132,18 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "2XX":
-          description: Redirect to GitHub's authorize URL (or 404 when the slug has no OAuth surface).
-        "404":
-          description: Unknown tenant or no client_id provisioned.
+        "200":
+          description: Fresh session payload.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CLICallbackResponse" }
+        "401":
+          description: No valid session cookie.
+          content:
+            text/plain:
+              schema: { type: string }
+        "403":
+          description: Session tenant does not match the path slug.
           content:
             text/plain:
               schema: { type: string }
@@ -1416,6 +1494,33 @@ components:
           type: array
           items: { $ref: "#/components/schemas/SessionTenantClaim" }
           description: Live memberships (BOOP-328), ordered tenant_id asc.
+    CLICallbackRequest:
+      type: object
+      required: [code, state]
+      properties:
+        code:
+          type: string
+          description: The one-time exchange code from the loopback redirect.
+        state:
+          type: string
+          description: The CLI's CSRF state from `boop auth login`.
+    CLICallbackResponse:
+      type: object
+      required: [session_jwt, tenant_id, role, expires_at]
+      properties:
+        session_jwt:
+          type: string
+        tenant_id:
+          type: string
+        role:
+          type: string
+          enum: [admin, member]
+        expires_at:
+          type: string
+          format: date-time
+        refreshed:
+          type: boolean
+          description: Present on the refresh endpoint; true when the token was re-signed.
     TenantSummary:
       type: object
       required: [id, display_name, plan, plan_limits, paused, repo_count, created_at]

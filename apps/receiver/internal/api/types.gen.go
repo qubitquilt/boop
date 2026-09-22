@@ -69,6 +69,12 @@ const (
 	Week Bucket = "week"
 )
 
+// Defines values for CLICallbackResponseRole.
+const (
+	CLICallbackResponseRoleAdmin  CLICallbackResponseRole = "admin"
+	CLICallbackResponseRoleMember CLICallbackResponseRole = "member"
+)
+
 // Defines values for FeedbackRequestCategory.
 const (
 	FeedbackRequestCategoryMissed   FeedbackRequestCategory = "missed"
@@ -137,8 +143,8 @@ const (
 
 // Defines values for TenantMemberRole.
 const (
-	TenantMemberRoleAdmin  TenantMemberRole = "admin"
-	TenantMemberRoleMember TenantMemberRole = "member"
+	Admin  TenantMemberRole = "admin"
+	Member TenantMemberRole = "member"
 )
 
 // Defines values for TenantPRState.
@@ -211,6 +217,11 @@ const (
 const (
 	ListTenantRunsParamsTriggeredByN1   ListTenantRunsParamsTriggeredBy = "1"
 	ListTenantRunsParamsTriggeredByTrue ListTenantRunsParamsTriggeredBy = "true"
+)
+
+// Defines values for StartTenantLoginParamsCli.
+const (
+	N1 StartTenantLoginParamsCli = "1"
 )
 
 // AdminAdminGrantRequest defines model for AdminAdminGrantRequest.
@@ -392,6 +403,29 @@ type ByTenantResponse struct {
 		To   *time.Time `json:"to,omitempty"`
 	} `json:"window"`
 }
+
+// CLICallbackRequest defines model for CLICallbackRequest.
+type CLICallbackRequest struct {
+	// Code The one-time exchange code from the loopback redirect.
+	Code string `json:"code"`
+
+	// State The CLI's CSRF state from `boop auth login`.
+	State string `json:"state"`
+}
+
+// CLICallbackResponse defines model for CLICallbackResponse.
+type CLICallbackResponse struct {
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Refreshed Present on the refresh endpoint; true when the token was re-signed.
+	Refreshed  *bool                   `json:"refreshed,omitempty"`
+	Role       CLICallbackResponseRole `json:"role"`
+	SessionJwt string                  `json:"session_jwt"`
+	TenantId   string                  `json:"tenant_id"`
+}
+
+// CLICallbackResponseRole defines model for CLICallbackResponse.Role.
+type CLICallbackResponseRole string
 
 // FeatureFlag defines model for FeatureFlag.
 type FeatureFlag struct {
@@ -1091,6 +1125,24 @@ type FinishTenantLoginParams struct {
 	State *string `form:"state,omitempty" json:"state,omitempty"`
 }
 
+// StartTenantLoginParams defines parameters for StartTenantLogin.
+type StartTenantLoginParams struct {
+	// Cli When 1, the login is a CLI loopback flow (BOOP-289): the callback 302s to http://127.0.0.1:<port>/callback with a one-time exchange code instead of setting the session cookie.
+	Cli *StartTenantLoginParamsCli `form:"cli,omitempty" json:"cli,omitempty"`
+
+	// ClientId The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1.
+	ClientId *string `form:"client_id,omitempty" json:"client_id,omitempty"`
+
+	// State The CLI's CSRF state
+	State *string `form:"state,omitempty" json:"state,omitempty"`
+
+	// Port The CLI's loopback listener port (1..65535). Required when cli=1.
+	Port *int `form:"port,omitempty" json:"port,omitempty"`
+}
+
+// StartTenantLoginParamsCli defines parameters for StartTenantLogin.
+type StartTenantLoginParamsCli string
+
 // GrantPlatformAdminJSONRequestBody defines body for GrantPlatformAdmin for application/json ContentType.
 type GrantPlatformAdminJSONRequestBody = AdminAdminGrantRequest
 
@@ -1123,6 +1175,9 @@ type RecordTenantFeedbackJSONRequestBody = FeedbackRequest
 
 // PutTenantSecretJSONRequestBody defines body for PutTenantSecret for application/json ContentType.
 type PutTenantSecretJSONRequestBody = TenantSecretPutRequest
+
+// CliCallbackJSONRequestBody defines body for CliCallback for application/json ContentType.
+type CliCallbackJSONRequestBody = CLICallbackRequest
 
 // AsFieldDocument0 returns the union data inside the FieldDocument as a FieldDocument0
 func (t FieldDocument) AsFieldDocument0() (FieldDocument0, error) {

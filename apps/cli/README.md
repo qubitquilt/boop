@@ -2,13 +2,28 @@
 
 > Full documentation: [`docs/cli.md`](../../docs/cli.md)
 
-A command-line client for the boop receiver API.
+A command-line client for the boop receiver API — the
+operator-side companion to the tenant UI: same session auth,
+same RBAC, same data shape (BOOP-289).
 
 - **AI agents** (primary): `--json` flag, env-driven config, no
   interactive prompts, predictable exit codes. Errors print as
   `{"error":{"status":N,"body":"..."}}` in JSON mode.
 - **Humans**: human-readable tables by default, with `--json` for
   piping to `jq`.
+
+Log in with `boop auth login <tenant>` (loopback OAuth; the
+session lands in `~/.config/boop/session.json`, mode `0600`).
+
+### Offline vs online
+
+`boop prs review` is the production review path: it always
+goes through the receiver and counts against the tenant's
+daily cap. The legacy `bun run review` developer tool (in
+`apps/runner/scripts/`) is the operator's local reviewer —
+their own tokens, no receiver, no tenant history, unmetered.
+The two share the runner pipeline but nothing else; see
+[`docs/operations.md`](../../docs/operations.md#offline-vs-online-reviews).
 
 ## Install
 
@@ -33,29 +48,30 @@ Config resolves from three layers, lowest to highest precedence:
    endpoint, set `BOOP_API_URL=https://boop.qubitquilt.dev`.
 2. `$XDG_CONFIG_HOME/boop/config.json` (falls back to
    `~/.config/boop/config.json`). Optional; materialized by
-   `boop config write`.
-3. Environment variables: `BOOP_API_URL`, `BOOP_RUNNER_TOKEN`,
-   `BOOP_DASHBOARD_TOKEN`. These always win. Empty env vars are
-   no-ops (they do not blank a populated file).
+   `boop config set`.
+3. Environment variables: `BOOP_API_URL`, `BOOP_TENANT_ID`,
+   `BOOP_SESSION_FILE`, `BOOP_RUNNER_TOKEN` (deprecated). These
+   always win. Empty env vars are no-ops (they do not blank a
+   populated file).
 
 ### Public surface (QUB-115)
 
-The receiver exposes `/api/*` and `/dashboard/*` on
-`https://boop.qubitquilt.dev` once the IngressRoute is wired
-(see `apps/k8s/overlays/pugquilt/ingressroute.yaml`).
+The receiver exposes `/api/*` on `https://boop.qubitquilt.dev`
+once the IngressRoute is wired (see
+`apps/k8s/overlays/pugquilt/ingressroute.yaml`; the old
+`/dashboard/*` route went away with the Go dashboard,
+BOOP-288).
 
 - **Read-only GETs** (`/api/runs`, `/api/runs/{id}`, `/api/stats`,
   `/api/installations`, `/api/reviews`): rate-limited 60 req/min
   per source IP. No token. The receiver returns 406 if the
   `Accept` header is missing or doesn't include `application/json`.
-- **POST endpoints** (`/api/runs/{id}/telemetry`, `/status`,
-  `/stages`, `/heartbeat`, `/lens_telemetry`, `/rerun`):
-  rate-limited + 64 KB body cap. Require `X-BOOP-Runner-Token`.
-  Set `BOOP_RUNNER_TOKEN` to the same value as the receiver's
-  `RUNNER_TOKEN` (read it from `boop-secrets` in the cluster).
-- **Dashboard** (`/dashboard/*`): rate-limited 30 req/min per
-  source IP. Require `X-BOOP-Dashboard-Token` (or the
-  `BOOP_DASHBOARD_TOKEN` token passed as a bearer / cookie).
+- **Session surface** (`/auth/*`, `/api/me/*`, `/api/tenants/*`):
+  authenticated with the `boop_session` cookie from
+  `boop auth login`; the tenant rides every path.
+- **Legacy POST endpoints** (`/api/runs/{id}/rerun`):
+  rate-limited + 64 KB body cap. Require
+  `X-BOOP-Runner-Token` (deprecated; BOOP-289e).
 - **Webhook** (`/webhook`): HMAC-only, no Ingress auth. GitHub
   calls this; the receiver verifies `X-Hub-Signature-256`.
 
@@ -66,14 +82,16 @@ boop config show
 boop config path
 ```
 
-Write a config file (e.g. for a local dev receiver behind a port-forward):
+Point the CLI at a local dev receiver behind a port-forward:
 
 ```sh
-boop config write --api-url http://localhost:8080 --runner-token $(kubectl get secret boop-secrets -o jsonpath='{.data.runner-token}' | base64 -d)
+boop config set --api-url http://localhost:8080
+boop auth login acme
 ```
 
-Config write validates `--api-url` and rejects strings without a
-scheme + host.
+Config set validates `--api-url` and rejects strings without a
+scheme + host. The legacy token flags are retired from the
+write surface.
 
 ## Usage
 

@@ -29,11 +29,13 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/michaelruelas/boop-cli/internal/client"
 	"github.com/michaelruelas/boop-cli/internal/config"
 	"github.com/michaelruelas/boop-cli/internal/render"
+	"github.com/michaelruelas/boop-cli/internal/session"
 )
 
 // version is set at build time via -ldflags.
@@ -147,6 +149,10 @@ func (c *cli) run(ctx context.Context) error {
 	cmd := c.args[0]
 	rest := c.args[1:]
 	switch cmd {
+	case "auth":
+		return c.cmdAuth(ctx, rest)
+	case "tenant":
+		return c.cmdTenant(ctx, rest)
 	case "reviews":
 		return c.cmdReviews(ctx, rest)
 	case "health":
@@ -155,6 +161,10 @@ func (c *cli) run(ctx context.Context) error {
 		return c.cmdInstallations(ctx, rest)
 	case "runs":
 		return c.cmdRuns(ctx, rest)
+	case "prs":
+		return c.cmdPRs(ctx, rest)
+	case "feedback":
+		return c.cmdFeedback(ctx, rest)
 	case "stats":
 		return c.cmdStats(ctx, rest)
 	case "config":
@@ -165,6 +175,18 @@ func (c *cli) run(ctx context.Context) error {
 	default:
 		return errUsage(fmt.Sprintf("boop: unknown command %q (try --help)", cmd))
 	}
+}
+
+// warnLegacyTokenOnce prints the BOOP-289e deprecation
+// warning the first time a command uses the legacy shared
+// token path. The window ends at the /webhook/legacy
+// cutover (BOOP-241e), which deletes the endpoint.
+var warnLegacyToken sync.Once
+
+func warnLegacyTokenOnce(w io.Writer) {
+	warnLegacyToken.Do(func() {
+		fmt.Fprintln(w, "boop: warning: the legacy runner-token path is deprecated; run `boop auth login <tenant>` to use session auth (the legacy path ends at the /webhook/legacy cutover)")
+	})
 }
 
 // clientFor builds an api.Client from the resolved config. The
@@ -260,47 +282,80 @@ func (c *cli) cmdRuns(ctx context.Context, args []string) error {
 	}
 }
 
+// cmdRunsList is tenant-scoped since BOOP-289: it proxies
+// GET /api/tenants/<id>/runs (the same surface the runs
+// page uses). The legacy /api/runs proxy retired with the
+// dashboard (BOOP-288); rerun keeps the legacy POST path
+// through the 289e deprecation window.
 func (c *cli) cmdRunsList(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("runs list", flag.ContinueOnError)
 	// We capture errors into a discard to avoid flag.FlagSet
 	// printing its own usage text on -h; the errUsage handler
 	// below prints our usage instead.
 	fs.SetOutput(io.Discard)
-	o := client.ListRunsOpts{}
+	var (
+		o        client.TenantRunOpts
+		mine     bool
+		trigBy   bool
+		limit    int
+		from, to string
+	)
 	fs.StringVar(&o.Owner, "owner", "", "filter by owner (exact match)")
 	fs.StringVar(&o.Repo, "repo", "", "filter by repo (exact match)")
 	fs.StringVar(&o.Status, "status", "", "filter by status (pending/running/succeeded/failed)")
-	var install int64
-	fs.Int64Var(&install, "installation", 0, "filter by installation id")
+	fs.BoolVar(&mine, "mine", false, "only runs triggered by the logged-in user")
+	fs.BoolVar(&trigBy, "triggered-by", false, "alias of --mine (spec's query param name)")
 	fs.StringVar(&o.Cursor, "cursor", "", "paginated cursor from a previous --next")
-	var limit int
 	fs.IntVar(&limit, "limit", 0, "page size (1..200, default 50)")
-	var from, to string
 	fs.StringVar(&from, "from", "", "inclusive lower bound (RFC3339)")
 	fs.StringVar(&to, "to", "", "inclusive upper bound (RFC3339)")
 	if err := fs.Parse(args); err != nil {
 		return errUsage("boop runs list: " + err.Error())
 	}
-	if err := parseTime("from", from, &o.From); err != nil {
+	if err := validateRFC3339("from", from); err != nil {
 		return err
 	}
-	if err := parseTime("to", to, &o.To); err != nil {
+	if err := validateRFC3339("to", to); err != nil {
 		return err
 	}
+	o.From, o.To = from, to
+	o.Mine = mine
+	o.TriggeredBy = trigBy
 	o.Limit = limit
-	o.Install = install
 
-	cli, err := c.client()
+	sc, err := c.loadSessionContext()
+	if err != nil {
+		return err
+	}
+	tenant, err := sc.activeTenant()
+	if err != nil {
+		return err
+	}
+	cli, err := sc.clientFor()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	r, err := cli.ListRuns(ctx, o)
+	resp, err := cli.ListTenantRuns(ctx, tenant, o)
 	if err != nil {
 		return err
 	}
-	return render.Render(c.stdout, r, c.asJSON)
+	return render.Render(c.stdout, resp, c.asJSON)
+}
+
+// validateRFC3339 checks an optional RFC3339 flag value. The
+// tenant surface's opts carry the raw strings (the spec's
+// query params are strings); the receiver 400s on unparseable
+// values, but catching it here saves the round trip.
+func validateRFC3339(label, s string) error {
+	if s == "" {
+		return nil
+	}
+	if _, err := time.Parse(time.RFC3339, s); err != nil {
+		return fmt.Errorf("boop: --%s: parse %q: expected RFC3339 (e.g. 2006-01-02T15:04:05Z): %w", label, s, err)
+	}
+	return nil
 }
 
 // parseTime parses an RFC3339 string into the target, skipping when
@@ -317,29 +372,38 @@ func parseTime(label, s string, dst *time.Time) error {
 	return nil
 }
 
+// cmdRunsGet shows one run through the tenant surface
+// (GET /api/tenants/<id>/runs/<runID>, BOOP-281a shape).
 func (c *cli) cmdRunsGet(ctx context.Context, args []string) error {
 	if len(args) != 1 {
 		return errUsage("boop runs get: expected exactly one run-id argument")
 	}
 	runID := args[0]
-	cli, err := c.client()
+	sc, err := c.loadSessionContext()
+	if err != nil {
+		return err
+	}
+	tenant, err := sc.activeTenant()
+	if err != nil {
+		return err
+	}
+	cli, err := sc.clientFor()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-
-	r, err := cli.GetRun(ctx, runID)
+	resp, err := cli.GetTenantRun(ctx, tenant, runID)
 	if err != nil {
 		if apiErr, ok := err.(*client.ErrAPI); ok && apiErr.StatusCode == 404 {
 			if c.asJSON {
 				return err
 			}
-			return fmt.Errorf("boop: run %q not found (check the id; runs are GC'd 1h after completion)", runID)
+			return fmt.Errorf("boop: run %q not found on tenant %q (check the id; runs are GC'd after retention)", runID, tenant)
 		}
 		return err
 	}
-	return render.Render(c.stdout, r, c.asJSON)
+	return render.Render(c.stdout, resp, c.asJSON)
 }
 
 func (c *cli) cmdRunsRerun(ctx context.Context, args []string) error {
@@ -385,6 +449,12 @@ func (c *cli) cmdRunsRerun(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.stdout, "  boop runs rerun %s --reason %q --yes\n", runID, reason)
 		return nil
 	}
+
+	// BOOP-289e: the legacy shared-token path is deprecated.
+	// The receiver still enforces RUNNER_TOKEN here (BOOP-288
+	// kept the read), but the CLI points at the session path
+	// that replaces it.
+	warnLegacyTokenOnce(c.stderr)
 
 	resp, err := cli.Rerun(ctx, runID, reason)
 	if err != nil {
@@ -443,20 +513,20 @@ func (c *cli) cmdStats(ctx context.Context, args []string) error {
 
 func (c *cli) cmdConfig(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errUsage("boop config: expected `show`, `path`, or `write` (see --help)")
+		return errUsage("boop config: expected `show`, `path`, or `set` (see --help)")
 	}
 	switch args[0] {
 	case "show":
 		return c.cmdConfigShow(ctx, args[1:])
 	case "path":
 		return c.cmdConfigPath(ctx, args[1:])
-	case "write":
-		return c.cmdConfigWrite(ctx, args[1:])
+	case "set":
+		return c.cmdConfigSet(ctx, args[1:])
 	case "-h", "--help", "help":
 		printConfigUsage(c.stdout)
 		return nil
 	default:
-		return errUsage(fmt.Sprintf("boop config: unknown subcommand %q (expected show, path, write)", args[0]))
+		return errUsage(fmt.Sprintf("boop config: unknown subcommand %q (expected show, path, set)", args[0]))
 	}
 }
 
@@ -469,10 +539,27 @@ func (c *cli) cmdConfigShow(ctx context.Context, args []string) error {
 		return err
 	}
 	path, _ := config.Path()
-	fmt.Fprintf(c.stdout, "config file: %s\n", path)
-	fmt.Fprintf(c.stdout, "api_url:      %s\n", cfg.APIURL)
-	fmt.Fprintf(c.stdout, "runner token: %s\n", mask(cfg.RunnerToken))
-	fmt.Fprintf(c.stdout, "dash token:   %s\n", mask(cfg.DashboardToken))
+	sessState := "(none)"
+	if s, serr := session.Load(); serr == nil {
+		if s.Expired() {
+			sessState = "expired"
+		} else {
+			sessState = "present (" + s.ExpiresAt + ")"
+		}
+	}
+	fmt.Fprintf(c.stdout, "config file:      %s\n", path)
+	fmt.Fprintf(c.stdout, "api_url:          %s\n", cfg.APIURL)
+	fmt.Fprintf(c.stdout, "session file:     %s\n", mustSessionPath())
+	fmt.Fprintf(c.stdout, "session:          %s\n", sessState)
+	fmt.Fprintf(c.stdout, "tenant_id:        %s\n", orNone(cfg.TenantID))
+	fmt.Fprintf(c.stdout, "tenant_role:      %s\n", orNone(cfg.TenantRole))
+	fmt.Fprintf(c.stdout, "oauth_client_id:  %s\n", cfg.OAuthClientID)
+	// BOOP-289e: the legacy token still works through the
+	// deprecation window; shown so `config show` keeps
+	// verifying the full credential surface.
+	if cfg.RunnerToken != "" {
+		fmt.Fprintf(c.stdout, "runner token:     %s (deprecated; run `boop auth login`)\n", mask(cfg.RunnerToken))
+	}
 	return nil
 }
 
@@ -488,36 +575,57 @@ func (c *cli) cmdConfigPath(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (c *cli) cmdConfigWrite(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("config write", flag.ContinueOnError)
+func (c *cli) cmdConfigSet(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("config set", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var (
-		apiURL      string
-		runnerToken string
-		dashToken   string
+		apiURL   string
+		sessionF string
+		clientID string
 	)
-	fs.StringVar(&apiURL, "api-url", "", "receiver base URL (default: built-in)")
-	fs.StringVar(&runnerToken, "runner-token", "", "shared secret for POST endpoints")
-	fs.StringVar(&dashToken, "dashboard-token", "", "BOOP_DASHBOARD_TOKEN equivalent")
+	fs.StringVar(&apiURL, "api-url", "", "receiver base URL")
+	fs.StringVar(&sessionF, "session-file", "", "path to the session JSON file")
+	fs.StringVar(&clientID, "oauth-client-id", "", "the CLI's public OAuth client id (default boop-cli)")
 	if err := fs.Parse(args); err != nil {
-		return errUsage("boop config write: " + err.Error())
+		return errUsage("boop config set: " + err.Error())
+	}
+	if fs.NArg() > 0 {
+		return errUsage("boop config set: unexpected arguments (flags only)")
+	}
+	if apiURL == "" && sessionF == "" && clientID == "" {
+		return errUsage("boop config set: nothing to set (try --api-url, --session-file, --oauth-client-id)")
 	}
 	if apiURL != "" {
 		u, err := url.Parse(apiURL)
 		if err != nil || u.Scheme == "" || u.Host == "" {
-			return errUsage(fmt.Sprintf("boop config write: --api-url: invalid URL %q", apiURL))
+			return errUsage(fmt.Sprintf("boop config set: --api-url: invalid URL %q", apiURL))
 		}
 	}
-	cfg := config.FileConfig{
-		APIURL:         apiURL,
-		RunnerToken:    runnerToken,
-		DashboardToken: dashToken,
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if apiURL != "" {
+		cfg.APIURL = apiURL
+	}
+	if sessionF != "" {
+		cfg.SessionFile = sessionF
+	}
+	if clientID != "" {
+		cfg.OAuthClientID = clientID
 	}
 	if err := config.Write(cfg); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.stdout, "wrote %s\n", mustConfigPath())
 	return nil
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(unset)"
+	}
+	return s
 }
 
 func mustConfigPath() string {
@@ -575,16 +683,25 @@ Usage:
   boop <command> [flags]
 
 Commands:
-  reviews         List active/recent/failed review Jobs (K8s snapshot)
+  auth login      Log in to a tenant via the browser (loopback OAuth; BOOP-289)
+  auth logout     Clear the local session
+  tenant list     Show the logged-in user's memberships
+  tenant use      Make a tenant active (boop tenant use <slug>)
+  tenant show     Active tenant, role, session expiry
+  tenant config set  Admin only: merge-patch one tenant config field
+  reviews         List active/recent/failed review Jobs (K8s snapshot; legacy)
   health          Check the receiver is up
-  installations   List GitHub App installations
-  runs list       List runs (filterable; --owner --repo --status --from --to --limit --cursor)
+  installations   List GitHub App installations (legacy)
+  runs list       List the active tenant's runs (--repo --status --mine --from --to --limit --cursor)
   runs get        Show a single run by id (+ telemetry)
-  runs rerun      Re-run a terminal run (--reason required --yes to skip preview)
-  stats           Dashboard aggregations (--from --to --bucket)
+  runs rerun      Re-run a terminal run (legacy token path; deprecated)
+  prs list        The active tenant's tracked PRs
+  prs review      Trigger a review for <owner>/<repo>#<number>
+  feedback post   Record review feedback on a run
+  stats           Platform aggregations (legacy)
   config show     Show resolved config
   config path     Print the config file path
-  config write    Write config.json (--api-url --runner-token --dashboard-token)
+  config set      Write config fields (--api-url --session-file --oauth-client-id)
 
 Flags (global):
   --json          Output raw JSON instead of human tables
@@ -601,11 +718,12 @@ Usage:
   boop runs get <run-id>
   boop runs rerun <run-id> --reason <text> [--yes]
 
-Flags for "runs list":
+Flags for "runs list" (tenant-scoped; requires a session — see "boop auth login"):
   --owner       Filter by owner (exact match)
   --repo        Filter by repo (exact match)
   --status      Filter by status (pending|running|succeeded|failed)
-  --installation  Filter by installation id
+  --mine        Only runs triggered by the logged-in user
+  --triggered-by  Alias of --mine (the spec's query param name)
   --from        Inclusive lower bound (RFC3339)
   --to          Inclusive upper bound (RFC3339)
   --cursor      Paginated cursor from a previous --next
@@ -618,11 +736,15 @@ Flags for "runs rerun":
 }
 
 func printConfigUsage(w io.Writer) {
-	io.WriteString(w, `boop config — subcommands: show, path, write
+	io.WriteString(w, `boop config — subcommands: show, path, set
 
 Usage:
   boop config show
   boop config path
-  boop config write [--api-url URL] [--runner-token TOKEN] [--dashboard-token TOKEN]
+  boop config set [--api-url URL] [--session-file PATH] [--oauth-client-id ID]
+
+Authentication lives in the session, not the config: run
+"boop auth login <tenant>". The legacy --runner-token flag
+is retired from the write surface (BOOP-289e).
 `)
 }

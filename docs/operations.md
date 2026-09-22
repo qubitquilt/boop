@@ -318,3 +318,23 @@ never fail a review). Semantics:
 - Flags affect runner behavior ONLY — never receiver
   routing (the resolution precedes the spec build by
   contract; the receiver's webhook path is flag-blind).
+
+### Offline vs online reviews (BOOP-289)
+
+Two review paths exist; they are metered differently on
+purpose.
+
+| | `boop prs review` (online) | `bun run review` (offline) |
+|---|---|---|
+| Where it runs | Through the receiver, as a K8s Job | Locally, next to the runner code |
+| Auth | The user's session (loopback OAuth) | The operator's `gh auth` token + their OpenRouter key |
+| Metered | Yes — counts against the tenant's daily cap and budget | No — no tenant is involved |
+| Config used | The tenant's runner image, budget, persona, lenses | The operator's local checkout and keys |
+| Run history | Stored on the tenant (visible in the UI, billed) | Nowhere — the output is local only |
+
+Use `boop prs review` for anything that should be tracked,
+billed, or visible to the tenant. Use `bun run review` for the
+operator's own throwaway reads on their homelab PRs. The two
+share the runner pipeline (`apps/runner/src/index.ts` +
+`scripts/artifact-writer.ts`); `bun run review` sets
+`BOOP_LOCAL_REVIEW=1` and never contacts the receiver.

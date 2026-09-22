@@ -44,6 +44,7 @@ func TestJSONErrorEnvelope(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv("BOOP_API_URL", srv.URL)
+	newSessionFixture(t, "acme", "member")
 
 	var stdout, stderr bytes.Buffer
 	c := &cli{stdout: &stdout, stderr: &stderr}
@@ -138,7 +139,7 @@ func TestNoCommandGivesUsageError(t *testing.T) {
 func TestConfigWriteURLValidation(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := &cli{stdout: &stdout, stderr: &stderr}
-	err := runMain(c, []string{"config", "write", "--api-url", "not a url"})
+	err := runMain(c, []string{"config", "set", "--api-url", "not a url"})
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -147,14 +148,14 @@ func TestConfigWriteURLValidation(t *testing.T) {
 	}
 }
 
-func TestConfigWriteValidURL(t *testing.T) {
+func TestConfigSetValidURL(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 
 	var stdout, stderr bytes.Buffer
 	c := &cli{stdout: &stdout, stderr: &stderr}
-	err := runMain(c, []string{"config", "write", "--api-url", "http://example.com:8080"})
+	err := runMain(c, []string{"config", "set", "--api-url", "http://example.com:8080"})
 	if err != nil {
 		t.Fatalf("runMain: %v", err)
 	}
@@ -163,25 +164,40 @@ func TestConfigWriteValidURL(t *testing.T) {
 	}
 }
 
+// BOOP-289e: the write surface no longer accepts the legacy
+// token flags.
+func TestConfigSet_RejectsTokenFlags(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var stdout, stderr bytes.Buffer
+	c := &cli{stdout: &stdout, stderr: &stderr}
+	err := runMain(c, []string{"config", "set", "--runner-token", "x"})
+	if err == nil {
+		t.Fatal("config set --runner-token must be rejected (retired from the write surface)")
+	}
+}
+
+// BOOP-289: `runs get` is tenant-scoped — the session
+// cookie + the tenant path, not the legacy open endpoint.
 func TestRunsGetUsesNewEndpoint(t *testing.T) {
 	var seenPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenPath = r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		fmt.Fprint(w, `{"id":"run-123","owner":"o","repo":"r","pr_number":1,"commit_sha":"a1b2c3d","status":"succeeded","started_at":"2026-08-01T12:00:00Z","created_at":"2026-08-01T12:00:00Z","updated_at":"2026-08-01T12:03:30Z","telemetry":{"run_id":"run-123"}}`)
+		fmt.Fprint(w, `{"id":"run-123","owner":"o","repo":"r","pr_number":1,"commit_sha":"a1b2c3d","review_number":1,"status":"succeeded","started_at":"2026-08-01T12:00:00Z","model":"claude-opus-4","input_tokens":10,"output_tokens":20,"total_tokens":30,"cost_usd":0.5,"step_count":3}`)
 	}))
 	defer srv.Close()
 	t.Setenv("BOOP_API_URL", srv.URL)
+	newSessionFixture(t, "acme", "member")
 
 	var stdout, stderr bytes.Buffer
 	c := &cli{stdout: &stdout, stderr: &stderr}
-	err := runMain(c, []string{"runs", "get", "run-123"})
+	err := runMain(c, []string{"--json", "runs", "get", "run-123"})
 	if err != nil {
 		t.Fatalf("runMain: %v", err)
 	}
-	if seenPath != "/api/runs/run-123" {
-		t.Errorf("request path = %q, want /api/runs/run-123", seenPath)
+	if seenPath != "/api/tenants/acme/runs/run-123" {
+		t.Errorf("request path = %q, want /api/tenants/acme/runs/run-123", seenPath)
 	}
 	if !strings.Contains(stdout.String(), "run-123") {
 		t.Errorf("stdout = %q, want run id in output", stdout.String())
