@@ -69,8 +69,8 @@ export default async function MetricsPage() {
       {mix ? (
         <MixBars
           rows={(mix.buckets ?? []).slice(0, 8).map((b) => ({
-            label: b.model,
-            value: b.runs,
+            label: b.model ?? "unknown",
+            value: b.runs ?? 0,
             caption: `$${b.cost_usd?.toFixed(2) ?? "0.00"}`,
           }))}
         />
