@@ -173,6 +173,10 @@ and any contract or process change implied.
 │   │   ├── Dockerfile         # golang → distroless/static
 │   │   ├── Makefile           # build/test/vet
 │   │   └── README.md
+│   ├── web-admin/             # Next.js 14 App Router: admin console (:3001, BOOP-277)
+│   │   └── src/app/           # route shells — real screens land with BOOP-279/286/287
+│   ├── web-tenant/            # Next.js 14 App Router: tenant console (:3002, BOOP-277)
+│   │   └── src/app/           # route shells — real screens land with BOOP-280–285
 │   └── k8s/
 │       ├── base/              # cluster-agnostic manifests (incl. rustfs/,
 │       │   │                  #   priority-class.yaml, network-policy.yaml)
@@ -180,6 +184,9 @@ and any contract or process change implied.
 │       │       #   skills/boop/{SKILL.md, agents/*.md (28-skill catalog), resources/*.md}
 │       └── overlays/
 │           └── pugquilt/      # home cluster overlay
+├── packages/
+│   ├── ui/                    # @boop/ui shared primitives + Storybook (:6006, BOOP-278)
+│   └── api-client/            # @boop/api-client typed fetcher (BOOP-276c)
 ├── chart/boop/                # alpha Helm chart for other clusters (PR #211)
 ├── audits/                    # run-audit notes that drove tickets 306+
 ├── .github/workflows/         # build-receiver.yaml, build-runner.yaml,

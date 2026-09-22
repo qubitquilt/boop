@@ -23,6 +23,18 @@ Desktop.ini
 tmp/
 temp/
 
+# Node.js (pnpm web workspace)
+node_modules/
+.next/
+.turbo/
+dist/
+next-env.d.ts
+*.tsbuildinfo
+.eslintcache
+.next-env.d.ts
+storybook-static/
+pnpm-debug.log
+
 # Node.js (apps/runner)
 apps/runner/node_modules/
 packages/api-client/node_modules/

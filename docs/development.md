@@ -5,6 +5,42 @@ Local dev workflow for the receiver, runner, and skill edits.
 See also: [receiver.md](./receiver.md), [runner.md](./runner.md),
 [deployment.md](./deployment.md), [secrets.md](./secrets.md).
 
+## Web apps (`apps/web-*`, `packages/*`) — BOOP-277/278
+
+The Next.js UIs live in a pnpm workspace managed by Turborepo from the
+repo root. **pnpm is the installer for the web workspace** — do not run
+`bun install` at the root. `apps/runner` stays a standalone bun package
+with its own lockfile; `packages/api-client` has no lockfile of its own
+anymore (pnpm manages it; `bun x` commands inside it don't read one).
+
+```sh
+pnpm install                     # from the repo root
+pnpm dev                         # turbo: web-admin on :3001, web-tenant on :3002
+pnpm build                       # standalone bundles in apps/web-*/.next/standalone
+pnpm typecheck && pnpm lint && pnpm test
+```
+
+- Route shells only for now (BOOP-277): admin at
+  `/tenants`, `/login`, `/metrics`, `/audit`, `/billing`, `/settings`;
+  tenant at `/login`, `/t/[slug]/…`. Real screens land with BOOP-279+.
+- Standalone smoke (BOOP-277 D5):
+  `node apps/web-admin/.next/standalone/apps/web-admin/server.js` (set
+  `PORT` to change ports) and curl it.
+
+### Storybook (BOOP-278)
+
+`packages/ui` hosts the eight shared primitives
+(`KpiCard`, `RunStatusBadge`, `CostTable`, `ConfigForm`, `SecretInput`,
+`TimeRangePicker`, `RoleGate`, `FeedbackForm`) with colocated stories at
+`packages/ui/src/<primitive>/<primitive>.stories.tsx`. Storybook only
+runs from the package (not through turbo, so `pnpm dev` does not
+swallow it):
+
+```sh
+pnpm --filter @boop/ui storybook   # http://localhost:6006
+pnpm --filter @boop/ui build-storybook
+```
+
 ## Prereqs
 
 - Go 1.26 (`go version`; matches the receiver's `go.mod` and the

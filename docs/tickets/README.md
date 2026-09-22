@@ -157,6 +157,20 @@ later tickets depend on earlier ones.
   unified /api/admin/ auth model (325), TenantRuns
   limit/status 400s (326), and live memberships on
   /api/me/tenants (328).
+- **Landed:** BOOP-277, BOOP-278 (phase-10 UI scaffold +
+  primitives). pnpm-workspace + Turborepo v2 at the root
+  (runner stays bun-native outside the workspace); two
+  Next.js 14 App Router apps — `apps/web-admin` (:3001)
+  and `apps/web-tenant` (:3002) — as route shells with
+  standalone bundles, pass-through middleware
+  placeholders, and type-only imports proving the
+  `@boop/api-client` link; `packages/ui` ships the eight
+  primitives (KpiCard, RunStatusBadge, CostTable,
+  ConfigForm, SecretInput, TimeRangePicker, RoleGate,
+  FeedbackForm) with Storybook on :6006 and stories
+  covering the error/disabled/reason-required/forbidden
+  states. Dockerfiles + k8s wiring for the web apps are a
+  follow-up (BOOP-277 D5).
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
   305, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327,
   328, 329, 330, 331, 332, 333, 334 (305 covers runner
@@ -224,8 +238,8 @@ BOOP-273★ receiver: tenant config API endpoints
 BOOP-274★ receiver: feedback + PRs + reports API endpoints
 BOOP-275  receiver: admin metrics + audit + billing API endpoints
 BOOP-276  api: OpenAPI spec for the tenant + admin surface
-BOOP-277  web: Next.js monorepo scaffold
-BOOP-278  ui: shared primitives
+BOOP-277★ web: Next.js monorepo scaffold
+BOOP-278★ ui: shared primitives
 BOOP-279  web-admin: SSO login + tenants list
 BOOP-280  web-tenant: GitHub OAuth + tenant home + runs list
 BOOP-281  web-tenant: run detail
