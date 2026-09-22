@@ -177,6 +177,7 @@ func TestAdminTenantMembers_Mirror(t *testing.T) {
 func TestAdminTenantOffboard_Success(t *testing.T) {
 	f := newDetailFixture(t)
 	tok := adminCookie(t, f.sessions)
+	var body2 string
 	code, body := detailGet(t, f, tok, http.MethodDelete, "/api/admin/tenants/acme")
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", code, body)
@@ -190,6 +191,9 @@ func TestAdminTenantOffboard_Success(t *testing.T) {
 	}
 	if len(got.DeletedPVCs) != 1 || got.DeletedPVCs[0] != "boop-acme-acme-boop" {
 		t.Fatalf("deleted pvcs = %v", got.DeletedPVCs)
+	}
+	if len(got.CleanupErrors) != 0 {
+		t.Fatalf("cleanup errors on a clean pass = %v", got.CleanupErrors)
 	}
 	if len(got.DeletedCRs) != 1 || got.DeletedCRs[0] != "boop-webhook-acme" {
 		t.Fatalf("deleted crs = %v", got.DeletedCRs)
@@ -220,10 +224,20 @@ func TestAdminTenantOffboard_Success(t *testing.T) {
 	if !found {
 		t.Fatalf("no tenant.offboard audit row in %+v", events)
 	}
-	// Idempotent: a second offboard is a 409.
-	code, _ = detailGet(t, f, tok, http.MethodDelete, "/api/admin/tenants/acme")
+	// Idempotent: a second offboard is a JSON 409 (the
+	// spec's 409 shape — not text/plain).
+	code, body2 = detailGet(t, f, tok, http.MethodDelete, "/api/admin/tenants/acme")
 	if code != http.StatusConflict {
 		t.Fatalf("second offboard status = %d, want 409", code)
+	}
+	var conflict struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(body2), &conflict); err != nil {
+		t.Fatalf("409 body not JSON: %v (%s)", err, body2)
+	}
+	if !strings.Contains(conflict.Error, "already offboarded") {
+		t.Fatalf("409 error = %q", conflict.Error)
 	}
 }
 

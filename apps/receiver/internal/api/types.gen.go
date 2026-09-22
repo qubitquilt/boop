@@ -27,8 +27,11 @@ const (
 
 // Defines values for AdminTenantReposResponseReposOnboardingState.
 const (
+	AdminTenantReposResponseReposOnboardingStateFailed       AdminTenantReposResponseReposOnboardingState = "failed"
+	AdminTenantReposResponseReposOnboardingStatePending      AdminTenantReposResponseReposOnboardingState = "pending"
 	AdminTenantReposResponseReposOnboardingStateProvisioning AdminTenantReposResponseReposOnboardingState = "provisioning"
 	AdminTenantReposResponseReposOnboardingStateReady        AdminTenantReposResponseReposOnboardingState = "ready"
+	AdminTenantReposResponseReposOnboardingStateStale        AdminTenantReposResponseReposOnboardingState = "stale"
 )
 
 // Defines values for ArtifactKind.
@@ -77,8 +80,11 @@ const (
 
 // Defines values for OnboardTenantRepoResponseOnboardingState.
 const (
+	OnboardTenantRepoResponseOnboardingStateFailed       OnboardTenantRepoResponseOnboardingState = "failed"
+	OnboardTenantRepoResponseOnboardingStatePending      OnboardTenantRepoResponseOnboardingState = "pending"
 	OnboardTenantRepoResponseOnboardingStateProvisioning OnboardTenantRepoResponseOnboardingState = "provisioning"
 	OnboardTenantRepoResponseOnboardingStateReady        OnboardTenantRepoResponseOnboardingState = "ready"
+	OnboardTenantRepoResponseOnboardingStateStale        OnboardTenantRepoResponseOnboardingState = "stale"
 )
 
 // Defines values for ReviewFeedbackCategory.
@@ -230,11 +236,11 @@ type AdminOverrideRequest struct {
 // AdminSecretRotationResponse defines model for AdminSecretRotationResponse.
 type AdminSecretRotationResponse struct {
 	Secrets []struct {
-		Configured  bool      `json:"configured"`
-		Fingerprint *string   `json:"fingerprint,omitempty"`
-		LastRotated time.Time `json:"last_rotated"`
-		Name        string    `json:"name"`
-		Source      string    `json:"source"`
+		Configured  bool       `json:"configured"`
+		Fingerprint *string    `json:"fingerprint,omitempty"`
+		LastRotated *time.Time `json:"last_rotated,omitempty"`
+		Name        string     `json:"name"`
+		Source      string     `json:"source"`
 	} `json:"secrets"`
 }
 
@@ -271,6 +277,7 @@ type AdminTenantMembersResponseMembersRole string
 
 // AdminTenantOffboardResponse defines model for AdminTenantOffboardResponse.
 type AdminTenantOffboardResponse struct {
+	CleanupErrors []string `json:"cleanup_errors"`
 	DeletedCrs    []string `json:"deleted_crs"`
 	DeletedLeases []string `json:"deleted_leases"`
 	DeletedPvcs   []string `json:"deleted_pvcs"`

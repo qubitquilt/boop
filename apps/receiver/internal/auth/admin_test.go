@@ -156,14 +156,18 @@ func (f *adminFixture) runAdminCallback(t *testing.T, returnPath string) (*http.
 	if login.StatusCode != http.StatusFound {
 		t.Fatalf("login status = %d, want 302", login.StatusCode)
 	}
+	// A browser replays EVERY cookie the login set (state,
+	// nonce, and — when a ?return= was seeded — the return
+	// flow cookie); the callback consumes all three.
+	cbReq := httptest.NewRequest(http.MethodGet,
+		"/auth/admin/callback?code=abc&state="+url.QueryEscape(login.Cookies()[0].Value), nil)
+	for _, c := range login.Cookies() {
+		cbReq.AddCookie(c)
+	}
 	state, nonce := login.Cookies()[0], login.Cookies()[1]
 	if state.Name != adminStateCookieName || nonce.Name != adminNonceCookieName {
 		t.Fatalf("flow cookies = %s,%s", state.Name, nonce.Name)
 	}
-	cbReq := httptest.NewRequest(http.MethodGet,
-		"/auth/admin/callback?code=abc&state="+url.QueryEscape(state.Value), nil)
-	cbReq.AddCookie(state)
-	cbReq.AddCookie(nonce)
 	resp := f.serve(t, cbReq)
 	token := ""
 	for _, c := range resp.Cookies() {
@@ -230,13 +234,22 @@ func TestAdminCallback_EmailSeededAdmin_SetsCookieAndRedirects(t *testing.T) {
 		t.Fatalf("seed email admin: %v", err)
 	}
 	f.setIdentity("sub-123", "ada@example.com")
-	resp, token := f.runAdminCallback(t, "/tenants")
+	// The ?return= round trip rides a flow cookie (the IdP
+	// never echoes the param): login seeds it, the callback
+	// consumes it. A distinctive path proves the transport.
+	resp, token := f.runAdminCallback(t, "/tenants/acme")
 	if resp.StatusCode != http.StatusFound {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("callback status = %d, want 302 (body %s)", resp.StatusCode, body)
 	}
-	if loc := resp.Header.Get("Location"); loc != "/tenants" {
-		t.Fatalf("landing = %q, want /tenants", loc)
+	if loc := resp.Header.Get("Location"); loc != "/tenants/acme" {
+		t.Fatalf("landing = %q, want /tenants/acme", loc)
+	}
+	// The return cookie is cleared after use.
+	for _, c := range resp.Cookies() {
+		if c.Name == adminReturnCookieName && c.MaxAge > 0 {
+			t.Fatal("return flow cookie not cleared")
+		}
 	}
 	cookie := respCookieByName(t, resp, AdminSessionCookieName)
 	if cookie.MaxAge != int(SessionJWTTTL.Seconds()) {

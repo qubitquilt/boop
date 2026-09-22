@@ -1524,7 +1524,7 @@ components:
         name: { type: string }
         pvc_name: { type: string }
         lease_name: { type: string }
-        onboarding_state: { type: string, enum: [provisioning, ready] }
+        onboarding_state: { type: string, enum: [pending, provisioning, ready, stale, failed] }
     # BOOP-286: the tenant-detail mirrors.
     AdminTenantReposResponse:
       type: object
@@ -1539,7 +1539,10 @@ components:
               owner: { type: string }
               name: { type: string }
               default_branch: { type: string }
-              onboarding_state: { type: string, enum: [provisioning, ready] }
+              # The full store vocabulary — the mirror reads
+              # the row verbatim (pending is the DEFAULT state
+              # between the POST and the init Job's callback).
+              onboarding_state: { type: string, enum: [pending, provisioning, ready, stale, failed] }
               pvc_name: { type: string }
               lease_name: { type: string }
     AdminTenantMembersResponse:
@@ -1560,7 +1563,7 @@ components:
               last_seen_at: { type: string, format: date-time }
     AdminTenantOffboardResponse:
       type: object
-      required: [tenant_id, offboarded, deleted_crs, deleted_pvcs, deleted_leases]
+      required: [tenant_id, offboarded, deleted_crs, deleted_pvcs, deleted_leases, cleanup_errors]
       properties:
         tenant_id: { type: string }
         offboarded: { type: boolean }
@@ -1571,6 +1574,12 @@ components:
           type: array
           items: { type: string }
         deleted_leases:
+          type: array
+          items: { type: string }
+        # The cleanup steps that FAILED (repo listing, per-
+        # resource deletes) — a silent skip must never read
+        # as a clean pass.
+        cleanup_errors:
           type: array
           items: { type: string }
     # BOOP-287: the platform-settings surface.
@@ -1626,7 +1635,13 @@ components:
           type: array
           items:
             type: object
-            required: [name, configured, last_rotated, source]
+            # last_rotated is OPTIONAL (review fix): the
+            # env/KMS sources cannot know a rotation
+            # birthday, so the handler OMITS the key when
+            # unknown — a required-but-always-null field
+            # would violate the schema on every response.
+            # The runbooks are the operator record.
+            required: [name, configured, source]
             properties:
               name: { type: string }
               configured: { type: boolean }

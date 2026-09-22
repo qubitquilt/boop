@@ -252,9 +252,22 @@ func TestAdminAdmins_GrantListRevoke(t *testing.T) {
 		t.Fatalf("admins = %+v", page.Admins)
 	}
 
-	// The grant + revoke rows are audited.
-	if code, _ := settingsRequest(t, srv, tok, http.MethodDelete, "/api/admin/settings/admins/sub-9", ""); code != http.StatusOK {
+	// The grant + revoke rows are audited. The revoke echo
+	// carries a JSON BOOLEAN (the spec's shape).
+	code, body = settingsRequest(t, srv, tok, http.MethodDelete, "/api/admin/settings/admins/sub-9", "")
+	if code != http.StatusOK {
 		t.Fatalf("revoke status = %d", code)
+	}
+	var revokeEcho struct {
+		OIDCSub string      `json:"oidc_sub"`
+		Revoked bool        `json:"revoked"`
+		Extra    interface{} `json:"-"`
+	}
+	if err := json.Unmarshal([]byte(body), &revokeEcho); err != nil {
+		t.Fatalf("decode revoke echo: %v (%s)", err, body)
+	}
+	if !revokeEcho.Revoked || revokeEcho.OIDCSub != "sub-9" {
+		t.Fatalf("revoke echo = %s, want {oidc_sub, revoked:true}", body)
 	}
 	if code, _ := settingsRequest(t, srv, tok, http.MethodDelete, "/api/admin/settings/admins/sub-9", ""); code != http.StatusNotFound {
 		t.Fatalf("double revoke status = %d, want 404", code)

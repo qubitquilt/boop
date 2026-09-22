@@ -1183,7 +1183,7 @@ export interface components {
             pvc_name: string;
             lease_name: string;
             /** @enum {string} */
-            onboarding_state: "provisioning" | "ready";
+            onboarding_state: "pending" | "provisioning" | "ready" | "stale" | "failed";
         };
         AdminTenantReposResponse: {
             repos: {
@@ -1191,7 +1191,7 @@ export interface components {
                 name: string;
                 default_branch?: string;
                 /** @enum {string} */
-                onboarding_state: "provisioning" | "ready";
+                onboarding_state: "pending" | "provisioning" | "ready" | "stale" | "failed";
                 pvc_name: string;
                 lease_name: string;
             }[];
@@ -1216,6 +1216,7 @@ export interface components {
             deleted_crs: string[];
             deleted_pvcs: string[];
             deleted_leases: string[];
+            cleanup_errors: string[];
         };
         FeatureFlag: {
             tenant_id: string;
@@ -1254,7 +1255,7 @@ export interface components {
                 configured: boolean;
                 fingerprint?: string;
                 /** Format: date-time */
-                last_rotated: string;
+                last_rotated?: string;
                 source: string;
             }[];
         };

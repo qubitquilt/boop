@@ -61,6 +61,12 @@ const AdminSessionCookieName = "boop_admin_session"
 const (
 	adminStateCookieName = "boop_admin_oauth_state"
 	adminNonceCookieName = "boop_admin_oauth_nonce"
+	// adminReturnCookieName carries the ?return= deep link
+	// from login to callback: the IdP only echoes code +
+	// state on its redirect, so the round trip has to ride
+	// in a cookie (validated with the same safeReturnPath
+	// rule on both ends).
+	adminReturnCookieName = "boop_admin_oauth_return"
 )
 
 // adminOAuthTTL bounds the login round trip. Same 10-minute
@@ -236,9 +242,13 @@ func (h *Handler) AdminLogin(w http.ResponseWriter, r *http.Request) {
 	// redirect round trip honest — the only legitimate
 	// producer is RequireSession's own /login?return=
 	// shape.
-	if raw := r.URL.Query().Get("return"); raw != "" && safeReturnPath(raw) == "" {
-		http.Error(w, "invalid return path", http.StatusBadRequest)
-		return
+	returnPath := ""
+	if raw := r.URL.Query().Get("return"); raw != "" {
+		returnPath = safeReturnPath(raw)
+		if returnPath == "" {
+			http.Error(w, "invalid return path", http.StatusBadRequest)
+			return
+		}
 	}
 	state, err := randomHex(32)
 	if err != nil {
@@ -254,6 +264,9 @@ func (h *Handler) AdminLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	setAdminFlowCookie(w, adminStateCookieName, state)
 	setAdminFlowCookie(w, adminNonceCookieName, nonce)
+	if returnPath != "" {
+		setAdminFlowCookie(w, adminReturnCookieName, returnPath)
+	}
 	target, err := oidcAPI.AuthorizeURL(h.adminRedirectURI(r), state, nonce)
 	if err != nil {
 		h.logger.Error("admin login: authorize url", "err", err)
@@ -356,10 +369,15 @@ func (h *Handler) AdminCallback(w http.ResponseWriter, r *http.Request) {
 	setAdminSessionCookie(w, token)
 	// The flow cookies are single-use; drop them so a
 	// replayed callback URL cannot pass the checks twice.
+	// The return cookie (set by AdminLogin — the IdP never
+	// echoes the param) is consumed here for the landing
+	// target and cleared with the rest.
+	returnPath := safeReturnPath(adminFlowCookieValue(r, adminReturnCookieName))
 	clearAdminFlowCookie(w, adminStateCookieName)
 	clearAdminFlowCookie(w, adminNonceCookieName)
+	clearAdminFlowCookie(w, adminReturnCookieName)
 	h.logger.Info("admin sso login", "subject", identity.Subject, "email", identity.Email)
-	http.Redirect(w, r, h.adminLandingPath(r), http.StatusFound)
+	http.Redirect(w, r, h.adminLandingPath(r, returnPath), http.StatusFound)
 }
 
 // AdminLogout is POST /auth/admin/logout. Mirrors Logout
@@ -428,11 +446,12 @@ func (h *Handler) adminRedirectURI(r *http.Request) string {
 }
 
 // adminLandingPath resolves where a successful login lands.
-// The middleware's ?return= round trip wins when it is a
-// safe relative path; otherwise the configured admin UI
-// origin + /tenants, or plain /tenants on the same origin.
-func (h *Handler) adminLandingPath(r *http.Request) string {
-	if p := safeReturnPath(r.URL.Query().Get("return")); p != "" {
+// The return path rides the flow cookie AdminLogin set (the
+// IdP never echoes the query param) and is re-validated
+// here; otherwise the configured admin UI origin + /tenants,
+// or plain /tenants on the same origin.
+func (h *Handler) adminLandingPath(r *http.Request, returnPath string) string {
+	if p := safeReturnPath(returnPath); p != "" {
 		return p
 	}
 	if base := strings.TrimSuffix(h.cfg.AdminUIURL, "/"); base != "" {

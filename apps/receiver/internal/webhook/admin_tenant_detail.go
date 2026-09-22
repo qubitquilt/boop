@@ -120,13 +120,18 @@ func (h *Handler) AdminTenantMembers(w http.ResponseWriter, r *http.Request) {
 // AdminTenantOffboardResponse is the body of DELETE
 // /api/admin/tenants/<id>. The cleanup lists name every
 // resource the receiver deleted (or failed to — the
-// operator's runbook input).
+// operator's runbook input); cleanup_errors names the
+// steps that failed and need a follow-up kubectl pass.
 type AdminTenantOffboardResponse struct {
 	TenantID    string   `json:"tenant_id"`
 	Offboarded  bool     `json:"offboarded"`
 	DeletedCRs  []string `json:"deleted_crs"`
 	DeletedPVCs []string `json:"deleted_pvcs"`
 	DeletedLeas []string `json:"deleted_leases"`
+	// CleanupErrors carries the failures the handler
+	// survived (repo listing, per-resource deletes) so a
+	// silent skip can never read as a clean pass.
+	CleanupErrors []string `json:"cleanup_errors"`
 }
 
 // AdminTenantOffboard handles DELETE /api/admin/tenants/<id>.
@@ -153,50 +158,53 @@ func (h *Handler) AdminTenantOffboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tenant.OffboardedAt != nil {
-		http.Error(w, "tenant already offboarded", http.StatusConflict)
+		// JSON, matching the spec's 409 shape (same as the
+		// in-flight refusal below).
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": "tenant already offboarded",
+		})
 		return
 	}
 	// Refuse while a review is in flight: the PVC delete
 	// would fail the run mid-flight. The danger zone's modal
 	// tells the operator to pause + drain first; this is the
-	// receiver-side second confirmation.
-	inflight, err := h.countInFlightRuns(ctx, id)
-	if err != nil {
-		h.logger.Warn("admin tenant offboard inflight check", "tenant", id, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
-		return
-	}
-	if inflight > 0 {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"error":         "tenant has in-flight runs",
-			"in_flight":     inflight,
-			"remediation":   "pause the tenant and wait for the runs to drain, then retry",
-		})
+	// receiver-side second confirmation. Checked twice —
+	// here (fast fail) and again immediately before the
+	// deletes (the check-then-delete race: a webhook that
+	// lands between the two must still win its run).
+	if h.refuseInFlight(w, ctx, id) {
 		return
 	}
 	cancel()
 
 	// K8s cleanup: best-effort per resource; every failure is
-	// logged AND reported in the response so the operator sees
-	// what a follow-up kubectl pass must remove. The store
-	// stamp happens even with partial K8s failures — the
-	// tenant is offboarded logically; the orphans are the
-	// runbook's problem (docs/operations.md).
+	// logged AND reported (cleanup_errors) so the operator
+	// sees what a follow-up kubectl pass must remove. The
+	// store stamp happens even with partial K8s failures —
+	// the tenant is offboarded logically; the orphans are
+	// the runbook's problem (docs/operations.md).
 	var (
-		deletedCRs  []string
-		deletedPVCs []string
-		deletedLeas []string
+		deletedCRs    []string
+		deletedPVCs   []string
+		deletedLeas   []string
+		cleanupErrors []string
 	)
 	if h.kube != nil {
 		repos, rerr := h.store.ListTenantRepos(r.Context(), id)
 		if rerr != nil {
+			// Surface, don't swallow (review fix): the
+			// response + audit row must show that the
+			// PVC/Lease cleanup could not even be
+			// enumerated.
 			h.logger.Warn("admin tenant offboard repo list", "tenant", id, "err", rerr)
+			cleanupErrors = append(cleanupErrors, fmt.Sprintf("repo listing failed: %v", rerr))
 		}
 		for _, rp := range repos {
 			ns := h.cfg.TargetNamespace
 			if rp.PVCName != "" {
 				if err := h.kube.CoreV1().PersistentVolumeClaims(ns).Delete(r.Context(), rp.PVCName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 					h.logger.Warn("admin tenant offboard pvc delete", "tenant", id, "pvc", rp.PVCName, "err", err)
+					cleanupErrors = append(cleanupErrors, fmt.Sprintf("pvc %s: %v", rp.PVCName, err))
 				} else {
 					deletedPVCs = append(deletedPVCs, rp.PVCName)
 				}
@@ -204,6 +212,7 @@ func (h *Handler) AdminTenantOffboard(w http.ResponseWriter, r *http.Request) {
 			if rp.LeaseName != "" {
 				if err := h.kube.CoordinationV1().Leases(ns).Delete(r.Context(), rp.LeaseName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 					h.logger.Warn("admin tenant offboard lease delete", "tenant", id, "lease", rp.LeaseName, "err", err)
+					cleanupErrors = append(cleanupErrors, fmt.Sprintf("lease %s: %v", rp.LeaseName, err))
 				} else {
 					deletedLeas = append(deletedLeas, rp.LeaseName)
 				}
@@ -211,6 +220,7 @@ func (h *Handler) AdminTenantOffboard(w http.ResponseWriter, r *http.Request) {
 		}
 		if crName, err := h.deleteTenantIngressRoute(r.Context(), id); err != nil {
 			h.logger.Warn("admin tenant offboard ingressroute delete", "tenant", id, "err", err)
+			cleanupErrors = append(cleanupErrors, fmt.Sprintf("ingressroute: %v", err))
 		} else if crName != "" {
 			deletedCRs = append(deletedCRs, crName)
 		}
@@ -223,10 +233,11 @@ func (h *Handler) AdminTenantOffboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	details := map[string]any{
-		"deleted_crs":   deletedCRs,
-		"deleted_pvcs":  deletedPVCs,
+		"deleted_crs":    deletedCRs,
+		"deleted_pvcs":   deletedPVCs,
 		"deleted_leases": deletedLeas,
-		"ip":            clientIP(r),
+		"cleanup_errors": cleanupErrors,
+		"ip":             clientIP(r),
 	}
 	if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 		Action:   "tenant.offboard",
@@ -236,14 +247,36 @@ func (h *Handler) AdminTenantOffboard(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		h.logger.Warn("admin tenant offboard audit", "tenant", id, "err", err)
 	}
-	h.logger.Info("tenant offboarded", "tenant", id, "actor", actor, "crs", len(deletedCRs), "pvcs", len(deletedPVCs), "leases", len(deletedLeas))
+	h.logger.Info("tenant offboarded", "tenant", id, "actor", actor, "crs", len(deletedCRs), "pvcs", len(deletedPVCs), "leases", len(deletedLeas), "cleanup_errors", len(cleanupErrors))
 	writeJSON(w, http.StatusOK, AdminTenantOffboardResponse{
-		TenantID:    id,
-		Offboarded:  true,
-		DeletedCRs:  deletedCRs,
-		DeletedPVCs: deletedPVCs,
-		DeletedLeas: deletedLeas,
+		TenantID:      id,
+		Offboarded:    true,
+		DeletedCRs:    deletedCRs,
+		DeletedPVCs:   deletedPVCs,
+		DeletedLeas:   deletedLeas,
+		CleanupErrors: cleanupErrors,
 	})
+}
+
+// refuseInFlight writes the 409 and reports true when the
+// tenant still has pending/running runs. Called twice by
+// AdminTenantOffboard (fast fail + pre-delete re-check).
+func (h *Handler) refuseInFlight(w http.ResponseWriter, ctx context.Context, id string) bool {
+	inflight, err := h.countInFlightRuns(ctx, id)
+	if err != nil {
+		h.logger.Warn("admin tenant offboard inflight check", "tenant", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return true
+	}
+	if inflight > 0 {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":       "tenant has in-flight runs",
+			"in_flight":   inflight,
+			"remediation": "pause the tenant and wait for the runs to drain, then retry",
+		})
+		return true
+	}
+	return false
 }
 
 // deleteTenantIngressRoute removes the tenant's

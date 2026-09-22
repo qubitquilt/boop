@@ -604,10 +604,16 @@ func (s *Store) CountTenantReviewsToday(ctx context.Context, tenantID string, mi
 // OffboardTenant stamps the BOOP-286 offboarding columns.
 // The offboard endpoint deletes the tenant's IngressRoute CR
 // + repo PVCs/Leases FIRST and calls this last, so a failed
-// K8s cleanup leaves the tenant live and retryable. An
-// already-offboarded tenant is a no-op (idempotent
-// re-offboard: the stamp wins). Unknown tenants return
-// ErrUnknownTenant.
+// K8s cleanup leaves the tenant live and retryable.
+//
+// Returns ErrUnknownTenant when no row matches (the caller
+// maps that to a 404). An already-offboarded tenant is a
+// no-op returning nil — the UPDATE's "AND offboarded_at IS
+// NULL" guard matches zero rows and the sentinel is not
+// raised; the CALLER does its own already-offboarded
+// pre-check (mapping it to a 409) because the store's
+// no-op cannot be distinguished from a fresh stamp. There
+// is deliberately no un-offboard.
 func (s *Store) OffboardTenant(ctx context.Context, id, offboardedBy string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := s.db.ExecContext(ctx, `

@@ -263,7 +263,7 @@ func (h *Handler) AdminAdminRevoke(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		h.logger.Warn("admin admin revoke audit", "err", err)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"oidc_sub": sub, "revoked": "true"})
+	writeJSON(w, http.StatusOK, map[string]any{"oidc_sub": sub, "revoked": true})
 }
 
 // --- model mix (D3) -----------------------------------------
@@ -336,10 +336,14 @@ func (h *Handler) AdminModelMix(w http.ResponseWriter, r *http.Request) {
 // cannot know (env-stamped values have no birthday) — the
 // docs/secrets.md rotation runbook is the operator record.
 type SecretRotationEntry struct {
-	Name        string  `json:"name"`
-	Configured  bool    `json:"configured"`
-	Fingerprint string  `json:"fingerprint,omitempty"`
-	LastRotated *string `json:"last_rotated"`
+	Name        string `json:"name"`
+	Configured  bool   `json:"configured"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// LastRotated is OMITTED when the source cannot know
+	// (env-stamped values have no birthday) — the spec
+	// keeps the property optional so the response never
+	// violates it with a required null (review fix).
+	LastRotated *string `json:"last_rotated,omitempty"`
 	// Source names where the receiver read the state from
 	// (env / kms) so an operator can trust the row's meaning.
 	Source string `json:"source"`
