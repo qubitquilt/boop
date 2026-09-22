@@ -156,7 +156,7 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			priority_class, storage_quota_gb, paused,
 			allowed_cli_client_ids,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		ON CONFLICT(id) DO UPDATE SET
 			display_name                = excluded.display_name,
 			plan                        = excluded.plan,
@@ -208,7 +208,7 @@ func (s *Store) GetTenant(ctx context.Context, id string) (Tenant, error) {
 			COALESCE(allowed_cli_client_ids, '[]'),
 			offboarded_at, COALESCE(offboarded_by, ''),
 			created_at, updated_at
-		FROM tenants WHERE id = ?
+		FROM tenants WHERE id = $1
 	`, id)
 	var (
 		t            Tenant
@@ -370,8 +370,8 @@ func (s *Store) ListTenants(ctx context.Context) ([]Tenant, error) {
 func (s *Store) PauseTenant(ctx context.Context, id string, paused bool) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE tenants
-		SET paused = ?, updated_at = ?
-		WHERE id = ?
+		SET paused = $1, updated_at = $2
+		WHERE id = $3
 	`, boolToInt(paused), time.Now().UTC().Format(time.RFC3339Nano), id)
 	if err != nil {
 		return fmt.Errorf("store: pause tenant: %w", err)
@@ -401,7 +401,7 @@ func (s *Store) LookupTenantBySlug(ctx context.Context, slug string) (Tenant, er
 		return Tenant{}, ErrUnknownTenant
 	}
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id FROM tenants WHERE id = ? LIMIT 1
+		SELECT id FROM tenants WHERE id = $1 LIMIT 1
 	`, slug)
 	var id string
 	if err := row.Scan(&id); err != nil {
@@ -435,7 +435,7 @@ func (s *Store) LookupTenantByInstallation(ctx context.Context, installationID i
 	}
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id FROM tenants
-		WHERE github_app_id = ?
+		WHERE github_app_id = $1
 		LIMIT 1
 	`, installationID)
 	var id string
@@ -470,7 +470,7 @@ func (s *Store) UpsertTenantRepo(ctx context.Context, r TenantRepo) (TenantRepo,
 			default_branch, lfs_enabled,
 			onboarding_state,
 			last_synced_at, last_synced_sha
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT(tenant_id, owner, name) DO UPDATE SET
 			pvc_name         = excluded.pvc_name,
 			lease_name       = excluded.lease_name,
@@ -504,7 +504,7 @@ func (s *Store) GetTenantRepo(ctx context.Context, tenantID, owner, name string)
 			last_synced_at,
 			COALESCE(last_synced_sha, '')
 		FROM tenant_repos
-		WHERE tenant_id = ? AND owner = ? AND name = ?
+		WHERE tenant_id = $1 AND owner = $2 AND name = $3
 	`, tenantID, owner, name)
 	var (
 		r       TenantRepo
@@ -546,7 +546,7 @@ func (s *Store) ListTenantRepos(ctx context.Context, tenantID string) ([]TenantR
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT tenant_id, owner, name
 		FROM tenant_repos
-		WHERE tenant_id = ?
+		WHERE tenant_id = $1
 		ORDER BY owner ASC, name ASC
 	`, tenantID)
 	if err != nil {
@@ -590,7 +590,7 @@ func (s *Store) RemoveTenantRepo(ctx context.Context, tenantID, owner, name stri
 		return errors.New("store: RemoveTenantRepo: empty key")
 	}
 	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM tenant_repos WHERE tenant_id = ? AND owner = ? AND name = ?`,
+		`DELETE FROM tenant_repos WHERE tenant_id = $1 AND owner = $2 AND name = $3`,
 		tenantID, owner, name)
 	if err != nil {
 		return fmt.Errorf("store: remove tenant_repo: %w", err)
@@ -614,8 +614,8 @@ func (s *Store) MarkOnboardingState(ctx context.Context, tenantID, owner, name s
 	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE tenant_repos
-		SET onboarding_state = ?
-		WHERE tenant_id = ? AND owner = ? AND name = ?
+		SET onboarding_state = $1
+		WHERE tenant_id = $2 AND owner = $3 AND name = $4
 	`, string(state), tenantID, owner, name)
 	if err != nil {
 		return fmt.Errorf("store: mark onboarding state: %w", err)
@@ -651,8 +651,8 @@ func (s *Store) CountTenantReviewsToday(ctx context.Context, tenantID string, mi
 	var count int64
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM runs
-		WHERE tenant_id = ?
-		  AND created_at >= ?
+		WHERE tenant_id = $1
+		  AND created_at >= $2
 	`, tenantID, midnightUTC.UTC().Format(time.RFC3339Nano)).Scan(&count); err != nil {
 		return 0, fmt.Errorf("store: count tenant reviews today: %w", err)
 	}
@@ -676,8 +676,8 @@ func (s *Store) OffboardTenant(ctx context.Context, id, offboardedBy string) err
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE tenants
-		SET offboarded_at = ?, offboarded_by = ?, paused = 1, updated_at = ?
-		WHERE id = ? AND offboarded_at IS NULL
+		SET offboarded_at = $1, offboarded_by = $2, paused = 1, updated_at = $3
+		WHERE id = $4 AND offboarded_at IS NULL
 	`, now, offboardedBy, now, id)
 	if err != nil {
 		return fmt.Errorf("store: offboard tenant: %w", err)

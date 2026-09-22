@@ -330,7 +330,7 @@ func (h *Handler) MetricsFromStore(ctx context.Context) {
 			COALESCE(SUM(lt.cost_usd), 0) AS cost
 		FROM runs r
 		LEFT JOIN lens_telemetry lt ON lt.run_id = r.id
-		WHERE r.started_at >= ?
+		WHERE r.started_at >= $1
 		GROUP BY lt.lens, r.status
 	`, time.Now().UTC().Add(-30*24*time.Hour).Format(time.RFC3339Nano))
 	if err != nil {

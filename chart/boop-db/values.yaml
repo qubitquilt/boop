@@ -1,0 +1,34 @@
+# BOOP-290: the in-cluster Postgres for non-cloud deployments.
+# Cloud deployments point BOOP_DATABASE_URL at a managed
+# instance instead (the ExternalSecret's boop-db-url key is
+# the only thing that changes — the receiver Deployment is
+# chart-agnostic).
+image: postgres:16-alpine
+
+namespace: dev-tools
+
+auth:
+  # The credentials the receiver's DSN carries. Production
+  # deployments override user/password via values overrides
+  # or wire the DSN from OpenBao through the cluster repo's
+  # ExternalSecret (key boop-db-url) — the Secret below is
+  # the in-cluster, self-contained shape.
+  user: boop
+  password: boop
+  database: boop
+
+persistence:
+  size: 5Gi
+  # Retain so an accidental helm delete does not take the
+  # run history with it (matches boop-receiver-data's
+  # reclaim policy).
+  reclaimPolicy: Retain
+  storageClass: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi

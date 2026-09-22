@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +29,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // fakeAdminOIDC records the calls the handlers make and
@@ -104,10 +104,7 @@ func (f *adminFixture) get(t *testing.T, path string) *http.Response {
 
 func newAdminFixture(t *testing.T) *adminFixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	sessions, err := NewSessionManager("test-session-jwt-secret")
 	if err != nil {
@@ -474,11 +471,11 @@ func TestAdminOIDCClient_EndToEnd(t *testing.T) {
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{
-			"issuer":                idpURL,
+			"issuer":                 idpURL,
 			"authorization_endpoint": idpURL + "/authorize",
-			"token_endpoint":        idpURL + "/token",
-			"jwks_uri":              idpURL + "/keys",
-			"userinfo_endpoint":     idpURL + "/userinfo",
+			"token_endpoint":         idpURL + "/token",
+			"jwks_uri":               idpURL + "/keys",
+			"userinfo_endpoint":      idpURL + "/userinfo",
 		})
 	})
 	mux.HandleFunc("/keys", func(w http.ResponseWriter, _ *http.Request) {

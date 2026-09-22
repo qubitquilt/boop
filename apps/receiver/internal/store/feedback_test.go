@@ -308,7 +308,7 @@ func TestFeedbackRollupByLens(t *testing.T) {
 		t.Fatalf("record old: %v", err)
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`UPDATE review_feedback SET created_at = ? WHERE id = ?`,
+		`UPDATE review_feedback SET created_at = $1 WHERE id = $2`,
 		time.Now().UTC().Add(-60*24*time.Hour).Format(time.RFC3339Nano), old.ID,
 	); err != nil {
 		t.Fatalf("age row: %v", err)

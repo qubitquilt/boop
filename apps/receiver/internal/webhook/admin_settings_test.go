@@ -13,13 +13,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newSettingsFixture wires a real store + admin-gated
@@ -27,10 +27,7 @@ import (
 // the RequireSession fallback).
 func newSettingsFixture(t *testing.T) (*httptest.Server, *store.Store, *auth.SessionManager) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
@@ -261,7 +258,7 @@ func TestAdminAdmins_GrantListRevoke(t *testing.T) {
 	var revokeEcho struct {
 		OIDCSub string      `json:"oidc_sub"`
 		Revoked bool        `json:"revoked"`
-		Extra    interface{} `json:"-"`
+		Extra   interface{} `json:"-"`
 	}
 	if err := json.Unmarshal([]byte(body), &revokeEcho); err != nil {
 		t.Fatalf("decode revoke echo: %v (%s)", err, body)

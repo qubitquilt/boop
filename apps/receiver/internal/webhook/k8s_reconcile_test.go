@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 func TestDeriveTerminalState_FailedCondition(t *testing.T) {
@@ -284,13 +284,7 @@ func TestReconcileJobsOnce_YoungOrHeartbeatingRunLeftAlone(t *testing.T) {
 
 func openTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "boop.db")
-	s, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	return s
+	return storetest.Open(t)
 }
 
 func newReconcileTestHandler(t *testing.T, st *store.Store, jobs ...*batchv1.Job) *Handler {

@@ -23,7 +23,7 @@ type validator func(value json.RawMessage) error
 var fieldValidators = map[FieldName]validator{
 	FieldPersona:         validatePersona,
 	FieldModels:          validateModels,
-	FieldDefaultSkillSet:  validateDefaultSkillSet,
+	FieldDefaultSkillSet: validateDefaultSkillSet,
 	FieldBudget:          validateBudget,
 	FieldRunnerImage:     validateRunnerImage,
 	FieldRunnerResources: validateRunnerResources,

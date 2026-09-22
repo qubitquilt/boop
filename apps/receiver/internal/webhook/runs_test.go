@@ -8,12 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newTestHandlerWithStore builds a Handler with the same shape
@@ -27,12 +27,7 @@ import (
 // for every endpoint except Rerun.
 func newTestHandlerWithStore(t *testing.T) *Handler {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "boop.db")
-	s, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := storetest.Open(t)
 	return &Handler{
 		cfg: Config{
 			TargetNamespace: "dev-tools",

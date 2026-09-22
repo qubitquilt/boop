@@ -25,7 +25,7 @@ GitHub App "BoopPr" (one per tenant)
 │  - pricing tier:   │   + status +   │  - validator loop (≤2 passes)    │
 │    cap + Priority- │   artifacts    │  - narrate (1 LLM)               │
 │    Class           │                │  - ste-lint (mech + polisher)    │
-│  - SQLite (v15)    │                │  - post summary + inlines        │
+│  - Postgres (v20)  │                │  - post summary + inlines        │
 └────────────────────┘                │  - 🎉 done / 👎 failed           │
         │                             └──────────────────────────────────┘
         │  K8s API: Jobs, Leases,                 │
@@ -135,7 +135,7 @@ and any contract or process change implied.
   out to the `rtk` CLI for compression and falls back
   to raw `fs.readFile` when rtk is missing or
   `BOOP_RTK_DISABLED=1`.
-- **Data layer (QUB-101).** SQLite on a PVC (schema v15, 18 tables —
+- **Data layer (QUB-101, BOOP-290).** Postgres (schema v20 —
   runs, telemetry, tenants, tenant_repos, tenant_config,
   review_feedback, tracked_prs, artifacts, and friends) backs the
   dashboard's `/api/reviews`, `/api/runs`,
@@ -161,7 +161,7 @@ and any contract or process change implied.
 │   │       ├── kms/           # per-tenant credential envelope (BOOP-212)
 │   │       ├── artifacts/     # RustFS presign (BOOP-221)
 │   │       ├── dashboard/     # per-Job token gate (BOOP-213)
-│   │       ├── store/         # SQLite data layer: migrations (v15),
+│   │       ├── store/         # Postgres data layer: migrations (v20),
 │   │       │   #   pricing.go (PlanSpec), tenants, tokens, feedback,
 │   │       │   #   reports, telemetry/stats aggregations
 │   │       └── github/        # GitHub App client (token mint, PR fetch)

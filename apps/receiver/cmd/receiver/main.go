@@ -92,8 +92,11 @@ func main() {
 		JobImage:        getenv("JOB_IMAGE", "ghcr.io/qubitquilt/boop-runner:stable"),
 		TargetNamespace: getenv("TARGET_NAMESPACE", "dev-tools"),
 		BotLogin:        os.Getenv("BOT_LOGIN"), // optional; if empty, the receiver ignores all issue_comment events with sender == self check
-		DBPath:          getenv("DB_PATH", "/data/boop.db"),
-		RunnerToken:     os.Getenv("RUNNER_TOKEN"),
+		// BOOP-290b: the data layer is Postgres. The DSN
+		// comes from BOOP_DATABASE_URL; an empty value
+		// keeps the data-layer-disabled boot mode legal.
+		DBPath:      os.Getenv("BOOP_DATABASE_URL"),
+		RunnerToken: os.Getenv("RUNNER_TOKEN"),
 		// BOOP-220: RustFS endpoint + credentials. The bucket
 		// itself is provisioned by the standalone bootstrap-bucket
 		// Job (apps/k8s/base/rustfs/bootstrap-bucket-job.yaml);
@@ -129,7 +132,7 @@ func main() {
 		// /api/runs/{id}/rerun API surface (which
 		// cannot anchor on a jobName because it
 		// creates one) but is otherwise inert.
-		JobTokenSecret:  os.Getenv("BOOP_JOB_TOKEN_SECRET"),
+		JobTokenSecret: os.Getenv("BOOP_JOB_TOKEN_SECRET"),
 		// BOOP-241 / BOOP-250: HS256 session-JWT signer.
 		// Built below from BOOP_SESSION_JWT_SECRET and
 		// injected into the webhook handler AND the auth
@@ -184,11 +187,11 @@ func main() {
 		// OPENROUTER_APP_CATEGORIES. The runner's sdk.ts
 		// reads them via buildAppIdentity and passes the
 		// populated subset to new OpenRouter({...}) so every
- 		// outbound call carries the BoopPr HTTP-Referer /
- 		// X-OpenRouter-Title / X-OpenRouter-Categories headers. Empty values
- 		// are preserved (no override) so the runner's
- 		// buildAppIdentity can drop them — a half-configured
- 		// cluster does not ship a blank X-OpenRouter-Title header.
+		// outbound call carries the BoopPr HTTP-Referer /
+		// X-OpenRouter-Title / X-OpenRouter-Categories headers. Empty values
+		// are preserved (no override) so the runner's
+		// buildAppIdentity can drop them — a half-configured
+		// cluster does not ship a blank X-OpenRouter-Title header.
 		OpenRouterHTTPReferer:   os.Getenv("OPENROUTER_HTTP_REFERER"),
 		OpenRouterAppTitle:      os.Getenv("OPENROUTER_APP_TITLE"),
 		OpenRouterAppCategories: os.Getenv("OPENROUTER_APP_CATEGORIES"),
@@ -314,9 +317,9 @@ func main() {
 		}
 	}
 	if h.Store() == nil {
-		logger.Warn("data layer disabled: DB_PATH is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
+		logger.Warn("data layer disabled: BOOP_DATABASE_URL is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
 	} else {
-		logger.Info("data layer enabled", "path", cfg.DBPath)
+		logger.Info("data layer enabled", "database", cfg.DBPath)
 	}
 	// BOOP-213: legacy RUNNER_TOKEN gates only the
 	// /api/runs/{id}/rerun API surface (the only
@@ -695,6 +698,22 @@ func main() {
 	stopReconciler := h.StartJobReconciler(ctx, parseDurationEnv("RECONCILER_INTERVAL", 0))
 	defer stopReconciler()
 
+	// BOOP-290l: the Postgres smoke. BOOP_SMOKE=1 runs a
+	// tenant + run + feedback round-trip against the live
+	// database and exits 0 on success — the `make smoke`
+	// gate that proves the data layer end to end without
+	// an HTTP hop. Not part of normal boot.
+	if os.Getenv("BOOP_SMOKE") == "1" {
+		if err := smokeStore(ctx, h.Store(), logger); err != nil {
+			logger.Error("smoke failed", "err", err)
+			stop()
+			os.Exit(1)
+		}
+		logger.Info("smoke ok")
+		stop()
+		os.Exit(0)
+	}
+
 	// BOOP-240: Traefik IngressRoute controller. Polls the
 	// tenants table on a 30s cadence (default; tunable via
 	// INGRESS_ROUTE_INTERVAL for tests and clusters that
@@ -918,8 +937,70 @@ func parseLevel(s string) slog.Level {
 
 func parseRSAPrivateKey(pem string) (*rsa.PrivateKey, error) {
 	// GitHub App private keys are PEM-encoded PKCS#1 RSA keys.
-// (Rebuild 2026-08-29: trigger build-receiver after the
-// ghcr-pull PAT rotation; the prior pinned digest was GC'd
-// from the registry.)
+	// (Rebuild 2026-08-29: trigger build-receiver after the
+	// ghcr-pull PAT rotation; the prior pinned digest was GC'd
+	// from the registry.)
 	return jwt.ParseRSAPrivateKeyFromPEM([]byte(pem))
+}
+
+// smokeStore round-trips one tenant row, one run row, and
+// one feedback row through the live store (BOOP-290l's exit
+// criterion). Everything is namespaced under a throwaway id
+// so the smoke can run against a populated dev database
+// without touching real rows; the rows persist (a repeated
+// run upserts over them by id) and the store closes with the
+// process.
+func smokeStore(ctx context.Context, st *store.Store, logger *slog.Logger) error {
+	if st == nil {
+		return errors.New("data layer disabled (BOOP_DATABASE_URL unset?)")
+	}
+	tenantID := "smoke-tenant"
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:             tenantID,
+		DisplayName:    "smoke",
+		Plan:           store.PlanSolo,
+		StorageQuotaGB: 1,
+		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
+	}); err != nil {
+		return fmt.Errorf("tenant upsert: %w", err)
+	}
+	got, err := st.GetTenant(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("tenant read: %w", err)
+	}
+	if got.ID != tenantID {
+		return fmt.Errorf("tenant read: id mismatch %q", got.ID)
+	}
+
+	runID := "boop-smoke-boop-1-0000000"
+	now := time.Now().UTC()
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: runID, Owner: "smoke", Repo: "boop", PRNumber: 1,
+		CommitSHA: "0000000", BaseRef: "main", ReviewNumber: 1,
+		InstallationID: 1, Status: store.StatusSucceeded,
+		StartedAt: now, CreatedAt: now, UpdatedAt: now,
+		TenantID: tenantID,
+	}); err != nil {
+		return fmt.Errorf("run upsert: %w", err)
+	}
+	run, err := st.GetRun(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("run read: %w", err)
+	}
+	if run.ID != runID {
+		return fmt.Errorf("run read: id mismatch %q", run.ID)
+	}
+
+	fb, err := st.RecordFeedback(ctx, store.ReviewFeedback{
+		RunID: runID, TenantID: tenantID,
+		SubmittedByUserID: 1, Rating: 5, Category: store.FeedbackOther,
+	})
+	if err != nil {
+		return fmt.Errorf("feedback write: %w", err)
+	}
+	if fb.ID == "" {
+		return fmt.Errorf("feedback write: empty id")
+	}
+	logger.Info("smoke round-trip", "tenant", got.ID, "run", run.ID, "feedback", fb.ID)
+	return nil
 }

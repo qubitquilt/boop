@@ -299,7 +299,7 @@ func TestRemoveTenant_CascadesToMemberships(t *testing.T) {
 	if _, err := s.UpsertMembership(ctx, sampleMembership("acme", 42, "alice", RoleAdmin)); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM tenants WHERE id = ?`, "acme"); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM tenants WHERE id = $1`, "acme"); err != nil {
 		t.Fatalf("delete tenant: %v", err)
 	}
 	if _, err := s.GetMembership(ctx, "acme", 42); !errors.Is(err, ErrUnknownMembership) {

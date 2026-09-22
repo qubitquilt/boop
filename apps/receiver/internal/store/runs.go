@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/jackc/pgx/v5/pgconn"
 	"fmt"
 	"strings"
 	"time"
@@ -51,15 +52,15 @@ const (
 // wire format. The HTML dashboard is unaffected — it renders via Go
 // templates that access struct fields directly, not JSON keys.
 type Run struct {
-	ID              string     `json:"id"`
-	Owner           string     `json:"owner"`
-	Repo            string     `json:"repo"`
-	PRNumber        int        `json:"pr_number"`
-	CommitSHA       string     `json:"commit_sha"`
-	BaseRef         string     `json:"base_ref"`
-	ReviewNumber    int        `json:"review_number"`
-	Reason          string     `json:"reason,omitempty"`
-	InstallationID  int64      `json:"installation_id"`
+	ID             string `json:"id"`
+	Owner          string `json:"owner"`
+	Repo           string `json:"repo"`
+	PRNumber       int    `json:"pr_number"`
+	CommitSHA      string `json:"commit_sha"`
+	BaseRef        string `json:"base_ref"`
+	ReviewNumber   int    `json:"review_number"`
+	Reason         string `json:"reason,omitempty"`
+	InstallationID int64  `json:"installation_id"`
 	// BOOP-231: tenant-scoped run identity. Set at
 	// UpsertRun time from the resolved tenant slug;
 	// nullable for legacy pre-BOOP-210 installs whose
@@ -115,7 +116,7 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 			parent_run_id, superseded_by_id,
 			tenant_id,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		ON CONFLICT(id) DO UPDATE SET
 			status           = excluded.status,
 			ended_at         = excluded.ended_at,
@@ -164,12 +165,12 @@ func (s *Store) UpdateRunStatus(ctx context.Context, id string, status RunStatus
 	now := time.Now().UTC()
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET
-			status      = ?,
-			ended_at    = COALESCE(?, ended_at),
-			duration_ms = COALESCE(?, duration_ms),
-			error       = COALESCE(NULLIF(?, ''), error),
-			updated_at  = ?
-		WHERE id = ?
+			status      = $1,
+			ended_at    = COALESCE($2, ended_at),
+			duration_ms = COALESCE($3, duration_ms),
+			error       = COALESCE(NULLIF($4, ''), error),
+			updated_at  = $5
+		WHERE id = $6
 	`,
 		string(status),
 		nullTimePtr(endedAt),
@@ -206,12 +207,12 @@ func (s *Store) UpdateRunStatusIfRunning(ctx context.Context, id string, status 
 	now := time.Now().UTC()
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET
-			status      = ?,
-			ended_at    = COALESCE(?, ended_at),
-			duration_ms = COALESCE(?, duration_ms),
-			error       = COALESCE(NULLIF(?, ''), error),
-			updated_at  = ?
-		WHERE id = ? AND status = ?
+			status      = $1,
+			ended_at    = COALESCE($2, ended_at),
+			duration_ms = COALESCE($3, duration_ms),
+			error       = COALESCE(NULLIF($4, ''), error),
+			updated_at  = $5
+		WHERE id = $6 AND status = $7
 	`,
 		string(status),
 		nullTimePtr(endedAt),
@@ -249,7 +250,7 @@ func (s *Store) UpdateRunStatusIfRunning(ctx context.Context, id string, status 
 func (s *Store) SetRunFailureClass(ctx context.Context, id, failureClass string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE runs SET failure_class = ?, updated_at = ? WHERE id = ?
+		UPDATE runs SET failure_class = $1, updated_at = $2 WHERE id = $3
 	`, nullString(failureClass), now, id)
 	if err != nil {
 		return fmt.Errorf("store: set run failure class: %w", err)
@@ -332,7 +333,7 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 			parent_run_id, superseded_by_id,
 			tenant_id,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 	`,
 		next.ID, next.Owner, next.Repo, next.PRNumber, next.CommitSHA, next.BaseRef,
 		next.ReviewNumber, nullString(next.Reason), nullInt64(next.InstallationID), string(next.Status),
@@ -352,8 +353,8 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 	}
 
 	res, err := tx.ExecContext(ctx, `
-		UPDATE runs SET superseded_by_id = ?, updated_at = ?
-		WHERE id = ? AND (superseded_by_id IS NULL OR superseded_by_id = '' OR superseded_by_id = ?)
+		UPDATE runs SET superseded_by_id = $1, updated_at = $2
+		WHERE id = $3 AND (superseded_by_id IS NULL OR superseded_by_id = '' OR superseded_by_id = $4)
 	`, nullString(next.ID), now.UTC().Format(time.RFC3339Nano), priorID, next.ID)
 	if err != nil {
 		return Run{}, fmt.Errorf("store: supersede prior: %w", err)
@@ -366,7 +367,7 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 		// so we can distinguish the two cases for the
 		// caller.
 		var id string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM runs WHERE id = ?`, priorID).Scan(&id)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM runs WHERE id = $1`, priorID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Run{}, sql.ErrNoRows
 		}
@@ -395,13 +396,19 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 var ErrDuplicateRerunName = errors.New("store: duplicate rerun name (concurrent re-run)")
 
 // isUniqueConstraintError reports whether err is a
-// SQLite UNIQUE constraint violation. The error
-// message is the only stable signal; matching the
-// substring is the same approach the rest of the store
-// uses for FK violations.
+// unique-constraint violation. Postgres reports SQLSTATE
+// 23505 (unique_violation); the pgx error carries
+// pgconn.PgError with that code. The SQLite-era
+// "UNIQUE constraint failed" substring stays as a
+// defensive fallback for driver-wrapped messages
+// (BOOP-290).
 func isUniqueConstraintError(err error) bool {
 	if err == nil {
 		return false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "23505"
 	}
 	return strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
@@ -427,7 +434,7 @@ func isUniqueConstraintError(err error) bool {
 func (s *Store) SetSupersededBy(ctx context.Context, priorID, newID string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE runs SET superseded_by_id = ?, updated_at = ? WHERE id = ?
+		UPDATE runs SET superseded_by_id = $1, updated_at = $2 WHERE id = $3
 	`, nullString(newID), now, priorID)
 	if err != nil {
 		return fmt.Errorf("store: set superseded by: %w", err)
@@ -470,13 +477,13 @@ func (s *Store) MarkOrphanedRuns(ctx context.Context, grace time.Duration) (int6
 	errMsg := "orphaned: K8s Job no longer exists; runner never recorded final status"
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE runs SET
-			status      = ?,
-			ended_at    = ?,
-			error       = ?,
-			updated_at  = ?
-		WHERE status = ?
+			status      = $1,
+			ended_at    = $2,
+			error       = $3,
+			updated_at  = $4
+		WHERE status = $5
 		  AND last_heartbeat_at IS NULL
-		  AND started_at < ?
+		  AND started_at < $6
 	`,
 		string(StatusFailed),
 		endedAt,
@@ -508,7 +515,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 			COALESCE(parent_run_id, ''), COALESCE(superseded_by_id, ''),
 			COALESCE(tenant_id, ''),
 			created_at, updated_at
-		FROM runs WHERE id = ?
+		FROM runs WHERE id = $1
 	`, id)
 	r, err := scanRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -551,8 +558,8 @@ type ListRunsFilter struct {
 	// this PR" view (the sender of the issue_comment, or
 	// the PR author on the pull_request that opened it).
 	// Both zero values mean "no filter".
-	AuthorUserID       int64
-	TriggeredByUserID  int64
+	AuthorUserID      int64
+	TriggeredByUserID int64
 }
 
 // ListRunsResult is the page returned by ListRuns.
@@ -604,11 +611,13 @@ func (s *Store) ListRunsWithTelemetry(ctx context.Context, f ListRunsFilter) (Li
 	if len(runsPage.Runs) == 0 {
 		return ListRunsWithTelemetryPage{NextCursor: runsPage.NextCursor}, nil
 	}
+	// BOOP-290: the condBuilder numbers the IN-list's $N
+	// markers positionally.
+	cb := newCondBuilder()
+	ph := cb.placeholders(len(runsPage.Runs))
 	ids := make([]any, 0, len(runsPage.Runs))
-	placeholders := make([]string, 0, len(runsPage.Runs))
 	for _, run := range runsPage.Runs {
 		ids = append(ids, run.ID)
-		placeholders = append(placeholders, "?")
 	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT run_id, model, provider,
@@ -619,7 +628,7 @@ func (s *Store) ListRunsWithTelemetry(ctx context.Context, f ListRunsFilter) (Li
 			server_tool_calls_executed, server_tool_calls_requested,
 			request_id, duration_ms, step_count,
 			error, error_status_code, error_content_type, error_body
-		FROM telemetry WHERE run_id IN (`+strings.Join(placeholders, ",")+`)`,
+		FROM telemetry WHERE run_id IN (`+ph+`)`,
 		ids...)
 	if err != nil {
 		return ListRunsWithTelemetryPage{}, fmt.Errorf("store: list telemetry batch: %w", err)
@@ -651,13 +660,13 @@ func (s *Store) ListRunsWithTelemetry(ctx context.Context, f ListRunsFilter) (Li
 // matches the SELECT above.
 func scanTelemetryInto(t *Telemetry, r rowScanner) error {
 	var (
-		errPtr     sql.NullString
-		contType   sql.NullString
-		body       sql.NullString
-		requestID  sql.NullString
-		dur        sql.NullInt64
-		errCode    sql.NullInt64
-		provider   sql.NullString
+		errPtr    sql.NullString
+		contType  sql.NullString
+		body      sql.NullString
+		requestID sql.NullString
+		dur       sql.NullInt64
+		errCode   sql.NullInt64
+		provider  sql.NullString
 	)
 	if err := r.Scan(
 		&t.RunID, &t.Model, &provider,
@@ -717,33 +726,27 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 		limit = 200
 	}
 
-	var (
-		conds []string
-		args  []any
-	)
+	// BOOP-290: Postgres numbers placeholders positionally;
+	// the condBuilder renumbers the optional filters' `?`
+	// markers into $N as they are appended.
+	cb := newCondBuilder()
 	if f.Owner != "" {
-		conds = append(conds, "owner = ?")
-		args = append(args, f.Owner)
+		cb.add("owner = ?", f.Owner)
 	}
 	if f.Repo != "" {
-		conds = append(conds, "repo = ?")
-		args = append(args, f.Repo)
+		cb.add("repo = ?", f.Repo)
 	}
 	if f.Status != "" {
-		conds = append(conds, "status = ?")
-		args = append(args, string(f.Status))
+		cb.add("status = ?", string(f.Status))
 	}
 	if f.FailureClass != "" {
-		conds = append(conds, "failure_class = ?")
-		args = append(args, f.FailureClass)
+		cb.add("failure_class = ?", f.FailureClass)
 	}
 	if f.InstallationID != 0 {
-		conds = append(conds, "installation_id = ?")
-		args = append(args, f.InstallationID)
+		cb.add("installation_id = ?", f.InstallationID)
 	}
 	if f.TenantID != "" {
-		conds = append(conds, "tenant_id = ?")
-		args = append(args, f.TenantID)
+		cb.add("tenant_id = ?", f.TenantID)
 	}
 	// BOOP-274a: the "mine" + "triggered_by" filters the
 	// tenant runs list exposes. The "mine" filter joins
@@ -769,22 +772,20 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 		joinConds = append(joinConds, "tp.repo = runs.repo")
 		joinConds = append(joinConds, "tp.pr_number = runs.pr_number")
 		if f.AuthorUserID != 0 {
-			joinConds = append(joinConds, "tp.author_user_id = ?")
-			args = append(args, f.AuthorUserID)
+			joinConds = append(joinConds, "tp.author_user_id = "+cb.nextPlaceholder())
+			cb.arg(f.AuthorUserID)
 		}
 		if f.TriggeredByUserID != 0 {
-			joinConds = append(joinConds, "tp.triggered_by_user_id = ?")
-			args = append(args, f.TriggeredByUserID)
+			joinConds = append(joinConds, "tp.triggered_by_user_id = "+cb.nextPlaceholder())
+			cb.arg(f.TriggeredByUserID)
 		}
-		conds = append(conds, "EXISTS (SELECT 1 FROM tracked_prs tp WHERE "+strings.Join(joinConds, " AND ")+")")
+		cb.addRaw("EXISTS (SELECT 1 FROM tracked_prs tp WHERE " + strings.Join(joinConds, " AND ") + ")")
 	}
 	if !f.From.IsZero() {
-		conds = append(conds, "started_at >= ?")
-		args = append(args, f.From.UTC().Format(time.RFC3339Nano))
+		cb.add("started_at >= ?", f.From.UTC())
 	}
 	if !f.To.IsZero() {
-		conds = append(conds, "started_at <= ?")
-		args = append(args, f.To.UTC().Format(time.RFC3339Nano))
+		cb.add("started_at <= ?", f.To.UTC())
 	}
 	if f.Cursor != "" {
 		cs, id, ok := decodeCursor(f.Cursor)
@@ -795,13 +796,13 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 		// the rows were written with; otherwise the driver would
 		// pick its own default format and the comparison would
 		// miss every row.
-		csStr := cs.UTC().Format(time.RFC3339Nano)
-		conds = append(conds, "(started_at < ? OR (started_at = ? AND id < ?))")
-		args = append(args, csStr, csStr, id)
+		cb.add("(started_at < ? OR (started_at = ? AND id < ?))", cs.UTC(), cs.UTC(), id)
 	}
+	limitPh := cb.arg(limit + 1)
+	args := cb.argsSnapshot()
 	where := ""
-	if len(conds) > 0 {
-		where = "WHERE " + strings.Join(conds, " AND ")
+	if conds := cb.where(); conds != "1=1" {
+		where = "WHERE " + conds
 	}
 
 	// limit+1 lets us tell whether another page exists without a
@@ -817,9 +818,8 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 		FROM runs
 		%s
 		ORDER BY started_at DESC, id DESC
-		LIMIT ?
-	`, where)
-	args = append(args, limit+1)
+		LIMIT %s
+	`, where, limitPh)
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -1004,7 +1004,7 @@ func (s *Store) CountTenantRunsInFlight(ctx context.Context, tenantID string) (i
 	var n int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM runs
-		WHERE tenant_id = ? AND status IN ('pending', 'running')
+		WHERE tenant_id = $1 AND status IN ('pending', 'running')
 	`, tenantID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: count tenant runs in flight: %w", err)

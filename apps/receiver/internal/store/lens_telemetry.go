@@ -66,7 +66,7 @@ func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []L
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM lens_telemetry WHERE run_id = ?`, runID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM lens_telemetry WHERE run_id = $1`, runID); err != nil {
 		return fmt.Errorf("store: clear lens tel: %w", err)
 	}
 	if len(rows) == 0 {
@@ -78,7 +78,7 @@ func (s *Store) ReplaceLensTelemetry(ctx context.Context, runID string, rows []L
 			input_tokens, output_tokens, reasoning_tokens,
 			cache_read_tokens, cache_write_tokens,
 			cost_usd, step_count, recorded_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 	`)
 	if err != nil {
 		return fmt.Errorf("store: prepare lens tel: %w", err)
@@ -113,7 +113,7 @@ func (s *Store) ListLensTelemetry(ctx context.Context, runID string) ([]LensTele
 			COALESCE(cache_write_tokens, 0),
 			COALESCE(cost_usd, 0), COALESCE(step_count, 0),
 			recorded_at
-		FROM lens_telemetry WHERE run_id = ?
+		FROM lens_telemetry WHERE run_id = $1
 		ORDER BY cost_usd DESC, lens ASC
 	`, runID)
 	if err != nil {
@@ -183,7 +183,7 @@ func (s *Store) LensCostSummary(ctx context.Context, from, to time.Time) ([]Lens
 			COALESCE(SUM(lt.step_count), 0) AS step_count
 		FROM lens_telemetry lt
 		JOIN runs r ON r.id = lt.run_id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $1 AND r.started_at <= $2
 		GROUP BY lt.lens
 		ORDER BY cost_usd DESC
 	`

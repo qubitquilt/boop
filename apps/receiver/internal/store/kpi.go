@@ -46,12 +46,12 @@ import (
 // without a budget shows 0 / 0, not "—" — the dashboard
 // formats it as "no cap").
 type TenantKPI struct {
-	ReviewsToday      int64   `json:"reviews_today"`
-	DailyReviewLimit  int     `json:"daily_review_limit"`
-	SuccessRate       float64 `json:"success_rate"`
-	CostThisMonth     float64 `json:"cost_this_month"`
-	MonthlyBudgetUSD  float64 `json:"monthly_budget_usd"`
-	ActiveMembers     int     `json:"active_members"`
+	ReviewsToday     int64   `json:"reviews_today"`
+	DailyReviewLimit int     `json:"daily_review_limit"`
+	SuccessRate      float64 `json:"success_rate"`
+	CostThisMonth    float64 `json:"cost_this_month"`
+	MonthlyBudgetUSD float64 `json:"monthly_budget_usd"`
+	ActiveMembers    int     `json:"active_members"`
 }
 
 // TenantKPIBlock computes the six-number summary the
@@ -140,8 +140,8 @@ func (s *Store) tenantSummarySince(ctx context.Context, tenantID string, from, t
 			COALESCE(SUM(CASE WHEN status = 'failed'    THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN status = 'running'   THEN 1 ELSE 0 END), 0)
 		FROM runs
-		WHERE tenant_id = ?
-		  AND started_at >= ? AND started_at <= ?
+		WHERE tenant_id = $1
+		  AND started_at >= $2 AND started_at <= $3
 	`, tenantID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(
 		&out.TotalRuns, &out.SucceededRuns, &out.FailedRuns, &out.RunningRuns,
 	)
@@ -163,8 +163,8 @@ func (s *Store) TenantSpendSince(ctx context.Context, tenantID string, from, to 
 		SELECT COALESCE(SUM(t.cost_usd), 0)
 		FROM telemetry t
 		JOIN runs r ON r.id = t.run_id
-		WHERE r.tenant_id = ?
-		  AND r.started_at >= ? AND r.started_at <= ?
+		WHERE r.tenant_id = $1
+		  AND r.started_at >= $2 AND r.started_at <= $3
 	`, tenantID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&cost)
 	if err != nil {
 		return 0, fmt.Errorf("store: tenant spend since: %w", err)

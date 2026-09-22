@@ -14,12 +14,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // fakeGitHubOAuth records the calls the handlers make and
@@ -86,10 +86,7 @@ func (f *fixture) mux() *http.ServeMux {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	sessions, err := NewSessionManager("test-session-jwt-secret")
 	if err != nil {

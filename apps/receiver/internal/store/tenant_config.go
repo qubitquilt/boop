@@ -76,7 +76,7 @@ func AllTenantConfigFields() []TenantConfigField {
 var tenantConfigFields = map[TenantConfigField]string{
 	FieldPersona:         "persona",
 	FieldModels:          "models",
-	FieldDefaultSkillSet:  "default_skill_set",
+	FieldDefaultSkillSet: "default_skill_set",
 	FieldBudget:          "budget",
 	FieldRunnerImage:     "runner_image",
 	FieldRunnerResources: "runner_resources",
@@ -93,8 +93,8 @@ var tenantConfigFields = map[TenantConfigField]string{
 // runner's parser.
 var tenantConfigArrayFields = map[TenantConfigField]bool{
 	FieldDefaultSkillSet: true,
-	FieldAllowedRepos:   true,
-	FieldCustomSkills:   true,
+	FieldAllowedRepos:    true,
+	FieldCustomSkills:    true,
 }
 
 // TenantConfig is one row of tenant_config. The document
@@ -159,7 +159,7 @@ func DefaultTenantConfig(tenantID string) TenantConfig {
 		TenantID:        tenantID,
 		Persona:         persona,
 		Models:          json.RawMessage(`{}`),
-		DefaultSkillSet:  []string{},
+		DefaultSkillSet: []string{},
 		Budget:          json.RawMessage(`{}`),
 		RunnerImage:     json.RawMessage(`{}`),
 		RunnerResources: json.RawMessage(`{}`),
@@ -341,7 +341,7 @@ func (s *Store) GetTenantConfig(ctx context.Context, tenantID string) (TenantCon
 	}
 	row := s.db.QueryRowContext(ctx, `
 		SELECT `+tenantConfigSelectColumns+`
-		FROM tenant_config WHERE tenant_id = ?
+		FROM tenant_config WHERE tenant_id = $1
 	`, tenantID)
 	return scanTenantConfig(row)
 }
@@ -367,7 +367,7 @@ func (s *Store) UpsertTenantConfig(ctx context.Context, c TenantConfig) (TenantC
 			tenant_id, persona, models, default_skill_set, budget,
 			runner_image, runner_resources, setup_manifest, retention,
 			allowed_repos, custom_skills, updated_at, updated_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT(tenant_id) DO UPDATE SET
 			persona          = excluded.persona,
 			models           = excluded.models,
@@ -465,7 +465,7 @@ func (s *Store) patchTenantConfigFieldWithAction(ctx context.Context, tenantID s
 	// row — recorded as null, which is the truth).
 	var old sql.NullString
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT `+col+` FROM tenant_config WHERE tenant_id = ?`, tenantID,
+		`SELECT `+col+` FROM tenant_config WHERE tenant_id = $1`, tenantID,
 	).Scan(&old); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return TenantConfig{}, fmt.Errorf("store: patch tenant config: read old: %w", err)
 	}
@@ -473,9 +473,9 @@ func (s *Store) patchTenantConfigFieldWithAction(ctx context.Context, tenantID s
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenant_config (tenant_id, `+col+`, updated_at, updated_by)
-		VALUES (?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4)
 		ON CONFLICT(tenant_id) DO UPDATE SET
-			`+col+` = json_patch(`+col+`, excluded.`+col+`),
+			`+col+` = jsonb_merge_patch(tenant_config.`+col+`, excluded.`+col+`::jsonb),
 			updated_at = excluded.updated_at,
 			updated_by = excluded.updated_by
 	`, tenantID, string(value), now, actor); err != nil {
@@ -488,7 +488,7 @@ func (s *Store) patchTenantConfigFieldWithAction(ctx context.Context, tenantID s
 	// document than the patch carried (nested merges), so
 	// the diff records reality, not the request.
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT `+col+` FROM tenant_config WHERE tenant_id = ?`, tenantID,
+		`SELECT `+col+` FROM tenant_config WHERE tenant_id = $1`, tenantID,
 	).Scan(&newValue); err != nil {
 		return TenantConfig{}, fmt.Errorf("store: patch tenant config: read new: %w", err)
 	}

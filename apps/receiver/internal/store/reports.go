@@ -97,14 +97,14 @@ func (s *Store) TenantReportByModelSeries(ctx context.Context, tenantID string, 
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
-			strftime(?, r.started_at) AS bucket,
+			to_char(r.started_at AT TIME ZONE 'UTC', $1::text) AS bucket,
 			COALESCE(t.model, '(unknown)') AS model,
 			COUNT(DISTINCT r.id) AS runs,
 			COALESCE(SUM(t.cost_usd), 0) AS cost_usd
 		FROM runs r
 		LEFT JOIN telemetry t ON t.run_id = r.id
-		WHERE r.tenant_id = ?
-		  AND r.started_at >= ? AND r.started_at <= ?
+		WHERE r.tenant_id = $2
+		  AND r.started_at >= $3 AND r.started_at <= $4
 		GROUP BY bucket, model
 		ORDER BY bucket ASC, model ASC
 	`, format, tenantID,
@@ -152,14 +152,14 @@ func (s *Store) TenantReportBySkillSeries(ctx context.Context, tenantID string, 
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
-			strftime(?, r.started_at) AS bucket,
+			to_char(r.started_at AT TIME ZONE 'UTC', $1::text) AS bucket,
 			COALESCE(lt.lens, '(unknown)') AS skill,
 			COUNT(DISTINCT lt.run_id) AS runs,
 			COALESCE(SUM(lt.cost_usd), 0) AS cost_usd
 		FROM runs r
 		JOIN lens_telemetry lt ON lt.run_id = r.id
-		WHERE r.tenant_id = ?
-		  AND r.started_at >= ? AND r.started_at <= ?
+		WHERE r.tenant_id = $2
+		  AND r.started_at >= $3 AND r.started_at <= $4
 		GROUP BY bucket, lens
 		ORDER BY bucket ASC, lens ASC
 	`, format, tenantID,
@@ -210,7 +210,7 @@ func (s *Store) TenantReportByUserSeries(ctx context.Context, tenantID string, f
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
-			strftime(?, r.started_at) AS bucket,
+			to_char(r.started_at AT TIME ZONE 'UTC', $1::text) AS bucket,
 			tp.triggered_by_user_id,
 			COALESCE(tp.triggered_by_login, ''),
 			COUNT(DISTINCT r.id) AS runs
@@ -220,10 +220,10 @@ func (s *Store) TenantReportByUserSeries(ctx context.Context, tenantID string, f
 		 AND tp.owner = r.owner
 		 AND tp.repo = r.repo
 		 AND tp.pr_number = r.pr_number
-		WHERE r.tenant_id = ?
-		  AND r.started_at >= ? AND r.started_at <= ?
+		WHERE r.tenant_id = $2
+		  AND r.started_at >= $3 AND r.started_at <= $4
 		  AND tp.triggered_by_user_id IS NOT NULL
-		GROUP BY bucket, tp.triggered_by_user_id
+		GROUP BY bucket, tp.triggered_by_user_id, tp.triggered_by_login
 		ORDER BY bucket ASC, tp.triggered_by_user_id ASC
 	`, format, tenantID,
 		from.UTC().Format(time.RFC3339Nano),
@@ -275,15 +275,15 @@ func (s *Store) TenantReportByRepoSeries(ctx context.Context, tenantID string, f
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
-			strftime(?, r.started_at) AS bucket,
+			to_char(r.started_at AT TIME ZONE 'UTC', $1::text) AS bucket,
 			r.owner,
 			r.repo,
 			COUNT(DISTINCT r.id) AS runs,
 			COALESCE(SUM(t.cost_usd), 0) AS cost_usd
 		FROM runs r
 		LEFT JOIN telemetry t ON t.run_id = r.id
-		WHERE r.tenant_id = ?
-		  AND r.started_at >= ? AND r.started_at <= ?
+		WHERE r.tenant_id = $2
+		  AND r.started_at >= $3 AND r.started_at <= $4
 		GROUP BY bucket, r.owner, r.repo
 		ORDER BY bucket ASC, runs DESC
 	`, format, tenantID,

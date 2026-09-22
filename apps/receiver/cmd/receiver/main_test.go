@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // discardLogger is the seed tests' logger (the JSON lines
@@ -151,12 +151,7 @@ func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 	t.Setenv("BOOP_HOMELAB_TENANT_ID", "qubitquilt")
 	t.Setenv("WEBHOOK_SECRET", "test-webhook-secret")
 
-	path := filepath.Join(t.TempDir(), "boop.db")
-	st, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 
 	if err := seedHomelabTenant(context.Background(), st, kms.NewNoop(), discardLogger()); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -220,12 +215,7 @@ func TestSeedHomelabTenant_PlanOverride(t *testing.T) {
 	t.Setenv("WEBHOOK_SECRET", "test-webhook-secret")
 	t.Setenv("BOOP_HOMELAB_PLAN", "team")
 
-	path := filepath.Join(t.TempDir(), "boop.db")
-	st, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 
 	if err := seedHomelabTenant(context.Background(), st, kms.NewNoop(), discardLogger()); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -249,12 +239,7 @@ func TestSeedHomelabTenant_RequiresWebhookSecret(t *testing.T) {
 	t.Setenv("BOOP_HOMELAB_TENANT_ID", "qubitquilt")
 	t.Setenv("WEBHOOK_SECRET", "")
 
-	path := filepath.Join(t.TempDir(), "boop.db")
-	st, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 
 	if err := seedHomelabTenant(context.Background(), st, kms.NewNoop(), discardLogger()); err == nil {
 		t.Fatal("seed without WEBHOOK_SECRET should fail")

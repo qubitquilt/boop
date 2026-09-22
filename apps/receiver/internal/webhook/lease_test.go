@@ -12,7 +12,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +22,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newLeaseTestHandler builds a Handler wired against a
@@ -32,12 +32,7 @@ import (
 // via the objs parameter.
 func newLeaseTestHandler(t *testing.T, objs ...runtime.Object) (*Handler, *fake.Clientset) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "boop.db")
-	s, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := storetest.Open(t)
 	kube := fake.NewSimpleClientset(objs...)
 	return &Handler{
 		cfg:    Config{TargetNamespace: "dev-tools"},

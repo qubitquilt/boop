@@ -28,7 +28,7 @@ type FieldName string
 const (
 	FieldPersona         FieldName = "persona"
 	FieldModels          FieldName = "models"
-	FieldDefaultSkillSet  FieldName = "default_skill_set"
+	FieldDefaultSkillSet FieldName = "default_skill_set"
 	FieldBudget          FieldName = "budget"
 	FieldRunnerImage     FieldName = "runner_image"
 	FieldRunnerResources FieldName = "runner_resources"
@@ -85,7 +85,7 @@ func Schema() map[FieldName]FieldSchema {
 	return map[FieldName]FieldSchema{
 		FieldPersona:         {Name: FieldPersona, Kind: KindObject, Doc: "Boop persona shape: name, voice, signature, vocabulary, sample_lines."},
 		FieldModels:          {Name: FieldModels, Kind: KindArrayOfObject, Doc: "agents.yaml shape: one override per stage (walkthrough/classify/experts:*/narrate/ste_polisher)."},
-		FieldDefaultSkillSet:  {Name: FieldDefaultSkillSet, Kind: KindArrayOfString, Doc: "Names of the lenses the runner should run."},
+		FieldDefaultSkillSet: {Name: FieldDefaultSkillSet, Kind: KindArrayOfString, Doc: "Names of the lenses the runner should run."},
 		FieldBudget:          {Name: FieldBudget, Kind: KindObject, Doc: "{monthly_usd_cap, period_start, alert_threshold_pct, on_cap_behavior}."},
 		FieldRunnerImage:     {Name: FieldRunnerImage, Kind: KindObject, Doc: "{repository, tag, digest}."},
 		FieldRunnerResources: {Name: FieldRunnerResources, Kind: KindObject, Doc: "{cpu_request, cpu_limit, memory_request, memory_limit, active_deadline_seconds, per_stage_timeouts}."},

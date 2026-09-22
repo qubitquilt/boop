@@ -34,7 +34,7 @@ apps/receiver/
 │   │   └── envelope.go           # Encrypt/Decrypt provider contract
 │   ├── artifacts/                # BOOP-221: presign request/response helpers + artifact kinds
 │   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
-│   ├── store/                    # SQLite data layer (schema v19, 21 tables)
+│   ├── store/                    # Postgres data layer (schema v20; pgx/v5 via database/sql)
 │   │   ├── migrations.go         # v1..v19 DDL
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
 │   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
@@ -200,18 +200,26 @@ content, no secrets.
 ## Data layer
 
 The receiver persists every review (and the LLM telemetry that came
-with it) to a SQLite database. The database is the source of truth
-for everything `/api/reviews` cannot show: runs older than the K8s
-Job TTL, per-model cost breakdowns, the list of repos the App is
-installed on, and the stats aggregations.
+with it) to a Postgres database (BOOP-290). The database is the
+source of truth for everything `/api/reviews` cannot show: runs
+older than the K8s Job TTL, per-model cost breakdowns, the list of
+repos the App is installed on, and the stats aggregations.
 
 ### Storage
 
-A single SQLite file at `DB_PATH` (default `/data/boop.db`). The
-path is mounted from a `PersistentVolumeClaim` so the file
-survives receiver restarts. Schema is auto-migrated on open. WAL
-journal mode + 5s busy timeout so concurrent reads and the
-receiver's writes do not block each other.
+Postgres 16, reached through `BOOP_DATABASE_URL` (the DSN rides the
+`boop-db-url` key in `boop-secrets`; the in-cluster option is the
+`chart/boop-db` chart). The driver is `pgx/v5` behind the stdlib
+`database/sql` bridge; the pool caps at 10 conns / 2 idle / 30m
+lifetime. The schema migrates on boot: the runner records each
+applied version in `schema_migrations` and takes a
+`pg_advisory_xact_lock` so two receivers racing at startup
+serialize. The session timezone is pinned to UTC so timestamptz
+reads render the RFC3339 text the scan layer parses. JSON document
+columns (`tenant_config.*`, `review_feedback.finding_pks`) are
+JSONB with GIN indexes; `jsonb_merge_patch` (RFC 7396, defined in
+migration v12) keeps the config merge semantics SQLite's
+`json_patch` provided.
 
 Schema v16 (auto-migrated on open). 19 tables:
 
@@ -293,7 +301,7 @@ missing (main.go:202-216).
 | `TARGET_NAMESPACE` | `dev-tools` | Namespace to submit Jobs into. |
 | `BOT_LOGIN` | (empty) | Drops `issue_comment` events from this sender. |
 | `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error`. JSON to stdout. |
-| `DB_PATH` | `/data/boop.db` | SQLite file for the data layer. Empty disables it (data endpoints 503). |
+| `BOOP_DATABASE_URL` | (empty) | Postgres DSN for the data layer (BOOP-290b). Empty disables it (data endpoints 503). In-cluster: the `boop-db-url` key of `boop-secrets`. |
 | `RUNNER_TOKEN` | (empty) | Gates `POST /api/runs/{id}/rerun` only (BOOP-213). |
 | `BOOP_PLATFORM_ADMIN_IDS` | (empty) | Comma-separated GitHub user IDs stamped with the `platform_admin` claim. Unset = `/api/admin/*` 403s everyone (warned at boot). |
 | `PUBLIC_API_URL` | (unset) | Advertised public surface; logged at startup. Unset = in-cluster only. |

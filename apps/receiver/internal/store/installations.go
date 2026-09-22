@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -100,15 +99,15 @@ func readPriorInstallationControls(ctx context.Context, tx *sql.Tx, installs []I
 	if len(installs) == 0 {
 		return prior, nil
 	}
+	cb := newCondBuilder()
+	ph := cb.placeholders(len(installs))
 	ids := make([]any, 0, len(installs))
-	placeholders := make([]string, 0, len(installs))
 	for _, ins := range installs {
 		ids = append(ids, ins.ID)
-		placeholders = append(placeholders, "?")
 	}
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, paused, COALESCE(lens_opt_out, '[]') FROM installations WHERE id IN (`+
-			strings.Join(placeholders, ",")+`)`, ids...)
+		`SELECT id, paused, COALESCE(lens_opt_out, '[]'::jsonb) FROM installations WHERE id IN (`+
+			ph+`)`, ids...)
 	if err != nil {
 		return nil, fmt.Errorf("store: read prior controls: %w", err)
 	}
@@ -144,7 +143,7 @@ func replaceInstallations(ctx context.Context, tx *sql.Tx, installs []Installati
 		INSERT INTO installations (
 			id, account_login, account_type, repository_selection, installed_at, fetched_at,
 			paused, lens_opt_out
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`)
 	if err != nil {
 		return fmt.Errorf("store: prepare install insert: %w", err)
@@ -193,7 +192,7 @@ func (s *Store) ListInstallations(ctx context.Context) ([]Installation, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, account_login, account_type,
 			COALESCE(repository_selection, ''),
-			COALESCE(installed_at, ''),
+			COALESCE(installed_at::text, ''),
 			fetched_at,
 			paused,
 			COALESCE(lens_opt_out, '[]')
@@ -256,7 +255,7 @@ func (s *Store) SetInstallationControls(ctx context.Context, id int64, paused bo
 		return fmt.Errorf("store: encode lens_opt_out: %w", err)
 	}
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE installations SET paused = ?, lens_opt_out = ? WHERE id = ?
+		UPDATE installations SET paused = $1, lens_opt_out = $2 WHERE id = $3
 	`, boolToInt(paused), raw, id)
 	if err != nil {
 		return fmt.Errorf("store: set install controls: %w", err)
@@ -282,11 +281,11 @@ func (s *Store) GetInstallation(ctx context.Context, id int64) (Installation, er
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, account_login, account_type,
 			COALESCE(repository_selection, ''),
-			COALESCE(installed_at, ''),
+			COALESCE(installed_at::text, ''),
 			fetched_at,
 			paused,
 			COALESCE(lens_opt_out, '[]')
-		FROM installations WHERE id = ?
+		FROM installations WHERE id = $1
 	`, id)
 	var (
 		ins        Installation
@@ -322,7 +321,7 @@ func (s *Store) GetInstallation(ctx context.Context, id int64) (Installation, er
 // read.
 func (s *Store) IsInstallationPaused(ctx context.Context, id int64) (bool, error) {
 	var paused int
-	err := s.db.QueryRowContext(ctx, `SELECT paused FROM installations WHERE id = ?`, id).Scan(&paused)
+	err := s.db.QueryRowContext(ctx, `SELECT paused FROM installations WHERE id = $1`, id).Scan(&paused)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}

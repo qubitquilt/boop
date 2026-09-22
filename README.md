@@ -95,9 +95,10 @@ Full documentation lives in [`docs/`](./docs/README.md):
   (`/webhook/{slug}`, slug-first HMAC verify), filters reviewable
   events, serializes per-repo reviews with a Lease, enforces the
   pricing ladder (daily cap + PriorityClass), and submits a Job per
-  PR. Persists every run + telemetry to SQLite and gates the API
-  behind session JWT + RBAC (see [secrets.md](./docs/secrets.md);
-  optional via `DB_PATH`).
+  PR. Persists every run + telemetry to Postgres (BOOP-290) and
+  gates the API behind session JWT + RBAC (see
+  [secrets.md](./docs/secrets.md); optional via
+  `BOOP_DATABASE_URL`).
 - `apps/runner/` — Node.js one-shot worker. Clones the PR, runs the
   multi-expert pipeline via the OpenRouter SDK in-process, posts the
   result. File reads go through the

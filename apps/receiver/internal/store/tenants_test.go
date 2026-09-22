@@ -573,12 +573,9 @@ func TestOpen_IdempotentMigration_IncludesTenants(t *testing.T) {
 		t.Fatalf("seed repo: %v", err)
 	}
 
-	// Open a second store against the same path.
-	path := s1.Path()
-	if err := s1.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	s2, err := Open(path)
+	// Reopen a second store against the same schema (the
+	// Postgres analogue of reopening the same file).
+	s2, err := Open(ctx, s1.dsn)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}

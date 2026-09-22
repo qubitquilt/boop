@@ -228,8 +228,8 @@ type Handler struct {
 	// endpoint uses for the IngressRoute delete. nil is
 	// legal (production builds it per call via
 	// newDynamicClient; tests inject a fake here).
-	dyn    dynamic.Interface
-	store  *store.Store // may be nil; nil disables the data layer (legacy mode)
+	dyn   dynamic.Interface
+	store *store.Store // may be nil; nil disables the data layer (legacy mode)
 	// sessions mints the BOOP-241 / BOOP-250 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
@@ -431,7 +431,10 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		onDemandReviewLimiters: make(map[string]*rate.Limiter),
 	}
 	if cfg.DBPath != "" {
-		s, err := store.Open(cfg.DBPath)
+		// BOOP-290b: DBPath now carries the Postgres DSN
+		// (BOOP_DATABASE_URL); the Open signature gained
+		// the context the migration runner needs.
+		s, err := store.Open(context.Background(), cfg.DBPath)
 		if err != nil {
 			return nil, fmt.Errorf("open store: %w", err)
 		}
@@ -441,7 +444,8 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 }
 
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
-	// /health?deep=1 runs PRAGMA quick_check on the store and
+	// /health?deep=1 runs the store's deep check (Postgres
+	// table-count probe) and
 	// returns 503 if the result is anything other than "ok".
 	// Used by the readiness probe in front of the receiver and
 	// by operators debugging a suspect DB; the default /health
@@ -455,7 +459,7 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "ok")
 }
 
-// deepHealth runs PRAGMA quick_check on the store and reports
+// deepHealth runs the store's deep check and reports
 // the result. 200 with a JSON body on success; 503 with the
 // check result on failure. The data layer must be enabled
 // (DB_PATH set) for this endpoint to do anything useful; a
@@ -2109,10 +2113,10 @@ type templateVars struct {
 	// built-in defaults. The strings are the JSON
 	// documents verbatim (the runner parses them with
 	// JSON.parse).
-	PersonaConfig     string // BOOP_PERSONA_JSON — prompt persona block
-	ModelsConfig      string // BOOP_MODELS_JSON — agents-config merge
-	DefaultSkillSet   string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
-	CustomSkills      string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool
+	PersonaConfig   string // BOOP_PERSONA_JSON — prompt persona block
+	ModelsConfig    string // BOOP_MODELS_JSON — agents-config merge
+	DefaultSkillSet string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
+	CustomSkills    string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool
 	// BOOP-287 D1: the RESOLVED feature-flag set for this
 	// run — BOOP_FEATURE_FLAGS_JSON. The receiver resolves
 	// the tenant's enabled feature_flags rows against the

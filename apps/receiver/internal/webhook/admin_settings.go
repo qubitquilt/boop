@@ -273,9 +273,9 @@ func (h *Handler) AdminAdminRevoke(w http.ResponseWriter, r *http.Request) {
 // reports' by-model bucket so the DonutChart consumers share
 // one shape.
 type AdminModelMixResponse struct {
-	Bucket  string                       `json:"bucket"`
-	From    time.Time                    `json:"from"`
-	To      time.Time                    `json:"to"`
+	Bucket  string                      `json:"bucket"`
+	From    time.Time                   `json:"from"`
+	To      time.Time                   `json:"to"`
 	Buckets []store.PlatformModelMixRow `json:"buckets"`
 }
 

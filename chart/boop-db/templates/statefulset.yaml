@@ -1,0 +1,82 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: boop-db
+  labels:
+    app: boop-db
+type: Opaque
+stringData:
+  POSTGRES_USER: {{ .Values.auth.user | quote }}
+  POSTGRES_PASSWORD: {{ .Values.auth.password | quote }}
+  POSTGRES_DB: {{ .Values.auth.database | quote }}
+  # The DSN the receiver's BOOP_DATABASE_URL carries; the
+  # cluster repo's ExternalSecret mirrors this into the
+  # boop-secrets Secret under the boop-db-url key.
+  boop-db-url: {{ printf "postgres://%s:%s@boop-db.%s.svc.cluster.local:5432/%s?sslmode=disable" .Values.auth.user .Values.auth.password .Release.Namespace .Values.auth.database | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: boop-db
+  labels:
+    app: boop-db
+spec:
+  clusterIP: None
+  selector:
+    app: boop-db
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: boop-db
+  labels:
+    app: boop-db
+spec:
+  serviceName: boop-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: boop-db
+  template:
+    metadata:
+      labels:
+        app: boop-db
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.image }}
+          envFrom:
+            - secretRef:
+                name: boop-db
+          ports:
+            - name: pg
+              containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ .Values.auth.user | quote }}, "-d", {{ .Values.auth.database | quote }}]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ .Values.auth.user | quote }}, "-d", {{ .Values.auth.database | quote }}]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.persistence.storageClass }}
+        storageClassName: {{ .Values.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}

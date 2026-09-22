@@ -111,6 +111,9 @@ pnpm --filter @boop/ui build-storybook
 
 - Go 1.26 (`go version`; matches the receiver's `go.mod` and the
   `golang:1.26-alpine` build image).
+- Docker (BOOP-290d): the receiver's data layer is Postgres; the
+  tests need `BOOP_TEST_DATABASE_URL` and local runs need
+  `make dev-db`.
 - Node 22 (`node --version`).
 - Bun (for the runner's local test loop — `bun --version`). The
   production runner image still runs Node; the local test loop runs
@@ -133,9 +136,27 @@ pnpm --filter @boop/ui build-storybook
 ```
 cd apps/receiver
 make build          # → ./bin/receiver
-make test           # go test ./...
+make test           # go test ./... (needs BOOP_TEST_DATABASE_URL)
 make vet            # go vet ./...
 ```
+
+### Database (BOOP-290d)
+
+The store is Postgres. `docker compose up -d db` (repo-root
+compose file) starts Postgres 16 with the dev credentials
+`boop`/`boop`, database `boop`. Every test gets a per-test schema
+inside `BOOP_TEST_DATABASE_URL`, created and dropped by the
+`storetest` helper:
+
+```
+make dev-db   # docker compose up -d db (waits for healthy)
+export BOOP_TEST_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'
+go test ./internal/store/ -race
+```
+
+`make dev` starts Postgres and runs the receiver against it
+(migrations apply on boot). `make smoke` runs the tenant + run +
+feedback round-trip (`BOOP_SMOKE=1`) and exits 0 on success.
 
 ### Run locally (no cluster)
 
@@ -150,7 +171,8 @@ export WEBHOOK_SECRET=$(openssl rand -hex 32)
 export GITHUB_APP_ID=...
 export GITHUB_APP_PRIVATE_KEY="$(cat /path/to/key.pem)"
 export KUBECONFIG=~/.kube/config
-make run            # ./bin/receiver on :8080
+export BOOP_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'
+make dev            # dev-db + ./bin/receiver on :8080
 ```
 
 Smoke test:

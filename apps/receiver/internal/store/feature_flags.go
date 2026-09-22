@@ -46,7 +46,7 @@ func (s *Store) UpsertFeatureFlag(ctx context.Context, f FeatureFlag) (FeatureFl
 	now := time.Now().UTC()
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO feature_flags (tenant_id, flag_key, enabled, rollout_pct, updated_at)
-		VALUES (?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT(tenant_id, flag_key) DO UPDATE SET
 			enabled     = excluded.enabled,
 			rollout_pct = excluded.rollout_pct,
@@ -66,7 +66,7 @@ func (s *Store) GetFeatureFlag(ctx context.Context, tenantID, flagKey string) (F
 	row := s.db.QueryRowContext(ctx, `
 		SELECT tenant_id, flag_key, enabled, rollout_pct, updated_at
 		FROM feature_flags
-		WHERE tenant_id = ? AND flag_key = ?
+		WHERE tenant_id = $1 AND flag_key = $2
 	`, tenantID, flagKey)
 	return scanFeatureFlag(row)
 }
@@ -80,7 +80,7 @@ func (s *Store) ListFeatureFlags(ctx context.Context, tenantID string) ([]Featur
 		FROM feature_flags`
 	args := []any{}
 	if tenantID != "" {
-		query += ` WHERE tenant_id = ?`
+		query += ` WHERE tenant_id = $1`
 		args = append(args, tenantID)
 	}
 	query += ` ORDER BY tenant_id ASC, flag_key ASC`
@@ -108,7 +108,7 @@ func (s *Store) ListFeatureFlags(ctx context.Context, tenantID string) ([]Featur
 // on the next Job — no receiver restart needed.
 func (s *Store) DeleteFeatureFlag(ctx context.Context, tenantID, flagKey string) error {
 	res, err := s.db.ExecContext(ctx, `
-		DELETE FROM feature_flags WHERE tenant_id = ? AND flag_key = ?
+		DELETE FROM feature_flags WHERE tenant_id = $1 AND flag_key = $2
 	`, tenantID, flagKey)
 	if err != nil {
 		return fmt.Errorf("store: delete feature flag: %w", err)

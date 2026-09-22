@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -477,18 +479,19 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// isForeignKeyError reports whether err is a SQLite
-// "FOREIGN KEY constraint failed" error. The error
-// message is the only stable signal (sqlite3 does not
-// export typed errors for FK violations); matching the
-// substring is the same approach the rest of the store
-// uses for parse-error detection. A driver swap would
-// need to add a typed wrapper here; today the
-// dependency on mattn/go-sqlite3 keeps the message
-// stable.
+// isForeignKeyError reports whether err is a foreign-key
+// violation — the "run not yet persisted" race (QUB-101)
+// the 202 path absorbs. Postgres reports SQLSTATE 23503
+// (foreign_key_violation); the SQLite-era
+// "FOREIGN KEY constraint failed" substring stays as a
+// defensive fallback (BOOP-290).
 func isForeignKeyError(err error) bool {
 	if err == nil {
 		return false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "23503"
 	}
 	return strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
 }

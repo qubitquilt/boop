@@ -238,7 +238,7 @@ func TestRemoveTenant_CascadesToDashboardTokens(t *testing.T) {
 	if _, err := s.MintDashboardToken(ctx, "acme", "oncall-laptop"); err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM tenants WHERE id = ?`, "acme"); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM tenants WHERE id = $1`, "acme"); err != nil {
 		t.Fatalf("delete tenant: %v", err)
 	}
 	if _, err := s.ListDashboardTokens(ctx, "acme"); err != nil {

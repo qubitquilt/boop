@@ -17,6 +17,43 @@ env:
   IMAGE: ghcr.io/qubitquilt/boop-receiver
 
 jobs:
+  test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: boop-runner-set
+    permissions:
+      contents: read
+    services:
+      # BOOP-290k: the store suite runs against the same
+      # Postgres major version production uses. Each test
+      # gets its own schema (storetest package); the suite
+      # serializes schema creation and is -race clean.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: boop
+          POSTGRES_PASSWORD: boop
+          POSTGRES_DB: boop_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U boop -d boop_test"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/receiver/go.mod
+      - name: go test (against the postgres service container)
+        working-directory: apps/receiver
+        env:
+          BOOP_TEST_DATABASE_URL: postgres://boop:boop@localhost:5432/boop_test?sslmode=disable
+        run: go test -race ./...
+      - name: go vet
+        working-directory: apps/receiver
+        run: go vet ./...
+
   build:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
     runs-on: boop-runner-set

@@ -2,26 +2,85 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
-	"path/filepath"
+	"os"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
 
-// newTestStore opens a file-backed store. Each test gets a
-// fresh database; the file is created in t.TempDir() so the
-// test framework cleans it up. The path is passed as a raw
-// filesystem path (the QUB-101 canonical form); store.Open
-// builds the DSN internally so a misconfigured test cannot
-// silently drop a pragma.
+// testSchemaName is the in-package variant of
+// storetest.schemaName (the store package cannot import the
+// test helper without a cycle).
+// EnvTestDatabaseURL is the per-test-schema database
+// (BOOP-290k). The storetest helper package (for other
+// packages' tests) carries the same name.
+const EnvTestDatabaseURL = "BOOP_TEST_DATABASE_URL"
+
+// dsnWithSchema appends the schema's search_path to the DSN,
+// honoring an existing query string (the test DSN carries
+// sslmode=disable).
+func dsnWithSchema(base, schema string) string {
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	return base + sep + "search_path=" + schema
+}
+
+func testSchemaName(t *testing.T) string {
+	b := make([]byte, 3)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatalf("rand: %v", err)
+	}
+	san := regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(t.Name(), "_")
+	if len(san) > 40 {
+		san = san[:40]
+	}
+	san = strings.Trim(san, "_")
+	if san == "" {
+		san = "test"
+	}
+	return "test_" + hex.EncodeToString(b) + "_" + strings.ToLower(san)
+}
+
+// newTestStore opens a store bound to a fresh per-test
+// Postgres schema (BOOP-290k): the schema is created inside
+// BOOP_TEST_DATABASE_URL and dropped on t.Cleanup. The
+// migration runner applies the full schema inside it, so
+// every test starts from currentSchemaVersion.
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "boop.db")
-	s, err := Open(path)
-	if err != nil {
-		t.Fatalf("open: %v", err)
+	base := os.Getenv(EnvTestDatabaseURL)
+	if base == "" {
+		t.Fatalf("%s is required (per-test schema database; see storetest package)", EnvTestDatabaseURL)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	ctx := context.Background()
+	schema := testSchemaName(t)
+	admin, err := OpenAdmin(ctx, base)
+	if err != nil {
+		t.Fatalf("admin open: %v", err)
+	}
+	defer admin.Close()
+	if _, err := admin.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS `+schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	s, err := Open(ctx, dsnWithSchema(base, schema))
+	if err != nil {
+		t.Fatalf("open %s: %v", schema, err)
+	}
+	t.Cleanup(func() {
+		_ = s.Close()
+		admin2, err := OpenAdmin(context.Background(), base)
+		if err != nil {
+			return
+		}
+		defer admin2.Close()
+		_, _ = admin2.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
+	})
 	return s
 }
 
@@ -216,7 +275,7 @@ func TestMarkOrphanedRuns_OnlyOldNoHeartbeat(t *testing.T) {
 	ctx := context.Background()
 
 	now := time.Now().UTC()
-	old := now.Add(-10 * time.Minute) // outside the 5m grace window
+	old := now.Add(-10 * time.Minute)  // outside the 5m grace window
 	fresh := now.Add(-2 * time.Minute) // inside the 5m grace window
 	if _, err := s.UpsertRun(ctx, sampleRun("boop-a-b-1-aaaaaaa", "a", "b", 1, "aaaaaaa", StatusRunning, old)); err != nil {
 		t.Fatalf("seed old: %v", err)
@@ -471,9 +530,9 @@ func TestListRunsWithTelemetry(t *testing.T) {
 	}
 	// Only the first run has telemetry.
 	if err := s.RecordTelemetry(ctx, Telemetry{
-		RunID:    "boop-a-b-1-aaaaaaa",
-		Model:    "openrouter/x",
-		CostUSD:  0.05,
+		RunID:     "boop-a-b-1-aaaaaaa",
+		Model:     "openrouter/x",
+		CostUSD:   0.05,
 		StepCount: 1,
 	}); err != nil {
 		t.Fatalf("seed telemetry: %v", err)
@@ -838,48 +897,69 @@ func TestUpsertInstallations_Replace(t *testing.T) {
 	}
 }
 
-func TestOpen_AppliesPragmas(t *testing.T) {
-	// QUB-101: every connection-time pragma must land
-	// before the migration runs. A misconfigured DSN that
-	// dropped any of these would surface here.
+func TestOpen_AppliesSchema(t *testing.T) {
+	// BOOP-290: the Postgres analogue of the old pragma
+	// checks — the schema_migrations table must record the
+	// full migration set after Open, and the session
+	// timezone must be pinned to UTC (the DSN's
+	// TimeZone=UTC, which keeps timestamptz reads in the
+	// RFC3339 shape the scan layer parses).
 	s := newTestStore(t)
 	ctx := context.Background()
 
-	checks := []struct {
-		name string
-		want string
-	}{
-		{"journal_mode", "wal"},
-		{"synchronous", "2"}, // FULL == 2 in SQLite's enum
-		{"foreign_keys", "1"},
-		{"auto_vacuum", "2"}, // INCREMENTAL == 2
+	var gotTZ string
+	if err := s.db.QueryRowContext(ctx, "SHOW timezone").Scan(&gotTZ); err != nil {
+		t.Fatalf("show timezone: %v", err)
 	}
-	for _, c := range checks {
-		var got string
-		if err := s.db.QueryRowContext(ctx, "PRAGMA "+c.name).Scan(&got); err != nil {
-			t.Fatalf("pragma %s: %v", c.name, err)
-		}
-		if got != c.want {
-			t.Errorf("pragma %s = %q, want %q", c.name, got, c.want)
-		}
+	if gotTZ != "UTC" {
+		t.Errorf("session timezone = %q, want UTC", gotTZ)
 	}
-	var v int64
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
-		t.Fatalf("user_version: %v", err)
+	var v int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v); err != nil {
+		t.Fatalf("schema_migrations: %v", err)
 	}
-	if v != int64(currentSchemaVersion) {
-		t.Errorf("user_version = %d, want %d", v, currentSchemaVersion)
+	if v != currentSchemaVersion {
+		t.Errorf("schema version = %d, want %d", v, currentSchemaVersion)
+	}
+	// The advisory-lock key matches the runner's; a second
+	// SELECT on the same key inside a transaction proves the
+	// lock is taken and self-released.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationAdvisoryLockKey); err != nil {
+		t.Fatalf("advisory lock: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
 	}
 }
 
 func TestOpen_IdempotentMigration(t *testing.T) {
-	// Open a fresh store, then Open it again with the same
-	// path. The second Open should be a no-op for the schema
+	// Open the store twice against the same per-test schema.
+	// The second Open should be a no-op for the schema
 	// (migrateV1 uses CREATE TABLE IF NOT EXISTS, so the
-	// re-run is harmless), and user_version should stay at
-	// currentSchemaVersion.
-	path := filepath.Join(t.TempDir(), "boop.db")
-	s1, err := Open(path)
+	// re-run is harmless), and schema_migrations should stay
+	// at currentSchemaVersion.
+	base := os.Getenv(EnvTestDatabaseURL)
+	if base == "" {
+		t.Fatalf("%s is required", EnvTestDatabaseURL)
+	}
+	schema := testSchemaName(t)
+	admin, err := OpenAdmin(context.Background(), base)
+	if err != nil {
+		t.Fatalf("admin open: %v", err)
+	}
+	defer admin.Close()
+	if _, err := admin.ExecContext(context.Background(), `CREATE SCHEMA IF NOT EXISTS `+schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
+	})
+	s1, err := Open(context.Background(), dsnWithSchema(base, schema))
 	if err != nil {
 		t.Fatalf("first open: %v", err)
 	}
@@ -890,18 +970,19 @@ func TestOpen_IdempotentMigration(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 
-	s2, err := Open(path)
+	s2, err := Open(context.Background(), dsnWithSchema(base, schema))
 	if err != nil {
 		t.Fatalf("second open: %v", err)
 	}
 	t.Cleanup(func() { _ = s2.Close() })
 
-	var v int64
-	if err := s2.db.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&v); err != nil {
-		t.Fatalf("user_version: %v", err)
+	var v int
+	if err := s2.db.QueryRowContext(context.Background(),
+		`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v); err != nil {
+		t.Fatalf("schema_migrations: %v", err)
 	}
-	if v != int64(currentSchemaVersion) {
-		t.Errorf("user_version = %d, want %d (idempotent re-open should not bump)", v, currentSchemaVersion)
+	if v != currentSchemaVersion {
+		t.Errorf("schema version = %d, want %d (idempotent re-open should not bump)", v, currentSchemaVersion)
 	}
 	// The row from the first Open should still be there.
 	if _, err := s2.GetRun(context.Background(), "boop-a-b-1-aaaaaaa"); err != nil {
@@ -918,8 +999,10 @@ func TestDeepCheck_FreshDB(t *testing.T) {
 	if !ok {
 		t.Errorf("ok = false, result = %q", result)
 	}
-	if result != "ok" {
-		t.Errorf("result = %q, want %q", result, "ok")
+	// BOOP-290h: the result is a table-count summary, not
+	// SQLite's literal "ok" — the shape the handler surfaces.
+	if result == "" {
+		t.Errorf("result = %q, want a table-count summary", result)
 	}
 }
 
@@ -956,13 +1039,13 @@ func TestStats_WithRows(t *testing.T) {
 		}
 	}
 	if err := s.RecordTelemetry(ctx, Telemetry{
-		RunID:      "boop-a-b-1-aaaaaaa",
-		Model:      "x",
-		InputTokens: 1,
+		RunID:        "boop-a-b-1-aaaaaaa",
+		Model:        "x",
+		InputTokens:  1,
 		OutputTokens: 1,
-		CostUSD:    0.01,
-		StepCount:  1,
-		RecordedAt: now,
+		CostUSD:      0.01,
+		StepCount:    1,
+		RecordedAt:   now,
 	}); err != nil {
 		t.Fatalf("telemetry: %v", err)
 	}
@@ -1023,12 +1106,12 @@ func TestPruneRuns_CascadesToTelemetry(t *testing.T) {
 		t.Fatalf("upsert: %v", err)
 	}
 	if err := s.RecordTelemetry(ctx, Telemetry{
-		RunID:      "boop-a-b-1-aaaaaaa",
-		Model:      "x",
+		RunID:       "boop-a-b-1-aaaaaaa",
+		Model:       "x",
 		InputTokens: 1,
-		CostUSD:    0.01,
-		StepCount:  1,
-		RecordedAt: now,
+		CostUSD:     0.01,
+		StepCount:   1,
+		RecordedAt:  now,
 	}); err != nil {
 		t.Fatalf("telemetry: %v", err)
 	}
@@ -1041,22 +1124,21 @@ func TestPruneRuns_CascadesToTelemetry(t *testing.T) {
 	}
 }
 
-func TestRunRetention_FirstTickSkipsVacuum(t *testing.T) {
-	// The first retention tick after Open does not run
-	// incremental_vacuum — we don't know how long it's been
-	// since the previous one ran. The tick still prunes and
-	// checkpoints the WAL.
+func TestRunRetention_AnalyzeAndPrune(t *testing.T) {
+	// BOOP-290g: the retention tick prunes and refreshes the
+	// planner statistics (ANALYZE runs). The SQLite-specific
+	// WAL checkpoint + incremental_vacuum steps are gone.
 	s := newTestStore(t)
 	ctx := context.Background()
 	res, err := s.RunRetention(ctx, 30*24*time.Hour, 7*24*time.Hour)
 	if err != nil {
 		t.Fatalf("retention: %v", err)
 	}
-	if res.Vacuumed {
-		t.Errorf("first tick should not vacuum, got Vacuumed=true (pages=%d)", res.VacuumPages)
+	if !res.Analyzed {
+		t.Errorf("tick should ANALYZE runs")
 	}
-	if !res.WALCheck {
-		t.Errorf("first tick should checkpoint WAL")
+	if res.Pruned != 0 {
+		t.Errorf("pruned = %d, want 0 (no expired rows)", res.Pruned)
 	}
 }
 
@@ -1090,7 +1172,7 @@ func TestRunRetention_PrunesAndCheckpoints(t *testing.T) {
 	}
 }
 
-func ptrInt64(v int64) *int64 { return &v }
+func ptrInt64(v int64) *int64    { return &v }
 func ptr(t time.Time) *time.Time { return &t }
 func diff(a, b float64) float64 {
 	if a > b {
@@ -1642,10 +1724,10 @@ func TestListStuckRuns_FiltersByHeartbeat(t *testing.T) {
 		status RunStatus
 		hb     *time.Time // nil = never heartbeat'd; set = write directly
 	}{
-		{"boop-a-b-1-aaaaaaa", StatusRunning, nil},                              // stuck (no heartbeat)
-		{"boop-a-b-2-bbbbbbb", StatusRunning, ptr(now.Add(-3 * time.Minute))},   // stuck (old)
+		{"boop-a-b-1-aaaaaaa", StatusRunning, nil},                             // stuck (no heartbeat)
+		{"boop-a-b-2-bbbbbbb", StatusRunning, ptr(now.Add(-3 * time.Minute))},  // stuck (old)
 		{"boop-a-b-3-ccccccc", StatusRunning, ptr(now.Add(-10 * time.Second))}, // healthy
-		{"boop-a-b-4-ddddddd", StatusSucceeded, nil},                            // not stuck (terminal)
+		{"boop-a-b-4-ddddddd", StatusSucceeded, nil},                           // not stuck (terminal)
 	}
 	for _, r := range runs {
 		if _, err := s.UpsertRun(ctx, sampleRun(r.id, "a", "b", 1, "aaaaaaa", r.status, now)); err != nil {
@@ -1656,7 +1738,7 @@ func TestListStuckRuns_FiltersByHeartbeat(t *testing.T) {
 			// controls the timestamp (TouchRunHeartbeat
 			// always stamps now, which would defeat the
 			// "stale heartbeat" half of the assertion).
-			if _, err := s.db.ExecContext(ctx, `UPDATE runs SET last_heartbeat_at = ? WHERE id = ?`,
+			if _, err := s.db.ExecContext(ctx, `UPDATE runs SET last_heartbeat_at = $1 WHERE id = $2`,
 				r.hb.UTC().Format(time.RFC3339Nano), r.id); err != nil {
 				t.Fatalf("set hb: %v", err)
 			}

@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +27,7 @@ import (
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // phase12FixtureOpts are the per-test handler seams: the
@@ -43,10 +43,7 @@ type phase12FixtureOpts struct {
 // composition — plus the phase-12 routes.
 func newPhase12Fixture(t *testing.T, opts phase12FixtureOpts) (*httptest.Server, *store.Store, *auth.SessionManager) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	for _, tc := range []struct{ id, name string }{
@@ -283,10 +280,7 @@ func TestTenantRunDetail_TelemetryStoreFailure(t *testing.T) {
 	// reads fail via a closed store. Simplest honest break:
 	// build a second handler over a store opened and
 	// immediately closed, mounted on the same mux shape.
-	stBroken, err := store.Open(filepath.Join(t.TempDir(), "broken.db"))
-	if err != nil {
-		t.Fatalf("open broken store: %v", err)
-	}
+	stBroken := storetest.Open(t)
 	if err := stBroken.Close(); err != nil {
 		t.Fatalf("close broken store: %v", err)
 	}

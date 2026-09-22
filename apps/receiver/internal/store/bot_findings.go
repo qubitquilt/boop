@@ -25,16 +25,16 @@ import (
 // to findings.pk); Enforcer rows have NULL because the
 // Enforcer doesn't share BoopPr's findings table.
 type BotFinding struct {
-	ID                 int64     `json:"id"`
-	RunID              string    `json:"run_id"`
-	Bot                string    `json:"bot"`
-	PRSHA              string    `json:"pr_sha"`
-	Path               string    `json:"path"`
-	Line               int       `json:"line"`
-	CommentID          *int64    `json:"comment_id,omitempty"`
-	FindingPK          *int64    `json:"finding_pk,omitempty"`
-	SimilarityToPartner *float64 `json:"similarity_to_partner,omitempty"`
-	RecordedAt         time.Time `json:"recorded_at"`
+	ID                  int64     `json:"id"`
+	RunID               string    `json:"run_id"`
+	Bot                 string    `json:"bot"`
+	PRSHA               string    `json:"pr_sha"`
+	Path                string    `json:"path"`
+	Line                int       `json:"line"`
+	CommentID           *int64    `json:"comment_id,omitempty"`
+	FindingPK           *int64    `json:"finding_pk,omitempty"`
+	SimilarityToPartner *float64  `json:"similarity_to_partner,omitempty"`
+	RecordedAt          time.Time `json:"recorded_at"`
 }
 
 // RecordBotFinding inserts one bot_finding row. The
@@ -65,7 +65,7 @@ func (s *Store) RecordBotFinding(ctx context.Context, b BotFinding) error {
 			run_id, bot, pr_sha, path, line,
 			comment_id, finding_pk, similarity_to_partner, recorded_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT(bot, run_id, path, line) DO NOTHING
 	`, b.RunID, b.Bot, b.PRSHA, b.Path, b.Line,
 		b.CommentID, b.FindingPK, b.SimilarityToPartner,
@@ -81,13 +81,13 @@ func (s *Store) RecordBotFinding(ctx context.Context, b BotFinding) error {
 // missed_by_boop = Enforcer flagged, BoopPr did not;
 // boop_only = BoopPr flagged, Enforcer did not.
 type CrossBotMatch struct {
-	PRSHA              string  `json:"pr_sha"`
-	Path               string  `json:"path"`
-	Line               int     `json:"line"`
-	Kind               string  `json:"kind"` // agreement | missed_by_boop | boop_only
-	BoopFindingPK      *int64  `json:"boop_finding_pk,omitempty"`
-	EnforcerCommentID  *int64  `json:"enforcer_comment_id,omitempty"`
-	BoopCommentID      *int64  `json:"boop_comment_id,omitempty"`
+	PRSHA               string   `json:"pr_sha"`
+	Path                string   `json:"path"`
+	Line                int      `json:"line"`
+	Kind                string   `json:"kind"` // agreement | missed_by_boop | boop_only
+	BoopFindingPK       *int64   `json:"boop_finding_pk,omitempty"`
+	EnforcerCommentID   *int64   `json:"enforcer_comment_id,omitempty"`
+	BoopCommentID       *int64   `json:"boop_comment_id,omitempty"`
 	SimilarityToPartner *float64 `json:"similarity_to_partner,omitempty"`
 }
 
@@ -115,7 +115,7 @@ func (s *Store) CrossBotReconcile(ctx context.Context, prSHA string) ([]CrossBot
 			b.finding_pk,
 			b.comment_id
 		FROM bot_findings b
-		WHERE b.pr_sha = ?
+		WHERE b.pr_sha = $1
 		ORDER BY b.path ASC, b.line ASC
 	`, prSHA)
 	if err != nil {
@@ -134,9 +134,9 @@ func (s *Store) CrossBotReconcile(ctx context.Context, prSHA string) ([]CrossBot
 	for rows.Next() {
 		var (
 			prSHA, path, bot string
-			line            int
-			findingPK       sql.NullInt64
-			commentID       sql.NullInt64
+			line             int
+			findingPK        sql.NullInt64
+			commentID        sql.NullInt64
 		)
 		if err := rows.Scan(&prSHA, &path, &line, &bot, &findingPK, &commentID); err != nil {
 			return nil, fmt.Errorf("store: scan bot finding: %w", err)

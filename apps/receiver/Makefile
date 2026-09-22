@@ -1,7 +1,7 @@
 IMAGE ?= ghcr.io/michaelruelas/boop-receiver:latest
 GO ?= go
 
-.PHONY: build test vet tidy run docker-build docker-push clean api-gen api-drift
+.PHONY: build test vet tidy run docker-build docker-push clean api-gen api-drift dev-db dev smoke
 
 build:
 	$(GO) build -trimpath -o bin/receiver ./cmd/receiver
@@ -36,6 +36,23 @@ api-drift: api-gen
 
 run: build
 	./bin/receiver
+
+# BOOP-290d: local development database. `make dev-db` starts
+# Postgres 16 from the repo-root docker-compose.yml; `make dev`
+# runs the receiver against it (migrations apply on boot).
+DEV_DSN := postgres://boop:boop@localhost:5432/boop?sslmode=disable
+
+dev-db:
+	docker compose -f ../../docker-compose.yml up -d db
+
+dev: dev-db
+	@until docker compose -f ../../docker-compose.yml ps db | grep -q healthy; do sleep 1; done
+	BOOP_DATABASE_URL=$(DEV_DSN) $(GO) run ./cmd/receiver
+
+# smoke round-trips a tenant + run + feedback row against the
+# dev database (290l's exit criterion). Assumes `make dev-db`.
+smoke: dev-db
+	BOOP_DATABASE_URL=$(DEV_DSN) $(GO) run ./cmd/receiver -smoke
 
 docker-build:
 	docker build -t $(IMAGE) .

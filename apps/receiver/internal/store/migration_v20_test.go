@@ -2,44 +2,62 @@ package store
 
 // BOOP-289: the v20 migration adds tenants.allowed_cli_client_ids
 // and backfills the well-known CLI client id for existing rows.
+// BOOP-290 port: the rewind path deletes the column and the
+// schema_migrations row, then re-runs the migration inside the
+// same schema.
 
 import (
 	"context"
-	"path/filepath"
+	"os"
 	"testing"
 	"time"
 )
 
 func TestV20_BackfillAndRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "boop.db")
+	base := os.Getenv(EnvTestDatabaseURL)
+	if base == "" {
+		t.Fatalf("%s is required", EnvTestDatabaseURL)
+	}
+	schema := testSchemaName(t)
+	admin, err := OpenAdmin(context.Background(), base)
+	if err != nil {
+		t.Fatalf("admin open: %v", err)
+	}
+	defer admin.Close()
+	ctx := context.Background()
+	if _, err := admin.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS `+schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
+	})
 
-	// Simulate a pre-v20 database: open (which migrates to
-	// current), drop the column, and rewind user_version so
-	// the next Open re-runs migrateV20 against a populated
-	// tenants table — exactly the shape an upgrading
-	// deployment has.
-	s1, err := Open(path)
+	s1, err := Open(ctx, dsnWithSchema(base, schema))
 	if err != nil {
 		t.Fatalf("first open: %v", err)
 	}
-	ctx := context.Background()
 	if _, err := s1.UpsertTenant(ctx, Tenant{
 		ID: "acme", DisplayName: "acme", Plan: PlanSolo, StorageQuotaGB: 10,
 		CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
+
+	// Simulate a pre-v20 database: drop the column and delete
+	// the schema_migrations row so the next Open re-runs
+	// migrateV20 against a populated tenants table — exactly
+	// the shape an upgrading deployment has.
 	if _, err := s1.db.ExecContext(ctx, `ALTER TABLE tenants DROP COLUMN allowed_cli_client_ids`); err != nil {
-		t.Fatalf("drop column (SQLite >= 3.35 required): %v", err)
+		t.Fatalf("drop column: %v", err)
 	}
-	if _, err := s1.db.ExecContext(ctx, `PRAGMA user_version = 19`); err != nil {
-		t.Fatalf("rewind user_version: %v", err)
+	if _, err := s1.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 20`); err != nil {
+		t.Fatalf("rewind schema_migrations: %v", err)
 	}
 	if err := s1.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 
-	s2, err := Open(path)
+	s2, err := Open(ctx, dsnWithSchema(base, schema))
 	if err != nil {
 		t.Fatalf("re-open (v20 migration): %v", err)
 	}

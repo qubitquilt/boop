@@ -224,7 +224,7 @@ The admin SSO flow (BOOP-279a) matches a caller against the
 `platform_admins` table — subject first, then verified
 email — before minting a `boop_admin_session`. Until
 BOOP-287e ships the management UI, the first row is seeded
-by hand against the receiver's SQLite database:
+by hand against the receiver's Postgres database (BOOP-290):
 
 ```sql
 INSERT INTO platform_admins (oidc_sub, email, display_name, added_by)
@@ -338,3 +338,24 @@ operator's own throwaway reads on their homelab PRs. The two
 share the runner pipeline (`apps/runner/src/index.ts` +
 `scripts/artifact-writer.ts`); `bun run review` sets
 `BOOP_LOCAL_REVIEW=1` and never contacts the receiver.
+
+### Backup and retention after BOOP-290
+
+The store is Postgres. The receiver's retention loop prunes
+expired runs and runs `ANALYZE runs` on the 5-minute tick;
+Postgres' autovacuum reaps the dead tuples on its own schedule,
+so the old WAL-checkpoint / incremental-vacuum knobs are gone.
+
+The in-process backup loop writes `pg_dump --format=custom`
+snapshots (`boop-YYYY-MM-DD.dump`) to the /backups PVC daily and
+prunes past the `BACKUP_KEEP` window. Restore:
+
+```sh
+gunzip -c boop-YYYY-MM-DD.dump  # not needed for custom format
+kubectl -n dev-tools exec -i boop-db-0 -- \
+  pg_restore --dbname=$POSTGRES_DB --clean --if-exists \
+  < boop-YYYY-MM-DD.dump
+```
+
+`DB_VACUUM_INTERVAL` is accepted but ignored (kept so old
+deployment manifests boot); the value does nothing since BOOP-290.

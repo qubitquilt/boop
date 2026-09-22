@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -75,21 +74,20 @@ func (s *Store) RecordAuditEvent(ctx context.Context, ev AuditEvent) (AuditEvent
 	if ev.OccurredAt.IsZero() {
 		ev.OccurredAt = time.Now().UTC()
 	}
-	res, err := s.db.ExecContext(ctx, `
+	// BOOP-290: RETURNING id replaces res.LastInsertId —
+	// Postgres has no LastInsertId; the identity value rides
+	// back on the INSERT itself.
+	err := s.db.QueryRowContext(ctx, `
 		INSERT INTO audit_events (action, actor, target_id, occurred_at, details)
-		VALUES (?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id
 	`,
 		ev.Action, ev.Actor, nullString(ev.TargetID),
 		ev.OccurredAt.UTC().Format(time.RFC3339Nano), nullString(ev.Details),
-	)
+	).Scan(&ev.ID)
 	if err != nil {
 		return AuditEvent{}, fmt.Errorf("store: record audit event: %w", err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return AuditEvent{}, fmt.Errorf("store: audit event id: %w", err)
-	}
-	ev.ID = id
 	return ev, nil
 }
 
@@ -109,7 +107,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 			occurred_at, COALESCE(details, '')
 		FROM audit_events
 		ORDER BY occurred_at DESC, id DESC
-		LIMIT ?
+		LIMIT $1
 	`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list audit events: %w", err)
@@ -200,63 +198,52 @@ func (s *Store) listAuditEventsForTenant(ctx context.Context, tenantID string, f
 		return nil, "", nil
 	}
 
-	conds := []string{}
-	args := []any{}
+	cb := newCondBuilder()
 	if len(memberIDs) > 0 {
-		placeholders := make([]string, len(memberIDs))
-		for i, id := range memberIDs {
-			placeholders[i] = "?"
-			args = append(args, "github:"+strconv.FormatInt(id, 10))
+		actorCond := "actor IN (" + cb.placeholders(len(memberIDs)) + ")"
+		for _, id := range memberIDs {
+			cb.argOnly("github:" + strconv.FormatInt(id, 10))
 		}
-		actorCond := "actor IN (" + strings.Join(placeholders, ",") + ")"
 		if includeTargets {
-			actorCond = "(" + actorCond + " OR target_id = ?)"
-			args = append(args, tenantID)
+			actorCond = "(" + actorCond + " OR target_id = " + cb.nextPlaceholder() + ")"
+			cb.arg(tenantID)
 		}
-		conds = append(conds, actorCond)
+		cb.addRaw(actorCond)
 	} else {
-		conds = append(conds, "target_id = ?")
-		args = append(args, tenantID)
+		cb.add("target_id = ?", tenantID)
 	}
 	if f.Actor != "" {
-		conds = append(conds, "actor LIKE ?")
-		args = append(args, "%"+f.Actor+"%")
+		cb.add("actor LIKE ?", "%"+f.Actor+"%")
 	}
 	if f.Action != "" {
-		conds = append(conds, "action = ?")
-		args = append(args, f.Action)
+		cb.add("action = ?", f.Action)
 	}
 	if f.TargetID != "" {
-		conds = append(conds, "target_id = ?")
-		args = append(args, f.TargetID)
+		cb.add("target_id = ?", f.TargetID)
 	}
 	if !f.From.IsZero() {
-		conds = append(conds, "occurred_at >= ?")
-		args = append(args, f.From.UTC().Format(time.RFC3339Nano))
+		cb.add("occurred_at >= ?", f.From.UTC())
 	}
 	if !f.To.IsZero() {
-		conds = append(conds, "occurred_at <= ?")
-		args = append(args, f.To.UTC().Format(time.RFC3339Nano))
+		cb.add("occurred_at <= ?", f.To.UTC())
 	}
 	if cursor != "" {
 		at, id, ok := decodeCursor(cursor)
 		if !ok {
 			return nil, "", errors.New("store: malformed audit cursor")
 		}
-		atStr := at.UTC().Format(time.RFC3339Nano)
-		conds = append(conds, "(occurred_at < ? OR (occurred_at = ? AND id < ?))")
-		args = append(args, atStr, atStr, id)
+		cb.add("(occurred_at < ? OR (occurred_at = ? AND id < ?))", at.UTC(), at.UTC(), id)
 	}
-	args = append(args, limit+1)
+	limitPh := cb.arg(limit + 1)
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, action, actor, COALESCE(target_id, ''),
 			occurred_at, COALESCE(details, '')
 		FROM audit_events
-		WHERE `+strings.Join(conds, " AND ")+`
+		WHERE `+cb.where()+`
 		ORDER BY occurred_at DESC, id DESC
-		LIMIT ?
-	`, args...)
+		LIMIT `+limitPh+`
+	`, cb.argsSnapshot()...)
 	if err != nil {
 		return nil, "", fmt.Errorf("store: list audit events for tenant: %w", err)
 	}
@@ -330,7 +317,7 @@ func (s *Store) ListRetentionSchedule(ctx context.Context, retention time.Durati
 	}
 	cutoff := time.Now().UTC().Format(time.RFC3339Nano)
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, started_at FROM runs WHERE started_at < ? ORDER BY started_at ASC
+		SELECT id, started_at FROM runs WHERE started_at < $1 ORDER BY started_at ASC
 	`, cutoff)
 	if err != nil {
 		return nil, fmt.Errorf("store: list retention schedule: %w", err)

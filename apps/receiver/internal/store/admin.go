@@ -87,7 +87,7 @@ func (s *Store) PlatformKPIs(ctx context.Context) (PlatformKPIBlock, error) {
 
 	var runsToday int64
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM runs WHERE started_at >= ?
+		SELECT COUNT(*) FROM runs WHERE started_at >= $1
 	`, midnight.UTC().Format(time.RFC3339Nano)).Scan(&runsToday); err != nil {
 		return PlatformKPIBlock{}, fmt.Errorf("store: platform kpis runs today: %w", err)
 	}
@@ -99,7 +99,7 @@ func (s *Store) PlatformKPIs(ctx context.Context) (PlatformKPIBlock, error) {
 			COUNT(*),
 			COALESCE(SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END), 0)
 		FROM runs
-		WHERE started_at >= ? AND started_at <= ?
+		WHERE started_at >= $1 AND started_at <= $2
 	`, from30.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano)).Scan(&total, &succeeded); err != nil {
 		return PlatformKPIBlock{}, fmt.Errorf("store: platform kpis success rate: %w", err)
 	}
@@ -145,7 +145,7 @@ func (s *Store) PlatformSpendSince(ctx context.Context, from, to time.Time) (flo
 		SELECT COALESCE(SUM(t.cost_usd), 0)
 		FROM telemetry t
 		JOIN runs r ON r.id = t.run_id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $1 AND r.started_at <= $2
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&cost)
 	if err != nil {
 		return 0, fmt.Errorf("store: platform spend since: %w", err)
@@ -186,14 +186,14 @@ func (s *Store) PlatformSeries(ctx context.Context, from, to time.Time, bucket S
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
-			strftime(?, r.started_at) AS bucket,
+			to_char(r.started_at AT TIME ZONE 'UTC', $1::text) AS bucket,
 			COUNT(r.id),
 			COALESCE(SUM(CASE WHEN r.status = 'failed' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(t.cost_usd), 0),
 			COALESCE(SUM(CASE WHEN t.is_byok = 1 THEN 1 ELSE 0 END), 0)
 		FROM runs r
 		LEFT JOIN telemetry t ON t.run_id = r.id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $2 AND r.started_at <= $3
 		GROUP BY bucket
 		ORDER BY bucket
 	`, format, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
@@ -279,7 +279,7 @@ func (s *Store) PlatformByTenant(ctx context.Context, from, to time.Time, sort P
 		FROM runs r
 		LEFT JOIN telemetry t ON t.run_id = r.id
 		WHERE r.tenant_id != ''
-		  AND r.started_at >= ? AND r.started_at <= ?
+		  AND r.started_at >= $1 AND r.started_at <= $2
 		GROUP BY r.tenant_id
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
 	if err != nil {
@@ -450,32 +450,28 @@ func (s *Store) PlatformListTenants(ctx context.Context, nameFilter string, curs
 	if limit > 200 {
 		limit = 200
 	}
-	conds := []string{"1=1"}
-	args := []any{}
+	cb := newCondBuilder()
 	if nameFilter != "" {
-		conds = append(conds, "(display_name LIKE ? OR id LIKE ?)")
-		args = append(args, "%"+nameFilter+"%", "%"+nameFilter+"%")
+		cb.add("(display_name LIKE ? OR id LIKE ?)", "%"+nameFilter+"%", "%"+nameFilter+"%")
 	}
 	if cursor != "" {
 		at, id, ok := decodeCursor(cursor)
 		if !ok {
 			return PlatformTenantPage{}, fmt.Errorf("store: PlatformListTenants: malformed cursor")
 		}
-		atStr := at.UTC().Format(time.RFC3339Nano)
-		conds = append(conds, "(created_at > ? OR (created_at = ? AND id > ?))")
-		args = append(args, atStr, atStr, id)
+		cb.add("(created_at > ? OR (created_at = ? AND id > ?))", at.UTC(), at.UTC(), id)
 	}
-	args = append(args, limit+1)
+	limitPh := cb.arg(limit + 1)
 	// created_at is stored as RFC3339Nano text, so the
 	// keyset comparison is string-safe.
 	query := `
 		SELECT id, display_name, created_at
 		FROM tenants
-		WHERE ` + joinConds(conds) + `
+		WHERE ` + cb.where() + `
 		ORDER BY created_at ASC, id ASC
-		LIMIT ?
+		LIMIT ` + limitPh + `
 	`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.QueryContext(ctx, query, cb.argsSnapshot()...)
 	if err != nil {
 		return PlatformTenantPage{}, fmt.Errorf("store: platform list tenants: %w", err)
 	}
@@ -601,55 +597,46 @@ func (s *Store) PlatformListAuditEvents(ctx context.Context, f ListAuditEventsFi
 	// Seed the cond list with a tautology so joinConds'
 	// non-empty precondition is structural, not
 	// conventional (OPT-2).
-	conds := []string{"1=1"}
-	var args []any
+	cb := newCondBuilder()
 	if targetType != "" {
 		if !ValidAuditTargetType(AuditTargetType(targetType)) {
 			return PlatformAuditPage{}, fmt.Errorf("store: PlatformListAuditEvents: unknown target_type %q", targetType)
 		}
-		conds = append(conds, "action LIKE ?")
-		args = append(args, targetType+".%")
+		cb.add("action LIKE ?", targetType+".%")
 	}
 	if f.Actor != "" {
-		conds = append(conds, "actor LIKE ?")
-		args = append(args, "%"+f.Actor+"%")
+		cb.add("actor LIKE ?", "%"+f.Actor+"%")
 	}
 	if f.Action != "" {
-		conds = append(conds, "action = ?")
-		args = append(args, f.Action)
+		cb.add("action = ?", f.Action)
 	}
 	if f.TargetID != "" {
-		conds = append(conds, "target_id = ?")
-		args = append(args, f.TargetID)
+		cb.add("target_id = ?", f.TargetID)
 	}
 	if !f.From.IsZero() {
-		conds = append(conds, "occurred_at >= ?")
-		args = append(args, f.From.UTC().Format(time.RFC3339Nano))
+		cb.add("occurred_at >= ?", f.From.UTC().Format(time.RFC3339Nano))
 	}
 	if !f.To.IsZero() {
-		conds = append(conds, "occurred_at <= ?")
-		args = append(args, f.To.UTC().Format(time.RFC3339Nano))
+		cb.add("occurred_at <= ?", f.To.UTC().Format(time.RFC3339Nano))
 	}
 	if cursor != "" {
 		at, id, ok := decodeCursor(cursor)
 		if !ok {
 			return PlatformAuditPage{}, fmt.Errorf("store: PlatformListAuditEvents: malformed cursor")
 		}
-		atStr := at.UTC().Format(time.RFC3339Nano)
-		conds = append(conds, "(occurred_at < ? OR (occurred_at = ? AND id < ?))")
-		args = append(args, atStr, atStr, id)
+		cb.add("(occurred_at < ? OR (occurred_at = ? AND id < ?))", at.UTC(), at.UTC(), id)
 	}
-	args = append(args, limit+1)
+	limitPh := cb.arg(limit + 1)
 
 	query := `
 		SELECT id, action, actor, COALESCE(target_id, ''),
 			occurred_at, COALESCE(details, '')
 		FROM audit_events
-		WHERE ` + joinConds(conds) + `
+		WHERE ` + cb.where() + `
 		ORDER BY occurred_at DESC, id DESC
-		LIMIT ?
+		LIMIT ` + limitPh + `
 	`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.QueryContext(ctx, query, cb.argsSnapshot()...)
 	if err != nil {
 		return PlatformAuditPage{}, fmt.Errorf("store: platform list audit events: %w", err)
 	}
@@ -724,7 +711,7 @@ func (s *Store) PlatformModelMix(ctx context.Context, from, to time.Time) ([]Pla
 		FROM runs r
 		JOIN telemetry t ON t.run_id = r.id
 		WHERE r.tenant_id != ''
-		  AND r.started_at >= ? AND r.started_at <= ?
+		  AND r.started_at >= $1 AND r.started_at <= $2
 		GROUP BY COALESCE(t.model, 'unknown')
 		ORDER BY COUNT(r.id) DESC, COALESCE(t.model, 'unknown') ASC
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))

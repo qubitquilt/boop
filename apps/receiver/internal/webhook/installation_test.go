@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // BOOP-241: a canonical GitHub App install payload
@@ -222,12 +222,7 @@ func TestParseInstallation_Malformed(t *testing.T) {
 // ticket names.
 func TestHandleInstallation_OnboardCreated(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "boop.db")
-	st, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 
 	h, kube := newOnboardingHandler(t)
 	h.store = st

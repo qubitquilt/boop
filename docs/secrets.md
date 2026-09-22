@@ -13,6 +13,7 @@ Credentials Boop needs and where they live. See also
 | `private-key` | PEM (PKCS#1 RSA) | OpenBao `secret/dev-tools/boop` | Receiver + runner (env `GITHUB_APP_PRIVATE_KEY`) |
 | `openrouter-api-key` | opaque string | OpenBao `secret/dev-tools/boop` | Runner (mounted 0400 file, env `BOOP_OPENROUTER_API_KEY_PATH`) |
 | `runner-token` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` | Gates `POST /api/runs/{id}/rerun` only (env `RUNNER_TOKEN`). Deprecated (BOOP-288 D2): kept for the 289e deprecation window; the `/webhook/legacy` cutover (BOOP-241e) retires it. The old `BOOP_DASHBOARD_TOKEN` receiver alias went away with the Go dashboard. |
+| `boop-db-url` | Postgres DSN (`postgres://user:pass@host:5432/db?sslmode=disable`) | OpenBao → `boop-secrets` key `boop-db-url` (BOOP-290e) | The receiver's data layer. The init container probes it before boot; the in-cluster option is `chart/boop-db`. Rotate with a Postgres-side credential change + receiver restart. |
 | `job-token-secret` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` → `boop-secrets` key `BOOP_JOB_TOKEN_SECRET` (deployment.yaml:182-187) | Receiver mints per-Job HMAC tokens from it; those tokens gate every runner instrumentation POST. |
 
 The GitHub App login (`BoopPr[bot]`) is **not** a secret; it is

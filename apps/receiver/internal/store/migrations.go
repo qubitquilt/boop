@@ -61,11 +61,8 @@ func applyMigrations(db *sql.DB) error {
 	// Migrations in order. Each block is gated on its own
 	// version number so a partial upgrade resumes cleanly.
 	if v < 1 {
-		if err := migrateV1(ctx, db); err != nil {
-			return fmt.Errorf("migration v1: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 1); err != nil {
-			return fmt.Errorf("migration v1: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 1, "migrateV1", migrateV1); err != nil {
+			return fmt.Errorf("migration 1: %w", err)
 		}
 		v = 1
 	}
@@ -81,11 +78,8 @@ func applyMigrations(db *sql.DB) error {
 	// crashed after ALTER TABLE but before the user_version
 	// write retries cleanly on next Open.
 	if v < 2 {
-		if err := migrateV2(ctx, db); err != nil {
-			return fmt.Errorf("migration v2: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 2); err != nil {
-			return fmt.Errorf("migration v2: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 2, "migrateV2", migrateV2); err != nil {
+			return fmt.Errorf("migration 2: %w", err)
 		}
 		v = 2
 	}
@@ -99,11 +93,8 @@ func applyMigrations(db *sql.DB) error {
 	// (run_id, lens) makes the runner's at-least-once
 	// re-delivery safe — a re-run lands on the same row.
 	if v < 3 {
-		if err := migrateV3(ctx, db); err != nil {
-			return fmt.Errorf("migration v3: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 3); err != nil {
-			return fmt.Errorf("migration v3: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 3, "migrateV3", migrateV3); err != nil {
+			return fmt.Errorf("migration 3: %w", err)
 		}
 		v = 3
 	}
@@ -117,11 +108,8 @@ func applyMigrations(db *sql.DB) error {
 	// dashboard side). idx_runs_parent is the lookup the
 	// lineage walk uses: "every descendant of this run".
 	if v < 4 {
-		if err := migrateV4(ctx, db); err != nil {
-			return fmt.Errorf("migration v4: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 4); err != nil {
-			return fmt.Errorf("migration v4: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 4, "migrateV4", migrateV4); err != nil {
+			return fmt.Errorf("migration 4: %w", err)
 		}
 		v = 4
 	}
@@ -134,11 +122,8 @@ func applyMigrations(db *sql.DB) error {
 	// cannot answer "who did this?". The HMAC ledger
 	// (a different table) is a follow-up.
 	if v < 5 {
-		if err := migrateV5(ctx, db); err != nil {
-			return fmt.Errorf("migration v5: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 5); err != nil {
-			return fmt.Errorf("migration v5: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 5, "migrateV5", migrateV5); err != nil {
+			return fmt.Errorf("migration 5: %w", err)
 		}
 		v = 5
 	}
@@ -159,11 +144,8 @@ func applyMigrations(db *sql.DB) error {
 	// while the runner's contract gains a clean
 	// surface to land future fields on.
 	if v < 6 {
-		if err := migrateV6(ctx, db); err != nil {
-			return fmt.Errorf("migration v6: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 6); err != nil {
-			return fmt.Errorf("migration v6: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 6, "migrateV6", migrateV6); err != nil {
+			return fmt.Errorf("migration 6: %w", err)
 		}
 		v = 6
 	}
@@ -201,11 +183,8 @@ func applyMigrations(db *sql.DB) error {
 	// agreement / missed / boop-only rows. A future
 	// Phase-2 column adds content-similarity scoring.
 	if v < 7 {
-		if err := migrateV7(ctx, db); err != nil {
-			return fmt.Errorf("migration v7: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 7); err != nil {
-			return fmt.Errorf("migration v7: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 7, "migrateV7", migrateV7); err != nil {
+			return fmt.Errorf("migration 7: %w", err)
 		}
 		v = 7
 	}
@@ -239,17 +218,14 @@ func applyMigrations(db *sql.DB) error {
 	// provisions them; onboarding_state tracks the
 	// state-machine the controller runs through.
 	//
-	// The encrypted columns are SQLite BLOB today (the
+	// The encrypted columns are SQLite BYTEA today (the
 	// driver maps to BYTEA on Postgres in BOOP-290). The
-	// column type name is preserved (`BLOB`/`BYTEA`) so the
+	// column type name is preserved (`BYTEA`/`BYTEA`) so the
 	// retargeting in BOOP-290 is a sed-grade edit on the
 	// table-CREATE statement, not a data migration.
 	if v < 8 {
-		if err := migrateV8(ctx, db); err != nil {
-			return fmt.Errorf("migration v8: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 8); err != nil {
-			return fmt.Errorf("migration v8: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 8, "migrateV8", migrateV8); err != nil {
+			return fmt.Errorf("migration 8: %w", err)
 		}
 		v = 8
 	}
@@ -286,11 +262,8 @@ func applyMigrations(db *sql.DB) error {
 	// tokens list page so a forgotten token can be
 	// identified without re-deriving it.
 	if v < 9 {
-		if err := migrateV9(ctx, db); err != nil {
-			return fmt.Errorf("migration v9: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 9); err != nil {
-			return fmt.Errorf("migration v9: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 9, "migrateV9", migrateV9); err != nil {
+			return fmt.Errorf("migration 9: %w", err)
 		}
 		v = 9
 	}
@@ -326,11 +299,8 @@ func applyMigrations(db *sql.DB) error {
 	// not deleted by the cascade — pause flips the
 	// `tenants.paused` column without touching `runs`.
 	if v < 10 {
-		if err := migrateV10(ctx, db); err != nil {
-			return fmt.Errorf("migration v10: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 10); err != nil {
-			return fmt.Errorf("migration v10: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 10, "migrateV10", migrateV10); err != nil {
+			return fmt.Errorf("migration 10: %w", err)
 		}
 		v = 10
 	}
@@ -340,7 +310,7 @@ func applyMigrations(db *sql.DB) error {
 	// ("which runs produced which artifacts"). The
 	// schema is:
 	//
-	//   id         INTEGER PK autoincrement — stable
+	//   id         BIGINT PK autoincrement — stable
 	//                          row id; the runner never
 	//                          sees it (the runner keys
 	//                          off (run_id, s3_key) which
@@ -355,15 +325,15 @@ func applyMigrations(db *sql.DB) error {
 	//   s3_key     TEXT — the RustFS object key the
 	//                      runner PUT'd. Stable across
 	//                      retries (`make` semantics).
-	//   size_bytes INTEGER — 0 if unknown; the runner
+	//   size_bytes BIGINT — 0 if unknown; the runner
 	//                        fills this from the PUT
 	//                        response.
 	//   sha256     TEXT — hex digest from the runner.
 	//                     Empty when the runner did not
 	//                     hash.
-	//   created_at TEXT — RFC3339Nano UTC; the row's
+	//   created_at TIMESTAMPTZ — RFC3339Nano UTC; the row's
 	//                       insert time.
-	//   uploaded_at TEXT — NULL until the runner POSTs
+	//   uploaded_at TIMESTAMPTZ — NULL until the runner POSTs
 	//                       to /artifacts/index. The
 	//                       NULL/!NULL split is the
 	//                       "presign issued but PUT
@@ -376,11 +346,8 @@ func applyMigrations(db *sql.DB) error {
 	// uploaded_at, no duplicates. The (run_id, kind)
 	// index feeds the dashboard's listing query.
 	if v < 11 {
-		if err := migrateV11(ctx, db); err != nil {
-			return fmt.Errorf("migration v11: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 11); err != nil {
-			return fmt.Errorf("migration v11: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 11, "migrateV11", migrateV11); err != nil {
+			return fmt.Errorf("migration 11: %w", err)
 		}
 		v = 11
 	}
@@ -396,7 +363,7 @@ func applyMigrations(db *sql.DB) error {
 	// preserved (`TEXT` → `JSONB`), so the BOOP-290
 	// Postgres retarget is a sed-grade edit on the
 	// table-CREATE statement, not a data migration — the
-	// same trick the encrypted BLOB columns use.
+	// same trick the encrypted BYTEA columns use.
 	//
 	// Column-by-column:
 	//
@@ -446,7 +413,7 @@ func applyMigrations(db *sql.DB) error {
 	//   custom_skills    TEXT JSON — array of {name, prompt,
 	//                                lens_set} overrides. []
 	//                                = none.
-	//   updated_at       TEXT — RFC3339Nano UTC; the
+	//   updated_at TIMESTAMPTZ — RFC3339Nano UTC; the
 	//                                 PATCH helpers stamp it
 	//                                 (SQL default is the
 	//                                 millisecond fallback).
@@ -459,11 +426,8 @@ func applyMigrations(db *sql.DB) error {
 	// config. No secondary indices — every read is a PK
 	// lookup.
 	if v < 12 {
-		if err := migrateV12(ctx, db); err != nil {
-			return fmt.Errorf("migration v12: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 12); err != nil {
-			return fmt.Errorf("migration v12: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 12, "migrateV12", migrateV12); err != nil {
+			return fmt.Errorf("migration 12: %w", err)
 		}
 		v = 12
 	}
@@ -502,7 +466,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                  v10; CASCADE matches
 	//                                  the tenant's blast
 	//                                  radius.
-	//   submitted_by_user_id INTEGER — GitHub user id. No
+	//   submitted_by_user_id BIGINT — GitHub user id. No
 	//                                          FK: the
 	//                                          author must
 	//                                          be a member
@@ -516,7 +480,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                          row is not
 	//                                          the identity
 	//                                          source.
-	//   rating               INTEGER — 1..5. CHECK
+	//   rating               BIGINT — 1..5. CHECK
 	//                                    constraint + helper
 	//                                    validation.
 	//   category             TEXT — wrong | noisy | missed
@@ -541,7 +505,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                  The rollup joins it
 	//                                  back through
 	//                                  json_each.
-	//   created_at           TEXT — RFC3339Nano UTC;
+	//   created_at TIMESTAMPTZ — RFC3339Nano UTC;
 	//                                  Go-stamped by the
 	//                                  helper, millisecond
 	//                                  SQL default.
@@ -552,11 +516,8 @@ func applyMigrations(db *sql.DB) error {
 	// ("show me everything I flagged", the moderation
 	// view).
 	if v < 13 {
-		if err := migrateV13(ctx, db); err != nil {
-			return fmt.Errorf("migration v13: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 13); err != nil {
-			return fmt.Errorf("migration v13: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 13, "migrateV13", migrateV13); err != nil {
+			return fmt.Errorf("migration 13: %w", err)
 		}
 		v = 13
 	}
@@ -599,11 +560,8 @@ func applyMigrations(db *sql.DB) error {
 	// The one index is the feed's read path: per-tenant,
 	// newest-first, which is also the cursor's shape.
 	if v < 14 {
-		if err := migrateV14(ctx, db); err != nil {
-			return fmt.Errorf("migration v14: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 14); err != nil {
-			return fmt.Errorf("migration v14: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 14, "migrateV14", migrateV14); err != nil {
+			return fmt.Errorf("migration 14: %w", err)
 		}
 		v = 14
 	}
@@ -626,7 +584,7 @@ func applyMigrations(db *sql.DB) error {
 	// out of the filtered page (the BOOP-274c "Review now"
 	// POST is the recovery path that fills them in).
 	//
-	//   triggered_by_user_id INTEGER — nullable; the
+	//   triggered_by_user_id BIGINT — nullable; the
 	//       GitHub user id of the user who triggered the
 	//       most recent review on this PR. Stamped by
 	//       MarkPRTriggeredBy on every successful
@@ -636,11 +594,8 @@ func applyMigrations(db *sql.DB) error {
 	//       corresponding GitHub login (for the dashboard's
 	//       "triggered by @user" cell).
 	if v < 15 {
-		if err := migrateV15(ctx, db); err != nil {
-			return fmt.Errorf("migration v15: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 15); err != nil {
-			return fmt.Errorf("migration v15: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 15, "migrateV15", migrateV15); err != nil {
+			return fmt.Errorf("migration 15: %w", err)
 		}
 		v = 15
 	}
@@ -675,11 +630,8 @@ func applyMigrations(db *sql.DB) error {
 	// this table is the admin-SSO surface's source of truth.
 	// Precedence is documented in docs/secrets.md.
 	if v < 16 {
-		if err := migrateV16(ctx, db); err != nil {
-			return fmt.Errorf("migration v16: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 16); err != nil {
-			return fmt.Errorf("migration v16: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 16, "migrateV16", migrateV16); err != nil {
+			return fmt.Errorf("migration 16: %w", err)
 		}
 		v = 16
 	}
@@ -704,11 +656,8 @@ func applyMigrations(db *sql.DB) error {
 	// keys pragma stays off), and retention should keep
 	// deciding when history dies — not offboarding.
 	if v < 17 {
-		if err := migrateV17(ctx, db); err != nil {
-			return fmt.Errorf("migration v17: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 17); err != nil {
-			return fmt.Errorf("migration v17: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 17, "migrateV17", migrateV17); err != nil {
+			return fmt.Errorf("migration 17: %w", err)
 		}
 		v = 17
 	}
@@ -729,11 +678,8 @@ func applyMigrations(db *sql.DB) error {
 	//       enabled).
 	//   updated_at — the settings page's freshness column.
 	if v < 18 {
-		if err := migrateV18(ctx, db); err != nil {
-			return fmt.Errorf("migration v18: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 18); err != nil {
-			return fmt.Errorf("migration v18: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 18, "migrateV18", migrateV18); err != nil {
+			return fmt.Errorf("migration 18: %w", err)
 		}
 		v = 18
 	}
@@ -748,18 +694,15 @@ func applyMigrations(db *sql.DB) error {
 	//
 	//   kind        TEXT — the secret's slot (openrouter);
 	//         PK'd with tenant_id so one secret per slot.
-	//   enc         BLOB — the KMS envelope ciphertext.
+	//   enc         BYTEA — the KMS envelope ciphertext.
 	//   fingerprint TEXT — sha256(plaintext)[:12] hex; the
 	//         only thing the GET endpoint returns.
-	//   rotated_at  TEXT — RFC3339Nano stamp of the last PUT.
+	//   rotated_at TIMESTAMPTZ — RFC3339Nano stamp of the last PUT.
 	//   updated_by  TEXT — the actor ("github:<id>") of the
 	//         last PUT; surfaced on the secrets screen.
 	if v < 19 {
-		if err := migrateV19(ctx, db); err != nil {
-			return fmt.Errorf("migration v19: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 19); err != nil {
-			return fmt.Errorf("migration v19: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 19, "migrateV19", migrateV19); err != nil {
+			return fmt.Errorf("migration 19: %w", err)
 		}
 		v = 19
 	}
@@ -776,11 +719,8 @@ func applyMigrations(db *sql.DB) error {
 	// re-onboarding (the column is allow-list semantics —
 	// the well-known public client id, not a secret).
 	if v < 20 {
-		if err := migrateV20(ctx, db); err != nil {
-			return fmt.Errorf("migration v20: %w", err)
-		}
-		if err := writeUserVersion(ctx, db, 20); err != nil {
-			return fmt.Errorf("migration v20: write user_version: %w", err)
+		if err := applyBlock(ctx, db, 20, "migrateV20", migrateV20); err != nil {
+			return fmt.Errorf("migration 20: %w", err)
 		}
 		v = 20
 	}
@@ -801,25 +741,25 @@ func applyMigrations(db *sql.DB) error {
 // the old applyMigrations upgrades in place. The shape is the
 // same as the pre-QUB-101 schema; QUB-101 changed the
 // migration driver (this function) but not the data model.
-func migrateV1(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v1")
+func migrateV1(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v1")
 	m.createTable(`CREATE TABLE IF NOT EXISTS runs (
 			id              TEXT PRIMARY KEY,
 			owner           TEXT NOT NULL,
 			repo            TEXT NOT NULL,
-			pr_number       INTEGER NOT NULL,
+			pr_number       BIGINT NOT NULL,
 			commit_sha      TEXT NOT NULL,
 			base_ref        TEXT,
-			review_number   INTEGER NOT NULL DEFAULT 1,
+			review_number   BIGINT NOT NULL DEFAULT 1,
 			reason          TEXT,
-			installation_id INTEGER,
+			installation_id BIGINT,
 			status          TEXT NOT NULL,
-			started_at      TEXT NOT NULL,
-			ended_at        TEXT,
-			duration_ms     INTEGER,
+			started_at TIMESTAMPTZ NOT NULL,
+			ended_at TIMESTAMPTZ,
+			duration_ms     BIGINT,
 			error           TEXT,
-			created_at      TEXT NOT NULL,
-			updated_at      TEXT NOT NULL
+			created_at TIMESTAMPTZ NOT NULL,
+			updated_at TIMESTAMPTZ NOT NULL
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs(started_at DESC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_owner_repo ON runs(owner, repo)`)
@@ -830,22 +770,22 @@ func migrateV1(ctx context.Context, db *sql.DB) error {
 			run_id              TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
 			model               TEXT NOT NULL,
 			provider            TEXT,
-			input_tokens        INTEGER NOT NULL DEFAULT 0,
-			output_tokens       INTEGER NOT NULL DEFAULT 0,
-			reasoning_tokens    INTEGER NOT NULL DEFAULT 0,
-			cache_read_tokens   INTEGER NOT NULL DEFAULT 0,
-			cache_write_tokens  INTEGER NOT NULL DEFAULT 0,
-			cost_usd            REAL NOT NULL DEFAULT 0,
-			step_count          INTEGER NOT NULL DEFAULT 0,
-			recorded_at         TEXT NOT NULL
+			input_tokens        BIGINT NOT NULL DEFAULT 0,
+			output_tokens       BIGINT NOT NULL DEFAULT 0,
+			reasoning_tokens    BIGINT NOT NULL DEFAULT 0,
+			cache_read_tokens   BIGINT NOT NULL DEFAULT 0,
+			cache_write_tokens  BIGINT NOT NULL DEFAULT 0,
+			cost_usd            DOUBLE PRECISION NOT NULL DEFAULT 0,
+			step_count          BIGINT NOT NULL DEFAULT 0,
+			recorded_at TIMESTAMPTZ NOT NULL
 		)`)
 	m.createTable(`CREATE TABLE IF NOT EXISTS installations (
-			id                INTEGER PRIMARY KEY,
+			id                BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			account_login     TEXT NOT NULL,
 			account_type      TEXT NOT NULL,
 			repository_selection TEXT,
-			installed_at      TEXT,
-			fetched_at        TEXT NOT NULL
+			installed_at TIMESTAMPTZ,
+			fetched_at TIMESTAMPTZ NOT NULL
 		)`)
 	return m.migrationError()
 }
@@ -864,25 +804,25 @@ func migrateV1(ctx context.Context, db *sql.DB) error {
 // makes the runner's at-least-once POSTs safe — a re-delivery
 // of the same stage hits the conflict and gets ON CONFLICT
 // DO UPDATE, not a duplicate row.
-func migrateV2(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v2")
+func migrateV2(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v2")
 	m.createTable(`CREATE TABLE IF NOT EXISTS run_stages (
-			id          INTEGER PRIMARY KEY,
+			id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			run_id      TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 			stage       TEXT NOT NULL,
-			started_at  TEXT NOT NULL,
-			ended_at    TEXT,
-			duration_ms INTEGER,
+			started_at TIMESTAMPTZ NOT NULL,
+			ended_at TIMESTAMPTZ,
+			duration_ms BIGINT,
 			meta        TEXT,
 			UNIQUE(run_id, stage)
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_run_stages_run_id ON run_stages(run_id)`)
 	m.createTable(`CREATE TABLE IF NOT EXISTS refunds (
-			id           INTEGER PRIMARY KEY,
+			id           BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			run_id       TEXT,
 			lens         TEXT,
-			tokens       INTEGER,
-			refunded_at  TEXT NOT NULL,
+			tokens       BIGINT,
+			refunded_at TIMESTAMPTZ NOT NULL,
 			refunded_by  TEXT NOT NULL
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_refunds_run_id ON refunds(run_id)`)
@@ -891,8 +831,8 @@ func migrateV2(ctx context.Context, db *sql.DB) error {
 	// upgrade path. A fresh install also has it from v1.
 	m.addColumn("runs", "failure_class", "TEXT")
 	m.addColumn("runs", "last_heartbeat_at", "TEXT")
-	m.addColumn("installations", "paused", "INTEGER NOT NULL DEFAULT 0")
-	m.addColumn("installations", "lens_opt_out", "TEXT NOT NULL DEFAULT '[]'")
+	m.addColumn("installations", "paused", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("installations", "lens_opt_out", "JSONB NOT NULL DEFAULT '[]'::jsonb")
 	// Indices that touch the new columns. The
 	// failure_class index makes the exception dock's
 	// `WHERE failure_class IN (...)` a single B-tree walk
@@ -904,35 +844,28 @@ func migrateV2(ctx context.Context, db *sql.DB) error {
 }
 
 // hasColumn reports whether the given table already has the
-// given column. SQLite has no portable ADD COLUMN IF NOT
-// EXISTS, so the only idempotent path is the pragma. Used by
-// migrateV2; not part of the public API.
-func hasColumn(ctx context.Context, db *sql.DB, table, col string) (bool, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
+// given column. Postgres has no portable ADD COLUMN IF NOT
+// EXISTS in the database/sql path, so the idempotent path
+// stays a catalog check — information_schema replaces
+// SQLite's PRAGMA table_info (BOOP-290). Works against the
+// pool or the migration transaction.
+func hasColumn(ctx context.Context, db execer, table, col string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT COUNT(*) FROM information_schema.columns
+		 WHERE table_schema = current_schema()
+		   AND table_name  = $1
+		   AND column_name = $2`, table, col)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
-	for rows.Next() {
-		var (
-			cid     int
-			name    string
-			ctype   string
-			notnull int
-			dflt    sql.NullString
-			pk      int
-		)
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return false, err
-		}
-		if name == col {
-			return true, nil
-		}
+	if !rows.Next() {
+		return false, rows.Err()
 	}
-	if err := rows.Err(); err != nil {
+	var n int
+	if err := rows.Scan(&n); err != nil {
 		return false, err
 	}
-	return false, nil
+	return n > 0, rows.Err()
 }
 
 // migrateV3 (QUB-109) adds the lens_telemetry table. The
@@ -947,22 +880,22 @@ func hasColumn(ctx context.Context, db *sql.DB, table, col string) (bool, error)
 // atomic path used by the POST endpoint, but if a future
 // change ever does a per-lens UPSERT the constraint is
 // already there to back it up.
-func migrateV3(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v3")
+func migrateV3(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v3")
 	m.createTable(`CREATE TABLE IF NOT EXISTS lens_telemetry (
-			id                INTEGER PRIMARY KEY,
+			id                BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			run_id            TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 			lens              TEXT NOT NULL,
 			model             TEXT,
 			provider          TEXT,
-			input_tokens      INTEGER NOT NULL DEFAULT 0,
-			output_tokens     INTEGER NOT NULL DEFAULT 0,
-			reasoning_tokens  INTEGER NOT NULL DEFAULT 0,
-			cache_read_tokens INTEGER NOT NULL DEFAULT 0,
-			cache_write_tokens INTEGER NOT NULL DEFAULT 0,
-			cost_usd          REAL NOT NULL DEFAULT 0,
-			step_count        INTEGER NOT NULL DEFAULT 0,
-			recorded_at       TEXT NOT NULL,
+			input_tokens      BIGINT NOT NULL DEFAULT 0,
+			output_tokens     BIGINT NOT NULL DEFAULT 0,
+			reasoning_tokens  BIGINT NOT NULL DEFAULT 0,
+			cache_read_tokens BIGINT NOT NULL DEFAULT 0,
+			cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+			cost_usd          DOUBLE PRECISION NOT NULL DEFAULT 0,
+			step_count        BIGINT NOT NULL DEFAULT 0,
+			recorded_at TIMESTAMPTZ NOT NULL,
 			UNIQUE(run_id, lens)
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_lens_telemetry_run_id ON lens_telemetry(run_id)`)
@@ -981,8 +914,8 @@ func migrateV3(ctx context.Context, db *sql.DB) error {
 // is a full table scan; with it, the dashboard's
 // vertical-timeline render is one B-tree descent per
 // generation.
-func migrateV4(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v4")
+func migrateV4(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v4")
 	m.addColumn("runs", "parent_run_id", "TEXT REFERENCES runs(id) ON DELETE SET NULL")
 	m.addColumn("runs", "superseded_by_id", "TEXT REFERENCES runs(id) ON DELETE SET NULL")
 	// idx_runs_parent feeds the dashboard's
@@ -1015,14 +948,14 @@ func migrateV4(ctx context.Context, db *sql.DB) error {
 // per-action columns; today the JSON is the simplest
 // shape that does not force a migration per new
 // action.
-func migrateV5(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v5")
+func migrateV5(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v5")
 	m.createTable(`CREATE TABLE IF NOT EXISTS audit_events (
-			id          INTEGER PRIMARY KEY,
+			id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			action      TEXT NOT NULL,
 			actor       TEXT NOT NULL,
 			target_id   TEXT,
-			occurred_at TEXT NOT NULL,
+			occurred_at TIMESTAMPTZ NOT NULL,
 			details     TEXT
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_audit_events_actor ON audit_events(actor)`)
@@ -1058,7 +991,7 @@ func migrateV5(ctx context.Context, db *sql.DB) error {
 //     second opinion when the SDK's own cost
 //     disagrees with the upstream's.
 //   - is_byok: BYOK traffic vs OpenRouter-routed.
-//     Boolean as INTEGER per SQLite convention. Default
+//     Boolean as BIGINT per SQLite convention. Default
 //     0 (routed).
 //   - server_tool_calls_executed /
 //     server_tool_calls_requested: always 0 today
@@ -1068,7 +1001,7 @@ func migrateV5(ctx context.Context, db *sql.DB) error {
 //     activity-log correlation. Nullable TEXT.
 //   - duration_ms: wall-clock SDK call latency
 //     (separate from runs.duration_ms which is the
-//     whole run). Nullable INTEGER.
+//     whole run). Nullable BIGINT.
 //   - error: human-readable error message from a
 //     failed SDK call. Nullable TEXT; absent on
 //     successful runs. The dashboard's failure-class
@@ -1086,19 +1019,19 @@ func migrateV5(ctx context.Context, db *sql.DB) error {
 //     so the operator can read the upstream's own
 //     error message without a pod-log round trip.
 //     Nullable TEXT.
-func migrateV6(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v6")
-	m.addColumn("telemetry", "total_tokens", "INTEGER NOT NULL DEFAULT 0")
-	m.addColumn("telemetry", "cost_prompt_usd", "REAL NOT NULL DEFAULT 0")
-	m.addColumn("telemetry", "cost_completion_usd", "REAL NOT NULL DEFAULT 0")
-	m.addColumn("telemetry", "cost_upstream_usd", "REAL NOT NULL DEFAULT 0")
-	m.addColumn("telemetry", "is_byok", "INTEGER NOT NULL DEFAULT 0")
-	m.addColumn("telemetry", "server_tool_calls_executed", "INTEGER NOT NULL DEFAULT 0")
-	m.addColumn("telemetry", "server_tool_calls_requested", "INTEGER NOT NULL DEFAULT 0")
+func migrateV6(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v6")
+	m.addColumn("telemetry", "total_tokens", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("telemetry", "cost_prompt_usd", "DOUBLE PRECISION NOT NULL DEFAULT 0")
+	m.addColumn("telemetry", "cost_completion_usd", "DOUBLE PRECISION NOT NULL DEFAULT 0")
+	m.addColumn("telemetry", "cost_upstream_usd", "DOUBLE PRECISION NOT NULL DEFAULT 0")
+	m.addColumn("telemetry", "is_byok", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("telemetry", "server_tool_calls_executed", "BIGINT NOT NULL DEFAULT 0")
+	m.addColumn("telemetry", "server_tool_calls_requested", "BIGINT NOT NULL DEFAULT 0")
 	m.addColumn("telemetry", "request_id", "TEXT")
-	m.addColumn("telemetry", "duration_ms", "INTEGER")
+	m.addColumn("telemetry", "duration_ms", "BIGINT")
 	m.addColumn("telemetry", "error", "TEXT")
-	m.addColumn("telemetry", "error_status_code", "INTEGER")
+	m.addColumn("telemetry", "error_status_code", "BIGINT")
 	m.addColumn("telemetry", "error_content_type", "TEXT")
 	m.addColumn("telemetry", "error_body", "TEXT")
 	// idx_telemetry_is_byok feeds the dashboard's
@@ -1126,103 +1059,106 @@ func migrateV6(ctx context.Context, db *sql.DB) error {
 // DO UPDATE rather than a duplicate row).
 //
 // findings:
-//   id              TEXT — stable across re-runs; the runner
-//                          synthesises a hash from
-//                          (lens, path, line, headline).
-//   run_id          TEXT — FK to runs.id.
-//   lens            TEXT — the lens / expert that produced
-//                          the finding (regression-hunter,
-//                          design-pattern, ...; empty for
-//                          orchestrator-only findings).
-//   severity        TEXT — blocking | follow-up | optional
-//                          | info (mirrors the runner's
-//                          Finding type).
-//   path            TEXT — nullable; cross-cutting findings
-//                          (architecture, docs) have no
-//                          path.
-//   line            INTEGER — nullable; same.
-//   headline        TEXT — one-line summary; the
-//                          summary-table cell the narrator
-//                          emits.
-//   rationale       TEXT — the body, post-STE.
-//   posted          INTEGER — 0 if the kill filter dropped
-//                            the candidate, 1 if the runner
-//                            posted it (inline or in the
-//                            summary). Default 1 because
-//                            pre-existing call sites that
-//                            INSERT a "published" finding
-//                            never think to set this.
-//   posted_comment_id INTEGER — nullable; the GitHub
-//                              comment id the inline comment
-//                              landed at. Null for summary-
-//                              only findings.
-//   rejected_reason TEXT — nullable; populated when posted=0
-//                          (e.g. "no path:line", "duplicate
-//                          of F3", "rationale under 5
-//                          words"). Empty for published
-//                          findings.
+//
+//	id              TEXT — stable across re-runs; the runner
+//	                       synthesises a hash from
+//	                       (lens, path, line, headline).
+//	run_id          TEXT — FK to runs.id.
+//	lens            TEXT — the lens / expert that produced
+//	                       the finding (regression-hunter,
+//	                       design-pattern, ...; empty for
+//	                       orchestrator-only findings).
+//	severity        TEXT — blocking | follow-up | optional
+//	                       | info (mirrors the runner's
+//	                       Finding type).
+//	path            TEXT — nullable; cross-cutting findings
+//	                       (architecture, docs) have no
+//	                       path.
+//	line            BIGINT — nullable; same.
+//	headline        TEXT — one-line summary; the
+//	                       summary-table cell the narrator
+//	                       emits.
+//	rationale       TEXT — the body, post-STE.
+//	posted          BIGINT — 0 if the kill filter dropped
+//	                         the candidate, 1 if the runner
+//	                         posted it (inline or in the
+//	                         summary). Default 1 because
+//	                         pre-existing call sites that
+//	                         INSERT a "published" finding
+//	                         never think to set this.
+//	posted_comment_id BIGINT — nullable; the GitHub
+//	                           comment id the inline comment
+//	                           landed at. Null for summary-
+//	                           only findings.
+//	rejected_reason TEXT — nullable; populated when posted=0
+//	                       (e.g. "no path:line", "duplicate
+//	                       of F3", "rationale under 5
+//	                       words"). Empty for published
+//	                       findings.
 //
 // reactions:
-//   finding_id      TEXT — nullable; FK to findings.id for
-//                          inline reactions, NULL for
-//                          top-level summary reactions.
-//   comment_id      INTEGER — GitHub comment id the reaction
-//                            landed on (inline or summary).
-//   reactor_login   TEXT — the user who reacted.
-//   reaction_type   TEXT — the GitHub reaction content
-//                          (+1, -1, laugh, hooray, heart,
-//                          rocket, eyes, etc.). The
-//                          canonical mapping is in
-//                          reaction_type.go's parseReaction.
+//
+//	finding_id      TEXT — nullable; FK to findings.id for
+//	                       inline reactions, NULL for
+//	                       top-level summary reactions.
+//	comment_id      BIGINT — GitHub comment id the reaction
+//	                         landed on (inline or summary).
+//	reactor_login   TEXT — the user who reacted.
+//	reaction_type   TEXT — the GitHub reaction content
+//	                       (+1, -1, laugh, hooray, heart,
+//	                       rocket, eyes, etc.). The
+//	                       canonical mapping is in
+//	                       reaction_type.go's parseReaction.
 //
 // bot_findings:
-//   run_id          TEXT — FK to runs.id.
-//   bot             TEXT — "boop" or "enforcer". Open enum
-//                          so a future third bot is a
-//                          one-line addition.
-//   pr_sha          TEXT — the head SHA the comment was
-//                          posted against; the reconciler
-//                          only matches (boop, enforcer)
-//                          pairs on the same SHA.
-//   path            TEXT — the file the inline comment
-//                          targets.
-//   line            INTEGER — the line number.
-//   comment_id      INTEGER — GitHub comment id; lets an
-//                            operator click through from
-//                            the dashboard to the comment.
-//   finding_id      TEXT — nullable FK to findings.id for
-//                          BoopPr rows (the Enforcer has
-//                          no row in findings; we accept
-//                          the asymmetric FK).
-//   similarity_to_partner REAL — nullable; reserved for
-//                                Phase-2 embedding-overlap
-//                                scoring. Today's
-//                                reconciler does file:line
-//                                ±5 only and leaves this
-//                                NULL.
-//   recorded_at     TEXT — the server clock the row landed.
-func migrateV7(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v7")
-	// findings carries a synthetic INTEGER PRIMARY KEY so
+//
+//	run_id          TEXT — FK to runs.id.
+//	bot             TEXT — "boop" or "enforcer". Open enum
+//	                       so a future third bot is a
+//	                       one-line addition.
+//	pr_sha          TEXT — the head SHA the comment was
+//	                       posted against; the reconciler
+//	                       only matches (boop, enforcer)
+//	                       pairs on the same SHA.
+//	path            TEXT — the file the inline comment
+//	                       targets.
+//	line            BIGINT — the line number.
+//	comment_id      BIGINT — GitHub comment id; lets an
+//	                         operator click through from
+//	                         the dashboard to the comment.
+//	finding_id      TEXT — nullable FK to findings.id for
+//	                       BoopPr rows (the Enforcer has
+//	                       no row in findings; we accept
+//	                       the asymmetric FK).
+//	similarity_to_partner DOUBLE PRECISION — nullable; reserved for
+//	                             Phase-2 embedding-overlap
+//	                             scoring. Today's
+//	                             reconciler does file:line
+//	                             ±5 only and leaves this
+//	                             NULL.
+//	recorded_at TIMESTAMPTZ — the server clock the row landed.
+func migrateV7(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v7")
+	// findings carries a synthetic BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY so
 	// other tables (reactions, bot_findings) can FK it.
 	// The natural key (run_id, id) is preserved as a UNIQUE
 	// constraint for the runner's replace-at-end-of-run
 	// semantics; the PK is what SQLite's FK machinery
 	// references.
 	m.createTable(`CREATE TABLE IF NOT EXISTS findings (
-			pk              INTEGER PRIMARY KEY,
+			pk              BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			id              TEXT NOT NULL,
 			run_id          TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 			lens            TEXT NOT NULL DEFAULT '',
 			severity        TEXT NOT NULL DEFAULT 'info',
 			path            TEXT,
-			line            INTEGER,
+			line            BIGINT,
 			headline        TEXT NOT NULL DEFAULT '',
 			rationale       TEXT NOT NULL DEFAULT '',
-			posted          INTEGER NOT NULL DEFAULT 1,
-			posted_comment_id INTEGER,
+			posted          BIGINT NOT NULL DEFAULT 1,
+			posted_comment_id BIGINT,
 			rejected_reason TEXT,
-			recorded_at     TEXT NOT NULL,
+			recorded_at TIMESTAMPTZ NOT NULL,
 			UNIQUE(run_id, id)
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_findings_run_id ON findings(run_id)`)
@@ -1230,28 +1166,28 @@ func migrateV7(ctx context.Context, db *sql.DB) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_findings_severity ON findings(severity)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_findings_posted ON findings(posted)`)
 	m.createTable(`CREATE TABLE IF NOT EXISTS reactions (
-			id            INTEGER PRIMARY KEY,
-			finding_pk    INTEGER REFERENCES findings(pk) ON DELETE SET NULL,
-			comment_id    INTEGER NOT NULL,
+			id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+			finding_pk    BIGINT REFERENCES findings(pk) ON DELETE SET NULL,
+			comment_id    BIGINT NOT NULL,
 			reactor_login TEXT NOT NULL,
 			reaction_type TEXT NOT NULL,
-			received_at   TEXT NOT NULL,
+			received_at TIMESTAMPTZ NOT NULL,
 			UNIQUE(comment_id, reactor_login, reaction_type)
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_reactions_finding_pk ON reactions(finding_pk)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_reactions_comment_id ON reactions(comment_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_reactions_reaction_type ON reactions(reaction_type)`)
 	m.createTable(`CREATE TABLE IF NOT EXISTS bot_findings (
-			id                  INTEGER PRIMARY KEY,
+			id                  BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			run_id              TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 			bot                 TEXT NOT NULL,
 			pr_sha              TEXT NOT NULL,
 			path                TEXT NOT NULL,
-			line                INTEGER NOT NULL,
-			comment_id          INTEGER,
-			finding_pk          INTEGER REFERENCES findings(pk) ON DELETE SET NULL,
-			similarity_to_partner REAL,
-			recorded_at         TEXT NOT NULL,
+			line                BIGINT NOT NULL,
+			comment_id          BIGINT,
+			finding_pk          BIGINT REFERENCES findings(pk) ON DELETE SET NULL,
+			similarity_to_partner DOUBLE PRECISION,
+			recorded_at TIMESTAMPTZ NOT NULL,
 			UNIQUE(bot, run_id, path, line)
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_bot_findings_run_id ON bot_findings(run_id)`)
@@ -1266,36 +1202,38 @@ func migrateV7(ctx context.Context, db *sql.DB) error {
 // half.
 //
 // tenant_memberships:
-//   tenant_id    TEXT — FK to tenants.id, ON DELETE CASCADE.
-//                        Removing a tenant removes every
-//                        membership row.
-//   user_id      INTEGER — GitHub user id.
-//   role         TEXT — 'admin' or 'member'.
-//   github_login TEXT — last-known login; the dashboard
-//                        renders this instead of the id.
-//   avatar_url   TEXT — nullable; GitHub returns null for
-//                        users with no avatar.
-//   created_at   TEXT — RFC3339Nano UTC.
-//   last_seen_at TEXT — nullable; stamped on every
-//                        authenticated dashboard request.
+//
+//	tenant_id    TEXT — FK to tenants.id, ON DELETE CASCADE.
+//	                     Removing a tenant removes every
+//	                     membership row.
+//	user_id      BIGINT — GitHub user id.
+//	role         TEXT — 'admin' or 'member'.
+//	github_login TEXT — last-known login; the dashboard
+//	                     renders this instead of the id.
+//	avatar_url   TEXT — nullable; GitHub returns null for
+//	                     users with no avatar.
+//	created_at TIMESTAMPTZ — RFC3339Nano UTC.
+//	last_seen_at TIMESTAMPTZ — nullable; stamped on every
+//	                     authenticated dashboard request.
 //
 // tenant_dashboard_tokens:
-//   tenant_id   TEXT — FK to tenants.id, ON DELETE CASCADE.
-//   token_hash  BLOB — SHA-256 of the raw token, 32 bytes.
-//   label       TEXT — operator-friendly name.
-//   created_at  TEXT — RFC3339Nano UTC.
-//   last_used_at TEXT — nullable; stamped on every
-//                        successful ValidateDashboardToken.
-func migrateV9(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v9")
+//
+//	tenant_id   TEXT — FK to tenants.id, ON DELETE CASCADE.
+//	token_hash  BYTEA — SHA-256 of the raw token, 32 bytes.
+//	label       TEXT — operator-friendly name.
+//	created_at TIMESTAMPTZ — RFC3339Nano UTC.
+//	last_used_at TIMESTAMPTZ — nullable; stamped on every
+//	                     successful ValidateDashboardToken.
+func migrateV9(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v9")
 	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_memberships (
 			tenant_id    TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-			user_id      INTEGER NOT NULL,
+			user_id      BIGINT NOT NULL,
 			role         TEXT NOT NULL,
 			github_login TEXT NOT NULL,
 			avatar_url   TEXT,
-			created_at   TEXT NOT NULL,
-			last_seen_at TEXT,
+			created_at TIMESTAMPTZ NOT NULL,
+			last_seen_at TIMESTAMPTZ,
 			PRIMARY KEY (tenant_id, user_id)
 		)`)
 	// idx_tenant_memberships_user_id is BOOP-251's hot path:
@@ -1306,10 +1244,10 @@ func migrateV9(ctx context.Context, db *sql.DB) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_memberships_user_id ON tenant_memberships(user_id)`)
 	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_dashboard_tokens (
 			tenant_id    TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-			token_hash   BLOB NOT NULL,
+			token_hash   BYTEA NOT NULL,
 			label        TEXT NOT NULL,
-			created_at   TEXT NOT NULL,
-			last_used_at TEXT,
+			created_at TIMESTAMPTZ NOT NULL,
+			last_used_at TIMESTAMPTZ,
 			PRIMARY KEY (tenant_id, token_hash)
 		)`)
 	// idx_tenant_dashboard_tokens_tenant is the
@@ -1322,94 +1260,97 @@ func migrateV9(ctx context.Context, db *sql.DB) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_dashboard_tokens_tenant ON tenant_dashboard_tokens(tenant_id)`)
 	return m.migrationError()
 }
+
 // See the v8 block in applyMigrations for the column-by-
 // column rationale; this is the schema half.
 //
 // tenants:
-//   id                          TEXT — slug (e.g. "acme"). PK.
-//   display_name                TEXT — human-readable label.
-//   plan                        TEXT — solo | power_solo | team
-//                                       | enterprise.
-//   github_app_id               INTEGER — the GitHub
-//                                            installation id;
-//                                            BOOP-212 joins
-//                                            installation_id
-//                                            → tenant via
-//                                            this column.
-//   github_app_client_id        TEXT — null until the
-//                                        per-tenant onboarding
-//                                        controller (BOOP-241)
-//                                        lands.
-//   github_app_client_secret_enc BLOB — KMS-envelope bytes;
-//                                        null today, BOOP-212
-//                                        writes.
-//   webhook_secret_enc          BLOB — same.
-//   openrouter_api_key_enc      BLOB — null until BOOP-273
-//                                        lets a tenant BYOK
-//                                        their LLM key.
-//   openrouter_monthly_budget_usd NUMERIC — soft cap the
-//                                         receiver enforces.
-//   daily_review_limit          INTEGER — hard cap; 0 = none.
-//   monthly_review_limit        INTEGER — hard cap; 0 = none.
-//   priority_class              TEXT — K8s PriorityClass the
-//                                        runner Job uses;
-//                                        BOOP-231 enforces.
-//   storage_quota_gb            INTEGER — soft cap the
-//                                        artifact store (BOOP-220)
-//                                        enforces.
-//   paused                      INTEGER — 0/1; mirrors
-//                                         installations.paused
-//                                         (210d backfills from
-//                                         there).
-//   created_at                  TEXT — RFC3339Nano UTC.
-//   updated_at                  TEXT — RFC3339Nano UTC;
-//                                        helpers stamp this on
-//                                        every UPDATE.
+//
+//	id                          TEXT — slug (e.g. "acme"). PK.
+//	display_name                TEXT — human-readable label.
+//	plan                        TEXT — solo | power_solo | team
+//	                                    | enterprise.
+//	github_app_id               BIGINT — the GitHub
+//	                                         installation id;
+//	                                         BOOP-212 joins
+//	                                         installation_id
+//	                                         → tenant via
+//	                                         this column.
+//	github_app_client_id        TEXT — null until the
+//	                                     per-tenant onboarding
+//	                                     controller (BOOP-241)
+//	                                     lands.
+//	github_app_client_secret_enc BYTEA — KMS-envelope bytes;
+//	                                     null today, BOOP-212
+//	                                     writes.
+//	webhook_secret_enc          BYTEA — same.
+//	openrouter_api_key_enc      BYTEA — null until BOOP-273
+//	                                     lets a tenant BYOK
+//	                                     their LLM key.
+//	openrouter_monthly_budget_usd NUMERIC — soft cap the
+//	                                      receiver enforces.
+//	daily_review_limit          BIGINT — hard cap; 0 = none.
+//	monthly_review_limit        BIGINT — hard cap; 0 = none.
+//	priority_class              TEXT — K8s PriorityClass the
+//	                                     runner Job uses;
+//	                                     BOOP-231 enforces.
+//	storage_quota_gb            BIGINT — soft cap the
+//	                                     artifact store (BOOP-220)
+//	                                     enforces.
+//	paused                      BIGINT — 0/1; mirrors
+//	                                      installations.paused
+//	                                      (210d backfills from
+//	                                      there).
+//	created_at TIMESTAMPTZ — RFC3339Nano UTC.
+//	updated_at TIMESTAMPTZ — RFC3339Nano UTC;
+//	                                     helpers stamp this on
+//	                                     every UPDATE.
 //
 // tenant_repos:
-//   tenant_id        TEXT — FK to tenants.id, ON DELETE
-//                          CASCADE. A tenant being deleted
-//                          removes every row referencing it.
-//   owner            TEXT — GitHub owner slug.
-//   name             TEXT — GitHub repo slug.
-//   Composite PK (tenant_id, owner, name).
-//   pvc_name         TEXT — K8s PVC name; null until
-//                            BOOP-214 provisions it.
-//   lease_name       TEXT — K8s Lease name; null until
-//                            BOOP-214.
-//   default_branch   TEXT — 'main' default; the onboarding
-//                            controller reads this to seed
-//                            the webhook subscription.
-//   lfs_enabled      INTEGER — 0/1; the onboarding
-//                            controller flips this on when
-//                            GitHub reports the repo has
-//                            Git LFS objects.
-//   onboarding_state TEXT — pending | provisioning | ready
-//                            | stale | failed. Defaults to
-//                            'pending'.
-//   last_synced_at   TEXT — RFC3339Nano; null until the
-//                            first sync lands.
-//   last_synced_sha  TEXT — short SHA; null until the first
-//                            sync lands.
-func migrateV8(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v8")
+//
+//	tenant_id        TEXT — FK to tenants.id, ON DELETE
+//	                       CASCADE. A tenant being deleted
+//	                       removes every row referencing it.
+//	owner            TEXT — GitHub owner slug.
+//	name             TEXT — GitHub repo slug.
+//	Composite PK (tenant_id, owner, name).
+//	pvc_name         TEXT — K8s PVC name; null until
+//	                         BOOP-214 provisions it.
+//	lease_name       TEXT — K8s Lease name; null until
+//	                         BOOP-214.
+//	default_branch   TEXT — 'main' default; the onboarding
+//	                         controller reads this to seed
+//	                         the webhook subscription.
+//	lfs_enabled      BIGINT — 0/1; the onboarding
+//	                         controller flips this on when
+//	                         GitHub reports the repo has
+//	                         Git LFS objects.
+//	onboarding_state TEXT — pending | provisioning | ready
+//	                         | stale | failed. Defaults to
+//	                         'pending'.
+//	last_synced_at TIMESTAMPTZ — RFC3339Nano; null until the
+//	                         first sync lands.
+//	last_synced_sha  TEXT — short SHA; null until the first
+//	                         sync lands.
+func migrateV8(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v8")
 	m.createTable(`CREATE TABLE IF NOT EXISTS tenants (
 			id                          TEXT PRIMARY KEY,
 			display_name                TEXT NOT NULL,
 			plan                        TEXT NOT NULL,
-			github_app_id               INTEGER,
+			github_app_id               BIGINT,
 			github_app_client_id        TEXT,
-			github_app_client_secret_enc BLOB,
-			webhook_secret_enc          BLOB,
-			openrouter_api_key_enc      BLOB,
+			github_app_client_secret_enc BYTEA,
+			webhook_secret_enc          BYTEA,
+			openrouter_api_key_enc      BYTEA,
 			openrouter_monthly_budget_usd NUMERIC,
-			daily_review_limit          INTEGER NOT NULL DEFAULT 0,
-			monthly_review_limit        INTEGER NOT NULL DEFAULT 0,
+			daily_review_limit          BIGINT NOT NULL DEFAULT 0,
+			monthly_review_limit        BIGINT NOT NULL DEFAULT 0,
 			priority_class              TEXT NOT NULL DEFAULT 'boop-low',
-			storage_quota_gb            INTEGER NOT NULL DEFAULT 1,
-			paused                      INTEGER NOT NULL DEFAULT 0,
-			created_at                  TEXT NOT NULL,
-			updated_at                  TEXT NOT NULL
+			storage_quota_gb            BIGINT NOT NULL DEFAULT 1,
+			paused                      BIGINT NOT NULL DEFAULT 0,
+			created_at TIMESTAMPTZ NOT NULL,
+			updated_at TIMESTAMPTZ NOT NULL
 		)`)
 	// idx_tenants_github_app_id is the BOOP-212 hot path:
 	// the receiver's webhook handler looks up
@@ -1428,9 +1369,9 @@ func migrateV8(ctx context.Context, db *sql.DB) error {
 			pvc_name         TEXT,
 			lease_name       TEXT,
 			default_branch   TEXT NOT NULL DEFAULT 'main',
-			lfs_enabled      INTEGER NOT NULL DEFAULT 0,
+			lfs_enabled      BIGINT NOT NULL DEFAULT 0,
 			onboarding_state TEXT NOT NULL DEFAULT 'pending',
-			last_synced_at   TEXT,
+			last_synced_at TIMESTAMPTZ,
 			last_synced_sha  TEXT,
 			PRIMARY KEY (tenant_id, owner, name)
 		)`)
@@ -1467,13 +1408,13 @@ func migrateV8(ctx context.Context, db *sql.DB) error {
 // this index the count is a sequential scan over every
 // run row; with the B-tree on (tenant_id, created_at
 // DESC) it is O(log n).
-func migrateV10(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v10")
+func migrateV10(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v10")
 	m.addColumn("runs", "tenant_id", "TEXT REFERENCES tenants(id) ON DELETE CASCADE")
 	// Backfill. COALESCE keeps future re-runs of this
 	// migration idempotent — the second run sees the
 	// receiver-populated rows and leaves them alone.
-	if _, err := db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE runs
 		SET tenant_id = (
 			SELECT t.id FROM tenants t
@@ -1494,17 +1435,17 @@ func migrateV10(ctx context.Context, db *sql.DB) error {
 // migrateV11 (BOOP-221) creates the artifacts table.
 // See the v11 block in applyMigrations for the column
 // rationale.
-func migrateV11(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v11")
+func migrateV11(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v11")
 	m.createTable(`CREATE TABLE IF NOT EXISTS artifacts (
-			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
 			run_id      TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 			kind        TEXT NOT NULL,
 			s3_key      TEXT NOT NULL,
-			size_bytes  INTEGER NOT NULL DEFAULT 0,
+			size_bytes  BIGINT NOT NULL DEFAULT 0,
 			sha256      TEXT NOT NULL DEFAULT '',
-			created_at  TEXT NOT NULL,
-			uploaded_at TEXT
+			created_at TIMESTAMPTZ NOT NULL,
+			uploaded_at TIMESTAMPTZ
 		)`)
 	m.createIndex(`CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_run_kind_key ON artifacts(run_id, kind, s3_key)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_artifacts_run_kind ON artifacts(run_id, kind)`)
@@ -1514,21 +1455,62 @@ func migrateV11(ctx context.Context, db *sql.DB) error {
 // migrateV12 (BOOP-270) creates the tenant_config table.
 // See the v12 block in applyMigrations for the column-by-
 // column rationale.
-func migrateV12(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v12")
+func migrateV12(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v12")
+	// jsonb_merge_patch implements RFC 7396 merge-patch —
+	// the exact semantics SQLite's json_patch provided for
+	// the tenant config merge (BOOP-290). Postgres has no
+	// built-in recursive merge-patch (|| is a shallow
+	// merge), so the function is defined here, next to the
+	// table it serves: null deletes the key, objects merge
+	// recursively, everything else replaces.
+	m.exec(`CREATE OR REPLACE FUNCTION jsonb_merge_patch(target jsonb, patch jsonb)
+		RETURNS jsonb
+		LANGUAGE plpgsql
+		IMMUTABLE
+		AS $fn$
+		DECLARE
+			k text;
+			tv jsonb;
+			pv jsonb;
+			result jsonb;
+		BEGIN
+			IF patch IS NULL THEN
+				RETURN NULL;
+			END IF;
+			IF jsonb_typeof(patch) <> 'object' OR target IS NULL OR jsonb_typeof(target) <> 'object' THEN
+				RETURN patch;
+			END IF;
+			result := target;
+			FOR k, pv IN SELECT key, value FROM jsonb_each(patch) LOOP
+				IF pv = 'null'::jsonb THEN
+					result := result - k;
+				ELSIF jsonb_typeof(pv) = 'object' THEN
+					tv := result -> k;
+					IF tv IS NULL OR jsonb_typeof(tv) <> 'object' THEN
+						tv := '{}'::jsonb;
+					END IF;
+					result := jsonb_set(result, ARRAY[k], jsonb_merge_patch(tv, pv));
+				ELSE
+					result := jsonb_set(result, ARRAY[k], pv);
+				END IF;
+			END LOOP;
+			RETURN result;
+		END;
+		$fn$;`)
 	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_config (
 			tenant_id        TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
-			persona          TEXT NOT NULL DEFAULT '{}',
-			models           TEXT NOT NULL DEFAULT '{}',
-			default_skill_set TEXT NOT NULL DEFAULT '[]',
-			budget           TEXT NOT NULL DEFAULT '{}',
-			runner_image     TEXT NOT NULL DEFAULT '{}',
-			runner_resources TEXT NOT NULL DEFAULT '{}',
-			setup_manifest   TEXT NOT NULL DEFAULT '{}',
-			retention        TEXT NOT NULL DEFAULT '{}',
-			allowed_repos    TEXT NOT NULL DEFAULT '["*"]',
-			custom_skills    TEXT NOT NULL DEFAULT '[]',
-			updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			persona          JSONB NOT NULL DEFAULT '{}'::jsonb,
+			models           JSONB NOT NULL DEFAULT '{}'::jsonb,
+			default_skill_set JSONB NOT NULL DEFAULT '[]'::jsonb,
+			budget           JSONB NOT NULL DEFAULT '{}'::jsonb,
+			runner_image     JSONB NOT NULL DEFAULT '{}'::jsonb,
+			runner_resources JSONB NOT NULL DEFAULT '{}'::jsonb,
+			setup_manifest   JSONB NOT NULL DEFAULT '{}'::jsonb,
+			retention        JSONB NOT NULL DEFAULT '{}'::jsonb,
+			allowed_repos    JSONB NOT NULL DEFAULT '["*"]'::jsonb,
+			custom_skills    JSONB NOT NULL DEFAULT '[]'::jsonb,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 			updated_by       TEXT NOT NULL DEFAULT ''
 		)`)
 	return m.migrationError()
@@ -1537,42 +1519,45 @@ func migrateV12(ctx context.Context, db *sql.DB) error {
 // migrateV13 (BOOP-271) creates the review_feedback table.
 // See the v13 block in applyMigrations for the column-by-
 // column rationale.
-func migrateV13(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v13")
+func migrateV13(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v13")
 	m.createTable(`CREATE TABLE IF NOT EXISTS review_feedback (
 			id                   TEXT PRIMARY KEY,
 			run_id               TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
 			tenant_id            TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-			submitted_by_user_id INTEGER NOT NULL,
-			rating               INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+			submitted_by_user_id BIGINT NOT NULL,
+			rating               BIGINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
 			category             TEXT NOT NULL CHECK (category IN ('wrong', 'noisy', 'missed', 'outdated', 'other')),
 			comment              TEXT,
-			finding_pks          TEXT,
-			created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+			finding_pks          JSONB,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_run ON review_feedback(run_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_tenant_created ON review_feedback(tenant_id, created_at DESC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_user_created ON review_feedback(submitted_by_user_id, created_at DESC)`)
+	// BOOP-290a: GIN on the JSONB feedback columns — the
+	// finding-level rollups unpack finding_pks per row.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_pks ON review_feedback USING gin(finding_pks)`)
 	return m.migrationError()
 }
 
 // migrateV14 (BOOP-272) creates the tracked_prs table.
 // See the v14 block in applyMigrations for the column-by-
 // column rationale.
-func migrateV14(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v14")
+func migrateV14(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v14")
 	m.createTable(`CREATE TABLE IF NOT EXISTS tracked_prs (
 			tenant_id          TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
 			owner              TEXT NOT NULL,
 			repo               TEXT NOT NULL,
-			pr_number          INTEGER NOT NULL,
+			pr_number          BIGINT NOT NULL,
 			head_sha           TEXT,
 			base_sha           TEXT,
 			author_login       TEXT,
-			author_user_id     INTEGER,
+			author_user_id     BIGINT,
 			title              TEXT,
 			state              TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
-			last_seen_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 			last_review_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
 			review_status      TEXT NOT NULL DEFAULT 'none' CHECK (review_status IN ('none', 'in_flight', 'reviewed', 'skipped', 'failed')),
 			PRIMARY KEY (tenant_id, owner, repo, pr_number)
@@ -1588,9 +1573,9 @@ func migrateV14(ctx context.Context, db *sql.DB) error {
 // indexed for the (tenant_id, triggered_by_user_id,
 // last_seen_at DESC) lookup the BOOP-274c on-demand review
 // POST + the BOOP-274a runs-list "triggered_by" filter run.
-func migrateV15(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v15")
-	m.addColumn("tracked_prs", "triggered_by_user_id", "INTEGER")
+func migrateV15(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v15")
+	m.addColumn("tracked_prs", "triggered_by_user_id", "BIGINT")
 	m.addColumn("tracked_prs", "triggered_by_login", "TEXT")
 	// The "triggered_by" filter joins on
 	// (tenant_id, triggered_by_user_id, last_seen_at DESC).
@@ -1604,13 +1589,13 @@ func migrateV15(ctx context.Context, db *sql.DB) error {
 // migrateV16 (BOOP-279) creates the platform_admins table.
 // See the v16 block in applyMigrations for the column-by-
 // column rationale.
-func migrateV16(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v16")
+func migrateV16(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v16")
 	m.createTable(`CREATE TABLE IF NOT EXISTS platform_admins (
 			oidc_sub     TEXT PRIMARY KEY,
 			email        TEXT NOT NULL DEFAULT '',
 			display_name TEXT NOT NULL DEFAULT '',
-			added_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 			added_by     TEXT NOT NULL DEFAULT ''
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_platform_admins_email ON platform_admins(email)`)
@@ -1620,8 +1605,8 @@ func migrateV16(ctx context.Context, db *sql.DB) error {
 // migrateV17 (BOOP-286) adds the offboarding stamp to the
 // tenants table. See the v17 block in applyMigrations for
 // the rationale.
-func migrateV17(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v17")
+func migrateV17(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v17")
 	m.addColumn("tenants", "offboarded_at", "TEXT")
 	m.addColumn("tenants", "offboarded_by", "TEXT NOT NULL DEFAULT ''")
 	return m.migrationError()
@@ -1630,49 +1615,110 @@ func migrateV17(ctx context.Context, db *sql.DB) error {
 // readUserVersion returns the current PRAGMA user_version, or 0
 // if the database is fresh. PRAGMA user_version is a 32-bit
 // signed integer in SQLite; the driver returns it as int64.
-func readUserVersion(ctx context.Context, db *sql.DB) (int, error) {
-	var v int64
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
-		return 0, err
+// applyBlock runs one migration step inside its own
+// transaction (290j). The pg_advisory_xact_lock serializes
+// two receivers racing at startup; the lock auto-releases
+// at commit. The double-check inside the lock keeps a
+// second process from re-applying a version the first one
+// just committed (readUserVersion ran outside the lock).
+func applyBlock(ctx context.Context, db *sql.DB, version int, name string, fn func(context.Context, *sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
 	}
-	return int(v), nil
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationAdvisoryLockKey); err != nil {
+		return fmt.Errorf("advisory lock: %w", err)
+	}
+	var applied int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(version), 0) FROM `+migrationHistoryTable).Scan(&applied); err != nil {
+		return fmt.Errorf("re-read version: %w", err)
+	}
+	if applied >= version {
+		return nil // another process got there first
+	}
+	if err := fn(ctx, tx); err != nil {
+		return err
+	}
+	if err := writeUserVersion(ctx, tx, version, name); err != nil {
+		return fmt.Errorf("record version: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
 }
 
-// writeUserVersion sets PRAGMA user_version. Wrapped in a
-// transaction so the version bump is atomic with the migration
-// block that just succeeded — a partial block that crashes
-// before the version bump retries on next Open; a partial block
-// that crashes after the bump is treated as already applied.
-func writeUserVersion(ctx context.Context, db *sql.DB, v int) error {
-	_, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", v))
+// migrationHistoryTable is the Postgres replacement for
+// SQLite's PRAGMA user_version (290j): one row per applied
+// migration with the version, name, and timestamp. The
+// advisory lock below guards concurrent runners; the table
+// itself is the durable record.
+const migrationHistoryTable = "schema_migrations"
+
+// migrationAdvisoryLockKey is the bigint key for
+// pg_advisory_xact_lock. Any stable 63-bit constant works —
+// two receivers racing at startup serialize on it; the lock
+// auto-releases at transaction commit.
+const migrationAdvisoryLockKey int64 = 0x626f6f706d696700 // "boopmig"
+
+func readUserVersion(ctx context.Context, db *sql.DB) (int, error) {
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+migrationHistoryTable+` (
+			version    BIGINT PRIMARY KEY,
+			name       TEXT NOT NULL DEFAULT '',
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`); err != nil {
+		return 0, fmt.Errorf("ensure %s: %w", migrationHistoryTable, err)
+	}
+	var v sql.NullInt64
+	if err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(version), 0) FROM `+migrationHistoryTable).Scan(&v); err != nil {
+		return 0, err
+	}
+	return int(v.Int64), nil
+}
+
+// writeUserVersion records the migration in
+// schema_migrations inside the advisory-locked transaction.
+// Atomicity contract (carried over from the PRAGMA runner):
+// the version row lands in the same transaction as the
+// migration block, so a crashed block retries cleanly and a
+// crash after the bump is treated as already applied. The
+// caller (applyMigrations) opens the transaction; here we
+// only write within it.
+func writeUserVersion(ctx context.Context, tx *sql.Tx, v int, name string) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO `+migrationHistoryTable+` (version, name) VALUES ($1, $2)
+		 ON CONFLICT (version) DO NOTHING`, v, name)
 	return err
 }
 
 // migrateV18 (BOOP-287) creates the feature_flags table.
 // See the v18 block in applyMigrations for the column-by-
 // column rationale.
-func migrateV18(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v18")
+func migrateV18(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v18")
 	m.createTable(`CREATE TABLE IF NOT EXISTS feature_flags (
 			tenant_id    TEXT NOT NULL,
 			flag_key     TEXT NOT NULL,
-			enabled      INTEGER NOT NULL DEFAULT 0,
-			rollout_pct  INTEGER NOT NULL DEFAULT 100,
-			updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			enabled      BIGINT NOT NULL DEFAULT 0,
+			rollout_pct  BIGINT NOT NULL DEFAULT 100,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 			PRIMARY KEY (tenant_id, flag_key)
 		)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_feature_flags_tenant ON feature_flags(tenant_id)`)
 	return m.migrationError()
 }
 
-func migrateV19(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v19")
+func migrateV19(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v19")
 	m.createTable(`CREATE TABLE IF NOT EXISTS tenant_secrets (
 		tenant_id   TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
 		kind        TEXT NOT NULL,
-		enc         BLOB NOT NULL,
+		enc         BYTEA NOT NULL,
 		fingerprint TEXT NOT NULL,
-		rotated_at  TEXT NOT NULL,
+		rotated_at TIMESTAMPTZ NOT NULL,
 		updated_by  TEXT NOT NULL,
 		PRIMARY KEY (tenant_id, kind)
 	)`)
@@ -1683,9 +1729,9 @@ func migrateV19(ctx context.Context, db *sql.DB) error {
 // and backfills the well-known CLI client id for every
 // existing tenant so the loopback login works without a
 // re-onboarding pass.
-func migrateV20(ctx context.Context, db *sql.DB) error {
-	m := newMigration(ctx, db, "migration v20")
-	m.addColumn("tenants", "allowed_cli_client_ids", "TEXT NOT NULL DEFAULT '[]'")
-	m.exec(`UPDATE tenants SET allowed_cli_client_ids = '["boop-cli"]' WHERE allowed_cli_client_ids = '[]'`)
+func migrateV20(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v20")
+	m.addColumn("tenants", "allowed_cli_client_ids", "JSONB NOT NULL DEFAULT '[]'::jsonb")
+	m.exec(`UPDATE tenants SET allowed_cli_client_ids = '["boop-cli"]'::jsonb WHERE allowed_cli_client_ids = '[]'::jsonb`)
 	return m.migrationError()
 }

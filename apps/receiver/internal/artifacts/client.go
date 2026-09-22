@@ -36,12 +36,12 @@ import (
 // surfaces the misconfiguration as a 503 to the
 // dashboard rather than a panic at handler time.
 type Config struct {
-	Endpoint      string
-	AccessKey     string
-	SecretKey     string
-	Bucket        string
-	UseSSL        bool
-	Region        string
+	Endpoint  string
+	AccessKey string
+	SecretKey string
+	Bucket    string
+	UseSSL    bool
+	Region    string
 }
 
 // Client is the process-wide RustFS handle. The struct
@@ -59,9 +59,9 @@ type Config struct {
 type Client struct {
 	cfg Config
 
-	mu sync.Mutex
+	mu    sync.Mutex
 	inner *minio.Client
-	err  error
+	err   error
 }
 
 // NewFromConfig returns a configured Client. The

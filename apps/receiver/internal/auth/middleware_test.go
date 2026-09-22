@@ -10,12 +10,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newMiddlewareFixture builds a Handler whose session
@@ -287,10 +287,7 @@ func TestLogout_PostOnly(t *testing.T) {
 func newRBACFixture(t *testing.T) (*Handler, *SessionManager, *store.Store) {
 	t.Helper()
 	h, sessions, _ := newMiddlewareFixture(t)
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	h.cfg.Store = st
 	ctx := context.Background()
