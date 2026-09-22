@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { validateSetupManifestYAML, type SetupIssue } from "@/lib/setup-manifest";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
@@ -61,7 +61,8 @@ test:
       - deps
 `;
 
-export default function SetupSettingsPage({ params }: { params: { slug: string } }) {
+export default function SetupSettingsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [text, setText] = useState(DEFAULT_YAML);
   const [issues, setIssues] = useState<SetupIssue[]>([]);

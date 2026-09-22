@@ -9,11 +9,12 @@ import { AuditTable } from "./audit-table";
 
 export const dynamic = "force-dynamic";
 
-export default async function AuditPage({
-  searchParams,
-}: {
-  searchParams?: { actor?: string; action?: string; target?: string };
-}) {
+export default async function AuditPage(
+  props: {
+    searchParams?: Promise<{ actor?: string; action?: string; target?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const sp = searchParams ?? {};
   const params = new URLSearchParams();
   if (sp.actor) params.set("actor", sp.actor);
@@ -23,7 +24,7 @@ export default async function AuditPage({
   let data: PlatformAuditResponse | null = null;
   let error: string | null = null;
   try {
-    data = await adminApi().adminAudit(params.toString());
+    data = await (await adminApi()).adminAudit(params.toString());
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
   }

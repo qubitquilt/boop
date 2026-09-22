@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import type { TenantMember } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
@@ -39,7 +39,8 @@ const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)" }
 const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.85rem" };
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.85rem" };
 
-export default function MembersSettingsPage({ params }: { params: { slug: string } }) {
+export default function MembersSettingsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [members, setMembers] = useState<TenantMember[]>([]);
   const [login, setLogin] = useState("");

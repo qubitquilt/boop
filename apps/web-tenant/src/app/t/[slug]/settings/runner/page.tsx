@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { runnerImageSchema, runnerResourcesSchema, type RunnerImageDoc, type RunnerResourcesDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
@@ -36,7 +36,8 @@ const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.85rem" };
 const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.8rem" };
 
-export default function RunnerSettingsPage({ params }: { params: { slug: string } }) {
+export default function RunnerSettingsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [image, setImage] = useState<RunnerImageDoc>({});
   const [resources, setResources] = useState<RunnerResourcesDoc>({});

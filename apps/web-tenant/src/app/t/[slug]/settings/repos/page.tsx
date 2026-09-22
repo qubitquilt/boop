@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import type { TenantRepo } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
@@ -55,7 +55,8 @@ function StateBadge({ state }: { state: string }) {
   return <span style={muted}>● {state}</span>;
 }
 
-export default function ReposSettingsPage({ params }: { params: { slug: string } }) {
+export default function ReposSettingsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [repos, setRepos] = useState<TenantRepo[]>([]);
   const [owner, setOwner] = useState("");

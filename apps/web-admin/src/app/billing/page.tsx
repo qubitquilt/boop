@@ -15,7 +15,7 @@ export default async function BillingPage() {
   let data: BillingResponse | null = null;
   let error: string | null = null;
   try {
-    data = await adminApi().adminBilling();
+    data = await (await adminApi()).adminBilling();
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
   }

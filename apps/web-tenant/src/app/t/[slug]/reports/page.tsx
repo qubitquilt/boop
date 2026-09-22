@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import { BarSeriesChart, TimeSeriesChart, TimeRangePicker } from "@boop/ui";
 import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
@@ -168,7 +168,8 @@ function DimensionCard({ slug, dim, range }: { slug: string; dim: Dimension; ran
   );
 }
 
-export default function TenantReportsPage({ params }: { params: { slug: string } }) {
+export default function TenantReportsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [dim, setDim] = useState<Dimension>("by-model");
   const [range, setRange] = useState(() => ({
