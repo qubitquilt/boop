@@ -1,33 +1,39 @@
 # Landing page
 
-> `booppr.com/` — the whole public site for now. One page, nine
-> sections, one job: get a team lead to click **Get Boop**. All copy
-> below is the draft to build against. It follows the
+> `booppr.com/` — the whole public site for now. One page, one job:
+> get a team lead to click **Get Boop**. All copy below is the draft
+> to build against. It follows the
 > [voice rules](./styleguide.md#2-voice-on-the-web-surface).
+>
+> Revision 2 applies the [design direction](./styleguide.md#0-design-direction-consolidated):
+> Macroscope's light editorial flow, Qodo's mascot, CodeRabbit's
+> numbered sections. A working HTML version lives in
+> [`prototypes/landing.html`](./prototypes/landing.html).
 
 ## Page at a glance
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│ NAV          🐾 BoopPr      How it works  Pricing  Docs  │
-│                                     Sign in   [Get Boop] │
+│ NAV          [pug] BoopPr   How it works  Pricing  Docs  │
+│                                    Sign in   [Get Boop]  │
 ├──────────────────────────────────────────────────────────┤
-│ HERO                                                     │
-│   A loyal little pug who reviews your pull requests.     │
-│   subline                                    [Get Boop]  │
-│   [─── real Boop review summary, rendered ───]           │
+│ HERO (soft wash, mascot sitting right)                   │
+│   eyebrow: AI PR REVIEW                                  │
+│   A loyal little pug who                                 │
+│   reviews your pull requests.          (accent line)     │
+│   subline                    [Get Boop] [sample review]  │
 ├──────────────────────────────────────────────────────────┤
-│ HOW IT WORKS        1 Install   2 Open a PR   3 Read     │
+│ ARTIFACT CAROUSEL                                        │
+│   01 Summary   02 Inline     03 Tiers    04 Re-review    │
+│   [─── real product UI per tab ───]                      │
 ├──────────────────────────────────────────────────────────┤
-│ WHAT A REVIEW GETS YOU     tiers table + inline sample   │
+│ 01 HOW IT WORKS       Install · Open a PR · Read         │
+│ 02 WHAT YOU GET       tiers table + inline sample        │
+│ 03 WHAT BOOP WON'T DO the honesty list                   │
+│ 04 PRICING            Solo · Power Solo · Team · Ent.    │
+│ 05 FAQ                five questions                     │
 ├──────────────────────────────────────────────────────────┤
-│ WHAT BOOP WILL NOT DO      the honesty list              │
-├──────────────────────────────────────────────────────────┤
-│ PRICING                  Solo · Power Solo · Team · Ent. │
-├──────────────────────────────────────────────────────────┤
-│ FAQ                      five questions                  │
-├──────────────────────────────────────────────────────────┤
-│ FINAL CTA                Get Boop. He is a good boy.     │
+│ FINAL CTA         Get Boop on your next PR. (mascot wag) │
 ├──────────────────────────────────────────────────────────┤
 │ FOOTER                                                   │
 └──────────────────────────────────────────────────────────┘
@@ -37,161 +43,108 @@
 
 Fixed top, `bg` paper, 1px `line` bottom border on scroll. 64px tall.
 
-- Left: `🐾 BoopPr` wordmark (h3 weight, links to `/`).
-- Center-right links (`small`): **How it works** (anchor), **Pricing**
-  (anchor), **Docs** (→ repo docs).
-- Right: **Sign in** (ghost button → `app.booppr.com/login`) and
-  **Get Boop** (primary button → `/signup`).
+- Left: mascot face (32px) + **BoopPr** wordmark, links to `/`.
+- Center-right links (`small`): **How it works**, **Pricing**,
+  **Docs** (→ repo docs).
+- Right: **Sign in** (ghost) and **Get Boop** (dark pill — the
+  Macroscope nav button, `ink` filled, not `accent`; accent is saved
+  for in-page CTAs).
 - Mobile: links collapse into a menu button. The two buttons stay.
 
 ## Section 2 — Hero
 
-Two-column at ≥1024px (copy left, artifact right), stacked below.
+Editorial flow: headline left/single-column up to 60ch, mascot
+sitting on the right at ≥1024px, wash behind everything.
 
-**Copy:**
+- **Background:** `bg-sunken` wash (warm cream) with a fine noise
+  texture (SVG turbulence, 4% opacity) — Macroscope's airy treatment
+  in our palette. No illustration except the mascot.
+- **Eyebrow:** `AI PR REVIEW` — micro-label in mono, uppercase,
+  tracking wide, `ink-soft`. Qodo's label discipline.
+- **Headline:** two-tone lock (Qodo's second-line-in-accent pattern):
 
-> # A loyal little pug who reviews your pull requests.
->
-> Boop reads every PR, posts the findings as line comments, and sums
-> up what matters in one review. Your human reviewers start where
-> Boop leaves off.
->
-> **[ Get Boop ]** 　[ Read a sample review ↓ ]
+  > A loyal little pug who
+  > reviews your pull requests.
 
-- H1 is the tagline, `display` size, 60ch measure. No period change,
-  this is the brand line.
-- Subline: two sentences, both under 20 words (voice rule).
-- Primary CTA → `/signup`. Secondary is an anchor jump to §4.
+  line 1 in `ink`, line 2 in `accent`. `display` size.
+- **Subline** (unchanged from rev 1): "Boop reads every PR, posts the
+  findings as line comments, and sums up what matters in one review.
+  Your human reviewers start where Boop leaves off."
+- **CTAs:** `Get Boop` (dark pill) + `Read a sample review ↓` (white
+  pill, `line` border → §artifact).
+- **Mascot:** Boop sitting, 240px, flat line-art per
+  [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug).
+  Below 1024px the mascot drops to 96px above the headline; below
+  640px it is gone (the wordmark carries it).
 
-**Artifact:** a real Boop summary comment rendered by
-`<ReviewSummary>` inside a GitHub-chrome frame (file header bar,
-avatar `BoopPr[bot]`, reaction row). Use a real run from the
-`qubitquilt/boop` repo — pick one with 1 Blocking + 1 Follow-up + 1
-Optional so the tiers show. The artifact is captioned:
+## Section 3 — Artifact carousel (the proof)
 
-> <sub>An actual Boop review. Nothing staged.</sub>
+CodeRabbit's numbered carousel, our content. A bordered card (10
+radius, one elevation) that fills the width below the hero:
 
-No other decoration. No gradient, no illustration, no screenshot of
-a dashboard.
+- **Tabs:** `01 Summary` · `02 Inline` · `03 Tiers` · `04 Re-review` —
+  mono uppercase labels, active tab gets the `accent` underline.
+- **01 Summary:** a real `## 🐾 Boop's review` summary comment
+  (TL;DR + findings table + "What this PR does well"), rendered by
+  `<ReviewSummary>` in GitHub chrome.
+- **02 Inline:** a rendered inline comment on a diff fragment —
+  red/green rows, Boop's plain 2-sentence comment pinned under an
+  added line, `BoopPr[bot]` avatar.
+- **03 Tiers:** the tier table from §02 below, with the caption
+  "Every finding gets a stable ID."
+- **04 Re-review:** the `@BoopPr review` trigger comment and the
+  👀 → 🎉 reaction sequence, showing re-review costs nothing.
 
-## Section 3 — How it works
+Caption under the card: `An actual Boop review. Nothing staged.`
+Tabs auto-advance every 6s and pause on hover/focus; manual tab
+clicks stop auto-advance (CodeRabbit's interaction, plus
+`prefers-reduced-motion` disables it outright).
 
-Three cards across, numbered, one action each:
+## Section 4 — 01 · How it works
 
-> ### 1. Install the app
-> Your org gets its own BoopPr GitHub App. Pick the repos. Two
-> minutes.
->
-> ### 2. Open a PR
-> Boop posts a 🐾 status comment and starts reading. A review lands
-> in one to three minutes.
->
-> ### 3. Read the findings
-> One summary with a findings table. Up to eight inline comments
-> pinned to the diff. Fix, discuss, or ignore with a reason.
+Section eyebrow `01 · HOW IT WORKS`, then three numbered cards
+across (copy unchanged from rev 1):
 
-Below the cards, one line of `small` text:
+> ### 1. Install the app — Your org gets its own BoopPr GitHub App.
+> ### 2. Open a PR — Boop posts a 🐾 status comment and starts reading.
+> ### 3. Read the findings — one summary, up to eight inline comments.
 
-> Re-review on demand: comment `@BoopPr review` on any PR. Boop
-> re-reads only what changed since his last pass.
+Plus the re-review footnote line.
 
-## Section 4 — What a review gets you
+## Section 5 — 02 · What a review gets you
 
-Left: the tier table. Right: one inline-comment sample, rendered in
-GitHub diff chrome (red/green rows, Boop's comment pinned under an
-added line).
+Eyebrow `02 · WHAT BOOP SURFACES`. Left, the tier table; right, the
+inline-comment sample (copy unchanged from rev 1). The tier dots are
+the only color in the section.
 
-> ### Every finding, labeled
->
-> | Tier | What it means | Your move |
-> |---|---|---|
-> | 🔴 Blocking | A real bug, a silent failure, a missing test for a real failure mode. | Fix before merge. |
-> | 🟡 Follow-up | Worth addressing soon. | Merge is fine; file a ticket. |
-> | 🟢 Optional | Naming, cleanup, small improvements. | Take it or leave it. |
->
-> Every finding gets a stable ID — `B1`, `F1`, `O1`. Write
-> `fix B1` in a commit message and trace it back.
+## Section 6 — 03 · What Boop will not do
 
-Caption under the inline sample:
+Eyebrow `03 · THE HONEST LIST`. Two-column list, copy unchanged from
+rev 1. This stays the conversion lever for senior engineers — above
+pricing on purpose.
 
-> <sub>Inline comments stay plain. No emoji, no formula, one idea per
-> sentence.</sub>
+## Section 7 — 04 · Pricing
 
-## Section 5 — What Boop will not do
+Eyebrow `04 · PRICING`. Four cards in bordered grid (copy and ladder
+unchanged from rev 1). Team carries the `accent-soft`
+`Most teams pick this` badge. Cards are flat — no mascot, per the
+usage cap.
 
-The honesty section. Two-column list, `h2` reads:
+## Section 8 — 05 · FAQ
 
-> ## What Boop will not do
+Eyebrow `05 · QUESTIONS`. Five accordion items (copy unchanged from
+rev 1).
 
-> - **Write the fix.** Findings carry a suggested approach. The patch
->   is yours — you have context Boop does not.
-> - **Comment on every line.** Eight findings per review, max. Noise
->   erodes trust.
-> - **Approve or block the PR.** Boop posts a review. Humans decide.
-> - **Run your tests or check CI.** Boop reads the diff. Merge
->   readiness is a code-review signal, nothing more.
-> - **Overclaim.** "Probably re-introduces the same bug shape" — never
->   "definitely will break."
+## Section 9 — Final CTA
 
-This section is the conversion lever for senior engineers. It goes
-above pricing on purpose.
+Centered `bg-sunken` band: headline **Get Boop on your next PR.**
+(dark pill `Get Boop`), with the mascot's wag pose at 96px sitting on
+the band's top edge — one flourish, per the usage cap. Footnote:
+`Five minutes to install. First review on your next PR. 🐾`
 
-## Section 6 — Pricing
+## Section 10 — Footer
 
-Four cards, prices from [docs/pricing.md](../pricing.md). Footnote
-under the grid, `small` + `ink-faint`:
-
-> <sub>Draft pricing. The daily cap is a burst ceiling, not an
-> allowance — most teams review far under it.</sub>
-
-| | **Solo** | **Power Solo** | **Team** | **Enterprise** |
-|---|---|---|---|---|
-| Price | **$15/mo** | **$100/mo** | **$400/mo** | custom |
-| Reviews / day | 5 | 50 | 200 | custom |
-| Storage per repo | 1 GB | 30 GB | 100 GB shared | custom |
-| Review priority | standard | faster | faster | fastest |
-| Multi-user dashboard | — | — | ✓ | ✓ |
-| | [Start solo] | [Start shipping] | [Start as a team] | [Talk to us] |
-
-- **Team** carries a `Most teams pick this` badge in `accent-soft`.
-- Every card CTA goes to `/signup?plan=<tier>`; Enterprise opens a
-  mailto until a contact form exists.
-- `/pricing` (the detail page) is out of scope for launch; the nav
-  anchor scrolls here.
-
-## Section 7 — FAQ
-
-Five items, accordion, closed by default:
-
-1. **Does Boop write code?** No. Boop reviews. You keep the pen.
-2. **What does Boop do with my code?** Each PR is cloned into a
-   one-shot runner, reviewed, and discarded per your plan's storage
-   policy. Code never trains a model.
-3. **Which languages?** Any language a human can review. The expert
-   catalog covers 28 lenses, from code quality to security.
-4. **Can I tune the reviews?** Yes. Persona, per-stage models, lenses,
-   and budgets are all per-tenant settings.
-5. **How do I cancel?** One button in billing. Your GitHub App is
-   removed, your data is deleted on schedule.
-
-## Section 8 — Final CTA
-
-Centered, `bg-sunken` band:
-
-> ## Get Boop on your next PR.
->
-> [ Get Boop ]
->
-> <sub>Five minutes to install. First review on your next PR. 🐾</sub>
-
-## Section 9 — Footer
-
-Two lines, `small`, `ink-soft`:
-
-- Line 1: **BoopPr** · Docs · Pricing · Sign in · GitHub (repo link)
-- Line 2: `© 2026 Qubitquilt` · Terms · Privacy · Status
-  (Terms/Privacy are stub pages until legal drafts them; Status links
-  to the status page when it exists.)
+Unchanged from rev 1.
 
 ## Responsive behavior
 

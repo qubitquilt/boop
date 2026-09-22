@@ -51,6 +51,11 @@ is where customers live. The admin app is where we run the platform.
 4. [tenant-app.md](./tenant-app.md) — the tenant-facing app, page by
    page.
 5. [admin-app.md](./admin-app.md) — the super-admin app, page by page.
+6. [mascot-prompts.md](./mascot-prompts.md) — generation prompts for
+   Boop in every state, with the consistency workflow.
+7. [prototypes/](./prototypes/README.md) — static HTML builds of the
+   landing page, tenant home, and run detail, plus `boop.css`, the
+   tokens as real CSS.
 
 ## Site map
 

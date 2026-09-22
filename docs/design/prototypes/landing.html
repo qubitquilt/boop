@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BoopPr — a loyal little pug who reviews your pull requests</title>
+<meta name="description" content="Boop reads every PR, posts the findings as line comments, and sums up what matters in one review.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&family=JetBrains+Mono:wght@400;500;650&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="boop.css">
+</head>
+<body>
+
+<!-- ============ NAV ============ -->
+<header class="nav">
+  <div class="nav-inner">
+    <a class="wordmark" href="#">
+      <img class="mark" src="../assets/boop-pr.png" alt="Boop, the pug">
+      BoopPr
+    </a>
+    <nav class="nav-links">
+      <a href="#how">How it works</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#">Docs</a>
+      <a href="#">Sign in</a>
+      <a class="btn btn-dark btn-sm" href="#cta">Get Boop</a>
+    </nav>
+  </div>
+</header>
+
+<!-- ============ HERO ============ -->
+<section class="hero">
+  <div class="hero-inner">
+    <div>
+      <div class="eyebrow">AI PR Review</div>
+      <h1>
+        <span>A loyal little pug who</span>
+        <span class="accent-line">reviews your pull requests.</span>
+      </h1>
+      <p class="sub">
+        Boop reads every PR, posts the findings as line comments, and sums
+        up what matters in one review. Your human reviewers start where
+        Boop leaves off.
+      </p>
+      <div class="hero-ctas">
+        <a class="btn btn-dark" href="#cta">Get Boop</a>
+        <a class="btn btn-white" href="#artifact">Read a sample review ↓</a>
+      </div>
+    </div>
+    <div class="hero-mascot">
+      <img class="mascot-img" src="../assets/boop-pr.png" alt="Boop, the pug, holding a PR check">
+    </div>
+  </div>
+</section>
+
+<!-- ============ ARTIFACT CAROUSEL ============ -->
+<section class="block" id="artifact">
+  <div class="wrap">
+    <div class="eyebrow">The proof</div>
+    <h2>What lands on your PR</h2>
+    <p class="lead">Real output, rendered the way your team reads it.</p>
+
+    <div class="card carousel">
+      <div class="carousel-tabs" role="tablist">
+        <button class="carousel-tab" role="tab" aria-selected="true" data-panel="p1"><span class="num">01</span>Summary</button>
+        <button class="carousel-tab" role="tab" aria-selected="false" data-panel="p2"><span class="num">02</span>Inline</button>
+        <button class="carousel-tab" role="tab" aria-selected="false" data-panel="p3"><span class="num">03</span>Tiers</button>
+        <button class="carousel-tab" role="tab" aria-selected="false" data-panel="p4"><span class="num">04</span>Re-review</button>
+      </div>
+
+      <!-- 01 Summary -->
+      <div class="carousel-panel" id="p1" role="tabpanel">
+        <div class="gh">
+          <div class="gh-head"><span class="avatar"></span><b>BoopPr</b><span>[bot]</span> commented · review #1</div>
+          <div class="gh-body">
+            <div class="review-h">🐾 Boop's review</div>
+            <div class="review-sec">TL;DR</div>
+            <p>Sniff sniff... This PR consolidates session-expiry checks into one helper and deletes the deprecated path. Ready with minor changes — one unit mismatch worth a look.</p>
+            <div class="review-sec">Findings</div>
+            <table>
+              <tr><th>ID</th><th>Tier</th><th>File : Line</th><th>Summary</th></tr>
+              <tr><td><code>B1</code></td><td>🔴 Blocking</td><td><code>src/session.ts:42</code></td><td>Expiry compared in ms, stored in seconds</td></tr>
+              <tr><td><code>F1</code></td><td>🟡 Follow-up</td><td><code>src/session.ts:88</code></td><td>New helper lacks a clock-skew test</td></tr>
+              <tr><td><code>O1</code></td><td>🟢 Optional</td><td><code>src/auth.ts:14</code></td><td><code>exp</code> → <code>expiresAt</code> for clarity</td></tr>
+            </table>
+            <div class="review-sec">What this PR does well</div>
+            <p>Paw-sitively good work. The consolidation removes two duplicated checks, and the deprecated path is fully deleted — not left as a fallback.</p>
+            <p style="margin-top:10px"><b>Approving</b> · <em>*wags tail*</em></p>
+            <p style="margin-top:12px;color:var(--ink-faint);font-size:11px">Posted by BoopPr · PR <code>a1b2c3d</code> · good boy powered</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 02 Inline -->
+      <div class="carousel-panel" id="p2" role="tabpanel" hidden>
+        <div class="diff">
+          <div class="row ctx">@@ -42,2 +42,3 @@ export async function createSession</div>
+          <div class="row del">− return issueSession(payload.userId);</div>
+          <div class="row add">+ if (payload.expiresAt <= Date.now()) return null;</div>
+          <div class="row add">+ return issueSession(payload.userId);</div>
+          <div class="diff-comment">
+            <div class="who"><b>BoopPr</b> [bot]</div>
+            <p><code>expiresAt</code> arrives in seconds; <code>Date.now()</code> returns milliseconds. Every session expires at once. Compare like units before the session is issued.</p>
+          </div>
+        </div>
+        <p class="caption">Inline comments stay plain. No emoji, no formula, one idea per sentence.</p>
+      </div>
+
+      <!-- 03 Tiers -->
+      <div class="carousel-panel" id="p3" role="tabpanel" hidden>
+        <table class="table">
+          <tr><th>Tier</th><th>What it means</th><th>Your move</th></tr>
+          <tr><td><span class="tier blocking">Blocking</span></td><td>A real bug, a silent failure, a missing test for a real failure mode.</td><td>Fix before merge.</td></tr>
+          <tr><td><span class="tier followup">Follow-up</span></td><td>Worth addressing soon.</td><td>Merge is fine; file a ticket.</td></tr>
+          <tr><td><span class="tier optional">Optional</span></td><td>Naming, cleanup, small improvements.</td><td>Take it or leave it.</td></tr>
+        </table>
+        <p class="caption">Every finding gets a stable ID — B1, F1, O1. Write <code>fix B1</code> in a commit message and trace it back.</p>
+      </div>
+
+      <!-- 04 Re-review -->
+      <div class="carousel-panel" id="p4" role="tabpanel" hidden>
+        <div class="gh">
+          <div class="gh-head"><span class="avatar"></span><b>you</b> commented</div>
+          <div class="gh-body" style="font-family:var(--font-mono)">@BoopPr review &nbsp;·&nbsp; 👀 → 🎉</div>
+        </div>
+        <p class="caption">Comment <code>@BoopPr review</code> on any PR. Boop re-reads only what changed since his last pass — and reacts when he is done. One reaction change, one notification.</p>
+      </div>
+    </div>
+    <p class="caption">An actual Boop review. Nothing staged.</p>
+  </div>
+</section>
+
+<!-- ============ 01 HOW IT WORKS ============ -->
+<section class="block" id="how">
+  <div class="wrap">
+    <div class="eyebrow">01 · How it works</div>
+    <h2>Three steps. No manual.</h2>
+    <p class="lead">Install, open a PR, read the findings.</p>
+    <div class="cols-3">
+      <div class="card card-pad step">
+        <div class="step-num">1</div>
+        <h3>Install the app</h3>
+        <p>Your org gets its own BoopPr GitHub App. Pick the repos. Two minutes.</p>
+      </div>
+      <div class="card card-pad step">
+        <div class="step-num">2</div>
+        <h3>Open a PR</h3>
+        <p>Boop posts a 🐾 status comment and starts reading. A review lands in one to three minutes.</p>
+      </div>
+      <div class="card card-pad step">
+        <div class="step-num">3</div>
+        <h3>Read the findings</h3>
+        <p>One summary with a findings table. Up to eight inline comments pinned to the diff. Fix, discuss, or ignore with a reason.</p>
+      </div>
+    </div>
+    <p class="caption">Re-review on demand: comment <code>@BoopPr review</code> on any PR. Boop re-reads only what changed since his last pass.</p>
+  </div>
+</section>
+
+<!-- ============ 02 WHAT YOU GET ============ -->
+<section class="block">
+  <div class="wrap">
+    <div class="eyebrow">02 · What Boop surfaces</div>
+    <h2>Every finding, labeled</h2>
+    <p class="lead">Three tiers. The author decides what each is worth.</p>
+    <div class="split">
+      <div class="card card-pad">
+        <table class="table">
+          <tr><th>Tier</th><th>What it means</th><th>Your move</th></tr>
+          <tr><td><span class="tier blocking">Blocking</span></td><td>A real bug, a silent failure, a missing test for a real failure mode.</td><td>Fix before merge.</td></tr>
+          <tr><td><span class="tier followup">Follow-up</span></td><td>Worth addressing soon.</td><td>Merge is fine; file a ticket.</td></tr>
+          <tr><td><span class="tier optional">Optional</span></td><td>Naming, cleanup, small improvements.</td><td>Take it or leave it.</td></tr>
+        </table>
+        <p class="caption">Every finding gets a stable ID — <code>B1</code>, <code>F1</code>, <code>O1</code>.</p>
+      </div>
+      <div class="diff">
+        <div class="row ctx">@@ -42,2 +42,3 @@ export async function createSession</div>
+        <div class="row del">− return issueSession(payload.userId);</div>
+        <div class="row add">+ if (payload.expiresAt <= Date.now()) return null;</div>
+        <div class="row add">+ return issueSession(payload.userId);</div>
+        <div class="diff-comment">
+          <div class="who"><b>BoopPr</b> [bot]</div>
+          <p><code>expiresAt</code> arrives in seconds; <code>Date.now()</code> returns milliseconds. Every session expires at once. Compare like units.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 03 HONEST LIST ============ -->
+<section class="block">
+  <div class="wrap">
+    <div class="eyebrow">03 · The honest list</div>
+    <h2>What Boop will not do</h2>
+    <p class="lead">Promises that are specific get kept.</p>
+    <div class="never">
+      <div class="item"><span><b>Write the fix.</b> Findings carry a suggested approach. The patch is yours — you have context Boop does not.</span></div>
+      <div class="item"><span><b>Comment on every line.</b> Eight findings per review, max. Noise erodes trust.</span></div>
+      <div class="item"><span><b>Approve or block the PR.</b> Boop posts a review. Humans decide.</span></div>
+      <div class="item"><span><b>Run your tests or check CI.</b> Boop reads the diff. Merge readiness is a code-review signal, nothing more.</span></div>
+      <div class="item"><span><b>Overclaim.</b> "Probably re-introduces the same bug shape" — never "definitely will break."</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 04 PRICING ============ -->
+<section class="block" id="pricing">
+  <div class="wrap">
+    <div class="eyebrow">04 · Pricing</div>
+    <h2>Pick how much Boop works</h2>
+    <p class="lead">Draft pricing. The daily cap is a burst ceiling, not an allowance — most teams review far under it.</p>
+    <div class="price-grid">
+      <div class="card price">
+        <div class="plan">Solo</div>
+        <div class="amount">$15<small>/mo</small></div>
+        <ul>
+          <li>5 reviews a day</li>
+          <li>1 GB storage per repo</li>
+          <li>One seat</li>
+        </ul>
+        <a class="btn btn-white btn-sm" href="#">Start solo</a>
+      </div>
+      <div class="card price">
+        <div class="plan">Power Solo</div>
+        <div class="amount">$100<small>/mo</small></div>
+        <ul>
+          <li>50 reviews a day</li>
+          <li>30 GB storage per repo</li>
+          <li>Queue priority</li>
+        </ul>
+        <a class="btn btn-white btn-sm" href="#">Start shipping</a>
+      </div>
+      <div class="card price">
+        <div class="badge-note">Most teams pick this</div>
+        <div class="plan">Team</div>
+        <div class="amount">$400<small>/mo</small></div>
+        <ul>
+          <li>200 reviews a day</li>
+          <li>100 GB shared storage</li>
+          <li>Multi-user dashboard</li>
+        </ul>
+        <a class="btn btn-dark btn-sm" href="#">Start as a team</a>
+      </div>
+      <div class="card price">
+        <div class="plan">Enterprise</div>
+        <div class="amount">custom</div>
+        <ul>
+          <li>Custom quotas</li>
+          <li>Fastest queue</li>
+          <li>Per-contract pricing</li>
+        </ul>
+        <a class="btn btn-white btn-sm" href="#">Talk to us</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 05 FAQ ============ -->
+<section class="block">
+  <div class="wrap" style="max-width:760px">
+    <div class="eyebrow">05 · Questions</div>
+    <h2>Asked, answered</h2>
+    <div class="faq-item">
+      <button class="faq-q">Does Boop write code?</button>
+      <div class="faq-a" hidden>No. Boop reviews. You keep the pen.</div>
+    </div>
+    <div class="faq-item">
+      <button class="faq-q">What does Boop do with my code?</button>
+      <div class="faq-a" hidden>Each PR is cloned into a one-shot runner, reviewed, and discarded per your plan's storage policy. Code never trains a model.</div>
+    </div>
+    <div class="faq-item">
+      <button class="faq-q">Which languages?</button>
+      <div class="faq-a" hidden>Any language a human can review. The expert catalog covers 28 lenses, from code quality to security.</div>
+    </div>
+    <div class="faq-item">
+      <button class="faq-q">Can I tune the reviews?</button>
+      <div class="faq-a" hidden>Yes. Persona, per-stage models, lenses, and budgets are all per-tenant settings.</div>
+    </div>
+    <div class="faq-item">
+      <button class="faq-q">How do I cancel?</button>
+      <div class="faq-a" hidden>One button in billing. Your GitHub App is removed, and your data is deleted on schedule.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FINAL CTA ============ -->
+<section class="cta-band" id="cta">
+  <div class="mascot-peek">
+    <img class="face-crop" src="../assets/boop-pr.png" alt="">
+  </div>
+  <div class="wrap">
+    <h2>Get Boop on your next PR.</h2>
+    <p style="margin-bottom:24px"><a class="btn btn-dark" href="#">Get Boop</a></p>
+    <small style="color:var(--ink-soft)">Five minutes to install. First review on your next PR. 🐾</small>
+  </div>
+</section>
+
+<!-- ============ FOOTER ============ -->
+<footer>
+  <div class="wrap">
+    <div class="row" style="justify-content:space-between">
+      <span><b>BoopPr</b> · Docs · Pricing · Sign in · GitHub</span>
+      <span>© 2026 Qubitquilt · Terms · Privacy · Status</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+// carousel tabs + auto-advance
+const tabs = [...document.querySelectorAll('.carousel-tab')];
+const panels = [...document.querySelectorAll('.carousel-panel')];
+let idx = 0, timer = null;
+function show(i) {
+  idx = i;
+  tabs.forEach((t, j) => t.setAttribute('aria-selected', j === i));
+  panels.forEach((p, j) => p.hidden = j !== i);
+}
+tabs.forEach((t, i) => t.addEventListener('click', () => { show(i); stop(); }));
+function start() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  timer = setInterval(() => show((idx + 1) % tabs.length), 6000);
+}
+function stop() { clearInterval(timer); }
+document.querySelector('.carousel').addEventListener('mouseenter', stop);
+document.querySelector('.carousel').addEventListener('mouseleave', start);
+start();
+
+// faq accordion
+document.querySelectorAll('.faq-q').forEach(q => q.addEventListener('click', () => {
+  const a = q.nextElementSibling;
+  const open = a.hidden;
+  a.hidden = !open;
+  q.parentElement.toggleAttribute('data-open', open);
+}));
+</script>
+</body>
+</html>

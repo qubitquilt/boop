@@ -4,7 +4,9 @@
 > runs, findings, reports, billing, and settings. Implements BOOP-280
 > through BOOP-285. Every screen consumes the
 > [styleguide](./styleguide.md); only page-specific layout and flow
-> live here.
+> live here. Working HTML for the home and run-detail views:
+> [`prototypes/tenant-home.html`](./prototypes/tenant-home.html),
+> [`prototypes/run-detail.html`](./prototypes/run-detail.html).
 
 ## Roles
 

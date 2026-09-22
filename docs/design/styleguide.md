@@ -3,6 +3,27 @@
 > The brand and the design tokens. Every screen in the three surfaces
 > consumes from this page and nothing else. When a screen needs a
 > value that is not here, add it here first.
+>
+> Revision 2 adds the consolidated design direction from three
+> reference sites and the mascot system. Tokens below already reflect
+> it.
+
+## 0. Design direction (consolidated)
+
+Three references, one take from each. Anything new must fit all three.
+
+| Reference | What to take | Where it shows |
+|---|---|---|
+| **[macroscope.com](https://macroscope.com)** | Editorial flow on a light canvas. Airy hero, frosted-glass cards, big grotesque headline, dithered illustration, black pill CTA. | Landing page structure, hero treatment, card surfaces |
+| **[qodo.ai](https://www.qodo.ai)** | A real mascot character. Hand-drawn, lightly comic, used with restraint. Two-tone headline (second line in brand accent). Mono uppercase micro-labels. | The Boop pug illustrations, hero tone-lock, section eyebrow labels |
+| **[coderabbit.ai](https://www.coderabbit.ai)** | Cleanness of structure. Numbered sections (`01 Review`, `02 …`), each a border-tidy card holding real product UI. Product-as-content, no marketing art. | Section numbering, the artifact carousel, table/grid discipline |
+
+Synthesis rule: **Macroscope's light canvas, Qodo's character,
+CodeRabbit's discipline.** The hero carries the mascot and the wash.
+Every section after the hero is a numbered card holding the actual
+product — a review summary, a findings table, the pricing ladder.
+Illustration is for the mascot and the hero wash only; everything
+else is real UI.
 
 ## 1. Brand
 
@@ -11,8 +32,37 @@
 | Product name | **BoopPr** (the GitHub App, the website, the wordmark) |
 | Internal name | `boop` (repo, packages, images) |
 | Tagline | A loyal little pug who reviews your pull requests. |
-| Mark | 🐾 paw prints, until a drawn logo exists. Never a stock dog photo. |
+| Mark | The Boop pug — a flat line-art face (see §1.1). 🐾 paw prints only as a fallback favicon. |
 | One-line pitch | Boop reads your PR and leaves the findings on the table. |
+
+### 1.1 The mascot (Boop, the pug)
+
+Qodo's lesson is that a drawn character carries "lightness" better
+than any adjective. BoopPr has the best mascot on the market — own
+it, with rules.
+
+- **Official art:** [`assets/boop-pr.png`](./assets/boop-pr.png) —
+  flat vector sticker style: cream-fawn coat, chocolate-brown floppy
+  ears and muzzle mask, thick navy outlines, big glossy eyes, chibi
+  proportions. This file is the character reference for every
+  variation.
+- **States (approved set):** `hero` (sitting with PR bubble — the
+  base art), `wag` (success), `sniff` (in progress), `ears-down`
+  (failure), `peek` (empty states), `paw-shake` (welcome), `sleep`
+  (paused), `point` (CTA), `magnify` (reviewing). Files land as
+  `assets/boop-<state>.png`. Generation prompts and the consistency
+  workflow live in [mascot-prompts.md](./mascot-prompts.md). New
+  states join this list explicitly — no ad-hoc art.
+- **Usage caps:** hero gets one mascot. Each app view gets at most
+  one, in empty/error/loading states. Mascot never appears inside
+  tables, findings, forms, or next to pricing.
+- **Sizes:** 34px (nav lockup), 72px (empty states), 300px (hero).
+- **Wordmark:** the hero art carries the "Boop" wordmark; every other
+  state omits it. In app chrome, pair the mark with `BoopPr` in
+  display weight.
+
+This governs alongside the voice rule "dog, lightly": the drawing is
+the lightness; the copy stays plain.
 
 Personality, in order of importance:
 
