@@ -15,10 +15,21 @@ anymore (pnpm manages it; `bun x` commands inside it don't read one).
 
 ```sh
 pnpm install                     # from the repo root
-pnpm dev                         # turbo: web-admin on :3001, web-tenant on :3002
+pnpm dev                         # turbo: web-site on :3003, web-admin on :3001, web-tenant on :3002
 pnpm build                       # standalone bundles in apps/web-*/.next/standalone
 pnpm typecheck && pnpm lint && pnpm test
 ```
+
+#### Public site (`apps/web-site`)
+
+The booppr.com landing page. Pure static content — no auth, no API
+proxy, no env vars. Implements
+[docs/design/landing.md](./design/landing.md) with the tokens from
+[docs/design/styleguide.md](./design/styleguide.md); mascot art is
+copied into `apps/web-site/public/assets/` from
+`docs/design/assets/` (registry in styleguide §1.1). Links to the
+funnel point at `app.booppr.com` (`src/components/site.ts`) — no
+signup flow lives in this app.
 
 - Route shells only for now (BOOP-277): admin at
   `/tenants`, `/login`, `/metrics`, `/audit`, `/billing`, `/settings`;

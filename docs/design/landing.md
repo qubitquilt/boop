@@ -8,7 +8,9 @@
 > Revision 2 applies the [design direction](./styleguide.md#0-design-direction-consolidated):
 > Macroscope's light editorial flow, Qodo's mascot, CodeRabbit's
 > numbered sections. A working HTML version lives in
-> [`prototypes/landing.html`](./prototypes/landing.html).
+> [`prototypes/landing.html`](./prototypes/landing.html). The
+> production implementation is `apps/web-site` (:3003) — section
+> components map 1:1 to the sections below.
 
 ## Page at a glance
 

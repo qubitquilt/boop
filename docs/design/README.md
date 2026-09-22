@@ -12,7 +12,7 @@ those tickets build against.
 
 | Surface | URL (prod) | App | Audience | Auth |
 |---|---|---|---|---|
-| Public site | `booppr.com` | static / `apps/web-site` | anyone | none |
+| Public site | `booppr.com` | `apps/web-site` (:3003) — built | anyone | none |
 | Tenant app | `app.booppr.com` | `apps/web-tenant` (:3002) | tenant members | GitHub OAuth, `boop_session` |
 | Admin app | `admin.booppr.com` | `apps/web-admin` (:3001) | platform admins | SSO (OIDC), `boop_admin_session` |
 
