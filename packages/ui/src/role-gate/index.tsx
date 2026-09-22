@@ -21,8 +21,7 @@ export function resetRoleAccessor(): void {
 
 /**
  * Gate: admin ⊇ member. Claims below the required role render null — no
- * forbidden UI in the app by design; the forbidden rendering exists only as
- * a Storybook story (mock accessor) to satisfy 278g's exit criterion.
+ * forbidden UI in the app by design.
  */
 export function RoleGate({
   role,

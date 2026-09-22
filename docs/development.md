@@ -93,20 +93,6 @@ next runner Job, check the Job's `BOOP_PERSONA_JSON` /
 shows the `config.*.update` / `repo.*` / `member.*` rows backing each
 mutation.
 
-### Storybook (BOOP-278)
-
-`packages/ui` hosts the eight shared primitives
-(`KpiCard`, `RunStatusBadge`, `CostTable`, `ConfigForm`, `SecretInput`,
-`TimeRangePicker`, `RoleGate`, `FeedbackForm`) with colocated stories at
-`packages/ui/src/<primitive>/<primitive>.stories.tsx`. Storybook only
-runs from the package (not through turbo, so `pnpm dev` does not
-swallow it):
-
-```sh
-pnpm --filter @boop/ui storybook   # http://localhost:6006
-pnpm --filter @boop/ui build-storybook
-```
-
 ## Prereqs
 
 - Go 1.26 (`go version`; matches the receiver's `go.mod` and the

@@ -31,7 +31,6 @@ dist/
 next-env.d.ts
 *.tsbuildinfo
 .eslintcache
-storybook-static/
 pnpm-debug.log
 
 # Node.js extras (apps/runner)
