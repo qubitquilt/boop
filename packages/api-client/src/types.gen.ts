@@ -712,6 +712,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/settings/flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every feature-flag row (BOOP-287e). The settings page renders + toggles these; submitJob resolves the tenant's enabled rows into the runner's BOOP_FEATURE_FLAGS_JSON at submit time. */
+        get: operations["listAdminFlags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/flags/{tenantId}/{flagKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upsert one feature flag (BOOP-287 D1). Audited as `flag.update`. The next Job the tenant submits resolves the new state — no receiver restart. */
+        put: operations["upsertAdminFlag"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The platform_admins rows (BOOP-287 D2 — the managed source; the BOOP-251d env list stays the tenant-claim bootstrap). */
+        get: operations["listAdminAdmins"];
+        put?: never;
+        /** Grant platform admin (BOOP-287 D2). Store-first: a known oidc_sub wins; otherwise the row seeds by email (the SSO callback adopts the real subject on first login). Audited as `admin.grant`. */
+        post: operations["grantPlatformAdmin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/admins/{sub}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke platform admin by oidc_sub (BOOP-287 D2). Audited as `admin.revoke`. The revoked admin's cookie verifies until expiry (24h) or the next receiver restart; the rotation runbook documents the immediate cutoff. */
+        delete: operations["revokePlatformAdmin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/settings/secret-rotation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read-only platform-secret rotation status (BOOP-287 D8) — fingerprints only, never secret bytes. Last-rotated is null where the source cannot know (env-stamped values have no birthday; the docs/secrets.md runbook is the operator record). */
+        get: operations["getSecretRotation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/metrics/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Top models by runs + cost over the window (BOOP-287 D3). Default window 30d (the reports' cap). Feeds the model-mix chart. */
+        get: operations["getPlatformModelMix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1113,6 +1216,60 @@ export interface components {
             deleted_crs: string[];
             deleted_pvcs: string[];
             deleted_leases: string[];
+        };
+        FeatureFlag: {
+            tenant_id: string;
+            flag_key: string;
+            enabled: boolean;
+            rollout_pct: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AdminFlagsResponse: {
+            flags: components["schemas"]["FeatureFlag"][];
+        };
+        AdminFlagUpsertRequest: {
+            enabled: boolean;
+            rollout_pct?: number;
+        };
+        PlatformAdmin: {
+            oidc_sub: string;
+            email: string;
+            display_name: string;
+            /** Format: date-time */
+            added_at: string;
+            added_by: string;
+        };
+        AdminAdminsResponse: {
+            admins: components["schemas"]["PlatformAdmin"][];
+        };
+        AdminAdminGrantRequest: {
+            oidc_sub?: string;
+            email?: string;
+            display_name?: string;
+        };
+        AdminSecretRotationResponse: {
+            secrets: {
+                name: string;
+                configured: boolean;
+                fingerprint?: string;
+                /** Format: date-time */
+                last_rotated: string;
+                source: string;
+            }[];
+        };
+        AdminModelMixResponse: {
+            /** @enum {string} */
+            bucket: "model";
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            buckets: {
+                model: string;
+                runs: number;
+                cost_usd: number;
+            }[];
         };
         ParamError: {
             field: string;
@@ -2379,6 +2536,183 @@ export interface operations {
                     "application/json": components["schemas"]["TenantKpi"];
                 };
             };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminFlags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The flag rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFlagsResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    upsertAdminFlag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenantId: string;
+                flagKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminFlagUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description The upserted row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeatureFlag"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminAdmins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The admin rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAdminsResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    grantPlatformAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminAdminGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description The upserted admin row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformAdmin"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    revokePlatformAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sub: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revoke echo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        oidc_sub: string;
+                        revoked: boolean;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getSecretRotation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The secret status rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSecretRotationResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getPlatformModelMix: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The per-model aggregation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminModelMixResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
             403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };

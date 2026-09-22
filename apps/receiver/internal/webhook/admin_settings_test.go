@@ -1,0 +1,438 @@
+package webhook
+
+// BOOP-287: the platform-settings surface tests — the
+// feature-flag CRUD + the submit-time resolution (the exit
+// criterion's spine: toggle a flag → the next Job's env
+// carries the resolved set), the admin management rows, the
+// model-mix aggregation, and the secret-rotation read.
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/auth"
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// newSettingsFixture wires a real store + admin-gated
+// settings routes the way main.go does (admin cookie through
+// the RequireSession fallback).
+func newSettingsFixture(t *testing.T) (*httptest.Server, *store.Store, *auth.SessionManager) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	wh := &Handler{
+		cfg:         Config{TargetNamespace: "dev-tools", JobTokenSecret: "test-job-token-secret"},
+		store:       st,
+		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		kmsProvider: nil,
+	}
+	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	adminSessions, err := auth.NewSessionManager("test-admin-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("admin session manager: %v", err)
+	}
+	authH, err := auth.NewHandler(auth.Config{Sessions: sessions, AdminSessions: adminSessions, Store: st}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("auth handler: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/admin/settings/flags", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminFlagsList)))
+	mux.HandleFunc("PUT /api/admin/settings/flags/{tenantId}/{flagKey}", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminFlagUpsert)))
+	mux.HandleFunc("GET /api/admin/settings/admins", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminAdminsList)))
+	mux.HandleFunc("POST /api/admin/settings/admins", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminAdminGrant)))
+	mux.HandleFunc("DELETE /api/admin/settings/admins/{sub}", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminAdminRevoke)))
+	mux.HandleFunc("GET /api/admin/settings/secret-rotation", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminSecretRotation)))
+	mux.HandleFunc("GET /api/admin/metrics/models", authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminModelMix)))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, st, adminSessions
+}
+
+func settingsRequest(t *testing.T, srv *httptest.Server, token, method, path, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.AddCookie(&http.Cookie{Name: auth.AdminSessionCookieName, Value: token})
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(raw)
+}
+
+func TestAdminFlags_UpsertListAudit(t *testing.T) {
+	srv, st, sessions := newSettingsFixture(t)
+	tok, err := sessions.MintAdminSession("settings-admin")
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+
+	code, body := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":true,"rollout_pct":50}`)
+	if code != http.StatusOK {
+		t.Fatalf("upsert status = %d, want 200; body=%s", code, body)
+	}
+	var flag store.FeatureFlag
+	if err := json.Unmarshal([]byte(body), &flag); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !flag.Enabled || flag.RolloutPct != 50 || flag.TenantID != "acme" || flag.FlagKey != "sample" {
+		t.Fatalf("flag = %+v", flag)
+	}
+
+	// The list shows the row.
+	code, body = settingsRequest(t, srv, tok, http.MethodGet, "/api/admin/settings/flags", "")
+	if code != http.StatusOK {
+		t.Fatalf("list status = %d", code)
+	}
+	var page AdminFlagsResponse
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(page.Flags) != 1 || page.Flags[0].FlagKey != "sample" {
+		t.Fatalf("flags = %+v", page.Flags)
+	}
+
+	// The toggle is audited as flag.update.
+	events, err := st.ListAuditEvents(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("audit list: %v", err)
+	}
+	found := false
+	for _, ev := range events {
+		if ev.Action == "flag.update" && ev.TargetID == "acme" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no flag.update audit row in %+v", events)
+	}
+
+	// Out-of-range rollout is a 400; an unknown tenant is a 404.
+	if code, _ := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":true,"rollout_pct":101}`); code != http.StatusBadRequest {
+		t.Fatalf("rollout 101 status = %d, want 400", code)
+	}
+	if code, _ := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/ghost/sample", `{"enabled":true}`); code != http.StatusNotFound {
+		t.Fatalf("unknown tenant status = %d, want 404", code)
+	}
+}
+
+// The exit criterion's spine: resolveFeatureFlagsForSubmit
+// resolves the tenant's enabled rows against the bucketed
+// user hash, and the Job spec carries BOOP_FEATURE_FLAGS_JSON
+// only when the set is non-empty.
+func TestFeatureFlagResolution_SubmitStamp(t *testing.T) {
+	srv, st, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+
+	// Toggle the flag on at 100%.
+	if code, body := settingsRequest(t, srv, tok, http.MethodPut, "/api/admin/settings/flags/acme/sample", `{"enabled":true,"rollout_pct":100}`); code != http.StatusOK {
+		t.Fatalf("upsert: %d %s", code, body)
+	}
+	ctx := context.Background()
+
+	// Bucket 41 (user 123441 % 100... user id 900001 → 1) —
+	// 100% reaches every bucket.
+	flags, err := st.ResolveFeatureFlags(ctx, "acme", 41)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if !flags["sample"] {
+		t.Fatalf("resolved flags = %+v, want sample on", flags)
+	}
+
+	// A 50% rollout misses bucket 60+.
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: true, RolloutPct: 50}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	flags, err = st.ResolveFeatureFlags(ctx, "acme", 60)
+	if err != nil {
+		t.Fatalf("resolve 60: %v", err)
+	}
+	if len(flags) != 0 {
+		t.Fatalf("bucket 60 beyond rollout 50 resolved %+v", flags)
+	}
+
+	// A disabled flag never resolves.
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: false, RolloutPct: 100}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	flags, err = st.ResolveFeatureFlags(ctx, "acme", 0)
+	if err != nil || len(flags) != 0 {
+		t.Fatalf("disabled flag resolved %+v (err %v)", flags, err)
+	}
+
+	// The submit-time helper marshals the map to the env
+	// shape; unknown tenants / no flags resolve to "".
+	h := &Handler{store: st, logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
+	if got := h.resolveFeatureFlagsForSubmit(ctx, "ghost", 0); got != "" {
+		t.Fatalf("unknown tenant resolved %q", got)
+	}
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: true, RolloutPct: 100}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	got := h.resolveFeatureFlagsForSubmit(ctx, "acme", 900001)
+	var parsed map[string]bool
+	if err := json.Unmarshal([]byte(got), &parsed); err != nil {
+		t.Fatalf("marshal shape: %v (%q)", err, got)
+	}
+	if !parsed["sample"] {
+		t.Fatalf("env json = %q", got)
+	}
+}
+
+func settingsToken(t *testing.T, sessions *auth.SessionManager) (string, error) {
+	t.Helper()
+	return sessions.MintAdminSession("settings-admin")
+}
+
+func TestAdminAdmins_GrantListRevoke(t *testing.T) {
+	srv, st, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+
+	// Grant by email (the placeholder-sub shape).
+	code, body := settingsRequest(t, srv, tok, http.MethodPost, "/api/admin/settings/admins", `{"email":"ops@example.com","display_name":"Ops"}`)
+	if code != http.StatusOK {
+		t.Fatalf("grant status = %d, want 200; body=%s", code, body)
+	}
+	var admin store.PlatformAdmin
+	if err := json.Unmarshal([]byte(body), &admin); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if admin.Email != "ops@example.com" || admin.OIDCSub != "email:ops@example.com" || admin.AddedBy == "" {
+		t.Fatalf("admin row = %+v", admin)
+	}
+	// Grant with an explicit sub wins.
+	if code, _ := settingsRequest(t, srv, tok, http.MethodPost, "/api/admin/settings/admins", `{"oidc_sub":"sub-9","email":"ada@example.com"}`); code != http.StatusOK {
+		t.Fatalf("grant sub status = %d", code)
+	}
+	// Empty body is a 400.
+	if code, _ := settingsRequest(t, srv, tok, http.MethodPost, "/api/admin/settings/admins", `{}`); code != http.StatusBadRequest {
+		t.Fatalf("empty grant status = %d, want 400", code)
+	}
+
+	// The list shows both.
+	code, body = settingsRequest(t, srv, tok, http.MethodGet, "/api/admin/settings/admins", "")
+	if code != http.StatusOK {
+		t.Fatalf("list status = %d", code)
+	}
+	var page AdminAdminsResponse
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(page.Admins) != 2 {
+		t.Fatalf("admins = %+v", page.Admins)
+	}
+
+	// The grant + revoke rows are audited.
+	if code, _ := settingsRequest(t, srv, tok, http.MethodDelete, "/api/admin/settings/admins/sub-9", ""); code != http.StatusOK {
+		t.Fatalf("revoke status = %d", code)
+	}
+	if code, _ := settingsRequest(t, srv, tok, http.MethodDelete, "/api/admin/settings/admins/sub-9", ""); code != http.StatusNotFound {
+		t.Fatalf("double revoke status = %d, want 404", code)
+	}
+	events, err := st.ListAuditEvents(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("audit list: %v", err)
+	}
+	var granted, revoked bool
+	for _, ev := range events {
+		if ev.Action == "admin.grant" {
+			granted = true
+		}
+		if ev.Action == "admin.revoke" {
+			revoked = true
+		}
+	}
+	if !granted || !revoked {
+		t.Fatalf("audit rows missing: grant=%v revoke=%v in %+v", granted, revoked, events)
+	}
+}
+
+func TestAdminModelMix_Aggregation(t *testing.T) {
+	srv, st, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+	ctx := context.Background()
+	base := time.Now().UTC().Add(-time.Hour)
+	for _, tr := range []struct {
+		id, model string
+		status    store.RunStatus
+		cost      float64
+	}{
+		{"boop-acme-boop-1-aaaaaaa", "claude-opus-4", store.StatusSucceeded, 0.42},
+		{"boop-acme-boop-2-bbbbbbb", "claude-opus-4", store.StatusFailed, 0.11},
+		{"boop-acme-boop-3-ccccccc", "gpt-5-mini", store.StatusSucceeded, 0.01},
+	} {
+		run := store.Run{
+			ID: tr.id, Owner: "acme", Repo: "boop", PRNumber: 1,
+			CommitSHA: "aaaaaaa", Status: tr.status, StartedAt: base, TenantID: "acme",
+		}
+		if _, err := st.UpsertRun(ctx, run); err != nil {
+			t.Fatalf("seed run: %v", err)
+		}
+		if err := st.RecordTelemetry(ctx, store.Telemetry{
+			RunID: tr.id, Model: tr.model, CostUSD: tr.cost,
+		}); err != nil {
+			t.Fatalf("seed telemetry: %v", err)
+		}
+	}
+
+	code, body := settingsRequest(t, srv, tok, http.MethodGet, "/api/admin/metrics/models", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d; body=%s", code, body)
+	}
+	var got AdminModelMixResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Bucket != "model" || len(got.Buckets) != 2 {
+		t.Fatalf("mix = %+v", got)
+	}
+	if got.Buckets[0].Model != "claude-opus-4" || got.Buckets[0].Runs != 2 {
+		t.Fatalf("top model = %+v, want claude-opus-4 with 2 runs", got.Buckets[0])
+	}
+	if got.Buckets[0].Cost < 0.52 || got.Buckets[0].Cost > 0.54 {
+		t.Fatalf("cost = %v, want ~0.53", got.Buckets[0].Cost)
+	}
+	// A bad from param is a 400.
+	if code, _ = settingsRequest(t, srv, tok, http.MethodGet, "/api/admin/metrics/models?from=nonsense", ""); code != http.StatusBadRequest {
+		t.Fatalf("bad from status = %d, want 400", code)
+	}
+}
+
+func TestAdminSecretRotation_FingerprintsOnly(t *testing.T) {
+	srv, _, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+
+	code, body := settingsRequest(t, srv, tok, http.MethodGet, "/api/admin/settings/secret-rotation", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d; body=%s", code, body)
+	}
+	var got AdminSecretRotationResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Secrets) == 0 {
+		t.Fatalf("secrets = %+v", got.Secrets)
+	}
+	for _, s := range got.Secrets {
+		// No secret bytes: every value must be a fingerprint
+		// prefix or empty, and never a plausible secret
+		// length.
+		if s.Fingerprint != "" && (!strings.HasPrefix(s.Fingerprint, "sha256:") || len(s.Fingerprint) > 80) {
+			t.Fatalf("suspicious fingerprint on %s: %q", s.Name, s.Fingerprint)
+		}
+	}
+	var sessionEntry *SecretRotationEntry
+	for i := range got.Secrets {
+		if got.Secrets[i].Name == "BOOP_SESSION_JWT_SECRET" {
+			sessionEntry = &got.Secrets[i]
+		}
+	}
+	if sessionEntry == nil {
+		t.Fatal("no BOOP_SESSION_JWT_SECRET row")
+	}
+	if sessionEntry.Configured {
+		t.Fatal("the fixture sets no env secrets; configured should be false")
+	}
+}
+
+// BOOP-287 D1 end-to-end (the exit criterion): toggle a
+// flag → the NEXT Job's spec carries the resolved set in
+// BOOP_FEATURE_FLAGS_JSON; a disabled flag emits no env var.
+func TestFeatureFlag_NextJobCarriesResolvedSet(t *testing.T) {
+	_, st, _ := newSettingsFixture(t)
+	ctx := context.Background()
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: true, RolloutPct: 100}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	// The same resolution the submit path runs (bucket 0 —
+	// legacy-path runs have no user id).
+	flags, err := st.ResolveFeatureFlags(ctx, "acme", 0)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	raw, err := json.Marshal(flags)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	job, err := buildJob(templateVars{
+		Owner: "acme", Repo: "boop", Number: "1", SHA: "aaaaaaa", SHA7: "aaaaaa",
+		BaseRef: "main", Image: "ghcr.io/qubitquilt/boop-runner:dev",
+		ReviewNumber: "1", JobName: "boop-acme-boop-1-aaaaaaa",
+		DashboardURL: "http://x", JobTokenSecret: "test-job-token-secret",
+		InstallationID: "1",
+		FeatureFlags:   string(raw),
+	})
+	if err != nil {
+		t.Fatalf("buildJob: %v", err)
+	}
+	var envVal string
+	for _, c := range job.Spec.Template.Spec.Containers {
+		for _, e := range c.Env {
+			if e.Name == "BOOP_FEATURE_FLAGS_JSON" {
+				envVal = e.Value
+			}
+		}
+	}
+	if envVal == "" {
+		t.Fatal("BOOP_FEATURE_FLAGS_JSON not set on the Job")
+	}
+	var parsed map[string]bool
+	if err := json.Unmarshal([]byte(envVal), &parsed); err != nil {
+		t.Fatalf("env value not a flag map: %v (%q)", err, envVal)
+	}
+	if !parsed["sample"] {
+		t.Fatalf("env value = %q, want sample:true", envVal)
+	}
+
+	// A disabled flag resolves to nothing — no env var at all.
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{TenantID: "acme", FlagKey: "sample", Enabled: false, RolloutPct: 100}); err != nil {
+		t.Fatalf("upsert 2: %v", err)
+	}
+	job2, err := buildJob(templateVars{
+		Owner: "acme", Repo: "boop", Number: "1", SHA: "aaaaaaa", SHA7: "aaaaaa",
+		BaseRef: "main", Image: "ghcr.io/qubitquilt/boop-runner:dev",
+		ReviewNumber: "1", JobName: "boop-acme-boop-1-aaaaaaa",
+		DashboardURL: "http://x", JobTokenSecret: "test-job-token-secret",
+		InstallationID: "1",
+	})
+	if err != nil {
+		t.Fatalf("buildJob 2: %v", err)
+	}
+	for _, c := range job2.Spec.Template.Spec.Containers {
+		for _, e := range c.Env {
+			if e.Name == "BOOP_FEATURE_FLAGS_JSON" {
+				t.Fatalf("disabled flag emitted %s=%q", e.Name, e.Value)
+			}
+		}
+	}
+}

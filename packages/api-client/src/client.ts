@@ -191,6 +191,22 @@ export class BoopApiClient {
     return (await this.get("/api/admin/billing")) as components["schemas"]["BillingResponse"];
   }
 
+  /**
+   * adminSecretRotation fetches the read-only platform
+   * secret status (BOOP-287 D8) — fingerprints only.
+   */
+  async adminSecretRotation(): Promise<components["schemas"]["AdminSecretRotationResponse"]> {
+    return (await this.get("/api/admin/settings/secret-rotation")) as components["schemas"]["AdminSecretRotationResponse"];
+  }
+
+  /**
+   * adminModelMix fetches the per-model runs+cost
+   * aggregation (BOOP-287 D3). Default window 30d.
+   */
+  async adminModelMix(query = ""): Promise<components["schemas"]["AdminModelMixResponse"]> {
+    return (await this.get(`/api/admin/metrics/models${query ? `?${query}` : ""}`)) as components["schemas"]["AdminModelMixResponse"];
+  }
+
   async adminAudit(query = ""): Promise<components["schemas"]["PlatformAuditResponse"]> {
     return (await this.get(`/api/admin/audit${query ? `?${query}` : ""}`)) as components["schemas"]["PlatformAuditResponse"];
   }

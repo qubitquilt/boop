@@ -886,6 +886,147 @@ paths:
               schema: { $ref: "#/components/schemas/TenantKpi" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  # BOOP-287: the platform-settings surface + model mix.
+  /api/admin/settings/flags:
+    get:
+      tags: [admin]
+      operationId: listAdminFlags
+      summary: Every feature-flag row (BOOP-287e). The settings page renders + toggles these; submitJob resolves the tenant's enabled rows into the runner's BOOP_FEATURE_FLAGS_JSON at submit time.
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The flag rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminFlagsResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/settings/flags/{tenantId}/{flagKey}:
+    put:
+      tags: [admin]
+      operationId: upsertAdminFlag
+      summary: >-
+        Upsert one feature flag (BOOP-287 D1). Audited as `flag.update`.
+        The next Job the tenant submits resolves the new state — no
+        receiver restart.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: flagKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminFlagUpsertRequest" }
+      responses:
+        "200":
+          description: The upserted row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeatureFlag" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/settings/admins:
+    get:
+      tags: [admin]
+      operationId: listAdminAdmins
+      summary: The platform_admins rows (BOOP-287 D2 — the managed source; the BOOP-251d env list stays the tenant-claim bootstrap).
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The admin rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminAdminsResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    post:
+      tags: [admin]
+      operationId: grantPlatformAdmin
+      summary: >-
+        Grant platform admin (BOOP-287 D2). Store-first: a known
+        oidc_sub wins; otherwise the row seeds by email (the SSO
+        callback adopts the real subject on first login). Audited
+        as `admin.grant`.
+      security: [{ boopSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminAdminGrantRequest" }
+      responses:
+        "200":
+          description: The upserted admin row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformAdmin" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/settings/admins/{sub}:
+    delete:
+      tags: [admin]
+      operationId: revokePlatformAdmin
+      summary: Revoke platform admin by oidc_sub (BOOP-287 D2). Audited as `admin.revoke`. The revoked admin's cookie verifies until expiry (24h) or the next receiver restart; the rotation runbook documents the immediate cutoff.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: sub
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The revoke echo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [oidc_sub, revoked]
+                properties:
+                  oidc_sub: { type: string }
+                  revoked: { type: boolean }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/settings/secret-rotation:
+    get:
+      tags: [admin]
+      operationId: getSecretRotation
+      summary: Read-only platform-secret rotation status (BOOP-287 D8) — fingerprints only, never secret bytes. Last-rotated is null where the source cannot know (env-stamped values have no birthday; the docs/secrets.md runbook is the operator record).
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The secret status rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSecretRotationResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/metrics/models:
+    get:
+      tags: [admin]
+      operationId: getPlatformModelMix
+      summary: Top models by runs + cost over the window (BOOP-287 D3). Default window 30d (the reports' cap). Feeds the model-mix chart.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: The per-model aggregation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminModelMixResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
 components:
   securitySchemes:
     boopSession:
@@ -1432,6 +1573,82 @@ components:
         deleted_leases:
           type: array
           items: { type: string }
+    # BOOP-287: the platform-settings surface.
+    FeatureFlag:
+      type: object
+      required: [tenant_id, flag_key, enabled, rollout_pct, updated_at]
+      properties:
+        tenant_id: { type: string }
+        flag_key: { type: string }
+        enabled: { type: boolean }
+        rollout_pct: { type: integer, minimum: 0, maximum: 100 }
+        updated_at: { type: string, format: date-time }
+    AdminFlagsResponse:
+      type: object
+      required: [flags]
+      properties:
+        flags:
+          type: array
+          items: { $ref: "#/components/schemas/FeatureFlag" }
+    AdminFlagUpsertRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        rollout_pct: { type: integer, minimum: 0, maximum: 100 }
+    PlatformAdmin:
+      type: object
+      required: [oidc_sub, email, display_name, added_at, added_by]
+      properties:
+        oidc_sub: { type: string }
+        email: { type: string }
+        display_name: { type: string }
+        added_at: { type: string, format: date-time }
+        added_by: { type: string }
+    AdminAdminsResponse:
+      type: object
+      required: [admins]
+      properties:
+        admins:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformAdmin" }
+    AdminAdminGrantRequest:
+      type: object
+      properties:
+        oidc_sub: { type: string }
+        email: { type: string }
+        display_name: { type: string }
+    AdminSecretRotationResponse:
+      type: object
+      required: [secrets]
+      properties:
+        secrets:
+          type: array
+          items:
+            type: object
+            required: [name, configured, last_rotated, source]
+            properties:
+              name: { type: string }
+              configured: { type: boolean }
+              fingerprint: { type: string }
+              last_rotated: { type: string, format: date-time }
+              source: { type: string }
+    AdminModelMixResponse:
+      type: object
+      required: [bucket, from, to, buckets]
+      properties:
+        bucket: { type: string, enum: [model] }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [model, runs, cost_usd]
+            properties:
+              model: { type: string }
+              runs: { type: integer }
+              cost_usd: { type: number }
     ParamError:
       type: object
       required: [field, message]

@@ -84,9 +84,17 @@ Precedence note (BOOP-279 D2): the `platform_admins` table
 is the admin-SSO surface's source of truth (who may mint a
 `boop_admin_session`), while `BOOP_PLATFORM_ADMIN_IDS` stays
 the claim-stamp source for the tenant `boop_session` JWTs.
-BOOP-287e turns the table into the managed surface; until
-then the first row is seeded by hand (see
-docs/operations.md, "Seeding platform admins").
+BOOP-287e turns the table into the managed surface
+(GET/POST/DELETE `/api/admin/settings/admins`, audited
+`admin.grant` / `admin.revoke`) — the env list remains a
+BOOTSTRAP OVERRIDE for the tenant-session claim stamp, so
+both may be true at once. The rotation-status page
+(GET `/api/admin/settings/secret-rotation`, BOOP-287 D8)
+reports each platform secret as a SHA-256-prefix
+fingerprint — never a secret byte — with `last_rotated`
+null where the source cannot know: env-stamped values have
+no birthday, and the rotation runbooks below are the
+operator record.
 
 ### Optional surface
 

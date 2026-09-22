@@ -16,6 +16,7 @@ type AdminClientApi = {
   get: <T>(path: string) => Promise<T>;
   post: <T>(path: string, body?: unknown) => Promise<T>;
   patch: <T>(path: string, body?: unknown) => Promise<T>;
+  put: <T>(path: string, body?: unknown) => Promise<T>;
   del: <T>(path: string, body?: unknown) => Promise<T>;
 };
 
@@ -28,6 +29,8 @@ function impl(): AdminClientApi {
       adminJson<T>(path, { method: "POST", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }),
     patch: <T,>(path: string, body?: unknown) =>
       adminJson<T>(path, { method: "PATCH", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }),
+    put: <T,>(path: string, body?: unknown) =>
+      adminJson<T>(path, { method: "PUT", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }),
     del: <T,>(path: string, body?: unknown) =>
       adminJson<T>(path, { method: "DELETE", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }),
   };

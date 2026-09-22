@@ -36,7 +36,7 @@ apps/receiver/
 │   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
 │   ├── dashboard/                # operator HTML dashboard (/dashboard/*, token-gated)
 │   ├── store/                    # SQLite data layer (schema v15, 18 tables)
-│   │   ├── migrations.go         # v1..v17 DDL
+│   │   ├── migrations.go         # v1..v18 DDL
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
 │   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
 │   │   ├── tokens.go, feedback.go, reports.go, tracked_prs.go, retention.go, backup.go …
@@ -81,7 +81,9 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
 | Admin (BOOP-251/275) | GET | `/api/admin/metrics[/series|/by-tenant]`, `/api/admin/audit`, `/api/admin/billing`, `/api/admin/tenants` | Platform-admin gated (275: KPI block, time series, by-tenant leaderboard, bulk audit read, billing overview w/ stubbed Stripe, filtered tenant list). |
 | Admin config override (BOOP-275f) | GET/PATCH | `/api/admin/tenants/{id}/config[/{field}]` | Platform-admin gated. Same shapes as the tenant-side config API; the PATCH writes a distinct `admin.config.<field>.override` audit row carrying `override_reason`. |
-| Admin tenant pause (BOOP-275g) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. |
+| Admin tenant pause (BOOP-275g) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. A tenant pause acks the WEBHOOK path with the rate_limited class (`status: tenant_paused`); an installation mute stays `ignored`. |
+| Settings (BOOP-287) | GET/PUT | `/api/admin/settings/flags[/{tenantId}/{flagKey}]`, `/api/admin/settings/admins[/{sub}]`, `/api/admin/settings/secret-rotation` | Platform-admin gated. Flags upsert + list (audited `flag.update`; submitJob resolves the enabled rows into the runner's `BOOP_FEATURE_FLAGS_JSON`). Admins = the `platform_admins` managed surface (audited `admin.grant` / `admin.revoke`). Secret-rotation reports fingerprints only (never secret bytes). |
+| Model mix (BOOP-287) | GET | `/api/admin/metrics/models?from&to` | Per-model runs + cost aggregation (default window 30d); feeds the metrics page's mix bars. |
 
 KPI-semantics note (so the admin UI never re-derives them): the
 `mrr` figure in `GET /api/admin/metrics` is the plan ladder's list

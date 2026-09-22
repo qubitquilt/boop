@@ -525,6 +525,24 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantAudit))))
 	mux.HandleFunc("GET /api/admin/tenants/{id}/kpis", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantKPIs))))
+	// BOOP-287: the platform-settings surface (feature
+	// flags, admin management, secret-rotation status) and
+	// the model-mix aggregation, all platform-admin gated
+	// off the same two middlewares.
+	mux.HandleFunc("GET /api/admin/settings/flags", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminFlagsList))))
+	mux.HandleFunc("PUT /api/admin/settings/flags/{tenantId}/{flagKey}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminFlagUpsert))))
+	mux.HandleFunc("GET /api/admin/settings/admins", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminAdminsList))))
+	mux.HandleFunc("POST /api/admin/settings/admins", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminAdminGrant))))
+	mux.HandleFunc("DELETE /api/admin/settings/admins/{sub}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminAdminRevoke))))
+	mux.HandleFunc("GET /api/admin/settings/secret-rotation", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminSecretRotation))))
+	mux.HandleFunc("GET /api/admin/metrics/models", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminModelMix))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
@@ -795,7 +813,16 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig(tenantID)); err != nil {
 		return fmt.Errorf("seed homelab tenant config: %w", err)
 	}
-	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "daily_limit", tenant.DailyReviewLimit, "config_seeded", true, "installation_id_set", tenant.GitHubAppID != nil)
+	// BOOP-287 D1: seed the demo `sample` feature flag
+	// (enabled, 100% rollout) so the settings page's toggle
+	// has a live row and the next Job's runner can read the
+	// resolved set. Idempotent via the upsert.
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{
+		TenantID: tenantID, FlagKey: "sample", Enabled: true, RolloutPct: 100,
+	}); err != nil {
+		return fmt.Errorf("seed homelab feature flag: %w", err)
+	}
+	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "daily_limit", tenant.DailyReviewLimit, "config_seeded", true, "installation_id_set", tenant.GitHubAppID != nil, "sample_flag_seeded", true)
 	return nil
 }
 

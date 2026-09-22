@@ -673,6 +673,14 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	if v.CustomSkills != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_CUSTOM_SKILLS_JSON", Value: v.CustomSkills})
 	}
+	// BOOP-287 D1: the resolved feature-flag set. The
+	// runner's lib/flags.ts accessor zod-parses it; absent
+	// = no flags. The flags affect runner behavior only —
+	// never receiver routing (the resolution happened
+	// before the spec build by contract).
+	if v.FeatureFlags != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_FEATURE_FLAGS_JSON", Value: v.FeatureFlags})
+	}
 	return out
 }
 

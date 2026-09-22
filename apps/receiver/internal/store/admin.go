@@ -699,3 +699,49 @@ func actionTargetType(action string) string {
 	}
 	return action
 }
+
+// PlatformModelMixRow is one row of the model-mix
+// aggregation (BOOP-287 D3): runs + cost per model.
+type PlatformModelMixRow struct {
+	Model string  `json:"model"`
+	Runs  int64   `json:"runs"`
+	Cost  float64 `json:"cost_usd"`
+}
+
+// PlatformModelMix returns the per-model aggregation over
+// [from, to], runs-descending (the DonutChart's /
+// model-mix bar's input). Aggregation rides the same
+// runs/telemetry join as PlatformByTenant; models with no
+// telemetry rows (queued runs) contribute nothing. The
+// window is caller-bounded — the handler caps the default
+// to 30d like the reports do.
+func (s *Store) PlatformModelMix(ctx context.Context, from, to time.Time) ([]PlatformModelMixRow, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT
+			COALESCE(t.model, 'unknown'),
+			COUNT(r.id),
+			COALESCE(SUM(t.cost_usd), 0)
+		FROM runs r
+		JOIN telemetry t ON t.run_id = r.id
+		WHERE r.tenant_id != ''
+		  AND r.started_at >= ? AND r.started_at <= ?
+		GROUP BY COALESCE(t.model, 'unknown')
+		ORDER BY COUNT(r.id) DESC, COALESCE(t.model, 'unknown') ASC
+	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, fmt.Errorf("store: platform model mix: %w", err)
+	}
+	defer rows.Close()
+	out := []PlatformModelMixRow{}
+	for rows.Next() {
+		var row PlatformModelMixRow
+		if err := rows.Scan(&row.Model, &row.Runs, &row.Cost); err != nil {
+			return nil, fmt.Errorf("store: platform model mix scan: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: platform model mix rows: %w", err)
+	}
+	return out, nil
+}

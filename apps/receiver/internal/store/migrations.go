@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 17
+const currentSchemaVersion = 18
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -711,6 +711,31 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v17: write user_version: %w", err)
 		}
 		v = 17
+	}
+	// v18 (BOOP-287) creates the feature_flags table: the
+	// per-tenant flag rows the settings UI toggles and
+	// submitJob resolves into the runner's
+	// BOOP_FEATURE_FLAGS_JSON env var.
+	//
+	//   tenant_id + flag_key — the composite PK. Flags are
+	//       per-tenant (a flag on tenant A never affects B);
+	//       the key is free-form so the runner's accessor
+	//       stays the schema's owner.
+	//   enabled — master switch; disabled rows are invisible
+	//       to submitJob's resolution.
+	//   rollout_pct — 0-100. A run's bucketed user hash
+	//       (user_id % 100) must be < rollout_pct to receive
+	//       the flag; 100 = everyone, 0 = nobody (even
+	//       enabled).
+	//   updated_at — the settings page's freshness column.
+	if v < 18 {
+		if err := migrateV18(ctx, db); err != nil {
+			return fmt.Errorf("migration v18: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 18); err != nil {
+			return fmt.Errorf("migration v18: write user_version: %w", err)
+		}
+		v = 18
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1574,4 +1599,21 @@ func readUserVersion(ctx context.Context, db *sql.DB) (int, error) {
 func writeUserVersion(ctx context.Context, db *sql.DB, v int) error {
 	_, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", v))
 	return err
+}
+
+// migrateV18 (BOOP-287) creates the feature_flags table.
+// See the v18 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV18(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v18")
+	m.createTable(`CREATE TABLE IF NOT EXISTS feature_flags (
+			tenant_id    TEXT NOT NULL,
+			flag_key     TEXT NOT NULL,
+			enabled      INTEGER NOT NULL DEFAULT 0,
+			rollout_pct  INTEGER NOT NULL DEFAULT 100,
+			updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			PRIMARY KEY (tenant_id, flag_key)
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_feature_flags_tenant ON feature_flags(tenant_id)`)
+	return m.migrationError()
 }

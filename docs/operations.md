@@ -293,3 +293,28 @@ Ordering and refusals:
 - Re-offboarding an offboarded tenant is a 409 (already
   offboarded); there is no un-offboard — re-onboard the
   tenant fresh if it comes back.
+
+### Feature-flag rollout semantics (BOOP-287)
+
+The settings page's flags toggle rows in `feature_flags`
+(`(tenant_id, flag_key)` PK, `enabled`, `rollout_pct`,
+migration v18). At submit time — AFTER the cap gates and
+BEFORE the Job spec is built — the receiver resolves the
+tenant's enabled rows against the run's bucketed user hash
+(trigger GitHub user id % 100; 0 when absent, so a 100%
+rollout reaches legacy-path runs too) and stamps the
+resolved set into the Job's `BOOP_FEATURE_FLAGS_JSON`
+env var. The runner's `src/lib/flags.ts` zod-parses the
+map (absent/malformed = empty set; a broken stamp must
+never fail a review). Semantics:
+
+- `enabled=false` or a deleted row = the flag is invisible
+  on the next Job — toggles apply without a receiver
+  restart.
+- `rollout_pct=N` reaches bucket `< N` only: 100 = everyone,
+  0 = nobody (even enabled). The bucket is stable per user,
+  so a mid-rollout percentage change moves users between
+  cohorts but never flickers within a run.
+- Flags affect runner behavior ONLY — never receiver
+  routing (the resolution precedes the spec build by
+  contract; the receiver's webhook path is flag-blind).

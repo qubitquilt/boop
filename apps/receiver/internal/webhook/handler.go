@@ -1670,6 +1670,15 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// the runner uses its built-in defaults.
 	inline := h.resolveTenantConfigInline(ctx, tenantID)
 
+	// BOOP-287 D1: feature-flag resolution. Ordered after
+	// the cap gates and before the spec build (the plan's
+	// contract: flags can influence the Job spec via the
+	// runner's accessor, but never receiver routing). The
+	// bucketed user hash is the trigger's GitHub user id
+	// (0 when absent — a legacy-path run is bucket 0, so
+	// rollout_pct=100 still reaches it).
+	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, tenantID, args.triggeredByUserID)
+
 	// BOOP-215: tenant PVC lookup. The receiver resolves
 	// the per-tenant-repo PVC name from the tenant_repo
 	// row at submit time. A missing or non-ready row
@@ -1785,6 +1794,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		ModelsConfig:    inlineModels(inline),
 		DefaultSkillSet: inlineDefaultSkillSet(inline),
 		CustomSkills:    inlineCustomSkills(inline),
+		FeatureFlags:    featureFlagsJSON,
 		RunnerImage:     inlineRunnerImage(inline),
 		RunnerResources: inlineRunnerResources(inline),
 	})
@@ -2076,6 +2086,14 @@ type templateVars struct {
 	ModelsConfig      string // BOOP_MODELS_JSON — agents-config merge
 	DefaultSkillSet   string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
 	CustomSkills      string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool
+	// BOOP-287 D1: the RESOLVED feature-flag set for this
+	// run — BOOP_FEATURE_FLAGS_JSON. The receiver resolves
+	// the tenant's enabled feature_flags rows against the
+	// run's bucketed user hash at submit time (after the cap
+	// check, before the spec build), so the runner reads one
+	// JSON map and never talks to the store. Empty = no
+	// flags apply (the runner's accessor defaults to empty).
+	FeatureFlags string
 	// BOOP-273d (pod spec, never env): the runner image and
 	// resource envelope the tenant tuned. buildJob parses the
 	// documents and overrides the Job's container image /
@@ -2083,6 +2101,35 @@ type templateVars struct {
 	// the receiver's defaults.
 	RunnerImage     string
 	RunnerResources string
+}
+
+// resolveFeatureFlagsForSubmit resolves the tenant's
+// feature_flags rows for one run (BOOP-287 D1). Fail-open
+// and silent: a store error or an empty resolution returns
+// "" (no env var — the runner's accessor defaults to no
+// flags), the same contract the config inline uses for a
+// missing row. A flagged run's spec carries
+// BOOP_FEATURE_FLAGS_JSON; `kubectl describe job` shows the
+// resolved set.
+func (h *Handler) resolveFeatureFlagsForSubmit(ctx context.Context, tenantID string, userID int64) string {
+	if h.store == nil || tenantID == "" {
+		return ""
+	}
+	bucket := int(userID % 100)
+	flags, err := h.store.ResolveFeatureFlags(ctx, tenantID, bucket)
+	if err != nil {
+		h.logger.Warn("resolve feature flags", "tenant", tenantID, "bucket", bucket, "err", err)
+		return ""
+	}
+	if len(flags) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(flags)
+	if err != nil {
+		h.logger.Warn("marshal feature flags", "tenant", tenantID, "err", err)
+		return ""
+	}
+	return string(b)
 }
 
 type prMeta struct {

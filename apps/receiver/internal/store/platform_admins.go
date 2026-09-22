@@ -23,13 +23,14 @@ import (
 // AddedAt / AddedBy are the operator-side audit stamps; the
 // SSO callback never writes them (it upserts identity
 // fields only), so "who granted platform admin" survives
-// logins.
+// logins. The json tags are the spec's PlatformAdmin
+// schema (the settings page reads the snake_case names).
 type PlatformAdmin struct {
-	OIDCSub     string
-	Email       string
-	DisplayName string
-	AddedAt     time.Time
-	AddedBy     string
+	OIDCSub     string    `json:"oidc_sub"`
+	Email       string    `json:"email"`
+	DisplayName string    `json:"display_name"`
+	AddedAt     time.Time `json:"added_at"`
+	AddedBy     string    `json:"added_by"`
 }
 
 // ErrUnknownPlatformAdmin is the sentinel Get /

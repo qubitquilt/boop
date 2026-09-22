@@ -14,6 +14,11 @@ const (
 	BoopSessionScopes = "boopSession.Scopes"
 )
 
+// Defines values for AdminModelMixResponseBucket.
+const (
+	Model AdminModelMixResponseBucket = "model"
+)
+
 // Defines values for AdminTenantMembersResponseMembersRole.
 const (
 	AdminTenantMembersResponseMembersRoleAdmin  AdminTenantMembersResponseMembersRole = "admin"
@@ -176,12 +181,61 @@ const (
 	ListTenantRunsParamsTriggeredByTrue ListTenantRunsParamsTriggeredBy = "true"
 )
 
+// AdminAdminGrantRequest defines model for AdminAdminGrantRequest.
+type AdminAdminGrantRequest struct {
+	DisplayName *string `json:"display_name,omitempty"`
+	Email       *string `json:"email,omitempty"`
+	OidcSub     *string `json:"oidc_sub,omitempty"`
+}
+
+// AdminAdminsResponse defines model for AdminAdminsResponse.
+type AdminAdminsResponse struct {
+	Admins []PlatformAdmin `json:"admins"`
+}
+
+// AdminFlagUpsertRequest defines model for AdminFlagUpsertRequest.
+type AdminFlagUpsertRequest struct {
+	Enabled    bool `json:"enabled"`
+	RolloutPct *int `json:"rollout_pct,omitempty"`
+}
+
+// AdminFlagsResponse defines model for AdminFlagsResponse.
+type AdminFlagsResponse struct {
+	Flags []FeatureFlag `json:"flags"`
+}
+
+// AdminModelMixResponse defines model for AdminModelMixResponse.
+type AdminModelMixResponse struct {
+	Bucket  AdminModelMixResponseBucket `json:"bucket"`
+	Buckets []struct {
+		CostUsd float32 `json:"cost_usd"`
+		Model   string  `json:"model"`
+		Runs    int     `json:"runs"`
+	} `json:"buckets"`
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+// AdminModelMixResponseBucket defines model for AdminModelMixResponse.Bucket.
+type AdminModelMixResponseBucket string
+
 // AdminOverrideRequest defines model for AdminOverrideRequest.
 type AdminOverrideRequest struct {
 	Doc FieldDocument `json:"doc"`
 
 	// OverrideReason Required; audited.
 	OverrideReason string `json:"override_reason"`
+}
+
+// AdminSecretRotationResponse defines model for AdminSecretRotationResponse.
+type AdminSecretRotationResponse struct {
+	Secrets []struct {
+		Configured  bool      `json:"configured"`
+		Fingerprint *string   `json:"fingerprint,omitempty"`
+		LastRotated time.Time `json:"last_rotated"`
+		Name        string    `json:"name"`
+		Source      string    `json:"source"`
+	} `json:"secrets"`
 }
 
 // AdminTenantEntry defines model for AdminTenantEntry.
@@ -306,6 +360,15 @@ type ByTenantResponse struct {
 	} `json:"window"`
 }
 
+// FeatureFlag defines model for FeatureFlag.
+type FeatureFlag struct {
+	Enabled    bool      `json:"enabled"`
+	FlagKey    string    `json:"flag_key"`
+	RolloutPct int       `json:"rollout_pct"`
+	TenantId   string    `json:"tenant_id"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
 // FeedbackListResponse defines model for FeedbackListResponse.
 type FeedbackListResponse struct {
 	Feedback []ReviewFeedback `json:"feedback"`
@@ -408,6 +471,15 @@ type PlanLimits struct {
 	MonthlyReviewLimit *int    `json:"monthly_review_limit,omitempty"`
 	PriorityClass      *string `json:"priority_class,omitempty"`
 	StorageQuotaGb     *int    `json:"storage_quota_gb,omitempty"`
+}
+
+// PlatformAdmin defines model for PlatformAdmin.
+type PlatformAdmin struct {
+	AddedAt     time.Time `json:"added_at"`
+	AddedBy     string    `json:"added_by"`
+	DisplayName string    `json:"display_name"`
+	Email       string    `json:"email"`
+	OidcSub     string    `json:"oidc_sub"`
 }
 
 // PlatformAuditEvent defines model for PlatformAuditEvent.
@@ -704,6 +776,12 @@ type GetPlatformByTenantParams struct {
 // GetPlatformByTenantParamsSort defines parameters for GetPlatformByTenant.
 type GetPlatformByTenantParamsSort string
 
+// GetPlatformModelMixParams defines parameters for GetPlatformModelMix.
+type GetPlatformModelMixParams struct {
+	From *time.Time `form:"from,omitempty" json:"from,omitempty"`
+	To   *time.Time `form:"to,omitempty" json:"to,omitempty"`
+}
+
 // GetPlatformSeriesParams defines parameters for GetPlatformSeries.
 type GetPlatformSeriesParams struct {
 	From   *time.Time `form:"from,omitempty" json:"from,omitempty"`
@@ -821,6 +899,12 @@ type FinishTenantLoginParams struct {
 	Code  *string `form:"code,omitempty" json:"code,omitempty"`
 	State *string `form:"state,omitempty" json:"state,omitempty"`
 }
+
+// GrantPlatformAdminJSONRequestBody defines body for GrantPlatformAdmin for application/json ContentType.
+type GrantPlatformAdminJSONRequestBody = AdminAdminGrantRequest
+
+// UpsertAdminFlagJSONRequestBody defines body for UpsertAdminFlag for application/json ContentType.
+type UpsertAdminFlagJSONRequestBody = AdminFlagUpsertRequest
 
 // PatchAdminTenantConfigFieldJSONRequestBody defines body for PatchAdminTenantConfigField for application/json ContentType.
 type PatchAdminTenantConfigFieldJSONRequestBody = AdminOverrideRequest
