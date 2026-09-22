@@ -1,0 +1,198 @@
+# Super-admin app
+
+> `admin.booppr.com` — `apps/web-admin`. The operator's cockpit: every
+> tenant, the platform's health, billing, and the levers (pause,
+> override, offboard). Implements BOOP-279, BOOP-286, BOOP-287.
+> Read-heavy by default; every write is deliberate and audited.
+
+## Audience and auth
+
+Platform admins only. SSO (OIDC) via `/auth/admin/login`; the callback
+checks the `platform_admins` table and issues `boop_admin_session`
+(distinct cookie from the tenant app so the two never collide,
+BOOP-279a). Middleware gates every route except `/login`.
+
+- **Non-admin SSO user:** a 403 page — "Signed in as you@corp.com.
+  This account is not a platform admin." + `Sign out`. No nav, no
+  data.
+- The app assumes a hostile reader: everything a platform admin does
+  lands in the platform audit log with their identity.
+
+## App shell
+
+Same chrome grammar as the tenant app (styleguide §7), tuned for
+operators: Ink theme default (Paper available), denser tables, a
+platform-health dot in the top bar (green/amber/red from the metrics
+API) next to the admin's avatar.
+
+```
+┌──────────────────────────────────────────────────────────┐
+│ 🐾 BoopPr Admin              ● platform   admin ▾  sign out │
+├──────────┬───────────────────────────────────────────────┤
+│ Tenants  │                                               │
+│ Metrics  │               page content                    │
+│ Audit    │                                               │
+│ Billing  │                                               │
+│ Settings │                                               │
+└──────────┴───────────────────────────────────────────────┘
+```
+
+## `/login`
+
+Centered card: 🐾, "BoopPr platform admin", one `Sign in with SSO`
+button. No tenant context, no signup link — this door is not for
+customers.
+
+## `/tenants`
+
+The fleet at a glance. `<CostTable>`-style grid, one row per tenant:
+
+| Column | Notes |
+|---|---|
+| Tenant | display name + slug (`code`), click → detail |
+| Plan | badge (Solo / Power Solo / Team / Enterprise) |
+| Status | badge: `active`, `provisioning`, `awaiting_install`, `paused` |
+| Repos | count |
+| Reviews today | vs daily cap (`3 / 5`), cap-hit tenants flagged |
+| Cost MTD | mono, right-aligned |
+| Created | relative |
+
+- Filters: status, plan, free-text on name/slug. Sortable columns.
+- Row actions (kebab): View, Pause/Resume, Open danger zone.
+- `+ New tenant` (top-right) — the operator-driven onboarding path
+  (enterprise contracts, manual provisioning): name, slug, plan, then
+  the same provisioning timeline as [signup step 5](./signup.md#step-5--signupprovisioning).
+- **Empty state:** "No tenants yet. The first one usually arrives
+  through booppr.com/signup."
+
+## `/tenants/<id>` — tenant detail
+
+Header: tenant name, slug, plan badge, status badge, created date;
+right side: `Pause` / `Resume` quick action + kebab to the danger
+zone. Ten tabs (BOOP-286):
+
+| Tab | Content | Write? |
+|---|---|---|
+| **Overview** | The tenant's own home KPIs + recent runs, as they see them. Plus a platform-only card: priority class, cap usage, error rate, last webhook delivery. | read |
+| **Config** | The same `<ConfigForm>` shapes as the tenant's settings pages. When the admin's value differs from the tenant's, the field carries a `platform override` badge; saving writes an `admin.config.<field>.override` audit row. | write (audited) |
+| **Secrets** | Fingerprints + rotation stamps only. Rotation triggers, never plaintext. | rotate only |
+| **Repos** | The tenant's repo table + per-repo PVC status and sizes. Re-sync action. | re-sync |
+| **Members** | Member list, roles, last seen. Add/remove goes through the admin API and audits. | write (audited) |
+| **Billing** | Plan card, usage, invoices, Stripe customer link (external). Plan changes here re-stamp the tenant row per the pricing ladder. | write (audited) |
+| **Runs** | The tenant's runs table + a platform-only column: Job name (links to cluster logs) and queue wait. | read + rerun |
+| **Reports** | The tenant's four report charts. | read |
+| **Audit** | The tenant's audit log. | read |
+| **Danger zone** | See below. | destructive |
+
+### Danger zone
+
+A `blocking`-bordered card at the bottom of the tab list, three
+actions, each behind a type-the-slug confirm modal:
+
+1. **Pause tenant** — receiver rejects this tenant's webhooks with
+   `rate_limited`. Modal text: "Pausing stops all reviews for acme.
+   Members keep read access. Billing is unaffected." Reversible —
+   same card shows `Resume` when paused.
+2. **Change plan** — re-stamps priority class + caps from the ladder.
+   Notes the immediate effect (priority changes on the next Job).
+3. **Offboard tenant** — schedules the PVC cleanup Job, removes the
+   `IngressRoute` CR, archives the tenant row. Modal names every
+   consequence, requires the slug, and the button reads
+   `Offboard acme` — no unlabeled "Confirm".
+
+## `/metrics`
+
+Platform health, `<TimeRangePicker>`-scoped (BOOP-287a):
+
+- **KPI row:** runs today, success rate, p50/p95 review latency,
+  cost today, queued Jobs.
+- **Runs/day by status** time series (stacked bars in the status
+  palette).
+- **Per-tenant leaderboard:** top 10 by volume and by cost, each row
+  a link to the tenant detail.
+- **Error budget panel:** 30-day success target vs actual, burn-down
+  line.
+- **Model mix:** donut of tokens by model.
+
+`/metrics/series` and `/metrics/errors` are the deep dives: custom
+ranges, per-stage latency breakdowns, and the failure table (run, PR,
+stage, error tail, link to logs).
+
+## `/audit`
+
+Platform-wide audit log. Same grammar as the tenant audit page
+(actor, action chip, target, result, time), plus a **tenant filter**
+and cross-tenant targets (`tenant:acme`, `platform`). Row modal shows
+the full event. `Export CSV`.
+
+## `/billing`
+
+Per-tenant billing overview: table of tenants × plan × usage MTD ×
+projected invoice × margin (revenue vs the per-run cost from
+`/api/stats` — the number [pricing.md](../pricing.md) says to
+re-validate). Stripe customer links per row. A totals footer:
+MRR, COGS, gross margin %.
+
+## `/settings/*`
+
+Sub-nav: Admins, Feature flags, Secret rotation, Personas.
+
+### Admins
+
+Platform-admin list (avatar, email, added, last seen) + `Invite admin`
+by email. Removal is a type-the-email confirm; the last admin cannot
+be removed (same rule as tenant members).
+
+### Feature flags
+
+Table keyed `(tenant, flag)`: flag name, tenant, enabled toggle,
+rollout % slider, updated-at. Toggling writes an audit row; the
+runner reads the resolved set on the next Job (BOOP-287e). Default
+view groups by flag; a per-tenant view groups by tenant.
+
+### Secret rotation
+
+Read-only status table: every platform secret (webhook secret, app
+key, OpenRouter key, session JWT secret, job-token secret) with
+fingerprint, age, and rotation cadence. Overdue rows in `followup`
+amber with a runbook link (→ docs/operations.md).
+
+### Personas
+
+The persona pool CRUD (BOOP-291 forward ref): list of persona entries
+(the curated flourish pool), edit screen, and the **`Preview` button**
+— composes a fake walkthrough + diff, asks the LLM for a one-finding
+response under the proposed persona, and renders the result inline so
+the admin reads what the model would actually post before saving.
+
+## Cross-cutting rules
+
+- **Every write audits.** If an action does not produce an audit row,
+  it does not ship. The UI shows the audit consequence on destructive
+  confirms ("This will be logged as admin.tenant.pause").
+- **Read-only by default.** Tabs that mirror tenant screens are read
+  views unless the admin deliberately edits; save bars on the admin
+  config tab are `accent`-bordered and labeled
+  `Save platform override`, never just "Save."
+- **Tenant context is always visible.** Once inside `/tenants/<id>`,
+  the header slug stays on screen on every tab — no "which tenant was
+  this" moments during an incident.
+- **Empty platform** (fresh deploy): every page renders its empty
+  state with the next action; the seeded homelab tenant is the
+  reference data for the first login.
+
+## Key flows
+
+**Pause a misbehaving tenant.** Tenants → kebab → Pause → type `acme`
+→ done. Receiver rejects the next webhook in seconds. Audit row
+written. Three clicks, one typed confirm.
+
+**Override a tenant's model.** Tenant detail → Config → walkthrough
+model → change → field shows `platform override` → `Save platform
+override`. Next Job picks it up; the tenant sees the badge on their
+own settings page (transparency — the tenant always sees when the
+platform overrode them).
+
+**Investigate a cost spike.** Metrics → leaderboard by cost → tenant
+→ Runs tab → sort by cost → open the run → telemetry tab → per-stage
+tokens. No tab-hopping outside the app.

@@ -71,6 +71,7 @@ Full documentation lives in [`docs/`](./docs/README.md):
 - [docs/secrets.md](./docs/secrets.md) — GitHub App + OpenBao wiring.
 - [docs/development.md](./docs/development.md) — local dev, build, test, debug.
 - [docs/cli.md](./docs/cli.md) — `boop` CLI reference (receiver API client).
+- [docs/design/](./docs/design/README.md) — web design: styleguide, landing, signup, tenant + admin UX.
 
 ## How it works
 

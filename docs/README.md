@@ -58,6 +58,7 @@ reaction mode the 🐾 comment never appears and the 👀 becomes 🎉 or 👎.
 12. **[cli.md](./cli.md)** — `boop` CLI reference (receiver API client).
 13. **[pricing.md](./pricing.md)** — the four-tier ladder (Solo → Enterprise).
 14. **[workflow-engine.md](./workflow-engine.md)** — engine choice for the staged PR review (QUB-87).
+15. **[design/](./design/README.md)** — web design: styleguide, landing page, signup funnel, tenant app, super-admin app.
 
 The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,
 `apps/k8s/base/runner-config/README.md`) are scoped to that component and stay
