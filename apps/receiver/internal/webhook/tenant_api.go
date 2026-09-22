@@ -30,7 +30,7 @@ import (
 // storeQueryTimeout bounds each tenant-API read. The other
 // /api handlers inherit the request's server timeout; the
 // tenant surface is browser-facing, so an explicit (tight)
-// ceiling keeps a slow SQLite read from holding a dashboard
+// ceiling keeps a slow SQLite read from holding a UI
 // fetch open.
 const storeQueryTimeout = 5 * time.Second
 

@@ -34,7 +34,6 @@ apps/receiver/
 │   │   └── envelope.go           # Encrypt/Decrypt provider contract
 │   ├── artifacts/                # BOOP-221: presign request/response helpers + artifact kinds
 │   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
-│   ├── dashboard/                # operator HTML dashboard (/dashboard/*, token-gated)
 │   ├── store/                    # SQLite data layer (schema v19, 21 tables)
 │   │   ├── migrations.go         # v1..v19 DDL
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
@@ -51,7 +50,8 @@ apps/receiver/
 │       ├── onboarding.go         # BOOP-214: PVC + Lease + init Job provisioning
 │       ├── k8s_reconcile.go      # terminal-Job pass: failure_class, Lease release, MarkOrphanedRuns
 │       ├── router_controller.go  # BOOP-240: Traefik IngressRoute controller (boop-webhook-<slug>)
-│       ├── tenant_api.go, artifacts.go, dashboard*.go, reviews.go, kube.go, metrics.go …
+│       ├── jobtoken.go (BOOP-213 mint/verify), runs_get.go, runs_post.go, loops.go,
+│       │   tenant_api.go, artifacts.go, reviews.go, kube.go, metrics.go …
 │       └── *_test.go
 ├── go.mod                        # go 1.26.0
 ├── Dockerfile                    # golang:1.26-alpine builder, distroless/static, CGO=0
@@ -105,7 +105,6 @@ place.
 | Legacy reads | GET | `/api/reviews`, `/api/installations`, `/api/runs`, `/api/runs/{id}`, `/api/stats` | Data-layer reads (Accept: application/json enforced). |
 | Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). |
 | Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. The rerun POST is the one endpoint gated by the legacy `RUNNER_TOKEN`. |
-| Dashboard | GET/POST | `/dashboard/*` | Operator HTML UI. `BOOP_DASHBOARD_TOKEN` gated; disabled (401) when unset. |
 
 Note: the `/api/admin/` prefix spans one auth model —
 `/api/admin/tenants/{id}/repos` moved onto the same
@@ -145,7 +144,7 @@ tool can be cross-referenced.
 
 ### `/api/reviews`
 
-Read-only snapshot of review Jobs for dashboards and ad-hoc inspection.
+Read-only snapshot of review Jobs for UIs and ad-hoc inspection.
 Lists Jobs in `TARGET_NAMESPACE` with label `app=boop`, groups them by
 state, and returns the result as JSON. The K8s API call is filtered
 server-side via `LabelSelector=app=boop`, so non-boop Jobs in the
@@ -160,7 +159,7 @@ Bucketing rules:
   last 24h.
 - `failed` — has a `Failed` condition, or `Status.Failed > 0`, and the
   run started within the last 7d. Older failures age out so the
-  dashboard stays focused.
+  list stays focused.
 
 Each list is sorted newest-first by `startTime`. A Job appears in
 exactly one bucket.
@@ -202,14 +201,14 @@ The receiver persists every review (and the LLM telemetry that came
 with it) to a SQLite database. The database is the source of truth
 for everything `/api/reviews` cannot show: runs older than the K8s
 Job TTL, per-model cost breakdowns, the list of repos the App is
-installed on, and the dashboard's aggregations.
+installed on, and the stats aggregations.
 
 ### Storage
 
 A single SQLite file at `DB_PATH` (default `/data/boop.db`). The
 path is mounted from a `PersistentVolumeClaim` so the file
 survives receiver restarts. Schema is auto-migrated on open. WAL
-journal mode + 5s busy timeout so the dashboard's reads and the
+journal mode + 5s busy timeout so concurrent reads and the
 receiver's writes do not block each other.
 
 Schema v16 (auto-migrated on open). 19 tables:
@@ -227,7 +226,7 @@ Schema v16 (auto-migrated on open). 19 tables:
 | `reactions` | Per-finding author reactions. |
 | `bot_findings` | Other bots' findings for the cross-bot reconcile. |
 | `tenant_memberships` | (tenant, GitHub user, role) rows backing the RBAC middleware. |
-| `tenant_dashboard_tokens` | Legacy dashboard token rows. |
+| `tenant_dashboard_tokens` | Legacy token rows (BOOP-211; table kept, no live writer). |
 | `tenants` | Tenant rows: plan, KMS-encrypted webhook secret, priority class, quotas, pause flag. |
 | `tenant_repos` | Onboarded repos: PVC/Lease names, onboarding_state. |
 | `artifacts` | BOOP-221 artifact index (kind, key, retention). |
@@ -244,16 +243,18 @@ in-cluster use; front with auth at the Ingress). The runner
 instrumentation POSTs require the `X-BOOP-Runner-Token` header —
 a per-Job HMAC token minted from `BOOP_JOB_TOKEN_SECRET` and
 scoped to the Job name plus an expiry (deadline + grace;
-`dashboard.go mintJobToken`). The legacy `RUNNER_TOKEN` now
-gates only `POST /api/runs/{id}/rerun`; in the manifests it
-doubles as `BOOP_DASHBOARD_TOKEN` for the `/dashboard/*` gate
-(`apps/k8s/base/deployment.yaml` points both env vars at the
-`RUNNER_TOKEN` Secret key).
+`jobtoken.go mintJobToken`). The legacy `RUNNER_TOKEN` now
+gates only `POST /api/runs/{id}/rerun` (BOOP-288 keeps that
+read through the 289e deprecation window; the
+`/webhook/legacy` cutover deletes it). The Go dashboard and
+its `BOOP_DASHBOARD_TOKEN` receiver env are gone — the old
+dashboard* file names in `internal/webhook/` are now
+`jobtoken.go` / `runs_get.go` / `runs_post.go` / `loops.go`.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/installations` | One row per App installation: `id`, `account_login`, `account_type`, `repository_selection`, `installed_at`. Cached for 5 min; refreshed by a background poller so the dashboard GET is a cheap table read. |
-| `GET /api/runs` | Paginated list of runs. Query string: `owner`, `repo`, `status`, `installation`, `from` (RFC3339), `to` (RFC3339), `cursor`, `limit` (clamped 1..200). Newest-first by `started_at`. Each row carries its telemetry (if recorded) inline so the dashboard runs page is a single fetch. |
+| `GET /api/installations` | One row per App installation: `id`, `account_login`, `account_type`, `repository_selection`, `installed_at`. Cached for 5 min; refreshed by a background poller so the GET is a cheap table read. |
+| `GET /api/runs` | Paginated list of runs. Query string: `owner`, `repo`, `status`, `installation`, `from` (RFC3339), `to` (RFC3339), `cursor`, `limit` (clamped 1..200). Newest-first by `started_at`. Each row carries its telemetry (if recorded) inline so the runs page is a single fetch. |
 | `GET /api/runs/{id}` | Single run by id. Returns the same `RunWithTelemetry` shape as each row in the list endpoint. 404 if the run does not exist. |
 | `GET /api/stats` | Aggregations: `summary` (totals + p50/p95 duration + unique repos/installs), `buckets` (time series, day/hour/week), `by_repo` (leaderboard, top 50 by run count), `by_model` (cost + token breakdown). Query: `from`, `to`, `bucket`. |
 | `POST /api/runs/{id}/telemetry` | Body: `{model, provider, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, step_count}`. Idempotent (REPLACE on conflict). 404 if the run does not exist. |
@@ -388,7 +389,7 @@ carries:
 - **Per-Job token:** `BOOP_DASHBOARD_TOKEN` is an HMAC minted from
   `BOOP_JOB_TOKEN_SECRET`, scoped to `BOOP_JOB_NAME`, expiring at
   `activeDeadline + grace` (jobbuilder.go:899-903,
-  `dashboard.go mintJobToken`).
+  `jobtoken.go mintJobToken`).
 - **PriorityClassName** stamped from the tenant's plan via the
   `tenants.priority_class` column (BOOP-230; empty string omits the
   field).
@@ -546,7 +547,7 @@ drift is corrected by delete + recreate.
 
 ## Session auth (BOOP-250)
 
-`internal/auth` owns dashboard identity: `GET /auth/tenant/{slug}/login`
+`internal/auth` owns session identity: `GET /auth/tenant/{slug}/login`
 starts the tenant App's GitHub OAuth flow, `/callback` exchanges the
 code with a CSRF nonce, verifies the `tenant_memberships` row, and
 issues the `boop_session` cookie (24h HS256 JWT,

@@ -1,14 +1,15 @@
 package webhook
 
-// Dashboard POST endpoints (RF-007 split).
+// Runner telemetry POST endpoints (RF-007 split; file
+// renamed off the old dashboard* name by BOOP-288).
 //
-// Runner-only POST handlers. Every endpoint gates on
-// X-BOOP-Runner-Token via checkRunnerToken (defined in
-// dashboard.go). Each handler also handles the "run not
-// yet persisted" race (QUB-101 / EH-001 / EH-002) by
-// returning 202 — the runner's postWithRetry retries on
-// the next stage transition so a fast-starting run
-// lands the eventual cost / status row.
+// Runner-only POST handlers. Every endpoint gates on the
+// per-Job token via checkJobToken (jobtoken.go). Each
+// handler also handles the "run not yet persisted" race
+// (QUB-101 / EH-001 / EH-002) by returning 202 — the
+// runner's postWithRetry retries on the next stage
+// transition so a fast-starting run lands the eventual
+// cost / status row.
 
 import (
 	"database/sql"
@@ -139,7 +140,7 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 
 // statusRequest is the body of POST /api/runs/:id/status. The
 // runner posts one of these at each stage transition so the
-// dashboard's "live runs" panel can show the current stage
+// "live runs" panel can show the current stage
 // without polling K8s.
 type statusRequest struct {
 	Stage      string     `json:"stage"`
@@ -149,9 +150,9 @@ type statusRequest struct {
 }
 
 // RecordStatus handles POST /api/runs/:id/status. The runner
-// posts at each stage so the dashboard's live view does not
+// posts at each stage so the live view does not
 // have to poll K8s (the Job is GC'd 1h after finish, so a
-// dashboard read that lands later than that would see nothing
+// read that lands later than that would see nothing
 // without this row).
 //
 // Auth is the same X-BOOP-Runner-Token shared with telemetry.
@@ -243,7 +244,7 @@ type stageRequest struct {
 
 // RecordStage handles POST /api/runs/:id/stages. The runner
 // fires this at every stage transition; the receiver
-// stamps the row with its own clock so the dashboard's
+// stamps the row with its own clock so the
 // waterfall is consistent across stages that span pods
 // (hmac_verify runs in the receiver, pod_schedule runs in
 // the K8s API, comment_post runs in the runner — they all
@@ -292,7 +293,7 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 		// ON CONFLICT clause happily wrote over the
 		// real duration (0 is non-null, so
 		// COALESCE(excluded, existing) takes 0). The
-		// dashboard's durMS() falls back to
+		// UI's durMS() falls back to
 		// EndedAt - StartedAt when DurationMS is nil,
 		// so the bar's real length renders correctly.
 		// EH-001: a not-yet-persisted run triggers a
@@ -368,7 +369,7 @@ func (h *Handler) RecordHeartbeat(w http.ResponseWriter, r *http.Request) {
 //
 // The Lens field is the lens name (security, deep, style,
 // etc.); Model/Provider mirror the aggregate telemetry's
-// shape so the dashboard can render one row per lens
+// shape so the web UIs can render one row per lens
 // without joining. Tokens and CostUSD are this lens's
 // contribution; the aggregate telemetry row stores the
 // total.
@@ -390,7 +391,7 @@ type lensTelemetryRequest struct {
 // lens rollups across the run and posts them as a single
 // batch at end-of-run. The array is replaced atomically
 // (DELETE + INSERT) so a re-run lands on the same shape
-// the dashboard expects.
+// the client expects.
 type lensTelemetryBatchRequest struct {
 	Lenses []lensTelemetryRequest `json:"lenses"`
 }
@@ -400,7 +401,7 @@ type lensTelemetryBatchRequest struct {
 // orchestrator's output and POSTs one row per lens. The
 // receiver REPLACES the per-lens rows for the run so a
 // re-run / re-delivery lands on the same shape the
-// dashboard expects.
+// client expects.
 //
 // Auth is the same X-BOOP-Runner-Token.
 func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
@@ -466,7 +467,7 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Counter increments for cost + run outcome. The
-	// per-lens cost row is what the dashboard's "by
+	// per-lens cost row is what the "by
 	// lens" view reads; today the outcome (succeeded /
 	// failed) is set by the next status POST, not
 	// here, so we only increment cost.
@@ -474,4 +475,20 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 		h.CounterAccess().AddCost(l.Lens, l.CostUSD)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// isForeignKeyError reports whether err is a SQLite
+// "FOREIGN KEY constraint failed" error. The error
+// message is the only stable signal (sqlite3 does not
+// export typed errors for FK violations); matching the
+// substring is the same approach the rest of the store
+// uses for parse-error detection. A driver swap would
+// need to add a typed wrapper here; today the
+// dependency on mattn/go-sqlite3 keeps the message
+// stable.
+func isForeignKeyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
 }

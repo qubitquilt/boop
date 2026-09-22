@@ -12,7 +12,7 @@ Credentials Boop needs and where they live. See also
 | `installation-id` | integer | OpenBao `secret/dev-tools/boop` | Nothing consumes it from the Secret today. The receiver no longer reads `GITHUB_APP_INSTALLATION_ID`; the review Job's value comes from the webhook delivery (`X-GitHub-Installation-ID`/body) via `jobbuilder.go`. |
 | `private-key` | PEM (PKCS#1 RSA) | OpenBao `secret/dev-tools/boop` | Receiver + runner (env `GITHUB_APP_PRIVATE_KEY`) |
 | `openrouter-api-key` | opaque string | OpenBao `secret/dev-tools/boop` | Runner (mounted 0400 file, env `BOOP_OPENROUTER_API_KEY_PATH`) |
-| `runner-token` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` | Gates `POST /api/runs/{id}/rerun` only (env `RUNNER_TOKEN`) and doubles as `BOOP_DASHBOARD_TOKEN` for the `/dashboard/*` gate (`apps/k8s/base/deployment.yaml` points both at this key). |
+| `runner-token` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` | Gates `POST /api/runs/{id}/rerun` only (env `RUNNER_TOKEN`). Deprecated (BOOP-288 D2): kept for the 289e deprecation window; the `/webhook/legacy` cutover (BOOP-241e) retires it. The old `BOOP_DASHBOARD_TOKEN` receiver alias went away with the Go dashboard. |
 | `job-token-secret` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` → `boop-secrets` key `BOOP_JOB_TOKEN_SECRET` (deployment.yaml:182-187) | Receiver mints per-Job HMAC tokens from it; those tokens gate every runner instrumentation POST. |
 
 The GitHub App login (`BoopPr[bot]`) is **not** a secret; it is
@@ -22,7 +22,7 @@ The runner POST endpoints no longer use `RUNNER_TOKEN` directly.
 The receiver mints a per-Job HMAC token from `BOOP_JOB_TOKEN_SECRET`,
 scoped to `BOOP_JOB_NAME` and expiring at the Job's
 `activeDeadlineSeconds` + grace; the runner carries it as
-`BOOP_DASHBOARD_TOKEN` in the Job env. Generate both secrets once
+`BOOP_DASHBOARD_TOKEN` in the Job env (the per-Job token's env name on the runner side; the receiver-side alias is gone since BOOP-288). Generate both secrets once
 with `openssl rand -hex 32` and store them alongside the other
 credentials.
 
@@ -41,7 +41,7 @@ OpenBao path: secret/dev-tools/boop
   ├─ installation-id        → K8s Secret key GITHUB_APP_INSTALLATION_ID (legacy; nothing wires it today)
   ├─ private-key            → K8s Secret key GITHUB_APP_PRIVATE_KEY
   ├─ openrouter-api-key     → K8s Secret key OPENROUTER_API_KEY (runner Job only)
-  ├─ runner-token           → K8s Secret key RUNNER_TOKEN (also aliased to BOOP_DASHBOARD_TOKEN)
+  ├─ runner-token           → K8s Secret key RUNNER_TOKEN (deprecated; rerun gate only)
   └─ job-token-secret       → K8s Secret key BOOP_JOB_TOKEN_SECRET
 ```
 
@@ -187,7 +187,7 @@ receiver and point the GitHub App's webhook at the smee URL.
 | GitHub App JWT | 10 min | Receiver (Go, `appJWT`), Runner (Node, `jwt.sign`) | App API (mint installation token) |
 | GitHub installation token | 1 h | GitHub `/app/installations/{id}/access_tokens` | All Octokit calls in receiver + runner |
 | Per-Job `BOOP_DASHBOARD_TOKEN` | `activeDeadlineSeconds` (30 min) + 5 min grace | Receiver (`mintJobToken`, HMAC over `jobName\|deadline`) | Runner instrumentation POSTs, presign trio |
-| Session JWT (`boop_session`) | 24 h | Receiver (`auth/session.go:54`), minted by the OAuth callback and the `installation created` flow | Dashboard browser session; refresh-on-use <6h remaining |
+| Session JWT (`boop_session`) | 24 h | Receiver (`auth/session.go:54`), minted by the OAuth callback and the `installation created` flow | Web UI browser session; refresh-on-use <6h remaining |
 
 The receiver caches the installation token in-memory until (expiry − 5
 min). The runner re-mints per pod (one token per Job). No cross-pod

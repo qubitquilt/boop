@@ -324,7 +324,7 @@ BOOP-284★ web-tenant: settings (repos, members, audit)
 BOOP-285★ web-tenant: reports + prs + billing
 BOOP-286★ web-admin: tenant detail
 BOOP-287★ web-admin: metrics + audit + billing + settings
-BOOP-288  receiver: remove old Go-rendered dashboard
+BOOP-288★ receiver: remove old Go-rendered dashboard
 BOOP-289  cli: multi-tenancy refactor (OAuth + tenant + role-based commands)
 BOOP-290  store: Postgres migration (drop SQLite; Postgres in dev + prod)
 BOOP-291  store: personas table + three seeded personas + tenant addendum

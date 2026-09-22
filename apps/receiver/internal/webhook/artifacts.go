@@ -10,7 +10,7 @@
 //                                              once the PUT finishes.
 //   GET  /api/runs/{id}/artifacts/presign-get — mint
 //                                              a presigned GET URL
-//                                              for the dashboard
+//                                              for the web UIs
 //                                              run-detail page
 //                                              (BOOP-281d).
 //
@@ -19,7 +19,7 @@
 //   <tenantID>/<owner>-<name>/<jobName>/<artifactKind>/<filename>
 //
 // The tenantID segment is the BOOP-210 tenant slug, not
-// the GitHub installation id — the dashboard groups
+// the GitHub installation id — the admin platform views group
 // artifacts by tenant and a tenant's slug is stable
 // across installs. artifactKind is one of: prompt,
 // response, diff, tool_invocation, telemetry.
@@ -238,7 +238,7 @@ func (h *Handler) PresignUpload(w http.ResponseWriter, r *http.Request) {
 // sha256 / size bytes come from the runner; the
 // receiver does not verify them (the bucket's
 // `mc stat` would catch a mismatch on the next
-// dashboard load).
+// run-detail load).
 func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 	jobName := r.PathValue("id")
 	if !h.checkJobToken(r, jobName) {
@@ -278,8 +278,8 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 }
 
 // PresignGet mints a presigned GET URL for the
-// dashboard's run-detail page (BOOP-281d). The key is
-// supplied by the dashboard; the receiver does not
+// run-detail page in the web UIs (BOOP-281d). The key is
+// supplied by the client; the receiver does not
 // re-derive it.
 func (h *Handler) PresignGet(w http.ResponseWriter, r *http.Request) {
 	jobName := r.PathValue("id")

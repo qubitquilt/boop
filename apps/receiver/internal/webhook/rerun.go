@@ -2,9 +2,11 @@ package webhook
 
 // Re-run API (QUB-110).
 //
-// The dashboard's "Re-run" button is the only legitimate
-// way to mint a new Job for the same head SHA after the
-// original has terminated. The HTTP endpoints are:
+// The API rerun is the one way to mint a new Job for the
+// same head SHA after the original has terminated (the
+// old Go dashboard's form path went away with BOOP-288;
+// the web UIs and the CLI both use this HTTP surface).
+// The HTTP endpoints are:
 //
 //   GET  /api/runs/{id}/rerun-preview
 //        Returns the diff the operator is about to
@@ -20,10 +22,13 @@ package webhook
 //        prior run, and writes superseded_by_id on the
 //        prior row.
 //
-// Both endpoints require the BOOP_DASHBOARD_TOKEN
-// middleware (Phase 4 wires the gate; for Phase 3 the
-// check is a stub that returns 404 — the API surface
-// exists but is not yet callable from the dashboard).
+// Both endpoints sit behind the legacy RUNNER_TOKEN gate
+// (checkRunnerToken in jobtoken.go). BOOP-288 keeps that
+// read — the rerun endpoint cannot anchor on a jobName
+// because it creates one — and BOOP-289e's deprecation
+// window depends on it. The /webhook/legacy cutover
+// (BOOP-241e, post-stack) deletes the endpoint and the
+// env read together.
 
 import (
 	"context"
@@ -40,7 +45,7 @@ import (
 )
 
 // rerunPreviewResponse is the body of GET
-// /api/runs/{id}/rerun-preview. The dashboard renders
+// /api/runs/{id}/rerun-preview. The client renders
 // this as a diff table with a confirm-tick + reason
 // field before POSTing to /rerun.
 type rerunPreviewResponse struct {
@@ -63,7 +68,7 @@ type rerunPreviewRun struct {
 
 // RerunPreview handles GET /api/runs/{id}/rerun-preview.
 // Returns 404 for an unknown run, 409 for a run whose
-// status is not succeeded/failed. The dashboard should
+// status is not succeeded/failed. The UI should
 // hide the re-run button in non-terminal states; the 409
 // is a defensive belt-and-braces so a stale tab still
 // surfaces a clear error.
@@ -133,7 +138,7 @@ func (h *Handler) RerunPreview(w http.ResponseWriter, r *http.Request) {
 
 // rerunRequest is the body of POST /api/runs/{id}/rerun.
 // `confirm: true` is required (defense against a CSRF
-// or a stale dashboard tab). `reason` is a free-form
+// or a stale tab). `reason` is a free-form
 // string the operator fills in; it's logged in the audit
 // trail and surfaced on the new run's row.
 type rerunRequest struct {
@@ -149,17 +154,17 @@ type rerunRequest struct {
 // the prior review's findings (Phase 4 follow-up).
 //
 // Every successful Rerun appends an audit row tagged
-// with the runner-derived actor. The dashboard's
-// serveRerun (form path) and this handler (API path)
-// write the same action type so a compliance review can
-// see "who re-ran this?" across both entry points.
-// Without the API-side write, a runner-initiated rerun
+// with the runner-derived actor. This handler is the
+// one rerun entry point since BOOP-288 removed the
+// dashboard's form path; the action type stays the same
+// so historical audit rows keep their shape.
+// Without this write, a runner-initiated rerun
 // (e.g. an automated tool calling the API) is invisible
 // in the audit_events table — a gap a future reviewer
 // would flag as "no entry point for non-operator
 // actions". The actor is a SHA-256 prefix of the
-// RunnerToken, the same shape the dashboard uses for
-// BOOP_DASHBOARD_TOKEN, so the row is traceable to a
+// RunnerToken, the same shape the old dashboard used
+// for its token actor, so the row is traceable to a
 // token (not to a user) but stable across calls.
 // rerunResponse is the body of POST /api/runs/{id}/rerun.
 // The shape is stable: every field is a documented part of
@@ -183,11 +188,11 @@ func (h *Handler) Rerun(w http.ResponseWriter, r *http.Request) {
 	// embedded in the URL via checkJobToken. The Rerun
 	// endpoint cannot: there is no Job name yet (this
 	// call creates one). It keeps the legacy shared-secret
-	// gate until BOOP-211's tenant_dashboard_tokens is
-	// wired through a dashboard middleware on
-	// /api/runs/{id}/rerun. Until then, an empty
-	// Config.RunnerToken rejects every request, so a
-	// fresh deployment fails closed.
+	// gate (RUNNER_TOKEN) through BOOP-288 — the
+	// /webhook/legacy cutover (BOOP-241e) removes the
+	// endpoint and the env read together. Until then, an
+	// empty Config.RunnerToken rejects every request, so
+	// a fresh deployment fails closed.
 	if !h.checkRunnerToken(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -244,7 +249,7 @@ func (h *Handler) Rerun(w http.ResponseWriter, r *http.Request) {
 			"source":       "api",
 		}),
 	}); err != nil {
-		// Non-fatal: the dashboard's audit view will
+		// Non-fatal: the admin audit view will
 		// surface a gap, which is preferable to a
 		// 5xx that loses the operator's requeue.
 		h.logger.Warn("rerun audit", "run", newID, "err", err)
@@ -276,9 +281,8 @@ func (h *Handler) runnerActor() string {
 	return store.ActorFromToken("runner:", h.cfg.RunnerToken)
 }
 
-// CreateRerunJob is the cross-package helper the
-// dashboard calls from its form-based /dashboard/runs/
-// {id}/rerun handler. Persists the new run row with
+// CreateRerunJob mints a re-run Job outside the webhook
+// dispatch path. Persists the new run row with
 // parent_run_id set, backfills superseded_by_id on the
 // prior, and creates the K8s Job in the configured
 // namespace. Returns the new run id.
@@ -400,7 +404,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// required` (openrouter.mjs:182). The main
 		// submit path in handler.go already does this;
 		// the rerun path missed it in PR #135 and
-		// every dashboard requeue has been silently
+		// every rerun requeue has been silently
 		// broken since.
 		OpenRouterModel: h.cfg.OpenRouterModel,
 		// App identity forwarded onto the rerun Job so the
@@ -415,11 +419,11 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		OpenRouterHTTPReferer:   h.cfg.OpenRouterHTTPReferer,
 		OpenRouterAppTitle:      h.cfg.OpenRouterAppTitle,
 		OpenRouterAppCategories: h.cfg.OpenRouterAppCategories,
-		// Dashboard URL/Token: same as the original
-		// Job so the rerun's telemetry lands in the
-		// same data layer.
+		// Dashboard URL + per-Job token secret: same
+		// shape as the original Job so the rerun's
+		// telemetry lands in the same data layer. The
+		// per-Job token is minted fresh for this Job.
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
-		DashboardToken: h.cfg.RunnerToken,
 		JobTokenSecret: h.cfg.JobTokenSecret,
 		// QUB-110: parent-run id threaded into the
 		// Job. The runner reads BOOP_PARENT_RUN_ID

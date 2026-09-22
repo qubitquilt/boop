@@ -70,7 +70,7 @@ JWT mint. Unset, the admin surface 403s every caller.
 - `GET /api/reviews` — snapshot of in-flight and recent review Jobs
 - `GET /api/installations` — GitHub App installations (data layer)
 - `GET /api/runs` — paginated run history (data layer)
-- `GET /api/stats` — aggregations for the dashboard (data layer)
+- `GET /api/stats` — stats aggregations (data layer)
 - `POST /api/runs/{id}/telemetry` — runner reports final token + cost
 - `POST /api/runs/{id}/status` — runner reports lifecycle transitions
 

@@ -1744,7 +1744,6 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// a misconfigured operator can't accidentally point the
 		// runner at a public URL (where the token would leak).
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
-		DashboardToken: h.cfg.RunnerToken,
 		JobTokenSecret: h.cfg.JobTokenSecret,
 		// BOOP-215: tenant PVC. Empty when the
 		// tenant_repo row is missing or not ready;
@@ -2043,8 +2042,7 @@ type templateVars struct {
 	TriggeredBy    string
 	BotLogin       string // GitHub login of the bot App (e.g. "booppr[bot]"); used to identify prior review artifacts for cleanup
 	DashboardURL   string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
-	DashboardToken string // BOOP-213: legacy shared secret kept for the migration window. New code reads JobTokenSecret instead and the receiver mints a per-Job token at submitJob time.
-	JobTokenSecret string // BOOP-213: HMAC secret used by mintJobToken. Empty + DashboardToken empty disables telemetry capture.
+	JobTokenSecret string // BOOP-213: HMAC secret used by mintJobToken; the receiver mints a per-Job token and stamps BOOP_DASHBOARD_TOKEN on the Job env. Empty disables telemetry capture.
 	JobName        string // the K8s Job name, which the runner reports back as the run id
 	// BOOP-215: tenant PVC. PVCName is the K8s PVC name
 	// minted by BOOP-214's OnboardTenantRepo (e.g.

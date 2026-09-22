@@ -16,7 +16,6 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/michaelruelas/boop-receiver/internal/auth"
-	"github.com/michaelruelas/boop-receiver/internal/dashboard"
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
@@ -105,7 +104,7 @@ func main() {
 		// preserved (the handler refuses to issue a presigned
 		// URL when any of the three is unset, surfacing the
 		// misconfiguration as a 503 rather than a panicked
-		// dashboard load).
+		// run-detail load).
 		RustFSEndpoint:        getenv("RUSTFS_ENDPOINT", "http://rustfs.rustfs.svc.cluster.local:9000"),
 		RustFSAccessKey:       os.Getenv("RUSTFS_ACCESS_KEY"),
 		RustFSSecretKey:       os.Getenv("RUSTFS_SECRET_KEY"),
@@ -336,8 +335,8 @@ func main() {
 	// "OPENROUTER_MODEL is unset or empty" at the sniff gate
 	// and never post a summary. Warn at startup so the
 	// misconfiguration is visible before the first webhook
-	// arrives, instead of only after a stuck run shows up in
-	// the dashboard.
+	// arrives, instead of only after a stuck run shows up
+	// in the runs view.
 	if cfg.OpenRouterModel == "" {
 		logger.Warn("OPENROUTER_MODEL is unset: every review Job will fail with 'OPENROUTER_MODEL is unset or empty' at the sniff gate")
 	} else {
@@ -353,7 +352,7 @@ func main() {
 	if publicURL := os.Getenv("PUBLIC_API_URL"); publicURL != "" {
 		logger.Info("public api", "url", publicURL)
 	} else {
-		logger.Info("public api", "url", "(unset — /api/* and /dashboard/* are in-cluster only; reach them via port-forward)")
+		logger.Info("public api", "url", "(unset — /api/* is in-cluster only; reach it via port-forward)")
 	}
 
 	// BOOP-220: log the RustFS config so an operator can spot a
@@ -392,7 +391,7 @@ func main() {
 	mux.HandleFunc("POST /webhook/legacy", h.HandleWebhook)
 	mux.HandleFunc("GET /health", h.Health)
 	mux.HandleFunc("GET /metrics", h.Metrics)
-	// BOOP-250: dashboard identity layer. Login starts the
+	// BOOP-250: session identity layer. Login starts the
 	// per-tenant App's GitHub OAuth flow; callback exchanges
 	// the code, verifies the tenant_memberships row, and
 	// issues the boop_session cookie; logout revokes the
@@ -626,11 +625,10 @@ func main() {
 	// QUB-110 / QUB-113: re-run lineage. The preview
 	// endpoint is a GET (the operator-facing diff);
 	// the rerun endpoint is a POST that mints a new
-	// run + K8s Job. The dashboard's form-based
-	// requeue posts to /dashboard/runs/{id}/rerun
-	// (which lands here via the cross-package
-	// callback) so the audit row has the same shape
-	// regardless of which path the operator uses.
+	// run + K8s Job. The old Go dashboard's form-based
+	// requeue went away with BOOP-288; the API path
+	// (CLI / curl / web UIs) is the one rerun entry
+	// point now, so the audit row has one shape.
 	mux.HandleFunc("GET /api/runs/{id}/rerun-preview", h.RerunPreview)
 	mux.HandleFunc("POST /api/runs/{id}/rerun", h.Rerun)
 	// BOOP-214: tenant-repo onboarding. The admin
@@ -644,7 +642,7 @@ func main() {
 	// BOOP-325: the admin repos route moved under the
 	// same session + platform-admin gate as the rest of
 	// /api/admin/* — its callers are operator-driven
-	// (dashboard / CLI / curl-with-session), so one auth
+	// (web UIs / CLI / curl-with-session), so one auth
 	// model covers the whole prefix now. The internal
 	// completion callback keeps its per-Job token gate
 	// (its caller is the init Job, not a browser) and
@@ -655,58 +653,15 @@ func main() {
 	mux.HandleFunc("POST /api/internal/onboarding/{tenant}/{owner}/{name}/complete", h.InternalOnboardingComplete)
 	// BOOP-221: artifact upload + presign endpoints.
 	// All three are per-Job token gated; the runner
-	// calls them with the BOOP_DASHBOARD_TOKEN it
-	// received at submit time. The `presign`
+	// calls them with the per-Job token it received
+	// at submit time. The `presign`
 	// endpoint mints a PUT URL with Object Lock
 	// retention; `index` records the artifact once
 	// the PUT finished; `presign-get` mints a GET
-	// URL for the dashboard's run-detail page.
+	// URL for the run-detail page in the web UIs.
 	mux.HandleFunc("POST /api/runs/{id}/artifacts/presign", h.PresignUpload)
 	mux.HandleFunc("POST /api/runs/{id}/artifacts/index", h.IndexArtifact)
 	mux.HandleFunc("GET /api/runs/{id}/artifacts/presign-get", h.PresignGet)
-
-	// QUB-111: dashboard. The BOOP_DASHBOARD_TOKEN env
-	// var gates the /dashboard/* routes; an empty value
-	// keeps the dashboard disabled (every request 401)
-	// so a fresh install does not accidentally expose
-	// the operator UI.
-	dashboardToken := os.Getenv("BOOP_DASHBOARD_TOKEN")
-	if dashboardToken == "" {
-		logger.Warn("BOOP_DASHBOARD_TOKEN is unset: /dashboard/* will return 401 (operator UI is opt-in)")
-	}
-	// QUB-113: wire the dashboard's cross-package
-	// actions. The form-based re-run button on the
-	// exceptions view needs to mint a new K8s Job;
-	// that requires the K8s client + cfg which only
-	// the webhook package holds. The callback keeps
-	// the dashboard package from importing webhook
-	// (which would be a cycle once webhook starts
-	// wanting to call back into dashboard).
-	//
-	// FetchPodLogs is the run-detail page's on-demand
-	// log fetcher: the dashboard wants the raw
-	// runner stdout for the run, and only the
-	// webhook package holds the kube client.
-	dash, err := dashboard.NewHandler(h.Store(), logger, dashboardToken, dashboard.Actions{
-		CreateRerunJob: h.CreateRerunJob,
-		FetchPodLogs:   h.FetchPodLogs,
-	})
-	if err != nil {
-		logger.Error("init dashboard", "err", err)
-		os.Exit(1)
-	}
-	dash.RegisterRoutes(mux)
-	// QUB-128: gate /dashboard/health behind the same
-	// BOOP_DASHBOARD_TOKEN middleware as the rest of
-	// /dashboard/*. The bare HandleFunc below bypasses
-	// RegisterRoutes' middleware (Go's ServeMux picks
-	// the more specific pattern), which means the
-	// public surface (QUB-115) can probe a path that
-	// the dashboard contract says is authenticated.
-	// The K8s liveness probe for the receiver is at
-	// /health (top level, registered above), so this
-	// change does not affect probe wiring.
-	mux.Handle("GET /dashboard/health", dash.Middleware(http.HandlerFunc(dash.Health)))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

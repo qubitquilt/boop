@@ -792,7 +792,7 @@ func (failingKMS) Name() string { return "failing" }
 // TestJobEnvTenantOpenRouterKey pins the jobbuilder half of
 // BOOP-283 D4: the env var appears only when the key is set.
 func TestJobEnvTenantOpenRouterKey(t *testing.T) {
-	base := templateVars{JobName: "boop-test", DashboardURL: "http://x", DashboardToken: "tok", JobTokenSecret: "k"}
+	base := templateVars{JobName: "boop-test", DashboardURL: "http://x", JobTokenSecret: "k"}
 	env := reviewJobEnvVars(base, "tok")
 	for _, e := range env {
 		if e.Name == "BOOP_OPENROUTER_API_KEY" {

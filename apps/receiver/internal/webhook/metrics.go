@@ -41,7 +41,7 @@ import (
 // Prometheus scrape reads from this directly; counters
 // survive the lifetime of the receiver (no DB round-trip
 // per scrape). Aggregation queries for backfill /
-// consistency checks live in the dashboard's /api/stats
+// consistency checks live in the /api/stats
 // path.
 //
 // Counters are stored as map[lens]map[tier]float64 etc.
@@ -146,7 +146,7 @@ func (m *metricsCounters) ObserveRunDuration(lens string, secs float64) {
 	// Bound the slice — Prometheus histograms don't
 	// keep all observations; they bucket them. A 1000-
 	// observation cap per lens is plenty for the
-	// dashboard's p50/p95 view; older observations drop.
+	// p50/p95 view; older observations drop.
 	if len(m.runDurationsByLens[lens]) > 1000 {
 		m.runDurationsByLens[lens] = m.runDurationsByLens[lens][len(m.runDurationsByLens[lens])-1000:]
 	}
@@ -313,7 +313,7 @@ func (h *Handler) CounterAccess() *metricsCounters {
 // the SQLite-backed store. Used at startup so a receiver
 // restart doesn't reset the time series to zero —
 // Prometheus expects monotonic counters; backfilling on
-// boot keeps the dashboard's panel continuous.
+// boot keeps the panel continuous.
 //
 // A backfill failure is non-fatal (the counters stay
 // zero and the next scrape builds them from the
@@ -359,7 +359,7 @@ func (h *Handler) MetricsFromStore(ctx context.Context) {
 }
 
 // FindingsRollup is the receiver-side rollup that the
-// dashboard's "By tier" view reads. The HTTP handler is
+// "By tier" view reads. The HTTP handler is
 // defined in findings.go (FindingsRollup); the helper
 // below stays as a no-op for callers that already have
 // a (from, to) window in hand.

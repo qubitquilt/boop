@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -259,5 +260,23 @@ func TestSeedHomelabTenant_RequiresWebhookSecret(t *testing.T) {
 		t.Fatal("seed without WEBHOOK_SECRET should fail")
 	} else if !strings.Contains(err.Error(), "WEBHOOK_SECRET") {
 		t.Errorf("err = %v, want a WEBHOOK_SECRET mention", err)
+	}
+}
+
+// BOOP-288 D5: the /dashboard/* surface is gone. main.go is
+// the only place routes register, so the guard reads the
+// source and fails if a /dashboard path comes back. The
+// only surviving "dashboard" mentions must be the
+// BOOP_DASHBOARD_TOKEN env name (the per-Job token env the
+// runner Job carries since BOOP-213) and BOOP-288 notes.
+func TestNoDashboardRoutes(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatalf("read main.go: %v", err)
+	}
+	for i, line := range strings.Split(string(src), "\n") {
+		if strings.Contains(line, "/dashboard") && !strings.Contains(line, "BOOP-288") {
+			t.Errorf("main.go:%d: /dashboard route or reference came back after BOOP-288: %s", i+1, strings.TrimSpace(line))
+		}
 	}
 }

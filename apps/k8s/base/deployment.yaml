@@ -22,7 +22,7 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  # 1Gi is plenty for the dashboard's run history. At one row
+  # 1Gi is plenty for the receiver's run history. At one row
   # per review (a few KB) plus a telemetry row (a few hundred
   # bytes), 1Gi holds hundreds of thousands of runs before
   # any operator needs to think about growth. Resize is
@@ -185,7 +185,7 @@ spec:
                   name: boop-secrets
                   key: BOOP_JOB_TOKEN_SECRET
                   optional: false
-            # BOOP-241/250: HS256 secret for dashboard session JWTs.
+            # BOOP-241/250: HS256 secret for session JWTs.
             # Boot-required (main.go exits 1 without it). Sourced from
             # boop-secrets via the ExternalSecret in the cluster repo;
             # generate with `openssl rand -hex 32`.
@@ -214,26 +214,14 @@ spec:
             # status / findings all use the per-Job token
             # above. Kept optional so a fresh deployment can
             # be staged without it; the receiver's rerun
-            # endpoint 401s in that mode.
+            # endpoint 401s in that mode. BOOP-288 D1 keeps
+            # this read through 289e's deprecation window;
+            # the /webhook/legacy cutover (BOOP-241e) removes
+            # the endpoint and this env entry together. The
+            # old BOOP_DASHBOARD_TOKEN receiver env (which
+            # aliased this key for the deleted /dashboard/*
+            # gate) went away with the dashboard.
             - name: RUNNER_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: boop-secrets
-                  key: RUNNER_TOKEN
-                  optional: true
-            # Dashboard auth gate: shared secret the receiver's
-            # /dashboard/* middleware compares against the
-            # X-Boop-Dashboard-Token header (constant-time).
-            # Reuses the RUNNER_TOKEN key from boop-secrets —
-            # the dashboard gate and the runner telemetry POSTs
-            # are both "operator-only" surfaces and the same
-            # shared secret is sufficient for both. An empty
-            # value disables the dashboard entirely (every
-            # request gets 401); keeping it `optional: true`
-            # matches RUNNER_TOKEN's opt-in posture. Split into
-            # a separate key if the dashboard ever needs a
-            # distinct rotation cadence from the runner.
-            - name: BOOP_DASHBOARD_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: boop-secrets

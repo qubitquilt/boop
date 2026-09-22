@@ -347,6 +347,12 @@ type SecretRotationEntry struct {
 	// Source names where the receiver read the state from
 	// (env / kms) so an operator can trust the row's meaning.
 	Source string `json:"source"`
+	// Deprecated marks a secret kept only for a migration
+	// window (BOOP-288 D2): RUNNER_TOKEN gates the rerun
+	// endpoint until the /webhook/legacy cutover (BOOP-241e)
+	// deletes it, so rotation dashboards can flag it as
+	// "stop rotating, retire instead".
+	Deprecated bool `json:"deprecated,omitempty"`
 }
 
 // AdminSecretRotationResponse is the body of GET
@@ -366,19 +372,24 @@ func (h *Handler) AdminSecretRotation(w http.ResponseWriter, r *http.Request) {
 		"BOOP_JOB_TOKEN_SECRET":         os.Getenv("BOOP_JOB_TOKEN_SECRET"),
 		"WEBHOOK_SECRET":                os.Getenv("WEBHOOK_SECRET"),
 		"RUNNER_TOKEN":                  os.Getenv("RUNNER_TOKEN"),
-		"BOOP_DASHBOARD_TOKEN":          os.Getenv("BOOP_DASHBOARD_TOKEN"),
 	}
+	// BOOP-288 D2: RUNNER_TOKEN stays listed while the
+	// rerun endpoint still reads it (289e's deprecation
+	// window), but it is flagged deprecated so operators
+	// retire it instead of rotating it. The deleted
+	// BOOP_DASHBOARD_TOKEN row went away with the
+	// dashboard itself.
+	deprecated := map[string]bool{"RUNNER_TOKEN": true}
 	names := []string{
 		"BOOP_SESSION_JWT_SECRET",
 		"BOOP_ADMIN_SESSION_JWT_SECRET",
 		"BOOP_JOB_TOKEN_SECRET",
 		"WEBHOOK_SECRET",
 		"RUNNER_TOKEN",
-		"BOOP_DASHBOARD_TOKEN",
 	}
 	out := make([]SecretRotationEntry, 0, len(names)+1)
 	for _, name := range names {
-		entry := SecretRotationEntry{Name: name, LastRotated: nil, Source: "env"}
+		entry := SecretRotationEntry{Name: name, LastRotated: nil, Source: "env", Deprecated: deprecated[name]}
 		if v := env[name]; v != "" {
 			entry.Configured = true
 			sum := sha256.Sum256([]byte(v))

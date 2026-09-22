@@ -1,18 +1,17 @@
 # QUB-115 / QUB-134: Traefik middlewares for the public boop
-# receiver surface. Four middlewares, all in dev-tools:
+# receiver surface. Three middlewares, all in dev-tools:
 #
 #   rate-limit-api       — 60 req/min per source IP on /api/*
-#   rate-limit-dashboard — 30 req/min per source IP on /dashboard/*
 #   rate-limit-webhook   — 300 req/min per source IP on /webhook
 #   body-limit          — 64 KB request body cap
 #
-# The /api and /dashboard limits are different on purpose:
-# the CLI hits /api in a steady loop (the dashboard data
-# layer is a read-heavy surface), and a 30/min cap on /api
-# would make a tailnet agent's "tail -f runs list" loop
-# painful. /dashboard is human-driven and the refresh
-# cadence is "every few seconds during an incident, then
-# nothing"; 30/min is refresh-friendly.
+# (BOOP-288 removed rate-limit-dashboard along with the
+# /dashboard/* route — the Go dashboard it served is gone;
+# the Next.js UIs talk to /api/* with session cookies.)
+#
+# The /api limit is loose on purpose: the CLI hits /api in
+# a steady loop, and a 30/min cap on /api would make a
+# tailnet agent's "tail -f runs list" loop painful.
 #
 # rate-limit-webhook is the outer bound for the GitHub
 # webhook path. GitHub's normal delivery rate is bounded
@@ -46,18 +45,6 @@ spec:
     average: 60
     period: 1m
     burst: 60
----
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: rate-limit-dashboard
-  namespace: dev-tools
-spec:
-  rateLimit:
-    average: 30
-    period: 1m
-    burst: 30
----
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:

@@ -44,7 +44,8 @@ func newTestHandlerWithStore(t *testing.T) *Handler {
 }
 
 // runnerTokenFor mints the per-Job token the receiver
-// would stamp on BOOP_DASHBOARD_TOKEN. The deadline is
+// would stamp on BOOP_DASHBOARD_TOKEN (the per-Job token
+// env name the runner reads). The deadline is
 // now + 30 minutes (the same window the jobbuilder.go
 // uses via jobTokenDeadline + ActiveDeadlineSeconds).
 // Tests that exercise deadline-rejection logic use
@@ -281,7 +282,7 @@ func TestRecordTelemetry_QUB105ErrorContext(t *testing.T) {
 	// QUB-105: a failed-call telemetry row stamps error (the
 	// human-readable message), error_status_code,
 	// error_content_type, and error_body (the SDK response
-	// snippet) so a 4xx is diagnosable from the dashboard
+	// snippet) so a 4xx is diagnosable from the UI
 	// without digging through pod logs. The handler forwards
 	// the JSON fields to the store; the store persists them
 	// and round-trips them through GetTelemetry.
@@ -399,9 +400,9 @@ func TestRecordStatus_UnknownRunReturns202(t *testing.T) {
 }
 
 // CQ-005: RecordStage is the load-bearing endpoint for
-// the dashboard's waterfall. The start POST stamps
+// the run waterfall. The start POST stamps
 // started_at; the end POST stamps ended_at and the
-// dashboard's durMS() derives DurationMS from the
+// UI's durMS() derives DurationMS from the
 // EndedAt - StartedAt delta (the handler MUST NOT
 // stamp duration_ms = 0 — EH-003). The runner posts
 // both shapes for every stage; pinning both here
@@ -449,7 +450,7 @@ func TestRecordStage_StartAndEndStampsClock(t *testing.T) {
 		t.Errorf("ended_at before started_at")
 	}
 	// EH-003: DurationMS MUST remain nil on the end POST.
-	// The dashboard's durMS() falls back to
+	// The UI's durMS() falls back to
 	// EndedAt - StartedAt when DurationMS is nil. A
 	// handler that stamps duration_ms=0 on every end
 	// POST clobbers the real duration via the SQL
@@ -457,7 +458,7 @@ func TestRecordStage_StartAndEndStampsClock(t *testing.T) {
 	// renders 0ms bars regardless of how long the
 	// stage actually took.
 	if got.DurationMS != nil {
-		t.Errorf("duration_ms = %d, want nil (dashboard computes from EndedAt-StartedAt)", *got.DurationMS)
+		t.Errorf("duration_ms = %d, want nil (UI computes from EndedAt-StartedAt)", *got.DurationMS)
 	}
 }
 
@@ -477,7 +478,7 @@ func TestRecordStage_UnknownRunReturns202(t *testing.T) {
 }
 
 // CQ-005: RecordHeartbeat updates last_heartbeat_at
-// on the run row. The dashboard's "stuck" panel
+// on the run row. The "stuck" panel
 // reads the gap; a heartbeat that 500s (instead of
 // 202) would silently break the stuck-run detection
 // for a not-yet-persisted run.
@@ -513,7 +514,7 @@ func TestRecordHeartbeat_UnknownRunReturns202(t *testing.T) {
 }
 
 // CQ-005: RecordLensTelemetry replaces the per-lens
-// rows for the run. The dashboard's "Costs & lenses"
+// rows for the run. The "Costs & lenses"
 // view reads this; a 500 here (for a not-yet-persisted
 // run) would drop the entire cost rollup silently.
 func TestRecordLensTelemetry_HappyPath(t *testing.T) {
@@ -652,21 +653,8 @@ func TestListRuns_StatusFilter(t *testing.T) {
 	}
 }
 
-// TestStartInstallationsPoller_RunsImmediately ensures the
-// background poller kicks off a refresh when invoked. We don't
-// stub the ghClient here; the test just confirms the goroutine
-// starts and is cancellable.
-func TestStartInstallationsPoller_Cancelable(t *testing.T) {
-	h := newTestHandlerWithStore(t)
-	stop := h.StartInstallationsPoller(context.Background(), time.Hour)
-	if stop == nil {
-		t.Fatal("nil stop fn")
-	}
-	stop()
-}
-
 // Sanity check: the ghClient's Installation JSON tags are the
-// shape the dashboard expects. compile-time-ish.
+// shape the client expects. compile-time-ish.
 func TestInstallation_WireShape(t *testing.T) {
 	ins := boopgithub.Installation{
 		ID: 1, AccountLogin: "a", AccountType: "User",

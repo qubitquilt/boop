@@ -101,7 +101,7 @@ holder releases. `leaseAcquireMaxWait` is 5 min
 effective wait is 8s: a queued review fails with a 500
 inside 8s and GitHub redelivers (with backoff). It does NOT
 block the receiver for 30 min. The submitJob path emits a
-structured `waiting on lease` log line so the dashboard
+structured `waiting on lease` log line so the run list
 surfaces the queue depth.
 
 **Symptoms.**

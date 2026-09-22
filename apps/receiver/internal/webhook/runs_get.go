@@ -1,15 +1,17 @@
 package webhook
 
-// Dashboard GET endpoints (RF-007 split).
+// Run + installation GET endpoints (RF-007 split; file
+// renamed off the old dashboard* name by BOOP-288).
 //
-// Read-only views for the dashboard. All filters are
-// optional; missing filters mean "no constraint". The
-// query string keys match the dashboard's URL shape
-// (from, to, owner, repo, status, installation, cursor,
-// limit). The auth model for the GETs is "open within
-// the cluster" — the dashboard service is internal; if
-// the dashboard moves behind an Ingress, the auth layer
-// sits in front of the dashboard, not in the receiver.
+// Read-only views behind /api/runs, /api/stats, and
+// /api/installations. All filters are optional; missing
+// filters mean "no constraint". The query string keys
+// match the web UIs' URL shape (from, to, owner, repo,
+// status, installation, cursor, limit). The auth model
+// for the GETs is "open within the cluster" — reach them
+// via port-forward or the admin platform views; if they
+// move behind an Ingress, the auth layer sits in front,
+// not in the receiver.
 
 import (
 	"errors"
@@ -22,8 +24,8 @@ import (
 )
 
 // InstallationsResponse is the body of GET /api/installations.
-// The dashboard renders one row per installation; the count is
-// the dashboard's "X repos installed Boop" KPI.
+// The installations view renders one row per installation; the
+// count is the "X repos installed Boop" KPI.
 type InstallationsResponse struct {
 	Installations []boopgithub.Installation `json:"installations"`
 	FetchedAt     time.Time                 `json:"fetched_at"`
@@ -33,8 +35,8 @@ type InstallationsResponse struct {
 // cached list from the store (refreshed every 5 min by a
 // background poller started in main). If the store is empty (e.g.
 // right after receiver start, before the first poll completes),
-// the handler does a synchronous refresh so the dashboard
-// doesn't show an empty list for the first 5 minutes.
+// the handler does a synchronous refresh so callers don't
+// see an empty list for the first 5 minutes.
 func (h *Handler) ListInstallations(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -50,9 +52,9 @@ func (h *Handler) ListInstallations(w http.ResponseWriter, r *http.Request) {
 	}
 	fetchedAt, _ := h.store.LatestInstallationFetch(ctx)
 	if len(rows) == 0 && h.ghClient != nil {
-		// Cold start: do a synchronous refresh so the dashboard
-		// doesn't have to wait up to 5 min. Errors here are
-		// non-fatal — the dashboard shows an empty list and
+		// Cold start: do a synchronous refresh so callers
+		// don't have to wait up to 5 min. Errors here are
+		// non-fatal — the response shows an empty list and
 		// the next poll will populate it.
 		if fresh, ferr := h.ghClient.ListInstallations(ctx); ferr == nil {
 			installs := make([]store.Installation, len(fresh))
@@ -70,14 +72,14 @@ func (h *Handler) ListInstallations(w http.ResponseWriter, r *http.Request) {
 				fetchedAt = time.Now().UTC()
 			} else {
 				// EH-010: a failed upsert here used to
-				// be silently swallowed. The dashboard
+				// be silently swallowed. The response
 				// would then render an empty list and the
 				// operator would have no idea why. A
 				// warn-level log is enough — the next
 				// background poll will retry — but the
 				// operator now sees the failure in the
 				// receiver's log stream and can correlate
-				// it with their dashboard complaint.
+				// it with their report.
 				h.logger.Warn("cold start upsert installations", "err", err)
 			}
 		} else {
@@ -88,7 +90,7 @@ func (h *Handler) ListInstallations(w http.ResponseWriter, r *http.Request) {
 	// The store's Installation and the GitHub manager's
 	// Installation are deliberately separate types — neither
 	// package should import the other. Convert at the wire
-	// boundary so the dashboard gets a single shape.
+	// boundary so callers get a single shape.
 	out := make([]boopgithub.Installation, len(rows))
 	for i, ins := range rows {
 		out[i] = boopgithub.Installation{
@@ -107,7 +109,7 @@ func (h *Handler) ListInstallations(w http.ResponseWriter, r *http.Request) {
 
 // ListRuns handles GET /api/runs. All filters are optional;
 // missing filters mean "no constraint". The query string keys
-// match the dashboard's URL shape:
+// match the web UIs' URL shape:
 //
 //	from=rfc3339    inclusive lower bound on started_at
 //	to=rfc3339      inclusive upper bound on started_at
@@ -156,7 +158,7 @@ func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// SP-006: bulk fetch (runs + telemetry in one batch)
-	// replaces the N+1 GetTelemetry loop. The dashboard's
+	// replaces the N+1 GetTelemetry loop. The web UIs'
 	// run-list wants every run with its cost column, so
 	// the join is the load-bearing shape.
 	page, err := h.store.ListRunsWithTelemetry(r.Context(), f)
@@ -176,7 +178,7 @@ func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 // RunWithTelemetry pairs a Run with its Telemetry, if any. The
-// dashboard's runs table shows cost + tokens on each row, and a
+// runs table shows cost + tokens on each row, and a
 // separate API call would mean a join on the client side. Cheap
 // to assemble here.
 type RunWithTelemetry struct {
@@ -223,7 +225,7 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request) {
 // StatsResponse is the body of GET /api/stats. The shape is
 // stable: summary is the top-line KPI block, buckets is the
 // time-series, by_repo and by_model are the leaderboards. The
-// dashboard renders this in one fetch.
+// response carries all three in one fetch.
 type StatsResponse struct {
 	From    time.Time           `json:"from"`
 	To      time.Time           `json:"to"`
@@ -235,8 +237,8 @@ type StatsResponse struct {
 }
 
 // Stats handles GET /api/stats. Defaults: 30-day window ending
-// now, day-bucketed series, top 50 repos / all models. The
-// dashboard can override any of these via query string.
+// now, day-bucketed series, top 50 repos / all models. Callers
+// can override any of these via query string.
 func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
