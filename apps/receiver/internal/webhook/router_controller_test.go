@@ -341,3 +341,64 @@ func sampleTenant(id, displayName string, plan store.TenantPlan) store.Tenant {
 		Plan:        plan,
 	}
 }
+
+// BOOP-286 (review fix): an OFFBOARDED tenant's route is
+// deleted by the offboard endpoint; the reconciler must not
+// re-apply it on the next tick, and the GC pass must remove
+// a CR that still exists (e.g. the offboard endpoint's own
+// delete failed, or the tenant was offboarded between
+// passes). Offboarded tenants are excluded from `want`, so
+// the GC treats their CRs as orphans.
+func TestReconcileOnce_OffboardedTenantNotReapplied(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	if _, err := st.UpsertTenant(ctx, sampleTenant("acme", "Acme", store.PlanTeam)); err != nil {
+		t.Fatalf("upsert acme: %v", err)
+	}
+	if _, err := st.UpsertTenant(ctx, sampleTenant("live", "Live", store.PlanTeam)); err != nil {
+		t.Fatalf("upsert live: %v", err)
+	}
+
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		newIngressRouteScheme(),
+		map[schema.GroupVersionResource]string{ingressRouteGVR: "IngressRouteList"},
+	)
+	r := newIngressRouteReconciler(ingressRouteControllerOptions{
+		Store:     st,
+		Dynamic:   dyn,
+		Namespace: "dev-tools",
+		Host:      "https://boop.example.com",
+		Logger:    discardLogger(),
+	})
+
+	// Pass 1: both tenants live — both CRs applied.
+	if err := r.reconcileOnce(ctx); err != nil {
+		t.Fatalf("reconcile 1: %v", err)
+	}
+	if got := listIngressRouteNames(t, dyn, "dev-tools"); len(got) != 2 {
+		t.Fatalf("routes after pass 1 = %v, want 2", got)
+	}
+
+	// Offboard acme (the endpoint's stamp, not a row delete).
+	if err := st.OffboardTenant(ctx, "acme", "oidc:review-test"); err != nil {
+		t.Fatalf("offboard: %v", err)
+	}
+
+	// Pass 2: acme's CR is garbage-collected and NOT
+	// re-applied; live's CR survives.
+	if err := r.reconcileOnce(ctx); err != nil {
+		t.Fatalf("reconcile 2: %v", err)
+	}
+	got := listIngressRouteNames(t, dyn, "dev-tools")
+	if len(got) != 1 || got[0] != "boop-webhook-live" {
+		t.Fatalf("routes after offboard = %v, want [boop-webhook-live]", got)
+	}
+
+	// Pass 3 (idempotence of the exclusion): acme stays gone.
+	if err := r.reconcileOnce(ctx); err != nil {
+		t.Fatalf("reconcile 3: %v", err)
+	}
+	if got := listIngressRouteNames(t, dyn, "dev-tools"); len(got) != 1 {
+		t.Fatalf("routes after pass 3 = %v, want 1", got)
+	}
+}

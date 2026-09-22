@@ -218,3 +218,103 @@ restart invalidates tokens held by in-flight runners —
 their final telemetry/status POSTs will 401 until a
 re-delivery or rerun. Rotate only when a token leak is
 suspected, and expect to requeue in-flight reviews.
+### Seeding platform admins (BOOP-279)
+
+The admin SSO flow (BOOP-279a) matches a caller against the
+`platform_admins` table — subject first, then verified
+email — before minting a `boop_admin_session`. Until
+BOOP-287e ships the management UI, the first row is seeded
+by hand against the receiver's SQLite database:
+
+```sql
+INSERT INTO platform_admins (oidc_sub, email, display_name, added_by)
+VALUES ('', 'operator@example.com', 'Operator Name', 'manual');
+```
+
+The empty `oidc_sub` is the by-email seeding shape: the
+subject is usually unknowable before the first login, so
+the row carries a placeholder and the login callback adopts
+the caller's real subject on first match (the row is
+re-keyed; the seed's `added_by` stamp survives). Seed by
+subject directly when it is known:
+
+```sql
+INSERT INTO platform_admins (oidc_sub, email, display_name, added_by)
+VALUES ('<idp-subject-claim>', 'operator@example.com', 'Operator Name', 'manual');
+```
+
+Notes:
+
+- The email column only matches when the IdP marks it
+  verified; an unverified address never grants admin.
+- `BOOP_PLATFORM_ADMIN_IDS` (the BOOP-251d env list) stays
+  the claim-stamp source for the tenant `boop_session`
+  JWTs — the two surfaces are documented separately in
+  docs/secrets.md until BOOP-287e unifies them.
+- Removing an admin before 287e: `DELETE FROM
+  platform_admins WHERE oidc_sub = '<sub>';` — the admin's
+  existing cookie still verifies until it expires (24h) or
+  the operator restarts the receiver (the revocation list
+  is in-memory). Rotate `BOOP_ADMIN_SESSION_JWT_SECRET` for
+  an immediate cutoff.
+
+### Offboarding a tenant (BOOP-286)
+
+The tenant-detail page's danger zone (or `DELETE
+/api/admin/tenants/<id>` directly) offboards a tenant: the
+receiver pauses the tenant, deletes the `boop-webhook-<slug>`
+IngressRoute CR and the tenant's repo PVCs + Leases (the
+RBAC role has carried the delete verbs since BOOP-214/240
+for exactly this), stamps `tenants.offboarded_at/offboarded_by`,
+and audits `tenant.offboard`. The tenant row is NOT deleted —
+run + audit history survives; a webhook from an offboarded
+tenant acks 202 `ignored / tenant offboarded` after HMAC
+verify (GitHub stops retrying; the delivery is dropped).
+
+Ordering and refusals:
+
+- The endpoint REFUSES (409) while the tenant has
+  pending/running reviews — the PVC delete would fail a live
+  run mid-flight. Pause the tenant and let the runs drain,
+  then retry. (This replaces the plan's "cleanup Job waits
+  out the Lease" shape: the drain is the operator's pause +
+  wait; the deletes are direct API calls, no intermediary
+  Job image or RBAC actor exists.)
+- A partially-failed K8s cleanup still offboards the tenant
+  logically; the response + audit details name the resources
+  that WERE deleted. Orphans are cleaned by hand:
+
+  ```sh
+  kubectl -n dev-tools delete ingressroute boop-webhook-<slug>
+  kubectl -n dev-tools delete pvc -l boop.qubit/tenant=<slug>
+  kubectl -n dev-tools delete lease -l boop.qubit/tenant=<slug>
+  ```
+
+- Re-offboarding an offboarded tenant is a 409 (already
+  offboarded); there is no un-offboard — re-onboard the
+  tenant fresh if it comes back.
+
+### Feature-flag rollout semantics (BOOP-287)
+
+The settings page's flags toggle rows in `feature_flags`
+(`(tenant_id, flag_key)` PK, `enabled`, `rollout_pct`,
+migration v18). At submit time — AFTER the cap gates and
+BEFORE the Job spec is built — the receiver resolves the
+tenant's enabled rows against the run's bucketed user hash
+(trigger GitHub user id % 100; 0 when absent, so a 100%
+rollout reaches legacy-path runs too) and stamps the
+resolved set into the Job's `BOOP_FEATURE_FLAGS_JSON`
+env var. The runner's `src/lib/flags.ts` zod-parses the
+map (absent/malformed = empty set; a broken stamp must
+never fail a review). Semantics:
+
+- `enabled=false` or a deleted row = the flag is invisible
+  on the next Job — toggles apply without a receiver
+  restart.
+- `rollout_pct=N` reaches bucket `< N` only: 100 = everyone,
+  0 = nobody (even enabled). The bucket is stable per user,
+  so a mid-rollout percentage change moves users between
+  cohorts but never flickers within a run.
+- Flags affect runner behavior ONLY — never receiver
+  routing (the resolution precedes the spec build by
+  contract; the receiver's webhook path is flag-blind).

@@ -26,6 +26,7 @@ apps/receiver/
 ├── internal/
 │   ├── auth/                     # BOOP-250: OAuth login/callback, session JWTs, RBAC middleware
 │   │   ├── oauth.go              # login + callback, CSRF nonce, boop_session cookie
+│   │   ├── admin.go              # BOOP-279: admin OIDC SSO (login/callback/logout), boop_admin_session cookie
 │   │   ├── session.go            # HS256 mint/verify, 24h TTL, refresh-on-use <6h, jti revocation
 │   │   ├── logout.go             # POST /auth/logout
 │   │   └── middleware.go         # RequireSession / RequireTenantRole / RequirePlatformAdmin
@@ -35,7 +36,7 @@ apps/receiver/
 │   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
 │   ├── dashboard/                # operator HTML dashboard (/dashboard/*, token-gated)
 │   ├── store/                    # SQLite data layer (schema v15, 18 tables)
-│   │   ├── migrations.go         # v1..v15 DDL
+│   │   ├── migrations.go         # v1..v18 DDL
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
 │   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
 │   │   ├── tokens.go, feedback.go, reports.go, tracked_prs.go, retention.go, backup.go …
@@ -74,11 +75,15 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Health | GET | `/metrics` | Prometheus metrics. |
 | Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. |
 | Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
+| Auth (BOOP-279) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin OIDC SSO; callback verifies the ID token (nonce), matches a `platform_admins` row (subject OR verified email), issues the `boop_admin_session` cookie, and 302s to the admin UI. A verified non-admin gets a receiver-rendered 403 page. |
+| Auth (BOOP-279) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
 | Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims (`/api/me`); live store memberships behind a 60s cache on `/api/me/tenants` (BOOP-328 landed — `RequireTenantRole` additionally re-resolves per route). |
 | Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
 | Admin (BOOP-251/275) | GET | `/api/admin/metrics[/series|/by-tenant]`, `/api/admin/audit`, `/api/admin/billing`, `/api/admin/tenants` | Platform-admin gated (275: KPI block, time series, by-tenant leaderboard, bulk audit read, billing overview w/ stubbed Stripe, filtered tenant list). |
 | Admin config override (BOOP-275f) | GET/PATCH | `/api/admin/tenants/{id}/config[/{field}]` | Platform-admin gated. Same shapes as the tenant-side config API; the PATCH writes a distinct `admin.config.<field>.override` audit row carrying `override_reason`. |
-| Admin tenant pause (BOOP-275g) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. |
+| Admin tenant pause (BOOP-275g) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. A tenant pause acks the WEBHOOK path with the rate_limited class (`status: tenant_paused`); an installation mute stays `ignored`. |
+| Settings (BOOP-287) | GET/PUT | `/api/admin/settings/flags[/{tenantId}/{flagKey}]`, `/api/admin/settings/admins[/{sub}]`, `/api/admin/settings/secret-rotation` | Platform-admin gated. Flags upsert + list (audited `flag.update`; submitJob resolves the enabled rows into the runner's `BOOP_FEATURE_FLAGS_JSON`). Admins = the `platform_admins` managed surface (audited `admin.grant` / `admin.revoke`). Secret-rotation reports fingerprints only (never secret bytes). |
+| Model mix (BOOP-287) | GET | `/api/admin/metrics/models?from&to` | Per-model runs + cost aggregation (default window 30d); feeds the metrics page's mix bars. |
 
 KPI-semantics note (so the admin UI never re-derives them): the
 `mrr` figure in `GET /api/admin/metrics` is the plan ladder's list
@@ -543,6 +548,20 @@ issues the `boop_session` cookie (24h HS256 JWT,
 `installation` flow's setup header and the OAuth callback mint through
 the same session manager.
 
+**Admin SSO (BOOP-279a).** `GET /auth/admin/login` +
+`/auth/admin/callback` run the platform-admin OIDC flow against the
+configured IdP (`BOOP_ADMIN_OIDC_ISSUER` + client id/secret): state +
+nonce cookies, go-oidc ID-token verification, and a
+`platform_admins` lookup by subject or verified email before the
+`boop_admin_session` cookie is minted (`MintAdminSession` — a second
+session manager signed with `BOOP_ADMIN_SESSION_JWT_SECRET`). A
+verified identity with no `platform_admins` row gets a receiver-side
+403 page; the non-admin path never reaches the admin UI.
+`RequireSession` falls back to the admin cookie for the `/api/admin/*`
+gate (claims: `sub`, `platform_admin: true`, `exp`, `jti`; no
+refresh-on-use — 24h fixed window). Audit actors from admin sessions
+carry the `oidc:` prefix (`github:` for tenant sessions).
+
 ## RBAC middleware (BOOP-251)
 
 Composition is load-bearing: `RequireSession` outermost, then
@@ -623,3 +642,24 @@ row is written. Idempotent; a no-op on a non-empty tenants table.
   edge cases, status thread semantics.
 - [deployment.md](./deployment.md) — how this gets deployed.
 - [secrets.md](./secrets.md) — credential sourcing.
+
+## Tenant-detail admin mirrors (BOOP-286)
+
+`GET /api/admin/tenants/{id}` (summary), `/runs`, `/prs`,
+`/reports/by-{model,skill,user,repo}`, `/audit`, `/kpis`
+reuse the tenant handlers VERBATIM behind
+RequirePlatformAdmin instead of RequireTenantRole — the
+admin session has no tenant membership, so the member gate
+cannot admit it (same handler, different gate; the thin-
+mirror rule keeps BOOP-290's Postgres move on one code
+path). The audit mirror uses the widened store read
+(`ListAuditEventsForTenantAdmin`): events TARGETING the
+tenant (admin overrides, pause / offboard) render next to
+the members' actions. `GET /api/admin/tenants/{id}/repos` +
+`/members` are new read-only mirrors; `DELETE
+/api/admin/tenants/{id}` offboards (IngressRoute + PVC +
+Lease deletes, `tenant.offboard` audit, 409 while runs are
+in flight). A tenant pause now acks the webhook path with
+the rate_limited class (`status: tenant_paused`, matching
+the submitJob path); an offboarded tenant's webhooks ack
+`ignored / tenant offboarded` after HMAC verify.

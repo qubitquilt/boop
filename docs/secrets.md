@@ -52,12 +52,49 @@ The receiver exits(1) at boot without these (main.go:202-216):
 - `BOOP_JOB_TOKEN_SECRET` — wired: `boop-secrets` key of the same
   name (deployment.yaml:182-187).
 - `BOOP_SESSION_JWT_SECRET` — HS256 secret for session JWTs
-  (BOOP-241/250). Wired: `boop-secrets` key of the same name
-  (deployment.yaml) and the ExternalSecret in the cluster repo
+  (BOOP-241/250). Wired: `boop-secrets` key of the same
+  name (deployment.yaml) and the ExternalSecret in the cluster repo
   (homelab-infra `apps/dev-tools/boop`), populated from the
   `session-jwt-secret` OpenBao key.
 - `BOOP_PLATFORM_ADMIN_IDS` — comma-separated GitHub user IDs;
   unset = `/api/admin/*` 403s every caller (warned at boot).
+
+### Admin SSO surface (BOOP-279)
+
+The platform-admin SSO flow adds three secrets of its own.
+They follow the same OpenBao → ESO → `boop-secrets` path as
+the session secret:
+
+- `BOOP_ADMIN_SESSION_JWT_SECRET` — HS256 secret for the
+  `boop_admin_session` cookie (BOOP-279a). Deliberately a
+  DIFFERENT key from `BOOP_SESSION_JWT_SECRET`: rotating the
+  tenant-session secret must not log platform admins out,
+  and an admin token minted under one secret verifies
+  nowhere near the other surface. Set it alone and the
+  admin API gate works (the RequireSession fallback); the
+  login route additionally needs the issuer.
+- `BOOP_ADMIN_OIDC_ISSUER` + `BOOP_ADMIN_OIDC_CLIENT_ID` +
+  `BOOP_ADMIN_OIDC_CLIENT_SECRET` — the IdP coordinates
+  (BOOP-279a). The secret rides the OpenBao
+  `admin-oidc-client-secret` key; issuer + client id are
+  plain ConfigMap/env values. Unset issuer = the login
+  route 503s and the rest of the receiver boots normally.
+
+Precedence note (BOOP-279 D2): the `platform_admins` table
+is the admin-SSO surface's source of truth (who may mint a
+`boop_admin_session`), while `BOOP_PLATFORM_ADMIN_IDS` stays
+the claim-stamp source for the tenant `boop_session` JWTs.
+BOOP-287e turns the table into the managed surface
+(GET/POST/DELETE `/api/admin/settings/admins`, audited
+`admin.grant` / `admin.revoke`) — the env list remains a
+BOOTSTRAP OVERRIDE for the tenant-session claim stamp, so
+both may be true at once. The rotation-status page
+(GET `/api/admin/settings/secret-rotation`, BOOP-287 D8)
+reports each platform secret as a SHA-256-prefix
+fingerprint — never a secret byte — with `last_rotated`
+null where the source cannot know: env-stamped values have
+no birthday, and the rotation runbooks below are the
+operator record.
 
 ### Optional surface
 

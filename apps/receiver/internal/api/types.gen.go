@@ -14,6 +14,26 @@ const (
 	BoopSessionScopes = "boopSession.Scopes"
 )
 
+// Defines values for AdminModelMixResponseBucket.
+const (
+	Model AdminModelMixResponseBucket = "model"
+)
+
+// Defines values for AdminTenantMembersResponseMembersRole.
+const (
+	AdminTenantMembersResponseMembersRoleAdmin  AdminTenantMembersResponseMembersRole = "admin"
+	AdminTenantMembersResponseMembersRoleMember AdminTenantMembersResponseMembersRole = "member"
+)
+
+// Defines values for AdminTenantReposResponseReposOnboardingState.
+const (
+	AdminTenantReposResponseReposOnboardingStateFailed       AdminTenantReposResponseReposOnboardingState = "failed"
+	AdminTenantReposResponseReposOnboardingStatePending      AdminTenantReposResponseReposOnboardingState = "pending"
+	AdminTenantReposResponseReposOnboardingStateProvisioning AdminTenantReposResponseReposOnboardingState = "provisioning"
+	AdminTenantReposResponseReposOnboardingStateReady        AdminTenantReposResponseReposOnboardingState = "ready"
+	AdminTenantReposResponseReposOnboardingStateStale        AdminTenantReposResponseReposOnboardingState = "stale"
+)
+
 // Defines values for ArtifactKind.
 const (
 	ArtifactKindDiff           ArtifactKind = "diff"
@@ -60,8 +80,11 @@ const (
 
 // Defines values for OnboardTenantRepoResponseOnboardingState.
 const (
-	Provisioning OnboardTenantRepoResponseOnboardingState = "provisioning"
-	Ready        OnboardTenantRepoResponseOnboardingState = "ready"
+	OnboardTenantRepoResponseOnboardingStateFailed       OnboardTenantRepoResponseOnboardingState = "failed"
+	OnboardTenantRepoResponseOnboardingStatePending      OnboardTenantRepoResponseOnboardingState = "pending"
+	OnboardTenantRepoResponseOnboardingStateProvisioning OnboardTenantRepoResponseOnboardingState = "provisioning"
+	OnboardTenantRepoResponseOnboardingStateReady        OnboardTenantRepoResponseOnboardingState = "ready"
+	OnboardTenantRepoResponseOnboardingStateStale        OnboardTenantRepoResponseOnboardingState = "stale"
 )
 
 // Defines values for ReviewFeedbackCategory.
@@ -83,8 +106,8 @@ const (
 
 // Defines values for SessionTenantClaimRole.
 const (
-	Admin  SessionTenantClaimRole = "admin"
-	Member SessionTenantClaimRole = "member"
+	SessionTenantClaimRoleAdmin  SessionTenantClaimRole = "admin"
+	SessionTenantClaimRoleMember SessionTenantClaimRole = "member"
 )
 
 // Defines values for TenantConfigField.
@@ -124,6 +147,14 @@ const (
 	Runs   GetPlatformByTenantParamsSort = "runs"
 )
 
+// Defines values for GetAdminTenantReportParamsDimension.
+const (
+	GetAdminTenantReportParamsDimensionByModel GetAdminTenantReportParamsDimension = "by-model"
+	GetAdminTenantReportParamsDimensionByRepo  GetAdminTenantReportParamsDimension = "by-repo"
+	GetAdminTenantReportParamsDimensionBySkill GetAdminTenantReportParamsDimension = "by-skill"
+	GetAdminTenantReportParamsDimensionByUser  GetAdminTenantReportParamsDimension = "by-user"
+)
+
 // Defines values for ListTenantPRsParamsMine.
 const (
 	ListTenantPRsParamsMineN1   ListTenantPRsParamsMine = "1"
@@ -138,10 +169,10 @@ const (
 
 // Defines values for GetTenantReportParamsDimension.
 const (
-	ByModel GetTenantReportParamsDimension = "by-model"
-	ByRepo  GetTenantReportParamsDimension = "by-repo"
-	BySkill GetTenantReportParamsDimension = "by-skill"
-	ByUser  GetTenantReportParamsDimension = "by-user"
+	GetTenantReportParamsDimensionByModel GetTenantReportParamsDimension = "by-model"
+	GetTenantReportParamsDimensionByRepo  GetTenantReportParamsDimension = "by-repo"
+	GetTenantReportParamsDimensionBySkill GetTenantReportParamsDimension = "by-skill"
+	GetTenantReportParamsDimensionByUser  GetTenantReportParamsDimension = "by-user"
 )
 
 // Defines values for ListTenantRunsParamsMine.
@@ -156,12 +187,61 @@ const (
 	ListTenantRunsParamsTriggeredByTrue ListTenantRunsParamsTriggeredBy = "true"
 )
 
+// AdminAdminGrantRequest defines model for AdminAdminGrantRequest.
+type AdminAdminGrantRequest struct {
+	DisplayName *string `json:"display_name,omitempty"`
+	Email       *string `json:"email,omitempty"`
+	OidcSub     *string `json:"oidc_sub,omitempty"`
+}
+
+// AdminAdminsResponse defines model for AdminAdminsResponse.
+type AdminAdminsResponse struct {
+	Admins []PlatformAdmin `json:"admins"`
+}
+
+// AdminFlagUpsertRequest defines model for AdminFlagUpsertRequest.
+type AdminFlagUpsertRequest struct {
+	Enabled    bool `json:"enabled"`
+	RolloutPct *int `json:"rollout_pct,omitempty"`
+}
+
+// AdminFlagsResponse defines model for AdminFlagsResponse.
+type AdminFlagsResponse struct {
+	Flags []FeatureFlag `json:"flags"`
+}
+
+// AdminModelMixResponse defines model for AdminModelMixResponse.
+type AdminModelMixResponse struct {
+	Bucket  AdminModelMixResponseBucket `json:"bucket"`
+	Buckets []struct {
+		CostUsd float32 `json:"cost_usd"`
+		Model   string  `json:"model"`
+		Runs    int     `json:"runs"`
+	} `json:"buckets"`
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+// AdminModelMixResponseBucket defines model for AdminModelMixResponse.Bucket.
+type AdminModelMixResponseBucket string
+
 // AdminOverrideRequest defines model for AdminOverrideRequest.
 type AdminOverrideRequest struct {
 	Doc FieldDocument `json:"doc"`
 
 	// OverrideReason Required; audited.
 	OverrideReason string `json:"override_reason"`
+}
+
+// AdminSecretRotationResponse defines model for AdminSecretRotationResponse.
+type AdminSecretRotationResponse struct {
+	Secrets []struct {
+		Configured  bool       `json:"configured"`
+		Fingerprint *string    `json:"fingerprint,omitempty"`
+		LastRotated *time.Time `json:"last_rotated,omitempty"`
+		Name        string     `json:"name"`
+		Source      string     `json:"source"`
+	} `json:"secrets"`
 }
 
 // AdminTenantEntry defines model for AdminTenantEntry.
@@ -179,6 +259,46 @@ type AdminTenantListResponse struct {
 	NextCursor *string            `json:"next_cursor,omitempty"`
 	Tenants    []AdminTenantEntry `json:"tenants"`
 }
+
+// AdminTenantMembersResponse defines model for AdminTenantMembersResponse.
+type AdminTenantMembersResponse struct {
+	Members []struct {
+		AvatarUrl   *string                               `json:"avatar_url,omitempty"`
+		CreatedAt   *time.Time                            `json:"created_at,omitempty"`
+		GithubLogin string                                `json:"github_login"`
+		LastSeenAt  *time.Time                            `json:"last_seen_at,omitempty"`
+		Role        AdminTenantMembersResponseMembersRole `json:"role"`
+		UserId      int64                                 `json:"user_id"`
+	} `json:"members"`
+}
+
+// AdminTenantMembersResponseMembersRole defines model for AdminTenantMembersResponse.Members.Role.
+type AdminTenantMembersResponseMembersRole string
+
+// AdminTenantOffboardResponse defines model for AdminTenantOffboardResponse.
+type AdminTenantOffboardResponse struct {
+	CleanupErrors []string `json:"cleanup_errors"`
+	DeletedCrs    []string `json:"deleted_crs"`
+	DeletedLeases []string `json:"deleted_leases"`
+	DeletedPvcs   []string `json:"deleted_pvcs"`
+	Offboarded    bool     `json:"offboarded"`
+	TenantId      string   `json:"tenant_id"`
+}
+
+// AdminTenantReposResponse defines model for AdminTenantReposResponse.
+type AdminTenantReposResponse struct {
+	Repos []struct {
+		DefaultBranch   *string                                      `json:"default_branch,omitempty"`
+		LeaseName       string                                       `json:"lease_name"`
+		Name            string                                       `json:"name"`
+		OnboardingState AdminTenantReposResponseReposOnboardingState `json:"onboarding_state"`
+		Owner           string                                       `json:"owner"`
+		PvcName         string                                       `json:"pvc_name"`
+	} `json:"repos"`
+}
+
+// AdminTenantReposResponseReposOnboardingState defines model for AdminTenantReposResponse.Repos.OnboardingState.
+type AdminTenantReposResponseReposOnboardingState string
 
 // ArtifactDownload defines model for ArtifactDownload.
 type ArtifactDownload struct {
@@ -245,6 +365,15 @@ type ByTenantResponse struct {
 		From *time.Time `json:"from,omitempty"`
 		To   *time.Time `json:"to,omitempty"`
 	} `json:"window"`
+}
+
+// FeatureFlag defines model for FeatureFlag.
+type FeatureFlag struct {
+	Enabled    bool      `json:"enabled"`
+	FlagKey    string    `json:"flag_key"`
+	RolloutPct int       `json:"rollout_pct"`
+	TenantId   string    `json:"tenant_id"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // FeedbackListResponse defines model for FeedbackListResponse.
@@ -349,6 +478,15 @@ type PlanLimits struct {
 	MonthlyReviewLimit *int    `json:"monthly_review_limit,omitempty"`
 	PriorityClass      *string `json:"priority_class,omitempty"`
 	StorageQuotaGb     *int    `json:"storage_quota_gb,omitempty"`
+}
+
+// PlatformAdmin defines model for PlatformAdmin.
+type PlatformAdmin struct {
+	AddedAt     time.Time `json:"added_at"`
+	AddedBy     string    `json:"added_by"`
+	DisplayName string    `json:"display_name"`
+	Email       string    `json:"email"`
+	OidcSub     string    `json:"oidc_sub"`
 }
 
 // PlatformAuditEvent defines model for PlatformAuditEvent.
@@ -645,6 +783,12 @@ type GetPlatformByTenantParams struct {
 // GetPlatformByTenantParamsSort defines parameters for GetPlatformByTenant.
 type GetPlatformByTenantParamsSort string
 
+// GetPlatformModelMixParams defines parameters for GetPlatformModelMix.
+type GetPlatformModelMixParams struct {
+	From *time.Time `form:"from,omitempty" json:"from,omitempty"`
+	To   *time.Time `form:"to,omitempty" json:"to,omitempty"`
+}
+
 // GetPlatformSeriesParams defines parameters for GetPlatformSeries.
 type GetPlatformSeriesParams struct {
 	From   *time.Time `form:"from,omitempty" json:"from,omitempty"`
@@ -655,6 +799,26 @@ type GetPlatformSeriesParams struct {
 // ListAdminTenantsParams defines parameters for ListAdminTenants.
 type ListAdminTenantsParams struct {
 	Q      *string `form:"q,omitempty" json:"q,omitempty"`
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAdminTenantAuditParams defines parameters for ListAdminTenantAudit.
+type ListAdminTenantAuditParams struct {
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAdminTenantPRsParams defines parameters for ListAdminTenantPRs.
+type ListAdminTenantPRsParams struct {
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// GetAdminTenantReportParamsDimension defines parameters for GetAdminTenantReport.
+type GetAdminTenantReportParamsDimension string
+
+// ListAdminTenantRunsParams defines parameters for ListAdminTenantRuns.
+type ListAdminTenantRunsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
@@ -725,11 +889,29 @@ type ListTenantRunsParamsMine string
 // ListTenantRunsParamsTriggeredBy defines parameters for ListTenantRuns.
 type ListTenantRunsParamsTriggeredBy string
 
+// FinishAdminLoginParams defines parameters for FinishAdminLogin.
+type FinishAdminLoginParams struct {
+	Code  *string `form:"code,omitempty" json:"code,omitempty"`
+	State *string `form:"state,omitempty" json:"state,omitempty"`
+}
+
+// StartAdminLoginParams defines parameters for StartAdminLogin.
+type StartAdminLoginParams struct {
+	// Return Optional same-origin admin path to land on after a successful login (validated server-side; falls back to /tenants).
+	Return *string `form:"return,omitempty" json:"return,omitempty"`
+}
+
 // FinishTenantLoginParams defines parameters for FinishTenantLogin.
 type FinishTenantLoginParams struct {
 	Code  *string `form:"code,omitempty" json:"code,omitempty"`
 	State *string `form:"state,omitempty" json:"state,omitempty"`
 }
+
+// GrantPlatformAdminJSONRequestBody defines body for GrantPlatformAdmin for application/json ContentType.
+type GrantPlatformAdminJSONRequestBody = AdminAdminGrantRequest
+
+// UpsertAdminFlagJSONRequestBody defines body for UpsertAdminFlag for application/json ContentType.
+type UpsertAdminFlagJSONRequestBody = AdminFlagUpsertRequest
 
 // PatchAdminTenantConfigFieldJSONRequestBody defines body for PatchAdminTenantConfigField for application/json ContentType.
 type PatchAdminTenantConfigFieldJSONRequestBody = AdminOverrideRequest

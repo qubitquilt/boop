@@ -334,6 +334,16 @@ func (r *ingressRouteReconciler) reconcileOnce(ctx context.Context) error {
 		if t.ID == "" {
 			continue
 		}
+		// BOOP-286 (review fix): an offboarded tenant's
+		// route is DELETED by the offboard endpoint — the
+		// reconciler must not re-apply it one tick later.
+		// Offboarded tenants are left out of `want`, so
+		// the GC sweep below removes their CR (and keeps
+		// it gone on every subsequent pass) exactly like
+		// a tenant whose row is gone.
+		if t.OffboardedAt != nil {
+			continue
+		}
 		want[t.ID] = struct{}{}
 		if err := r.applyForTenant(ctx, t.ID); err != nil {
 			r.logger.Warn("ingress route apply", "tenant", t.ID, "err", err)

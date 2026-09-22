@@ -1,8 +1,21 @@
-export default function Page() {
-  return (
-    <div style={{ padding: "1rem" }}>
-      <h1>Tenant detail</h1>
-      <p>Route shell placeholder — real screen lands with BOOP-287.</p>
-    </div>
-  );
+import { getAdminTenantSummary, type TenantSummary } from "@boop/api-client/admin-tenant";
+import { adminApi } from "../../../lib/admin-api";
+import { TenantDetail } from "./tenant-detail";
+
+// BOOP-286: the tenant-detail route. The server component
+// fetches the summary once (the header's plan/paused
+// state); the tabs are client components fetching through
+// the same-origin /api/* proxy on demand.
+
+export const dynamic = "force-dynamic";
+
+export default async function TenantDetailPage({ params }: { params: { id: string } }) {
+  let summary: TenantSummary | null = null;
+  let error: string | null = null;
+  try {
+    summary = await getAdminTenantSummary(adminApi(), params.id);
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+  }
+  return <TenantDetail tenantId={params.id} summary={summary} error={error} />;
 }

@@ -10,6 +10,12 @@
       "@boop/ui": ["../../packages/ui/src/index.ts"],
       "@boop/ui/*": ["../../packages/ui/src/*"]
     },
+    // The api-client sources use explicit .ts extension
+    // imports (its own tsconfig: allowImportingTsExtensions);
+    // runtime imports from the app pull those files into this
+    // build's typecheck, so the flag rides along (noEmit-only
+    // flag — Next builds typecheck without emitting).
+    "allowImportingTsExtensions": true,
     "allowJs": true,
     "incremental": true
   },

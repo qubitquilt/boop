@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { components } from "@boop/api-client";
+import { toCsvMatrix } from "../csv";
 
 type ReportByModel = components["schemas"]["ReportByModel"];
 type ReportBySkill = components["schemas"]["ReportBySkill"];
@@ -87,18 +88,19 @@ const columns: {
 ];
 
 export function toCsv(rows: CostRow[]): string {
-  const header = columns.map((c) => c.header).join(",");
-  const body = rows
-    .map((r) =>
-      columns
-        .map((c) => (c.format ? c.format(r) : String(r[c.key] ?? "")))
-        .join(","),
-    )
-    .join("\n");
-  return `${header}\n${body}`;
+  // BOOP-279 D7: the escaping/quoting now lives in the
+  // shared csv.ts util; this wrapper keeps CostRow's
+  // column-shaped export for the run-level cost surfaces.
+  return toCsvMatrix([
+    columns.map((c) => c.header),
+    ...rows.map((r) =>
+      columns.map((c) => (c.format ? c.format(r) : (r[c.key] ?? ""))),
+    ),
+  ]);
 }
 
-// Hand-rolled Blob download — no util library (BOOP-278 D2).
+// Hand-rolled Blob download — no util library (BOOP-278 D2;
+// the Blob itself moved to the shared csv.ts in BOOP-279).
 export function downloadCsv(rows: CostRow[], filename = "costs.csv"): void {
   const blob = new Blob([toCsv(rows)], { type: "text/csv" });
   const a = document.createElement("a");

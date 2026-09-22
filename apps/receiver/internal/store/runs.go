@@ -995,3 +995,19 @@ func nullFloat64Ptr(p *float64) any {
 	}
 	return *p
 }
+
+// CountTenantRunsInFlight returns the pending + running run
+// count for one tenant. The BOOP-286 offboard refusal is the
+// caller: a tenant with in-flight runs cannot have its repo
+// PVCs deleted under a live review.
+func (s *Store) CountTenantRunsInFlight(ctx context.Context, tenantID string) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM runs
+		WHERE tenant_id = ? AND status IN ('pending', 'running')
+	`, tenantID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("store: count tenant runs in flight: %w", err)
+	}
+	return n, nil
+}

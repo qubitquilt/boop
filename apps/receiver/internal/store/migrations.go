@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 15
+const currentSchemaVersion = 18
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -643,6 +643,99 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration v15: write user_version: %w", err)
 		}
 		v = 15
+	}
+	// v16 (BOOP-279) creates the `platform_admins` table: the
+	// store-backed allow list the admin SSO flow (BOOP-279a)
+	// checks a caller against before minting a
+	// boop_admin_session JWT.
+	//
+	//   oidc_sub TEXT PRIMARY KEY — the IdP subject claim.
+	//       The authoritative key: emails rotate, subs do
+	//       not.
+	//   email TEXT — the verified email at add time. The
+	//       callback matches "sub OR verified email" so an
+	//       operator can seed an admin by email before the
+	//       first login (the row's sub is filled on upsert
+	//       at first successful login... no — the row keyed
+	//       by oidc_sub means an email-seeded row has a
+	//       placeholder sub; the callback's lookup runs
+	//       "sub = ? OR (email != '' AND email = ?)" so the
+	//       email row matches, and 287e's admin-management
+	//       endpoints keep the table current).
+	//   display_name TEXT — the IdP profile name at add /
+	//       login time.
+	//   added_at / added_by — audit stamping for "who got
+	//       platform admin, when, by whose instruction".
+	//       Until 287e manages the table these stay
+	//       SQL-seeded (docs/operations.md documents the
+	//       step).
+	//
+	// BOOP-251d's BOOP_PLATFORM_ADMIN_IDS env list stays the
+	// claim-stamp source for the tenant boop_session JWTs;
+	// this table is the admin-SSO surface's source of truth.
+	// Precedence is documented in docs/secrets.md.
+	if v < 16 {
+		if err := migrateV16(ctx, db); err != nil {
+			return fmt.Errorf("migration v16: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 16); err != nil {
+			return fmt.Errorf("migration v16: write user_version: %w", err)
+		}
+		v = 16
+	}
+	// v17 (BOOP-286) marks tenant offboarding on the tenants
+	// row. The offboard endpoint (DELETE /api/admin/tenants/{id})
+	// removes the tenant's IngressRoute CR + repo PVCs/Leases
+	// and stamps these columns instead of deleting the row:
+	//
+	//   offboarded_at — nullable RFC3339Nano UTC; NULL means
+	//       the tenant is live. Non-NULL: webhooks ack
+	//       "ignored / tenant offboarded" (202 — a non-2xx
+	//       would make GitHub retry against a dead tenant),
+	//       the tenants list renders the offboarded state,
+	//       and the row's history (runs, audit) survives for
+	//       the operator.
+	//   offboarded_by — the actor (session actor string)
+	//       that stamped it; pairs with the
+	//       `tenant.offboard` audit row.
+	//
+	// The row is NOT deleted: the FK-cascade columns declared
+	// on the referencing tables never fire (SQLite's foreign
+	// keys pragma stays off), and retention should keep
+	// deciding when history dies — not offboarding.
+	if v < 17 {
+		if err := migrateV17(ctx, db); err != nil {
+			return fmt.Errorf("migration v17: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 17); err != nil {
+			return fmt.Errorf("migration v17: write user_version: %w", err)
+		}
+		v = 17
+	}
+	// v18 (BOOP-287) creates the feature_flags table: the
+	// per-tenant flag rows the settings UI toggles and
+	// submitJob resolves into the runner's
+	// BOOP_FEATURE_FLAGS_JSON env var.
+	//
+	//   tenant_id + flag_key — the composite PK. Flags are
+	//       per-tenant (a flag on tenant A never affects B);
+	//       the key is free-form so the runner's accessor
+	//       stays the schema's owner.
+	//   enabled — master switch; disabled rows are invisible
+	//       to submitJob's resolution.
+	//   rollout_pct — 0-100. A run's bucketed user hash
+	//       (user_id % 100) must be < rollout_pct to receive
+	//       the flag; 100 = everyone, 0 = nobody (even
+	//       enabled).
+	//   updated_at — the settings page's freshness column.
+	if v < 18 {
+		if err := migrateV18(ctx, db); err != nil {
+			return fmt.Errorf("migration v18: %w", err)
+		}
+		if err := writeUserVersion(ctx, db, 18); err != nil {
+			return fmt.Errorf("migration v18: write user_version: %w", err)
+		}
+		v = 18
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1461,6 +1554,32 @@ func migrateV15(ctx context.Context, db *sql.DB) error {
 	return m.migrationError()
 }
 
+// migrateV16 (BOOP-279) creates the platform_admins table.
+// See the v16 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV16(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v16")
+	m.createTable(`CREATE TABLE IF NOT EXISTS platform_admins (
+			oidc_sub     TEXT PRIMARY KEY,
+			email        TEXT NOT NULL DEFAULT '',
+			display_name TEXT NOT NULL DEFAULT '',
+			added_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			added_by     TEXT NOT NULL DEFAULT ''
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_platform_admins_email ON platform_admins(email)`)
+	return m.migrationError()
+}
+
+// migrateV17 (BOOP-286) adds the offboarding stamp to the
+// tenants table. See the v17 block in applyMigrations for
+// the rationale.
+func migrateV17(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v17")
+	m.addColumn("tenants", "offboarded_at", "TEXT")
+	m.addColumn("tenants", "offboarded_by", "TEXT NOT NULL DEFAULT ''")
+	return m.migrationError()
+}
+
 // readUserVersion returns the current PRAGMA user_version, or 0
 // if the database is fresh. PRAGMA user_version is a 32-bit
 // signed integer in SQLite; the driver returns it as int64.
@@ -1480,4 +1599,21 @@ func readUserVersion(ctx context.Context, db *sql.DB) (int, error) {
 func writeUserVersion(ctx context.Context, db *sql.DB, v int) error {
 	_, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", v))
 	return err
+}
+
+// migrateV18 (BOOP-287) creates the feature_flags table.
+// See the v18 block in applyMigrations for the column-by-
+// column rationale.
+func migrateV18(ctx context.Context, db *sql.DB) error {
+	m := newMigration(ctx, db, "migration v18")
+	m.createTable(`CREATE TABLE IF NOT EXISTS feature_flags (
+			tenant_id    TEXT NOT NULL,
+			flag_key     TEXT NOT NULL,
+			enabled      INTEGER NOT NULL DEFAULT 0,
+			rollout_pct  INTEGER NOT NULL DEFAULT 100,
+			updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+			PRIMARY KEY (tenant_id, flag_key)
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_feature_flags_tenant ON feature_flags(tenant_id)`)
+	return m.migrationError()
 }

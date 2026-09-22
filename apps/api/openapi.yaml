@@ -104,6 +104,58 @@ paths:
           content:
             text/plain:
               schema: { type: string }
+  /auth/admin/login:
+    get:
+      tags: [auth]
+      operationId: startAdminLogin
+      summary: Start the platform-admin OIDC SSO flow (BOOP-279a). Redirects to the configured IdP's authorize endpoint; the callback is GET below.
+      security: []
+      parameters:
+        - name: return
+          in: query
+          required: false
+          description: Optional same-origin admin path to land on after a successful login (validated server-side; falls back to /tenants).
+          schema: { type: string }
+      responses:
+        "2XX":
+          description: Redirect to the IdP authorize URL with the state + nonce cookies seeded (or 503 when admin SSO is unconfigured).
+        "400":
+          description: The optional return parameter is present but not a safe same-origin admin path.
+          content:
+            text/plain:
+              schema: { type: string }
+        "503":
+          description: Admin SSO not configured (BOOP_ADMIN_OIDC_ISSUER / client id unset).
+          content:
+            text/plain:
+              schema: { type: string }
+  /auth/admin/callback:
+    get:
+      tags: [auth]
+      operationId: finishAdminLogin
+      summary: OIDC callback; exchanges the code, verifies the ID token (signature, audience, nonce), looks up the caller in platform_admins (subject OR verified email), and issues the boop_admin_session cookie. A verified caller with no platform_admins row gets the 403 page — the non-admin path never reaches the admin UI.
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+      responses:
+        "2XX":
+          description: Redirect to the admin UI landing (the ?return= path or /tenants) with the boop_admin_session cookie set.
+        "400":
+          description: Invalid state or missing code/nonce.
+          content:
+            text/plain:
+              schema: { type: string }
+        "403":
+          description: The verified identity has no platform_admins row (rendered HTML page).
+          content:
+            text/html:
+              schema: { type: string }
+        "502":
+          description: The OIDC token exchange or ID-token verification failed.
+          content:
+            text/plain:
+              schema: { type: string }
   /api/me:
     get:
       tags: [auth]
@@ -636,6 +688,20 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/tenants/{id}/repos:
+    get:
+      tags: [admin]
+      operationId: listAdminTenantRepos
+      summary: The tenant's repo rows (owner, name, onboarding state, PVC/Lease names). Read-only admin mirror (BOOP-286).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The repo list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminTenantReposResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
     post:
       tags: [admin]
       operationId: onboardTenantRepo
@@ -660,10 +726,311 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  # BOOP-286: the tenant-detail mirrors. The reads reuse the
+  # tenant-side response schemas verbatim (same handlers,
+  # platform-admin gate instead of the tenant-role gate — the
+  # admin session has no tenant membership).
+  /api/admin/tenants/{id}:
+    delete:
+      tags: [admin]
+      operationId: offboardTenant
+      summary: |
+        Offboard the tenant (BOOP-286d): deletes the tenant's
+        IngressRoute CR + repo PVCs/Leases, pauses the tenant,
+        stamps offboarded_at/offboarded_by, and audits
+        `tenant.offboard`. Refused with 409 while runs are
+        pending/running (the PVC delete would fail the run
+        mid-flight) or when the tenant is already offboarded.
+        The tenant row is not deleted — history survives.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The offboard echo with the deleted resource names.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminTenantOffboardResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Already offboarded, or in-flight runs must drain first.
+          content:
+            application/json:
+              schema: { type: object, properties: { error: { type: string }, in_flight: { type: integer }, remediation: { type: string } } }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    get:
+      tags: [admin]
+      operationId: getAdminTenantSummary
+      summary: Admin view of one tenant — the same shape as GET /api/tenants/{id} (BOOP-286a overview tab).
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The tenant summary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantSummary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants/{id}/members:
+    get:
+      tags: [admin]
+      operationId: listAdminTenantMembers
+      summary: The tenant's membership rows. Read-only admin mirror.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The member list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminTenantMembersResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants/{id}/runs:
+    get:
+      tags: [admin]
+      operationId: listAdminTenantRuns
+      summary: The tenant's runs — same shape + filters as GET /api/tenants/{id}/runs.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: The runs page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantRunsResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants/{id}/prs:
+    get:
+      tags: [admin]
+      operationId: listAdminTenantPRs
+      summary: The tenant's tracked PRs — same shape as GET /api/tenants/{id}/prs.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The PRs page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PRsResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants/{id}/reports/{dimension}:
+    get:
+      tags: [admin]
+      operationId: getAdminTenantReport
+      summary: |
+        The tenant's dimension report (by-model / by-skill /
+        by-user / by-repo) — same oneOf shape as the
+        tenant-side endpoint.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - name: dimension
+          in: path
+          required: true
+          schema: { type: string, enum: [by-model, by-skill, by-user, by-repo] }
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/ReportByModel" }
+                  - { $ref: "#/components/schemas/ReportBySkill" }
+                  - { $ref: "#/components/schemas/ReportByUser" }
+                  - { $ref: "#/components/schemas/ReportByRepo" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants/{id}/audit:
+    get:
+      tags: [admin]
+      operationId: listAdminTenantAudit
+      summary: The tenant's audit trail — same shape as GET /api/tenants/{id}/audit.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: The audit page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAuditResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/tenants/{id}/kpis:
+    get:
+      tags: [admin]
+      operationId: getAdminTenantKpis
+      summary: The tenant's KPI block — same shape as GET /api/tenants/{id}/kpis.
+      security: [{ boopSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/TenantID" }]
+      responses:
+        "200":
+          description: The KPI block.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantKpi" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  # BOOP-287: the platform-settings surface + model mix.
+  /api/admin/settings/flags:
+    get:
+      tags: [admin]
+      operationId: listAdminFlags
+      summary: Every feature-flag row (BOOP-287e). The settings page renders + toggles these; submitJob resolves the tenant's enabled rows into the runner's BOOP_FEATURE_FLAGS_JSON at submit time.
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The flag rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminFlagsResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/settings/flags/{tenantId}/{flagKey}:
+    put:
+      tags: [admin]
+      operationId: upsertAdminFlag
+      summary: >-
+        Upsert one feature flag (BOOP-287 D1). Audited as `flag.update`.
+        The next Job the tenant submits resolves the new state — no
+        receiver restart.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: flagKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminFlagUpsertRequest" }
+      responses:
+        "200":
+          description: The upserted row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeatureFlag" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/settings/admins:
+    get:
+      tags: [admin]
+      operationId: listAdminAdmins
+      summary: The platform_admins rows (BOOP-287 D2 — the managed source; the BOOP-251d env list stays the tenant-claim bootstrap).
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The admin rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminAdminsResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+    post:
+      tags: [admin]
+      operationId: grantPlatformAdmin
+      summary: >-
+        Grant platform admin (BOOP-287 D2). Store-first: a known
+        oidc_sub wins; otherwise the row seeds by email (the SSO
+        callback adopts the real subject on first login). Audited
+        as `admin.grant`.
+      security: [{ boopSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminAdminGrantRequest" }
+      responses:
+        "200":
+          description: The upserted admin row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformAdmin" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/settings/admins/{sub}:
+    delete:
+      tags: [admin]
+      operationId: revokePlatformAdmin
+      summary: Revoke platform admin by oidc_sub (BOOP-287 D2). Audited as `admin.revoke`. The revoked admin's cookie verifies until expiry (24h) or the next receiver restart; the rotation runbook documents the immediate cutoff.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: sub
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The revoke echo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [oidc_sub, revoked]
+                properties:
+                  oidc_sub: { type: string }
+                  revoked: { type: boolean }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/settings/secret-rotation:
+    get:
+      tags: [admin]
+      operationId: getSecretRotation
+      summary: Read-only platform-secret rotation status (BOOP-287 D8) — fingerprints only, never secret bytes. Last-rotated is null where the source cannot know (env-stamped values have no birthday; the docs/secrets.md runbook is the operator record).
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The secret status rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSecretRotationResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/metrics/models:
+    get:
+      tags: [admin]
+      operationId: getPlatformModelMix
+      summary: Top models by runs + cost over the window (BOOP-287 D3). Default window 30d (the reports' cap). Feeds the model-mix chart.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: The per-model aggregation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminModelMixResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
 components:
   securitySchemes:
     boopSession:
-      description: The boop_session cookie — the 24h HS256 session JWT minted by the OAuth callback (BOOP-250) or the install webhook header.
+      description: The boop_session cookie — the 24h HS256 session JWT minted by the OAuth callback (BOOP-250) or the install webhook header. The /api/admin/* surface additionally accepts the boop_admin_session cookie (BOOP-279a admin SSO); RequireSession falls back to it.
       type: apiKey
       in: cookie
       name: boop_session
@@ -1157,7 +1524,146 @@ components:
         name: { type: string }
         pvc_name: { type: string }
         lease_name: { type: string }
-        onboarding_state: { type: string, enum: [provisioning, ready] }
+        onboarding_state: { type: string, enum: [pending, provisioning, ready, stale, failed] }
+    # BOOP-286: the tenant-detail mirrors.
+    AdminTenantReposResponse:
+      type: object
+      required: [repos]
+      properties:
+        repos:
+          type: array
+          items:
+            type: object
+            required: [owner, name, onboarding_state, pvc_name, lease_name]
+            properties:
+              owner: { type: string }
+              name: { type: string }
+              default_branch: { type: string }
+              # The full store vocabulary — the mirror reads
+              # the row verbatim (pending is the DEFAULT state
+              # between the POST and the init Job's callback).
+              onboarding_state: { type: string, enum: [pending, provisioning, ready, stale, failed] }
+              pvc_name: { type: string }
+              lease_name: { type: string }
+    AdminTenantMembersResponse:
+      type: object
+      required: [members]
+      properties:
+        members:
+          type: array
+          items:
+            type: object
+            required: [user_id, role, github_login]
+            properties:
+              user_id: { type: integer, format: int64 }
+              role: { type: string, enum: [admin, member] }
+              github_login: { type: string }
+              avatar_url: { type: string }
+              created_at: { type: string, format: date-time }
+              last_seen_at: { type: string, format: date-time }
+    AdminTenantOffboardResponse:
+      type: object
+      required: [tenant_id, offboarded, deleted_crs, deleted_pvcs, deleted_leases, cleanup_errors]
+      properties:
+        tenant_id: { type: string }
+        offboarded: { type: boolean }
+        deleted_crs:
+          type: array
+          items: { type: string }
+        deleted_pvcs:
+          type: array
+          items: { type: string }
+        deleted_leases:
+          type: array
+          items: { type: string }
+        # The cleanup steps that FAILED (repo listing, per-
+        # resource deletes) — a silent skip must never read
+        # as a clean pass.
+        cleanup_errors:
+          type: array
+          items: { type: string }
+    # BOOP-287: the platform-settings surface.
+    FeatureFlag:
+      type: object
+      required: [tenant_id, flag_key, enabled, rollout_pct, updated_at]
+      properties:
+        tenant_id: { type: string }
+        flag_key: { type: string }
+        enabled: { type: boolean }
+        rollout_pct: { type: integer, minimum: 0, maximum: 100 }
+        updated_at: { type: string, format: date-time }
+    AdminFlagsResponse:
+      type: object
+      required: [flags]
+      properties:
+        flags:
+          type: array
+          items: { $ref: "#/components/schemas/FeatureFlag" }
+    AdminFlagUpsertRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        rollout_pct: { type: integer, minimum: 0, maximum: 100 }
+    PlatformAdmin:
+      type: object
+      required: [oidc_sub, email, display_name, added_at, added_by]
+      properties:
+        oidc_sub: { type: string }
+        email: { type: string }
+        display_name: { type: string }
+        added_at: { type: string, format: date-time }
+        added_by: { type: string }
+    AdminAdminsResponse:
+      type: object
+      required: [admins]
+      properties:
+        admins:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformAdmin" }
+    AdminAdminGrantRequest:
+      type: object
+      properties:
+        oidc_sub: { type: string }
+        email: { type: string }
+        display_name: { type: string }
+    AdminSecretRotationResponse:
+      type: object
+      required: [secrets]
+      properties:
+        secrets:
+          type: array
+          items:
+            type: object
+            # last_rotated is OPTIONAL (review fix): the
+            # env/KMS sources cannot know a rotation
+            # birthday, so the handler OMITS the key when
+            # unknown — a required-but-always-null field
+            # would violate the schema on every response.
+            # The runbooks are the operator record.
+            required: [name, configured, source]
+            properties:
+              name: { type: string }
+              configured: { type: boolean }
+              fingerprint: { type: string }
+              last_rotated: { type: string, format: date-time }
+              source: { type: string }
+    AdminModelMixResponse:
+      type: object
+      required: [bucket, from, to, buckets]
+      properties:
+        bucket: { type: string, enum: [model] }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        buckets:
+          type: array
+          items:
+            type: object
+            required: [model, runs, cost_usd]
+            properties:
+              model: { type: string }
+              runs: { type: integer }
+              cost_usd: { type: number }
     ParamError:
       type: object
       required: [field, message]

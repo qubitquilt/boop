@@ -30,6 +30,7 @@ import (
 
 	"github.com/google/go-github/v68/github"
 	"golang.org/x/time/rate"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/michaelruelas/boop-receiver/internal/artifacts"
@@ -215,7 +216,12 @@ type Handler struct {
 	logger   *slog.Logger
 	kube     kubernetes.Interface
 	ghClient ghClientAPI
-	store    *store.Store // may be nil; nil disables the data layer (legacy mode)
+	// dyn is the dynamic client the BOOP-286 offboard
+	// endpoint uses for the IngressRoute delete. nil is
+	// legal (production builds it per call via
+	// newDynamicClient; tests inject a fake here).
+	dyn    dynamic.Interface
+	store  *store.Store // may be nil; nil disables the data layer (legacy mode)
 	// sessions mints the BOOP-241 / BOOP-250 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
@@ -727,6 +733,18 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	// BOOP-286: an offboarded tenant's deliveries ack as
+	// ignored (202) so GitHub stops retrying, but nothing
+	// runs. The check sits after the HMAC verify so only the
+	// legitimate sender learns the tenant is gone.
+	if tenantID != "" && h.store != nil {
+		if t, terr := h.store.GetTenant(ctx, tenantID); terr == nil && t.OffboardedAt != nil {
+			h.logger.Info("offboarded tenant, dropping webhook", "delivery", deliveryID, "tenant", tenantID)
+			writeAck(w, "ignored", "tenant offboarded", deliveryID)
+			return
+		}
+	}
+
 	switch event {
 	case "pull_request":
 		// BOOP-272: tenantID flows in so the tracked_prs
@@ -975,9 +993,11 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	}
 	// QUB-108: operator-controlled pause short-circuits the
 	// webhook before any K8s / GitHub work. The ack still
-	// goes out so GitHub doesn't retry.
-	if h.isPaused(ctx, delivery, installationID, tenantID) {
-		writeAck(w, "ignored", "installation paused", delivery)
+	// goes out so GitHub doesn't retry. BOOP-286: a tenant
+	// pause (admin surface) acks with the rate_limited class;
+	// an installation mute keeps the "ignored" shape.
+	if reason, paused := h.pausedReason(ctx, delivery, installationID, tenantID); paused {
+		h.writePausedAck(w, delivery, reason)
 		return
 	}
 	client := h.ghClient.ClientFor(installationID)
@@ -1030,9 +1050,10 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	}
 	// QUB-108: operator-controlled pause short-circuits the
 	// webhook before any K8s / GitHub work. The ack still
-	// goes out so GitHub doesn't retry.
-	if h.isPaused(ctx, delivery, installationID, tenantID) {
-		writeAck(w, "ignored", "installation paused", delivery)
+	// goes out so GitHub doesn't retry. BOOP-286: same
+	// tenant-vs-install split as the pull_request path.
+	if reason, paused := h.pausedReason(ctx, delivery, installationID, tenantID); paused {
+		h.writePausedAck(w, delivery, reason)
 		return
 	}
 	if ic.Action != "created" {
@@ -1649,6 +1670,15 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// the runner uses its built-in defaults.
 	inline := h.resolveTenantConfigInline(ctx, tenantID)
 
+	// BOOP-287 D1: feature-flag resolution. Ordered after
+	// the cap gates and before the spec build (the plan's
+	// contract: flags can influence the Job spec via the
+	// runner's accessor, but never receiver routing). The
+	// bucketed user hash is the trigger's GitHub user id
+	// (0 when absent — a legacy-path run is bucket 0, so
+	// rollout_pct=100 still reaches it).
+	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, tenantID, args.triggeredByUserID)
+
 	// BOOP-215: tenant PVC lookup. The receiver resolves
 	// the per-tenant-repo PVC name from the tenant_repo
 	// row at submit time. A missing or non-ready row
@@ -1764,6 +1794,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		ModelsConfig:    inlineModels(inline),
 		DefaultSkillSet: inlineDefaultSkillSet(inline),
 		CustomSkills:    inlineCustomSkills(inline),
+		FeatureFlags:    featureFlagsJSON,
 		RunnerImage:     inlineRunnerImage(inline),
 		RunnerResources: inlineRunnerResources(inline),
 	})
@@ -2055,6 +2086,14 @@ type templateVars struct {
 	ModelsConfig      string // BOOP_MODELS_JSON — agents-config merge
 	DefaultSkillSet   string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
 	CustomSkills      string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool
+	// BOOP-287 D1: the RESOLVED feature-flag set for this
+	// run — BOOP_FEATURE_FLAGS_JSON. The receiver resolves
+	// the tenant's enabled feature_flags rows against the
+	// run's bucketed user hash at submit time (after the cap
+	// check, before the spec build), so the runner reads one
+	// JSON map and never talks to the store. Empty = no
+	// flags apply (the runner's accessor defaults to empty).
+	FeatureFlags string
 	// BOOP-273d (pod spec, never env): the runner image and
 	// resource envelope the tenant tuned. buildJob parses the
 	// documents and overrides the Job's container image /
@@ -2062,6 +2101,35 @@ type templateVars struct {
 	// the receiver's defaults.
 	RunnerImage     string
 	RunnerResources string
+}
+
+// resolveFeatureFlagsForSubmit resolves the tenant's
+// feature_flags rows for one run (BOOP-287 D1). Fail-open
+// and silent: a store error or an empty resolution returns
+// "" (no env var — the runner's accessor defaults to no
+// flags), the same contract the config inline uses for a
+// missing row. A flagged run's spec carries
+// BOOP_FEATURE_FLAGS_JSON; `kubectl describe job` shows the
+// resolved set.
+func (h *Handler) resolveFeatureFlagsForSubmit(ctx context.Context, tenantID string, userID int64) string {
+	if h.store == nil || tenantID == "" {
+		return ""
+	}
+	bucket := int(userID % 100)
+	flags, err := h.store.ResolveFeatureFlags(ctx, tenantID, bucket)
+	if err != nil {
+		h.logger.Warn("resolve feature flags", "tenant", tenantID, "bucket", bucket, "err", err)
+		return ""
+	}
+	if len(flags) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(flags)
+	if err != nil {
+		h.logger.Warn("marshal feature flags", "tenant", tenantID, "err", err)
+		return ""
+	}
+	return string(b)
 }
 
 type prMeta struct {
@@ -2253,9 +2321,33 @@ func isReviewableAction(a string) bool {
 // read per webhook. An error from the store is treated as
 // "not paused" (fail-open) so a transient DB hiccup
 // doesn't mute every install.
+//
+// BOOP-286 splits the two answers: pauseReason distinguishes
+// the tenant-pause (the admin surface's mute, acked with the
+// rate_limited class — see pausedReason) from the
+// installation-pause (the dashboard's mute, acked ignored).
 func (h *Handler) isPaused(ctx context.Context, delivery string, installationID int64, verifiedTenantID string) bool {
+	_, paused := h.pausedReason(ctx, delivery, installationID, verifiedTenantID)
+	return paused
+}
+
+// pausedReason resolves the operator mute state and returns
+// WHICH mute fired:
+//
+//   - "tenant_paused" — the admin surface paused the tenant
+//     (BOOP-275g / BOOP-286's danger zone). The ack carries
+//     the rate_limited class (writePausedAck), matching the
+//     submitJob path's tenant_paused reset reason: the exit
+//     criterion's "receiver starts rejecting webhooks with
+//     rate_limited" reads the same on both paths.
+//   - "install_paused" — the dashboard's per-installation
+//     mute (QUB-108). Acked as plain "ignored".
+//   - "" — nothing is muted.
+//
+// Fail-open on store errors, same as isPaused.
+func (h *Handler) pausedReason(ctx context.Context, delivery string, installationID int64, verifiedTenantID string) (string, bool) {
 	if h.store == nil {
-		return false
+		return "", false
 	}
 	paused, err := h.store.IsInstallationPaused(ctx, installationID)
 	if err != nil {
@@ -2263,19 +2355,31 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 	}
 	if paused {
 		h.logger.Info("installation paused, dropping webhook", "delivery", delivery, "installation", installationID)
-		return true
+		return "install_paused", true
 	}
 	if verifiedTenantID != "" {
 		tenant, terr := h.store.GetTenant(ctx, verifiedTenantID)
 		if terr != nil && !errors.Is(terr, store.ErrUnknownTenant) {
 			h.logger.Warn("tenant pause check", "delivery", delivery, "tenant", verifiedTenantID, "err", terr)
 		}
-		if terr == nil && tenant.Paused {
+		if terr == nil && (tenant.Paused || tenant.OffboardedAt != nil) {
 			h.logger.Info("tenant paused, dropping webhook", "delivery", delivery, "tenant", verifiedTenantID)
-			return true
+			return "tenant_paused", true
 		}
 	}
-	return false
+	return "", false
+}
+
+// writePausedAck answers a muted delivery. Tenant pauses get
+// the rate_limited class (status "tenant_paused", detail
+// naming the mute); installation mutes keep the historic
+// "ignored / installation paused" shape (QUB-108).
+func (h *Handler) writePausedAck(w http.ResponseWriter, delivery, reason string) {
+	if reason == "tenant_paused" {
+		writeAck(w, "tenant_paused", "rate_limited; tenant paused by a platform admin", delivery)
+		return
+	}
+	writeAck(w, "ignored", "installation paused", delivery)
 }
 
 // resolveTenantPVCLease looks up the per-tenant-repo

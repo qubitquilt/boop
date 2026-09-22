@@ -236,6 +236,36 @@ func main() {
 	}
 	cfg.Sessions = sessions
 
+	// BOOP-279a: the platform-admin SSO layer. The admin
+	// session secret is its own HS256 key (BOOP_ADMIN_SESSION_JWT_SECRET)
+	// so a tenant-session rotation never touches admin
+	// sessions and vice versa. The session manager exists
+	// whenever the secret is set — the RequireSession fallback
+	// (the admin UI's data path) needs only the signer — while
+	// the OIDC login route additionally needs the issuer.
+	// An issuer without a signing secret is a boot error; the
+	// reverse (secret without issuer) disables just the login
+	// route, which 503s.
+	adminOIDCIssuer := os.Getenv("BOOP_ADMIN_OIDC_ISSUER")
+	var adminSessions *auth.SessionManager
+	if adminSecret := os.Getenv("BOOP_ADMIN_SESSION_JWT_SECRET"); adminSecret != "" {
+		adminSessions, err = auth.NewSessionManager(adminSecret)
+		if err != nil {
+			logger.Error("init admin session manager", "err", err)
+			os.Exit(1)
+		}
+		if adminOIDCIssuer != "" {
+			logger.Info("admin SSO enabled", "issuer", adminOIDCIssuer, "client_id_set", os.Getenv("BOOP_ADMIN_OIDC_CLIENT_ID") != "")
+		} else {
+			logger.Info("admin session gate enabled; admin SSO login disabled (BOOP_ADMIN_OIDC_ISSUER unset, BOOP-279a)")
+		}
+	} else if adminOIDCIssuer != "" {
+		logger.Error("BOOP_ADMIN_SESSION_JWT_SECRET is required when BOOP_ADMIN_OIDC_ISSUER is set (BOOP-279a)")
+		os.Exit(1)
+	} else {
+		logger.Info("admin SSO disabled (BOOP_ADMIN_SESSION_JWT_SECRET unset, BOOP-279a)")
+	}
+
 	// BOOP-212: KMS provider. The webhook handler refuses
 	// to start without one; the noop provider is the dev /
 	// CI default and the only supported value today. A
@@ -369,6 +399,15 @@ func main() {
 		Store:         h.Store(),
 		KMS:           kmsProvider,
 		PublicBaseURL: os.Getenv("PUBLIC_API_URL"),
+		// BOOP-279a: the platform-admin SSO flow + its
+		// session manager. All four values may be empty —
+		// the admin surface then 503s instead of booting
+		// hot.
+		AdminSessions:         adminSessions,
+		AdminOIDCIssuer:       adminOIDCIssuer,
+		AdminOIDCClientID:     os.Getenv("BOOP_ADMIN_OIDC_CLIENT_ID"),
+		AdminOIDCClientSecret: os.Getenv("BOOP_ADMIN_OIDC_CLIENT_SECRET"),
+		AdminUIURL:            os.Getenv("BOOP_ADMIN_UI_URL"),
 	}, logger)
 	if err != nil {
 		logger.Error("init auth handler", "err", err)
@@ -377,6 +416,13 @@ func main() {
 	mux.HandleFunc("GET /auth/tenant/{slug}/login", authHandler.Login)
 	mux.HandleFunc("GET /auth/tenant/{slug}/callback", authHandler.Callback)
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
+	// BOOP-279a: the admin SSO flow. The login + callback
+	// paths are the ones the admin UI's /login button and
+	// the IdP both hit (through the web app's same-origin
+	// proxy); the logout is the admin nav's POST target.
+	mux.HandleFunc("GET /auth/admin/login", authHandler.AdminLogin)
+	mux.HandleFunc("GET /auth/admin/callback", authHandler.AdminCallback)
+	mux.HandleFunc("POST /auth/admin/logout", authHandler.AdminLogout)
 	mux.HandleFunc("GET /api/me", enforceJSONAccept(authHandler.RequireSession(authHandler.Me)))
 	mux.HandleFunc("GET /api/me/tenants", enforceJSONAccept(authHandler.RequireSession(authHandler.MeTenants)))
 	// BOOP-251: the RBAC-gated tenant + admin API surface.
@@ -446,6 +492,57 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantPause))))
 	mux.HandleFunc("POST /api/admin/tenants/{id}/resume", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantResume))))
+	// BOOP-286: the tenant-detail mirrors. The runs / PRs /
+	// reports / audit / KPIs tabs reuse the tenant handlers
+	// verbatim — the admin session has no tenant membership,
+	// so the same handler code mounts behind
+	// RequirePlatformAdmin instead of RequireTenantRole
+	// (same handler, different gate; the thin-mirror rule).
+	// The summary / repos / members / offboard routes carry
+	// their own handlers (admin_tenant_detail.go +
+	// tenant_api.go).
+	mux.HandleFunc("GET /api/admin/tenants/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantSummary))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/repos", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantRepos))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/members", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantMembers))))
+	mux.HandleFunc("DELETE /api/admin/tenants/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantOffboard))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/runs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantRuns))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/prs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantPRs))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/reports/by-model", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantReportsByModel))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/reports/by-skill", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantReportsBySkill))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/reports/by-user", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantReportsByUser))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/reports/by-repo", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantReportsByRepo))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/audit", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminTenantAudit))))
+	mux.HandleFunc("GET /api/admin/tenants/{id}/kpis", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.TenantKPIs))))
+	// BOOP-287: the platform-settings surface (feature
+	// flags, admin management, secret-rotation status) and
+	// the model-mix aggregation, all platform-admin gated
+	// off the same two middlewares.
+	mux.HandleFunc("GET /api/admin/settings/flags", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminFlagsList))))
+	mux.HandleFunc("PUT /api/admin/settings/flags/{tenantId}/{flagKey}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminFlagUpsert))))
+	mux.HandleFunc("GET /api/admin/settings/admins", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminAdminsList))))
+	mux.HandleFunc("POST /api/admin/settings/admins", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminAdminGrant))))
+	mux.HandleFunc("DELETE /api/admin/settings/admins/{sub}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminAdminRevoke))))
+	mux.HandleFunc("GET /api/admin/settings/secret-rotation", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminSecretRotation))))
+	mux.HandleFunc("GET /api/admin/metrics/models", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminModelMix))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
@@ -716,7 +813,16 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig(tenantID)); err != nil {
 		return fmt.Errorf("seed homelab tenant config: %w", err)
 	}
-	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "daily_limit", tenant.DailyReviewLimit, "config_seeded", true, "installation_id_set", tenant.GitHubAppID != nil)
+	// BOOP-287 D1: seed the demo `sample` feature flag
+	// (enabled, 100% rollout) so the settings page's toggle
+	// has a live row and the next Job's runner can read the
+	// resolved set. Idempotent via the upsert.
+	if _, err := st.UpsertFeatureFlag(ctx, store.FeatureFlag{
+		TenantID: tenantID, FlagKey: "sample", Enabled: true, RolloutPct: 100,
+	}); err != nil {
+		return fmt.Errorf("seed homelab feature flag: %w", err)
+	}
+	logger.Info("homelab tenant seeded", "id", tenantID, "plan", string(spec.Plan), "priority_class", tenant.PriorityClass, "storage_gb", tenant.StorageQuotaGB, "daily_limit", tenant.DailyReviewLimit, "config_seeded", true, "installation_id_set", tenant.GitHubAppID != nil, "sample_flag_seeded", true)
 	return nil
 }
 

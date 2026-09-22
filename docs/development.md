@@ -27,6 +27,36 @@ pnpm typecheck && pnpm lint && pnpm test
   `node apps/web-admin/.next/standalone/apps/web-admin/server.js` (set
   `PORT` to change ports) and curl it.
 
+#### Admin SSO local dev (BOOP-279)
+
+The admin UI's data path is a same-origin proxy: both apps
+rewrite `/api/*` and `/auth/*` to the receiver
+(`BOOP_API_PROXY_URL` in `next.config.mjs`, default
+`http://localhost:8080`). Two env vars run the pair:
+
+```sh
+# terminal 1 — the receiver
+BOOP_ADMIN_SESSION_JWT_SECRET=$(openssl rand -hex 32) \
+BOOP_HOMELAB_TENANT_ID=homelab ... make -C apps/receiver run
+
+# terminal 2 — the admin UI
+BOOP_API_PROXY_URL=http://localhost:8080 \
+BOOP_ADMIN_SESSION_JWT_SECRET=<same value> \
+pnpm --filter @boop/web-admin dev
+```
+
+The web app's middleware verifies the same
+`boop_admin_session` JWT the receiver mints, so both sides
+need the identical secret value. Cookies are
+`Secure`-flagged; browsers exempt `localhost`, so the
+http://localhost:3001 loop works without TLS. The SSO login
+round trip needs a real OIDC issuer
+(`BOOP_ADMIN_OIDC_ISSUER`/`_CLIENT_ID`/`_CLIENT_SECRET`) —
+any local IdP that serves OIDC discovery works
+(e.g. `dex` or `ory/hydra`); without an issuer the `/login`
+button 503s but the API gate still accepts a minted admin
+cookie, which is enough to exercise `/tenants`.
+
 ### Storybook (BOOP-278)
 
 `packages/ui` hosts the eight shared primitives

@@ -171,6 +171,35 @@ later tickets depend on earlier ones.
   covering the error/disabled/reason-required/forbidden
   states. Dockerfiles + k8s wiring for the web apps are a
   follow-up (BOOP-277 D5).
+- **Landed:** BOOP-279, BOOP-286, BOOP-287 (phase-11 admin
+  UI wave; branch `phase-11/admin-ui`). Admin SSO: the
+  receiver-hosted OIDC flow (`/auth/admin/login` +
+  `/auth/admin/callback`, go-oidc ID-token + nonce verify,
+  `platform_admins` migration v16, the distinct
+  `boop_admin_session` cookie, RequireSession fallback,
+  receiver-rendered 403 for non-admins) + the tenants list
+  (same-origin proxy rewrites, jose-verified middleware
+  gate → `/login?return=`, api-client `admin.ts`, the
+  shared DataTable + csv primitives). Tenant detail
+  (286): the ten-tab `/tenants/[id]` screen over the
+  thin admin mirrors (repos + members read-only, the rest
+  same-handler-different-gate), offboard (`DELETE
+  /api/admin/tenants/{id}` — IngressRoute + PVC + Lease
+  deletes, migration v17 stamps, in-flight 409 refusal),
+  the pause-ack split (tenant pause = rate_limited class
+  on the webhook path), and the audit-derived
+  platform-override badge. Platform views (287): the
+  feature_flags store + settings endpoints (migration
+  v18; `BOOP_FEATURE_FLAGS_JSON` stamped at submitJob and
+  zod-parsed by the runner's lib/flags.ts), the
+  platform_admins management surface, the model-mix
+  aggregation, the secret-rotation fingerprints, and the
+  /metrics (+ deep dives) / /audit / /billing / /settings
+  pages. Verified end-to-end on a local receiver +
+  web-admin pair (minted admin cookie → tenants list,
+  pause → rate_limited ack, override →
+  admin.config.persona.override row, flag toggle → Job
+  env stamp).
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
   305, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327,
   328, 329, 330, 331, 332, 333, 334 (305 covers runner
@@ -240,15 +269,15 @@ BOOP-275  receiver: admin metrics + audit + billing API endpoints
 BOOP-276  api: OpenAPI spec for the tenant + admin surface
 BOOP-277★ web: Next.js monorepo scaffold
 BOOP-278★ ui: shared primitives
-BOOP-279  web-admin: SSO login + tenants list
+BOOP-279★ web-admin: SSO login + tenants list
 BOOP-280  web-tenant: GitHub OAuth + tenant home + runs list
 BOOP-281  web-tenant: run detail
 BOOP-282  web-tenant: settings (persona, models, lenses)
 BOOP-283  web-tenant: settings (budget, runner, setup, secrets)
 BOOP-284  web-tenant: settings (repos, members, audit)
 BOOP-285  web-tenant: reports + prs + billing
-BOOP-286  web-admin: tenant detail
-BOOP-287  web-admin: metrics + audit + billing + settings
+BOOP-286★ web-admin: tenant detail
+BOOP-287★ web-admin: metrics + audit + billing + settings
 BOOP-288  receiver: remove old Go-rendered dashboard
 BOOP-289  cli: multi-tenancy refactor (OAuth + tenant + role-based commands)
 BOOP-290  store: Postgres migration (drop SQLite; Postgres in dev + prod)
