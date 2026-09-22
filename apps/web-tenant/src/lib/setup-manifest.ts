@@ -1,4 +1,4 @@
-import yaml from "js-yaml";
+import { load } from "js-yaml";
 import schema from "./setup-manifest.schema.json";
 
 /**
@@ -11,6 +11,11 @@ import schema from "./setup-manifest.schema.json";
  * setup-manifest.test.ts), and returns field errors for
  * the editor's error list. No endpoint call — the browser
  * owns the parse.
+ *
+ * js-yaml v5: named `load` import (no default export), merge
+ * keys stay literal so the schema's unknown-key check rejects
+ * them (the runner's subset parser never supported `<<`), and
+ * nesting is capped by the default maxDepth of 100.
  */
 
 export type SetupStep = {
@@ -82,7 +87,7 @@ export function validateSetupManifestYAML(text: string): { manifest: SetupManife
   const issues: SetupIssue[] = [];
   let doc: unknown;
   try {
-    doc = yaml.load(text);
+    doc = load(text);
   } catch (err) {
     issues.push({ path: "$", message: `YAML parse error: ${err instanceof Error ? err.message : String(err)}` });
     return { manifest: null, issues };
