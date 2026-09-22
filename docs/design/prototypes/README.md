@@ -19,6 +19,10 @@ them; drift goes through the styleguide first.
 | `run-detail.html` | Run detail — header, tabs, summary artifact, timeline, findings breakdown | [../tenant-app.md](../tenant-app.md) |
 | `boop.css` | The design tokens + components as CSS (`--bg`, `--accent`, `.btn`, `.card`, `.table`, `.badge`, `.tier`, `.fchip`, …) | [../styleguide.md](../styleguide.md) |
 
-Brand assets (the official pug art) live in
-[`../assets/`](../assets/). Generation prompts for mascot states live
-in [../mascot-prompts.md](../mascot-prompts.md).
+Brand assets (the official pug art, one canonical file per state)
+live in [`../assets/`](../assets/) — the registry is in
+[../styleguide.md](../styleguide.md#11-the-mascot-boop-the-pug).
+Generation prompts for mascot states live in
+[../mascot-prompts.md](../mascot-prompts.md). The JPEGs carry a baked
+white background; `boop.css` blends them with
+`mix-blend-mode: multiply` until transparent PNG finals land.

@@ -3,11 +3,12 @@
 > Copy-paste prompts for generating Boop in each approved state.
 > Consistency comes from the **character anchor**: the same paragraph,
 > verbatim, at the head of every prompt. Only the pose block changes.
-> Base reference image: [`assets/boop-pr.png`](./assets/boop-pr.png).
+> Base reference image: [`assets/boop-default.jpeg`](./assets/boop-default.jpeg).
 >
-> Status: **draft**. Prompts are written for image models that accept
-> a character-reference image plus text (any of the current
-> generation). Workflow at the bottom.
+> Status: **generated**. Every state below has landed in
+> [`assets/`](./assets/) — canonical picks and alternates are
+> registered in [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug).
+> Keep these prompts for future states and re-rolls.
 
 ## The character anchor (prepend to every prompt, verbatim)
 

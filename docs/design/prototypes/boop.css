@@ -67,13 +67,13 @@ code { font: 400 13px/1.5 var(--font-mono); }
   margin-bottom: 16px;
 }
 
-/* ---- mascot (official art: docs/design/assets/boop-pr.png) ---- */
+/* ---- mascot (official art: docs/design/assets/, styleguide §1.1) ---- */
 .mark { height: 34px; width: auto; display: block; }
 .mascot-img { width: 300px; max-width: 100%; height: auto; display: block; }
-.face-crop {
-  width: 72px; height: 56px; object-fit: cover; object-position: top;
-  display: block;
-}
+.peek-img { width: 96px; height: auto; display: block; }
+/* JPEGs ship with a baked white background; multiply drops it into
+   the paper-cream wash. Finals get transparent PNG re-exports. */
+.hero-mascot img, .mascot-peek img, .cta-band img { mix-blend-mode: multiply; }
 
 /* ---- nav ---- */
 .nav {
