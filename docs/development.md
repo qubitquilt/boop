@@ -56,6 +56,42 @@ any local IdP that serves OIDC discovery works
 (e.g. `dex` or `ory/hydra`); without an issuer the `/login`
 button 503s but the API gate still accepts a minted admin
 cookie, which is enough to exercise `/tenants`.
+#### Tenant UI local dev (BOOP-280+)
+
+The tenant UI is a real surface now, not just shells. It proxies
+through Next.js rewrites — same origin, the receiver sees the
+`boop_session` cookie as a first-party request:
+
+1. Start the receiver (`make -C apps/receiver run`, needs the boot env
+   from receiver.md — `BOOP_SESSION_JWT_SECRET` among them) on :8080.
+2. Point the tenant app at it and share the session secret (the
+   middleware (BOOP-280 D2) verifies the JWT locally with a `jose`
+   verify):
+
+```sh
+cat > apps/web-tenant/.env.local <<'ENV'
+BOOP_RECEIVER_URL=http://localhost:8080
+BOOP_SESSION_JWT_SECRET=<same hex as the receiver's>
+ENV
+pnpm --filter @boop/web-tenant dev   # :3002
+```
+
+3. Sign in with GitHub at `/login?slug=<tenant>&return=/t/<tenant>/home`
+   — the button hits the receiver's
+   `/auth/tenant/<slug>/login`; the callback redirects to
+   `/t/<slug>/home` authenticated. A user with no memberships sees the
+   "no tenants" message on that page.
+4. `/api/*` and `/auth/*` rewrite to the receiver; both apps need the
+   `Accept: application/json` discipline the route wrappers enforce.
+
+Settings screens (BOOP-282–284) are tenant-admin gated — sign in as a
+user with the admin membership row. To verify a config edit reaches the
+next runner Job, check the Job's `BOOP_PERSONA_JSON` /
+`BOOP_MODELS_JSON` / `BOOP_DEFAULT_SKILL_SET_JSON` env in
+`kubectl get job -o yaml`, and a stored OpenRouter key via
+`BOOP_OPENROUTER_API_KEY` on that Job (BOOP-283); the audit log screen
+shows the `config.*.update` / `repo.*` / `member.*` rows backing each
+mutation.
 
 ### Storybook (BOOP-278)
 

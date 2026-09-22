@@ -139,12 +139,12 @@ func (h *Handler) StartIngressRouteController(ctx context.Context, interval time
 		interval = 5 * time.Second
 	}
 	opts := ingressRouteControllerOptions{
-		Store:   h.store,
-		Dynamic: dyn,
+		Store:     h.store,
+		Dynamic:   dyn,
 		Namespace: h.cfg.TargetNamespace,
-		Host:    webhookHostFromEnv(os.Getenv),
-		Logger:  h.logger,
-		Interval: interval,
+		Host:      webhookHostFromEnv(os.Getenv),
+		Logger:    h.logger,
+		Interval:  interval,
 	}
 	ctrl := newIngressRouteReconciler(opts)
 	h.logger.Info("ingress route controller starting", "interval", interval, "namespace", opts.Namespace, "host", opts.Host)
@@ -291,7 +291,7 @@ func (r *ingressRouteReconciler) ingressRouteResource(slug string) *unstructured
 				"entryPoints": []any{"websecure"},
 				"routes": []any{
 					map[string]any{
-						"kind": "Rule",
+						"kind":  "Rule",
 						"match": match,
 						"middlewares": []any{
 							map[string]any{

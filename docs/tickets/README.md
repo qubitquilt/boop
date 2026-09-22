@@ -200,6 +200,52 @@ later tickets depend on earlier ones.
   pause → rate_limited ack, override →
   admin.config.persona.override row, flag toggle → Job
   env stamp).
+- **Landed:** BOOP-280 → 285 (phase-12 tenant UI branch,
+  `phase-12/tenant-ui`). First reviewable tenant
+  surface + settings + reports: GitHub OAuth gate in
+  Next.js middleware (jose HS256 verify + claim-snapshot
+  membership with a live /api/me/tenants fallback) and the
+  same-origin /api + /auth proxy (280); tenant home (three
+  parallel server fetches → four KPI cards + recent runs)
+  and the cursor-paginated runs list with repo/status/
+  mine/triggered_by filters (280); run detail with
+  summary/findings/telemetry/artifacts/feedback/history
+  tabs over three new member-gated store-read endpoints —
+  `GET /api/tenants/{id}/runs/{runID}`, `.../findings`,
+  `.../telemetry` — plus the findings/telemetry schema
+  additions (281); the settings config screens (persona
+  with a client-side preview, per-stage models with a
+  receiver-held-key OpenRouter probe
+  `POST /api/tenants/{id}/models/test`, skills toggled
+  over the session-gated `GET /api/skills` catalog)
+  against zod mirrors of the internal/tenantconfig
+  validators — the ticket's "lenses" wording is the
+  pre-rename vocabulary, spec names win (281/282); the
+  infra settings screens (budget meters, runner image +
+  resources, a browser-validated `.boop/setup.yaml`
+  editor over the extracted JSON Schema with one fixture
+  pinned against the runner's validator, and the secrets
+  screen) backed by the `tenant_secrets` table (schema
+  v19; renumbered from v16 when the branch rebased over
+  the admin wave), KMS-envelope GET/PUT endpoints, a
+  `secret.update` audit action, and `submitJob`
+  injecting the decrypted per-tenant OpenRouter key as
+  `BOOP_OPENROUTER_API_KEY` (platform key stays the
+  fallback; runner prefers it over the mounted file)
+  (283); repos + members management screens over new
+  tenant-scoped endpoints reusing the BOOP-214 onboarding
+  core, GitHub invite-by-login through the tenant's App
+  installation, the store-enforced last-admin guard
+  (`store.ErrLastAdmin` → 409, mirrored in the UI), and
+  the tenant audit screen with TimeRangePicker filters +
+  CSV export (284); zero-dep SVG chart primitives
+  (TimeSeriesChart, BarSeriesChart, DonutChart) +
+  PrStatusBadge in packages/ui with stories, and the
+  reports (dimension-switched per spec's by-model/by-skill/
+  by-user/by-repo — the ticket's "by-lens" wording predates
+  the rename), PRs feed with per-row on-demand "Review now"
+  (429/409 ack surfaces as status text + run link), and
+  billing pages (285).
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
   305, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327,
   328, 329, 330, 331, 332, 333, 334 (305 covers runner
@@ -270,12 +316,12 @@ BOOP-276  api: OpenAPI spec for the tenant + admin surface
 BOOP-277★ web: Next.js monorepo scaffold
 BOOP-278★ ui: shared primitives
 BOOP-279★ web-admin: SSO login + tenants list
-BOOP-280  web-tenant: GitHub OAuth + tenant home + runs list
-BOOP-281  web-tenant: run detail
-BOOP-282  web-tenant: settings (persona, models, lenses)
-BOOP-283  web-tenant: settings (budget, runner, setup, secrets)
-BOOP-284  web-tenant: settings (repos, members, audit)
-BOOP-285  web-tenant: reports + prs + billing
+BOOP-280★ web-tenant: GitHub OAuth + tenant home + runs list
+BOOP-281★ web-tenant: run detail
+BOOP-282★ web-tenant: settings (persona, models, lenses)
+BOOP-283★ web-tenant: settings (budget, runner, setup, secrets)
+BOOP-284★ web-tenant: settings (repos, members, audit)
+BOOP-285★ web-tenant: reports + prs + billing
 BOOP-286★ web-admin: tenant detail
 BOOP-287★ web-admin: metrics + audit + billing + settings
 BOOP-288  receiver: remove old Go-rendered dashboard
@@ -296,13 +342,17 @@ BOOP-306–316★ runner: OpenRouter + audit-hardening wave (`4ffe6ff`)
 
 Not in the current stack. Listed so the design stays visible.
 
+## Future work
+
+Not in the current stack. Listed so the design stays visible.
+
 ```
 BOOP-300  CoW clone per review (replaces BOOP-216)
 BOOP-301  prebuilt Ruby toolchain + image signing + SBOM
 BOOP-302  multi-cluster rollout + per-cluster KMS
 BOOP-303  templated TL;DR fallback for narrator failures
 BOOP-304  build-time URL liveness check for toolchain pins
-BOOP-305  runner: LLM-call retries (classifier empty-text + expert-failure fallbacks)
+BOOP-335  receiver: mount the tenant BYOK OpenRouter key into the review Job (env becomes the pointer) so the plaintext env Value lands in etcd never again — closes the BOOP-283 review F6 follow-up. Rotation review is the mitigation until then.
 BOOP-317  runner: prior-findings fix-credit via anchor-window comparison
 BOOP-318  runner: seeded prior adjudications in expert prompts
 BOOP-319  runner: refine merge re-gates findings + dedupes telemetry

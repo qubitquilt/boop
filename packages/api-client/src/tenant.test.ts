@@ -1,0 +1,115 @@
+/**
+ * BOOP-280d / 281 / 283 / 284: the tenant-UI fetcher's
+ * unit tests. Same fake-fetch discipline as client.test.ts
+ * — the new TenantApiClient routes hit the right paths with
+ * the right methods + bodies, and errors surface through
+ * the shared BoopApiError.
+ */
+
+import { test } from "bun:test";
+import assert from "node:assert/strict";
+
+import { BoopApiError, TenantApiClient, tenantLoginURL } from "./tenant.ts";
+import type { components } from "./types.gen.ts";
+
+type Recorded = { url: string; method: string; headers: Record<string, string>; body?: string };
+
+function fakeFetch(respond: (r: Recorded) => { status: number; body?: string }) {
+  const calls: Recorded[] = [];
+  const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    calls.push({ url, method: init?.method ?? "GET", headers, body: typeof init?.body === "string" ? init.body : undefined });
+    const { status, body } = respond(calls[calls.length - 1]);
+    return new Response(body ?? "", { status, headers: { "Content-Type": "application/json" } });
+  }) as unknown as typeof fetch;
+  return { calls, impl };
+}
+
+test("tenantLoginURL builds the receiver OAuth entry point", () => {
+  assert.equal(tenantLoginURL("acme"), "/auth/tenant/acme/login");
+  assert.equal(tenantLoginURL("a b"), "/auth/tenant/a%20b/login");
+});
+
+test("getTenantRun hits the detail route", async () => {
+  const { impl, calls } = fakeFetch(() => ({ status: 200, body: JSON.stringify({ id: "r1", total_tokens: 1500 }) }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const run = await client.getTenantRun("acme", "r1");
+  assert.equal(run.id, "r1");
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/runs/r1");
+  assert.equal(calls[0].method, "GET");
+});
+
+test("presignArtifactDownload hits the download route", async () => {
+  const { impl, calls } = fakeFetch(() => ({
+    status: 200,
+    body: JSON.stringify({ url: "https://rustfs/presigned", key: "k", expires_at: "2026-01-01T00:05:00Z" }),
+  }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const got = await client.presignArtifactDownload("acme", "r1", "response");
+  assert.equal(got.url, "https://rustfs/presigned");
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/runs/r1/artifacts/response/download");
+});
+
+test("testTenantModel posts the model body", async () => {
+  const { impl, calls } = fakeFetch(() => ({ status: 200, body: JSON.stringify({ id: "openai/gpt-4o", name: "GPT-4o" }) }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const got = await client.testTenantModel("acme", "openai/gpt-4o");
+  assert.equal(got.name, "GPT-4o");
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].body, JSON.stringify({ model: "openai/gpt-4o" }));
+});
+
+test("listSkills decodes the catalog", async () => {
+  const { impl } = fakeFetch(() => ({ status: 200, body: JSON.stringify({ skills: [{ id: "magic-values", title: "Magic Values" }] }) }));
+  const client = new TenantApiClient("http://receiver", impl);
+  const got = await client.listSkills();
+  assert.equal(got.skills[0].id, "magic-values");
+});
+
+test("secrets round trip: GET stamps, PUT encrypts", async () => {
+  const { impl, calls } = fakeFetch((r) =>
+    r.method === "PUT"
+      ? { status: 200, body: JSON.stringify({ kind: "openrouter", fingerprint: "sha256:abcd1234ef56", rotated_at: "2026-01-01T00:00:00Z", updated_by: "github:4242" }) }
+      : { status: 200, body: JSON.stringify({ secrets: [] }) },
+  );
+  const client = new TenantApiClient("http://receiver", impl);
+  const listed = await client.listTenantSecrets("acme");
+  assert.equal(listed.secrets.length, 0);
+  const stamp = await client.putTenantSecret("acme", "openrouter", "sk-or-v1");
+  assert.equal(stamp.fingerprint, "sha256:abcd1234ef56");
+  assert.equal(calls[1].method, "PUT");
+  assert.equal(calls[1].body, JSON.stringify({ value: "sk-or-v1" }));
+  assert.equal(calls[1].url, "http://receiver/api/tenants/acme/secrets/openrouter");
+});
+
+test("member mutations use the right verbs", async () => {
+  const { impl, calls } = fakeFetch(() => ({ status: 200, body: "{}" }));
+  const client = new TenantApiClient("http://receiver", impl);
+  await client.setTenantMemberRole("acme", 777, "admin");
+  assert.equal(calls[0].method, "PATCH");
+  assert.equal(calls[0].url, "http://receiver/api/tenants/acme/members/777");
+  assert.equal(calls[0].body, JSON.stringify({ role: "admin" }));
+  await client.removeTenantMember("acme", 777);
+  assert.equal(calls[1].method, "DELETE");
+  await client.inviteTenantMember("acme", "bob");
+  assert.equal(calls[2].method, "POST");
+  assert.equal(calls[2].body, JSON.stringify({ login: "bob" }));
+});
+
+test("422 from the config PATCH surfaces as BoopApiError.param", async () => {
+  const { impl } = fakeFetch(() => ({
+    status: 422,
+    body: JSON.stringify({ field: "persona", message: "name is required" }),
+  }));
+  const client = new TenantApiClient("http://receiver", impl);
+  await assert.rejects(
+    () => client.patchTenantConfigField("acme", "persona", {}),
+    (err: unknown) => err instanceof BoopApiError && err.status === 422 && err.param?.field === "persona",
+  );
+});
+
+// Keep the generated-schema reference honest: the shared
+// types compile against the wire shapes the screens read.
+type _Repo = components["schemas"]["TenantRepo"];
+type _Kpi = components["schemas"]["TenantKpi"];

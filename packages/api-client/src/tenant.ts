@@ -1,0 +1,207 @@
+/**
+ * BOOP-280d: the tenant-UI fetcher surface.
+ *
+ * The runtime stays BoopApiClient (client.ts) — same-origin
+ * relative URLs, cookie-forwarding auth, BoopApiError. This
+ * module adds the typed wrappers the tenant screens call
+ * that are not already on the class, plus the auth helpers
+ * (the login redirect URL builder the login page needs).
+ * Everything rides the /api + /auth rewrites, so the
+ * browser never talks to the receiver directly.
+ */
+
+import type { components } from "./types.gen.ts";
+import { BoopApiClient } from "./client.ts";
+
+export { BoopApiError } from "./client.ts";
+export type { components, operations } from "./types.gen.ts";
+export type { Me } from "./client.ts";
+
+// Convenience aliases over the generated shapes.
+export type TenantSummary = components["schemas"]["TenantSummary"];
+export type TenantConfig = components["schemas"]["TenantConfig"];
+export type TenantRun = components["schemas"]["TenantRun"];
+export type TenantRunsResponse = components["schemas"]["TenantRunsResponse"];
+export type TenantRunTelemetry = components["schemas"]["TenantRunTelemetryResponse"];
+export type TenantFinding = components["schemas"]["TenantFinding"];
+export type TenantFindingsResponse = components["schemas"]["TenantFindingsResponse"];
+export type TenantArtifactsResponse = components["schemas"]["TenantArtifactsResponse"];
+export type ArtifactDownload = components["schemas"]["ArtifactDownload"];
+export type FeedbackListResponse = components["schemas"]["FeedbackListResponse"];
+export type ReviewFeedback = components["schemas"]["ReviewFeedback"];
+export type TenantKpi = components["schemas"]["TenantKpi"];
+export type PRsResponse = components["schemas"]["PRsResponse"];
+export type OnDemandReviewResponse = components["schemas"]["OnDemandReviewResponse"];
+export type MeTenantsResponse = components["schemas"]["MeTenantsResponse"];
+export type ModelTestResponse = components["schemas"]["ModelTestResponse"];
+export type SkillsResponse = components["schemas"]["SkillsResponse"];
+export type TenantSecretsResponse = components["schemas"]["TenantSecretsResponse"];
+export type TenantSecretStamp = components["schemas"]["TenantSecretStamp"];
+export type TenantReposResponse = components["schemas"]["TenantReposResponse"];
+export type TenantRepo = components["schemas"]["TenantRepo"];
+export type OnboardTenantRepoResponse = components["schemas"]["OnboardTenantRepoResponse"];
+export type TenantMembersResponse = components["schemas"]["TenantMembersResponse"];
+export type TenantMember = components["schemas"]["TenantMember"];
+export type TenantAuditResponse = components["schemas"]["TenantAuditResponse"];
+export type RunStatus = components["schemas"]["RunStatus"];
+export type TrackedPRReviewStatus = components["schemas"]["TrackedPRReviewStatus"];
+
+/**
+ * tenantLoginURL builds the receiver OAuth entry point for
+ * one tenant slug (BOOP-280a). The login page's GitHub
+ * button links here; the receiver's callback issues the
+ * boop_session cookie and redirects to /t/<slug>/home.
+ */
+export function tenantLoginURL(slug: string): string {
+  return `/auth/tenant/${encodeURIComponent(slug)}/login`;
+}
+
+/**
+ * TenantApiClient is BoopApiClient plus the phase-12
+ * tenant routes. Construct one per browser session (the
+ * cookie rides automatically via credentials: "include").
+ */
+export class TenantApiClient extends BoopApiClient {
+  /** GET /api/tenants/{id}/runs/{runID} — the detail header bar. */
+  async getTenantRun(id: string, runId: string): Promise<TenantRun> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`,
+    )) as TenantRun;
+  }
+
+  /** GET .../runs/{runID}/findings — the findings tab. */
+  async listTenantRunFindings(id: string, runId: string): Promise<TenantFindingsResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/findings`,
+    )) as TenantFindingsResponse;
+  }
+
+  /** GET .../runs/{runID}/telemetry — the telemetry tab. */
+  async getTenantRunTelemetry(id: string, runId: string): Promise<TenantRunTelemetry> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/telemetry`,
+    )) as TenantRunTelemetry;
+  }
+
+  /** POST .../runs/{runID}/feedback — record review feedback (BOOP-274b). */
+  async recordTenantFeedback(
+    id: string,
+    runId: string,
+    body: components["schemas"]["FeedbackRequest"],
+  ): Promise<ReviewFeedback> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/feedback`,
+      body,
+    )) as ReviewFeedback;
+  }
+
+  /** GET .../runs/{runID}/artifacts/{kind}/download — mint a presigned GET (5-min TTL). */
+  async presignArtifactDownload(id: string, runId: string, kind: string): Promise<ArtifactDownload> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(kind)}/download`,
+    )) as ArtifactDownload;
+  }
+
+  /** POST .../models/test — probe one OpenRouter model id. */
+  async testTenantModel(id: string, model: string): Promise<ModelTestResponse> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/models/test`,
+      { model },
+    )) as ModelTestResponse;
+  }
+
+  /** GET /api/skills — the platform review-skill catalog. */
+  async listSkills(): Promise<SkillsResponse> {
+    return (await this.dispatchJSON("GET", "/api/skills")) as SkillsResponse;
+  }
+
+  /** GET .../secrets — fingerprints + stamps only. */
+  async listTenantSecrets(id: string): Promise<TenantSecretsResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/secrets`,
+    )) as TenantSecretsResponse;
+  }
+
+  /** PUT .../secrets/{kind} — encrypt + store; returns the new fingerprint. */
+  async putTenantSecret(id: string, kind: string, value: string): Promise<TenantSecretStamp> {
+    return (await this.dispatchJSON(
+      "PUT",
+      `/api/tenants/${encodeURIComponent(id)}/secrets/${encodeURIComponent(kind)}`,
+      { value },
+    )) as TenantSecretStamp;
+  }
+
+  /** GET .../repos — rows + onboarding state. */
+  async listTenantRepos(id: string): Promise<TenantReposResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/repos`,
+    )) as TenantReposResponse;
+  }
+
+  /** POST .../repos — onboard via the shared onboarding core. */
+  async addTenantRepo(id: string, owner: string, name: string): Promise<OnboardTenantRepoResponse> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/repos`,
+      { owner, name },
+    )) as OnboardTenantRepoResponse;
+  }
+
+  /** POST .../repos/{owner}/{name}/resync — re-run the sync step. */
+  async resyncTenantRepo(id: string, owner: string, name: string): Promise<TenantRepo> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/resync`,
+    )) as TenantRepo;
+  }
+
+  /** DELETE .../repos/{owner}/{name} — remove from the allowlist. */
+  async removeTenantRepo(id: string, owner: string, name: string): Promise<void> {
+    await this.dispatchJSON(
+      "DELETE",
+      `/api/tenants/${encodeURIComponent(id)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+    );
+  }
+
+  /** GET .../members — membership rows + profile. */
+  async listTenantMembers(id: string): Promise<TenantMembersResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/members`,
+    )) as TenantMembersResponse;
+  }
+
+  /** POST .../members {login} — invite-by-login. */
+  async inviteTenantMember(id: string, login: string): Promise<TenantMember> {
+    return (await this.dispatchJSON(
+      "POST",
+      `/api/tenants/${encodeURIComponent(id)}/members`,
+      { login },
+    )) as TenantMember;
+  }
+
+  /** PATCH .../members/{userID} {role} — role change (last-admin guard server-side). */
+  async setTenantMemberRole(id: string, userId: number, role: "admin" | "member"): Promise<TenantMember> {
+    return (await this.dispatchJSON(
+      "PATCH",
+      `/api/tenants/${encodeURIComponent(id)}/members/${userId}`,
+      { role },
+    )) as TenantMember;
+  }
+
+  /** DELETE .../members/{userID} — remove (last-admin guard server-side). */
+  async removeTenantMember(id: string, userId: number): Promise<void> {
+    await this.dispatchJSON(
+      "DELETE",
+      `/api/tenants/${encodeURIComponent(id)}/members/${userId}`,
+    );
+  }
+}

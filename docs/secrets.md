@@ -206,6 +206,29 @@ provider. OpenRouter does its own rate limiting and per-key accounting.
 | `private-key` | on suspicion of leak (yearly recommended) | Generate new key in App settings; revoke old in App settings; update OpenBao. Old key stops working immediately on revoke. |
 | `openrouter-api-key` | on suspicion of leak; OpenBao key per environment | Generate in OpenRouter dashboard; update OpenBao. |
 
+### Per-tenant secrets (BOOP-283)
+
+Tenants can also store their own OpenRouter key. The store keeps it in
+the `tenant_secrets` table (kind + `enc` blob + `fingerprint` +
+`rotated_at` + `updated_by`); the receiver encrypts with the same KMS
+envelope the tenant credentials use, and the GET endpoint returns
+fingerprints + stamps only — the bytes never leave the store on a read
+path. The tenant settings UI generates rotation suggestions locally and
+replaces via `PUT /api/tenants/{id}/secrets/openrouter`; every write
+audits `secret.update` (visible on the secrets screen and the audit
+log). At submit time `submitJob` decrypts the tenant key and rides it
+onto the Job as `BOOP_OPENROUTER_API_KEY`; the platform key stays the
+fallback when no tenant key is stored, and a KMS decrypt failure at
+submit time **refuses the submission** (a 5xx — GitHub redelivers and
+the on-demand POST answers 500) rather than silently downgrading the
+run to the platform key while the tenant believes BYOK is active.
+
+Known tradeoff: the value rides the Job as a plaintext env Value
+until the follow-up moves it to a receiver-held mounted Secret (the
+platform key uses a 0400 mounted file today, so the env is a weaker —
+but documented, and rotation-reviewed — posture; see the BOOP-335
+future-work entry in docs/tickets/README.md).
+
 ## Audit
 
 Receiver logs every job creation with `pr`, `sha`, `reason`,

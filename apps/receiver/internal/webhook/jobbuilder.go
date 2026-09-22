@@ -340,7 +340,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// inside reviewJobEnvVars so the env
 							// block stays auditable in one place;
 							// see reviewJobEnvVars below.
-							Env: reviewJobEnvVars(v, jobToken),
+							Env:             reviewJobEnvVars(v, jobToken),
 							SecurityContext: contSec,
 							Resources: corev1.ResourceRequirements{
 								// BOOP-273d: the tenant's
@@ -740,12 +740,12 @@ func tenantRunnerResources(doc string) (requests, limits corev1.ResourceList, de
 		return nil, nil, 0
 	}
 	var parsed struct {
-		CPURequest             string `json:"cpu_request"`
-		CPULimit               string `json:"cpu_limit"`
-		MemoryRequest          string `json:"memory_request"`
-		MemoryLimit            string `json:"memory_limit"`
-		ActiveDeadlineSeconds  int64  `json:"active_deadline_seconds"`
-		PerStageTimeouts       map[string]any `json:"per_stage_timeouts"`
+		CPURequest            string         `json:"cpu_request"`
+		CPULimit              string         `json:"cpu_limit"`
+		MemoryRequest         string         `json:"memory_request"`
+		MemoryLimit           string         `json:"memory_limit"`
+		ActiveDeadlineSeconds int64          `json:"active_deadline_seconds"`
+		PerStageTimeouts      map[string]any `json:"per_stage_timeouts"`
 	}
 	if err := json.Unmarshal([]byte(doc), &parsed); err != nil {
 		return nil, nil, 0
@@ -918,6 +918,27 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 	// "BOOP_*_JSON" suffix makes the payload kind
 	// self-documenting in the runner's loadConfig.
 	env = append(env, inlineConfigEnvVars(v)...)
+	// BOOP-283: per-tenant BYOK OpenRouter key. Decrypted
+	// at submit time from the tenant_secrets row (KMS
+	// envelope); empty = platform key fallback (the
+	// mounted Secret file the BOOP_OPENROUTER_API_KEY_PATH
+	// pointer above names).
+	//
+	// Known tradeoff (review F6): the value lands as a
+	// plaintext env Value while the platform key uses a
+	// mounted Secret file — this persists in etcd and is
+	// visible to any Job reader, a WEAKER posture than the
+	// platform key's. Accepted for BOOP-283's scope because
+	// the runner only understands file paths today and the
+	// exposure class matches what the Job already shows
+	// (dashboard token, job token); the scheduled follow-up
+	// moves the BYOK key to a receiver-held Secret per
+	// tenant Job (env stays the pointer), closing the gap
+	// with the platform-key path. Rotation review is the
+	// mitigation until then.
+	if v.TenantOpenRouterKey != "" {
+		env = append(env, corev1.EnvVar{Name: "BOOP_OPENROUTER_API_KEY", Value: v.TenantOpenRouterKey})
+	}
 	// BOOP-215: tenant PVC env vars. The subPath is
 	// `<tenant>/<owner>-<name>` so the runner's Ctx can log
 	// which mount it is on without re-deriving.

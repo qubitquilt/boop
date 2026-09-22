@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import "@boop/ui/tokens.css";
 
-// Layout shell: html/body + nav placeholder. The real session-aware nav
-// arrives with BOOP-280.
+// Root shell: html/body only. The tenant nav lives in the
+// /t/[slug] segment layout (BOOP-280); the root stays
+// chrome-free so /login renders standalone.
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
@@ -13,29 +14,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           color: "var(--boop-color-fg)",
         }}
       >
-        <header
-          style={{
-            borderBottom: "1px solid var(--boop-color-border)",
-            padding: "0.75rem 1rem",
-          }}
-        >
-          <strong style={{ fontWeight: 600 }}>boop</strong>
-          <nav
-            style={{
-              display: "inline-flex",
-              gap: "1rem",
-              marginLeft: "1.5rem",
-              fontSize: "0.875rem",
-            }}
-          >
-            <a href="/t/acme/home">Home</a>
-            <a href="/t/acme/runs">Runs</a>
-            <a href="/t/acme/prs">PRs</a>
-            <a href="/t/acme/reports">Reports</a>
-            <a href="/t/acme/billing">Billing</a>
-          </nav>
-        </header>
-        <main>{children}</main>
+        {children}
       </body>
     </html>
   );

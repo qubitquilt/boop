@@ -105,6 +105,29 @@ export class BoopApiClient {
     return this.dispatch(path, { method: "PATCH", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   }
 
+  /**
+   * dispatchJSON is the subclass seam: the tenant UI's
+   * phase-12 routes (src/tenant.ts) ride the same
+   * dispatch/error path as the core methods without
+   * reaching into the private primitives.
+   */
+  protected async dispatchJSON(method: string, path: string, body?: unknown): Promise<unknown> {
+    switch (method) {
+      case "GET":
+        return this.get(path);
+      case "POST":
+        return this.post(path, body);
+      case "PATCH":
+        return this.patch(path, body);
+      case "PUT":
+        return this.dispatch(path, { method: "PUT", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+      case "DELETE":
+        return this.dispatch(path, { method: "DELETE" });
+      default:
+        throw new Error(`boop api: unsupported method ${method}`);
+    }
+  }
+
   // --- typed aliases for the routes the UIs hit ------------
 
   async me(): Promise<Me> {

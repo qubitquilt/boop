@@ -10,8 +10,8 @@ import (
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -23,9 +23,9 @@ import (
 // naming convention for per-tenant-repo resources. The
 // pattern is
 //
-//   pvcName    = boop-<tenant>-<owner>-<name>
-//   leaseName  = boop-<tenant>-<owner>-<name>-lock
-//   initJob    = boop-init-<tenant>-<owner>-<name>
+//	pvcName    = boop-<tenant>-<owner>-<name>
+//	leaseName  = boop-<tenant>-<owner>-<name>-lock
+//	initJob    = boop-init-<tenant>-<owner>-<name>
 //
 // Centralised so the receiver-side handler tests, the
 // runner-side Lease acquire (BOOP-216), and the dashboard

@@ -78,6 +78,12 @@ const (
 	FeedbackRequestCategoryWrong    FeedbackRequestCategory = "wrong"
 )
 
+// Defines values for MemberRoleRequestRole.
+const (
+	MemberRoleRequestRoleAdmin  MemberRoleRequestRole = "admin"
+	MemberRoleRequestRoleMember MemberRoleRequestRole = "member"
+)
+
 // Defines values for OnboardTenantRepoResponseOnboardingState.
 const (
 	OnboardTenantRepoResponseOnboardingStateFailed       OnboardTenantRepoResponseOnboardingState = "failed"
@@ -104,6 +110,11 @@ const (
 	RunStatusSucceeded RunStatus = "succeeded"
 )
 
+// Defines values for SecretKind.
+const (
+	Openrouter SecretKind = "openrouter"
+)
+
 // Defines values for SessionTenantClaimRole.
 const (
 	SessionTenantClaimRoleAdmin  SessionTenantClaimRole = "admin"
@@ -124,6 +135,12 @@ const (
 	SetupManifest   TenantConfigField = "setup_manifest"
 )
 
+// Defines values for TenantMemberRole.
+const (
+	TenantMemberRoleAdmin  TenantMemberRole = "admin"
+	TenantMemberRoleMember TenantMemberRole = "member"
+)
+
 // Defines values for TenantPRState.
 const (
 	Closed TenantPRState = "closed"
@@ -131,13 +148,22 @@ const (
 	Open   TenantPRState = "open"
 )
 
+// Defines values for TenantRepoOnboardingState.
+const (
+	TenantRepoOnboardingStateFailed       TenantRepoOnboardingState = "failed"
+	TenantRepoOnboardingStatePending      TenantRepoOnboardingState = "pending"
+	TenantRepoOnboardingStateProvisioning TenantRepoOnboardingState = "provisioning"
+	TenantRepoOnboardingStateReady        TenantRepoOnboardingState = "ready"
+	TenantRepoOnboardingStateStale        TenantRepoOnboardingState = "stale"
+)
+
 // Defines values for TrackedPRReviewStatus.
 const (
-	TrackedPRReviewStatusFailed   TrackedPRReviewStatus = "failed"
-	TrackedPRReviewStatusInFlight TrackedPRReviewStatus = "in_flight"
-	TrackedPRReviewStatusNone     TrackedPRReviewStatus = "none"
-	TrackedPRReviewStatusReviewed TrackedPRReviewStatus = "reviewed"
-	TrackedPRReviewStatusSkipped  TrackedPRReviewStatus = "skipped"
+	Failed   TrackedPRReviewStatus = "failed"
+	InFlight TrackedPRReviewStatus = "in_flight"
+	None     TrackedPRReviewStatus = "none"
+	Reviewed TrackedPRReviewStatus = "reviewed"
+	Skipped  TrackedPRReviewStatus = "skipped"
 )
 
 // Defines values for GetPlatformByTenantParamsSort.
@@ -312,14 +338,14 @@ type ArtifactKind string
 
 // ArtifactMeta defines model for ArtifactMeta.
 type ArtifactMeta struct {
-	CreatedAt *time.Time        `json:"created_at,omitempty"`
-	Id        *int              `json:"id,omitempty"`
-	Kind      *ArtifactMetaKind `json:"kind,omitempty"`
-	RunId     *string           `json:"run_id,omitempty"`
-	S3Key     *string           `json:"s3_key,omitempty"`
-	Sha256    *string           `json:"sha256,omitempty"`
-	SizeBytes *int              `json:"size_bytes,omitempty"`
-	Uploaded  *bool             `json:"uploaded,omitempty"`
+	CreatedAt time.Time        `json:"created_at"`
+	Id        int              `json:"id"`
+	Kind      ArtifactMetaKind `json:"kind"`
+	RunId     string           `json:"run_id"`
+	S3Key     string           `json:"s3_key"`
+	Sha256    string           `json:"sha256"`
+	SizeBytes int              `json:"size_bytes"`
+	Uploaded  bool             `json:"uploaded"`
 }
 
 // ArtifactMetaKind defines model for ArtifactMeta.Kind.
@@ -421,18 +447,59 @@ type KpiBlock struct {
 
 // LegacyAuditEvent The store.AuditEvent row shape the tenant audit page renders.
 type LegacyAuditEvent struct {
-	Action     *string    `json:"Action,omitempty"`
-	Actor      *string    `json:"Actor,omitempty"`
-	Details    *string    `json:"Details,omitempty"`
-	ID         *int       `json:"ID,omitempty"`
-	OccurredAt *time.Time `json:"OccurredAt,omitempty"`
-	TargetID   *string    `json:"TargetID,omitempty"`
+	Action     string    `json:"Action"`
+	Actor      string    `json:"Actor"`
+	Details    string    `json:"Details"`
+	ID         int       `json:"ID"`
+	OccurredAt time.Time `json:"OccurredAt"`
+	TargetID   string    `json:"TargetID"`
+}
+
+// LensTelemetry Per-skill telemetry row (the lens_telemetry store table).
+type LensTelemetry struct {
+	CacheReadTokens int     `json:"cache_read_tokens"`
+	CostUsd         float32 `json:"cost_usd"`
+	InputTokens     int     `json:"input_tokens"`
+	Lens            string  `json:"lens"`
+	Model           string  `json:"model"`
+	OutputTokens    int     `json:"output_tokens"`
+	StepCount       int     `json:"step_count"`
+	TotalTokens     int     `json:"total_tokens"`
 }
 
 // MeTenantsResponse defines model for MeTenantsResponse.
 type MeTenantsResponse struct {
 	// Tenants Live memberships (BOOP-328), ordered tenant_id asc.
 	Tenants []SessionTenantClaim `json:"tenants"`
+}
+
+// MemberInviteRequest defines model for MemberInviteRequest.
+type MemberInviteRequest struct {
+	// Login The GitHub login to resolve + invite.
+	Login string `json:"login"`
+}
+
+// MemberRoleRequest defines model for MemberRoleRequest.
+type MemberRoleRequest struct {
+	Role MemberRoleRequestRole `json:"role"`
+}
+
+// MemberRoleRequestRole defines model for MemberRoleRequest.Role.
+type MemberRoleRequestRole string
+
+// ModelTestRequest defines model for ModelTestRequest.
+type ModelTestRequest struct {
+	// Model The OpenRouter model id (for example anthropic/claude-3.5-sonnet).
+	Model string `json:"model"`
+}
+
+// ModelTestResponse The OpenRouter model metadata (BOOP-282 D3), pass-through.
+type ModelTestResponse struct {
+	CompletionCostUsdPerMtok float32 `json:"completion_cost_usd_per_mtok"`
+	ContextLength            int     `json:"context_length"`
+	Id                       string  `json:"id"`
+	Name                     string  `json:"name"`
+	PromptCostUsdPerMtok     float32 `json:"prompt_cost_usd_per_mtok"`
 }
 
 // OnDemandReviewResponse defines model for OnDemandReviewResponse.
@@ -474,10 +541,10 @@ type ParamError struct {
 
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
-	DailyReviewLimit   *int    `json:"daily_review_limit,omitempty"`
-	MonthlyReviewLimit *int    `json:"monthly_review_limit,omitempty"`
-	PriorityClass      *string `json:"priority_class,omitempty"`
-	StorageQuotaGb     *int    `json:"storage_quota_gb,omitempty"`
+	DailyReviewLimit   int    `json:"daily_review_limit"`
+	MonthlyReviewLimit int    `json:"monthly_review_limit"`
+	PriorityClass      string `json:"priority_class"`
+	StorageQuotaGb     int    `json:"storage_quota_gb"`
 }
 
 // PlatformAdmin defines model for PlatformAdmin.
@@ -565,15 +632,15 @@ type ReportByUser struct {
 
 // ReviewFeedback defines model for ReviewFeedback.
 type ReviewFeedback struct {
-	Category          *ReviewFeedbackCategory `json:"category,omitempty"`
-	Comment           *string                 `json:"comment,omitempty"`
-	CreatedAt         *time.Time              `json:"created_at,omitempty"`
-	FindingPks        *[]int                  `json:"finding_pks,omitempty"`
-	Id                *string                 `json:"id,omitempty"`
-	Rating            *int                    `json:"rating,omitempty"`
-	RunId             *string                 `json:"run_id,omitempty"`
-	SubmittedByUserId *int                    `json:"submitted_by_user_id,omitempty"`
-	TenantId          *string                 `json:"tenant_id,omitempty"`
+	Category          ReviewFeedbackCategory `json:"category"`
+	Comment           *string                `json:"comment,omitempty"`
+	CreatedAt         time.Time              `json:"created_at"`
+	FindingPks        *[]int                 `json:"finding_pks,omitempty"`
+	Id                string                 `json:"id"`
+	Rating            int                    `json:"rating"`
+	RunId             string                 `json:"run_id"`
+	SubmittedByUserId int                    `json:"submitted_by_user_id"`
+	TenantId          string                 `json:"tenant_id"`
 }
 
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
@@ -581,6 +648,9 @@ type ReviewFeedbackCategory string
 
 // RunStatus defines model for RunStatus.
 type RunStatus string
+
+// SecretKind defines model for SecretKind.
+type SecretKind string
 
 // SessionMe The verified /api/me claims (BOOP-250). Tenants stay the mint-time snapshot here; /api/me/tenants is the live lookup.
 type SessionMe struct {
@@ -605,6 +675,17 @@ type SessionTenantClaim struct {
 
 // SessionTenantClaimRole defines model for SessionTenantClaim.Role.
 type SessionTenantClaimRole string
+
+// Skill defines model for Skill.
+type Skill struct {
+	Id    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// SkillsResponse defines model for SkillsResponse.
+type SkillsResponse struct {
+	Skills []Skill `json:"skills"`
+}
 
 // TenantArtifactsResponse defines model for TenantArtifactsResponse.
 type TenantArtifactsResponse struct {
@@ -638,31 +719,72 @@ type TenantConfig struct {
 // TenantConfigField defines model for TenantConfigField.
 type TenantConfigField string
 
+// TenantFinding One findings row (BOOP-281b). Columns mirror the findings store table.
+type TenantFinding struct {
+	Headline        string    `json:"headline"`
+	Id              string    `json:"id"`
+	Lens            string    `json:"lens"`
+	Line            *int      `json:"line,omitempty"`
+	Path            *string   `json:"path,omitempty"`
+	Pk              int       `json:"pk"`
+	Posted          bool      `json:"posted"`
+	PostedCommentId *int      `json:"posted_comment_id,omitempty"`
+	Rationale       string    `json:"rationale"`
+	RecordedAt      time.Time `json:"recorded_at"`
+	RejectedReason  *string   `json:"rejected_reason,omitempty"`
+	RunId           string    `json:"run_id"`
+	Severity        string    `json:"severity"`
+}
+
+// TenantFindingsResponse defines model for TenantFindingsResponse.
+type TenantFindingsResponse struct {
+	Findings []TenantFinding `json:"findings"`
+	RunId    string          `json:"run_id"`
+}
+
 // TenantKpi defines model for TenantKpi.
 type TenantKpi struct {
-	ActiveMembers    *int     `json:"active_members,omitempty"`
-	CostThisMonth    *float32 `json:"cost_this_month,omitempty"`
-	DailyReviewLimit *int     `json:"daily_review_limit,omitempty"`
-	MonthlyBudgetUsd *float32 `json:"monthly_budget_usd,omitempty"`
-	ReviewsToday     *int     `json:"reviews_today,omitempty"`
-	SuccessRate      *float32 `json:"success_rate,omitempty"`
+	ActiveMembers    int     `json:"active_members"`
+	CostThisMonth    float32 `json:"cost_this_month"`
+	DailyReviewLimit int     `json:"daily_review_limit"`
+	MonthlyBudgetUsd float32 `json:"monthly_budget_usd"`
+	ReviewsToday     int     `json:"reviews_today"`
+	SuccessRate      float32 `json:"success_rate"`
+}
+
+// TenantMember One tenant_memberships row (BOOP-284).
+type TenantMember struct {
+	AvatarUrl  *string          `json:"avatar_url,omitempty"`
+	CreatedAt  time.Time        `json:"created_at"`
+	LastSeenAt *time.Time       `json:"last_seen_at,omitempty"`
+	Login      string           `json:"login"`
+	Role       TenantMemberRole `json:"role"`
+	UserId     int              `json:"user_id"`
+}
+
+// TenantMemberRole defines model for TenantMember.Role.
+type TenantMemberRole string
+
+// TenantMembersResponse defines model for TenantMembersResponse.
+type TenantMembersResponse struct {
+	Members []TenantMember `json:"members"`
 }
 
 // TenantPR defines model for TenantPR.
 type TenantPR struct {
-	AuthorLogin       *string                `json:"author_login,omitempty"`
-	AuthorUserId      *int                   `json:"author_user_id,omitempty"`
-	HeadSha           *string                `json:"head_sha,omitempty"`
-	LastReviewRunId   *string                `json:"last_review_run_id,omitempty"`
-	LastSeenAt        *time.Time             `json:"last_seen_at,omitempty"`
-	Owner             *string                `json:"owner,omitempty"`
-	PrNumber          *int                   `json:"pr_number,omitempty"`
-	Repo              *string                `json:"repo,omitempty"`
-	ReviewStatus      *TrackedPRReviewStatus `json:"review_status,omitempty"`
-	State             *TenantPRState         `json:"state,omitempty"`
-	Title             *string                `json:"title,omitempty"`
-	TriggeredByLogin  *string                `json:"triggered_by_login,omitempty"`
-	TriggeredByUserId *int                   `json:"triggered_by_user_id,omitempty"`
+	AuthorLogin       *string               `json:"author_login,omitempty"`
+	AuthorUserId      *int                  `json:"author_user_id,omitempty"`
+	HeadSha           *string               `json:"head_sha,omitempty"`
+	LastReviewRunId   *string               `json:"last_review_run_id,omitempty"`
+	LastSeenAt        time.Time             `json:"last_seen_at"`
+	Owner             string                `json:"owner"`
+	PrNumber          int                   `json:"pr_number"`
+	Repo              string                `json:"repo"`
+	ReviewStatus      TrackedPRReviewStatus `json:"review_status"`
+	State             TenantPRState         `json:"state"`
+	Title             *string               `json:"title,omitempty"`
+	TriggeredByLogin  *string               `json:"triggered_by_login,omitempty"`
+	TriggeredByUserId *int                  `json:"triggered_by_user_id,omitempty"`
 }
 
 // TenantPRState defines model for TenantPR.State.
@@ -672,6 +794,25 @@ type TenantPRState string
 type TenantPauseAction struct {
 	Paused   bool   `json:"paused"`
 	TenantId string `json:"tenant_id"`
+}
+
+// TenantRepo One tenant_repos row + onboarding state (BOOP-284).
+type TenantRepo struct {
+	DefaultBranch   string                    `json:"default_branch"`
+	LastSyncedAt    *time.Time                `json:"last_synced_at,omitempty"`
+	LastSyncedSha   *string                   `json:"last_synced_sha,omitempty"`
+	LfsEnabled      bool                      `json:"lfs_enabled"`
+	Name            string                    `json:"name"`
+	OnboardingState TenantRepoOnboardingState `json:"onboarding_state"`
+	Owner           string                    `json:"owner"`
+}
+
+// TenantRepoOnboardingState defines model for TenantRepo.OnboardingState.
+type TenantRepoOnboardingState string
+
+// TenantReposResponse defines model for TenantReposResponse.
+type TenantReposResponse struct {
+	Repos []TenantRepo `json:"repos"`
 }
 
 // TenantRollup defines model for TenantRollup.
@@ -688,25 +829,48 @@ type TenantRollup struct {
 
 // TenantRun defines model for TenantRun.
 type TenantRun struct {
-	CommitSha    *string    `json:"commit_sha,omitempty"`
-	CostUsd      *float32   `json:"cost_usd,omitempty"`
+	CommitSha    string     `json:"commit_sha"`
+	CostUsd      float32    `json:"cost_usd"`
 	DurationMs   *int       `json:"duration_ms,omitempty"`
 	EndedAt      *time.Time `json:"ended_at,omitempty"`
 	Error        *string    `json:"error,omitempty"`
-	Id           *string    `json:"id,omitempty"`
-	InputTokens  *int       `json:"input_tokens,omitempty"`
-	Model        *string    `json:"model,omitempty"`
-	OutputTokens *int       `json:"output_tokens,omitempty"`
-	Owner        *string    `json:"owner,omitempty"`
-	PrNumber     *int       `json:"pr_number,omitempty"`
+	Id           string     `json:"id"`
+	InputTokens  int        `json:"input_tokens"`
+	Model        string     `json:"model"`
+	OutputTokens int        `json:"output_tokens"`
+	Owner        string     `json:"owner"`
+	PrNumber     int        `json:"pr_number"`
 	Reason       *string    `json:"reason,omitempty"`
-	Repo         *string    `json:"repo,omitempty"`
-	ReviewNumber *int       `json:"review_number,omitempty"`
-	StartedAt    *time.Time `json:"started_at,omitempty"`
-	Status       *RunStatus `json:"status,omitempty"`
-	StepCount    *int       `json:"step_count,omitempty"`
+	Repo         string     `json:"repo"`
+	ReviewNumber int        `json:"review_number"`
+	StartedAt    time.Time  `json:"started_at"`
+	Status       RunStatus  `json:"status"`
+	StepCount    int        `json:"step_count"`
 	TenantId     *string    `json:"tenant_id,omitempty"`
-	TotalTokens  *int       `json:"total_tokens,omitempty"`
+	TotalTokens  int        `json:"total_tokens"`
+}
+
+// TenantRunTelemetryResponse The run's aggregate telemetry (the telemetry store
+// row's member-facing slice) + the per-skill rows.
+// Zero-valued when the run has no telemetry yet.
+type TenantRunTelemetryResponse struct {
+	CacheReadTokens   int             `json:"cache_read_tokens"`
+	CacheWriteTokens  int             `json:"cache_write_tokens"`
+	CostCompletionUsd float32         `json:"cost_completion_usd"`
+	CostPromptUsd     float32         `json:"cost_prompt_usd"`
+	CostUpstreamUsd   float32         `json:"cost_upstream_usd"`
+	CostUsd           float32         `json:"cost_usd"`
+	DurationMs        *int            `json:"duration_ms,omitempty"`
+	InputTokens       int             `json:"input_tokens"`
+	IsByok            bool            `json:"is_byok"`
+	Lenses            []LensTelemetry `json:"lenses"`
+	Model             *string         `json:"model,omitempty"`
+	OutputTokens      int             `json:"output_tokens"`
+	Provider          *string         `json:"provider,omitempty"`
+	ReasoningTokens   int             `json:"reasoning_tokens"`
+	RunId             string          `json:"run_id"`
+	StepCount         int             `json:"step_count"`
+	TotalTokens       int             `json:"total_tokens"`
 }
 
 // TenantRunsResponse defines model for TenantRunsResponse.
@@ -715,15 +879,35 @@ type TenantRunsResponse struct {
 	Runs       []TenantRun `json:"runs"`
 }
 
+// TenantSecretPutRequest defines model for TenantSecretPutRequest.
+type TenantSecretPutRequest struct {
+	// Value The plaintext secret; encrypted server-side (KMS envelope), never echoed back.
+	Value string `json:"value"`
+}
+
+// TenantSecretStamp defines model for TenantSecretStamp.
+type TenantSecretStamp struct {
+	// Fingerprint Short verifiable hash of the stored value (sha256, first 12 hex).
+	Fingerprint string     `json:"fingerprint"`
+	Kind        SecretKind `json:"kind"`
+	RotatedAt   time.Time  `json:"rotated_at"`
+	UpdatedBy   string     `json:"updated_by"`
+}
+
+// TenantSecretsResponse defines model for TenantSecretsResponse.
+type TenantSecretsResponse struct {
+	Secrets []TenantSecretStamp `json:"secrets"`
+}
+
 // TenantSummary defines model for TenantSummary.
 type TenantSummary struct {
-	CreatedAt   *time.Time  `json:"created_at,omitempty"`
-	DisplayName *string     `json:"display_name,omitempty"`
-	Id          *string     `json:"id,omitempty"`
-	Paused      *bool       `json:"paused,omitempty"`
-	Plan        *string     `json:"plan,omitempty"`
-	PlanLimits  *PlanLimits `json:"plan_limits,omitempty"`
-	RepoCount   *int        `json:"repo_count,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	DisplayName string     `json:"display_name"`
+	Id          string     `json:"id"`
+	Paused      bool       `json:"paused"`
+	Plan        string     `json:"plan"`
+	PlanLimits  PlanLimits `json:"plan_limits"`
+	RepoCount   int        `json:"repo_count"`
 }
 
 // TimeSeriesPoint defines model for TimeSeriesPoint.
@@ -922,8 +1106,23 @@ type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
 // PatchTenantConfigFieldJSONRequestBody defines body for PatchTenantConfigField for application/json ContentType.
 type PatchTenantConfigFieldJSONRequestBody = FieldDocument
 
+// InviteTenantMemberJSONRequestBody defines body for InviteTenantMember for application/json ContentType.
+type InviteTenantMemberJSONRequestBody = MemberInviteRequest
+
+// UpdateTenantMemberRoleJSONRequestBody defines body for UpdateTenantMemberRole for application/json ContentType.
+type UpdateTenantMemberRoleJSONRequestBody = MemberRoleRequest
+
+// TestTenantModelJSONRequestBody defines body for TestTenantModel for application/json ContentType.
+type TestTenantModelJSONRequestBody = ModelTestRequest
+
+// OnboardTenantScopedRepoJSONRequestBody defines body for OnboardTenantScopedRepo for application/json ContentType.
+type OnboardTenantScopedRepoJSONRequestBody = OnboardTenantRepoRequest
+
 // RecordTenantFeedbackJSONRequestBody defines body for RecordTenantFeedback for application/json ContentType.
 type RecordTenantFeedbackJSONRequestBody = FeedbackRequest
+
+// PutTenantSecretJSONRequestBody defines body for PutTenantSecret for application/json ContentType.
+type PutTenantSecretJSONRequestBody = TenantSecretPutRequest
 
 // AsFieldDocument0 returns the union data inside the FieldDocument as a FieldDocument0
 func (t FieldDocument) AsFieldDocument0() (FieldDocument0, error) {

@@ -138,9 +138,9 @@ func TestMintJobToken_RejectsEmpty(t *testing.T) {
 // format.
 func TestSplitJobToken(t *testing.T) {
 	cases := []struct {
-		name, in                string
+		name, in                 string
 		wantDigest, wantDeadline string
-		wantOK                  bool
+		wantOK                   bool
 	}{
 		{"valid", "abc.123", "abc", "123", true},
 		{"no dot", "abc", "", "", false},

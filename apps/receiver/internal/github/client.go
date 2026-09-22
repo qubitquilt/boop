@@ -94,6 +94,37 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 	}, nil
 }
 
+// GitHubUser is the slice of a GitHub user profile the
+// receiver surfaces (the OAuth callback's fetch and the
+// BOOP-284 invite-by-login lookup both project onto it).
+type GitHubUser struct {
+	ID        int64
+	Login     string
+	AvatarURL string
+}
+
+// FetchUserByLogin resolves one GitHub user by login
+// (BOOP-284's member invite). Any valid installation token
+// can read public profiles, so the per-installation client
+// works even though the user is not (yet) a member.
+func (c *Client) FetchUserByLogin(ctx context.Context, login string) (*GitHubUser, error) {
+	ctx, cancel := context.WithTimeout(ctx, githubCallTimeout)
+	defer cancel()
+	client, err := c.installationClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	u, _, err := client.Users.Get(ctx, login)
+	if err != nil {
+		return nil, fmt.Errorf("get user %q: %w", login, err)
+	}
+	return &GitHubUser{
+		ID:        u.GetID(),
+		Login:     u.GetLogin(),
+		AvatarURL: u.GetAvatarURL(),
+	}, nil
+}
+
 // AddCommentReaction drops an emoji reaction on an issue or PR comment.
 // `content` is one of: "+1", "-1", "laugh", "hooray", "confused",
 // "heart", "rocket", "eyes".

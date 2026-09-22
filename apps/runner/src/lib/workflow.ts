@@ -859,11 +859,17 @@ async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state:
     installationToken = deps.env.BOOP_LOCAL_INSTALLATION_TOKEN;
     deps.log("auth", "local-review mode (using BOOP_LOCAL_INSTALLATION_TOKEN; no App mint)");
   }
-  const OPENROUTER_API_KEY = await readSecretFile(
-    "OPENROUTER_API_KEY",
-    ctx.openrouterKeyPath,
-    deps.fs,
-  );
+  // BOOP-283: the per-tenant BYOK key rides the Job env
+  // (BOOP_OPENROUTER_API_KEY) when the receiver decrypted
+  // one from tenant_secrets; the platform key (the mounted
+  // file the path env points at) stays the fallback.
+  const OPENROUTER_API_KEY =
+    deps.env.BOOP_OPENROUTER_API_KEY ||
+    (await readSecretFile(
+      "OPENROUTER_API_KEY",
+      ctx.openrouterKeyPath,
+      deps.fs,
+    ));
   state.installationToken = installationToken;
   state.openrouterApiKey = OPENROUTER_API_KEY;
   deps.env.OPENROUTER_API_KEY = OPENROUTER_API_KEY;

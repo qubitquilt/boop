@@ -322,5 +322,11 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		Model:        rt.Telemetry.Model,
 		InputTokens:  rt.Telemetry.InputTokens,
 		OutputTokens: rt.Telemetry.OutputTokens,
+		// BOOP-281: the detail header renders spend + steps;
+		// the projection previously zeroed these three (the
+		// fields existed on the wire but never carried data).
+		TotalTokens: rt.Telemetry.TotalTokens,
+		CostUSD:     rt.Telemetry.CostUSD,
+		StepCount:   rt.Telemetry.StepCount,
 	}
 }

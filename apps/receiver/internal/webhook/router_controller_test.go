@@ -45,10 +45,10 @@ func TestIngressRouteHost(t *testing.T) {
 // subdomain; without it the controller falls back to PUBLIC_API_URL.
 func TestWebhookHostFromEnv(t *testing.T) {
 	cases := []struct {
-		name          string
-		webhookHost   string
-		publicAPIURL  string
-		want          string
+		name         string
+		webhookHost  string
+		publicAPIURL string
+		want         string
 	}{
 		{"dedicated wins", "https://hooks.booppr.com", "https://api.booppr.com", "hooks.booppr.com"},
 		{"falls back to public api", "", "https://api.booppr.com", "api.booppr.com"},

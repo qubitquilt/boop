@@ -189,7 +189,7 @@ func TestRecordTelemetry_HappyPath(t *testing.T) {
 	if _, err := h.store.UpsertRun(ctx, store.Run{
 		ID: "boop-a-b-1-aaaaaaa", Owner: "a", Repo: "b", PRNumber: 1,
 		CommitSHA: "aaaaaaa", Status: store.StatusSucceeded,
-		StartedAt:  time.Now(),
+		StartedAt: time.Now(),
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestRecordTelemetry_QUB105Fields(t *testing.T) {
 	if _, err := h.store.UpsertRun(ctx, store.Run{
 		ID: "boop-a-b-1-aaaaaaa", Owner: "a", Repo: "b", PRNumber: 1,
 		CommitSHA: "aaaaaaa", Status: store.StatusSucceeded,
-		StartedAt:  time.Now(),
+		StartedAt: time.Now(),
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestRecordTelemetry_QUB105ErrorContext(t *testing.T) {
 	if _, err := h.store.UpsertRun(ctx, store.Run{
 		ID: "boop-a-b-1-aaaaaaa", Owner: "a", Repo: "b", PRNumber: 1,
 		CommitSHA: "aaaaaaa", Status: store.StatusFailed,
-		StartedAt:  time.Now(),
+		StartedAt: time.Now(),
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestRecordStatus_HappyPath(t *testing.T) {
 	if _, err := h.store.UpsertRun(ctx, store.Run{
 		ID: "boop-a-b-1-aaaaaaa", Owner: "a", Repo: "b", PRNumber: 1,
 		CommitSHA: "aaaaaaa", Status: store.StatusRunning,
-		StartedAt:  time.Now(),
+		StartedAt: time.Now(),
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -630,7 +630,7 @@ func TestListRuns_StatusFilter(t *testing.T) {
 	base := time.Now().Add(-time.Hour)
 	for i, s := range []store.RunStatus{store.StatusSucceeded, store.StatusFailed, store.StatusRunning} {
 		if _, err := h.store.UpsertRun(ctx, store.Run{
-			ID: "boop-a-b-" + string(rune('1'+i)) + "-aaaaaaa",
+			ID:    "boop-a-b-" + string(rune('1'+i)) + "-aaaaaaa",
 			Owner: "a", Repo: "b", PRNumber: i + 1, CommitSHA: "aaaaaaa",
 			Status: s, StartedAt: base.Add(time.Duration(i) * time.Minute),
 		}); err != nil {
