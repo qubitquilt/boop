@@ -46,6 +46,8 @@ apps/runner/*.tsbuildinfo
 # imports. Ignore + let package.json's test glob exclude it.
 apps/runner/diff/
 
+.turbo/cache/
+
 
 
 # Go (apps/receiver)
