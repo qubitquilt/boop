@@ -40,6 +40,56 @@ updates:
       - dependencies
       - skip-review
 
+  # The Next.js web apps entered the workspace with BOOP-277/279/280.
+  # next + react + eslint-config-next must move in lockstep (the
+  # eslint plugin is pinned to the next version), so the apps group
+  # their minor/patch bumps into one PR. Major bumps stay
+  # ungrouped so each lands as its own reviewed PR.
+  - package-ecosystem: npm
+    directory: /apps/web-admin
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:45"
+      timezone: UTC
+    labels:
+      - dependencies
+      - skip-review
+    groups:
+      next-and-react:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: /apps/web-tenant
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: UTC
+    labels:
+      - dependencies
+      - skip-review
+    groups:
+      next-and-react:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: /packages/ui
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:15"
+      timezone: UTC
+    labels:
+      - dependencies
+      - skip-review
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
