@@ -1,0 +1,9 @@
+packages:
+  - apps/web-admin
+  - apps/web-tenant
+  - packages/ui
+  - packages/api-client
+allowBuilds:
+  core-js: true
+  esbuild: true
+  unrs-resolver: true

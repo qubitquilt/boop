@@ -1,0 +1,44 @@
+/*
+ * Design tokens (starter set — BOOP-278 OQ-3). Loaded once per app root
+ * (next layout) / once per Storybook preview. Components reference vars.
+ */
+:root {
+  --boop-spacing-xs: 4px;
+  --boop-spacing-sm: 8px;
+  --boop-spacing-md: 16px;
+  --boop-spacing-lg: 24px;
+  --boop-radius: 6px;
+  --boop-font-size: 14px;
+  --boop-font-size-sm: 12px;
+  --boop-font-size-lg: 18px;
+  --boop-color-fg: #1a1a2e;
+  --boop-color-muted: #6b7280;
+  --boop-color-border: #d1d5db;
+  --boop-color-bg: #ffffff;
+  --boop-color-bg-alt: #f9fafb;
+  --boop-color-accent: #2563eb;
+  --boop-status-pending-fg: #6b7280; /* grey    */
+  --boop-status-pending-bg: #f3f4f6;
+  --boop-status-running-fg: #1d4ed8; /* blue    */
+  --boop-status-running-bg: #dbeafe;
+  --boop-status-succeeded-fg: #15803d; /* green   */
+  --boop-status-succeeded-bg: #dcfce7;
+  --boop-status-failed-fg: #b91c1c; /* red     */
+  --boop-status-failed-bg: #fee2e2;
+  --boop-status-canceled-fg: #b45309; /* amber   */
+  --boop-status-canceled-bg: #fef3c7;
+  --boop-accent-good: var(--boop-status-succeeded-fg);
+  --boop-accent-warn: var(--boop-status-canceled-fg);
+  --boop-accent-bad: var(--boop-status-failed-fg);
+}
+
+/* "running" indicator pulse (RunStatusBadge) */
+@keyframes boop-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}

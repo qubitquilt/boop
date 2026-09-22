@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "jsx": "preserve",
+    "baseUrl": ".",
+    "paths": {
+      "@boop/ui": ["packages/ui/src/index.ts"],
+      "@boop/ui/*": ["packages/ui/src/*"],
+      "@boop/api-client": ["packages/api-client/src/client.ts"],
+      "@boop/api-client/*": ["packages/api-client/src/*"]
+    }
+  }
+}

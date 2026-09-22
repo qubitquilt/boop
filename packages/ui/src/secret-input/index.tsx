@@ -1,0 +1,82 @@
+"use client";
+
+import { useState, type CSSProperties } from "react";
+
+export type SecretInputProps = {
+  /** Caller-supplied hint, e.g. last 4 of the key. The stored secret is never echoed. */
+  fingerprint?: string;
+  /** Rotation stamp, ISO. */
+  rotatedAt?: string;
+  onReplace?(value: string): Promise<void>;
+  disabled?: boolean;
+};
+
+const box: CSSProperties = {
+  border: "1px solid var(--boop-color-border)",
+  borderRadius: "var(--boop-radius)",
+  padding: "var(--boop-spacing-sm)",
+  display: "inline-flex",
+  flexDirection: "column",
+  gap: 6,
+  minWidth: 280,
+};
+
+/** Write-only secret field: blur clears the input, typing enables replace (278e). */
+export function SecretInput({
+  fingerprint,
+  rotatedAt,
+  onReplace,
+  disabled = false,
+}: SecretInputProps) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const canReplace = !disabled && !busy && value.length > 0 && !!onReplace;
+
+  const handleBlur = () => setValue("");
+
+  const handleReplace = async () => {
+    if (!onReplace || !value) return;
+    setBusy(true);
+    try {
+      await onReplace(value);
+      setValue("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={box} data-testid="secret-input">
+      <div
+        style={{
+          display: "flex",
+          gap: "var(--boop-spacing-sm)",
+          alignItems: "center",
+        }}
+      >
+        <input
+          type="password"
+          placeholder="••••"
+          autoComplete="off"
+          value={value}
+          disabled={disabled || busy}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={handleBlur}
+          style={{ flex: 1 }}
+        />
+        <button type="button" disabled={!canReplace} onClick={handleReplace}>
+          Replace
+        </button>
+      </div>
+      <div
+        style={{
+          fontSize: "var(--boop-font-size-sm)",
+          color: "var(--boop-color-muted)",
+        }}
+      >
+        {fingerprint ? <div>fingerprint: {fingerprint}</div> : null}
+        {rotatedAt ? <div>rotated at: {rotatedAt}</div> : null}
+      </div>
+    </div>
+  );
+}

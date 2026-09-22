@@ -143,6 +143,13 @@ make build   # -> bin/boop
 make test    # go test ./...
 ```
 
+Web apps (pnpm workspace — do NOT run `bun install` at the root):
+```sh
+pnpm install
+pnpm dev     # web-admin :3001, web-tenant :3002
+pnpm --filter @boop/ui storybook  # shared primitives on :6006
+```
+
 ## Deploy
 
 ArgoCD Application in the cluster repo points at this repo:
