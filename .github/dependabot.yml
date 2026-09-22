@@ -73,6 +73,15 @@ updates:
       # typescript-eslint move in the same wave).
       - dependency-name: eslint
         update-types: ["version-update:semver-major"]
+      # next 16 must carry eslint-config-next 16 and the lint
+      # migration in one wave; upgrade deliberately.
+      - dependency-name: next
+        update-types: ["version-update:semver-major"]
+      # TypeScript 7 (tsgo) is a workspace-wide decision — the root
+      # tsconfig.base.json and every package's toolchain move
+      # together, not per package.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /apps/web-tenant
@@ -91,10 +100,14 @@ updates:
           - minor
           - patch
     ignore:
-      # Same lockstep + lint-migration rationale as web-admin.
+      # Same lockstep + lint-migration + wave rationale as web-admin.
       - dependency-name: eslint-config-next
         update-types: ["version-update:semver-major"]
       - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
+      - dependency-name: next
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
