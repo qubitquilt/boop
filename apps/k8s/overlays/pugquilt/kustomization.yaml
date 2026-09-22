@@ -23,7 +23,7 @@ resources:
 # change problem does not apply to it; it stays pinned to :stable.
 images:
   - name: ghcr.io/qubitquilt/boop-receiver
-    digest: sha256:19e7f0a87c1e6a5db7982984b92437b0385f747967adf5b4dc890224e018f97f
+    digest: sha256:2cebd3bd6b32fec32022cced76ecec938dbc93e6d6e0f81b1f70005f9497ccdd
 
 labels:
   - includeSelectors: false
