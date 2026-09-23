@@ -10,6 +10,7 @@ resources:
   - role.yaml
   - network-policy.yaml
   - deployment.yaml
+  - web-site.yaml
   - config.yaml
   - priority-class.yaml
 

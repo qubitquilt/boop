@@ -171,6 +171,29 @@ spec:
         - protocol: TCP
           port: 9000
 ---
+# allow-web-site: the booppr.com landing page. Ingress from
+# Traefik only; the site serves prerendered static content and
+# needs no egress beyond DNS (covered by allow-dns). Same
+# namespace-open ingress shape as allow-receiver — correct for a
+# Traefik-fronted service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-web-site
+  namespace: dev-tools
+spec:
+  podSelector:
+    matchLabels:
+      app: boop-web-site
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 3003
+---
 # allow-runner: the review Job (label app=boop) needs to reach
 # three external services:
 #   1. github.com / api.github.com — `git fetch` and the

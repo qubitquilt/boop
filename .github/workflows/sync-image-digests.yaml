@@ -249,6 +249,27 @@ jobs:
             echo "${IMAGE_NAME}=${DIGEST}" >> "${GITHUB_OUTPUT}"
           done
 
+          # boop-web-site: tolerate a missing :stable during the
+          # bootstrap window — the image does not exist until
+          # build-web-site first runs on main. A hard failure here
+          # would also block receiver/runner syncs in that window.
+          IMAGE_NAME=boop-web-site
+          VERSION_ID="$(
+            gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions" \
+              --jq '.[] | select(.metadata.container.tags[]? == "stable") | .id' \
+              | head -1 || true
+          )"
+          if [ -n "${VERSION_ID}" ]; then
+            DIGEST="$(
+              gh api "/orgs/qubitquilt/packages/container/${IMAGE_NAME}/versions/${VERSION_ID}" \
+                --jq '.name'
+            )"
+            echo "${IMAGE_NAME}=${DIGEST}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::No :stable version found for boop-web-site yet; skipping its digest pin."
+            echo "${IMAGE_NAME}=" >> "${GITHUB_OUTPUT}"
+          fi
+
       # Pick the branch we're going to commit to. If an earlier run
       # in this cycle already opened a sync PR, reuse that branch so
       # the new push is a follow-up commit on the same PR. Otherwise
@@ -285,6 +306,7 @@ jobs:
         env:
           RECEIVER_DIGEST: ${{ steps.digests.outputs.boop-receiver }}
           RUNNER_DIGEST: ${{ steps.digests.outputs.boop-runner }}
+          WEB_SITE_DIGEST: ${{ steps.digests.outputs.boop-web-site }}
         run: |
           set -euo pipefail
           pip install --quiet ruamel.yaml
@@ -311,6 +333,13 @@ jobs:
           for img in data.get("images", []):
               if img["name"] == "ghcr.io/qubitquilt/boop-receiver":
                   img["digest"] = os.environ["RECEIVER_DIGEST"]
+              if img["name"] == "ghcr.io/qubitquilt/boop-web-site" and os.environ.get("WEB_SITE_DIGEST"):
+                  # Seeded with newTag: latest before the first
+                  # build publishes; convert to the digest-pin
+                  # form the receiver entry uses. Empty digest
+                  # (bootstrap window) leaves newTag in place.
+                  img.pop("newTag", None)
+                  img["digest"] = os.environ["WEB_SITE_DIGEST"]
           with open(overlay, "w") as f:
               yaml.dump(data, f)
 
