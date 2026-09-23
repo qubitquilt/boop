@@ -1,0 +1,98 @@
+name: build-web-admin
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'apps/web-admin/**'
+      # web-admin transpiles @boop/ui + @boop/api-client; a change
+      # to either workspace package must rebuild this image.
+      - 'packages/ui/**'
+      - 'packages/api-client/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - 'tsconfig.base.json'
+      - '.github/workflows/build-web-admin.yaml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/web-admin/**'
+      - 'packages/ui/**'
+      - 'packages/api-client/**'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'package.json'
+      - 'tsconfig.base.json'
+      - '.github/workflows/build-web-admin.yaml'
+
+env:
+  IMAGE: ghcr.io/qubitquilt/boop-web-admin
+
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: boop-runner-set
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: kubernetes
+          driver-opts: |
+            namespace=buildx-builder
+            loadbalance=sticky
+
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest
+            type=semver,pattern=v{{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=stable
+          flavor: latest=auto
+
+      # QUB-114: scope the GHA cache per ref so a PR build cannot
+      # invalidate the main cache (and vice-versa). Refs can contain
+      # `/`, which is not legal in a cache scope, so substitute `-`.
+      - name: Compute cache scope
+        id: scope
+        run: |
+          if [ -n "${{ github.event.pull_request.head.ref }}" ]; then
+            REF="${{ github.event.pull_request.head.ref }}"
+          else
+            REF="${{ github.ref_name }}"
+          fi
+          SCOPE="web-admin-${REF//\//-}"
+          echo "scope=${SCOPE}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and Push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          # The Dockerfile needs the repo root for the pnpm
+          # workspace files; the Dockerfile path is relative to it.
+          context: .
+          file: apps/web-admin/Dockerfile
+          platforms: linux/arm64
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          # QUB-114: BUILDKIT_INLINE_CACHE=1 makes the `mode=max` cache
+          # export carry layer metadata so downstream `--cache-from` can
+          # reuse intermediate layers instead of only the final layer.
+          build-args: BUILDKIT_INLINE_CACHE=1
+          cache-from: type=gha,scope=${{ steps.scope.outputs.scope }}
+          cache-to: type=gha,mode=max,scope=${{ steps.scope.outputs.scope }}

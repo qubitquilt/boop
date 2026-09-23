@@ -231,6 +231,42 @@ spec:
                   name: boop-secrets
                   key: BOOP_SESSION_JWT_SECRET
                   optional: false
+            # BOOP-279a: admin session secret. When set, the receiver
+            # builds the admin session manager and mints
+            # boop_admin_session cookies; the web-admin app's
+            # middleware verifies with the same value. optional so a
+            # fresh deployment can boot before the key lands in
+            # OpenBao — unset = admin SSO disabled (BOOP-279a).
+            - name: BOOP_ADMIN_SESSION_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: BOOP_ADMIN_SESSION_JWT_SECRET
+                  optional: true
+            # BOOP-279a OIDC IdP coordinates. Issuer + client id are
+            # required for the SSO flow to run (the secret may be
+            # empty for public clients). All three optional: the
+            # login route 503s until they land, everything else
+            # boots. Values live in OpenBao on the same path as the
+            # rest of boop-secrets.
+            - name: BOOP_ADMIN_OIDC_ISSUER
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: BOOP_ADMIN_OIDC_ISSUER
+                  optional: true
+            - name: BOOP_ADMIN_OIDC_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: BOOP_ADMIN_OIDC_CLIENT_ID
+                  optional: true
+            - name: BOOP_ADMIN_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: BOOP_ADMIN_OIDC_CLIENT_SECRET
+                  optional: true
             # BOOP-210→212: seed the homelab tenant row at boot so
             # the legacy /webhook path (the GitHub App's current
             # webhook URL) resolves a tenant by installation id

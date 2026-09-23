@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+
+# boop-web-admin image: admin.booppr.com (apps/web-admin).
+# Build context must be the REPO ROOT — the pnpm workspace files
+# live there, and the Next standalone output mirrors the monorepo
+# path layout. This app transpiles @boop/ui and @boop/api-client,
+# so those package sources must ship in the build stage.
+
+FROM node:22-bookworm-slim AS build
+WORKDIR /repo
+RUN corepack enable && corepack prepare pnpm@12.5.1 --activate
+
+# Workspace manifests first so the install layer caches on source
+# edits. Every workspace package.json must be present for pnpm to
+# resolve the workspace, even with --filter.
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml turbo.json tsconfig.base.json ./
+COPY apps/web-site/package.json apps/web-site/package.json
+COPY apps/web-admin/package.json apps/web-admin/package.json
+COPY apps/web-tenant/package.json apps/web-tenant/package.json
+COPY packages/ui/package.json packages/ui/package.json
+COPY packages/api-client/package.json packages/api-client/package.json
+RUN pnpm install --frozen-lockfile --filter @boop/web-admin...
+
+# Workspace sources this app transpiles.
+COPY packages/ui packages/ui
+COPY packages/api-client packages/api-client
+COPY apps/web-admin apps/web-admin
+
+# The /api/* + /auth/* rewrites are baked into the standalone
+# output at build time (required-server-files.json) — point them
+# at the in-cluster receiver Service. The middleware's admin JWT
+# secret is runtime env (boop-secrets), never baked.
+ENV BOOP_API_PROXY_URL=http://boop-receiver:8080
+RUN pnpm --filter @boop/web-admin build
+
+FROM gcr.io/distroless/nodejs22-debian12:nonroot AS run
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=3001 \
+    HOSTNAME=0.0.0.0
+COPY --from=build /repo/apps/web-admin/.next/standalone ./
+COPY --from=build /repo/apps/web-admin/.next/static ./apps/web-admin/.next/static
+COPY --from=build /repo/apps/web-admin/public ./apps/web-admin/public
+EXPOSE 3001
+CMD ["apps/web-admin/server.js"]

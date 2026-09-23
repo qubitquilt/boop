@@ -194,6 +194,70 @@ spec:
         - protocol: TCP
           port: 3003
 ---
+# allow-web-tenant / allow-web-admin: the tenant + admin web
+# apps. Tighter than the web-site/receiver shape: ingress comes
+# from the cloudflare-tunnel connector namespace only (the
+# tunnel is the only public path), and egress is the receiver
+# for the /api + /auth proxy (plus DNS via allow-dns). Nothing
+# else — these pods have no other outbound needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-web-tenant
+  namespace: dev-tools
+spec:
+  podSelector:
+    matchLabels:
+      app: boop-web-tenant
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflare-tunnel-ingress-controller
+      ports:
+        - protocol: TCP
+          port: 3002
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: boop-receiver
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-web-admin
+  namespace: dev-tools
+spec:
+  podSelector:
+    matchLabels:
+      app: boop-web-admin
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflare-tunnel-ingress-controller
+      ports:
+        - protocol: TCP
+          port: 3001
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: boop-receiver
+      ports:
+        - protocol: TCP
+          port: 8080
+---
 # allow-runner: the review Job (label app=boop) needs to reach
 # three external services:
 #   1. github.com / api.github.com — `git fetch` and the

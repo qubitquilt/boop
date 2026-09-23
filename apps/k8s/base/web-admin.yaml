@@ -1,0 +1,84 @@
+# boop-web-admin: admin.booppr.com (apps/web-admin).
+# Next.js standalone server proxying /api/* + /auth/* to the
+# receiver (rewrites baked at image build time). Verifies the
+# receiver-minted boop_admin_session cookie locally, so it needs
+# BOOP_ADMIN_SESSION_JWT_SECRET — the same value the receiver
+# signs admin sessions with. Until that key lands in OpenBao
+# (external secret below resolves it), the middleware 401s every
+# request: the pod is up, but login cannot verify.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: boop-web-admin
+  labels:
+    app: boop-web-admin
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: boop-web-admin
+  template:
+    metadata:
+      labels:
+        app: boop-web-admin
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull
+      containers:
+        - name: web
+          image: ghcr.io/qubitquilt/boop-web-admin:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 3001
+              name: http
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "3001"
+            - name: HOSTNAME
+              value: 0.0.0.0
+            # Distinct from the tenant session secret on purpose:
+            # the two apps must not share a signing key (a cookie
+            # from one must never verify on the other).
+            - name: BOOP_ADMIN_SESSION_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: BOOP_ADMIN_SESSION_JWT_SECRET
+                  optional: true
+          livenessProbe:
+            httpGet:
+              path: /login
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /login
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: boop-web-admin
+  labels:
+    app: boop-web-admin
+spec:
+  type: ClusterIP
+  selector:
+    app: boop-web-admin
+  ports:
+    - name: http
+      port: 3001
+      targetPort: http

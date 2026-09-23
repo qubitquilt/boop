@@ -1,0 +1,83 @@
+# boop-web-tenant: app.booppr.com (apps/web-tenant).
+# Next.js standalone server proxying /api/* + /auth/* to the
+# receiver (rewrites baked at image build time). Verifies the
+# receiver-minted boop_session cookie locally, so it needs the
+# SAME BOOP_SESSION_JWT_SECRET value the receiver signs with.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: boop-web-tenant
+  labels:
+    app: boop-web-tenant
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: boop-web-tenant
+  template:
+    metadata:
+      labels:
+        app: boop-web-tenant
+    spec:
+      # No dedicated ServiceAccount — no K8s API access needed.
+      # ghcr.io packages are private; the default SA carries no
+      # pull secret, so set it on the pod directly.
+      imagePullSecrets:
+        - name: ghcr-pull
+      containers:
+        - name: web
+          image: ghcr.io/qubitquilt/boop-web-tenant:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 3002
+              name: http
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "3002"
+            - name: HOSTNAME
+              value: 0.0.0.0
+            # Must equal the receiver's BOOP_SESSION_JWT_SECRET —
+            # the middleware verifies the cookie the receiver
+            # mints (BOOP-280e).
+            - name: BOOP_SESSION_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: BOOP_SESSION_JWT_SECRET
+          livenessProbe:
+            httpGet:
+              path: /login
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /login
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: boop-web-tenant
+  labels:
+    app: boop-web-tenant
+spec:
+  type: ClusterIP
+  selector:
+    app: boop-web-tenant
+  ports:
+    - name: http
+      port: 3002
+      targetPort: http

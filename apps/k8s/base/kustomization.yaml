@@ -11,6 +11,8 @@ resources:
   - network-policy.yaml
   - deployment.yaml
   - web-site.yaml
+  - web-tenant.yaml
+  - web-admin.yaml
   - config.yaml
   - priority-class.yaml
 
