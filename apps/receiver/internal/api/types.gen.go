@@ -1300,7 +1300,7 @@ type StartTenantLoginParams struct {
 	// ClientId The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1.
 	ClientId *string `form:"client_id,omitempty" json:"client_id,omitempty"`
 
-	// State The CLI's CSRF state
+	// State The CLI's CSRF state, echoed back on the loopback redirect. Required when cli=1.
 	State *string `form:"state,omitempty" json:"state,omitempty"`
 
 	// Port The CLI's loopback listener port (1..65535). Required when cli=1.

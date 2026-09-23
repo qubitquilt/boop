@@ -62,9 +62,9 @@ paths:
           required: true
           schema: { type: string }
         - { name: cli, in: query, required: false, description: "When 1, the login is a CLI loopback flow (BOOP-289): the callback 302s to http://127.0.0.1:<port>/callback with a one-time exchange code instead of setting the session cookie.", schema: { type: string, enum: ["1"] } }
-        - { name: client_id, in: query, required: false, description: The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1., schema: { type: string } }
-        - { name: state, in: query, required: false, description: The CLI's CSRF state, echoed back on the loopback redirect. Required when cli=1., schema: { type: string } }
-        - { name: port, in: query, required: false, description: The CLI's loopback listener port (1..65535). Required when cli=1., schema: { type: integer } }
+        - { name: client_id, in: query, required: false, description: "The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1.", schema: { type: string } }
+        - { name: state, in: query, required: false, description: "The CLI's CSRF state, echoed back on the loopback redirect. Required when cli=1.", schema: { type: string } }
+        - { name: port, in: query, required: false, description: "The CLI's loopback listener port (1..65535). Required when cli=1.", schema: { type: integer } }
       responses:
         "2XX":
           description: Redirect to GitHub's authorize URL (or 404 when the slug has no OAuth surface).
@@ -1426,6 +1426,7 @@ paths:
                   personas:
                     type: array
                     items: { $ref: "#/components/schemas/Persona" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/personas/{id}:
     get:
@@ -1540,6 +1541,7 @@ paths:
                   skills:
                     type: array
                     items: { $ref: "#/components/schemas/SkillRecord" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/skills/{name}:
     get:

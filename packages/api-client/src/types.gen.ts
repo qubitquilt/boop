@@ -1963,7 +1963,7 @@ export interface operations {
                 cli?: "1";
                 /** @description The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1. */
                 client_id?: string;
-                /** @description The CLI's CSRF state */
+                /** @description The CLI's CSRF state, echoed back on the loopback redirect. Required when cli=1. */
                 state?: string;
                 /** @description The CLI's loopback listener port (1..65535). Required when cli=1. */
                 port?: number;
@@ -3876,6 +3876,7 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };
@@ -4002,6 +4003,7 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };
