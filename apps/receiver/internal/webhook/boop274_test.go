@@ -59,7 +59,7 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 			t.Fatalf("seed membership: %v", err)
 		}
 	}
-	now := time.Now().UTC()
+	now := clampToToday(time.Now().UTC())
 	for _, run := range []store.Run{
 		{
 			ID: "boop-acme-boop-1-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 1,
@@ -846,4 +846,16 @@ func TestBOOP274_FindingPKsScopedToRun(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Errorf("control: status = %d, want 201; body=%s", code, body)
 	}
+}
+
+// clampToToday keeps a "recent" timestamp inside today's UTC
+// day: a seeded run an hour back would land "yesterday" when
+// the test runs between 00:00 and 01:00 UTC and flake any
+// runs-today assertion.
+func clampToToday(t time.Time) time.Time {
+	midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	if t.Before(midnight.Add(time.Minute)) {
+		return midnight.Add(time.Minute)
+	}
+	return t
 }

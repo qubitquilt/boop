@@ -673,6 +673,19 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	if v.PersonaSlug != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_PERSONA_SLUG", Value: v.PersonaSlug})
 	}
+	// BOOP-292e: the resolved skill set. BOOP_SKILLS_JSON
+	// carries the dispatch menu (the classifier ranks, the
+	// ceiling is stamped by the receiver); the quota +
+	// tier are the operator-visible knobs.
+	if v.SkillsJSON != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_SKILLS_JSON", Value: v.SkillsJSON})
+	}
+	if v.SkillQuota != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_SKILL_QUOTA", Value: v.SkillQuota})
+	}
+	if v.SkillsTier != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_SKILLS_TIER_MIN", Value: v.SkillsTier})
+	}
 	if v.ModelsConfig != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_MODELS_JSON", Value: v.ModelsConfig})
 	}

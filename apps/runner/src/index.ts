@@ -24,6 +24,7 @@ import jwt from "jsonwebtoken";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { configureResolvedSkills } from "./lib/experts/registry.ts";
 
 import {
   loadConfig,
@@ -219,6 +220,21 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   ctx.reviewId = env.BOOP_REVIEW_ID || randomUUID();
   const log = makeLogger(ctx);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
+  // BOOP-292e: bind the receiver's resolved skill set. The
+  // dispatch ceiling and the dispatchable menu become
+  // DB-driven for this run; absent env keeps the static
+  // catalog. The summary line surfaces the D7 numbers
+  // (skills=<count> ceiling=<quota> tier=<plan>).
+  const resolvedSkills = configureResolvedSkills(ctx.skillsJson);
+  if (resolvedSkills) {
+    log.log("skill", "resolved skill set bound", {
+      skills: resolvedSkills.count,
+      ceiling: resolvedSkills.ceiling,
+      tier: ctx.skillsTier || "(unset)",
+    });
+  } else if (typeof ctx.skillsJson === "string" && ctx.skillsJson.trim() !== "") {
+    log.log("skill", "BOOP_SKILLS_JSON unreadable; static catalog applies", {});
+  }
 
   // BOOP-273d: custom tenant skills. Each entry {name, prompt}
   // becomes a dispatchable skill: the name joins the panel

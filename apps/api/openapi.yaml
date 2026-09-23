@@ -1519,6 +1519,128 @@ paths:
         "429": { $ref: "#/components/responses/NotFound" }
         "502": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/skills:
+    get:
+      tags: [admin]
+      operationId: listAdminSkills
+      summary: "The skill catalog (BOOP-292g; platform-admin). Filters: tier_min, enabled."
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: tier_min, in: query, schema: { type: string, enum: [solo, power_solo, team, enterprise] } }
+        - { name: enabled, in: query, schema: { type: string, enum: ["true", "false"] } }
+      responses:
+        "200":
+          description: The skills, ordered by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [skills]
+                properties:
+                  skills:
+                    type: array
+                    items: { $ref: "#/components/schemas/SkillRecord" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/skills/{name}:
+    get:
+      tags: [admin]
+      operationId: getSkill
+      summary: One skill (BOOP-292g).
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The skill row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Skill" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [admin]
+      operationId: patchSkill
+      summary: "Update a skill's prompt/model/tier/ceiling/enabled (BOOP-292g). Audited as skill.<name>.update."
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prompt_template: { type: object }
+                model_default: { type: string }
+                temperature_default: { type: number }
+                tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+                enabled: { type: boolean }
+                max_concurrency: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The saved skill.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Skill" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/tiers/{tier}:
+    patch:
+      tags: [admin]
+      operationId: patchTier
+      summary: "The tier's skills-per-review ceiling (BOOP-292b/D2). Review caps stay with the BOOP-210/231 gates — this endpoint owns only the dispatch ceiling. Audited as tier.<tier>.update."
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: tier
+          in: path
+          required: true
+          schema: { type: string, enum: [solo, power_solo, team, enterprise] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [max_skills_per_review]
+              properties:
+                max_skills_per_review: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: The updated quota row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TierSkillQuota" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/tenants/{id}/skills:
+    get:
+      tags: [tenant]
+      operationId: listTenantSkills
+      summary: The settings page's resolved skill list (BOOP-292 D8) — the tenant's dispatch set + ceiling + the eligible count.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+      responses:
+        "200":
+          description: Resolved skills, plan, quota, and the eligible count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [skills, plan, quota, eligible_count]
+                properties:
+                  skills:
+                    type: array
+                    items: { $ref: "#/components/schemas/SkillRecord" }
+                  plan: { type: string, enum: [solo, power_solo, team, enterprise] }
+                  quota: { type: integer }
+                  eligible_count: { type: integer }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/settings/secret-rotation:
     get:
       tags: [admin]
@@ -1630,6 +1752,31 @@ components:
           type: array
           items: { $ref: "#/components/schemas/SessionTenantClaim" }
           description: Live memberships (BOOP-328), ordered tenant_id asc.
+    SkillRecord:
+      type: object
+      required: [name, display_name, description, bucket, effort, prompt_template, temperature_default, tier_min, max_concurrency, enabled, created_at, updated_at]
+      properties:
+        name: { type: string }
+        display_name: { type: string }
+        description: { type: string }
+        bucket: { type: string, enum: [correctness, pattern] }
+        effort: { type: integer }
+        file: { type: string }
+        prompt_template: { type: object }
+        model_default: { type: string }
+        temperature_default: { type: number }
+        tier_min: { type: string, enum: [solo, power_solo, team, enterprise] }
+        max_concurrency: { type: integer }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TierSkillQuota:
+      type: object
+      required: [tier, max_skills_per_review, description]
+      properties:
+        tier: { type: string, enum: [solo, power_solo, team, enterprise] }
+        max_skills_per_review: { type: integer }
+        description: { type: string }
     Persona:
       type: object
       required: [id, display_name, description, body, tier_min, created_at, updated_at]

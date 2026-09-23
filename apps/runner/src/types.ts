@@ -206,6 +206,9 @@ export type Ctx = {
   personaJson?: string | null;
   personaAddendumJson?: string | null;
   personaSlug?: string | null;
+  skillsJson?: string | null;
+  skillQuota?: string | null;
+  skillsTier?: string | null;
   modelsJson?: string | null;
   defaultSkillSetJson?: string | null;
   customSkillsJson?: string | null;

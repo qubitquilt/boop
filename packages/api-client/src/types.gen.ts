@@ -1125,6 +1125,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The skill catalog (BOOP-292g; platform-admin). Filters: tier_min, enabled. */
+        get: operations["listAdminSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/skills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One skill (BOOP-292g). */
+        get: operations["getSkill"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a skill's prompt/model/tier/ceiling/enabled (BOOP-292g). Audited as skill.<name>.update. */
+        patch: operations["patchSkill"];
+        trace?: never;
+    };
+    "/api/admin/tiers/{tier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** The tier's skills-per-review ceiling (BOOP-292b/D2). Review caps stay with the BOOP-210/231 gates — this endpoint owns only the dispatch ceiling. Audited as tier.<tier>.update. */
+        patch: operations["patchTier"];
+        trace?: never;
+    };
+    "/api/tenants/{id}/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The settings page's resolved skill list (BOOP-292 D8) — the tenant's dispatch set + ceiling + the eligible count. */
+        get: operations["listTenantSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/settings/secret-rotation": {
         parameters: {
             query?: never;
@@ -1187,6 +1256,32 @@ export interface components {
         MeTenantsResponse: {
             /** @description Live memberships (BOOP-328), ordered tenant_id asc. */
             tenants: components["schemas"]["SessionTenantClaim"][];
+        };
+        SkillRecord: {
+            name: string;
+            display_name: string;
+            description: string;
+            /** @enum {string} */
+            bucket: "correctness" | "pattern";
+            effort: number;
+            file?: string;
+            prompt_template: Record<string, never>;
+            model_default?: string;
+            temperature_default: number;
+            /** @enum {string} */
+            tier_min: "solo" | "power_solo" | "team" | "enterprise";
+            max_concurrency: number;
+            enabled: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TierSkillQuota: {
+            /** @enum {string} */
+            tier: "solo" | "power_solo" | "team" | "enterprise";
+            max_skills_per_review: number;
+            description: string;
         };
         Persona: {
             id: string;
@@ -3881,6 +3976,150 @@ export interface operations {
             };
             429: components["responses"]["NotFound"];
             502: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminSkills: {
+        parameters: {
+            query?: {
+                tier_min?: "solo" | "power_solo" | "team" | "enterprise";
+                enabled?: "true" | "false";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skills, ordered by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        skills: components["schemas"]["SkillRecord"][];
+                    };
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    prompt_template?: Record<string, never>;
+                    model_default?: string;
+                    temperature_default?: number;
+                    /** @enum {string} */
+                    tier_min?: "solo" | "power_solo" | "team" | "enterprise";
+                    enabled?: boolean;
+                    max_concurrency?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The saved skill. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchTier: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tier: "solo" | "power_solo" | "team" | "enterprise";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    max_skills_per_review: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The updated quota row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TierSkillQuota"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listTenantSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resolved skills, plan, quota, and the eligible count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        skills: components["schemas"]["SkillRecord"][];
+                        /** @enum {string} */
+                        plan: "solo" | "power_solo" | "team" | "enterprise";
+                        quota: number;
+                        eligible_count: number;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

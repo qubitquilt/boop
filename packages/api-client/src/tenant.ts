@@ -15,6 +15,7 @@ import { BoopApiClient } from "./client.ts";
 
 export { BoopApiError } from "./client.ts";
 export type { components, operations } from "./types.gen.ts";
+import type { operations } from "./types.gen.ts";
 export type { Me } from "./client.ts";
 
 // Convenience aliases over the generated shapes.
@@ -35,6 +36,7 @@ export type OnDemandReviewResponse = components["schemas"]["OnDemandReviewRespon
 export type MeTenantsResponse = components["schemas"]["MeTenantsResponse"];
 export type ModelTestResponse = components["schemas"]["ModelTestResponse"];
 export type SkillsResponse = components["schemas"]["SkillsResponse"];
+export type TenantSkillsResponse = operations["listTenantSkills"]["responses"][200]["content"]["application/json"];
 export type TenantSecretsResponse = components["schemas"]["TenantSecretsResponse"];
 export type TenantSecretStamp = components["schemas"]["TenantSecretStamp"];
 export type TenantReposResponse = components["schemas"]["TenantReposResponse"];
@@ -119,6 +121,11 @@ export class TenantApiClient extends BoopApiClient {
   /** GET /api/skills — the platform review-skill catalog. */
   async listSkills(): Promise<SkillsResponse> {
     return (await this.dispatchJSON("GET", "/api/skills")) as SkillsResponse;
+  }
+
+  /** GET /api/tenants/{id}/skills — the BOOP-292 resolved skill list (tier-filtered + ceiling). */
+  async tenantSkills(id: string): Promise<TenantSkillsResponse> {
+    return (await this.dispatchJSON("GET", `/api/tenants/${encodeURIComponent(id)}/skills`)) as TenantSkillsResponse;
   }
 
   /** GET .../secrets — fingerprints + stamps only. */

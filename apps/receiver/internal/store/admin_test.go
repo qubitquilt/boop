@@ -38,7 +38,16 @@ func seedAdminStore(t *testing.T, s *Store, ctx context.Context) {
 		}); err != nil {
 			t.Fatalf("seed repo %s: %v", id, err)
 		}
-		base := time.Now().UTC().Add(-time.Hour)
+		// Base an hour back, clamped to today's UTC midnight:
+		// RunsToday counts runs started today, and a run
+		// crossing midnight UTC (the 23:xx-00:xx window)
+		// would land "yesterday" and flake the assertion.
+		now := time.Now().UTC()
+		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		base := now.Add(-time.Hour)
+		if base.Before(midnight.Add(time.Minute)) {
+			base = midnight.Add(time.Minute)
+		}
 		for j := 0; j <= 3-i; j++ {
 			run := Run{
 				ID:    fmt.Sprintf("boop-%s-boop-%d-aaaaaaa", id, j),

@@ -75,6 +75,9 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Health | GET | `/metrics` | Prometheus metrics. |
 | Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-289): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie. |
 | Auth (BOOP-289) | POST | `/auth/tenant/{slug}/cli-callback` | Trades the loopback exchange code (`{code, state}`) for `{session_jwt, tenant_id, role, expires_at}`. Single-use, 2 min TTL; re-checks the tenant's `allowed_cli_client_ids`. |
+| Skills (BOOP-292) | GET | `/api/tenants/{id}/skills` | The settings page's resolved skill list — tier-filtered, allow-listed, ceiling-stamped (member gated). |
+| Skills (BOOP-292) | GET/PATCH | `/api/admin/skills[/{name}]` | Skill catalog CRUD (platform-admin). PATCH audits `skill.<name>.update`. |
+| Skills (BOOP-292) | PATCH | `/api/admin/tiers/{tier}` | The tier's skills-per-review ceiling (`tier_skill_quotas`; review caps stay with the BOOP-210/231 gates). Audited `tier.<tier>.update`. |
 | Personas (BOOP-291) | GET | `/api/tenants/{id}/personas` | The persona picker's data — personas whose `tier_min` the tenant's plan covers (member gated). |
 | Personas (BOOP-291) | GET/PATCH | `/api/admin/personas[/{id}]` | Platform persona CRUD (platform-admin). PATCH audits `persona.<id>.update` with the body diff. |
 | Personas (BOOP-291) | POST | `/api/admin/personas/{id}/preview` | One model-produced finding under the proposed persona + addendum (BOOP-287f's preview pane). 10 calls/hour/admin; the platform key pays. |
@@ -569,6 +572,21 @@ issues the `boop_session` cookie (24h HS256 JWT,
 <6h remaining are refreshed on use (new jti, same cookie). The
 `installation` flow's setup header and the OAuth callback mint through
 the same session manager.
+
+**Skill resolution (BOOP-292).** The `skills` table (seeded from
+the generated skill index — `apps/receiver/skills/skill_seed.json`,
+written by the runner's `gen-skill-index.ts`; one source of truth,
+a catalog edit regenerates both) backs the dispatch menu.
+`ResolveSkills` bounds it per review: the tier's
+`tier_skill_quotas.max_skills_per_review` (3/5/8/12) → enabled +
+tier-eligible → intersect `tenant_config.default_skill_set` (null
+= classifier decides) → ordered by name, capped at the quota. The
+Job carries `BOOP_SKILLS_JSON` (resolved set),
+`BOOP_SKILL_QUOTA`, and `BOOP_SKILLS_TIER_MIN`; the runner's
+`selectSkills`/`pickExperts` filter and cap against it. An empty
+resolution (everything disabled or excluded) is a submit-time 422
+with the reason. Admin PATCHes audit `skill.<name>.update` /
+`tier.<tier>.update`.
 
 **Persona assembly (BOOP-291).** `internal/persona` resolves the
 review voice: the `personas` row (seeded from the embedded

@@ -1,0 +1,335 @@
+package store
+
+// Skills + tier quotas (BOOP-292): the review-skill catalog
+// lives in the DB (seeded from the generated index — see
+// apps/receiver/skills), tier_skill_quotas carries the
+// per-tier dispatch ceiling, and ResolveSkills produces the
+// resolved set the Job's BOOP_SKILLS_JSON carries.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Skill is one row in the skills table.
+type Skill struct {
+	Name              string          `json:"name"`
+	DisplayName       string          `json:"display_name"`
+	Description       string          `json:"description"`
+	Bucket            string          `json:"bucket"`
+	Effort            int             `json:"effort"`
+	File              string          `json:"file"`
+	PromptTemplate    json.RawMessage `json:"prompt_template"`
+	ModelDefault      string          `json:"model_default"`
+	TemperatureDefault float64        `json:"temperature_default"`
+	TierMin           TenantPlan      `json:"tier_min"`
+	MaxConcurrency    int             `json:"max_concurrency"`
+	Enabled           bool            `json:"enabled"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+}
+
+const skillColumns = `name, COALESCE(display_name, ''), COALESCE(description, ''), bucket, effort,
+		COALESCE(file, ''), prompt_template, COALESCE(model_default, ''),
+		temperature_default, COALESCE(tier_min, 'solo'), max_concurrency,
+		enabled, created_at, updated_at`
+
+// ErrUnknownSkill is the missing-row sentinel.
+var ErrUnknownSkill = errors.New("store: unknown skill")
+
+func scanSkill(row interface{ Scan(...any) error }) (Skill, error) {
+	var (
+		sk        Skill
+		effort    int
+		temp      float64
+		maxConc   int
+		enabled   int
+		createdAt string
+		updatedAt string
+	)
+	if err := row.Scan(&sk.Name, &sk.DisplayName, &sk.Description, &sk.Bucket, &effort,
+		&sk.File, &sk.PromptTemplate, &sk.ModelDefault,
+		&temp, &sk.TierMin, &maxConc,
+		&enabled, &createdAt, &updatedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Skill{}, ErrUnknownSkill
+		}
+		return Skill{}, fmt.Errorf("store: scan skill: %w", err)
+	}
+	sk.Effort = effort
+	sk.TemperatureDefault = temp
+	sk.MaxConcurrency = maxConc
+	sk.Enabled = enabled != 0
+	var derr error
+	if sk.CreatedAt, derr = parseTimeCol(createdAt); derr != nil {
+		return Skill{}, fmt.Errorf("store: scan skill created_at: %w", derr)
+	}
+	if sk.UpdatedAt, derr = parseTimeCol(updatedAt); derr != nil {
+		return Skill{}, fmt.Errorf("store: scan skill updated_at: %w", derr)
+	}
+	return sk, nil
+}
+
+// ListSkills returns every skill ordered by name. The admin
+// list is the primary consumer; the picker filters in Go.
+func (s *Store) ListSkills(ctx context.Context) ([]Skill, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT ` + skillColumns + ` FROM skills ORDER BY name ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list skills: %w", err)
+	}
+	defer rows.Close()
+	out := []Skill{}
+	for rows.Next() {
+		sk, err := scanSkill(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sk)
+	}
+	return out, rows.Err()
+}
+
+// GetSkill returns one skill by name.
+func (s *Store) GetSkill(ctx context.Context, name string) (Skill, error) {
+	if name == "" {
+		return Skill{}, ErrUnknownSkill
+	}
+	row := s.db.QueryRowContext(ctx, `SELECT `+skillColumns+` FROM skills WHERE name = $1`, name)
+	return scanSkill(row)
+}
+
+// PatchSkill updates the admin-editable columns. nil fields
+// are left unchanged; the row must exist (the admin API's
+// PATCH is not an upsert — typos 404, they do not create
+// rows).
+func (s *Store) PatchSkill(ctx context.Context, name string, patch SkillPatch) (Skill, error) {
+	prior, err := s.GetSkill(ctx, name)
+	if err != nil {
+		return Skill{}, err
+	}
+	if patch.PromptTemplate != nil {
+		prior.PromptTemplate = *patch.PromptTemplate
+	}
+	if patch.ModelDefault != nil {
+		prior.ModelDefault = *patch.ModelDefault
+	}
+	if patch.TemperatureDefault != nil {
+		prior.TemperatureDefault = *patch.TemperatureDefault
+	}
+	if patch.TierMin != nil {
+		prior.TierMin = *patch.TierMin
+	}
+	if patch.Enabled != nil {
+		prior.Enabled = *patch.Enabled
+	}
+	if patch.MaxConcurrency != nil {
+		prior.MaxConcurrency = *patch.MaxConcurrency
+	}
+	now := time.Now().UTC()
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE skills SET prompt_template = $2, model_default = $3,
+			temperature_default = $4, tier_min = $5, enabled = $6,
+			max_concurrency = $7, updated_at = $8
+		WHERE name = $1
+	`, name, []byte(prior.PromptTemplate), prior.ModelDefault,
+		prior.TemperatureDefault, string(prior.TierMin), boolToInt(prior.Enabled),
+		prior.MaxConcurrency, now.Format(time.RFC3339Nano)); err != nil {
+		return Skill{}, fmt.Errorf("store: patch skill: %w", err)
+	}
+	return s.GetSkill(ctx, name)
+}
+
+// SkillPatch is the PATCH body (pointer fields = "set this").
+type SkillPatch struct {
+	PromptTemplate     *json.RawMessage `json:"-"`
+	ModelDefault       *string
+	TemperatureDefault *float64
+	TierMin            *TenantPlan
+	Enabled            *bool
+	MaxConcurrency     *int
+}
+
+// TierSkillQuota is the per-tier dispatch ceiling.
+type TierSkillQuota struct {
+	Tier                TenantPlan `json:"tier"`
+	MaxSkillsPerReview  int        `json:"max_skills_per_review"`
+	Description         string     `json:"description"`
+}
+
+// GetTierSkillQuota returns the ceiling for one tier. An
+// unknown tier yields the solo rung (fail closed to the
+// smallest ceiling, never to unbounded).
+func (s *Store) GetTierSkillQuota(ctx context.Context, tier TenantPlan) (TierSkillQuota, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT tier, max_skills_per_review, COALESCE(description, '')
+		FROM tier_skill_quotas WHERE tier = $1
+	`, string(tier))
+	var q TierSkillQuota
+	if err := row.Scan(&q.Tier, &q.MaxSkillsPerReview, &q.Description); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// Unknown tier → the smallest ceiling.
+			row2 := s.db.QueryRowContext(ctx, `
+				SELECT tier, max_skills_per_review, COALESCE(description, '')
+				FROM tier_skill_quotas ORDER BY max_skills_per_review ASC LIMIT 1
+			`)
+			if err2 := row2.Scan(&q.Tier, &q.MaxSkillsPerReview, &q.Description); err2 != nil {
+				return TierSkillQuota{}, fmt.Errorf("store: tier quota %s: %w", tier, err2)
+			}
+			return q, nil
+		}
+		return TierSkillQuota{}, fmt.Errorf("store: tier quota %s: %w", tier, err)
+	}
+	return q, nil
+}
+
+// UpdateTierSkillQuota sets the ceiling (the admin tiers
+// PATCH). Returns sql.ErrNoRows for an unknown tier — the
+// ladder is fixed at migration time; adding a tier is a
+// migration, not a PATCH.
+func (s *Store) UpdateTierSkillQuota(ctx context.Context, tier TenantPlan, maxPerReview int) (TierSkillQuota, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE tier_skill_quotas SET max_skills_per_review = $2 WHERE tier = $1
+	`, string(tier), maxPerReview)
+	if err != nil {
+		return TierSkillQuota{}, fmt.Errorf("store: update tier quota: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return TierSkillQuota{}, sql.ErrNoRows
+	}
+	return s.GetTierSkillQuota(ctx, tier)
+}
+
+// SeedSkills inserts the embedded fixture skills
+// (BOOP-292 D3). Idempotent: existing rows are never
+// overwritten — skill editing is the admin API's job, and a
+// re-seed must not clobber a patched prompt.
+func (s *Store) SeedSkills(ctx context.Context, fixtures []SkillSeedEntry) error {
+	for _, f := range fixtures {
+		body, err := json.Marshal(f.PromptTemplate)
+		if err != nil {
+			return fmt.Errorf("store: seed skill %s: %w", f.Name, err)
+		}
+		if _, err := s.db.ExecContext(ctx, `
+			INSERT INTO skills (name, display_name, description, bucket, effort, file,
+				prompt_template, tier_min, max_concurrency, enabled)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
+			ON CONFLICT (name) DO NOTHING
+		`, f.Name, f.DisplayName, f.Description, f.Bucket, f.Effort, f.File,
+			body, f.TierMin, f.MaxConcurrency); err != nil {
+			return fmt.Errorf("store: seed skill %s: %w", f.Name, err)
+		}
+	}
+	return nil
+}
+
+// TierRank orders the plan ladder (the tier gate's
+// comparison helper; the persona package keeps its own
+// copy to avoid a store↔persona cycle).
+func TierRank(plan string) int {
+	return tierRank(plan)
+}
+
+// personaRank orders the plan ladder (same shape the
+// persona tier gate uses).
+func tierRank(plan string) int {
+	switch plan {
+	case "solo":
+		return 0
+	case "power_solo":
+		return 1
+	case "team":
+		return 2
+	case "enterprise":
+		return 3
+	default:
+		return -1
+	}
+}
+
+// SkillSeedEntry is the seed fixture's shape (generated).
+type SkillSeedEntry struct {
+	Name           string          `json:"name"`
+	DisplayName    string          `json:"display_name"`
+	Description    string          `json:"description"`
+	Bucket         string          `json:"bucket"`
+	Effort         int             `json:"effort"`
+	File           string          `json:"file"`
+	PromptTemplate struct {
+		Name         string   `json:"name"`
+		Role         string   `json:"role"`
+		SystemPrompt string   `json:"system_prompt"`
+		OutputSchema any      `json:"output_schema"`
+		Examples     []string `json:"examples"`
+	} `json:"prompt_template"`
+	TierMin        string `json:"tier_min"`
+	MaxConcurrency int    `json:"max_concurrency"`
+}
+
+// ResolvedSkills is the resolved set the Job env carries
+// (BOOP-292 D4/D5).
+type ResolvedSkills struct {
+	TenantID string  `json:"tenant_id"`
+	Plan     string  `json:"plan"`
+	TierMin  string  `json:"tier_min"`
+	Quota    int     `json:"quota"`
+	Skills   []Skill `json:"skills"`
+}
+
+// ResolveSkills produces the dispatch set for one tenant:
+// tier quota → enabled + tier-eligible → the tenant's
+// default_skill_set allow-list (null = the classifier
+// decides from the eligible menu) → capped at the quota,
+// ordered by name. The classifier hint keeps its rank logic
+// runner-side (D4) — the receiver only bounds the menu.
+func (s *Store) ResolveSkills(ctx context.Context, tenantID string) (ResolvedSkills, error) {
+	tenant, err := s.GetTenant(ctx, tenantID)
+	if err != nil {
+		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
+	}
+	quota, err := s.GetTierSkillQuota(ctx, tenant.Plan)
+	if err != nil {
+		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
+	}
+	all, err := s.ListSkills(ctx)
+	if err != nil {
+		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
+	}
+	cfg, err := s.GetTenantConfig(ctx, tenantID)
+	if err != nil && err != ErrUnknownTenantConfig {
+		return ResolvedSkills{}, fmt.Errorf("store: resolve skills: %w", err)
+	}
+
+	allow := map[string]bool{}
+	hasAllowList := cfg.DefaultSkillSet != nil && len(cfg.DefaultSkillSet) > 0
+	for _, name := range cfg.DefaultSkillSet {
+		allow[name] = true
+	}
+
+	out := make([]Skill, 0, len(all))
+	for _, sk := range all {
+		if !sk.Enabled {
+			continue
+		}
+		if tierRank(string(sk.TierMin)) > tierRank(string(tenant.Plan)) {
+			continue
+		}
+		if hasAllowList && !allow[sk.Name] {
+			continue
+		}
+		out = append(out, sk)
+		if len(out) >= quota.MaxSkillsPerReview {
+			break
+		}
+	}
+	return ResolvedSkills{
+		TenantID: tenantID,
+		Plan:     string(tenant.Plan),
+		TierMin:  string(tenant.Plan),
+		Quota:    quota.MaxSkillsPerReview,
+		Skills:   out,
+	}, nil
+}

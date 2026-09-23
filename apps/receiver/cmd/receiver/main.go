@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rsa"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/webhook"
 	"github.com/michaelruelas/boop-receiver/personas"
+	"github.com/michaelruelas/boop-receiver/skills"
 )
 
 // acceptsJSON reports whether the Accept header is
@@ -612,6 +614,18 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchPersona))))
 	mux.HandleFunc("POST /api/admin/personas/{id}/preview", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPersonaPreview))))
+	// BOOP-292g: admin skills CRUD + the tier ceiling PATCH.
+	mux.HandleFunc("GET /api/admin/skills", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminListSkills))))
+	mux.HandleFunc("GET /api/admin/skills/{name}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminGetSkill))))
+	mux.HandleFunc("PATCH /api/admin/skills/{name}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchSkill))))
+	mux.HandleFunc("PATCH /api/admin/tiers/{tier}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchTier))))
+	// BOOP-292 D8: the skills page's resolved list (member).
+	mux.HandleFunc("GET /api/tenants/{id}/skills", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantListSkills))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
@@ -863,6 +877,27 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 		os.Exit(1)
 	}
 
+	// BOOP-292 D3: seed the skills catalog from the
+	// generated index (apps/receiver/skills/skill_seed.json,
+	// written by the runner's gen-skill-index script — one
+	// source of truth). Idempotent: admin-patched rows win.
+	seedRaw, err := skills.FS.ReadFile("skill_seed.json")
+	if err != nil {
+		logger.Error("skill seed fixture missing", "err", err)
+		os.Exit(1)
+	}
+	var seedDoc struct {
+		Skills []store.SkillSeedEntry `json:"skills"`
+	}
+	if err := json.Unmarshal(seedRaw, &seedDoc); err != nil {
+		logger.Error("parse skill seed", "err", err)
+		os.Exit(1)
+	}
+	if err := st.SeedSkills(ctx, seedDoc.Skills); err != nil {
+		logger.Error("seed skills", "err", err)
+		os.Exit(1)
+	}
+
 	// BOOP-270c: seed the homelab tenant's review config
 	// with the current persona (the Boop voice the runner
 	// ships) and the no-op defaults — empty override
@@ -990,10 +1025,10 @@ func smokeStore(ctx context.Context, st *store.Store, logger *slog.Logger) error
 	}
 	tenantID := "smoke-tenant"
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID:             tenantID,
-		DisplayName:    "smoke",
-		Plan:           store.PlanSolo,
-		StorageQuotaGB: 1,
+		ID:                  tenantID,
+		DisplayName:         "smoke",
+		Plan:                store.PlanSolo,
+		StorageQuotaGB:      1,
 		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
 	}); err != nil {
 		return fmt.Errorf("tenant upsert: %w", err)

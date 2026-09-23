@@ -86,7 +86,7 @@ func newAdminAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: "boop-acme-boop-2-bbbbbbb", Owner: "acme", Repo: "boop", PRNumber: 2,
 		CommitSHA: "bbbbbbb", BaseRef: "main", ReviewNumber: 1, InstallationID: 1,
-		Status: store.StatusFailed, StartedAt: base.Add(-time.Hour), TenantID: "acme",
+		Status: store.StatusFailed, StartedAt: clampToToday(base.Add(-time.Hour)), TenantID: "acme",
 	}); err != nil {
 		t.Fatalf("seed failed run: %v", err)
 	}
@@ -564,3 +564,4 @@ func adminAPIPatchConfig(t *testing.T, srv *httptest.Server, tok, tenantID, fiel
 	t.Helper()
 	return adminAPIPatch(t, srv, tok, fmt.Sprintf("/api/admin/tenants/%s/config/%s", tenantID, field), body)
 }
+

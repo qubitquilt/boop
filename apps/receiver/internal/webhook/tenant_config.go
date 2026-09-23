@@ -306,6 +306,23 @@ func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string
 		RunnerImage:     skipTableDefault(cfg.RunnerImage),
 		RunnerResources: skipTableDefault(cfg.RunnerResources),
 	}
+	// BOOP-292 D4/D7: the resolved skill set. Resolution
+	// failure is a 422 at the gate the caller runs; here a
+	// failure degrades to "no inline" (the runner's static
+	// catalog applies) so a transient store blip cannot
+	// hard-fail a webhook — the D7 empty-resolution 422
+	// lives in the policy gate above this call.
+	if resolved, serr := h.store.ResolveSkills(ctx, tenantID); serr == nil {
+		if raw, merr := json.Marshal(resolved); merr == nil {
+			inline.SkillsJSON = string(raw)
+			inline.SkillQuota = strconv.Itoa(resolved.Quota)
+			inline.SkillsTier = resolved.Plan
+		}
+	} else {
+		h.logger.Warn("skill resolution failed; runner defaults apply",
+			"tenant", tenantID, "err", serr)
+	}
+
 	// BOOP-291e: the persona bundle replaces the raw blob.
 	// The assembly resolves persona_id (default: direct) +
 	// the addendum into the final prompt document; the
@@ -365,7 +382,11 @@ type tenantInline struct {
 	Persona         string
 	PersonaAddendum string
 	PersonaSlug     string
-	Models          string
+	// BOOP-292 D5: the resolved skill set.
+	SkillsJSON string
+	SkillQuota string
+	SkillsTier string
+	Models     string
 	DefaultSkillSet string
 	CustomSkills    string
 	RunnerImage     string
@@ -471,4 +492,28 @@ func (h *Handler) validatePersonaPatch(ctx context.Context, tenantID string, bod
 		}
 	}
 	return nil
+}
+
+// inlineSkillsJSON / inlineSkillQuota / inlineSkillsTier
+// unwrap the BOOP-292 resolved-skill fields (nil-safe like
+// their persona siblings).
+func inlineSkillsJSON(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.SkillsJSON
+}
+
+func inlineSkillQuota(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.SkillQuota
+}
+
+func inlineSkillsTier(in *tenantInline) string {
+	if in == nil {
+		return ""
+	}
+	return in.SkillsTier
 }

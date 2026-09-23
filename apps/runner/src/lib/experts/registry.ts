@@ -32,6 +32,75 @@ import {
 
 export const MAX_DISPATCH_SKILLS = 3;
 
+// --- BOOP-292 D5: the resolved skill set ---------------------
+//
+// When the receiver resolved the dispatch set (BOOP_SKILLS_JSON:
+// {plan, quota, skills:[{name,...}]}) the menu the classifier
+// ranks and the ceiling selectSkills applies are DB-driven:
+// tier-filtered, allow-listed, and capped by tier_skill_quotas.
+// The static catalog + MAX_DISPATCH_SKILLS remain the fallback
+// shape for a runner without the env (local reviews, tests,
+// pre-292 receivers).
+
+let resolvedCeiling: number | null = null;
+let resolvedNames: Set<string> | null = null;
+
+export type ResolvedSkillsDoc = {
+  plan?: string;
+  quota?: number;
+  skills?: Array<{ name?: unknown }>;
+};
+
+// configureResolvedSkills binds BOOP_SKILLS_JSON into the
+// registry. Returns {ceiling, count} on success, null when
+// raw is absent (the fallback stays armed). A corrupt
+// document is logged by the caller and ignored — the run
+// continues on the static catalog rather than failing.
+export function configureResolvedSkills(
+  raw: string | null | undefined,
+): { ceiling: number; count: number } | null {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    // Unbinding (null/absent) restores the static catalog —
+    // the local-review path and tests rely on the reset.
+    resolvedNames = null;
+    resolvedCeiling = null;
+    return null;
+  }
+  let doc: ResolvedSkillsDoc;
+  try {
+    doc = JSON.parse(raw) as ResolvedSkillsDoc;
+  } catch {
+    return null;
+  }
+  const skills = Array.isArray(doc?.skills) ? doc.skills : [];
+  const names = new Set<string>();
+  for (const s of skills) {
+    if (s && typeof s.name === "string" && s.name.trim() !== "") {
+      names.add(s.name.trim());
+    }
+  }
+  const quota = typeof doc?.quota === "number" && Number.isFinite(doc.quota) && doc.quota >= 1
+    ? Math.floor(doc.quota)
+    : MAX_DISPATCH_SKILLS;
+  resolvedNames = names;
+  resolvedCeiling = quota;
+  return { ceiling: quota, count: names.size };
+}
+
+// dispatchCeiling: the ceiling selectSkills applies — the
+// tier quota when the receiver resolved one, else the static
+// 3.
+export function dispatchCeiling(): number {
+  return resolvedCeiling ?? MAX_DISPATCH_SKILLS;
+}
+
+// isDispatchable: name → is the skill in the resolved menu?
+// Always true when no BOOP_SKILLS_JSON is bound (the static
+// catalog applies).
+export function isDispatchable(name: string): boolean {
+  return resolvedNames === null || resolvedNames.has(name);
+}
+
 export type SkillInfo = {
   description: string;
   effort: number;

@@ -49,12 +49,23 @@ const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", 
 const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.85rem" };
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.85rem" };
 
-type Skill = { id: string; title: string };
+type Skill = {
+  name: string;
+  display_name: string;
+  description: string;
+  tier_min: string;
+  enabled: boolean;
+};
 
 export default function SkillsSettingsPage({ params }: { params: { slug: string } }) {
   const slug = decodeURIComponent(params.slug);
-  const [catalog, setCatalog] = useState<Skill[]>([]);
-  const [enabled, setEnabled] = useState<Set<string>>(new Set());
+  // BOOP-292 D8: the resolved skill list — tier-filtered +
+  // capped, with the ceiling surfaced in the header.
+  const [resolved, setResolved] = useState<Skill[]>([]);
+  const [eligible, setEligible] = useState(0);
+  const [plan, setPlan] = useState("solo");
+  const [quota, setQuota] = useState(0);
+  const [allowList, setAllowList] = useState<string[] | null>(null);
   const [customs, setCustoms] = useState<CustomSkillsDoc>([]);
   const [newName, setNewName] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
@@ -65,10 +76,16 @@ export default function SkillsSettingsPage({ params }: { params: { slug: string 
     let alive = true;
     (async () => {
       try {
-        const [skills, config] = await Promise.all([tenantApi().listSkills(), tenantApi().tenantConfig(slug)]);
+        const [list, config] = await Promise.all([
+          tenantApi().tenantSkills(slug),
+          tenantApi().tenantConfig(slug),
+        ]);
         if (!alive) return;
-        setCatalog(skills.skills);
-        setEnabled(new Set(config.default_skill_set ?? []));
+        setResolved(list.skills ?? []);
+        setEligible(list.eligible_count ?? 0);
+        setPlan(list.plan ?? "solo");
+        setQuota(list.quota ?? 0);
+        setAllowList(config.default_skill_set ?? null);
         if (Array.isArray(config.custom_skills)) setCustoms(config.custom_skills as unknown as CustomSkillsDoc);
       } catch (e) {
         if (alive) setLoadError(e instanceof BoopApiError ? `load failed (${e.status})` : String(e));
@@ -89,15 +106,21 @@ export default function SkillsSettingsPage({ params }: { params: { slug: string 
     }
   }
 
-  async function toggle(id: string) {
-    const next = new Set(enabled);
-    if (next.has(id)) {
-      next.delete(id);
+  // BOOP-292 D8: toggling PATCHes default_skill_set with
+  // skill names. A null allow-list means "the classifier
+  // decides"; the first toggle materializes the full
+  // eligible set minus the toggled one.
+  async function toggle(name: string) {
+    const current = allowList ?? resolved.map((s) => s.name);
+    const next = new Set(current);
+    if (next.has(name)) {
+      next.delete(name);
     } else {
-      next.add(id);
+      next.add(name);
     }
-    setEnabled(next);
-    await patchSkillSet([...next].sort());
+    const nextList = [...next].sort();
+    setAllowList(nextList);
+    await patchSkillSet(nextList);
   }
 
   async function addCustom() {
@@ -129,20 +152,32 @@ export default function SkillsSettingsPage({ params }: { params: { slug: string 
     }
   }
 
+  const activeCount = allowList === null ? resolved.length : allowList.length;
+  const isEnabled = (name: string) =>
+    allowList === null ? true : allowList.includes(name);
+
   return (
     <div style={page}>
       <div>
         <h3 style={{ margin: "0 0 0.25rem" }}>Review skills</h3>
         <p style={{ ...muted, margin: "0 0 0.75rem" }}>
-          The dispatch panel the next runner Job draws from. The catalog is the runner&apos;s mounted set; disabling a
-          skill means the next Job skips that lens entirely.
+          {activeCount} of {eligible} enabled · ceiling {quota} for {plan}. The dispatch panel the next runner Job
+          draws from; a toggled-off skill is skipped entirely. Toggles beyond the ceiling do not dispatch.
         </p>
         {loadError ? <p role="alert">{loadError}</p> : null}
-        <div style={list}>
-          {catalog.map((s) => (
-            <label key={s.id} style={item}>
-              <input type="checkbox" checked={enabled.has(s.id)} onChange={() => void toggle(s.id)} />
-              <span title={s.id}>{s.title}</span>
+        <div style={{ ...list, gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
+          {resolved.map((s) => (
+            <label key={s.name} style={item}>
+              <input type="checkbox" checked={isEnabled(s.name)} onChange={() => void toggle(s.name)} />
+              <span>
+                <strong>{s.display_name}</strong>{" "}
+                {s.tier_min !== "solo" ? (
+                  <span style={{ ...muted, border: "1px solid var(--boop-color-border)", borderRadius: 999, padding: "0 0.4rem" }}>
+                    {s.tier_min}+
+                  </span>
+                ) : null}
+                <div style={muted}>{s.description}</div>
+              </span>
             </label>
           ))}
         </div>

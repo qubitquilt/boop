@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 21
+const currentSchemaVersion = 22
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -739,6 +739,19 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 21: %w", err)
 		}
 		v = 21
+	}
+	// v22 (BOOP-292): the skills table — the catalog moves
+	// from code to the DB (D0's re-scope: seeded from the
+	// generated skill index, not a hand-written fixture) —
+	// plus tier_skill_quotas, the per-tier dispatch ceiling
+	// (3/5/8/12) that turns the pricing ladder into a
+	// feature. Review caps stay with BOOP-210/231; this
+	// table owns only the skills-per-review ceiling.
+	if v < 22 {
+		if err := applyBlock(ctx, db, 22, "migrateV22", migrateV22); err != nil {
+			return fmt.Errorf("migration 22: %w", err)
+		}
+		v = 22
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1783,5 +1796,41 @@ func migrateV21(ctx context.Context, tx *sql.Tx) error {
 	m.exec(`UPDATE tenant_config
 		SET persona_addendum = jsonb_build_object('notes', persona::text)
 		WHERE persona_id IS NULL AND persona IS NOT NULL AND persona <> 'null'::jsonb`)
+	return m.migrationError()
+}
+
+func migrateV22(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v22")
+	m.createTable(`CREATE TABLE IF NOT EXISTS skills (
+			name                TEXT PRIMARY KEY,
+			display_name        TEXT NOT NULL DEFAULT '',
+			description         TEXT NOT NULL DEFAULT '',
+			bucket              TEXT NOT NULL DEFAULT 'pattern',
+			effort              INTEGER NOT NULL DEFAULT 1,
+			file                TEXT NOT NULL DEFAULT '',
+			prompt_template     JSONB NOT NULL,
+			model_default       TEXT NOT NULL DEFAULT '',
+			temperature_default NUMERIC(3,2) NOT NULL DEFAULT 0.2,
+			tier_min            TEXT NOT NULL DEFAULT 'solo',
+			max_concurrency     INTEGER NOT NULL DEFAULT 4,
+			enabled             INTEGER NOT NULL DEFAULT 1,
+			created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_skills_tier_min ON skills(tier_min)`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS tier_skill_quotas (
+			tier                  TEXT PRIMARY KEY,
+			max_skills_per_review INTEGER NOT NULL,
+			description           TEXT NOT NULL DEFAULT ''
+		)`)
+	// The quota ladder the ticket names (292b). ON CONFLICT
+	// DO NOTHING keeps an operator-tuned ceiling across
+	// re-migrations.
+	m.exec(`INSERT INTO tier_skill_quotas (tier, max_skills_per_review, description) VALUES
+			('solo', 3, 'the starter ceiling'),
+			('power_solo', 5, 'the homelab rung'),
+			('team', 8, 'multi-team depth'),
+			('enterprise', 12, 'the full catalog per review')
+		ON CONFLICT (tier) DO NOTHING`)
 	return m.migrationError()
 }

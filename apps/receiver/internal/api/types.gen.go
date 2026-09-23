@@ -135,6 +135,20 @@ const (
 	SessionTenantClaimRoleMember SessionTenantClaimRole = "member"
 )
 
+// Defines values for SkillRecordBucket.
+const (
+	Correctness SkillRecordBucket = "correctness"
+	Pattern     SkillRecordBucket = "pattern"
+)
+
+// Defines values for SkillRecordTierMin.
+const (
+	SkillRecordTierMinEnterprise SkillRecordTierMin = "enterprise"
+	SkillRecordTierMinPowerSolo  SkillRecordTierMin = "power_solo"
+	SkillRecordTierMinSolo       SkillRecordTierMin = "solo"
+	SkillRecordTierMinTeam       SkillRecordTierMin = "team"
+)
+
 // Defines values for TenantConfigField.
 const (
 	TenantConfigFieldAllowedRepos    TenantConfigField = "allowed_repos"
@@ -171,6 +185,14 @@ const (
 	TenantRepoOnboardingStateStale        TenantRepoOnboardingState = "stale"
 )
 
+// Defines values for TierSkillQuotaTier.
+const (
+	TierSkillQuotaTierEnterprise TierSkillQuotaTier = "enterprise"
+	TierSkillQuotaTierPowerSolo  TierSkillQuotaTier = "power_solo"
+	TierSkillQuotaTierSolo       TierSkillQuotaTier = "solo"
+	TierSkillQuotaTierTeam       TierSkillQuotaTier = "team"
+)
+
 // Defines values for TrackedPRReviewStatus.
 const (
 	Failed   TrackedPRReviewStatus = "failed"
@@ -195,12 +217,42 @@ const (
 	PatchPersonaJSONBodyTierMinTeam       PatchPersonaJSONBodyTierMin = "team"
 )
 
+// Defines values for ListAdminSkillsParamsTierMin.
+const (
+	ListAdminSkillsParamsTierMinEnterprise ListAdminSkillsParamsTierMin = "enterprise"
+	ListAdminSkillsParamsTierMinPowerSolo  ListAdminSkillsParamsTierMin = "power_solo"
+	ListAdminSkillsParamsTierMinSolo       ListAdminSkillsParamsTierMin = "solo"
+	ListAdminSkillsParamsTierMinTeam       ListAdminSkillsParamsTierMin = "team"
+)
+
+// Defines values for ListAdminSkillsParamsEnabled.
+const (
+	ListAdminSkillsParamsEnabledFalse ListAdminSkillsParamsEnabled = "false"
+	ListAdminSkillsParamsEnabledTrue  ListAdminSkillsParamsEnabled = "true"
+)
+
+// Defines values for PatchSkillJSONBodyTierMin.
+const (
+	PatchSkillJSONBodyTierMinEnterprise PatchSkillJSONBodyTierMin = "enterprise"
+	PatchSkillJSONBodyTierMinPowerSolo  PatchSkillJSONBodyTierMin = "power_solo"
+	PatchSkillJSONBodyTierMinSolo       PatchSkillJSONBodyTierMin = "solo"
+	PatchSkillJSONBodyTierMinTeam       PatchSkillJSONBodyTierMin = "team"
+)
+
 // Defines values for GetAdminTenantReportParamsDimension.
 const (
 	GetAdminTenantReportParamsDimensionByModel GetAdminTenantReportParamsDimension = "by-model"
 	GetAdminTenantReportParamsDimensionByRepo  GetAdminTenantReportParamsDimension = "by-repo"
 	GetAdminTenantReportParamsDimensionBySkill GetAdminTenantReportParamsDimension = "by-skill"
 	GetAdminTenantReportParamsDimensionByUser  GetAdminTenantReportParamsDimension = "by-user"
+)
+
+// Defines values for PatchTierParamsTier.
+const (
+	Enterprise PatchTierParamsTier = "enterprise"
+	PowerSolo  PatchTierParamsTier = "power_solo"
+	Solo       PatchTierParamsTier = "solo"
+	Team       PatchTierParamsTier = "team"
 )
 
 // Defines values for ListTenantPRsParamsMine.
@@ -237,7 +289,7 @@ const (
 
 // Defines values for StartTenantLoginParamsCli.
 const (
-	N1 StartTenantLoginParamsCli = "1"
+	StartTenantLoginParamsCliN1 StartTenantLoginParamsCli = "1"
 )
 
 // AdminAdminGrantRequest defines model for AdminAdminGrantRequest.
@@ -746,6 +798,30 @@ type Skill struct {
 	Title string `json:"title"`
 }
 
+// SkillRecord defines model for SkillRecord.
+type SkillRecord struct {
+	Bucket             SkillRecordBucket      `json:"bucket"`
+	CreatedAt          time.Time              `json:"created_at"`
+	Description        string                 `json:"description"`
+	DisplayName        string                 `json:"display_name"`
+	Effort             int                    `json:"effort"`
+	Enabled            bool                   `json:"enabled"`
+	File               *string                `json:"file,omitempty"`
+	MaxConcurrency     int                    `json:"max_concurrency"`
+	ModelDefault       *string                `json:"model_default,omitempty"`
+	Name               string                 `json:"name"`
+	PromptTemplate     map[string]interface{} `json:"prompt_template"`
+	TemperatureDefault float32                `json:"temperature_default"`
+	TierMin            SkillRecordTierMin     `json:"tier_min"`
+	UpdatedAt          time.Time              `json:"updated_at"`
+}
+
+// SkillRecordBucket defines model for SkillRecord.Bucket.
+type SkillRecordBucket string
+
+// SkillRecordTierMin defines model for SkillRecord.TierMin.
+type SkillRecordTierMin string
+
 // SkillsResponse defines model for SkillsResponse.
 type SkillsResponse struct {
 	Skills []Skill `json:"skills"`
@@ -974,6 +1050,16 @@ type TenantSummary struct {
 	RepoCount   int        `json:"repo_count"`
 }
 
+// TierSkillQuota defines model for TierSkillQuota.
+type TierSkillQuota struct {
+	Description        string             `json:"description"`
+	MaxSkillsPerReview int                `json:"max_skills_per_review"`
+	Tier               TierSkillQuotaTier `json:"tier"`
+}
+
+// TierSkillQuotaTier defines model for TierSkillQuota.Tier.
+type TierSkillQuotaTier string
+
 // TimeSeriesPoint defines model for TimeSeriesPoint.
 type TimeSeriesPoint struct {
 	ByokPct float32   `json:"byok_pct"`
@@ -1062,6 +1148,31 @@ type PreviewPersonaJSONBody struct {
 	Walkthrough string                  `json:"walkthrough"`
 }
 
+// ListAdminSkillsParams defines parameters for ListAdminSkills.
+type ListAdminSkillsParams struct {
+	TierMin *ListAdminSkillsParamsTierMin `form:"tier_min,omitempty" json:"tier_min,omitempty"`
+	Enabled *ListAdminSkillsParamsEnabled `form:"enabled,omitempty" json:"enabled,omitempty"`
+}
+
+// ListAdminSkillsParamsTierMin defines parameters for ListAdminSkills.
+type ListAdminSkillsParamsTierMin string
+
+// ListAdminSkillsParamsEnabled defines parameters for ListAdminSkills.
+type ListAdminSkillsParamsEnabled string
+
+// PatchSkillJSONBody defines parameters for PatchSkill.
+type PatchSkillJSONBody struct {
+	Enabled            *bool                      `json:"enabled,omitempty"`
+	MaxConcurrency     *int                       `json:"max_concurrency,omitempty"`
+	ModelDefault       *string                    `json:"model_default,omitempty"`
+	PromptTemplate     *map[string]interface{}    `json:"prompt_template,omitempty"`
+	TemperatureDefault *float32                   `json:"temperature_default,omitempty"`
+	TierMin            *PatchSkillJSONBodyTierMin `json:"tier_min,omitempty"`
+}
+
+// PatchSkillJSONBodyTierMin defines parameters for PatchSkill.
+type PatchSkillJSONBodyTierMin string
+
 // ListAdminTenantsParams defines parameters for ListAdminTenants.
 type ListAdminTenantsParams struct {
 	Q      *string `form:"q,omitempty" json:"q,omitempty"`
@@ -1088,6 +1199,14 @@ type ListAdminTenantRunsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// PatchTierJSONBody defines parameters for PatchTier.
+type PatchTierJSONBody struct {
+	MaxSkillsPerReview int `json:"max_skills_per_review"`
+}
+
+// PatchTierParamsTier defines parameters for PatchTier.
+type PatchTierParamsTier string
 
 // ListTenantAuditParams defines parameters for ListTenantAudit.
 type ListTenantAuditParams struct {
@@ -1203,11 +1322,17 @@ type GrantPlatformAdminJSONRequestBody = AdminAdminGrantRequest
 // UpsertAdminFlagJSONRequestBody defines body for UpsertAdminFlag for application/json ContentType.
 type UpsertAdminFlagJSONRequestBody = AdminFlagUpsertRequest
 
+// PatchSkillJSONRequestBody defines body for PatchSkill for application/json ContentType.
+type PatchSkillJSONRequestBody PatchSkillJSONBody
+
 // PatchAdminTenantConfigFieldJSONRequestBody defines body for PatchAdminTenantConfigField for application/json ContentType.
 type PatchAdminTenantConfigFieldJSONRequestBody = AdminOverrideRequest
 
 // OnboardTenantRepoJSONRequestBody defines body for OnboardTenantRepo for application/json ContentType.
 type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
+
+// PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
+type PatchTierJSONRequestBody PatchTierJSONBody
 
 // PatchTenantConfigFieldJSONRequestBody defines body for PatchTenantConfigField for application/json ContentType.
 type PatchTenantConfigFieldJSONRequestBody = FieldDocument

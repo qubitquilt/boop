@@ -276,6 +276,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // the Job-start log line shows.
   personaAddendumJson: string | null;
   personaSlug: string | null;
+  // BOOP-292 D5: the resolved skill set. skillsJson carries
+  // {tenant_id, plan, quota, skills:[...]} — the dispatch
+  // menu the receiver resolved (tier-filtered + capped);
+  // skillQuota is the tier ceiling; skillsTier mirrors the
+  // plan. Null = no BOOP_SKILLS_JSON (the static catalog
+  // applies — the pre-292 shape).
+  skillsJson: string | null;
+  skillQuota: string | null;
+  skillsTier: string | null;
   modelsJson: string | null;
   defaultSkillSetJson: string | null;
   customSkillsJson: string | null;
@@ -497,6 +506,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     personaJson: env.BOOP_PERSONA_JSON || null,
     personaAddendumJson: env.BOOP_PERSONA_ADDENDUM_JSON || null,
     personaSlug: env.BOOP_PERSONA_SLUG || null,
+    skillsJson: env.BOOP_SKILLS_JSON || null,
+    skillQuota: env.BOOP_SKILL_QUOTA || null,
+    skillsTier: env.BOOP_SKILLS_TIER_MIN || null,
     modelsJson: env.BOOP_MODELS_JSON || null,
     defaultSkillSetJson: env.BOOP_DEFAULT_SKILL_SET_JSON || null,
     customSkillsJson: env.BOOP_CUSTOM_SKILLS_JSON || null,
