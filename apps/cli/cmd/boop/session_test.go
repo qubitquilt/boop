@@ -370,6 +370,24 @@ func TestAuthLogin_LoopbackFlow(t *testing.T) {
 	sessPath := filepath.Join(t.TempDir(), "session.json")
 	t.Setenv("BOOP_SESSION_FILE", sessPath)
 
+	// Simulate the browser: the production openBrowser
+	// shells out to `open`/`xdg-open`, which no-ops on CI
+	// (no browser) — the mock receiver's login handler is
+	// then never hit and the CLI would wait out its 5-minute
+	// timeout. The override fetches the login URL directly.
+	origOpener := browserOpener
+	browserOpener = func(target string) error {
+		go func() {
+			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			resp, err := client.Get(target)
+			if err == nil {
+				resp.Body.Close()
+			}
+		}()
+		return nil
+	}
+	t.Cleanup(func() { browserOpener = origOpener })
+
 	var stdout, stderr bytes.Buffer
 	c := &cli{stdout: &stdout, stderr: &stderr}
 	if err := runMain(c, []string{"--json", "auth", "login", "acme"}); err != nil {

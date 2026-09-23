@@ -139,6 +139,10 @@ func (c *cli) cmdAuthLogin(ctx context.Context, args []string) error {
 	// 2. Open the receiver's login with the loopback
 	// context. The receiver checks the CLI allow-list here,
 	// so a revoked client fails before GitHub is involved.
+	// browserOpener is the seam tests use to simulate the
+	// browser: the production value shells out to the
+	// platform launcher, the test override fetches the URL
+	// directly (no real browser exists on CI).
 	loginURL := fmt.Sprintf("%s/auth/tenant/%s/login?%s",
 		cfg.APIURL, url.PathEscape(slug), url.Values{
 			"cli":       {"1"},
@@ -152,7 +156,7 @@ func (c *cli) cmdAuthLogin(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.stdout, "opening %s\n", loginURL)
 		fmt.Fprintf(c.stdout, "if the browser does not open, paste the URL above.\n")
 	}
-	_ = openBrowser(loginURL)
+	_ = browserOpener(loginURL)
 
 	// 3. Wait for the browser to hit the listener.
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
@@ -217,6 +221,9 @@ func randomState() (string, error) {
 	}
 	return hex.EncodeToString(b), nil
 }
+
+// browserOpener is the openBrowser seam (test hook).
+var browserOpener = openBrowser
 
 // openBrowser opens the URL in the default browser. Errors
 // are swallowed — the printed URL is the fallback path, and

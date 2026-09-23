@@ -1446,7 +1446,11 @@ func TestListRetentionSchedule_ComputesCutoff(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("got %d rows, want 1", len(got))
 	}
-	wantDel := started.Add(90 * 24 * time.Hour)
+	// Postgres timestamptz carries microsecond precision (the
+	// SQLite text format carried nanos), so the stored value
+	// loses the sub-microsecond tail. Compare at Postgres
+	// precision.
+	wantDel := started.Add(90 * 24 * time.Hour).Truncate(time.Microsecond)
 	if !got[0].ScheduledDeletion.Equal(wantDel) {
 		t.Errorf("scheduled_deletion = %v, want %v", got[0].ScheduledDeletion, wantDel)
 	}
