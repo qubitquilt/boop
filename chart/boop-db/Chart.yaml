@@ -1,0 +1,6 @@
+apiVersion: v2
+name: boop-db
+description: In-cluster Postgres for the boop receiver (BOOP-290).
+type: application
+version: 0.1.0
+appVersion: "16"

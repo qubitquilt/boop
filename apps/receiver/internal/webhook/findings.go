@@ -7,7 +7,7 @@ package webhook
 // checkJobToken (BOOP-213). The runner POSTs findings at end of
 // run; the receiver also records inbound GitHub reaction
 // webhooks (handler in handler.go). GET endpoints serve
-// the dashboard's per-run detail page and the cross-bot
+// the per-run detail page in the web UIs and the cross-bot
 // comparison view.
 //
 // All endpoints are runner-only on POST (the runner is
@@ -108,7 +108,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 	// Populate the Prometheus counters from this batch.
 	// Per-finding increments happen here (one inc per
 	// finding, posted vs rejected distinguished) so the
-	// dashboard's "kill filter ratio" panel reads from
+	// "kill filter ratio" panel reads from
 	// the /metrics scrape.
 	for _, f := range rows {
 		h.CounterAccess().IncFindingEmitted(f.Lens, f.Severity)
@@ -219,8 +219,9 @@ type reactionRequest struct {
 // matches the other runner endpoints (findings,
 // telemetry, status, stages, heartbeat, lens_telemetry,
 // prior-findings, bot_findings); Rerun is the last
-// remaining checkRunnerToken caller and will move in a
-// follow-up. Today no caller invokes this endpoint from
+// remaining checkRunnerToken caller (BOOP-288 keeps it
+// for the 289e deprecation window; BOOP-241e's cutover
+// removes it). Today no caller invokes this endpoint from
 // outside the cluster, so the migration is
 // forward-looking; the legacy RUNNER_TOKEN env var is
 // already unset in main.go's warning to operators.
@@ -266,13 +267,13 @@ func (h *Handler) RecordReaction(w http.ResponseWriter, r *http.Request) {
 	// caller knows it (the webhook handler does). For
 	// reactions without a tier (top-level summary
 	// reactions), the "unknown" bucket absorbs the
-	// count — fine for /metrics, since the dashboard
+	// count — fine for /metrics, since the rollup
 	// rolls unknown into its "other" line.
 	// Tier is unknown until we look up the finding row;
 	// today's reaction ingest doesn't always pass the tier
 	// (the webhook handler does; tests don't). Reactions
 	// without a tier fall into the "unknown" bucket —
-	// fine for /metrics, since the dashboard rolls unknown
+	// fine for /metrics, since the rollup buckets unknown
 	// into its "other" line.
 	tier := "unknown"
 	if body.FindingPK != nil && *body.FindingPK != 0 {
@@ -379,7 +380,7 @@ func (h *Handler) RecordBotFinding(w http.ResponseWriter, r *http.Request) {
 // CrossBotReconcile handles GET
 // /api/cross-bot/reconcile?pr_sha=...&line_tolerance=...
 // Returns the matched / missed / boop-only rows for the
-// pr_sha. The dashboard's pilot view reads this.
+// pr_sha. The pilot view reads this.
 //
 // Phase 1: file:line ±tolerance matching. Phase 2 adds
 // content-similarity scoring (folded into a future
@@ -400,7 +401,7 @@ func (h *Handler) CrossBotReconcile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	// Summary counts (the dashboard's headline row).
+	// Summary counts (the headline row).
 	var agreement, missed, boopOnly int
 	for _, m := range matches {
 		switch m.Kind {
@@ -429,7 +430,7 @@ func (h *Handler) CrossBotReconcile(w http.ResponseWriter, r *http.Request) {
 
 // KillFilterStats handles GET /api/stats/kill-filter.
 // Returns the per-(lens, severity) kill-filter ratio
-// over the time window (defaults: 30 days). The dashboard's
+// over the time window (defaults: 30 days). The pilot view's
 // "kill filter signal" panel reads this.
 func (h *Handler) KillFilterStats(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
@@ -465,7 +466,7 @@ func (h *Handler) KillFilterStats(w http.ResponseWriter, r *http.Request) {
 
 // FindingsRollup handles GET /api/stats/findings.
 // Returns the per-(lens, severity) reaction counts over
-// the time window (defaults: 30 days). The dashboard's
+// the time window (defaults: 30 days). The pilot view's
 // "By tier" panel reads this. precision@k =
 // positive / (positive + negative); other reaction
 // types are counted but excluded from precision.

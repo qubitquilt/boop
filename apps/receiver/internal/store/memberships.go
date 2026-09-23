@@ -75,7 +75,7 @@ func (s *Store) UpsertMembership(ctx context.Context, m Membership) (Membership,
 		INSERT INTO tenant_memberships (
 			tenant_id, user_id, role, github_login, avatar_url,
 			created_at, last_seen_at
-		) VALUES (?, ?, ?, ?, ?, ?, NULL)
+		) VALUES ($1, $2, $3, $4, $5, $6, NULL)
 		ON CONFLICT(tenant_id, user_id) DO UPDATE SET
 			role         = excluded.role,
 			github_login = excluded.github_login,
@@ -99,7 +99,7 @@ func (s *Store) GetMembership(ctx context.Context, tenantID string, userID int64
 		SELECT tenant_id, user_id, role, github_login,
 			COALESCE(avatar_url, ''), created_at, last_seen_at
 		FROM tenant_memberships
-		WHERE tenant_id = ? AND user_id = ?
+		WHERE tenant_id = $1 AND user_id = $2
 	`, tenantID, userID)
 	var (
 		m        Membership
@@ -142,7 +142,7 @@ func (s *Store) GetMembership(ctx context.Context, tenantID string, userID int64
 func (s *Store) ListMemberships(ctx context.Context, userID int64) ([]Membership, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT tenant_id, user_id FROM tenant_memberships
-		WHERE user_id = ?
+		WHERE user_id = $1
 		ORDER BY tenant_id ASC
 	`, userID)
 	if err != nil {
@@ -182,7 +182,7 @@ func (s *Store) ListMemberships(ctx context.Context, userID int64) ([]Membership
 // that race as an error.
 func (s *Store) RemoveMembership(ctx context.Context, tenantID string, userID int64) error {
 	_, err := s.db.ExecContext(ctx, `
-		DELETE FROM tenant_memberships WHERE tenant_id = ? AND user_id = ?
+		DELETE FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2
 	`, tenantID, userID)
 	if err != nil {
 		return fmt.Errorf("store: remove membership: %w", err)
@@ -203,7 +203,7 @@ func (s *Store) ListTenantMemberIDs(ctx context.Context, tenantID string) ([]int
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT user_id FROM tenant_memberships
-		WHERE tenant_id = ?
+		WHERE tenant_id = $1
 		ORDER BY user_id ASC
 	`, tenantID)
 	if err != nil {
@@ -237,8 +237,8 @@ func (s *Store) ListTenantMemberIDs(ctx context.Context, tenantID string) ([]int
 func (s *Store) TouchMembershipLastSeen(ctx context.Context, tenantID string, userID int64) error {
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE tenant_memberships
-		SET last_seen_at = ?
-		WHERE tenant_id = ? AND user_id = ?
+		SET last_seen_at = $1
+		WHERE tenant_id = $2 AND user_id = $3
 	`, time.Now().UTC().Format(time.RFC3339Nano), tenantID, userID)
 	if err != nil {
 		return fmt.Errorf("store: touch membership last_seen: %w", err)

@@ -194,6 +194,23 @@ export class BoopApiClient {
     return body as components["schemas"]["OnDemandReviewResponse"];
   }
 
+  // BOOP-291: the persona picker's data (tier-filtered).
+  async tenantPersonas(id: string): Promise<operations["listTenantPersonas"]["responses"][200]["content"]["application/json"]> {
+    return (await this.get(`/api/tenants/${encodeURIComponent(id)}/personas`)) as operations["listTenantPersonas"]["responses"][200]["content"]["application/json"];
+  }
+
+  // BOOP-291h: admin persona CRUD + preview.
+  async adminPersonas(): Promise<operations["listPersonas"]["responses"][200]["content"]["application/json"]> {
+    return (await this.get("/api/admin/personas")) as operations["listPersonas"]["responses"][200]["content"]["application/json"];
+  }
+
+  async adminPersonaPreview(
+    id: string,
+    body: { walkthrough: string; diff_summary: string; addendum?: unknown },
+  ): Promise<operations["previewPersona"]["responses"][200]["content"]["application/json"]> {
+    return (await this.post(`/api/admin/personas/${encodeURIComponent(id)}/preview`, body)) as operations["previewPersona"]["responses"][200]["content"]["application/json"];
+  }
+
   async patchTenantConfigField(id: string, field: string, doc: unknown): Promise<components["schemas"]["TenantConfig"]> {
     return (await this.patch(`/api/tenants/${encodeURIComponent(id)}/config/${encodeURIComponent(field)}`, doc)) as components["schemas"]["TenantConfig"];
   }

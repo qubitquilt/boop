@@ -25,16 +25,18 @@ type StoreStats struct {
 	// runs age out (telemetry is deleted via the FK cascade
 	// when the parent run is pruned).
 	Telemetry int64
-	// FileBytes is the on-disk size of the SQLite file. Compare
-	// against the previous /health?deep=1 response to detect a
-	// runaway growth that the retention loop has not caught up
-	// with yet.
+	// FileBytes is pg_database_size(current_database()) —
+	// the Postgres analogue of the old SQLite file stat
+	// (BOOP-290h): "how big is the data". Compare against
+	// the previous /health?deep=1 response to detect a
+	// runaway growth that the retention loop has not caught
+	// up with yet.
 	FileBytes int64
-	// FreelistCount is the number of pages SQLite has on its
-	// freelist. With auto_vacuum=INCREMENTAL, the file does
-	// not shrink until incremental_vacuum runs; a freelist
-	// that grows monotonically indicates the incremental
-	// vacuum is not keeping up.
+	// FreelistCount is n_dead_tup on the runs table — the
+	// closest Postgres analogue of SQLite's freelist (BOOP-290h):
+	// dead tuples autovacuum will reap. A count that grows
+	// monotonically indicates autovacuum is not keeping up
+	// with the retention loop's deletes.
 	FreelistCount int64
 }
 
@@ -66,7 +68,7 @@ func (s *Store) Stats(ctx context.Context) (StoreStats, error) {
 	}
 	read(`SELECT COUNT(*) FROM runs`, &out.Runs)
 	read(`SELECT COUNT(*) FROM telemetry`, &out.Telemetry)
-	read(`PRAGMA freelist_count`, &out.FreelistCount)
-	out.FileBytes = s.fileSize()
+	read(`SELECT COALESCE(n_dead_tup, 0) FROM pg_stat_user_tables WHERE relname = 'runs'`, &out.FreelistCount)
+	read(`SELECT pg_database_size(current_database())`, &out.FileBytes)
 	return out, nil
 }

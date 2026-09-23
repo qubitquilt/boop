@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,20 +23,28 @@ const (
 
 // BackupResult reports the outcome of a single backup pass.
 type BackupResult struct {
-	Path        string
-	Bytes       int64
-	Pruned      int
-	DurationMS  int64
+	Path       string
+	Bytes      int64
+	Pruned     int
+	DurationMS int64
 }
 
-// Backup writes a consistent snapshot of the SQLite database to
-// the named directory and prunes old snapshots, returning the
-// path of the file just written and the number of files
-// pruned. The snapshot is produced via SQLite's `VACUUM INTO`
-// command (single-statement, atomic, no driver-specific code).
+// Backup writes a consistent snapshot of the Postgres
+// database to the named directory and prunes old snapshots,
+// returning the path of the file just written and the number
+// of files pruned. The snapshot is produced via
+// `pg_dump --format=custom` (BOOP-290f) shelled out with
+// os/exec; pgx has no in-process dump equivalent, and the
+// custom format is what pg_restore consumes on the restore
+// path.
+//
+// The DSN travels to pg_dump through PGPASSWORD-free
+// URL form: pg_dump accepts the same postgres:// URL the
+// driver does, so no credential plumbing is needed beyond
+// the env the receiver already has.
 //
 // The directory is created if it does not exist. Filenames are
-// `boop-YYYY-MM-DD.db`; an existing file for the same date is
+// `boop-YYYY-MM-DD.dump`; an existing file for the same date is
 // overwritten (a re-run of the same day's backup is
 // idempotent). `keep` is the number of daily snapshots to
 // retain; the rest are deleted from the directory. keep<=0
@@ -56,19 +65,18 @@ func (s *Store) Backup(ctx context.Context, dir string, keep int) (BackupResult,
 		return res, fmt.Errorf("store: backup mkdir: %w", err)
 	}
 	now := time.Now().UTC()
-	filename := fmt.Sprintf("boop-%s.db", now.Format("2006-01-02"))
+	filename := fmt.Sprintf("boop-%s.dump", now.Format("2006-01-02"))
 	dest := filepath.Join(dir, filename)
 
 	start := time.Now()
-	// VACUUM INTO requires the destination file to not exist;
-	// remove any stale file from a prior failed backup so the
-	// statement does not error out. The new file replaces it
-	// atomically as far as readers are concerned: a concurrent
-	// reader that has already opened dest by inode will keep
-	// reading the old content.
-	_ = os.Remove(dest)
-	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, dest); err != nil {
-		return res, fmt.Errorf("store: vacuum into: %w", err)
+	// pg_dump overwrites an existing destination, so no
+	// stale-file removal is needed (the old VACUUM INTO
+	// required it). The dump runs against the same DSN the
+	// pool uses; --format=custom is the compressed,
+	// pg_restore-native shape.
+	cmd := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--file", dest, s.dsn)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return res, fmt.Errorf("store: pg_dump: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	res.Path = dest
 	res.DurationMS = time.Since(start).Milliseconds()
@@ -108,7 +116,7 @@ func pruneOldBackups(dir string, keep int, now time.Time) (int, error) {
 			continue
 		}
 		name := e.Name()
-		if !strings.HasPrefix(name, "boop-") || !strings.HasSuffix(name, ".db") {
+		if !strings.HasPrefix(name, "boop-") || !strings.HasSuffix(name, ".dump") {
 			continue
 		}
 		backups = append(backups, name)

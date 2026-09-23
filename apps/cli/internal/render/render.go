@@ -54,6 +54,16 @@ func renderHuman(w io.Writer, v any) error {
 		return renderStats(w, tv)
 	case *api.RunWithTelemetry:
 		return renderRunWithTelemetry(w, tv)
+	case *api.MeTenantsResponse:
+		return renderMeTenants(w, tv)
+	case *api.TenantRunsResponse:
+		return renderTenantRuns(w, tv)
+	case *api.TenantRun:
+		return renderTenantRun(w, tv)
+	case *api.PRsResponse:
+		return renderTenantPRs(w, tv)
+	case *api.ReviewFeedback:
+		return renderFeedback(w, tv)
 	default:
 		return fmt.Errorf("render: unsupported type %T", v)
 	}
@@ -408,4 +418,127 @@ func pad(s string, width int) string {
 		return s
 	}
 	return s + strings.Repeat(" ", width-len(s))
+}
+
+// --- BOOP-289 renderers ---
+
+// renderMeTenants lists the user's memberships (289f:
+// `boop tenant list`): one row per tenant with the role.
+func renderMeTenants(w io.Writer, r *api.MeTenantsResponse) error {
+	tab := newTable("TENANT", "ROLE")
+	for _, m := range r.Tenants {
+		id, role := "", ""
+		if m.Id != nil {
+			id = *m.Id
+		}
+		if m.Role != nil {
+			role = string(*m.Role)
+		}
+		if _, err := tab.row(id, role); err != nil {
+			return err
+		}
+	}
+	return tab.flush(w)
+}
+
+// renderTenantRuns lists the tenant's runs (289g:
+// `boop runs list`).
+func renderTenantRuns(w io.Writer, r *api.TenantRunsResponse) error {
+	tab := newTable("RUN", "STARTED", "STATUS", "PR", "MODEL", "TOKENS", "COST")
+	for _, run := range r.Runs {
+		_, err := tab.row(
+			run.Id,
+			shortTime(run.StartedAt.Format(time.RFC3339)),
+			string(run.Status),
+			run.Owner+"/"+run.Repo+"#"+fmt.Sprintf("%d", run.PrNumber),
+			run.Model,
+			fmt.Sprintf("%d tok", run.TotalTokens),
+			fmt.Sprintf("$%.4f", run.CostUsd),
+		)
+		if err != nil {
+			return err
+		}
+	}
+	if err := tab.flush(w); err != nil {
+		return err
+	}
+	if r.NextCursor != nil && *r.NextCursor != "" {
+		fmt.Fprintf(w, "\nnext cursor: %s\n", *r.NextCursor)
+	}
+	return nil
+}
+
+// renderTenantRun shows one run row (the getTenantRun
+// projection: run metadata + inline telemetry fields).
+func renderTenantRun(w io.Writer, run *api.TenantRun) error {
+	if run == nil {
+		return fmt.Errorf("render: run body missing")
+	}
+	fmt.Fprintf(w, "run:      %s\n", run.Id)
+	fmt.Fprintf(w, "pr:       %s/%s#%d (%s)\n", run.Owner, run.Repo, run.PrNumber, shortSHA(run.CommitSha))
+	fmt.Fprintf(w, "status:   %s\n", string(run.Status))
+	fmt.Fprintf(w, "model:    %s\n", run.Model)
+	fmt.Fprintf(w, "started:  %s\n", run.StartedAt.Format("2006-01-02 15:04:05 MST"))
+	if run.EndedAt != nil {
+		fmt.Fprintf(w, "ended:    %s\n", run.EndedAt.Format("2006-01-02 15:04:05 MST"))
+	}
+	if run.DurationMs != nil {
+		fmt.Fprintf(w, "duration: %s\n", humanDuration(int(*run.DurationMs)))
+	}
+	if run.Error != nil && *run.Error != "" {
+		fmt.Fprintf(w, "error:    %s\n", *run.Error)
+	}
+	fmt.Fprintf(w, "tokens:   in %d / out %d / total %d\n", run.InputTokens, run.OutputTokens, run.TotalTokens)
+	fmt.Fprintf(w, "cost:     $%.4f\n", run.CostUsd)
+	return nil
+}
+
+// renderTenantPRs lists the tracked PRs (289g:
+// `boop prs list`).
+func renderTenantPRs(w io.Writer, r *api.PRsResponse) error {
+	tab := newTable("PR", "STATE", "REVIEW", "TITLE")
+	for _, pr := range r.Prs {
+		title := ""
+		if pr.Title != nil {
+			title = *pr.Title
+		}
+		if len(title) > 48 {
+			title = title[:45] + "..."
+		}
+		_, err := tab.row(
+			pr.Owner+"/"+pr.Repo+"#"+fmt.Sprintf("%d", pr.PrNumber),
+			string(pr.State),
+			string(pr.ReviewStatus),
+			title,
+		)
+		if err != nil {
+			return err
+		}
+	}
+	if err := tab.flush(w); err != nil {
+		return err
+	}
+	if r.NextCursor != nil && *r.NextCursor != "" {
+		fmt.Fprintf(w, "\nnext cursor: %s\n", *r.NextCursor)
+	}
+	return nil
+}
+
+// renderFeedback shows the recorded feedback row (289g:
+// `boop feedback post`).
+func renderFeedback(w io.Writer, f *api.ReviewFeedback) error {
+	fmt.Fprintf(w, "feedback recorded: id %s (rating %d, category %s)\n", f.Id, f.Rating, f.Category)
+	return nil
+}
+
+// humanDuration renders milliseconds as a compact string.
+func humanDuration(ms int) string {
+	if ms < 1000 {
+		return fmt.Sprintf("%dms", ms)
+	}
+	sec := ms / 1000
+	if sec < 120 {
+		return fmt.Sprintf("%ds", sec)
+	}
+	return fmt.Sprintf("%dm%02ds", sec/60, sec%60)
 }

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,18 +18,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newTenantPolicyGateFixture seeds a store-backed handler with
 // an acme tenant + its default config row.
 func newTenantPolicyGateFixture(t *testing.T) (*Handler, *store.Store) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "boop.db")
-	st, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+st := storetest.Open(t)
 	ctx := t.Context()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,

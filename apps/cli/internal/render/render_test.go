@@ -79,7 +79,7 @@ func TestRenderRunsList(t *testing.T) {
 		Runs: []boopapi.RunWithTelemetry{{
 			Run: boopapi.Run{
 				ID: "r1", Owner: "octo", Repo: "boop", PRNumber: 7,
-				CommitSHA: "a1b2c3d4e5f67890", Status: boopapi.StatusSucceeded,
+				CommitSHA: "a1b2c3d4e5f67890", Status: boopapi.RunStatusSucceeded,
 				StartedAt:  time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC),
 				DurationMS: &dur,
 			},
@@ -110,7 +110,7 @@ func TestRenderRunWithTelemetryDetail(t *testing.T) {
 		Run: boopapi.Run{
 			ID: "r1", Owner: "octo", Repo: "boop", PRNumber: 1,
 			CommitSHA:    "deadbeefface",
-			Status:       boopapi.StatusFailed,
+			Status:       boopapi.RunStatusFailed,
 			StartedAt:    time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC),
 			Reason:       "pull_request.opened",
 			Error:        "timeout",

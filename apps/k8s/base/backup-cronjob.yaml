@@ -1,5 +1,12 @@
 ---
-# QUB-101: daily backup of the receiver's SQLite store.
+# QUB-101 / BOOP-290f: daily backup of the receiver's store.
+#
+# The store is Postgres since BOOP-290: the receiver's
+# in-process backup loop shells out to
+# `pg_dump --format=custom` (boop-YYYY-MM-DD.dump) and needs
+# no external CronJob. This manifest stays the alternative
+# pattern for clusters where the operator wants a separate
+# Job driving the dump (e.g. S3 via rclone).
 #
 # The receiver's data PVC is ReadWriteOnce, so a separate
 # CronJob cannot mount it directly while the receiver Pod
@@ -29,12 +36,12 @@
 #   Requires a ServiceAccount bound to a Role granting
 #   pods/exec on the receiver's namespace.
 #
-# Variant B — shared /backups volume (RWX only)
-#   The CronJob mounts BOTH the receiver's data PVC (R/O)
-#   and a shared backups PVC, runs sqlite3 .backup, and
-#   prunes. Requires the data PVC to allow ReadOnlyMany
-#   mounts in parallel with the receiver's R/W mount, which
-#   most CSI drivers do not support on RWO PVCs.
+# Variant B — pg_dump sidecar against the boop-db Service
+#   The CronJob runs the postgres:16-alpine image, mounts the
+#   backups PVC (RWX), and writes
+#   `pg_dump --format=custom --file=/backups/$(date +%F).dump`
+#   against the boop-db Service. Needs only network reach to
+#   the database — no data-PVC mount at all.
 
 # --- Variant A worked example (uncomment to enable) ---
 #

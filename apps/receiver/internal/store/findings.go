@@ -26,18 +26,18 @@ import (
 // The natural (run_id, id) UNIQUE key is what the runner
 // uses for replace-at-end-of-run semantics.
 type Finding struct {
-	PK              int64   `json:"pk"`
-	ID              string  `json:"id"`
-	RunID           string  `json:"run_id"`
-	Lens            string  `json:"lens"`
-	Severity        string  `json:"severity"`
-	Path            *string `json:"path,omitempty"`
-	Line            *int    `json:"line,omitempty"`
-	Headline        string  `json:"headline"`
-	Rationale       string  `json:"rationale"`
-	Posted          bool    `json:"posted"`
-	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
-	RejectedReason  *string `json:"rejected_reason,omitempty"`
+	PK              int64     `json:"pk"`
+	ID              string    `json:"id"`
+	RunID           string    `json:"run_id"`
+	Lens            string    `json:"lens"`
+	Severity        string    `json:"severity"`
+	Path            *string   `json:"path,omitempty"`
+	Line            *int      `json:"line,omitempty"`
+	Headline        string    `json:"headline"`
+	Rationale       string    `json:"rationale"`
+	Posted          bool      `json:"posted"`
+	PostedCommentID *int64    `json:"posted_comment_id,omitempty"`
+	RejectedReason  *string   `json:"rejected_reason,omitempty"`
 	RecordedAt      time.Time `json:"recorded_at"`
 }
 
@@ -58,7 +58,7 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM findings WHERE run_id = ?`, runID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM findings WHERE run_id = $1`, runID); err != nil {
 		return fmt.Errorf("store: clear findings: %w", err)
 	}
 	if len(rows) == 0 {
@@ -69,7 +69,7 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			id, run_id, lens, severity,
 			path, line, headline, rationale,
 			posted, posted_comment_id, rejected_reason, recorded_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT(run_id, id) DO UPDATE SET
 			lens = excluded.lens,
 			severity = excluded.severity,
@@ -117,7 +117,7 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 			path, line, headline, rationale,
 			posted, posted_comment_id, rejected_reason, recorded_at
 		FROM findings
-		WHERE run_id = ?
+		WHERE run_id = $1
 		ORDER BY posted DESC,
 			CASE severity
 				WHEN 'blocking'  THEN 0
@@ -197,9 +197,9 @@ func (s *Store) PriorFindingsForPR(
 			f.posted, f.posted_comment_id, f.rejected_reason, f.recorded_at
 		FROM findings f
 		JOIN runs r ON r.id = f.run_id
-		WHERE r.owner = ? AND r.repo = ? AND r.pr_number = ?
+		WHERE r.owner = $1 AND r.repo = $2 AND r.pr_number = $3
 		  AND f.posted = 1
-		  AND r.id != ?
+		  AND r.id != $4
 		ORDER BY r.started_at DESC, f.severity ASC
 	`, owner, repo, prNumber, excludeRunID)
 	if err != nil {
@@ -275,7 +275,7 @@ func (s *Store) KillFilterRatio(ctx context.Context, from, to time.Time) ([]Find
 			COALESCE(SUM(posted), 0) AS posted
 		FROM findings f
 		JOIN runs r ON r.id = f.run_id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $1 AND r.started_at <= $2
 		GROUP BY lens, severity
 		ORDER BY lens ASC, severity ASC
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))

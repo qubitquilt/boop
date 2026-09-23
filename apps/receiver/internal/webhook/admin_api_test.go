@@ -16,13 +16,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newAdminAPIFixture wires a real store + webhook handler
@@ -31,12 +31,16 @@ import (
 // 777 (plain acme member).
 func newAdminAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
+	// BOOP-291: the persona override FKs persona_id, so the
+	// fixture seeds the persona rows.
+	if err := st.SeedPersonas(ctx, map[string][]byte{
+		"direct": []byte(`{"name":"Boop","addendum_slots":{"notes":true}}`),
+	}); err != nil {
+		t.Fatalf("seed personas: %v", err)
+	}
 	for _, tc := range []struct{ id, name string }{
 		{"acme", "Acme Corp"},
 		{"other", "Other Inc"},
@@ -82,7 +86,7 @@ func newAdminAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	if _, err := st.UpsertRun(ctx, store.Run{
 		ID: "boop-acme-boop-2-bbbbbbb", Owner: "acme", Repo: "boop", PRNumber: 2,
 		CommitSHA: "bbbbbbb", BaseRef: "main", ReviewNumber: 1, InstallationID: 1,
-		Status: store.StatusFailed, StartedAt: base.Add(-time.Hour), TenantID: "acme",
+		Status: store.StatusFailed, StartedAt: clampToToday(base.Add(-time.Hour)), TenantID: "acme",
 	}); err != nil {
 		t.Fatalf("seed failed run: %v", err)
 	}
@@ -412,8 +416,9 @@ func TestAdminAPI_ConfigOverride(t *testing.T) {
 		t.Errorf("config tenant = %q, want acme", cfg.TenantID)
 	}
 
-	// Happy path: {doc, override_reason}.
-	good := `{"doc":{"name":"Boop","voice":"operator override","signature":"BOOP"},"override_reason":"emergency restore"}`
+	// Happy path: {doc, override_reason}. BOOP-291: the
+	// persona doc is the combined {persona_id, persona_addendum}.
+	good := `{"doc":{"persona_id":"direct","persona_addendum":{"notes":"operator override"}},"override_reason":"emergency restore"}`
 	code, body = adminAPIPatchConfig(t, srv, pa, "acme", "persona", good)
 	if code != http.StatusOK {
 		t.Fatalf("patch status = %d; body=%s", code, body)
@@ -559,3 +564,4 @@ func adminAPIPatchConfig(t *testing.T, srv *httptest.Server, tok, tenantID, fiel
 	t.Helper()
 	return adminAPIPatch(t, srv, tok, fmt.Sprintf("/api/admin/tenants/%s/config/%s", tenantID, field), body)
 }
+

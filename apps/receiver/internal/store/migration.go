@@ -37,14 +37,23 @@ import (
 // failed applyMigrations surfaces the version that broke
 // without the operator having to read the framework's
 // outer wrap ("migration v3: ...").
+// execer is the subset of *sql.DB / *sql.Tx the builder
+// needs. BOOP-290 (290j) runs every migration block inside
+// one transaction guarded by pg_advisory_xact_lock, so the
+// builder now works against the transaction, not the pool.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 type migration struct {
 	ctx  context.Context
-	db   *sql.DB
+	db   execer
 	name string
 	err  error
 }
 
-func newMigration(ctx context.Context, db *sql.DB, name string) *migration {
+func newMigration(ctx context.Context, db execer, name string) *migration {
 	return &migration{ctx: ctx, db: db, name: name}
 }
 
@@ -94,6 +103,19 @@ func (m *migration) addColumn(table, col, def string) *migration {
 	stmt := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, col, def)
 	if _, err := m.db.ExecContext(m.ctx, stmt); err != nil {
 		m.err = fmt.Errorf("%s alter %s.%s: %w", m.name, table, col, err)
+	}
+	return m
+}
+
+// exec runs a bare statement (backfills, UPDATEs) and wraps
+// any error with the migration's name. Used by migrations
+// that need a data step after a DDL step.
+func (m *migration) exec(stmt string) *migration {
+	if m.err != nil {
+		return m
+	}
+	if _, err := m.db.ExecContext(m.ctx, stmt); err != nil {
+		m.err = fmt.Errorf("%s exec: %w", m.name, err)
 	}
 	return m
 }

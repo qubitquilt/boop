@@ -23,7 +23,7 @@ type validator func(value json.RawMessage) error
 var fieldValidators = map[FieldName]validator{
 	FieldPersona:         validatePersona,
 	FieldModels:          validateModels,
-	FieldDefaultSkillSet:  validateDefaultSkillSet,
+	FieldDefaultSkillSet: validateDefaultSkillSet,
 	FieldBudget:          validateBudget,
 	FieldRunnerImage:     validateRunnerImage,
 	FieldRunnerResources: validateRunnerResources,
@@ -33,11 +33,14 @@ var fieldValidators = map[FieldName]validator{
 	FieldCustomSkills:    validateCustomSkills,
 }
 
-// validatePersona: the Boop voice — name, voice, signature,
-// vocabulary (array of non-empty strings), sample_lines
-// (object). Every key is optional EXCEPT name (the runner
-// keys off it). Extra keys are rejected so a UI typo
-// surfaces immediately.
+// validatePersona: the BOOP-291 combined shape — the tenant
+// picks a persona_id (the platform-authored slug) and layers
+// a persona_addendum on top. The legacy freeform blob
+// (name/voice/signature/vocabulary/sample_lines) retired
+// with the v21 data migration; the internal/persona package
+// owns the addendum's deep validation (caps, slider ranges)
+// — this validator only checks the document's top-level
+// shape so a UI typo surfaces as 422 before the store write.
 func validatePersona(value json.RawMessage) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(value, &m); err != nil {
@@ -46,63 +49,30 @@ func validatePersona(value json.RawMessage) error {
 	if m == nil {
 		return ValidationError{Field: FieldPersona, Message: "object is null"}
 	}
-	if !hasKey(m, "name") {
-		return ValidationError{Field: FieldPersona, Message: "missing required key \"name\""}
-	}
-	var name string
-	if err := json.Unmarshal(m["name"], &name); err != nil || strings.TrimSpace(name) == "" {
-		return ValidationError{Field: FieldPersona, Message: "\"name\" must be a non-empty string"}
-	}
-	allowed := map[string]bool{"name": true, "voice": true, "signature": true, "vocabulary": true, "sample_lines": true}
+	allowed := map[string]bool{"persona_id": true, "persona_addendum": true}
 	for k := range m {
 		if !allowed[k] {
 			return ValidationError{Field: FieldPersona, Message: fmt.Sprintf("unexpected key %q", k)}
 		}
 	}
-	if raw, ok := m["voice"]; ok {
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return ValidationError{Field: FieldPersona, Message: "\"voice\" must be a string"}
+	if raw, ok := m["persona_id"]; ok && string(raw) != "null" {
+		var slug string
+		if err := json.Unmarshal(raw, &slug); err != nil || strings.TrimSpace(slug) == "" {
+			return ValidationError{Field: FieldPersona, Message: "persona_id must be a non-empty string"}
 		}
 	}
-	if raw, ok := m["signature"]; ok {
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return ValidationError{Field: FieldPersona, Message: "\"signature\" must be a string"}
+	if raw, ok := m["persona_addendum"]; ok && string(raw) != "null" {
+		var add map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &add); err != nil {
+			return ValidationError{Field: FieldPersona, Message: "persona_addendum must be an object"}
 		}
-	}
-	if raw, ok := m["vocabulary"]; ok {
-		var arr []any
-		if err := json.Unmarshal(raw, &arr); err != nil {
-			return ValidationError{Field: FieldPersona, Message: "\"vocabulary\" must be an array of strings"}
+		allowedKeys := map[string]bool{
+			"vocabulary_overrides": true, "forbidden_terms": true, "forbidden_behaviors": true,
+			"tone_sliders": true, "naming_conventions": true, "notes": true,
 		}
-		for i, v := range arr {
-			s, ok := v.(string)
-			if !ok || strings.TrimSpace(s) == "" {
-				return ValidationError{Field: FieldPersona, Message: fmt.Sprintf("\"vocabulary[%d]\" must be a non-empty string", i)}
-			}
-		}
-	}
-	if raw, ok := m["sample_lines"]; ok {
-		var sub map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &sub); err != nil {
-			return ValidationError{Field: FieldPersona, Message: "\"sample_lines\" must be an object"}
-		}
-		for k := range sub {
-			switch k {
-			case "tldr_openers", "praise_openers", "closing_emotes":
-				var arr []any
-				if err := json.Unmarshal(sub[k], &arr); err != nil {
-					return ValidationError{Field: FieldPersona, Message: fmt.Sprintf("\"sample_lines.%s\" must be an array of strings", k)}
-				}
-				for i, v := range arr {
-					s, ok := v.(string)
-					if !ok || strings.TrimSpace(s) == "" {
-						return ValidationError{Field: FieldPersona, Message: fmt.Sprintf("\"sample_lines.%s[%d]\" must be a non-empty string", k, i)}
-					}
-				}
-			default:
-				return ValidationError{Field: FieldPersona, Message: fmt.Sprintf("unexpected key \"sample_lines.%s\"", k)}
+		for k := range add {
+			if !allowedKeys[k] {
+				return ValidationError{Field: FieldPersona, Message: fmt.Sprintf("unexpected key %q", "persona_addendum."+k)}
 			}
 		}
 	}

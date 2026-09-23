@@ -399,7 +399,7 @@ func TestTrackedPR_RunPruneSetsAnchorNull(t *testing.T) {
 	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 7, PRReviewReviewed, "boop-acme-boop-7-aaaaaaa"); err != nil {
 		t.Fatalf("mark: %v", err)
 	}
-	if _, err := s.PruneRuns(ctx, 24 * time.Hour); err != nil {
+	if _, err := s.PruneRuns(ctx, 24*time.Hour); err != nil {
 		t.Fatalf("prune: %v", err)
 	}
 	got, err := s.GetTrackedPR(ctx, "acme", "acme", "boop", 7)

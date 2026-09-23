@@ -153,3 +153,22 @@ test("loadConfig: the four inline docs land as raw strings", () => {
   assert.equal(bare.defaultSkillSetJson, null);
   assert.equal(bare.customSkillsJson, null);
 });
+
+test("BOOP-291f: the persona bundle siblings ride the env", () => {
+  const cfg = loadConfig({
+    PR_OWNER: "a", PR_REPO: "b", PR_NUMBER: "1",
+    PR_HEAD_SHA: "s", PR_BASE_REF: "main",
+    BOOP_PERSONA_JSON: '{"name":"Boop"}',
+    BOOP_PERSONA_ADDENDUM_JSON: '{"notes":"deadpan"}',
+    BOOP_PERSONA_SLUG: "lighthearted",
+  } as NodeJS.ProcessEnv);
+  assert.equal(cfg.personaJson, '{"name":"Boop"}');
+  assert.equal(cfg.personaAddendumJson, '{"notes":"deadpan"}');
+  assert.equal(cfg.personaSlug, "lighthearted");
+  const bare = loadConfig({
+    PR_OWNER: "a", PR_REPO: "b", PR_NUMBER: "1",
+    PR_HEAD_SHA: "s", PR_BASE_REF: "main",
+  } as NodeJS.ProcessEnv);
+  assert.equal(bare.personaAddendumJson, null);
+  assert.equal(bare.personaSlug, null);
+});

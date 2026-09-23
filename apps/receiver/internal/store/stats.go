@@ -32,21 +32,21 @@ const (
 // differ from OpenRouter-routed; the dashboard filters BYOK
 // from the all-in rollup).
 type SummaryStats struct {
-	TotalRuns        int64   `json:"total_runs"`
-	SucceededRuns    int64   `json:"succeeded_runs"`
-	FailedRuns       int64   `json:"failed_runs"`
-	RunningRuns      int64   `json:"running_runs"`
-	SuccessRate      float64 `json:"success_rate"`
-	TotalCostUSD     float64 `json:"total_cost_usd"`
-	CostPromptUSD    float64 `json:"cost_prompt_usd"`
+	TotalRuns         int64   `json:"total_runs"`
+	SucceededRuns     int64   `json:"succeeded_runs"`
+	FailedRuns        int64   `json:"failed_runs"`
+	RunningRuns       int64   `json:"running_runs"`
+	SuccessRate       float64 `json:"success_rate"`
+	TotalCostUSD      float64 `json:"total_cost_usd"`
+	CostPromptUSD     float64 `json:"cost_prompt_usd"`
 	CostCompletionUSD float64 `json:"cost_completion_usd"`
-	TotalTokens      int64   `json:"total_tokens"`
-	AvgDurationMS    int64   `json:"avg_duration_ms"`
-	P50DurationMS    int64   `json:"p50_duration_ms"`
-	P95DurationMS    int64   `json:"p95_duration_ms"`
-	BYOKRuns         int64   `json:"byok_runs"`
-	UniqueRepos      int64   `json:"unique_repos"`
-	UniqueInstalls   int64   `json:"unique_installs"`
+	TotalTokens       int64   `json:"total_tokens"`
+	AvgDurationMS     int64   `json:"avg_duration_ms"`
+	P50DurationMS     int64   `json:"p50_duration_ms"`
+	P95DurationMS     int64   `json:"p95_duration_ms"`
+	BYOKRuns          int64   `json:"byok_runs"`
+	UniqueRepos       int64   `json:"unique_repos"`
+	UniqueInstalls    int64   `json:"unique_installs"`
 }
 
 // BucketPoint is one bar on the time-series chart.
@@ -56,16 +56,16 @@ type SummaryStats struct {
 // cost + tokens. The dashboard renders the split as a stacked
 // bar; the BYOK count feeds the "BYOK vs routed" trend line.
 type BucketPoint struct {
-	BucketStart      time.Time `json:"bucket_start"`
-	Runs             int64     `json:"runs"`
-	Succeeded        int64     `json:"succeeded"`
-	Failed           int64     `json:"failed"`
-	CostUSD          float64   `json:"cost_usd"`
-	CostPromptUSD    float64   `json:"cost_prompt_usd"`
-	CostCompletionUSD float64 `json:"cost_completion_usd"`
-	InputTokens      int64     `json:"input_tokens"`
-	OutputTokens     int64     `json:"output_tokens"`
-	BYOKRuns         int64     `json:"byok_runs"`
+	BucketStart       time.Time `json:"bucket_start"`
+	Runs              int64     `json:"runs"`
+	Succeeded         int64     `json:"succeeded"`
+	Failed            int64     `json:"failed"`
+	CostUSD           float64   `json:"cost_usd"`
+	CostPromptUSD     float64   `json:"cost_prompt_usd"`
+	CostCompletionUSD float64   `json:"cost_completion_usd"`
+	InputTokens       int64     `json:"input_tokens"`
+	OutputTokens      int64     `json:"output_tokens"`
+	BYOKRuns          int64     `json:"byok_runs"`
 }
 
 // GroupBy selects the dimension for per-bucket aggregation. The
@@ -104,7 +104,7 @@ func (s *Store) Summary(ctx context.Context, from, to time.Time) (SummaryStats, 
 			COALESCE(CAST(SUM(CASE WHEN status = 'succeeded' AND duration_ms IS NOT NULL THEN duration_ms ELSE 0 END) AS REAL) /
 			         NULLIF(SUM(CASE WHEN status = 'succeeded' AND duration_ms IS NOT NULL THEN 1 ELSE 0 END), 0), 0)
 		FROM runs
-		WHERE started_at >= ? AND started_at <= ?
+		WHERE started_at >= $1 AND started_at <= $2
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(
 		&out.TotalRuns, &out.SucceededRuns, &out.FailedRuns, &out.RunningRuns, &out.AvgDurationMS,
 	)
@@ -123,7 +123,7 @@ func (s *Store) Summary(ctx context.Context, from, to time.Time) (SummaryStats, 
 	// load profile.
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT duration_ms FROM runs
-		WHERE started_at >= ? AND started_at <= ?
+		WHERE started_at >= $1 AND started_at <= $2
 		  AND status = 'succeeded' AND duration_ms IS NOT NULL
 		ORDER BY duration_ms
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
@@ -168,13 +168,13 @@ func (s *Store) Summary(ctx context.Context, from, to time.Time) (SummaryStats, 
 	// "X repos reviewed this month".
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(DISTINCT owner || '/' || repo) FROM runs
-		WHERE started_at >= ? AND started_at <= ?
+		WHERE started_at >= $1 AND started_at <= $2
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&out.UniqueRepos); err != nil {
 		return SummaryStats{}, fmt.Errorf("store: unique repos: %w", err)
 	}
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(DISTINCT installation_id) FROM runs
-		WHERE started_at >= ? AND started_at <= ?
+		WHERE started_at >= $1 AND started_at <= $2
 		  AND installation_id IS NOT NULL
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&out.UniqueInstalls); err != nil {
 		return SummaryStats{}, fmt.Errorf("store: unique installs: %w", err)
@@ -192,11 +192,11 @@ func (s *Store) Summary(ctx context.Context, from, to time.Time) (SummaryStats, 
 // `cost_usd` sum stays the same — the split is additive.
 func (s *Store) sumCostAndTokens(ctx context.Context, from, to time.Time) (float64, float64, float64, int64, int64, error) {
 	var (
-		cost              sql.NullFloat64
-		promptCost        sql.NullFloat64
-		completionCost    sql.NullFloat64
-		tokens            sql.NullInt64
-		byok              sql.NullInt64
+		cost           sql.NullFloat64
+		promptCost     sql.NullFloat64
+		completionCost sql.NullFloat64
+		tokens         sql.NullInt64
+		byok           sql.NullInt64
 	)
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
@@ -207,7 +207,7 @@ func (s *Store) sumCostAndTokens(ctx context.Context, from, to time.Time) (float
 			COALESCE(SUM(CASE WHEN t.is_byok = 1 THEN 1 ELSE 0 END), 0)
 		FROM telemetry t
 		JOIN runs r ON r.id = t.run_id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $1 AND r.started_at <= $2
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&cost, &promptCost, &completionCost, &tokens, &byok)
 	if err != nil {
 		return 0, 0, 0, 0, 0, fmt.Errorf("store: cost+tokens: %w", err)
@@ -231,7 +231,7 @@ func (s *Store) BucketSeries(ctx context.Context, from, to time.Time, bucket Sta
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
-			strftime(?, r.started_at) AS bucket,
+			to_char(r.started_at AT TIME ZONE 'UTC', $1::text) AS bucket,
 			COUNT(r.id),
 			COALESCE(SUM(CASE WHEN r.status = 'succeeded' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN r.status = 'failed'    THEN 1 ELSE 0 END), 0),
@@ -243,7 +243,7 @@ func (s *Store) BucketSeries(ctx context.Context, from, to time.Time, bucket Sta
 			COALESCE(SUM(CASE WHEN t.is_byok = 1 THEN 1 ELSE 0 END), 0)
 		FROM runs r
 		LEFT JOIN telemetry t ON t.run_id = r.id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $2 AND r.started_at <= $3
 		GROUP BY bucket
 		ORDER BY bucket
 	`, format, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
@@ -293,14 +293,14 @@ func (s *Store) GroupedBucketSeries(ctx context.Context, from, to time.Time, buc
 
 	q := fmt.Sprintf(`
 		SELECT
-			strftime(?, r.started_at) AS bucket,
+			to_char(r.started_at AT TIME ZONE 'UTC', $1::text) AS bucket,
 			COALESCE(%s, '(unknown)') AS key,
 			COUNT(r.id),
 			COALESCE(SUM(t.cost_usd), 0),
 			COALESCE(SUM(t.input_tokens + t.output_tokens + t.reasoning_tokens + t.cache_read_tokens + t.cache_write_tokens), 0)
 		FROM runs r
 		LEFT JOIN telemetry t ON t.run_id = r.id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $2 AND r.started_at <= $3
 		GROUP BY bucket, key
 		ORDER BY bucket, key
 	`, keyExpr)
@@ -346,17 +346,17 @@ func (s *Store) GroupedBucketSeries(ctx context.Context, from, to time.Time, buc
 // count lets the operator see which repos are routed via
 // cluster-supplied provider keys.
 type RepoRollup struct {
-	Owner           string    `json:"owner"`
-	Repo            string    `json:"repo"`
-	Runs            int64     `json:"runs"`
-	Succeeded       int64     `json:"succeeded"`
-	Failed          int64     `json:"failed"`
-	SuccessRate     float64   `json:"success_rate"`
-	TotalCostUSD    float64   `json:"total_cost_usd"`
-	CostPromptUSD   float64   `json:"cost_prompt_usd"`
-	CostCompletionUSD float64 `json:"cost_completion_usd"`
-	BYOKRuns        int64     `json:"byok_runs"`
-	LastRunAt       time.Time `json:"last_run_at"`
+	Owner             string    `json:"owner"`
+	Repo              string    `json:"repo"`
+	Runs              int64     `json:"runs"`
+	Succeeded         int64     `json:"succeeded"`
+	Failed            int64     `json:"failed"`
+	SuccessRate       float64   `json:"success_rate"`
+	TotalCostUSD      float64   `json:"total_cost_usd"`
+	CostPromptUSD     float64   `json:"cost_prompt_usd"`
+	CostCompletionUSD float64   `json:"cost_completion_usd"`
+	BYOKRuns          int64     `json:"byok_runs"`
+	LastRunAt         time.Time `json:"last_run_at"`
 }
 
 // PerRepo returns one RepoRollup per repo, ordered by total runs
@@ -380,10 +380,10 @@ func (s *Store) PerRepo(ctx context.Context, from, to time.Time, limit int) ([]R
 			MAX(r.started_at)
 		FROM runs r
 		LEFT JOIN telemetry t ON t.run_id = r.id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $1 AND r.started_at <= $2
 		GROUP BY r.owner, r.repo
 		ORDER BY COUNT(r.id) DESC, COALESCE(SUM(t.cost_usd), 0) DESC
-		LIMIT ?
+		LIMIT $3
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano), limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: per repo: %w", err)
@@ -421,14 +421,14 @@ func (s *Store) PerRepo(ctx context.Context, from, to time.Time, limit int) ([]R
 // single-model dashboard view can answer "is this model
 // cheap on input or expensive on reasoning?".
 type ModelRollup struct {
-	Model           string  `json:"model"`
-	Runs            int64   `json:"runs"`
-	TotalCostUSD    float64 `json:"total_cost_usd"`
-	CostPromptUSD   float64 `json:"cost_prompt_usd"`
+	Model             string  `json:"model"`
+	Runs              int64   `json:"runs"`
+	TotalCostUSD      float64 `json:"total_cost_usd"`
+	CostPromptUSD     float64 `json:"cost_prompt_usd"`
 	CostCompletionUSD float64 `json:"cost_completion_usd"`
-	InputTokens     int64   `json:"input_tokens"`
-	OutputTokens    int64   `json:"output_tokens"`
-	BYOKRuns        int64   `json:"byok_runs"`
+	InputTokens       int64   `json:"input_tokens"`
+	OutputTokens      int64   `json:"output_tokens"`
+	BYOKRuns          int64   `json:"byok_runs"`
 }
 
 // PerModel returns the per-model rollup. Pulled from the
@@ -447,7 +447,7 @@ func (s *Store) PerModel(ctx context.Context, from, to time.Time) ([]ModelRollup
 			COALESCE(SUM(CASE WHEN t.is_byok = 1 THEN 1 ELSE 0 END), 0)
 		FROM telemetry t
 		JOIN runs r ON r.id = t.run_id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $1 AND r.started_at <= $2
 		GROUP BY t.model
 		ORDER BY SUM(t.cost_usd) DESC
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
@@ -484,14 +484,20 @@ func (s *Store) PerModel(ctx context.Context, from, to time.Time) ([]ModelRollup
 //	     for the dashboard's purpose; full ISO week is not
 //	     supported by SQLite and rolling our own is not worth
 //	     the test surface).
+//
+// bucketFormat returns the to_char pattern (BOOP-290h:
+// SQLite's strftime is gone) whose output matches
+// bucketFormatForParse exactly — hour buckets render as
+// "<date>T<hour>:00:00Z", day buckets as "<date>T00:00:00Z",
+// weeks as "YYYY-W<IW>".
 func bucketFormat(b StatsBucket) (string, error) {
 	switch b {
 	case BucketHour:
-		return "%Y-%m-%dT%H:00:00Z", nil
+		return `YYYY-MM-DD"T"HH24:00:00"Z"`, nil
 	case BucketDay:
-		return "%Y-%m-%dT00:00:00Z", nil
+		return `YYYY-MM-DD"T"00:00:00"Z"`, nil
 	case BucketWeek:
-		return "%Y-W%W", nil
+		return `YYYY-"W"IW`, nil
 	}
 	return "", fmt.Errorf("store: unknown bucket %q", b)
 }

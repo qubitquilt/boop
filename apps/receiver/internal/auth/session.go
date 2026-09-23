@@ -180,6 +180,12 @@ func (m *SessionManager) isPlatformAdmin(userID int64) bool {
 // SetNow replaces the clock. Test-only.
 func (m *SessionManager) SetNow(f func() time.Time) { m.now = f }
 
+// Now exposes the manager's clock so mint-site code (the
+// CLI flow's expires_at, BOOP-289) derives the expiry from
+// the same source the signature used. Tests that swap the
+// clock via SetNow get consistent values here too.
+func (m *SessionManager) Now() time.Time { return m.now() }
+
 // Mint issues a 24h HS256 JWT for the given tenant + user
 // pair with the given membership role. The install handler
 // (BOOP-241) and the OAuth callback (BOOP-250) both mint

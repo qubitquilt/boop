@@ -137,4 +137,3 @@ func TestPlatformAdmin_MigrationV16_TableExists(t *testing.T) {
 		t.Fatalf("fresh-store insert failed: %v", err)
 	}
 }
-

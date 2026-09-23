@@ -68,6 +68,14 @@ type Client struct {
 	token      string
 	http       *http.Client
 	maxRetries int
+	// sessionJWT is the BOOP-289 session cookie value
+	// (boop_session). Empty means the client is in legacy
+	// token mode; the session methods refuse to run.
+	sessionJWT string
+	// refresh is the auto-refresh callback fired once on a
+	// 401 by the session surface (BOOP-289j). It re-issues
+	// the JWT via POST /auth/tenant/<slug>/refresh.
+	refresh func(ctx context.Context) (string, error)
 	// retryPOSTPrefixes holds path prefixes for which POST requests
 	// are retried on 5xx (same as GET retry behaviour). Only
 	// idempotent POST endpoints should be added here — rerun is

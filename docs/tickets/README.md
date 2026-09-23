@@ -324,11 +324,11 @@ BOOP-284★ web-tenant: settings (repos, members, audit)
 BOOP-285★ web-tenant: reports + prs + billing
 BOOP-286★ web-admin: tenant detail
 BOOP-287★ web-admin: metrics + audit + billing + settings
-BOOP-288  receiver: remove old Go-rendered dashboard
-BOOP-289  cli: multi-tenancy refactor (OAuth + tenant + role-based commands)
-BOOP-290  store: Postgres migration (drop SQLite; Postgres in dev + prod)
-BOOP-291  store: personas table + three seeded personas + tenant addendum
-BOOP-292  store: experts table + dynamic registry + tier gating
+BOOP-288★ receiver: remove old Go-rendered dashboard
+BOOP-289★ cli: multi-tenancy refactor (OAuth + tenant + role-based commands)
+BOOP-290★ store: Postgres migration (drop SQLite; Postgres in dev + prod)
+BOOP-291★ store: personas table + three seeded personas + tenant addendum
+BOOP-292★ store: skills table + dynamic registry + tier gating
 ```
 
 Landed out-of-stack (audit-driven waves, outside the
@@ -458,6 +458,19 @@ and artifacts block landed. Suggested order: 331 → 330 → 333 →
   to stay visually separate from the work that ships.
   Audit-driven 300+ tickets land out-of-stack when ready
   (306→316 landed; the rest are still future).
+
+## Stack complete (BOOP-292, terminal)
+
+BOOP-200 → BOOP-292 is LANDED: the multi-tenant
+implementation stack is complete. The runner is
+production-grade (tokens, leases, artifacts, priority
+tiers), the platform serves outside users (per-tenant
+routing, App onboarding, OAuth/RBAC, pricing), the Next.js
+UIs replaced the Go dashboard, the CLI runs on session
+auth, the store is Postgres, and personas + skill ceilings
+turn the pricing ladder into a feature. Post-stack work
+(the `/webhook/legacy` cutover, BOOP-241e) and the
+audit-driven 300+ wave continue out-of-stack.
 
 ## Phases (cross-reference)
 

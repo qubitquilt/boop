@@ -42,30 +42,30 @@ var ErrUnknownRun = errors.New("store: unknown run")
 // fill missing values for a partial payload (pre-QUB-105 runner
 // posting against a v6 schema still lands a usable row).
 type Telemetry struct {
-	RunID                 string    `json:"run_id"`
-	Model                 string    `json:"model"`
-	Provider              string    `json:"provider,omitempty"`
-	InputTokens           int64     `json:"input_tokens"`
-	OutputTokens          int64     `json:"output_tokens"`
-	TotalTokens           int64     `json:"total_tokens"`
-	ReasoningTokens       int64     `json:"reasoning_tokens"`
-	CacheReadTokens       int64     `json:"cache_read_tokens"`
-	CacheWriteTokens      int64     `json:"cache_write_tokens"`
-	CostUSD               float64   `json:"cost_usd"`
-	CostPromptUSD         float64   `json:"cost_prompt_usd"`
-	CostCompletionUSD     float64   `json:"cost_completion_usd"`
-	CostUpstreamUSD       float64   `json:"cost_upstream_usd"`
-	IsByok                bool      `json:"is_byok"`
-	ServerToolCallsExec   int64     `json:"server_tool_calls_executed"`
-	ServerToolCallsReq    int64     `json:"server_tool_calls_requested"`
-	RequestID             *string   `json:"request_id,omitempty"`
-	DurationMS            *int64    `json:"duration_ms,omitempty"`
-	StepCount             int       `json:"step_count"`
-	RecordedAt            time.Time `json:"recorded_at"`
-	Error                 *string   `json:"error,omitempty"`
-	ErrorStatusCode       *int64    `json:"error_status_code,omitempty"`
-	ErrorContentType      *string   `json:"error_content_type,omitempty"`
-	ErrorBody             *string   `json:"error_body,omitempty"`
+	RunID               string    `json:"run_id"`
+	Model               string    `json:"model"`
+	Provider            string    `json:"provider,omitempty"`
+	InputTokens         int64     `json:"input_tokens"`
+	OutputTokens        int64     `json:"output_tokens"`
+	TotalTokens         int64     `json:"total_tokens"`
+	ReasoningTokens     int64     `json:"reasoning_tokens"`
+	CacheReadTokens     int64     `json:"cache_read_tokens"`
+	CacheWriteTokens    int64     `json:"cache_write_tokens"`
+	CostUSD             float64   `json:"cost_usd"`
+	CostPromptUSD       float64   `json:"cost_prompt_usd"`
+	CostCompletionUSD   float64   `json:"cost_completion_usd"`
+	CostUpstreamUSD     float64   `json:"cost_upstream_usd"`
+	IsByok              bool      `json:"is_byok"`
+	ServerToolCallsExec int64     `json:"server_tool_calls_executed"`
+	ServerToolCallsReq  int64     `json:"server_tool_calls_requested"`
+	RequestID           *string   `json:"request_id,omitempty"`
+	DurationMS          *int64    `json:"duration_ms,omitempty"`
+	StepCount           int       `json:"step_count"`
+	RecordedAt          time.Time `json:"recorded_at"`
+	Error               *string   `json:"error,omitempty"`
+	ErrorStatusCode     *int64    `json:"error_status_code,omitempty"`
+	ErrorContentType    *string   `json:"error_content_type,omitempty"`
+	ErrorBody           *string   `json:"error_body,omitempty"`
 }
 
 // RecordTelemetry inserts or replaces the telemetry row for a run.
@@ -107,7 +107,7 @@ func (s *Store) RecordTelemetry(ctx context.Context, t Telemetry) error {
 	// indexed point-lookup; it is the common case once the
 	// receiver's UpsertRun has landed.
 	var exists int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM runs WHERE id = ?`, t.RunID).Scan(&exists)
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM runs WHERE id = $1`, t.RunID).Scan(&exists)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("store: telemetry for run %q: %w", t.RunID, ErrUnknownRun)
@@ -116,7 +116,7 @@ func (s *Store) RecordTelemetry(ctx context.Context, t Telemetry) error {
 	}
 
 	if _, err := s.db.ExecContext(ctx, `
-		INSERT OR REPLACE INTO telemetry (
+		INSERT INTO telemetry (
 			run_id, model, provider,
 			input_tokens, output_tokens, total_tokens,
 			reasoning_tokens, cache_read_tokens, cache_write_tokens,
@@ -125,7 +125,31 @@ func (s *Store) RecordTelemetry(ctx context.Context, t Telemetry) error {
 			request_id, duration_ms,
 			step_count, recorded_at,
 			error, error_status_code, error_content_type, error_body
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+		ON CONFLICT (run_id) DO UPDATE SET
+			model = excluded.model,
+			provider = excluded.provider,
+			input_tokens = excluded.input_tokens,
+			output_tokens = excluded.output_tokens,
+			total_tokens = excluded.total_tokens,
+			reasoning_tokens = excluded.reasoning_tokens,
+			cache_read_tokens = excluded.cache_read_tokens,
+			cache_write_tokens = excluded.cache_write_tokens,
+			cost_usd = excluded.cost_usd,
+			cost_prompt_usd = excluded.cost_prompt_usd,
+			cost_completion_usd = excluded.cost_completion_usd,
+			cost_upstream_usd = excluded.cost_upstream_usd,
+			is_byok = excluded.is_byok,
+			server_tool_calls_executed = excluded.server_tool_calls_executed,
+			server_tool_calls_requested = excluded.server_tool_calls_requested,
+			request_id = excluded.request_id,
+			duration_ms = excluded.duration_ms,
+			step_count = excluded.step_count,
+			recorded_at = excluded.recorded_at,
+			error = excluded.error,
+			error_status_code = excluded.error_status_code,
+			error_content_type = excluded.error_content_type,
+			error_body = excluded.error_body
 	`,
 		t.RunID, t.Model, t.Provider,
 		t.InputTokens, t.OutputTokens, t.TotalTokens,
@@ -154,7 +178,7 @@ func (s *Store) GetTelemetry(ctx context.Context, runID string) (Telemetry, erro
 			request_id, duration_ms,
 			step_count, recorded_at,
 			error, error_status_code, error_content_type, error_body
-		FROM telemetry WHERE run_id = ?
+		FROM telemetry WHERE run_id = $1
 	`, runID)
 	var (
 		t            Telemetry
@@ -221,7 +245,7 @@ func (s *Store) TotalCost(ctx context.Context, from, to time.Time) (float64, err
 		SELECT SUM(t.cost_usd)
 		FROM telemetry t
 		JOIN runs r ON r.id = t.run_id
-		WHERE r.started_at >= ? AND r.started_at <= ?
+		WHERE r.started_at >= $1 AND r.started_at <= $2
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&v)
 	if err != nil {
 		return 0, fmt.Errorf("store: total cost: %w", err)

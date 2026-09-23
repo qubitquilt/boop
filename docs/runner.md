@@ -140,6 +140,14 @@ apps/runner/
 │       ├── persona_inline.ts       # persona rendering for the narrator prompt
 │       ├── checklist.ts            # status-comment checklist rows (monotonic merge)
 │       ├── dashboard.ts            # postTelemetry, postStage, postFindings, startHeartbeat — data-layer hooks
+│       │                           # BOOP-292e: BOOP_SKILLS_JSON (the receiver-resolved dispatch menu),
+│       │                           # BOOP_SKILL_QUOTA (tier ceiling), BOOP_SKILLS_TIER_MIN (plan).
+│       │                           # registry.ts binds them at boot; selectSkills caps + filters
+│       │                           # against them. Absent env = the static catalog (pre-292 shape).
+│       │                           # BOOP-291f: persona env — BOOP_PERSONA_JSON (resolved),
+│       │                           # BOOP_PERSONA_ADDENDUM_JSON (logged, `persona=<slug>
+│       │                           # addendum.size=<bytes>` at Job start), BOOP_PERSONA_SLUG.
+│       │                           # hard_rules render as the non-negotiable <hard_rules> block.
 │       ├── streams.ts              # BOOP-315 per-stage stream sinks (JSONL + summary.md + meta.json)
 │       ├── tools.ts                # agent tool set (run_command, read_file, git_diff) + env guards (zod)
 │       ├── rtk.ts                  # rtk adapter (QUB-85) — readFile with rtk + raw fallback

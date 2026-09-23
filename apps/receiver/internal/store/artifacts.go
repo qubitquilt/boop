@@ -64,7 +64,7 @@ func (s *Store) RecordArtifact(ctx context.Context, a Artifact) error {
 			run_id, kind, s3_key,
 			size_bytes, sha256,
 			created_at, uploaded_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT(run_id, kind, s3_key) DO UPDATE SET
 			size_bytes  = excluded.size_bytes,
 			sha256      = excluded.sha256,
@@ -89,7 +89,7 @@ func (s *Store) ListArtifacts(ctx context.Context, runID string) ([]Artifact, er
 			size_bytes, sha256,
 			uploaded_at, created_at
 		FROM artifacts
-		WHERE run_id = ?
+		WHERE run_id = $1
 		ORDER BY kind ASC, created_at ASC
 	`, runID)
 	if err != nil {

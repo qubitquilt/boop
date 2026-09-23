@@ -41,7 +41,7 @@ type ReviewsResponse struct {
 
 // reviewGrouping windows control how long a completed Job is kept in
 // "recent" or "failed" before it ages out of the response. Tuned to be
-// long enough for a human watching the dashboard but short enough that
+// long enough for a human watching the run but short enough that
 // stale runs do not crowd the view.
 const (
 	recentWindow = 24 * time.Hour
@@ -53,7 +53,7 @@ const (
 // and writes the result as JSON.
 //
 // The K8s API call is the only external dependency; a transient failure
-// produces a 503 so the dashboard can retry. Non-boop Jobs in the
+// produces a 503 so the caller can retry. Non-boop Jobs in the
 // namespace are filtered out at the API call via label selector.
 func (h *Handler) ListReviews(w http.ResponseWriter, r *http.Request) {
 	jobs, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).List(r.Context(), metav1.ListOptions{
@@ -101,7 +101,7 @@ func collectReviews(jobs []batchv1.Job, now time.Time) ReviewsResponse {
 //	failed  — has a Failed condition, or Status.Failed > 0, and the run
 //	          started within failedWindow. (Active failures that have
 //	          not yet produced a Completed condition are bucketed as
-//	          "active" so the dashboard shows them as in-progress, not
+//	          "active" so the run list shows them as in-progress, not
 //	          silently dropped.)
 func classifyJob(job *batchv1.Job, now time.Time) string {
 	st := job.Status
@@ -186,7 +186,7 @@ func reviewFromJob(job *batchv1.Job) Review {
 	return r
 }
 
-// humanStatus is the label shown on the dashboard. It favors K8s'
+// humanStatus is the label shown in the run list. It favors K8s'
 // coarse state ("Running", "Complete", "Failed") over counts so a Job
 // with Succeeded=1 and Active=1 (terminating pods) reads naturally.
 func humanStatus(job *batchv1.Job) string {

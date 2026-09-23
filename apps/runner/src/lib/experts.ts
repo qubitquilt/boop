@@ -51,6 +51,8 @@ import {
   SKILL_NAMES,
   skillFile,
   MAX_DISPATCH_SKILLS,
+  dispatchCeiling,
+  isDispatchable,
   SHARED_CONTRACT_MOUNT,
 } from "./experts/registry.ts";
 import { defaultRankedForType } from "./classify.ts";
@@ -75,11 +77,15 @@ import type {
 // Selection is capped at 3 to bound cost and keep each skill's
 // findings reconcilable against the others.
 export function selectSkills(ranked: string[]): string[] {
+  // BOOP-292 D5: the ceiling is the tier quota when the
+  // receiver resolved one; MAX_DISPATCH_SKILLS otherwise.
+  const ceiling = dispatchCeiling();
   const seen = new Set<string>();
   const panel: string[] = [];
   for (const name of ranked || []) {
-    if (panel.length >= MAX_DISPATCH_SKILLS) break;
+    if (panel.length >= ceiling) break;
     if (!name || seen.has(name)) continue;
+    if (!isDispatchable(name)) continue;
     panel.push(name);
     seen.add(name);
   }
@@ -199,7 +205,10 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
 //      the ranked list is missing or empty.
 // Both paths filter to skills that exist in the registry.
 export function pickExperts(classification: Classification | null | undefined): string[] {
-  const known = (name: string) => Boolean(SKILLS[name]);
+  // BOOP-292 D5: "known" is now two gates — the registry
+  // (does a file exist?) and the resolved set (did the
+  // receiver's tier-filtered resolution include it?).
+  const known = (name: string) => Boolean(SKILLS[name]) && isDispatchable(name);
   const ranked = classification?.ranked;
   if (Array.isArray(ranked) && ranked.length > 0) {
     const knownRanked = ranked.filter(known);

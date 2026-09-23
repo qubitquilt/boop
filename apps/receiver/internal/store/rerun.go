@@ -97,7 +97,7 @@ var rerunSuffix = regexp.MustCompile(`-r(\d+)$`)
 func (s *Store) CountRerunJobsForSHA(ctx context.Context, owner, repo string, pr int, sha7 string) (int, error) {
 	prefix := BuildJobName(owner, repo, pr, sha7) + "-r"
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id FROM runs WHERE id LIKE ? || '%' AND id LIKE '%-r%'
+		SELECT id FROM runs WHERE id LIKE $1 || '%' AND id LIKE '%-r%'
 	`, prefix)
 	if err != nil {
 		return 0, fmt.Errorf("store: count reruns: %w", err)
@@ -166,7 +166,7 @@ func (s *Store) WalkLineage(ctx context.Context, start string, maxDepth int) (Li
 	// 1.
 	if last := currentRunOrEmpty(out.WalkUp); last != "" {
 		rows, err := s.db.QueryContext(ctx, `
-			SELECT id FROM runs WHERE parent_run_id = ?
+			SELECT id FROM runs WHERE parent_run_id = $1
 		`, last)
 		if err != nil {
 			return out, fmt.Errorf("store: walk down: %w", err)

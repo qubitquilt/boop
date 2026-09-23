@@ -8,6 +8,7 @@ package store
 // lens (per the pilot's acceptance bar).
 
 import (
+	"errors"
 	"context"
 	"database/sql"
 	"fmt"
@@ -49,15 +50,23 @@ func (s *Store) RecordReaction(ctx context.Context, r Reaction) (int64, error) {
 	if r.ReceivedAt.IsZero() {
 		r.ReceivedAt = time.Now().UTC()
 	}
-	res, err := s.db.ExecContext(ctx, `
+	// BOOP-290: RETURNING id replaces res.LastInsertId. A
+	// conflict (same comment+reactor+type) inserts nothing
+	// and returns no row — the existing id is not re-read;
+	// the caller treats 0 as "already counted".
+	var id int64
+	err := s.db.QueryRowContext(ctx, `
 		INSERT INTO reactions (finding_pk, comment_id, reactor_login, reaction_type, received_at)
-		VALUES (?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT(comment_id, reactor_login, reaction_type) DO NOTHING
-	`, r.FindingPK, r.CommentID, r.ReactorLogin, r.ReactionType, r.ReceivedAt.UTC().Format(time.RFC3339Nano))
+		RETURNING id
+	`, r.FindingPK, r.CommentID, r.ReactorLogin, r.ReactionType, r.ReceivedAt.UTC().Format(time.RFC3339Nano)).Scan(&id)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
 		return 0, fmt.Errorf("store: insert reaction: %w", err)
 	}
-	id, _ := res.LastInsertId()
 	return id, nil
 }
 
@@ -65,7 +74,7 @@ func (s *Store) RecordReaction(ctx context.Context, r Reaction) (int64, error) {
 // finding (inline or summary). Useful for the dashboard's
 // "findings with reactions" panel.
 func (s *Store) ReactionsForFinding(ctx context.Context, findingPK int64) ([]Reaction, error) {
-	return s.queryReactions(ctx, `WHERE finding_pk = ?`, findingPK)
+	return s.queryReactions(ctx, `WHERE finding_pk = $1`, findingPK)
 }
 
 // ReactionsForRun returns every reaction that landed on a
@@ -75,7 +84,7 @@ func (s *Store) ReactionsForFinding(ctx context.Context, findingPK int64) ([]Rea
 func (s *Store) ReactionsForRun(ctx context.Context, runID string) ([]Reaction, error) {
 	return s.queryReactions(ctx, `
 		WHERE finding_pk IN (
-			SELECT pk FROM findings WHERE run_id = ?
+			SELECT pk FROM findings WHERE run_id = $1
 		)
 	`, runID)
 }
@@ -120,12 +129,12 @@ func (s *Store) queryReactions(ctx context.Context, where string, args ...any) (
 // reaction" leaderboard. Useful for computing precision@k
 // per lens.
 type ReactionRollup struct {
-	Lens         string  `json:"lens"`
-	Severity     string  `json:"severity"`
-	Reactions    int64   `json:"reactions"`
-	Positive     int64   `json:"positive"`
-	Negative     int64   `json:"negative"`
-	Precision    float64 `json:"precision"`
+	Lens      string  `json:"lens"`
+	Severity  string  `json:"severity"`
+	Reactions int64   `json:"reactions"`
+	Positive  int64   `json:"positive"`
+	Negative  int64   `json:"negative"`
+	Precision float64 `json:"precision"`
 }
 
 // ReactionRollupByLens returns the per-(lens, severity)
@@ -144,7 +153,7 @@ func (s *Store) ReactionRollupByLens(ctx context.Context, from, to time.Time) ([
 		FROM findings f
 		LEFT JOIN reactions r ON r.finding_pk = f.pk
 		JOIN runs ru ON ru.id = f.run_id
-		WHERE ru.started_at >= ? AND ru.started_at <= ?
+		WHERE ru.started_at >= $1 AND ru.started_at <= $2
 		GROUP BY f.lens, f.severity
 		ORDER BY f.lens ASC, f.severity ASC
 	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))

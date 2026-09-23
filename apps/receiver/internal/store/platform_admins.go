@@ -55,7 +55,7 @@ func (s *Store) UpsertPlatformAdmin(ctx context.Context, a PlatformAdmin) (Platf
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO platform_admins (oidc_sub, email, display_name, added_at, added_by)
-		VALUES (?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT(oidc_sub) DO UPDATE SET
 			email        = excluded.email,
 			display_name = excluded.display_name
@@ -74,7 +74,7 @@ func (s *Store) GetPlatformAdmin(ctx context.Context, oidcSub string) (PlatformA
 	row := s.db.QueryRowContext(ctx, `
 		SELECT oidc_sub, email, display_name, added_at, COALESCE(added_by, '')
 		FROM platform_admins
-		WHERE oidc_sub = ?
+		WHERE oidc_sub = $1
 	`, oidcSub)
 	return scanPlatformAdmin(row)
 }
@@ -90,14 +90,14 @@ func (s *Store) GetPlatformAdmin(ctx context.Context, oidcSub string) (PlatformA
 // callback passes the ID token's verified email and "" when
 // the token carries none or it is unverified.
 func (s *Store) GetPlatformAdminBySubOrEmail(ctx context.Context, oidcSub, email string) (PlatformAdmin, error) {
-	admin, err := s.getPlatformAdminWhere(ctx, "oidc_sub = ?", oidcSub)
+	admin, err := s.getPlatformAdminWhere(ctx, "oidc_sub = $1", oidcSub)
 	if err == nil || !errors.Is(err, ErrUnknownPlatformAdmin) {
 		return admin, err
 	}
 	if email == "" {
 		return PlatformAdmin{}, ErrUnknownPlatformAdmin
 	}
-	admin, err = s.getPlatformAdminWhere(ctx, "email = ?", email)
+	admin, err = s.getPlatformAdminWhere(ctx, "email = $1", email)
 	if err != nil {
 		return PlatformAdmin{}, err
 	}
@@ -109,7 +109,7 @@ func (s *Store) GetPlatformAdminBySubOrEmail(ctx context.Context, oidcSub, email
 		// would have matched the first lookup, so the
 		// PK update cannot collide.
 		if _, uerr := s.db.ExecContext(ctx,
-			`UPDATE platform_admins SET oidc_sub = ? WHERE oidc_sub = ?`,
+			`UPDATE platform_admins SET oidc_sub = $1 WHERE oidc_sub = $2`,
 			oidcSub, admin.OIDCSub); uerr != nil {
 			return PlatformAdmin{}, fmt.Errorf("store: adopt platform admin sub: %w", uerr)
 		}
@@ -159,7 +159,7 @@ func (s *Store) ListPlatformAdmins(ctx context.Context) ([]PlatformAdmin, error)
 // or returns ErrUnknownPlatformAdmin. The admin-management
 // DELETE endpoint (BOOP-287e) calls this.
 func (s *Store) DeletePlatformAdmin(ctx context.Context, oidcSub string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM platform_admins WHERE oidc_sub = ?`, oidcSub)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM platform_admins WHERE oidc_sub = $1`, oidcSub)
 	if err != nil {
 		return fmt.Errorf("store: delete platform admin: %w", err)
 	}

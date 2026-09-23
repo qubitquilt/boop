@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -103,14 +102,15 @@ func (s *Store) validateFindingPKsExist(ctx context.Context, pks []int64) error 
 	if len(pks) == 0 {
 		return nil
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(pks)), ",")
+	cb := newCondBuilder()
+	ph := cb.placeholders(len(pks))
 	args := make([]any, len(pks))
 	for i, pk := range pks {
 		args[i] = pk
 	}
 	var found int
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM findings WHERE pk IN (`+placeholders+`)`, args...,
+		`SELECT COUNT(*) FROM findings WHERE pk IN (`+ph+`)`, args...,
 	).Scan(&found); err != nil {
 		return fmt.Errorf("store: validate finding pks: %w", err)
 	}
@@ -138,7 +138,9 @@ func (s *Store) validateFindingPKsInRun(ctx context.Context, runID string, pks [
 	if runID == "" {
 		return errors.New("store: validateFindingPKsInRun: empty run_id")
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(pks)), ",")
+	cb := newCondBuilder()
+	ph := cb.placeholders(len(pks))
+	runPh := cb.nextPlaceholder()
 	args := make([]any, len(pks)+1)
 	for i, pk := range pks {
 		args[i] = pk
@@ -146,7 +148,7 @@ func (s *Store) validateFindingPKsInRun(ctx context.Context, runID string, pks [
 	args[len(pks)] = runID
 	var found int
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM findings WHERE pk IN (`+placeholders+`) AND run_id = ?`, args...,
+		`SELECT COUNT(*) FROM findings WHERE pk IN (`+ph+`) AND run_id = `+runPh, args...,
 	).Scan(&found); err != nil {
 		return fmt.Errorf("store: validate finding pks in run: %w", err)
 	}
@@ -236,7 +238,7 @@ func (s *Store) RecordFeedback(ctx context.Context, f ReviewFeedback) (ReviewFee
 		INSERT INTO review_feedback (
 			id, run_id, tenant_id, submitted_by_user_id, rating,
 			category, comment, finding_pks, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`,
 		id, f.RunID, f.TenantID, f.SubmittedByUserID, f.Rating,
 		string(f.Category), nullString(f.Comment), nullString(pks),
@@ -259,7 +261,7 @@ func (s *Store) ListFeedbackForRun(ctx context.Context, runID string) ([]ReviewF
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT `+reviewFeedbackColumns+`
 		FROM review_feedback
-		WHERE run_id = ?
+		WHERE run_id = $1
 		ORDER BY created_at DESC, id DESC
 	`, runID)
 	if err != nil {
@@ -295,27 +297,23 @@ func (s *Store) ListFeedbackByUser(ctx context.Context, filter ReviewFeedbackFil
 	if limit > 200 {
 		limit = 200
 	}
-	var (
-		conds = []string{"submitted_by_user_id = ?"}
-		args  = []any{filter.UserID}
-	)
+	cb := newCondBuilder()
+	cb.add("submitted_by_user_id = ?", filter.UserID)
 	if filter.Cursor != "" {
 		cs, id, ok := decodeCursor(filter.Cursor)
 		if !ok {
 			return nil, "", errors.New("store: malformed feedback cursor")
 		}
-		csStr := cs.UTC().Format(time.RFC3339Nano)
-		conds = append(conds, "(created_at < ? OR (created_at = ? AND id < ?))")
-		args = append(args, csStr, csStr, id)
+		cb.add("(created_at < ? OR (created_at = ? AND id < ?))", cs.UTC(), cs.UTC(), id)
 	}
-	args = append(args, limit+1)
+	limitPh := cb.arg(limit+1)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT `+reviewFeedbackColumns+`
 		FROM review_feedback
-		WHERE `+strings.Join(conds, " AND ")+`
+		WHERE `+cb.where()+`
 		ORDER BY created_at DESC, id DESC
-		LIMIT ?
-	`, args...)
+		LIMIT `+limitPh+`
+	`, cb.argsSnapshot()...)
 	if err != nil {
 		return nil, "", fmt.Errorf("store: list feedback by user: %w", err)
 	}
@@ -374,9 +372,9 @@ func (s *Store) FeedbackRollupByLens(ctx context.Context, tenantID string, since
 			COUNT(DISTINCT CASE WHEN rf.category = 'other'    THEN rf.id END) AS other_count,
 			COUNT(DISTINCT rf.id) AS total
 		FROM review_feedback rf
-		JOIN json_each(rf.finding_pks) je ON 1
-		JOIN findings f ON f.pk = CAST(je.value AS INTEGER)
-		WHERE rf.tenant_id = ? AND rf.created_at >= ?
+		JOIN jsonb_array_elements(rf.finding_pks) je ON true
+		JOIN findings f ON f.pk = ((je.value #>> '{}')::bigint)
+		WHERE rf.tenant_id = $1 AND rf.created_at >= $2
 		GROUP BY f.lens
 		ORDER BY total DESC, f.lens ASC
 	`, tenantID, since.UTC().Format(time.RFC3339Nano))

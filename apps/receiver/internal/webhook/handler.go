@@ -228,8 +228,8 @@ type Handler struct {
 	// endpoint uses for the IngressRoute delete. nil is
 	// legal (production builds it per call via
 	// newDynamicClient; tests inject a fake here).
-	dyn    dynamic.Interface
-	store  *store.Store // may be nil; nil disables the data layer (legacy mode)
+	dyn   dynamic.Interface
+	store *store.Store // may be nil; nil disables the data layer (legacy mode)
 	// sessions mints the BOOP-241 / BOOP-250 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
@@ -307,6 +307,10 @@ type Handler struct {
 	// (rate.Reserve) is heavier and we don't need it.
 	feedbackLimiters       map[int64]*rate.Limiter
 	feedbackLimitersMu     sync.Mutex
+	// previewLimiters is the BOOP-291h per-admin persona
+	// preview limiter (10/hour; the call spends LLM budget).
+	previewLimiters   map[string]*rate.Limiter
+	previewLimitersMu sync.Mutex
 	onDemandReviewLimiters map[string]*rate.Limiter
 	onDemandReviewMu       sync.Mutex
 }
@@ -429,9 +433,13 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		// never hits that path.
 		feedbackLimiters:       make(map[int64]*rate.Limiter),
 		onDemandReviewLimiters: make(map[string]*rate.Limiter),
+		previewLimiters:        make(map[string]*rate.Limiter),
 	}
 	if cfg.DBPath != "" {
-		s, err := store.Open(cfg.DBPath)
+		// BOOP-290b: DBPath now carries the Postgres DSN
+		// (BOOP_DATABASE_URL); the Open signature gained
+		// the context the migration runner needs.
+		s, err := store.Open(context.Background(), cfg.DBPath)
 		if err != nil {
 			return nil, fmt.Errorf("open store: %w", err)
 		}
@@ -441,7 +449,8 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 }
 
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
-	// /health?deep=1 runs PRAGMA quick_check on the store and
+	// /health?deep=1 runs the store's deep check (Postgres
+	// table-count probe) and
 	// returns 503 if the result is anything other than "ok".
 	// Used by the readiness probe in front of the receiver and
 	// by operators debugging a suspect DB; the default /health
@@ -455,7 +464,7 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "ok")
 }
 
-// deepHealth runs PRAGMA quick_check on the store and reports
+// deepHealth runs the store's deep check and reports
 // the result. 200 with a JSON body on success; 503 with the
 // check result on failure. The data layer must be enabled
 // (DB_PATH set) for this endpoint to do anything useful; a
@@ -1435,6 +1444,13 @@ type submitJobOutcome int
 // down, etc.).
 var errBuildJobSpec = errors.New("submitJobCore: build job spec")
 
+// errEmptySkillSet is the BOOP-292 D7 sentinel: the resolved
+// dispatch menu is empty (every eligible skill disabled or
+// excluded). The wrappers map it to 422 with the reason —
+// caller-fault shaped (the tenant/admin configuration makes
+// the review unrunnable), not a server fault.
+var errEmptySkillSet = errors.New("submitJobCore: empty skill set")
+
 const (
 	outcomeAccepted    submitJobOutcome = iota
 	outcomeDuplicate                    // a Job already exists for this head SHA
@@ -1471,6 +1487,14 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 		if errors.Is(err, errBuildJobSpec) {
 			h.logger.Warn("submit job build failed", "delivery", args.delivery, "err", err)
 			http.Error(w, "invalid job spec", http.StatusBadRequest)
+			return false, nil
+		}
+		if errors.Is(err, errEmptySkillSet) {
+			// BOOP-292 D7: caller-fault (tenant/admin config
+			// makes the review unrunnable) → 422 with the
+			// reason.
+			h.logger.Warn("submit job empty skill set", "delivery", args.delivery, "err", err)
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return false, nil
 		}
 		h.logger.Error("submit job server error", "delivery", args.delivery, "err", err)
@@ -1678,6 +1702,22 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// the runner uses its built-in defaults.
 	inline := h.resolveTenantConfigInline(ctx, tenantID)
 
+	// BOOP-292 D7: submit-time enforcement. A resolved set
+	// that is empty (every eligible skill disabled, or the
+	// allow-list excludes everything) is a 422 with the
+	// reason — the review cannot run without a dispatch
+	// menu, and the operator needs the reason surfaced, not
+	// a runner-side mystery.
+	if inline != nil && inline.SkillsJSON != "" {
+		var resolved struct {
+			Skills []json.RawMessage `json:"skills"`
+			Quota  int               `json:"quota"`
+		}
+		if err := json.Unmarshal([]byte(inline.SkillsJSON), &resolved); err == nil && len(resolved.Skills) == 0 {
+			return submitJobResult{}, errEmptySkillSet
+		}
+	}
+
 	// BOOP-287 D1: feature-flag resolution. Ordered after
 	// the cap gates and before the spec build (the plan's
 	// contract: flags can influence the Job spec via the
@@ -1744,7 +1784,6 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// a misconfigured operator can't accidentally point the
 		// runner at a public URL (where the token would leak).
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
-		DashboardToken: h.cfg.RunnerToken,
 		JobTokenSecret: h.cfg.JobTokenSecret,
 		// BOOP-215: tenant PVC. Empty when the
 		// tenant_repo row is missing or not ready;
@@ -1815,6 +1854,11 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// enforced by the BOOP-273e gate above; the
 		// image + resources docs override the pod spec.
 		PersonaConfig:   inlinePersona(inline),
+		PersonaAddendum: inlinePersonaAddendum(inline),
+		PersonaSlug:     inlinePersonaSlug(inline),
+		SkillsJSON:      inlineSkillsJSON(inline),
+		SkillQuota:      inlineSkillQuota(inline),
+		SkillsTier:      inlineSkillsTier(inline),
 		ModelsConfig:    inlineModels(inline),
 		DefaultSkillSet: inlineDefaultSkillSet(inline),
 		CustomSkills:    inlineCustomSkills(inline),
@@ -2043,8 +2087,7 @@ type templateVars struct {
 	TriggeredBy    string
 	BotLogin       string // GitHub login of the bot App (e.g. "booppr[bot]"); used to identify prior review artifacts for cleanup
 	DashboardURL   string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
-	DashboardToken string // BOOP-213: legacy shared secret kept for the migration window. New code reads JobTokenSecret instead and the receiver mints a per-Job token at submitJob time.
-	JobTokenSecret string // BOOP-213: HMAC secret used by mintJobToken. Empty + DashboardToken empty disables telemetry capture.
+	JobTokenSecret string // BOOP-213: HMAC secret used by mintJobToken; the receiver mints a per-Job token and stamps BOOP_DASHBOARD_TOKEN on the Job env. Empty disables telemetry capture.
 	JobName        string // the K8s Job name, which the runner reports back as the run id
 	// BOOP-215: tenant PVC. PVCName is the K8s PVC name
 	// minted by BOOP-214's OnboardTenantRepo (e.g.
@@ -2111,10 +2154,15 @@ type templateVars struct {
 	// built-in defaults. The strings are the JSON
 	// documents verbatim (the runner parses them with
 	// JSON.parse).
-	PersonaConfig     string // BOOP_PERSONA_JSON — prompt persona block
-	ModelsConfig      string // BOOP_MODELS_JSON — agents-config merge
-	DefaultSkillSet   string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
-	CustomSkills      string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool
+	PersonaConfig   string // BOOP_PERSONA_JSON — the assembled persona (BOOP-291e)
+	PersonaAddendum string // BOOP_PERSONA_ADDENDUM_JSON — the raw tenant addendum
+	PersonaSlug     string // BOOP_PERSONA_SLUG — the resolved persona id
+	SkillsJSON      string // BOOP_SKILLS_JSON — the resolved skill set (BOOP-292e)
+	SkillQuota      string // BOOP_SKILL_QUOTA — the tier ceiling
+	SkillsTier      string // BOOP_SKILLS_TIER_MIN — the tenant's tier
+	ModelsConfig    string // BOOP_MODELS_JSON — agents-config merge
+	DefaultSkillSet string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
+	CustomSkills    string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool
 	// BOOP-287 D1: the RESOLVED feature-flag set for this
 	// run — BOOP_FEATURE_FLAGS_JSON. The receiver resolves
 	// the tenant's enabled feature_flags rows against the

@@ -13,6 +13,7 @@ export default function SettingsPage() {
         <li><Link href="/settings/admins">Admins</Link> — manage the platform_admins rows</li>
         <li><Link href="/settings/feature-flags">Feature flags</Link> — per-tenant toggles; the next Job picks them up</li>
         <li><Link href="/settings/secret-rotation">Secret rotation</Link> — fingerprints + rotation status</li>
+        <li><Link href="/settings/persona-preview">Persona preview</Link> — a fake review under each voice (BOOP-291)</li>
       </ul>
     </div>
   );

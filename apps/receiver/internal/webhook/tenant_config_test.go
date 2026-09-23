@@ -33,6 +33,16 @@ import (
 func newTenantConfigAPIFixture(t *testing.T) (*httptest.Server, *store.Store, *auth.SessionManager, *auth.Handler) {
 	t.Helper()
 	st := openTestStore(t)
+	// BOOP-291b: the persona PATCH validates persona_id
+	// against the personas table, so the fixture seeds it.
+	if err := st.SeedPersonas(context.Background(), map[string][]byte{
+		"direct":       []byte(`{"name":"Boop","hard_rules":["cite a why"],"addendum_slots":{"notes":true}}`),
+		"lighthearted": []byte(`{"name":"Boop","hard_rules":["cite a why"],"addendum_slots":{"notes":true,"tone_sliders":true}}`),
+		"formal":       []byte(`{"name":"Boop","hard_rules":["cite a why"],"addendum_slots":{"notes":true}}`),
+		"executive":    []byte(`{"name":"Boop","hard_rules":["cite a why"],"addendum_slots":{},"tier_min":"team"}`),
+	}); err != nil {
+		t.Fatalf("seed personas: %v", err)
+	}
 	sessions, err := auth.NewSessionManager("test-session-jwt-secret")
 	if err != nil {
 		t.Fatalf("session manager: %v", err)
@@ -146,8 +156,9 @@ func TestTenantConfig_APIEndToEnd(t *testing.T) {
 	}
 
 	// 2. Admin PATCH persona → 200, response carries the
-	// new document, store reflects it.
-	patch := `{"name":"Boop","voice":"deadpan terrier","signature":"— B.","vocabulary":["dry","terse"]}`
+	// new document, store reflects it. BOOP-291: the
+	// combined {persona_id, persona_addendum} shape.
+	patch := `{"persona_id":"direct","persona_addendum":{"notes":"deadpan terrier voice"}}`
 	resp = doTenantReq(t, srv, http.MethodPatch, "/api/tenants/acme/config/persona", adminTok, patch)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PATCH status = %d, want 200; body=%s", resp.StatusCode, body)
@@ -157,13 +168,13 @@ func TestTenantConfig_APIEndToEnd(t *testing.T) {
 		t.Fatalf("get: %v", err)
 	}
 	var p struct {
-		Voice string `json:"voice"`
+		Notes string `json:"notes"`
 	}
-	if err := json.Unmarshal(got.Persona, &p); err != nil {
-		t.Fatalf("persona decode: %v", err)
+	if err := json.Unmarshal(got.PersonaAddendum, &p); err != nil {
+		t.Fatalf("persona addendum decode: %v", err)
 	}
-	if p.Voice != "deadpan terrier" {
-		t.Errorf("voice = %q, want deadpan terrier", p.Voice)
+	if p.Notes != "deadpan terrier voice" {
+		t.Errorf("notes = %q, want deadpan terrier voice", p.Notes)
 	}
 
 	// 3. The audit row records the actor + RFC 6902 patch.
@@ -188,18 +199,18 @@ func TestTenantConfig_APIEndToEnd(t *testing.T) {
 		t.Errorf("target = %q", found.TargetID)
 	}
 	var details struct {
-		Field string            `json:"field"`
-		Patch []json.RawMessage `json:"patch"`
-		IP    string            `json:"ip"`
+		PersonaID       string          `json:"persona_id"`
+		PersonaAddendum json.RawMessage `json:"persona_addendum"`
+		IP              string          `json:"ip"`
 	}
 	if err := json.Unmarshal([]byte(found.Details), &details); err != nil {
 		t.Fatalf("details decode: %v", err)
 	}
-	if details.Field != "persona" {
-		t.Errorf("field = %q", details.Field)
+	if details.PersonaID != "direct" {
+		t.Errorf("persona_id = %q", details.PersonaID)
 	}
-	if len(details.Patch) == 0 {
-		t.Errorf("patch = [], want RFC 6902 ops")
+	if len(details.PersonaAddendum) == 0 {
+		t.Errorf("addendum = empty, want the picked document")
 	}
 
 	// 4. Member PATCH → 403 (RBAC matrix row: admin only).
@@ -233,6 +244,12 @@ func TestTenantConfig_PatchInvalidBudgetReturns422(t *testing.T) {
 	}
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
 		t.Fatalf("seed config: %v", err)
+	}
+	// BOOP-291b: the assembly needs the persona rows seeded.
+	if err := st.SeedPersonas(ctx, map[string][]byte{
+		"direct": []byte(`{"name":"Boop","voice":"terse","hard_rules":["cite a why"],"soft_rules":["short sentences"],"addendum_slots":{"naming_conventions":true,"notes":true}}`),
+	}); err != nil {
+		t.Fatalf("seed personas: %v", err)
 	}
 	adminTok := issueCookie(t, sessions, "acme", 4242, store.RoleAdmin)
 
@@ -303,6 +320,12 @@ func TestTenantConfig_PatchInputGuards(t *testing.T) {
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
+	// BOOP-291b: the assembly needs the persona rows seeded.
+	if err := st.SeedPersonas(ctx, map[string][]byte{
+		"direct": []byte(`{"name":"Boop","voice":"terse","hard_rules":["cite a why"],"soft_rules":["short sentences"],"addendum_slots":{"naming_conventions":true,"notes":true}}`),
+	}); err != nil {
+		t.Fatalf("seed personas: %v", err)
+	}
 	adminTok := issueCookie(t, sessions, "acme", 4242, store.RoleAdmin)
 
 	resp := doTenantReq(t, srv, http.MethodPatch, "/api/tenants/acme/config/nonsense", adminTok, `{}`)
@@ -345,10 +368,18 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
+	// BOOP-291b: the assembly needs the persona rows seeded.
+	if err := st.SeedPersonas(ctx, map[string][]byte{
+		"direct": []byte(`{"name":"Boop","voice":"terse","hard_rules":["cite a why"],"soft_rules":["short sentences"],"addendum_slots":{"naming_conventions":true,"notes":true}}`),
+	}); err != nil {
+		t.Fatalf("seed personas: %v", err)
+	}
 	adminTok := issueCookie(t, sessions, "acme", 4242, store.RoleAdmin)
 
-	// Patch via the API.
-	patch := `{"name":"Boop","voice":"deadpan terrier","signature":"— B."}`
+	// BOOP-291: the persona field is the combined
+	// {persona_id, persona_addendum} shape; the legacy blob
+	// editor retired with the v21 data migration.
+	patch := `{"persona_id":"direct","persona_addendum":{"notes":"deadpan terrier voice"}}`
 	resp := doTenantReq(t, srv, http.MethodPatch, "/api/tenants/acme/config/persona", adminTok, patch)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PATCH status = %d, want 200", resp.StatusCode)
@@ -367,8 +398,11 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 	// Pull the patched persona inline — the same call
 	// submitJob will make — and confirm the env var carries it.
 	inline := h.resolveTenantConfigInline(ctx, "acme")
-	if inline == nil || !strings.Contains(inline.Persona, "deadpan terrier") {
-		t.Errorf("inline persona = %s, want the patched voice", inline.Persona)
+	if inline == nil || inline.PersonaSlug != "direct" {
+		t.Errorf("inline persona slug = %+v, want direct", inline)
+	}
+	if inline == nil || !strings.Contains(inline.Persona, "cite a why") {
+		t.Errorf("inline persona = %s, want the assembled direct body", inline.Persona)
 	}
 
 	// Build the Job directly with the inline values and
@@ -409,8 +443,8 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 	if personaEnv == "" {
 		t.Fatal("BOOP_PERSONA_JSON not set on the Job")
 	}
-	if !strings.Contains(personaEnv, "deadpan terrier") {
-		t.Errorf("BOOP_PERSONA_JSON = %s, want the patched voice", personaEnv)
+	if !strings.Contains(personaEnv, "cite a why") {
+		t.Errorf("BOOP_PERSONA_JSON = %s, want the assembled persona body", personaEnv)
 	}
 
 	// The unset inline values must not emit the
@@ -459,6 +493,12 @@ func TestTenantConfig_WireKeysMatchFieldEnum(t *testing.T) {
 	}
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
 		t.Fatalf("seed config: %v", err)
+	}
+	// BOOP-291b: the assembly needs the persona rows seeded.
+	if err := st.SeedPersonas(ctx, map[string][]byte{
+		"direct": []byte(`{"name":"Boop","voice":"terse","hard_rules":["cite a why"],"soft_rules":["short sentences"],"addendum_slots":{"naming_conventions":true,"notes":true}}`),
+	}); err != nil {
+		t.Fatalf("seed personas: %v", err)
 	}
 	adminTok := issueCookie(t, sessions, "acme", 4242, store.RoleAdmin)
 

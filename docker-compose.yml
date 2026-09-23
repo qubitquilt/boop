@@ -1,0 +1,22 @@
+# BOOP-290d: local development database. `make dev-db` brings
+# this up; the receiver connects with
+# BOOP_DATABASE_URL=postgres://boop:boop@localhost:5432/boop?sslmode=disable
+#
+# The data directory is ./.docker-data/postgres (gitignored) so
+# `docker compose down -v` + a fresh `up` is the reset story.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: boop
+      POSTGRES_PASSWORD: boop
+      POSTGRES_DB: boop
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./.docker-data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boop -d boop"]
+      interval: 2s
+      timeout: 2s
+      retries: 15

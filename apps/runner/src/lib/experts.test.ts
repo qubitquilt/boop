@@ -17,6 +17,11 @@ import {
   _PLACEHOLDER_NARRATE_SUMMARY,
 } from "./experts.ts";
 import { parseReviewOutput } from "./openrouter.ts";
+import {
+  SKILL_NAMES,
+  MAX_DISPATCH_SKILLS,
+  configureResolvedSkills,
+} from "./experts/registry.ts";
 
 // --- pickExperts ------------------------------------------------------
 
@@ -1509,4 +1514,62 @@ test("selectSkills dedupes and preserves priority order", () => {
 test("selectSkills takes fewer than three when the ranked list is short", () => {
   assert.deepEqual(selectSkills(["api-surface"]), ["api-surface"]);
   assert.deepEqual(selectSkills([]), []);
+});
+
+// --- BOOP-292: the resolved skill set (BOOP_SKILLS_JSON) ----
+
+test("configureResolvedSkills: the tier ceiling caps the dispatch panel", () => {
+  const raw = JSON.stringify({
+    plan: "power_solo",
+    quota: 5,
+    skills: SKILL_NAMES.map((n) => ({ name: n })),
+  });
+  const bound = configureResolvedSkills(raw);
+  assert.ok(bound, "bind failed");
+  assert.equal(bound.ceiling, 5);
+  // 30 ranked names → 5 dispatched (the static fallback
+  // would have taken 3).
+  const ranked = [...SKILL_NAMES];
+  const panel = selectSkills(ranked);
+  assert.equal(panel.length, 5);
+  configureResolvedSkills(null);
+});
+
+test("configureResolvedSkills: a disabled skill drops from the dispatch menu", () => {
+  const keep = SKILL_NAMES.filter((n) => n !== "scenario-walk");
+  configureResolvedSkills(JSON.stringify({
+    plan: "solo",
+    quota: 8,
+    skills: keep.map((n) => ({ name: n })),
+  }));
+  // The classifier ranks scenario-walk first; the resolved
+  // set omits it → the panel must not carry it.
+  const panel = selectSkills(["scenario-walk", ...keep]);
+  assert.ok(!panel.includes("scenario-walk"), `panel = ${panel}`);
+  configureResolvedSkills(null);
+});
+
+test("configureResolvedSkills: the allow-list narrows the menu", () => {
+  const allow = ["scenario-walk", "silent-fallbacks", "unhandled-failures"];
+  configureResolvedSkills(JSON.stringify({
+    plan: "team",
+    quota: 8,
+    skills: allow.map((n) => ({ name: n })),
+  }));
+  const panel = selectSkills([...SKILL_NAMES]);
+  assert.deepEqual([...panel].sort(), [...allow].sort());
+  configureResolvedSkills(null);
+});
+
+test("configureResolvedSkills: absent env keeps the static fallback", () => {
+  assert.equal(configureResolvedSkills(null), null);
+  const panel = selectSkills([...SKILL_NAMES]);
+  assert.equal(panel.length, MAX_DISPATCH_SKILLS);
+});
+
+test("configureResolvedSkills: a corrupt document is ignored", () => {
+  assert.equal(configureResolvedSkills("not json"), null);
+  // Fallback still armed after the failed bind.
+  const panel = selectSkills([...SKILL_NAMES]);
+  assert.equal(panel.length, MAX_DISPATCH_SKILLS);
 });

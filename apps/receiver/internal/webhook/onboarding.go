@@ -505,8 +505,8 @@ func (h *Handler) CompleteTenantRepoOnboarding(ctx context.Context, tenantID, ow
 		now := time.Now().UTC()
 		if _, err := h.store.DB().ExecContext(ctx, `
 			UPDATE tenant_repos
-			SET last_synced_at = ?, last_synced_sha = ?
-			WHERE tenant_id = ? AND owner = ? AND name = ?
+			SET last_synced_at = $1, last_synced_sha = $2
+			WHERE tenant_id = $3 AND owner = $4 AND name = $5
 		`, now.Format(time.RFC3339Nano), headSHA, tenantID, owner, name); err != nil {
 			return fmt.Errorf("complete onboarding: stamp last_synced: %w", err)
 		}

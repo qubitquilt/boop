@@ -13,13 +13,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newSettingsFixture wires a real store + admin-gated
@@ -27,10 +27,7 @@ import (
 // the RequireSession fallback).
 func newSettingsFixture(t *testing.T) (*httptest.Server, *store.Store, *auth.SessionManager) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{ID: "acme", DisplayName: "Acme", Plan: store.PlanPowerSolo, StorageQuotaGB: 10}); err != nil {
@@ -261,7 +258,7 @@ func TestAdminAdmins_GrantListRevoke(t *testing.T) {
 	var revokeEcho struct {
 		OIDCSub string      `json:"oidc_sub"`
 		Revoked bool        `json:"revoked"`
-		Extra    interface{} `json:"-"`
+		Extra   interface{} `json:"-"`
 	}
 	if err := json.Unmarshal([]byte(body), &revokeEcho); err != nil {
 		t.Fatalf("decode revoke echo: %v (%s)", err, body)
@@ -375,6 +372,43 @@ func TestAdminSecretRotation_FingerprintsOnly(t *testing.T) {
 	}
 	if sessionEntry.Configured {
 		t.Fatal("the fixture sets no env secrets; configured should be false")
+	}
+}
+
+// BOOP-288 D2: RUNNER_TOKEN stays listed (the rerun
+// endpoint still reads it through 289e's deprecation
+// window) but is flagged deprecated; the deleted
+// BOOP_DASHBOARD_TOKEN row must not come back.
+func TestAdminSecretRotation_RunnerTokenDeprecated(t *testing.T) {
+	srv, _, sessions := newSettingsFixture(t)
+	tok, _ := settingsToken(t, sessions)
+	t.Setenv("RUNNER_TOKEN", "legacy-runner-token")
+
+	code, body := settingsRequest(t, srv, tok, http.MethodGet, "/api/admin/settings/secret-rotation", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d; body=%s", code, body)
+	}
+	var got AdminSecretRotationResponse
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	var runner *SecretRotationEntry
+	for i := range got.Secrets {
+		if got.Secrets[i].Name == "BOOP_DASHBOARD_TOKEN" {
+			t.Fatal("BOOP_DASHBOARD_TOKEN row is dead; the /dashboard/* gate went away with BOOP-288")
+		}
+		if got.Secrets[i].Name == "RUNNER_TOKEN" {
+			runner = &got.Secrets[i]
+		}
+	}
+	if runner == nil {
+		t.Fatal("RUNNER_TOKEN row missing (kept for the rerun gate until BOOP-241e)")
+	}
+	if !runner.Deprecated {
+		t.Fatal("RUNNER_TOKEN must be marked deprecated (BOOP-288 D2)")
+	}
+	if !runner.Configured {
+		t.Fatal("RUNNER_TOKEN was set via t.Setenv; configured should be true")
 	}
 }
 

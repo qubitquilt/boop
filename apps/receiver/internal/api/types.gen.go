@@ -69,6 +69,12 @@ const (
 	Week Bucket = "week"
 )
 
+// Defines values for CLICallbackResponseRole.
+const (
+	CLICallbackResponseRoleAdmin  CLICallbackResponseRole = "admin"
+	CLICallbackResponseRoleMember CLICallbackResponseRole = "member"
+)
+
 // Defines values for FeedbackRequestCategory.
 const (
 	FeedbackRequestCategoryMissed   FeedbackRequestCategory = "missed"
@@ -91,6 +97,14 @@ const (
 	OnboardTenantRepoResponseOnboardingStateProvisioning OnboardTenantRepoResponseOnboardingState = "provisioning"
 	OnboardTenantRepoResponseOnboardingStateReady        OnboardTenantRepoResponseOnboardingState = "ready"
 	OnboardTenantRepoResponseOnboardingStateStale        OnboardTenantRepoResponseOnboardingState = "stale"
+)
+
+// Defines values for PersonaTierMin.
+const (
+	PersonaTierMinEnterprise PersonaTierMin = "enterprise"
+	PersonaTierMinPowerSolo  PersonaTierMin = "power_solo"
+	PersonaTierMinSolo       PersonaTierMin = "solo"
+	PersonaTierMinTeam       PersonaTierMin = "team"
 )
 
 // Defines values for ReviewFeedbackCategory.
@@ -121,24 +135,38 @@ const (
 	SessionTenantClaimRoleMember SessionTenantClaimRole = "member"
 )
 
+// Defines values for SkillRecordBucket.
+const (
+	Correctness SkillRecordBucket = "correctness"
+	Pattern     SkillRecordBucket = "pattern"
+)
+
+// Defines values for SkillRecordTierMin.
+const (
+	SkillRecordTierMinEnterprise SkillRecordTierMin = "enterprise"
+	SkillRecordTierMinPowerSolo  SkillRecordTierMin = "power_solo"
+	SkillRecordTierMinSolo       SkillRecordTierMin = "solo"
+	SkillRecordTierMinTeam       SkillRecordTierMin = "team"
+)
+
 // Defines values for TenantConfigField.
 const (
-	AllowedRepos    TenantConfigField = "allowed_repos"
-	Budget          TenantConfigField = "budget"
-	CustomSkills    TenantConfigField = "custom_skills"
-	DefaultSkillSet TenantConfigField = "default_skill_set"
-	Models          TenantConfigField = "models"
-	Persona         TenantConfigField = "persona"
-	Retention       TenantConfigField = "retention"
-	RunnerImage     TenantConfigField = "runner_image"
-	RunnerResources TenantConfigField = "runner_resources"
-	SetupManifest   TenantConfigField = "setup_manifest"
+	TenantConfigFieldAllowedRepos    TenantConfigField = "allowed_repos"
+	TenantConfigFieldBudget          TenantConfigField = "budget"
+	TenantConfigFieldCustomSkills    TenantConfigField = "custom_skills"
+	TenantConfigFieldDefaultSkillSet TenantConfigField = "default_skill_set"
+	TenantConfigFieldModels          TenantConfigField = "models"
+	TenantConfigFieldPersona         TenantConfigField = "persona"
+	TenantConfigFieldRetention       TenantConfigField = "retention"
+	TenantConfigFieldRunnerImage     TenantConfigField = "runner_image"
+	TenantConfigFieldRunnerResources TenantConfigField = "runner_resources"
+	TenantConfigFieldSetupManifest   TenantConfigField = "setup_manifest"
 )
 
 // Defines values for TenantMemberRole.
 const (
-	TenantMemberRoleAdmin  TenantMemberRole = "admin"
-	TenantMemberRoleMember TenantMemberRole = "member"
+	Admin  TenantMemberRole = "admin"
+	Member TenantMemberRole = "member"
 )
 
 // Defines values for TenantPRState.
@@ -157,6 +185,14 @@ const (
 	TenantRepoOnboardingStateStale        TenantRepoOnboardingState = "stale"
 )
 
+// Defines values for TierSkillQuotaTier.
+const (
+	TierSkillQuotaTierEnterprise TierSkillQuotaTier = "enterprise"
+	TierSkillQuotaTierPowerSolo  TierSkillQuotaTier = "power_solo"
+	TierSkillQuotaTierSolo       TierSkillQuotaTier = "solo"
+	TierSkillQuotaTierTeam       TierSkillQuotaTier = "team"
+)
+
 // Defines values for TrackedPRReviewStatus.
 const (
 	Failed   TrackedPRReviewStatus = "failed"
@@ -173,12 +209,50 @@ const (
 	Runs   GetPlatformByTenantParamsSort = "runs"
 )
 
+// Defines values for PatchPersonaJSONBodyTierMin.
+const (
+	PatchPersonaJSONBodyTierMinEnterprise PatchPersonaJSONBodyTierMin = "enterprise"
+	PatchPersonaJSONBodyTierMinPowerSolo  PatchPersonaJSONBodyTierMin = "power_solo"
+	PatchPersonaJSONBodyTierMinSolo       PatchPersonaJSONBodyTierMin = "solo"
+	PatchPersonaJSONBodyTierMinTeam       PatchPersonaJSONBodyTierMin = "team"
+)
+
+// Defines values for ListAdminSkillsParamsTierMin.
+const (
+	ListAdminSkillsParamsTierMinEnterprise ListAdminSkillsParamsTierMin = "enterprise"
+	ListAdminSkillsParamsTierMinPowerSolo  ListAdminSkillsParamsTierMin = "power_solo"
+	ListAdminSkillsParamsTierMinSolo       ListAdminSkillsParamsTierMin = "solo"
+	ListAdminSkillsParamsTierMinTeam       ListAdminSkillsParamsTierMin = "team"
+)
+
+// Defines values for ListAdminSkillsParamsEnabled.
+const (
+	ListAdminSkillsParamsEnabledFalse ListAdminSkillsParamsEnabled = "false"
+	ListAdminSkillsParamsEnabledTrue  ListAdminSkillsParamsEnabled = "true"
+)
+
+// Defines values for PatchSkillJSONBodyTierMin.
+const (
+	PatchSkillJSONBodyTierMinEnterprise PatchSkillJSONBodyTierMin = "enterprise"
+	PatchSkillJSONBodyTierMinPowerSolo  PatchSkillJSONBodyTierMin = "power_solo"
+	PatchSkillJSONBodyTierMinSolo       PatchSkillJSONBodyTierMin = "solo"
+	PatchSkillJSONBodyTierMinTeam       PatchSkillJSONBodyTierMin = "team"
+)
+
 // Defines values for GetAdminTenantReportParamsDimension.
 const (
 	GetAdminTenantReportParamsDimensionByModel GetAdminTenantReportParamsDimension = "by-model"
 	GetAdminTenantReportParamsDimensionByRepo  GetAdminTenantReportParamsDimension = "by-repo"
 	GetAdminTenantReportParamsDimensionBySkill GetAdminTenantReportParamsDimension = "by-skill"
 	GetAdminTenantReportParamsDimensionByUser  GetAdminTenantReportParamsDimension = "by-user"
+)
+
+// Defines values for PatchTierParamsTier.
+const (
+	Enterprise PatchTierParamsTier = "enterprise"
+	PowerSolo  PatchTierParamsTier = "power_solo"
+	Solo       PatchTierParamsTier = "solo"
+	Team       PatchTierParamsTier = "team"
 )
 
 // Defines values for ListTenantPRsParamsMine.
@@ -211,6 +285,11 @@ const (
 const (
 	ListTenantRunsParamsTriggeredByN1   ListTenantRunsParamsTriggeredBy = "1"
 	ListTenantRunsParamsTriggeredByTrue ListTenantRunsParamsTriggeredBy = "true"
+)
+
+// Defines values for StartTenantLoginParamsCli.
+const (
+	StartTenantLoginParamsCliN1 StartTenantLoginParamsCli = "1"
 )
 
 // AdminAdminGrantRequest defines model for AdminAdminGrantRequest.
@@ -393,6 +472,29 @@ type ByTenantResponse struct {
 	} `json:"window"`
 }
 
+// CLICallbackRequest defines model for CLICallbackRequest.
+type CLICallbackRequest struct {
+	// Code The one-time exchange code from the loopback redirect.
+	Code string `json:"code"`
+
+	// State The CLI's CSRF state from `boop auth login`.
+	State string `json:"state"`
+}
+
+// CLICallbackResponse defines model for CLICallbackResponse.
+type CLICallbackResponse struct {
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Refreshed Present on the refresh endpoint; true when the token was re-signed.
+	Refreshed  *bool                   `json:"refreshed,omitempty"`
+	Role       CLICallbackResponseRole `json:"role"`
+	SessionJwt string                  `json:"session_jwt"`
+	TenantId   string                  `json:"tenant_id"`
+}
+
+// CLICallbackResponseRole defines model for CLICallbackResponse.Role.
+type CLICallbackResponseRole string
+
 // FeatureFlag defines model for FeatureFlag.
 type FeatureFlag struct {
 	Enabled    bool      `json:"enabled"`
@@ -539,6 +641,20 @@ type ParamError struct {
 	Message string `json:"message"`
 }
 
+// Persona defines model for Persona.
+type Persona struct {
+	Body        map[string]interface{} `json:"body"`
+	CreatedAt   time.Time              `json:"created_at"`
+	Description string                 `json:"description"`
+	DisplayName string                 `json:"display_name"`
+	Id          string                 `json:"id"`
+	TierMin     PersonaTierMin         `json:"tier_min"`
+	UpdatedAt   time.Time              `json:"updated_at"`
+}
+
+// PersonaTierMin defines model for Persona.TierMin.
+type PersonaTierMin string
+
 // PlanLimits defines model for PlanLimits.
 type PlanLimits struct {
 	DailyReviewLimit   int    `json:"daily_review_limit"`
@@ -681,6 +797,30 @@ type Skill struct {
 	Id    string `json:"id"`
 	Title string `json:"title"`
 }
+
+// SkillRecord defines model for SkillRecord.
+type SkillRecord struct {
+	Bucket             SkillRecordBucket      `json:"bucket"`
+	CreatedAt          time.Time              `json:"created_at"`
+	Description        string                 `json:"description"`
+	DisplayName        string                 `json:"display_name"`
+	Effort             int                    `json:"effort"`
+	Enabled            bool                   `json:"enabled"`
+	File               *string                `json:"file,omitempty"`
+	MaxConcurrency     int                    `json:"max_concurrency"`
+	ModelDefault       *string                `json:"model_default,omitempty"`
+	Name               string                 `json:"name"`
+	PromptTemplate     map[string]interface{} `json:"prompt_template"`
+	TemperatureDefault float32                `json:"temperature_default"`
+	TierMin            SkillRecordTierMin     `json:"tier_min"`
+	UpdatedAt          time.Time              `json:"updated_at"`
+}
+
+// SkillRecordBucket defines model for SkillRecord.Bucket.
+type SkillRecordBucket string
+
+// SkillRecordTierMin defines model for SkillRecord.TierMin.
+type SkillRecordTierMin string
 
 // SkillsResponse defines model for SkillsResponse.
 type SkillsResponse struct {
@@ -910,6 +1050,16 @@ type TenantSummary struct {
 	RepoCount   int        `json:"repo_count"`
 }
 
+// TierSkillQuota defines model for TierSkillQuota.
+type TierSkillQuota struct {
+	Description        string             `json:"description"`
+	MaxSkillsPerReview int                `json:"max_skills_per_review"`
+	Tier               TierSkillQuotaTier `json:"tier"`
+}
+
+// TierSkillQuotaTier defines model for TierSkillQuota.Tier.
+type TierSkillQuotaTier string
+
 // TimeSeriesPoint defines model for TimeSeriesPoint.
 type TimeSeriesPoint struct {
 	ByokPct float32   `json:"byok_pct"`
@@ -980,6 +1130,49 @@ type GetPlatformSeriesParams struct {
 	Bucket *Bucket    `form:"bucket,omitempty" json:"bucket,omitempty"`
 }
 
+// PatchPersonaJSONBody defines parameters for PatchPersona.
+type PatchPersonaJSONBody struct {
+	Body        *map[string]interface{}      `json:"body,omitempty"`
+	Description *string                      `json:"description,omitempty"`
+	DisplayName *string                      `json:"display_name,omitempty"`
+	TierMin     *PatchPersonaJSONBodyTierMin `json:"tier_min,omitempty"`
+}
+
+// PatchPersonaJSONBodyTierMin defines parameters for PatchPersona.
+type PatchPersonaJSONBodyTierMin string
+
+// PreviewPersonaJSONBody defines parameters for PreviewPersona.
+type PreviewPersonaJSONBody struct {
+	Addendum    *map[string]interface{} `json:"addendum,omitempty"`
+	DiffSummary string                  `json:"diff_summary"`
+	Walkthrough string                  `json:"walkthrough"`
+}
+
+// ListAdminSkillsParams defines parameters for ListAdminSkills.
+type ListAdminSkillsParams struct {
+	TierMin *ListAdminSkillsParamsTierMin `form:"tier_min,omitempty" json:"tier_min,omitempty"`
+	Enabled *ListAdminSkillsParamsEnabled `form:"enabled,omitempty" json:"enabled,omitempty"`
+}
+
+// ListAdminSkillsParamsTierMin defines parameters for ListAdminSkills.
+type ListAdminSkillsParamsTierMin string
+
+// ListAdminSkillsParamsEnabled defines parameters for ListAdminSkills.
+type ListAdminSkillsParamsEnabled string
+
+// PatchSkillJSONBody defines parameters for PatchSkill.
+type PatchSkillJSONBody struct {
+	Enabled            *bool                      `json:"enabled,omitempty"`
+	MaxConcurrency     *int                       `json:"max_concurrency,omitempty"`
+	ModelDefault       *string                    `json:"model_default,omitempty"`
+	PromptTemplate     *map[string]interface{}    `json:"prompt_template,omitempty"`
+	TemperatureDefault *float32                   `json:"temperature_default,omitempty"`
+	TierMin            *PatchSkillJSONBodyTierMin `json:"tier_min,omitempty"`
+}
+
+// PatchSkillJSONBodyTierMin defines parameters for PatchSkill.
+type PatchSkillJSONBodyTierMin string
+
 // ListAdminTenantsParams defines parameters for ListAdminTenants.
 type ListAdminTenantsParams struct {
 	Q      *string `form:"q,omitempty" json:"q,omitempty"`
@@ -1006,6 +1199,14 @@ type ListAdminTenantRunsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// PatchTierJSONBody defines parameters for PatchTier.
+type PatchTierJSONBody struct {
+	MaxSkillsPerReview int `json:"max_skills_per_review"`
+}
+
+// PatchTierParamsTier defines parameters for PatchTier.
+type PatchTierParamsTier string
 
 // ListTenantAuditParams defines parameters for ListTenantAudit.
 type ListTenantAuditParams struct {
@@ -1091,17 +1292,47 @@ type FinishTenantLoginParams struct {
 	State *string `form:"state,omitempty" json:"state,omitempty"`
 }
 
+// StartTenantLoginParams defines parameters for StartTenantLogin.
+type StartTenantLoginParams struct {
+	// Cli When 1, the login is a CLI loopback flow (BOOP-289): the callback 302s to http://127.0.0.1:<port>/callback with a one-time exchange code instead of setting the session cookie.
+	Cli *StartTenantLoginParamsCli `form:"cli,omitempty" json:"cli,omitempty"`
+
+	// ClientId The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1.
+	ClientId *string `form:"client_id,omitempty" json:"client_id,omitempty"`
+
+	// State The CLI's CSRF state, echoed back on the loopback redirect. Required when cli=1.
+	State *string `form:"state,omitempty" json:"state,omitempty"`
+
+	// Port The CLI's loopback listener port (1..65535). Required when cli=1.
+	Port *int `form:"port,omitempty" json:"port,omitempty"`
+}
+
+// StartTenantLoginParamsCli defines parameters for StartTenantLogin.
+type StartTenantLoginParamsCli string
+
+// PatchPersonaJSONRequestBody defines body for PatchPersona for application/json ContentType.
+type PatchPersonaJSONRequestBody PatchPersonaJSONBody
+
+// PreviewPersonaJSONRequestBody defines body for PreviewPersona for application/json ContentType.
+type PreviewPersonaJSONRequestBody PreviewPersonaJSONBody
+
 // GrantPlatformAdminJSONRequestBody defines body for GrantPlatformAdmin for application/json ContentType.
 type GrantPlatformAdminJSONRequestBody = AdminAdminGrantRequest
 
 // UpsertAdminFlagJSONRequestBody defines body for UpsertAdminFlag for application/json ContentType.
 type UpsertAdminFlagJSONRequestBody = AdminFlagUpsertRequest
 
+// PatchSkillJSONRequestBody defines body for PatchSkill for application/json ContentType.
+type PatchSkillJSONRequestBody PatchSkillJSONBody
+
 // PatchAdminTenantConfigFieldJSONRequestBody defines body for PatchAdminTenantConfigField for application/json ContentType.
 type PatchAdminTenantConfigFieldJSONRequestBody = AdminOverrideRequest
 
 // OnboardTenantRepoJSONRequestBody defines body for OnboardTenantRepo for application/json ContentType.
 type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
+
+// PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
+type PatchTierJSONRequestBody PatchTierJSONBody
 
 // PatchTenantConfigFieldJSONRequestBody defines body for PatchTenantConfigField for application/json ContentType.
 type PatchTenantConfigFieldJSONRequestBody = FieldDocument
@@ -1123,6 +1354,9 @@ type RecordTenantFeedbackJSONRequestBody = FeedbackRequest
 
 // PutTenantSecretJSONRequestBody defines body for PutTenantSecret for application/json ContentType.
 type PutTenantSecretJSONRequestBody = TenantSecretPutRequest
+
+// CliCallbackJSONRequestBody defines body for CliCallback for application/json ContentType.
+type CliCallbackJSONRequestBody = CLICallbackRequest
 
 // AsFieldDocument0 returns the union data inside the FieldDocument as a FieldDocument0
 func (t FieldDocument) AsFieldDocument0() (FieldDocument0, error) {

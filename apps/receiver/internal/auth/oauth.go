@@ -149,6 +149,9 @@ type Handler struct {
 	// Handler (tests constructing Handler{} literally)
 	// lazily builds on first use.
 	meTenants *userTenantCache
+	// cliCodes is the BOOP-289 loopback exchange-code
+	// store behind POST /auth/tenant/<slug>/cli-callback.
+	cliCodes *cliFlowStore
 }
 
 // NewHandler wires the auth handlers. Sessions is required;
@@ -167,6 +170,7 @@ func NewHandler(cfg Config, logger *slog.Logger) (*Handler, error) {
 		gh:        newGitHubOAuthClient(),
 		rbac:      newRBACCache(),
 		meTenants: newUserTenantCache(),
+		cliCodes:  newCLIFlowStore(),
 	}, nil
 }
 
@@ -207,6 +211,23 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("login: mint state", "slug", slug, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
+	}
+	// BOOP-289: the CLI's loopback leg rides the same login
+	// route. Validate the loopback context and the tenant's
+	// CLI allow-list before the GitHub redirect so a revoked
+	// client id fails fast instead of after the round trip.
+	cliClientID, cliState, cliPort, isCLI, cliErr := parseCLILoginQuery(r.URL.Query())
+	if cliErr != nil {
+		http.Error(w, "invalid cli login: "+cliErr.Error(), http.StatusBadRequest)
+		return
+	}
+	if isCLI {
+		if !tenantAllowsCLIClient(tenant, cliClientID) {
+			h.logger.Warn("login: cli client not allowed", "slug", slug, "client_id", cliClientID)
+			http.Error(w, "cli client not allowed for this tenant", http.StatusForbidden)
+			return
+		}
+		setCLIFlowCookie(w, cliClientID, cliState, cliPort)
 	}
 	// SameSite=Lax is required (see oauthStateCookieName);
 	// HttpOnly + Secure match the session cookie's guards.
@@ -314,6 +335,24 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.cfg.Store.TouchMembershipLastSeen(r.Context(), slug, user.ID); err != nil {
 		h.logger.Warn("callback: touch last seen", "slug", slug, "github_user_id", user.ID, "err", err)
+	}
+	// BOOP-289: CLI mode. The boop_cli_flow cookie marks the
+	// login as a loopback hand-off; the browser never gets a
+	// session — it relays the one-time exchange code to the
+	// CLI's listener, which trades it (plus its CSRF state)
+	// at POST cli-callback for the JWT.
+	if cliClientID, cliState, cliPort, ok := readCLIFlowCookie(r); ok {
+		clearCLIFlowCookie(w)
+		clearStateCookie(w)
+		target, err := h.startCLIExchange(slug, user.ID, m.Role, cliClientID, cliState, cliPort)
+		if err != nil {
+			h.logger.Error("callback: cli exchange code", "slug", slug, "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		h.logger.Info("cli oauth login", "slug", slug, "github_user", user.Login, "github_user_id", user.ID, "role", string(m.Role))
+		http.Redirect(w, r, target, http.StatusFound)
+		return
 	}
 	token, err := h.cfg.Sessions.Mint(slug, user.ID, m.Role)
 	if err != nil {

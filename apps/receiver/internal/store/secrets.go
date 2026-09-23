@@ -54,7 +54,7 @@ func (s *Store) UpsertTenantSecret(ctx context.Context, sec TenantSecret) (Tenan
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenant_secrets (tenant_id, kind, enc, fingerprint, rotated_at, updated_by)
-		VALUES (?, ?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT(tenant_id, kind) DO UPDATE SET
 			enc         = excluded.enc,
 			fingerprint = excluded.fingerprint,
@@ -75,7 +75,7 @@ func (s *Store) GetTenantSecret(ctx context.Context, tenantID string, kind Secre
 	row := s.db.QueryRowContext(ctx, `
 		SELECT tenant_id, kind, enc, fingerprint, rotated_at, updated_by
 		FROM tenant_secrets
-		WHERE tenant_id = ? AND kind = ?
+		WHERE tenant_id = $1 AND kind = $2
 	`, tenantID, string(kind))
 	var (
 		sec       TenantSecret
@@ -106,7 +106,7 @@ func (s *Store) ListTenantSecrets(ctx context.Context, tenantID string) ([]Tenan
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT tenant_id, kind, fingerprint, rotated_at, updated_by
 		FROM tenant_secrets
-		WHERE tenant_id = ?
+		WHERE tenant_id = $1
 		ORDER BY kind ASC
 	`, tenantID)
 	if err != nil {

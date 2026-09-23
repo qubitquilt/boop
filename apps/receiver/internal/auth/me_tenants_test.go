@@ -14,11 +14,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newMeTenantsFixture wires a real store with three tenants
@@ -29,10 +29,7 @@ import (
 // memberships anywhere.
 func newMeTenantsFixture(t *testing.T) (*httptest.Server, *store.Store, *SessionManager, *userTenantCache) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	for _, tc := range []struct{ id, name string }{

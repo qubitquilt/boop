@@ -30,6 +30,32 @@ export const personaSchema = z.strictObject({
 });
 export type PersonaDoc = z.infer<typeof personaSchema>;
 
+/**
+ * BOOP-291: the tenant persona_addendum — the
+ * organization-specific layer. Mirrors the receiver's
+ * persona.ValidateAddendum (caps + slider ranges).
+ */
+export const personaAddendumSchema = z
+  .object({
+    vocabulary_overrides: z
+      .array(z.object({ from: z.string().trim().min(1), to: z.string().trim().min(1) }))
+      .max(200)
+      .optional(),
+    forbidden_terms: z.array(z.string().trim().min(1)).max(200).optional(),
+    forbidden_behaviors: z.array(z.string().trim().min(1)).max(200).optional(),
+    tone_sliders: z
+      .object({
+        humor: z.number().int().min(0).max(2).optional(),
+        formality: z.number().int().min(-2).max(2).optional(),
+        verbosity: z.number().int().min(-2).max(2).optional(),
+      })
+      .optional(),
+    naming_conventions: z.string().optional(),
+    notes: z.string().max(2000, "notes are capped at 2000 chars").optional(),
+  })
+  .strict();
+export type PersonaAddendumDoc = z.infer<typeof personaAddendumSchema>;
+
 export const modelsSchema = z
   .array(
     z.object({

@@ -1,6 +1,9 @@
 # boop CLI
 
-A command-line client for the `boop-receiver` HTTP API.
+A command-line client for the `boop-receiver` HTTP API. The
+CLI is the operator-side companion to the tenant UI: same
+session auth, same RBAC, same data shape — text-first and
+scriptable (BOOP-289).
 
 - **AI agents** (primary): `--json` flag, env-driven config, no
   interactive prompts, predictable exit codes. Errors print as
@@ -12,6 +15,54 @@ The CLI lives in `apps/cli/` and is a separate Go module
 (`github.com/michaelruelas/boop-cli`). It builds, tests, and
 versions independently of the receiver.
 
+## Authentication (BOOP-289)
+
+The CLI is session-based. `boop auth login` runs the loopback
+OAuth flow:
+
+1. The CLI starts a listener on `127.0.0.1` on a random port
+   and opens the receiver's per-tenant login URL in a browser.
+2. The receiver runs the normal GitHub OAuth dance, checks the
+   user's membership, and checks the CLI's public client id
+   (`boop-cli`) against the tenant's
+   `allowed_cli_client_ids` allow-list.
+3. The browser bounces to the loopback listener with a one-time
+   code. The page says "authorized; return to the terminal".
+4. The CLI trades the code for a session JWT and stores it at
+   `~/.config/boop/session.json` (mode `0600`).
+
+```sh
+boop auth login acme          # log in and make acme active
+boop auth login acme --no-switch
+boop auth logout              # clear the session (and revoke the jti)
+```
+
+The session expires after 24h. The CLI refreshes it on use
+through `POST /auth/tenant/<slug>/refresh`, so an active session
+does not expire mid-work. `BOOP_USE_KEYCHAIN=1` stores the
+session in the macOS Keychain (Linux: `secret-service` via
+D-Bus); the file remains the fallback.
+
+The tenant's allow-list is provisioned at install time. An
+operator can revoke CLI access per tenant by emptying
+`tenants.allowed_cli_client_ids`; the next login fails with 403
+at the receiver, before GitHub is involved.
+
+### Offline vs online reviews
+
+The CLI's `boop prs review` is the production review path: it
+always goes through the receiver, always counts against the
+active tenant's daily cap, and always uses the tenant's runner
+image, budget, and persona.
+
+`bun run review` (in `apps/runner/scripts/`) is a different
+tool: the operator's local reviewer. It uses the operator's
+`gh auth` token and their own OpenRouter key, never touches the
+receiver, and never lands in any tenant's run history. It is
+unmetered because no tenant is involved. See
+[operations.md](./operations.md#offline-vs-online-reviews) for
+the operator-facing summary.
+
 ## Connecting to a receiver
 
 The CLI defaults to the in-cluster service address:
@@ -20,24 +71,20 @@ The CLI defaults to the in-cluster service address:
 BOOP_API_URL=http://boop-receiver.dev-tools.svc.cluster.local:8080
 ```
 
-Set this when running from inside the cluster (e.g. from another
-pod) or from an AI agent colocated in the same K8s context.
-
 ### Local (port-forward)
 
 ```sh
 kubectl -n dev-tools port-forward svc/boop-receiver 8080:8080 &
 export BOOP_API_URL=http://localhost:8080
-export BOOP_RUNNER_TOKEN=$(kubectl -n dev-tools get secret boop-secrets -o jsonpath='{.data.runner-token}' | base64 -d)
-boop health
+boop auth login acme
 ```
 
-The read-only endpoints (`/api/reviews`, `GET /api/runs`,
-`/api/stats`, `/api/installations`) are unauthenticated at the
-receiver layer. They leak Job metadata only (no secrets, no PR
-content). The POST routes under `/api/runs/{id}/*` (telemetry,
-status, re-run) require `X-BOOP-Runner-Token`. Exposing the API
-outside the cluster is tracked in QUB-115.
+The session endpoints (`/auth/tenant/*`, `/api/tenants/*`,
+`/api/me/*`) authenticate with the `boop_session` cookie the CLI
+sends on every request. The legacy legacy read endpoints
+(`/api/reviews`, `/api/runs`, `/api/stats`,
+`/api/installations`) stay unauthenticated at the receiver
+layer (Job metadata only) and work without a session.
 
 ## Install
 
@@ -58,34 +105,23 @@ make docker-build  # ghcr.io/qubitquilt/boop-cli:latest
 Config resolves from three layers, lowest to highest precedence:
 
 1. **Built-in default**: `api_url` =
-   `http://boop-receiver.dev-tools.svc.cluster.local:8080` (the
-   in-cluster service name).
+   `http://boop-receiver.dev-tools.svc.cluster.local:8080`.
 2. **`$XDG_CONFIG_HOME/boop/config.json`** (falls back to
-   `~/.config/boop/config.json`). Optional; materialized by
-   `boop config write`. File mode is `0600` — it may hold the runner
-   token.
-3. **Environment variables**: `BOOP_API_URL`,
-   `BOOP_RUNNER_TOKEN`, `BOOP_DASHBOARD_TOKEN`. These always win.
-   Empty env vars are no-ops (they do not blank a populated file).
+   `~/.config/boop/config.json`). Optional. File mode `0600`.
+3. **Environment variables**: `BOOP_API_URL`, `BOOP_TENANT_ID`,
+   `BOOP_SESSION_FILE`, `BOOP_RUNNER_TOKEN` (deprecated). Env
+   always wins; empty env vars are no-ops.
 
-Inspect the resolved config:
+Config fields: `api_url`, `session_file`, `tenant_id`,
+`tenant_role`, `oauth_client_id`. `boop config set` writes only
+`--api-url`, `--session-file`, and `--oauth-client-id`. The
+legacy `--runner-token` / `--dashboard-token` flags are retired
+from the write surface (BOOP-289e).
 
 ```sh
 boop config show
-boop config path
+boop config set --api-url http://localhost:8080
 ```
-
-Write a config file (e.g. for a local dev receiver behind a
-`kubectl port-forward`):
-
-```sh
-boop config write \
-  --api-url http://localhost:8080 \
-  --runner-token "$(kubectl -n dev-tools get secret boop-secrets -o jsonpath='{.data.runner-token}' | base64 -d)"
-```
-
-`--api-url` is validated at write time. A string without a scheme
-and host is rejected.
 
 ## Global flags
 
@@ -97,125 +133,127 @@ and host is rejected.
 | `--short`   | With `--version`: print SHA only     |
 
 Flags work in any position. `boop runs --json list` and
-`boop --json runs list` both produce JSON output. Same for
-`--version`.
+`boop --json runs list` both produce JSON output.
 
 ## Commands
 
-### `boop health`
-
-Check the receiver is up. The receiver returns plain text `"ok"` (not
-JSON), so the CLI synthesizes a `{"status":"ok"}` body for `--json`.
+### `boop tenant`
 
 ```sh
-boop health              # -> boop receiver: ok
-boop health --json       # -> {"status":"ok"}
-```
-
-### `boop reviews`
-
-Snapshot of review Jobs in the receiver namespace, bucketed into
-`active` / `recent` / `failed`. This mirrors
-`GET /api/reviews` exactly — it is a K8s API read, not the SQLite
-data layer. Runs GCd after the Job TTL (1h) do not appear here even
-if their store row survives.
-
-```sh
-boop reviews
-boop reviews --json
-```
-
-### `boop installations`
-
-List the GitHub App installations the receiver knows about (from the
-SQLite `installations` table, refreshed by a background poller every 5
-min). Columns include `paused` and `lens_opt_out` (QUB-108/QUB-111).
-
-```sh
-boop installations
-boop installations --json
+boop tenant list          # memberships (slug, role) of the logged-in user
+boop tenant use acme      # make acme active (verified against /api/me/tenants)
+boop tenant show          # active tenant, role, session expiry
+boop tenant logout        # clear the session
 ```
 
 ### `boop runs list`
 
-Paginated, filterable run history. Query params match
-`GET /api/runs`:
+The active tenant's run history (proxy to
+`GET /api/tenants/<id>/runs`, the same surface the runs page
+uses):
 
 | Flag             | Purpose                                       |
 |------------------|-----------------------------------------------|
 | `--owner`        | Filter by owner (exact match)                 |
 | `--repo`         | Filter by repo (exact match)                  |
 | `--status`       | `pending|running|succeeded|failed`            |
-| `--installation` | Filter by installation id                     |
+| `--mine`         | Only runs triggered by the logged-in user     |
+| `--triggered-by` | Alias of `--mine` (the spec's param name)     |
 | `--from` / `--to`| Inclusive RFC3339 bounds on `started_at`      |
 | `--cursor`       | Paginated cursor from a previous `next_cursor`|
 | `--limit`        | Page size (1..200, default 50)                |
 
 ```sh
-boop runs list --status failed --from 2026-08-01T00:00:00Z --limit 20
-boop runs list --owner qubitquilt --repo boop --json | jq '.runs[-1]'
+boop runs list --status failed --mine --limit 20
+boop runs list --repo boop --json | jq '.runs[-1]'
 ```
-
-Each row carries its telemetry inline (when recorded). Use `--json`
-to drill into the `telemetry` block.
 
 ### `boop runs get <run-id>`
 
-Show a single run by id (the K8s Job name, e.g.
-`boop-qubitquilt-boop-42-a1b2c3d`) plus its telemetry. Uses the
-dedicated `GET /api/runs/{id}` endpoint for a single-point lookup.
+One run through the tenant surface
+(`GET /api/tenants/<id>/runs/<runID>`, BOOP-281a shape):
 
 ```sh
-boop runs get boop-qubitquilt-boop-42-a1b2c3d
-boop runs get boop-qubitquilt-boop-42-a1b2c3d --json
+boop runs get boop-acme-boop-42-a1b2c3d
+boop runs get boop-acme-boop-42-a1b2c3d --json
 ```
 
-### `boop runs rerun <run-id>`
+### `boop prs list`
 
-Re-run a terminal run (QUB-110). This calls
-`POST /api/runs/{id}/rerun`, which mints a new K8s Job with a
-`-rN` suffix and backfills `parent_run_id` / `superseded_by_id`
-lineage. Requires the runner token and a `--reason` (free text,
-logged to the audit trail). The POST is retried on transient
-5xx errors because the receiver de-dupes on run ID.
-
-Without `--yes`, the CLI fetches
-`GET /api/runs/{id}/rerun-preview`, renders the diff (prior run vs.
-the proposed new job), and prints the exact command to confirm:
+The active tenant's tracked PRs:
 
 ```sh
-boop runs rerun boop-qubitquilt-boop-42-a1b2c3d --reason "fixed the lint failure"
-boop runs rerun boop-qubitquilt-boop-42-a1b2c3d --reason "retry after infra flap" --yes
+boop prs list
+boop prs list --repo boop --status succeeded --json
 ```
 
-Status code mapping:
-- `404` -> "run not found" (the Job was GCd and the store row pruned)
-- `401` -> unauthorized (runner token missing or wrong)
-- `409` -> "not in a terminal state" (cannot re-run an in-flight review)
-- `400` -> echoes the receiver body (e.g. "reason is required")
+### `boop prs review <owner>/<repo>#<number>`
 
-### `boop stats`
-
-Dashboard aggregations over a time window (default: last 30 days).
-Query params match `GET /api/stats`:
-
-| Flag     | Purpose                         |
-|----------|---------------------------------|
-| `--from` | Inclusive RFC3339 lower bound   |
-| `--to`   | Inclusive RFC3339 upper bound   |
-| `--bucket`| `hour|day|week` (default day)  |
+Trigger the on-demand review (BOOP-274c). The receiver
+rate-limits at 10 reviews/hour/tenant and refuses a duplicate
+head SHA with 409. The response carries the new run id:
 
 ```sh
-boop stats --from 2026-07-01T00:00:00Z
-boop stats --bucket week --json
+boop prs review qubitquilt/boop#191
+# run accepted: boop-acme-boop-191-beef123
+# follow up with: boop runs get boop-acme-boop-191-beef123
 ```
+
+### `boop feedback post <run-id>`
+
+Record review feedback (BOOP-274b):
+
+| Flag         | Purpose                                        |
+|--------------|------------------------------------------------|
+| `--rating`   | Required, 1-5                                  |
+| `--category` | Required: `wrong|noisy|missed|outdated|other`  |
+| `--comment`  | Free-text context                              |
+| `--finding`  | Finding id the feedback targets (repeatable)   |
+
+```sh
+boop feedback post boop-acme-boop-42-a1b2c3d --rating 2 --category noisy --comment "style nit spam" --finding 3
+```
+
+### `boop tenant config set <field> <json-value>` (admin only)
+
+Merge-patch one tenant config field (BOOP-273). A member
+session is refused locally with `boop: requires admin role`
+before any request leaves the machine; the receiver's RBAC
+stays the source of truth.
+
+```sh
+boop tenant config set retention '{"days":30}'
+```
+
+### Legacy commands
+
+`boop reviews`, `boop installations`, `boop stats`, and
+`boop runs rerun` predate multi-tenancy. They hit the platform
+surface (`/api/reviews`, `/api/runs/{id}/rerun`) and work
+without a session. `boop runs rerun` still authenticates with
+the legacy `RUNNER_TOKEN` (BOOP-288 kept that read); the CLI
+prints a deprecation warning when the token path is used. The
+legacy window ends at the `/webhook/legacy` cutover
+(BOOP-241e).
+
+## Role gates (BOOP-289h)
+
+The CLI reads the session's role and:
+
+- refuses admin-only commands (the tenant config mirror) from a
+  member session with `boop: requires admin role`;
+- prints the role in `boop tenant show`.
+
+The receiver's RBAC (BOOP-251) stays the source of truth — the
+CLI check is UX, so a member does not hit a confusing 403.
 
 ## Retries
 
 GET requests are retried (up to 3 times) on transient 5xx or
-connection errors with a short backoff. The rerun POST endpoint is
-also retried because the receiver de-dupes on run ID, making the
-request idempotent. Retry attempts are logged to stderr.
+connection errors with a short backoff. The rerun POST endpoint
+is also retried because the receiver de-dupes on run ID.
+Session requests replay once after a successful refresh on a
+401. Retry attempts are logged to stderr.
 
 ## Exit codes
 
@@ -225,23 +263,16 @@ request idempotent. Retry attempts are logged to stderr.
 | 1    | API error (non-2xx), auth failure, network error, or usage error |
 | 2    | (reserved; not currently emitted)            |
 
-All errors from subcommands and flag-parsing errors exit with code 1.
-The stdlib `flag` package would exit 2 on parse errors, but this CLI
-uses `flag.ContinueOnError` and re-wraps parse errors as usage errors
-that exit 1.
-
 ## Agent usage notes
 
-- `boop runs list --json | jq -r '.runs[] | select(.run.status=="failed") | .run.id'`
-  -> feed into `boop runs get` or `boop runs rerun`.
-- The CLI is pure Go with no runtime dependencies beyond the stdlib;
-  the distroless Docker image is ~12MB and works in any container
-  that can reach the receiver `/api/*` endpoints.
-- For in-cluster use, set `BOOP_API_URL` to the
-  `boop-receiver.dev-tools:8080` ClusterIP — no config file needed.
+- `boop runs list --json | jq -r '.runs[] | select(.status=="failed") | .id'`
+  -> feed into `boop runs get`.
+- Set `BOOP_API_URL` per invocation for agents; the session
+  file path follows `BOOP_SESSION_FILE`.
+- `--json` errors are structured: parse `{"error":{"status":N,"body":"..."}}`.
 
 ## Related
 
 - [receiver.md](./receiver.md) — the receiver HTTP API + types
 - [architecture.md](./architecture.md) — system flow
-- [webhook-contract.md](./webhook-contract.md) — events, dedup, status thread
+- [operations.md](./operations.md#offline-vs-online-reviews) — the metering split

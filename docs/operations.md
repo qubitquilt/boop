@@ -101,7 +101,7 @@ holder releases. `leaseAcquireMaxWait` is 5 min
 effective wait is 8s: a queued review fails with a 500
 inside 8s and GitHub redelivers (with backoff). It does NOT
 block the receiver for 30 min. The submitJob path emits a
-structured `waiting on lease` log line so the dashboard
+structured `waiting on lease` log line so the run list
 surfaces the queue depth.
 
 **Symptoms.**
@@ -224,7 +224,7 @@ The admin SSO flow (BOOP-279a) matches a caller against the
 `platform_admins` table — subject first, then verified
 email — before minting a `boop_admin_session`. Until
 BOOP-287e ships the management UI, the first row is seeded
-by hand against the receiver's SQLite database:
+by hand against the receiver's Postgres database (BOOP-290):
 
 ```sql
 INSERT INTO platform_admins (oidc_sub, email, display_name, added_by)
@@ -318,3 +318,44 @@ never fail a review). Semantics:
 - Flags affect runner behavior ONLY — never receiver
   routing (the resolution precedes the spec build by
   contract; the receiver's webhook path is flag-blind).
+
+### Offline vs online reviews (BOOP-289)
+
+Two review paths exist; they are metered differently on
+purpose.
+
+| | `boop prs review` (online) | `bun run review` (offline) |
+|---|---|---|
+| Where it runs | Through the receiver, as a K8s Job | Locally, next to the runner code |
+| Auth | The user's session (loopback OAuth) | The operator's `gh auth` token + their OpenRouter key |
+| Metered | Yes — counts against the tenant's daily cap and budget | No — no tenant is involved |
+| Config used | The tenant's runner image, budget, persona, lenses | The operator's local checkout and keys |
+| Run history | Stored on the tenant (visible in the UI, billed) | Nowhere — the output is local only |
+
+Use `boop prs review` for anything that should be tracked,
+billed, or visible to the tenant. Use `bun run review` for the
+operator's own throwaway reads on their homelab PRs. The two
+share the runner pipeline (`apps/runner/src/index.ts` +
+`scripts/artifact-writer.ts`); `bun run review` sets
+`BOOP_LOCAL_REVIEW=1` and never contacts the receiver.
+
+### Backup and retention after BOOP-290
+
+The store is Postgres. The receiver's retention loop prunes
+expired runs and runs `ANALYZE runs` on the 5-minute tick;
+Postgres' autovacuum reaps the dead tuples on its own schedule,
+so the old WAL-checkpoint / incremental-vacuum knobs are gone.
+
+The in-process backup loop writes `pg_dump --format=custom`
+snapshots (`boop-YYYY-MM-DD.dump`) to the /backups PVC daily and
+prunes past the `BACKUP_KEEP` window. Restore:
+
+```sh
+gunzip -c boop-YYYY-MM-DD.dump  # not needed for custom format
+kubectl -n dev-tools exec -i boop-db-0 -- \
+  pg_restore --dbname=$POSTGRES_DB --clean --if-exists \
+  < boop-YYYY-MM-DD.dump
+```
+
+`DB_VACUUM_INTERVAL` is accepted but ignored (kept so old
+deployment manifests boot); the value does nothing since BOOP-290.

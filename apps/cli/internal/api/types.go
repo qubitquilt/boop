@@ -61,16 +61,11 @@ type InstallationsResponse struct {
 	FetchedAt     time.Time      `json:"fetched_at"`
 }
 
-// RunStatus is the lifecycle state of a single review. Mirrors
-// store.RunStatus.
-type RunStatus string
-
-const (
-	StatusPending   RunStatus = "pending"
-	StatusRunning   RunStatus = "running"
-	StatusSucceeded RunStatus = "succeeded"
-	StatusFailed    RunStatus = "failed"
-)
+// RunStatus is defined in types.gen.go (BOOP-289: the spec's
+// RunStatus enum is the single source of truth; the legacy
+// endpoints reuse it). The hand-written consts
+// (StatusPending etc.) retired with 289i — use the
+// generated RunStatus* constants.
 
 // Telemetry is the LLM usage record for a single run.
 type Telemetry struct {
@@ -87,23 +82,9 @@ type Telemetry struct {
 	RecordedAt       time.Time `json:"recorded_at"`
 }
 
-// LensTelemetry is one lens's contribution to a run's aggregate
-// telemetry.
-type LensTelemetry struct {
-	ID               int64     `json:"id"`
-	RunID            string    `json:"run_id"`
-	Lens             string    `json:"lens"`
-	Model            string    `json:"model,omitempty"`
-	Provider         string    `json:"provider,omitempty"`
-	InputTokens      int64     `json:"input_tokens"`
-	OutputTokens     int64     `json:"output_tokens"`
-	ReasoningTokens  int64     `json:"reasoning_tokens"`
-	CacheReadTokens  int64     `json:"cache_read_tokens"`
-	CacheWriteTokens int64     `json:"cache_write_tokens"`
-	CostUSD          float64   `json:"cost_usd"`
-	StepCount        int       `json:"step_count"`
-	RecordedAt       time.Time `json:"recorded_at"`
-}
+// LensTelemetry is defined in types.gen.go (BOOP-289: the
+// spec's shape wins; the legacy hand-written variant
+// retired with 289i). The legacy run rows do not embed it.
 
 // RunStage is one row in the run_stages table.
 type RunStage struct {

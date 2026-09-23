@@ -11,10 +11,44 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is GET below. */
+        /** Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is GET below. The BOOP-289 CLI appends cli=1 + client_id + state + port to route the flow through the loopback hand-off. */
         get: operations["startTenantLogin"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/tenant/{slug}/cli-callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trade the one-time loopback exchange code for a session JWT (BOOP-289d). The code is minted by the OAuth callback in cli mode; single-use, 2 minute TTL, bound to the slug + the CLI's CSRF state. */
+        post: operations["cliCallback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/tenant/{slug}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Session-cookie gated refresh (BOOP-289j); answers the fresh JWT in the body for the CLI. The path slug must match the session's tenant claim. A token inside the refresh-on-use window is re-signed; otherwise the current token is returned as-is. */
+        post: operations["refreshTenantSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -539,6 +573,23 @@ export interface paths {
         patch: operations["updateTenantMemberRole"];
         trace?: never;
     };
+    "/api/tenants/{id}/personas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The persona picker's data (BOOP-291) — personas whose tier_min the tenant's plan covers. */
+        get: operations["listTenantPersonas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/reports/{dimension}": {
         parameters: {
             query?: never;
@@ -1022,6 +1073,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/personas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** All platform personas (BOOP-291h; platform-admin). */
+        get: operations["listPersonas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/personas/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One persona (BOOP-291h; platform-admin). */
+        get: operations["getPersona"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a persona's body/description/tier_min (BOOP-291h). Audited as persona.<id>.update with the old/new diff. */
+        patch: operations["patchPersona"];
+        trace?: never;
+    };
+    "/api/admin/personas/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compose a fake review under the proposed persona + addendum and return one model-produced finding (BOOP-291h; the BOOP-287f preview pane's data). Rate-limited 10/hour/admin — the call spends the platform LLM key. */
+        post: operations["previewPersona"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The skill catalog (BOOP-292g; platform-admin). Filters: tier_min, enabled. */
+        get: operations["listAdminSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/skills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One skill (BOOP-292g). */
+        get: operations["getSkill"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a skill's prompt/model/tier/ceiling/enabled (BOOP-292g). Audited as skill.<name>.update. */
+        patch: operations["patchSkill"];
+        trace?: never;
+    };
+    "/api/admin/tiers/{tier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** The tier's skills-per-review ceiling (BOOP-292b/D2). Review caps stay with the BOOP-210/231 gates — this endpoint owns only the dispatch ceiling. Audited as tier.<tier>.update. */
+        patch: operations["patchTier"];
+        trace?: never;
+    };
+    "/api/tenants/{id}/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The settings page's resolved skill list (BOOP-292 D8) — the tenant's dispatch set + ceiling + the eligible count. */
+        get: operations["listTenantSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/settings/secret-rotation": {
         parameters: {
             query?: never;
@@ -1084,6 +1256,60 @@ export interface components {
         MeTenantsResponse: {
             /** @description Live memberships (BOOP-328), ordered tenant_id asc. */
             tenants: components["schemas"]["SessionTenantClaim"][];
+        };
+        SkillRecord: {
+            name: string;
+            display_name: string;
+            description: string;
+            /** @enum {string} */
+            bucket: "correctness" | "pattern";
+            effort: number;
+            file?: string;
+            prompt_template: Record<string, never>;
+            model_default?: string;
+            temperature_default: number;
+            /** @enum {string} */
+            tier_min: "solo" | "power_solo" | "team" | "enterprise";
+            max_concurrency: number;
+            enabled: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TierSkillQuota: {
+            /** @enum {string} */
+            tier: "solo" | "power_solo" | "team" | "enterprise";
+            max_skills_per_review: number;
+            description: string;
+        };
+        Persona: {
+            id: string;
+            display_name: string;
+            description: string;
+            body: Record<string, never>;
+            /** @enum {string} */
+            tier_min: "solo" | "power_solo" | "team" | "enterprise";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CLICallbackRequest: {
+            /** @description The one-time exchange code from the loopback redirect. */
+            code: string;
+            /** @description The CLI's CSRF state from `boop auth login`. */
+            state: string;
+        };
+        CLICallbackResponse: {
+            session_jwt: string;
+            tenant_id: string;
+            /** @enum {string} */
+            role: "admin" | "member";
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Present on the refresh endpoint; true when the token was re-signed. */
+            refreshed?: boolean;
         };
         TenantSummary: {
             id: string;
@@ -1732,7 +1958,16 @@ export type $defs = Record<string, never>;
 export interface operations {
     startTenantLogin: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When 1, the login is a CLI loopback flow (BOOP-289): the callback 302s to http://127.0.0.1:<port>/callback with a one-time exchange code instead of setting the session cookie. */
+                cli?: "1";
+                /** @description The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1. */
+                client_id?: string;
+                /** @description The CLI's CSRF state, echoed back on the loopback redirect. Required when cli=1. */
+                state?: string;
+                /** @description The CLI's loopback listener port (1..65535). Required when cli=1. */
+                port?: number;
+            };
             header?: never;
             path: {
                 slug: string;
@@ -1741,6 +1976,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description cli=1 present but the loopback context is malformed (bad port, missing state/client_id). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description cli=1 and the client_id is not in the tenant's allowed_cli_client_ids. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
             /** @description Unknown tenant or no client_id provisioned. */
             404: {
                 headers: {
@@ -1756,6 +2009,99 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    cliCallback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CLICallbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Session minted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CLICallbackResponse"];
+                };
+            };
+            /** @description Malformed body, unknown/expired/replayed code, or a state mismatch. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The tenant's allowed_cli_client_ids no longer contains the flow's client id. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Data layer disabled. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    refreshTenantSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fresh session payload. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CLICallbackResponse"];
+                };
+            };
+            /** @description No valid session cookie. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Session tenant does not match the path slug. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
             };
         };
     };
@@ -2715,6 +3061,35 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    listTenantPersonas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tier-filtered personas + the plan they were filtered against. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        personas: components["schemas"]["Persona"][];
+                        /** @enum {string} */
+                        plan: "solo" | "power_solo" | "team" | "enterprise";
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     getTenantReport: {
         parameters: {
             query?: {
@@ -3478,6 +3853,275 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listPersonas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The persona rows, ordered by id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        personas: components["schemas"]["Persona"][];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getPersona: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The persona row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Persona"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchPersona: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    display_name?: string;
+                    description?: string;
+                    body?: Record<string, never>;
+                    /** @enum {string} */
+                    tier_min?: "solo" | "power_solo" | "team" | "enterprise";
+                };
+            };
+        };
+        responses: {
+            /** @description The saved persona. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Persona"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewPersona: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    walkthrough: string;
+                    diff_summary: string;
+                    addendum?: Record<string, never>;
+                };
+            };
+        };
+        responses: {
+            /** @description The preview finding + the assembled prompt text. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        finding: {
+                            severity: string;
+                            title: string;
+                            body: string;
+                            path: string;
+                            line: number;
+                            rationale: string;
+                        };
+                        rendered: string;
+                    };
+                };
+            };
+            429: components["responses"]["NotFound"];
+            502: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminSkills: {
+        parameters: {
+            query?: {
+                tier_min?: "solo" | "power_solo" | "team" | "enterprise";
+                enabled?: "true" | "false";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skills, ordered by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        skills: components["schemas"]["SkillRecord"][];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    prompt_template?: Record<string, never>;
+                    model_default?: string;
+                    temperature_default?: number;
+                    /** @enum {string} */
+                    tier_min?: "solo" | "power_solo" | "team" | "enterprise";
+                    enabled?: boolean;
+                    max_concurrency?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The saved skill. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchTier: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tier: "solo" | "power_solo" | "team" | "enterprise";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    max_skills_per_review: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The updated quota row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TierSkillQuota"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listTenantSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resolved skills, plan, quota, and the eligible count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        skills: components["schemas"]["SkillRecord"][];
+                        /** @enum {string} */
+                        plan: "solo" | "power_solo" | "team" | "enterprise";
+                        quota: number;
+                        eligible_count: number;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };
     };

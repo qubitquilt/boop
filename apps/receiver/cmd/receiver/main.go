@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rsa"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,11 +17,12 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/michaelruelas/boop-receiver/internal/auth"
-	"github.com/michaelruelas/boop-receiver/internal/dashboard"
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/webhook"
+	"github.com/michaelruelas/boop-receiver/personas"
+	"github.com/michaelruelas/boop-receiver/skills"
 )
 
 // acceptsJSON reports whether the Accept header is
@@ -93,8 +95,11 @@ func main() {
 		JobImage:        getenv("JOB_IMAGE", "ghcr.io/qubitquilt/boop-runner:stable"),
 		TargetNamespace: getenv("TARGET_NAMESPACE", "dev-tools"),
 		BotLogin:        os.Getenv("BOT_LOGIN"), // optional; if empty, the receiver ignores all issue_comment events with sender == self check
-		DBPath:          getenv("DB_PATH", "/data/boop.db"),
-		RunnerToken:     os.Getenv("RUNNER_TOKEN"),
+		// BOOP-290b: the data layer is Postgres. The DSN
+		// comes from BOOP_DATABASE_URL; an empty value
+		// keeps the data-layer-disabled boot mode legal.
+		DBPath:      os.Getenv("BOOP_DATABASE_URL"),
+		RunnerToken: os.Getenv("RUNNER_TOKEN"),
 		// BOOP-220: RustFS endpoint + credentials. The bucket
 		// itself is provisioned by the standalone bootstrap-bucket
 		// Job (apps/k8s/base/rustfs/bootstrap-bucket-job.yaml);
@@ -105,7 +110,7 @@ func main() {
 		// preserved (the handler refuses to issue a presigned
 		// URL when any of the three is unset, surfacing the
 		// misconfiguration as a 503 rather than a panicked
-		// dashboard load).
+		// run-detail load).
 		RustFSEndpoint:        getenv("RUSTFS_ENDPOINT", "http://rustfs.rustfs.svc.cluster.local:9000"),
 		RustFSAccessKey:       os.Getenv("RUSTFS_ACCESS_KEY"),
 		RustFSSecretKey:       os.Getenv("RUSTFS_SECRET_KEY"),
@@ -130,7 +135,7 @@ func main() {
 		// /api/runs/{id}/rerun API surface (which
 		// cannot anchor on a jobName because it
 		// creates one) but is otherwise inert.
-		JobTokenSecret:  os.Getenv("BOOP_JOB_TOKEN_SECRET"),
+		JobTokenSecret: os.Getenv("BOOP_JOB_TOKEN_SECRET"),
 		// BOOP-241 / BOOP-250: HS256 session-JWT signer.
 		// Built below from BOOP_SESSION_JWT_SECRET and
 		// injected into the webhook handler AND the auth
@@ -185,11 +190,11 @@ func main() {
 		// OPENROUTER_APP_CATEGORIES. The runner's sdk.ts
 		// reads them via buildAppIdentity and passes the
 		// populated subset to new OpenRouter({...}) so every
- 		// outbound call carries the BoopPr HTTP-Referer /
- 		// X-OpenRouter-Title / X-OpenRouter-Categories headers. Empty values
- 		// are preserved (no override) so the runner's
- 		// buildAppIdentity can drop them — a half-configured
- 		// cluster does not ship a blank X-OpenRouter-Title header.
+		// outbound call carries the BoopPr HTTP-Referer /
+		// X-OpenRouter-Title / X-OpenRouter-Categories headers. Empty values
+		// are preserved (no override) so the runner's
+		// buildAppIdentity can drop them — a half-configured
+		// cluster does not ship a blank X-OpenRouter-Title header.
 		OpenRouterHTTPReferer:   os.Getenv("OPENROUTER_HTTP_REFERER"),
 		OpenRouterAppTitle:      os.Getenv("OPENROUTER_APP_TITLE"),
 		OpenRouterAppCategories: os.Getenv("OPENROUTER_APP_CATEGORIES"),
@@ -315,9 +320,9 @@ func main() {
 		}
 	}
 	if h.Store() == nil {
-		logger.Warn("data layer disabled: DB_PATH is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
+		logger.Warn("data layer disabled: BOOP_DATABASE_URL is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
 	} else {
-		logger.Info("data layer enabled", "path", cfg.DBPath)
+		logger.Info("data layer enabled", "database", cfg.DBPath)
 	}
 	// BOOP-213: legacy RUNNER_TOKEN gates only the
 	// /api/runs/{id}/rerun API surface (the only
@@ -336,8 +341,8 @@ func main() {
 	// "OPENROUTER_MODEL is unset or empty" at the sniff gate
 	// and never post a summary. Warn at startup so the
 	// misconfiguration is visible before the first webhook
-	// arrives, instead of only after a stuck run shows up in
-	// the dashboard.
+	// arrives, instead of only after a stuck run shows up
+	// in the runs view.
 	if cfg.OpenRouterModel == "" {
 		logger.Warn("OPENROUTER_MODEL is unset: every review Job will fail with 'OPENROUTER_MODEL is unset or empty' at the sniff gate")
 	} else {
@@ -353,7 +358,7 @@ func main() {
 	if publicURL := os.Getenv("PUBLIC_API_URL"); publicURL != "" {
 		logger.Info("public api", "url", publicURL)
 	} else {
-		logger.Info("public api", "url", "(unset — /api/* and /dashboard/* are in-cluster only; reach them via port-forward)")
+		logger.Info("public api", "url", "(unset — /api/* is in-cluster only; reach it via port-forward)")
 	}
 
 	// BOOP-220: log the RustFS config so an operator can spot a
@@ -392,7 +397,7 @@ func main() {
 	mux.HandleFunc("POST /webhook/legacy", h.HandleWebhook)
 	mux.HandleFunc("GET /health", h.Health)
 	mux.HandleFunc("GET /metrics", h.Metrics)
-	// BOOP-250: dashboard identity layer. Login starts the
+	// BOOP-250: session identity layer. Login starts the
 	// per-tenant App's GitHub OAuth flow; callback exchanges
 	// the code, verifies the tenant_memberships row, and
 	// issues the boop_session cookie; logout revokes the
@@ -421,6 +426,8 @@ func main() {
 	}
 	mux.HandleFunc("GET /auth/tenant/{slug}/login", authHandler.Login)
 	mux.HandleFunc("GET /auth/tenant/{slug}/callback", authHandler.Callback)
+	mux.HandleFunc("POST /auth/tenant/{slug}/cli-callback", authHandler.CLICallback)
+	mux.HandleFunc("POST /auth/tenant/{slug}/refresh", authHandler.RequireSession(authHandler.Refresh))
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
 	// BOOP-279a: the admin SSO flow. The login + callback
 	// paths are the ones the admin UI's /login button and
@@ -459,6 +466,10 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedback)))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/feedback", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedbackList))))
+	// BOOP-291: the persona picker's data (tier-filtered to
+	// the tenant's plan).
+	mux.HandleFunc("GET /api/tenants/{id}/personas", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantListPersonas))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-model", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantReportsByModel))))
 	mux.HandleFunc("GET /api/tenants/{id}/reports/by-skill", enforceJSONAccept(
@@ -592,6 +603,29 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminSecretRotation))))
 	mux.HandleFunc("GET /api/admin/metrics/models", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminModelMix))))
+	// BOOP-291h: the admin persona CRUD + preview. The
+	// preview spends LLM budget; it is rate-limited
+	// 10/hour/admin inside the handler.
+	mux.HandleFunc("GET /api/admin/personas", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminListPersonas))))
+	mux.HandleFunc("GET /api/admin/personas/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminGetPersona))))
+	mux.HandleFunc("PATCH /api/admin/personas/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchPersona))))
+	mux.HandleFunc("POST /api/admin/personas/{id}/preview", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPersonaPreview))))
+	// BOOP-292g: admin skills CRUD + the tier ceiling PATCH.
+	mux.HandleFunc("GET /api/admin/skills", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminListSkills))))
+	mux.HandleFunc("GET /api/admin/skills/{name}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminGetSkill))))
+	mux.HandleFunc("PATCH /api/admin/skills/{name}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchSkill))))
+	mux.HandleFunc("PATCH /api/admin/tiers/{tier}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchTier))))
+	// BOOP-292 D8: the skills page's resolved list (member).
+	mux.HandleFunc("GET /api/tenants/{id}/skills", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantListSkills))))
 	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
 	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
 	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
@@ -626,11 +660,10 @@ func main() {
 	// QUB-110 / QUB-113: re-run lineage. The preview
 	// endpoint is a GET (the operator-facing diff);
 	// the rerun endpoint is a POST that mints a new
-	// run + K8s Job. The dashboard's form-based
-	// requeue posts to /dashboard/runs/{id}/rerun
-	// (which lands here via the cross-package
-	// callback) so the audit row has the same shape
-	// regardless of which path the operator uses.
+	// run + K8s Job. The old Go dashboard's form-based
+	// requeue went away with BOOP-288; the API path
+	// (CLI / curl / web UIs) is the one rerun entry
+	// point now, so the audit row has one shape.
 	mux.HandleFunc("GET /api/runs/{id}/rerun-preview", h.RerunPreview)
 	mux.HandleFunc("POST /api/runs/{id}/rerun", h.Rerun)
 	// BOOP-214: tenant-repo onboarding. The admin
@@ -644,7 +677,7 @@ func main() {
 	// BOOP-325: the admin repos route moved under the
 	// same session + platform-admin gate as the rest of
 	// /api/admin/* — its callers are operator-driven
-	// (dashboard / CLI / curl-with-session), so one auth
+	// (web UIs / CLI / curl-with-session), so one auth
 	// model covers the whole prefix now. The internal
 	// completion callback keeps its per-Job token gate
 	// (its caller is the init Job, not a browser) and
@@ -655,58 +688,15 @@ func main() {
 	mux.HandleFunc("POST /api/internal/onboarding/{tenant}/{owner}/{name}/complete", h.InternalOnboardingComplete)
 	// BOOP-221: artifact upload + presign endpoints.
 	// All three are per-Job token gated; the runner
-	// calls them with the BOOP_DASHBOARD_TOKEN it
-	// received at submit time. The `presign`
+	// calls them with the per-Job token it received
+	// at submit time. The `presign`
 	// endpoint mints a PUT URL with Object Lock
 	// retention; `index` records the artifact once
 	// the PUT finished; `presign-get` mints a GET
-	// URL for the dashboard's run-detail page.
+	// URL for the run-detail page in the web UIs.
 	mux.HandleFunc("POST /api/runs/{id}/artifacts/presign", h.PresignUpload)
 	mux.HandleFunc("POST /api/runs/{id}/artifacts/index", h.IndexArtifact)
 	mux.HandleFunc("GET /api/runs/{id}/artifacts/presign-get", h.PresignGet)
-
-	// QUB-111: dashboard. The BOOP_DASHBOARD_TOKEN env
-	// var gates the /dashboard/* routes; an empty value
-	// keeps the dashboard disabled (every request 401)
-	// so a fresh install does not accidentally expose
-	// the operator UI.
-	dashboardToken := os.Getenv("BOOP_DASHBOARD_TOKEN")
-	if dashboardToken == "" {
-		logger.Warn("BOOP_DASHBOARD_TOKEN is unset: /dashboard/* will return 401 (operator UI is opt-in)")
-	}
-	// QUB-113: wire the dashboard's cross-package
-	// actions. The form-based re-run button on the
-	// exceptions view needs to mint a new K8s Job;
-	// that requires the K8s client + cfg which only
-	// the webhook package holds. The callback keeps
-	// the dashboard package from importing webhook
-	// (which would be a cycle once webhook starts
-	// wanting to call back into dashboard).
-	//
-	// FetchPodLogs is the run-detail page's on-demand
-	// log fetcher: the dashboard wants the raw
-	// runner stdout for the run, and only the
-	// webhook package holds the kube client.
-	dash, err := dashboard.NewHandler(h.Store(), logger, dashboardToken, dashboard.Actions{
-		CreateRerunJob: h.CreateRerunJob,
-		FetchPodLogs:   h.FetchPodLogs,
-	})
-	if err != nil {
-		logger.Error("init dashboard", "err", err)
-		os.Exit(1)
-	}
-	dash.RegisterRoutes(mux)
-	// QUB-128: gate /dashboard/health behind the same
-	// BOOP_DASHBOARD_TOKEN middleware as the rest of
-	// /dashboard/*. The bare HandleFunc below bypasses
-	// RegisterRoutes' middleware (Go's ServeMux picks
-	// the more specific pattern), which means the
-	// public surface (QUB-115) can probe a path that
-	// the dashboard contract says is authenticated.
-	// The K8s liveness probe for the receiver is at
-	// /health (top level, registered above), so this
-	// change does not affect probe wiring.
-	mux.Handle("GET /dashboard/health", dash.Middleware(http.HandlerFunc(dash.Health)))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -737,6 +727,22 @@ func main() {
 	// tighter poll without rebuilding the image.
 	stopReconciler := h.StartJobReconciler(ctx, parseDurationEnv("RECONCILER_INTERVAL", 0))
 	defer stopReconciler()
+
+	// BOOP-290l: the Postgres smoke. BOOP_SMOKE=1 runs a
+	// tenant + run + feedback round-trip against the live
+	// database and exits 0 on success — the `make smoke`
+	// gate that proves the data layer end to end without
+	// an HTTP hop. Not part of normal boot.
+	if os.Getenv("BOOP_SMOKE") == "1" {
+		if err := smokeStore(ctx, h.Store(), logger); err != nil {
+			logger.Error("smoke failed", "err", err)
+			stop()
+			os.Exit(1)
+		}
+		logger.Info("smoke ok")
+		stop()
+		os.Exit(0)
+	}
 
 	// BOOP-240: Traefik IngressRoute controller. Polls the
 	// tenants table on a 30s cadence (default; tunable via
@@ -836,6 +842,10 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 		StorageQuotaGB:     spec.StorageQuotaGB,
 		DailyReviewLimit:   spec.DailyReviewLimit,
 		MonthlyReviewLimit: spec.MonthlyReviewLimit,
+		// BOOP-289: the seeded tenant allows the CLI's
+		// well-known client id, matching the v20 backfill
+		// so a re-seed never narrows the allow-list.
+		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
 	}
 	if appIDRaw := os.Getenv("BOOP_HOMELAB_INSTALLATION_ID"); appIDRaw != "" {
 		appID, err := parseInt64(appIDRaw)
@@ -849,6 +859,45 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	if _, err := st.UpsertTenant(ctx, tenant); err != nil {
 		return fmt.Errorf("upsert homelab tenant: %w", err)
 	}
+	// BOOP-291b: seed the platform personas (direct /
+	// lighthearted / formal) from the embedded fixtures.
+	// Idempotent — existing rows are never overwritten
+	// (persona editing is the admin API's job).
+	fixtures := map[string][]byte{}
+	for _, slug := range []string{"direct", "lighthearted", "formal"} {
+		raw, err := personas.FS.ReadFile(slug + ".json")
+		if err != nil {
+			logger.Error("persona fixture missing", "slug", slug, "err", err)
+			os.Exit(1)
+		}
+		fixtures[slug] = raw
+	}
+	if err := st.SeedPersonas(ctx, fixtures); err != nil {
+		logger.Error("seed personas", "err", err)
+		os.Exit(1)
+	}
+
+	// BOOP-292 D3: seed the skills catalog from the
+	// generated index (apps/receiver/skills/skill_seed.json,
+	// written by the runner's gen-skill-index script — one
+	// source of truth). Idempotent: admin-patched rows win.
+	seedRaw, err := skills.FS.ReadFile("skill_seed.json")
+	if err != nil {
+		logger.Error("skill seed fixture missing", "err", err)
+		os.Exit(1)
+	}
+	var seedDoc struct {
+		Skills []store.SkillSeedEntry `json:"skills"`
+	}
+	if err := json.Unmarshal(seedRaw, &seedDoc); err != nil {
+		logger.Error("parse skill seed", "err", err)
+		os.Exit(1)
+	}
+	if err := st.SeedSkills(ctx, seedDoc.Skills); err != nil {
+		logger.Error("seed skills", "err", err)
+		os.Exit(1)
+	}
+
 	// BOOP-270c: seed the homelab tenant's review config
 	// with the current persona (the Boop voice the runner
 	// ships) and the no-op defaults — empty override
@@ -957,8 +1006,70 @@ func parseLevel(s string) slog.Level {
 
 func parseRSAPrivateKey(pem string) (*rsa.PrivateKey, error) {
 	// GitHub App private keys are PEM-encoded PKCS#1 RSA keys.
-// (Rebuild 2026-08-29: trigger build-receiver after the
-// ghcr-pull PAT rotation; the prior pinned digest was GC'd
-// from the registry.)
+	// (Rebuild 2026-08-29: trigger build-receiver after the
+	// ghcr-pull PAT rotation; the prior pinned digest was GC'd
+	// from the registry.)
 	return jwt.ParseRSAPrivateKeyFromPEM([]byte(pem))
+}
+
+// smokeStore round-trips one tenant row, one run row, and
+// one feedback row through the live store (BOOP-290l's exit
+// criterion). Everything is namespaced under a throwaway id
+// so the smoke can run against a populated dev database
+// without touching real rows; the rows persist (a repeated
+// run upserts over them by id) and the store closes with the
+// process.
+func smokeStore(ctx context.Context, st *store.Store, logger *slog.Logger) error {
+	if st == nil {
+		return errors.New("data layer disabled (BOOP_DATABASE_URL unset?)")
+	}
+	tenantID := "smoke-tenant"
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID:                  tenantID,
+		DisplayName:         "smoke",
+		Plan:                store.PlanSolo,
+		StorageQuotaGB:      1,
+		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
+	}); err != nil {
+		return fmt.Errorf("tenant upsert: %w", err)
+	}
+	got, err := st.GetTenant(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("tenant read: %w", err)
+	}
+	if got.ID != tenantID {
+		return fmt.Errorf("tenant read: id mismatch %q", got.ID)
+	}
+
+	runID := "boop-smoke-boop-1-0000000"
+	now := time.Now().UTC()
+	if _, err := st.UpsertRun(ctx, store.Run{
+		ID: runID, Owner: "smoke", Repo: "boop", PRNumber: 1,
+		CommitSHA: "0000000", BaseRef: "main", ReviewNumber: 1,
+		InstallationID: 1, Status: store.StatusSucceeded,
+		StartedAt: now, CreatedAt: now, UpdatedAt: now,
+		TenantID: tenantID,
+	}); err != nil {
+		return fmt.Errorf("run upsert: %w", err)
+	}
+	run, err := st.GetRun(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("run read: %w", err)
+	}
+	if run.ID != runID {
+		return fmt.Errorf("run read: id mismatch %q", run.ID)
+	}
+
+	fb, err := st.RecordFeedback(ctx, store.ReviewFeedback{
+		RunID: runID, TenantID: tenantID,
+		SubmittedByUserID: 1, Rating: 5, Category: store.FeedbackOther,
+	})
+	if err != nil {
+		return fmt.Errorf("feedback write: %w", err)
+	}
+	if fb.ID == "" {
+		return fmt.Errorf("feedback write: empty id")
+	}
+	logger.Info("smoke round-trip", "tenant", got.ID, "run", run.ID, "feedback", fb.ID)
+	return nil
 }

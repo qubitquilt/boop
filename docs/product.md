@@ -268,3 +268,29 @@ status thread instead.
   are the source of truth; we tune the model to match.
 - **Boop reviewed the wrong SHA / stale code.** Re-push or comment
   `@BoopPr review` on the latest head.
+
+## Persona picker + addendum editor (BOOP-291)
+
+The tenant settings persona page is two panels. The picker lists
+the platform voices tier-filtered to the tenant's plan, one
+description under each. The addendum editor is structured:
+vocabulary override pairs, a forbidden-terms chip input, tone
+sliders (humor 0-2, formality/verbosity -2..2), naming
+conventions, and a notes textarea with a live 2000-char count.
+The legacy freeform persona editor retired with the v21 data
+migration — old blobs live on as addendum notes.
+
+Admins preview a voice on the platform settings persona-preview
+page: a fake walkthrough + diff summary under the proposed
+persona, one model-produced finding back (BOOP-287f's pane).
+
+## Skills page rework (BOOP-292)
+
+The tenant settings skills page reads the resolved list: each
+row shows the display name, description, and a tier badge for
+`team`+ skills; the header reads "N of M enabled · ceiling C
+for <Tier>". Toggles PATCH `default_skill_set` with skill
+names; a null allow-list means the classifier decides from
+the eligible menu. Custom skills stay on
+`tenant_config.custom_skills` (the "Add custom lens" removal
+in the ticket applies to platform lenses only).

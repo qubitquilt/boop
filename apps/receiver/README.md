@@ -70,11 +70,18 @@ JWT mint. Unset, the admin surface 403s every caller.
 - `GET /api/reviews` — snapshot of in-flight and recent review Jobs
 - `GET /api/installations` — GitHub App installations (data layer)
 - `GET /api/runs` — paginated run history (data layer)
-- `GET /api/stats` — aggregations for the dashboard (data layer)
+- `GET /api/stats` — stats aggregations (data layer)
 - `POST /api/runs/{id}/telemetry` — runner reports final token + cost
 - `POST /api/runs/{id}/status` — runner reports lifecycle transitions
 
-The data-layer endpoints need a writable `DB_PATH` (default
-`/data/boop.db`); the runner POST endpoints additionally need a
-`RUNNER_TOKEN` env var. See [docs/receiver.md](../../docs/receiver.md)
-for the full contract.
+The data-layer endpoints need `BOOP_DATABASE_URL` (a Postgres DSN;
+BOOP-290). Locally: `make dev-db`, then
+`export BOOP_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'`.
+The legacy rerun POST additionally needs `RUNNER_TOKEN`. See
+[docs/receiver.md](../../docs/receiver.md) for the full contract.
+
+## Smoke
+
+```
+make smoke   # tenant + run + feedback round-trip against the dev DB
+```

@@ -29,7 +29,7 @@ hold the detail. Component internals live in
 │  │  - webhook routing │              ▼                    │                  │
 │  │  - session + RBAC  │      ┌──────────────┐             │                  │
 │  │  - pricing tier    │      │  K8s API     │─────────────┘                  │
-│  │  - SQLite on PVC   │      └──────────────┘                                │
+│  │  - Postgres (boop-db)│      └──────────────┘                                │
 │  └───────┬────────────┘                                                       │
 │          │ :8080 (telemetry/status/heartbeat POSTs, presign)                  │
 │          ▼                                   review Pod (Job, app=boop)      │
@@ -41,7 +41,7 @@ hold the detail. Component internals live in
 │        └── presign PUT ───────▶│  RustFS (rustfs namespace)         │         │
 │                                │  StatefulSet + PVC, artifacts      │         │
 │  ┌───────────────┐             └────────────────────────────────────┘         │
-│  │ SQLite (PVC)  │  runs, tenants, config, feedback, tracked_prs, audit       │
+│  │ Postgres      │  runs, tenants, config, feedback, tracked_prs, audit       │
 │  └───────────────┘                                                            │
 └───────────────────────────────────────────────────────────────────────────────┘
                              ▲
@@ -60,7 +60,7 @@ hold the detail. Component internals live in
 | `boop-receiver` / `boop-job` | ServiceAccounts | `dev-tools` | Receiver RBAC (jobs/leases/pvcs/configmaps/ingressroutes); Job SA needs nothing | [deployment.md](./deployment.md#base) |
 | `default-deny-all` + `allow-{dns,receiver,runner}` | NetworkPolicies | `dev-tools` | Egress allowlist; IMDS blocked for runners | Below |
 | `boop-low` / `boop-medium` / `boop-high` | PriorityClasses | cluster | Tenant tier → preemption class (BOOP-230) | [pricing.md](./pricing.md) |
-| SQLite + backups | PVC + in-process loop | `dev-tools` | Store of record; daily `VACUUM INTO` snapshots, keep 30 | [receiver.md](./receiver.md#retention-backup-and-background-loops) |
+| Postgres (`boop-db`) + backups | StatefulSet + in-process loop | `dev-tools` | Store of record (BOOP-290); daily `pg_dump` snapshots, keep 30 | [receiver.md](./receiver.md#retention-backup-and-background-loops) |
 | `boop-runner-config` | ConfigMap | `dev-tools` | SKILL.md + 28-skill catalog + persona (≤1 MB) | [skills.md](./skills.md) |
 | RustFS | StatefulSet + PVC + bootstrap-bucket Job | `rustfs` | S3-compatible artifact store (BOOP-220) | [operations.md](./operations.md) |
 | `boop-webhook-<slug>` | Traefik IngressRoute CRs | `dev-tools` (managed) | Per-tenant webhook routing, created by the receiver's controller (BOOP-240) | [receiver.md](./receiver.md) |
@@ -91,20 +91,22 @@ in the tenants table (documented risk in [secrets.md](./secrets.md)).
 | Traefik / edge | Webhooks never arrive | No 401s, no logs — silence | GitHub's recent-deliveries tab shows failing pings; check IngressRoute CR drift |
 | K8s API | Webhooks 500 (GitHub redelivers) | No new Jobs; Leases unreleased until reconciler runs again | Wait for API recovery; then check stale Leases per [operations.md](./operations.md) |
 | OpenBao | Only affects new pods | Running pods keep env; a receiver restart without the Secrets fails at boot | Restore OpenBao, force-sync ESO, then roll the Deployment |
-| SQLite PVC | Dashboard/store endpoints 503 | Per-tenant webhooks 404 before HMAC verify — the slug lookup reads the store first, so no Jobs submit and GitHub keeps redelivering; only `/webhook/legacy` degrades to Job-name dedup. Telemetry POSTs fail | Check PVC capacity/events; restore from backups if lost, then redeliver failed deliveries from GitHub |
+| Postgres down | Dashboard/store endpoints 503; init container blocks receiver boot | Per-tenant webhooks 404 before HMAC verify — the slug lookup reads the store first, so no Jobs submit and GitHub keeps redelivering; only `/webhook/legacy` degrades to Job-name dedup. Telemetry POSTs fail | Check pod events for `db-wait`; restore from backups if lost, then redeliver failed deliveries from GitHub |
 | RustFS | Artifacts missing for new runs | Presign 503 → runner circuit-breaks, review completes | Populate `rustfs-admin` keys; see [operations.md](./operations.md) |
 | DNS | Everything network fails | Probes kill the receiver pod; Jobs fail on first fetch | Check CoreDNS + `allow-dns` policy |
 | Receiver itself | Webhooks 500 (redelivered) | Runner POSTs fail (`dashboard post error`) but reviews finish | `kubectl rollout status`; reviews are self-contained once submitted |
 
 ## Storage and lifecycle
 
-- **SQLite on PVC** (`DB_PATH`) — 18 tables at schema v15, the store
-  of record. Retention: runs pruned by `started_at` after 365 days
+- **Postgres (BOOP-290)** (`BOOP_DATABASE_URL`) — schema v20, the
+  store of record. In-cluster: the `chart/boop-db` StatefulSet.
+  Retention: runs pruned by `started_at` after 365 days
   (`DefaultRetention`, env `DB_RETENTION`), 5-min cleanup tick,
-  incremental vacuum every 7 days. Backups: daily `VACUUM INTO`
-  snapshot (`BACKUP_DIR`, default `/backups`), keep last 30
-  (`BACKUP_KEEP`). Loops run inside the receiver process.
-  Per-run retention overrides come from `tenant_config`.
+  `ANALYZE runs` after each prune (autovacuum owns space
+  reclamation). Backups: daily `pg_dump --format=custom` snapshot
+  (`BACKUP_DIR`, default `/backups`), keep last 30 (`BACKUP_KEEP`).
+  Loops run inside the receiver process. Per-run retention
+  overrides come from `tenant_config`.
 - **RustFS artifacts** — object retention via
   `RUSTFS_BUCKET_RETENTION_DAYS` (default 90). The runner-side upload
   module exists (`apps/runner/src/lib/artifacts.ts`, BOOP-222) but is

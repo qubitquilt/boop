@@ -26,7 +26,7 @@ func (s *Store) CountTenantAdmins(ctx context.Context, tenantID string) (int, er
 	var n int
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM tenant_memberships
-		WHERE tenant_id = ? AND role = ?
+		WHERE tenant_id = $1 AND role = $2
 	`, tenantID, string(RoleAdmin)).Scan(&n); err != nil {
 		return 0, fmt.Errorf("store: count tenant admins: %w", err)
 	}
@@ -45,7 +45,7 @@ func (s *Store) ListTenantMembers(ctx context.Context, tenantID string) ([]Membe
 		SELECT tenant_id, user_id, role, github_login,
 			COALESCE(avatar_url, ''), created_at, last_seen_at
 		FROM tenant_memberships
-		WHERE tenant_id = ?
+		WHERE tenant_id = $1
 		ORDER BY created_at ASC, user_id ASC
 	`, tenantID)
 	if err != nil {

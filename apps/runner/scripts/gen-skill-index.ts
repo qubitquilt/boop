@@ -60,6 +60,17 @@ const GO_OUT = join(
   "webhook",
   "skillvolumes_gen.go",
 );
+// BOOP-292 D3: the skill seed the receiver embeds. One
+// source of truth — a catalog edit regenerates the index
+// AND the seed; a catalog edit without a re-seed fails the
+// seed's drift test.
+const SEED_OUT = join(
+  REPO_ROOT,
+  "apps",
+  "receiver",
+  "skills",
+  "skill_seed.json",
+);
 
 type SkillIndexEntry = {
   name: string;
@@ -212,6 +223,41 @@ ${goEntries}
 }
 `;
 writeFileSync(GO_OUT, goBody);
+
+// --- BOOP-292 D3: the receiver's skill seed ---------------
+
+// The seed carries one row per catalog skill. The skill's
+// markdown (frontmatter stripped) becomes the
+// prompt_template's system_prompt seed; the DB row's body is
+// admin-editable afterwards (ON CONFLICT DO NOTHING keeps a
+// patched row across re-seeds).
+const seed = index.map((s) => {
+  const raw = readFileSync(join(SKILL_DIR, s.file), "utf8");
+  const withoutFrontmatter = raw.replace(/^---\r?\n[\s\S]*?\r?\n---/, "").trim();
+  return {
+    name: s.name,
+    display_name: s.name
+      .split("-")
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" "),
+    description: s.description,
+    bucket: s.bucket,
+    effort: s.effort,
+    file: s.file,
+    prompt_template: {
+      name: s.name,
+      role: `You are the ${s.name} reviewer.`,
+      system_prompt: withoutFrontmatter,
+      output_schema: { findings: "array" },
+      examples: [],
+    },
+    tier_min: "solo",
+    max_concurrency: 4,
+    enabled: true,
+  };
+});
+writeFileSync(SEED_OUT, JSON.stringify({ skills: seed }, null, 2) + "\n");
+console.log(`wrote skill_seed.json (${seed.length} skills)`);
 
 console.log(
   `wrote skill_index.gen.ts (${index.length} skills: ${index.filter((s) => s.bucket === "correctness").length} correctness, ${index.filter((s) => s.bucket === "pattern").length} pattern), kustomization.yaml (+${allFiles.length} review files), skillvolumes_gen.go`,

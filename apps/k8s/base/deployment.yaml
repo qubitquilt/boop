@@ -22,7 +22,7 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  # 1Gi is plenty for the dashboard's run history. At one row
+  # 1Gi is plenty for the receiver's run history. At one row
   # per review (a few KB) plus a telemetry row (a few hundred
   # bytes), 1Gi holds hundreds of thousands of runs before
   # any operator needs to think about growth. Resize is
@@ -98,6 +98,35 @@ spec:
         app: boop-receiver
     spec:
       serviceAccountName: boop-receiver
+      # BOOP-290e: the Postgres client image runs a
+      # reachability + schema probe before the receiver
+      # starts — a dangling BOOP_DATABASE_URL fails the pod
+      # here (visible in kubectl events) instead of as a
+      # boot-loop crash of the receiver itself.
+      initContainers:
+        - name: db-wait
+          image: postgres:16-alpine
+          env:
+            - name: BOOP_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: boop-db-url
+                  optional: false
+          command:
+            - /bin/sh
+            - -c
+            - |
+              for i in $(seq 1 30); do
+                if psql "$BOOP_DATABASE_URL" -tAc "SELECT count(*) FROM schema_migrations" >/dev/null 2>&1; then
+                  psql "$BOOP_DATABASE_URL" -tAc "SELECT count(*) FROM schema_migrations"
+                  exit 0
+                fi
+                echo "db not ready (attempt $i/30)"
+                sleep 2
+              done
+              echo "database unreachable after 30 attempts"
+              exit 1
       containers:
         - name: receiver
           image: ghcr.io/qubitquilt/boop-receiver:latest
@@ -143,12 +172,19 @@ spec:
                   key: GITHUB_APP_PRIVATE_KEY
             - name: BOT_LOGIN
               value: "BoopPr[bot]"
-            # Data layer: where the SQLite file lives. The
-            # /data volume is the PVC below. The file is
-            # created on first run; the schema migrates
-            # automatically.
-            - name: DB_PATH
-              value: /data/boop.db
+            # Data layer (BOOP-290e): the Postgres DSN. The
+            # value rides the boop-secrets ExternalSecret
+            # (key boop-db-url); the init container below
+            # confirms the database answers before the
+            # receiver starts. The /data PVC below still
+            # carries the pg_dump snapshots the backup loop
+            # writes.
+            - name: BOOP_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: boop-db-url
+                  optional: false
             # QUB-101: retention knobs. All optional — the
             # receiver falls back to sensible defaults
             # (365d retention, 5m cleanup, 7d vacuum) when
@@ -185,7 +221,7 @@ spec:
                   name: boop-secrets
                   key: BOOP_JOB_TOKEN_SECRET
                   optional: false
-            # BOOP-241/250: HS256 secret for dashboard session JWTs.
+            # BOOP-241/250: HS256 secret for session JWTs.
             # Boot-required (main.go exits 1 without it). Sourced from
             # boop-secrets via the ExternalSecret in the cluster repo;
             # generate with `openssl rand -hex 32`.
@@ -214,26 +250,14 @@ spec:
             # status / findings all use the per-Job token
             # above. Kept optional so a fresh deployment can
             # be staged without it; the receiver's rerun
-            # endpoint 401s in that mode.
+            # endpoint 401s in that mode. BOOP-288 D1 keeps
+            # this read through 289e's deprecation window;
+            # the /webhook/legacy cutover (BOOP-241e) removes
+            # the endpoint and this env entry together. The
+            # old BOOP_DASHBOARD_TOKEN receiver env (which
+            # aliased this key for the deleted /dashboard/*
+            # gate) went away with the dashboard.
             - name: RUNNER_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: boop-secrets
-                  key: RUNNER_TOKEN
-                  optional: true
-            # Dashboard auth gate: shared secret the receiver's
-            # /dashboard/* middleware compares against the
-            # X-Boop-Dashboard-Token header (constant-time).
-            # Reuses the RUNNER_TOKEN key from boop-secrets —
-            # the dashboard gate and the runner telemetry POSTs
-            # are both "operator-only" surfaces and the same
-            # shared secret is sufficient for both. An empty
-            # value disables the dashboard entirely (every
-            # request gets 401); keeping it `optional: true`
-            # matches RUNNER_TOKEN's opt-in posture. Split into
-            # a separate key if the dashboard ever needs a
-            # distinct rotation cadence from the runner.
-            - name: BOOP_DASHBOARD_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: boop-secrets
@@ -347,8 +371,8 @@ spec:
             - name: data
               mountPath: /data
             # QUB-101: separate volume for daily backups.
-            # The receiver writes one VACUUM INTO snapshot
-            # per day to this mount.
+            # The receiver writes one pg_dump snapshot
+            # (custom format, .dump) per day to this mount.
             - name: backups
               mountPath: /backups
           livenessProbe:

@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +22,7 @@ import (
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 	"golang.org/x/time/rate"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -1171,12 +1171,7 @@ func (t *rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // tenant hit, tenant miss with legacy fallback, store
 // disabled — each get their own test.
 func TestResolveVerifySecret_TenantHit(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	ctx := context.Background()
 	appID := int64(42)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
@@ -1207,12 +1202,7 @@ func TestResolveVerifySecret_TenantHit(t *testing.T) {
 }
 
 func TestResolveVerifySecret_TenantMissFallsBackToLegacy(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	h := &Handler{
 		cfg:         Config{WebhookSecret: "legacy-fallback"},
 		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),
@@ -1259,12 +1249,7 @@ func TestResolveVerifySecret_StoreDisabledFallsBack(t *testing.T) {
 // Blob-missing variant, driven through HandleWebhook so the
 // status mapping is pinned end to end.
 func TestHandleWebhook_SecretUnavailableIs503(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	appID := int64(42)
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
 		ID:          "acme",
@@ -1301,12 +1286,7 @@ func TestHandleWebhook_SecretUnavailableIs503(t *testing.T) {
 // resolved tenant with a missing blob is verifySecretUnavailable
 // (503), never a 404 routing miss.
 func TestResolveVerifySecretBySlug_BlobMissingIsSecretUnavailable(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
 		ID:          "acme",
 		DisplayName: "Acme",
@@ -1333,12 +1313,7 @@ func TestResolveVerifySecretBySlug_BlobMissingIsSecretUnavailable(t *testing.T) 
 // webhook signed with cfg.WebhookSecret (legacy env-var
 // value) is rejected because the tenant path overrides.
 func TestHandleWebhook_UsesTenantSecretForVerify(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	ctx := context.Background()
 	appID := int64(42)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
@@ -1419,12 +1394,7 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobFailure(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Fresh store + tenant + tenant_repo (ready).
-	storePath := filepath.Join(t.TempDir(), "boop.db")
-	st, err := store.Open(storePath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	appID := installID
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             tenantID,
@@ -1520,12 +1490,7 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
 	)
 
 	ctx := context.Background()
-	storePath := filepath.Join(t.TempDir(), "boop.db")
-	st, err := store.Open(storePath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	appID := installID
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             tenantID,
@@ -1618,12 +1583,7 @@ func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
 	)
 
 	ctx := context.Background()
-	storePath := filepath.Join(t.TempDir(), "boop.db")
-	st, err := store.Open(storePath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	appID := installID
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID:             tenantID,
@@ -1754,12 +1714,7 @@ func schemaGroupResource(group string) schema.GroupResource {
 // authenticates; the legacy shared RUNNER_TOKEN does NOT.
 func TestRecordReaction_UsesCheckJobToken(t *testing.T) {
 	ctx := context.Background()
-	storePath := filepath.Join(t.TempDir(), "boop.db")
-	st, err := store.Open(storePath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 
 	h := &Handler{
 		cfg: Config{
@@ -1889,12 +1844,7 @@ func TestAcquireLease_DerivesDeadlineFromContext(t *testing.T) {
 // env-var secret is rejected with 401 because the slug
 // path does not fall back to cfg.WebhookSecret.
 func TestHandleTenantWebhook_UsesTenantSecretForVerify(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	ctx := context.Background()
 	appID := int64(42)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
@@ -1945,12 +1895,7 @@ func TestHandleTenantWebhook_UsesTenantSecretForVerify(t *testing.T) {
 // secret is the issue) and must not fall through to the
 // legacy env-var path.
 func TestHandleTenantWebhook_UnknownSlugReturns404(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := storetest.Open(t)
 	h := &Handler{
 		cfg:         Config{WebhookSecret: "legacy-secret"},
 		logger:      slog.New(slog.NewJSONHandler(io.Discard, nil)),

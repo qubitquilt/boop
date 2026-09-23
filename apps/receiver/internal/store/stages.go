@@ -59,7 +59,7 @@ func (s *Store) UpsertRunStage(ctx context.Context, st RunStage) (RunStage, erro
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO run_stages (run_id, stage, started_at, ended_at, duration_ms, meta)
-		VALUES (?, ?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT(run_id, stage) DO UPDATE SET
 			ended_at    = COALESCE(excluded.ended_at, run_stages.ended_at),
 			duration_ms = COALESCE(excluded.duration_ms, run_stages.duration_ms),
@@ -79,7 +79,7 @@ func (s *Store) UpsertRunStage(ctx context.Context, st RunStage) (RunStage, erro
 func (s *Store) GetRunStage(ctx context.Context, runID, stage string) (RunStage, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, run_id, stage, started_at, ended_at, duration_ms, COALESCE(meta, '')
-		FROM run_stages WHERE run_id = ? AND stage = ?
+		FROM run_stages WHERE run_id = $1 AND stage = $2
 	`, runID, stage)
 	return scanRunStage(row)
 }
@@ -91,7 +91,7 @@ func (s *Store) GetRunStage(ctx context.Context, runID, stage string) (RunStage,
 func (s *Store) ListRunStages(ctx context.Context, runID string) ([]RunStage, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, run_id, stage, started_at, ended_at, duration_ms, COALESCE(meta, '')
-		FROM run_stages WHERE run_id = ?
+		FROM run_stages WHERE run_id = $1
 		ORDER BY started_at ASC, id ASC
 	`, runID)
 	if err != nil {
@@ -128,7 +128,7 @@ func (s *Store) ListRunStages(ctx context.Context, runID string) ([]RunStage, er
 func (s *Store) TouchRunHeartbeat(ctx context.Context, runID string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE runs SET last_heartbeat_at = ?, updated_at = ? WHERE id = ?
+		UPDATE runs SET last_heartbeat_at = $1, updated_at = $2 WHERE id = $3
 	`, now, now, runID)
 	if err != nil {
 		return fmt.Errorf("store: touch heartbeat: %w", err)
@@ -166,9 +166,9 @@ func (s *Store) ListStuckRuns(ctx context.Context, olderThan time.Duration, limi
 			created_at, updated_at
 		FROM runs
 		WHERE status = 'running'
-		  AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)
+		  AND (last_heartbeat_at IS NULL OR last_heartbeat_at < $1)
 		ORDER BY started_at ASC
-		LIMIT ?
+		LIMIT $2
 	`, cutoff, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list stuck runs: %w", err)
@@ -216,21 +216,17 @@ func (s *Store) RecordRefund(ctx context.Context, r Refund) (Refund, error) {
 	if r.RefundedAt.IsZero() {
 		r.RefundedAt = time.Now().UTC()
 	}
-	res, err := s.db.ExecContext(ctx, `
+	err := s.db.QueryRowContext(ctx, `
 		INSERT INTO refunds (run_id, lens, tokens, refunded_at, refunded_by)
-		VALUES (?, ?, ?, ?, ?)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id
 	`,
 		nullString(r.RunID), nullString(r.Lens), r.Tokens,
 		r.RefundedAt.UTC().Format(time.RFC3339Nano), r.RefundedBy,
-	)
+	).Scan(&r.ID)
 	if err != nil {
 		return Refund{}, fmt.Errorf("store: record refund: %w", err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return Refund{}, fmt.Errorf("store: refund id: %w", err)
-	}
-	r.ID = id
 	return r, nil
 }
 
@@ -241,7 +237,7 @@ func (s *Store) ListRefunds(ctx context.Context, runID string) ([]Refund, error)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, COALESCE(run_id, ''), COALESCE(lens, ''), COALESCE(tokens, 0),
 			refunded_at, refunded_by
-		FROM refunds WHERE run_id = ?
+		FROM refunds WHERE run_id = $1
 		ORDER BY refunded_at DESC, id DESC
 	`, runID)
 	if err != nil {

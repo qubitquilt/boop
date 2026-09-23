@@ -204,6 +204,11 @@ export type Ctx = {
   // instead of failing the run. Null/absent → built-in
   // defaults apply.
   personaJson?: string | null;
+  personaAddendumJson?: string | null;
+  personaSlug?: string | null;
+  skillsJson?: string | null;
+  skillQuota?: string | null;
+  skillsTier?: string | null;
   modelsJson?: string | null;
   defaultSkillSetJson?: string | null;
   customSkillsJson?: string | null;

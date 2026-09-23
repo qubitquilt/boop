@@ -1,10 +1,10 @@
 # QUB-115 / QUB-134: public API surface for the boop CLI and a
 # tailnet AI agent. The receiver was previously in-cluster only
 # (port-forward / VPN); the CLI on a tailnet node, or an agent
-# running alongside the developer, could not reach /api/* or
-# /dashboard/* without a tunnel.
+# running alongside the developer, could not reach /api/*
+# without a tunnel.
 #
-# Four surfaces, four middleware chains:
+# Three surfaces, three middleware chains:
 #
 # 1. /webhook  — GitHub HMAC-authed, rate-limit-webhook at the
 #                Ingress (QUB-134) caps the outer bound at
@@ -23,10 +23,10 @@
 #                (Traefik passes custom headers through by
 #                default). Body size cap protects against
 #                oversize requests.
-# 3. /dashboard/* — shared-secret gate (BOOP_DASHBOARD_TOKEN)
-#                enforced by the receiver. Per-user identity
-#                (Cloudflare Access / OAuth) is a follow-up
-#                ticket; the shared token is the bootstrap.
+# 3. (removed) — the old /dashboard/* route went away with
+#                the Go dashboard (BOOP-288). The operator
+#                surfaces are the Next.js web UIs, which
+#                talk to /api/* with session cookies.
 #
 # Method-based routing splits GETs from POSTs so the body
 # cap applies only where a body exists. The webhook path
@@ -90,18 +90,6 @@ spec:
       match: (Host(`api.booppr.com`) || Host(`boop.qubitquilt.dev`) || Host(`api.boop.qubitquilt.dev`)) && PathPrefix(`/api/`)
       middlewares:
         - name: rate-limit-api
-        - name: body-limit
-      services:
-        - name: boop-receiver
-          port: http
-
-    # Dashboard: rate limit + body cap. Shared-secret
-    # auth at the receiver (BOOP_DASHBOARD_TOKEN). Per-user
-    # identity is a follow-up.
-    - kind: Rule
-      match: (Host(`dashboard.booppr.com`) || Host(`boop.qubitquilt.dev`)) && PathPrefix(`/dashboard/`)
-      middlewares:
-        - name: rate-limit-dashboard
         - name: body-limit
       services:
         - name: boop-receiver

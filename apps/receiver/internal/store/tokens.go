@@ -62,7 +62,7 @@ func (s *Store) MintDashboardToken(ctx context.Context, tenantID, label string) 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO tenant_dashboard_tokens
 			(tenant_id, token_hash, label, created_at, last_used_at)
-		VALUES (?, ?, ?, ?, NULL)
+		VALUES ($1, $2, $3, $4, NULL)
 	`, tenantID, digest[:], label, now.Format(time.RFC3339Nano))
 	if err != nil {
 		return "", fmt.Errorf("store: mint dashboard token: %w", err)
@@ -109,7 +109,7 @@ func (s *Store) ValidateDashboardToken(ctx context.Context, tenantID, raw string
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT token_hash FROM tenant_dashboard_tokens
-		WHERE tenant_id = ?
+		WHERE tenant_id = $1
 	`, tenantID)
 	if err != nil {
 		return false, fmt.Errorf("store: list token digests: %w", err)
@@ -143,8 +143,8 @@ func (s *Store) ValidateDashboardToken(ctx context.Context, tenantID, raw string
 	// an unnecessary round trip.
 	if _, err := s.db.ExecContext(ctx, `
 		UPDATE tenant_dashboard_tokens
-		SET last_used_at = ?
-		WHERE tenant_id = ? AND token_hash = ?
+		SET last_used_at = $1
+		WHERE tenant_id = $2 AND token_hash = $3
 	`, time.Now().UTC().Format(time.RFC3339Nano), tenantID, digest[:]); err != nil {
 		return false, fmt.Errorf("store: stamp last_used_at: %w", err)
 	}
@@ -173,7 +173,7 @@ func (s *Store) RevokeDashboardToken(ctx context.Context, tenantID, raw string) 
 	digest := sha256.Sum256(rawBytes)
 	_, err = s.db.ExecContext(ctx, `
 		DELETE FROM tenant_dashboard_tokens
-		WHERE tenant_id = ? AND token_hash = ?
+		WHERE tenant_id = $1 AND token_hash = $2
 	`, tenantID, digest[:])
 	if err != nil {
 		return fmt.Errorf("store: revoke dashboard token: %w", err)
@@ -190,7 +190,7 @@ func (s *Store) ListDashboardTokens(ctx context.Context, tenantID string) ([]Das
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT tenant_id, label, created_at, last_used_at
 		FROM tenant_dashboard_tokens
-		WHERE tenant_id = ?
+		WHERE tenant_id = $1
 		ORDER BY created_at DESC, label ASC
 	`, tenantID)
 	if err != nil {

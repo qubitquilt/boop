@@ -61,13 +61,15 @@ func TestValidate_PersonaShape(t *testing.T) {
 		wantErr bool
 		errMsg  string
 	}{
-		{"full shape", `{"name":"Boop","voice":"dry","signature":"— B.","vocabulary":["dry"],"sample_lines":{"tldr_openers":["x"]}}`, false, ""},
-		{"name only", `{"name":"Boop"}`, false, ""},
-		{"missing name", `{"voice":"dry"}`, true, "missing required key \"name\""},
-		{"empty name", `{"name":"   "}`, true, "non-empty"},
-		{"extras rejected", `{"name":"Boop","mood":"cheerful"}`, true, "unexpected key \"mood\""},
-		{"bad vocabulary", `{"name":"Boop","vocabulary":[1]}`, true, "non-empty string"},
-		{"bad sample_lines", `{"name":"Boop","sample_lines":{"unknown":["x"]}}`, true, "unexpected key"},
+		// BOOP-291: the persona field is the combined
+		// {persona_id, persona_addendum} shape.
+		{"combined shape", `{"persona_id":"lighthearted","persona_addendum":{"notes":"x"}}`, false, ""},
+		{"pick only", `{"persona_id":"direct"}`, false, ""},
+		{"null addendum", `{"persona_id":"direct","persona_addendum":null}`, false, ""},
+		{"unknown persona key", `{"name":"Boop"}`, true, "unexpected key \"name\""},
+		{"empty persona_id", `{"persona_id":"  "}`, true, "persona_id must be a non-empty string"},
+		{"addendum not object", `{"persona_addendum":[1]}`, true, "persona_addendum must be an object"},
+		{"bad addendum key", `{"persona_addendum":{"mood":"cheerful"}}`, true, "unexpected key \"persona_addendum.mood\""},
 	}
 	for _, tc := range cases {
 		err := ValidateField(FieldPersona, raw(tc.body))

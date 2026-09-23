@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +26,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newDetailFixture wires a real store + kubefake handler +
@@ -34,18 +34,15 @@ import (
 // cookie authenticates through RequireSession's BOOP-279a
 // fallback.
 type detailFixture struct {
-	h      *Handler
-	store  *store.Store
+	h        *Handler
+	store    *store.Store
 	sessions *auth.SessionManager
-	mux    *http.ServeMux
+	mux      *http.ServeMux
 }
 
 func newDetailFixture(t *testing.T) *detailFixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	if _, err := st.UpsertTenant(ctx, store.Tenant{

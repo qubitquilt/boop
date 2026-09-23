@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +27,7 @@ import (
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // phase12FixtureOpts are the per-test handler seams: the
@@ -43,10 +43,7 @@ type phase12FixtureOpts struct {
 // composition — plus the phase-12 routes.
 func newPhase12Fixture(t *testing.T, opts phase12FixtureOpts) (*httptest.Server, *store.Store, *auth.SessionManager) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "boop.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	for _, tc := range []struct{ id, name string }{
@@ -70,7 +67,7 @@ func newPhase12Fixture(t *testing.T, opts phase12FixtureOpts) (*httptest.Server,
 			t.Fatalf("seed membership: %v", err)
 		}
 	}
-	base := time.Now().UTC().Add(-time.Hour)
+	base := clampToToday(time.Now().UTC().Add(-time.Hour))
 	for _, run := range []store.Run{
 		{ID: "boop-acme-boop-1-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 1, CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusSucceeded, StartedAt: base, TenantID: "acme"},
 		{ID: "boop-acme-boop-2-bbbbbbb", Owner: "acme", Repo: "boop", PRNumber: 2, CommitSHA: "bbbbbbb", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusRunning, StartedAt: base.Add(time.Minute), TenantID: "acme"},
@@ -283,10 +280,7 @@ func TestTenantRunDetail_TelemetryStoreFailure(t *testing.T) {
 	// reads fail via a closed store. Simplest honest break:
 	// build a second handler over a store opened and
 	// immediately closed, mounted on the same mux shape.
-	stBroken, err := store.Open(filepath.Join(t.TempDir(), "broken.db"))
-	if err != nil {
-		t.Fatalf("open broken store: %v", err)
-	}
+	stBroken := storetest.Open(t)
 	if err := stBroken.Close(); err != nil {
 		t.Fatalf("close broken store: %v", err)
 	}
@@ -792,7 +786,7 @@ func (failingKMS) Name() string { return "failing" }
 // TestJobEnvTenantOpenRouterKey pins the jobbuilder half of
 // BOOP-283 D4: the env var appears only when the key is set.
 func TestJobEnvTenantOpenRouterKey(t *testing.T) {
-	base := templateVars{JobName: "boop-test", DashboardURL: "http://x", DashboardToken: "tok", JobTokenSecret: "k"}
+	base := templateVars{JobName: "boop-test", DashboardURL: "http://x", JobTokenSecret: "k"}
 	env := reviewJobEnvVars(base, "tok")
 	for _, e := range env {
 		if e.Name == "BOOP_OPENROUTER_API_KEY" {
@@ -812,3 +806,4 @@ func TestJobEnvTenantOpenRouterKey(t *testing.T) {
 		t.Fatalf("BYOK key env missing with a tenant key set")
 	}
 }
+

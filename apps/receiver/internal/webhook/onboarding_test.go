@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 
 	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/store"
+	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
 // newOnboardingHandler builds a Handler wired against a
@@ -25,12 +25,7 @@ import (
 // per-Job token without hitting the boot-guard.
 func newOnboardingHandler(t *testing.T) (*Handler, *fake.Clientset) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "boop.db")
-	s, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := storetest.Open(t)
 	kube := fake.NewSimpleClientset()
 	return &Handler{
 		cfg: Config{

@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -156,7 +155,7 @@ func (s *Store) UpsertTrackedPR(ctx context.Context, p TrackedPR) (TrackedPR, er
 			head_sha, base_sha, author_login, author_user_id,
 			title, state, last_seen_at,
 			triggered_by_user_id, triggered_by_login
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT(tenant_id, owner, repo, pr_number) DO UPDATE SET
 			head_sha       = excluded.head_sha,
 			base_sha       = excluded.base_sha,
@@ -200,7 +199,7 @@ func (s *Store) GetTrackedPR(ctx context.Context, tenantID, owner, repo string, 
 			COALESCE(last_review_run_id, ''), review_status,
 			COALESCE(triggered_by_user_id, 0), COALESCE(triggered_by_login, '')
 		FROM tracked_prs
-		WHERE tenant_id = ? AND owner = ? AND repo = ? AND pr_number = ?
+		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
 	`, tenantID, owner, repo, prNumber)
 	return scanTrackedPR(row)
 }
@@ -249,8 +248,8 @@ func (s *Store) MarkPRReviewStatus(ctx context.Context, tenantID, owner, repo st
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE tracked_prs
-		SET review_status = ?, last_review_run_id = ?
-		WHERE tenant_id = ? AND owner = ? AND repo = ? AND pr_number = ?
+		SET review_status = $1, last_review_run_id = $2
+		WHERE tenant_id = $3 AND owner = $4 AND repo = $5 AND pr_number = $6
 	`, string(status), nullString(runID), tenantID, owner, repo, prNumber)
 	if err != nil {
 		return fmt.Errorf("store: mark pr review status: %w", err)
@@ -278,8 +277,8 @@ func (s *Store) MarkPRReviewStatusByRun(ctx context.Context, runID string, statu
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE tracked_prs
-		SET review_status = ?
-		WHERE last_review_run_id = ?
+		SET review_status = $1
+		WHERE last_review_run_id = $2
 	`, string(status), runID)
 	if err != nil {
 		return 0, fmt.Errorf("store: mark pr review status by run: %w", err)
@@ -312,8 +311,8 @@ func (s *Store) MarkPRTriggeredBy(ctx context.Context, tenantID, owner, repo str
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE tracked_prs
-		SET triggered_by_user_id = ?, triggered_by_login = ?
-		WHERE tenant_id = ? AND owner = ? AND repo = ? AND pr_number = ?
+		SET triggered_by_user_id = $1, triggered_by_login = $2
+		WHERE tenant_id = $3 AND owner = $4 AND repo = $5 AND pr_number = $6
 	`, nullInt64Ptr(zeroToNil(userID)), nullString(login), tenantID, owner, repo, prNumber)
 	if err != nil {
 		return fmt.Errorf("store: mark pr triggered by: %w", err)
@@ -343,15 +342,15 @@ func (s *Store) ListTrackedPRs(ctx context.Context, tenantID string, f TrackedPR
 	if limit > 200 {
 		limit = 200
 	}
-	conds := []string{"tenant_id = ?"}
-	args := []any{tenantID}
+	// BOOP-290: the condBuilder renumbers the dynamic
+	// filters' `?` markers into $N positionals.
+	cb := newCondBuilder()
+	cb.add("tenant_id = ?", tenantID)
 	if f.Repo != "" {
-		conds = append(conds, "repo = ?")
-		args = append(args, f.Repo)
+		cb.add("repo = ?", f.Repo)
 	}
 	if f.AuthorUserID != 0 {
-		conds = append(conds, "author_user_id = ?")
-		args = append(args, f.AuthorUserID)
+		cb.add("author_user_id = ?", f.AuthorUserID)
 	}
 	// BOOP-274: the "triggered_by" filter joins on
 	// triggered_by_user_id. The handler maps the
@@ -359,23 +358,19 @@ func (s *Store) ListTrackedPRs(ctx context.Context, tenantID string, f TrackedPR
 	// dashboard's "runs I asked for" view is a
 	// single-store call. Zero value means no filter.
 	if f.TriggeredByUserID != 0 {
-		conds = append(conds, "triggered_by_user_id = ?")
-		args = append(args, f.TriggeredByUserID)
+		cb.add("triggered_by_user_id = ?", f.TriggeredByUserID)
 	}
 	if f.ReviewStatus != "" {
 		if !validTrackedPRReviewStatus(f.ReviewStatus) {
 			return nil, "", fmt.Errorf("store: ListTrackedPRs: invalid review_status %q", f.ReviewStatus)
 		}
-		conds = append(conds, "review_status = ?")
-		args = append(args, string(f.ReviewStatus))
+		cb.add("review_status = ?", string(f.ReviewStatus))
 	}
 	if !f.From.IsZero() {
-		conds = append(conds, "last_seen_at >= ?")
-		args = append(args, f.From.UTC().Format(time.RFC3339Nano))
+		cb.add("last_seen_at >= ?", f.From.UTC())
 	}
 	if !f.To.IsZero() {
-		conds = append(conds, "last_seen_at <= ?")
-		args = append(args, f.To.UTC().Format(time.RFC3339Nano))
+		cb.add("last_seen_at <= ?", f.To.UTC())
 	}
 	if cursor != "" {
 		seen, prStr, ok := decodeCursor(cursor)
@@ -386,11 +381,9 @@ func (s *Store) ListTrackedPRs(ctx context.Context, tenantID string, f TrackedPR
 		if err != nil {
 			return nil, "", errors.New("store: malformed tracked_pr cursor")
 		}
-		seenStr := seen.UTC().Format(time.RFC3339Nano)
-		conds = append(conds, "(last_seen_at < ? OR (last_seen_at = ? AND pr_number < ?))")
-		args = append(args, seenStr, seenStr, pr)
+		cb.add("(last_seen_at < ? OR (last_seen_at = ? AND pr_number < ?))", seen.UTC(), seen.UTC(), pr)
 	}
-	args = append(args, limit+1)
+	limitPh := cb.arg(limit+1)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT tenant_id, owner, repo, pr_number,
 			COALESCE(head_sha, ''), COALESCE(base_sha, ''),
@@ -399,10 +392,10 @@ func (s *Store) ListTrackedPRs(ctx context.Context, tenantID string, f TrackedPR
 			COALESCE(last_review_run_id, ''), review_status,
 			COALESCE(triggered_by_user_id, 0), COALESCE(triggered_by_login, '')
 		FROM tracked_prs
-		WHERE `+strings.Join(conds, " AND ")+`
+		WHERE `+cb.where()+`
 		ORDER BY last_seen_at DESC, pr_number DESC
-		LIMIT ?
-	`, args...)
+		LIMIT `+limitPh+`
+	`, cb.argsSnapshot()...)
 	if err != nil {
 		return nil, "", fmt.Errorf("store: list tracked_prs: %w", err)
 	}
