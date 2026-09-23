@@ -70,7 +70,7 @@ name: sync-image-digests
 
 on:
   workflow_run:
-    workflows: [build-receiver, build-runner]
+    workflows: [build-receiver, build-runner, build-web-site]
     types: [completed]
   workflow_dispatch:
 
@@ -130,6 +130,12 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # build-web-site has no sibling pair — the wait exists to
+          # pair receiver+runner on the same SHA. Skip it.
+          if [ "${UPSTREAM}" = "build-web-site" ]; then
+            echo "Upstream is build-web-site (no sibling pair); skipping wait."
+            exit 0
+          fi
           if [ "${UPSTREAM}" = "build-receiver" ]; then
             SIBLING="build-runner"
           else
