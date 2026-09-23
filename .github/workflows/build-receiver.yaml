@@ -19,7 +19,12 @@ env:
 jobs:
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
-    runs-on: boop-runner-set
+    # ubuntu-latest, NOT boop-runner-set: the runner set is
+    # k8s-pod-based, where GitHub's `services:` containers
+    # cannot start (no docker-in-pod). The build job below
+    # stays on the runner set — it talks to the buildx
+    # k8s driver instead.
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     services:
