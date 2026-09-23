@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1
+
+# boop-web-site image: the booppr.com landing page.
+# Build context must be the REPO ROOT — the pnpm workspace files
+# (pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig.base.json) live
+# there, and the Next standalone output mirrors the monorepo path
+# layout. Mirrors the conventions in .github/workflows/build-web-site.yaml.
+
+FROM node:22-bookworm-slim AS build
+WORKDIR /repo
+RUN corepack enable && corepack prepare pnpm@12.5.1 --activate
+
+# Workspace manifests first so the install layer caches on source
+# edits. Every workspace package.json must be present for pnpm to
+# resolve the workspace, even with --filter.
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml turbo.json tsconfig.base.json ./
+COPY apps/web-site/package.json apps/web-site/package.json
+COPY apps/web-admin/package.json apps/web-admin/package.json
+COPY apps/web-tenant/package.json apps/web-tenant/package.json
+COPY packages/ui/package.json packages/ui/package.json
+COPY packages/api-client/package.json packages/api-client/package.json
+RUN pnpm install --frozen-lockfile --filter @boop/web-site...
+
+# Source, then build. next/font downloads the fonts at build time —
+# the build stage needs network access; the runtime image does not.
+COPY apps/web-site apps/web-site
+RUN pnpm --filter @boop/web-site build
+
+FROM gcr.io/distroless/nodejs22-debian12:nonroot AS run
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=3003 \
+    HOSTNAME=0.0.0.0
+# Standalone tracing preserves the monorepo layout:
+# .next/standalone/apps/web-site/server.js. .next/static and
+# public/ are not traced into standalone — copy them into the
+# mirrored paths so asset URLs resolve.
+COPY --from=build /repo/apps/web-site/.next/standalone ./
+COPY --from=build /repo/apps/web-site/.next/static ./apps/web-site/.next/static
+COPY --from=build /repo/apps/web-site/public ./apps/web-site/public
+EXPOSE 3003
+CMD ["apps/web-site/server.js"]

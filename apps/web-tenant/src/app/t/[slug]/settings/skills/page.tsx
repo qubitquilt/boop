@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { customSkillsSchema, type CustomSkillsDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
@@ -57,7 +57,8 @@ type Skill = {
   enabled: boolean;
 };
 
-export default function SkillsSettingsPage({ params }: { params: { slug: string } }) {
+export default function SkillsSettingsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   // BOOP-292 D8: the resolved skill list — tier-filtered +
   // capped, with the ceiling surfaced in the header.

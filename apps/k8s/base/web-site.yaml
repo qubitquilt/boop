@@ -1,0 +1,74 @@
+# boop-web-site: the booppr.com landing page (apps/web-site).
+# A static Next.js standalone server — no secrets, no K8s API
+# access, no volumes. One replica; the site is fully prerendered
+# at image build time, so any pod serves identical bytes.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: boop-web-site
+  labels:
+    app: boop-web-site
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: boop-web-site
+  template:
+    metadata:
+      labels:
+        app: boop-web-site
+    spec:
+      # No dedicated ServiceAccount — the site needs no K8s API
+      # access. imagePullSecrets are set on the pod directly (the
+      # default SA carries none, and ghcr.io packages are private).
+      imagePullSecrets:
+        - name: ghcr-pull
+      containers:
+        - name: web
+          image: ghcr.io/qubitquilt/boop-web-site:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 3003
+              name: http
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "3003"
+            - name: HOSTNAME
+              value: 0.0.0.0
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: boop-web-site
+  labels:
+    app: boop-web-site
+spec:
+  type: ClusterIP
+  selector:
+    app: boop-web-site
+  ports:
+    - name: http
+      port: 3003
+      targetPort: http

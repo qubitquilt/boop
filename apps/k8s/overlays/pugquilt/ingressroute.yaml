@@ -41,6 +41,18 @@ spec:
   entryPoints:
     - websecure
   routes:
+    # Public site: the booppr.com landing page, served by the
+    # boop-web-site Deployment (Next.js standalone, prerendered
+    # static content). The API rate limit doubles as flood
+    # protection; no body cap — the site is read-only GETs.
+    - kind: Rule
+      match: Host(`booppr.com`) || Host(`www.booppr.com`)
+      middlewares:
+        - name: rate-limit-api
+      services:
+        - name: boop-web-site
+          port: http
+
     # GitHub webhook: HMAC-authed by the receiver, rate-limited
     # at Traefik (QUB-134). The 300/min outer bound stops a
     # hostile flood before it reaches the receiver's HMAC

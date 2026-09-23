@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { budgetSchema, ON_CAP_BEHAVIORS, type BudgetDoc } from "@/lib/config-schemas";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 import type { TenantKpi } from "@boop/api-client/tenant";
@@ -35,7 +35,8 @@ const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3
 const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.85rem" };
 const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.8rem" };
 
-export default function BudgetSettingsPage({ params }: { params: { slug: string } }) {
+export default function BudgetSettingsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [cap, setCap] = useState<string>("");
   const [alertPct, setAlertPct] = useState<string>("");

@@ -3,7 +3,7 @@
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/node_modules/", "**/dist/", "**/.next/", "**/.turbo/", "**/storybook-static/"] },
+  { ignores: ["**/node_modules/", "**/dist/", "**/.next/", "**/.turbo/"] },
   ...tseslint.configs.recommended,
   {
     files: ["packages/**/*.ts?(x)"],

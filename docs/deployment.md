@@ -15,6 +15,7 @@ push to main / v* tag
 │    build-receiver.yaml     │  one workflow per image
 │    build-runner.yaml       │
 │    build-cli.yaml          │
+│    build-web-site.yaml     │
 └──────────────┬─────────────┘
                 │ docker buildx (kubernetes driver, buildx-builder ns)
                 │ linux/arm64
@@ -25,6 +26,7 @@ push to main / v* tag
 │    boop-runner:tag         │
 │    boop-cli:tag  (not part │
 │      of the digest chain)  │
+│    boop-web-site:tag       │
 └──────────────┬─────────────┘
                 │ workflow_run (on success)
                 ▼
@@ -42,9 +44,10 @@ push to main / v* tag
                 ▼
     dev-tools namespace
     ┌────────────────┐
-    │ Deployment     │ boop-receiver
-    │ Service        │ boop-receiver (ClusterIP)
-    │ IngressR.      │ hooks.booppr.com → /webhook (overlay) + receiver-managed boop-webhook-<slug> CRs per tenant
+    │ Deployment     │ boop-receiver, boop-web-site
+    │ Service        │ boop-receiver, boop-web-site (ClusterIP)
+    │ IngressR.      │ booppr.com → boop-web-site (overlay);
+    │                │ hooks.booppr.com → /webhook (overlay) + receiver-managed boop-webhook-<slug> CRs per tenant
     │ ConfigMap      │ boop-config, boop-runner-config
     │ Secret         │ boop-secrets (synced from OpenBao)
     │ RBAC           │ Role, RoleBinding, ServiceAccounts
@@ -53,6 +56,32 @@ push to main / v* tag
     │ RustFS         │ StatefulSet + PVC + bootstrap-bucket Job in the rustfs namespace (BOOP-220)
     └────────────────┘
 ```
+
+## Web site (booppr.com)
+
+`apps/web-site` deploys like the receiver, minus the secrets and
+volumes. It is a Next.js standalone server — prerendered static
+content, no env wiring, no K8s API access.
+
+- **Image**: `ghcr.io/qubitquilt/boop-web-site`, built by
+  `build-web-site.yaml` from the repo-root context
+  (`apps/web-site/Dockerfile`; the pnpm workspace files live at the
+  root). Triggers on `apps/web-site/**` plus the workspace manifest
+  files. Same arm64 + tag ladder as the other images.
+- **Manifests**: `apps/k8s/base/web-site.yaml` (Deployment +
+  ClusterIP Service :3003, probes on `/`, 25m/64Mi requests) and an
+  `allow-web-site` NetworkPolicy (Traefik ingress only, no egress
+  beyond DNS). The overlay routes `Host(booppr.com) ||
+  Host(www.booppr.com)` to it behind the `rate-limit-api`
+  middleware.
+- **Digest pin**: the overlay seeds the entry as `newTag: latest`;
+  `sync-image-digests` converts it to a digest pin on the first
+  successful build (the workflow tolerates a missing `:stable`
+  during the bootstrap window so receiver/runner syncs are not
+  blocked before the first web-site image exists).
+- **Smoke after rollout**:
+  `kubectl -n dev-tools run --rm --restart=Never --image=curlimages/curl -- curl -fsS http://boop-web-site:3003/ | head`
+  and check the title is the BoopPr tagline.
 
 ## Deployment lifecycle
 

@@ -1,0 +1,22 @@
+# Keep the build context small: the web Dockerfile copies only
+# workspace manifests and apps/web-site, everything else is dead
+# weight (and node_modules/.next would poison the cache).
+.git
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+.turbo
+docs
+audits
+chart
+apps/k8s
+apps/receiver
+apps/runner
+apps/cli
+apps/api
+packages/ui/src
+packages/api-client/src
+.github
+.openchamber
+.DS_Store

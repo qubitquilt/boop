@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import Link from "next/link";
 import { PrStatusBadge } from "@boop/ui";
 import type { PRsResponse, TrackedPRReviewStatus } from "@boop/api-client/tenant";
@@ -47,7 +47,8 @@ const toast: React.CSSProperties = {
   fontSize: "0.85rem",
 };
 
-export default function TenantPRsPage({ params }: { params: { slug: string } }) {
+export default function TenantPRsPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [repo, setRepo] = useState("");
   const [status, setStatus] = useState<TrackedPRReviewStatus | "">("");

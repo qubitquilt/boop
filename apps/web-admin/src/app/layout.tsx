@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import "@boop/ui/tokens.css";
 
 // Layout shell: html/body + nav placeholder. The real SSO-aware nav arrives
@@ -28,11 +29,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               fontSize: "0.875rem",
             }}
           >
-            <a href="/tenants">Tenants</a>
-            <a href="/metrics">Metrics</a>
-            <a href="/audit">Audit</a>
-            <a href="/billing">Billing</a>
-            <a href="/settings">Settings</a>
+            <Link href="/tenants">Tenants</Link>
+            <Link href="/metrics">Metrics</Link>
+            <Link href="/audit">Audit</Link>
+            <Link href="/billing">Billing</Link>
+            <Link href="/settings">Settings</Link>
           </nav>
         </header>
         <main>{children}</main>

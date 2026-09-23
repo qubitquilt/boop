@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, use } from "react";
 import { TimeRangePicker } from "@boop/ui";
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import type { components } from "@boop/api-client/types.gen";
@@ -78,7 +78,8 @@ const modal: React.CSSProperties = {
   overflow: "auto",
 };
 
-export default function TenantAuditPage({ params }: { params: { slug: string } }) {
+export default function TenantAuditPage(props: { params: Promise<{ slug: string }> }) {
+  const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [actor, setActor] = useState("");
   const [action, setAction] = useState("");

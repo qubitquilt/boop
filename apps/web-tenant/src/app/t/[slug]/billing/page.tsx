@@ -35,7 +35,8 @@ function Meter({ ratio, warn = 0.8 }: { ratio: number; warn?: number }) {
   );
 }
 
-export default async function TenantBillingPage({ params }: { params: { slug: string } }) {
+export default async function TenantBillingPage(props: { params: Promise<{ slug: string }> }) {
+  const params = await props.params;
   const slug = decodeURIComponent(params.slug);
   // Review F4: unknown tenant / membership miss → branded
   // not-found; other failures bubble to the error boundary.

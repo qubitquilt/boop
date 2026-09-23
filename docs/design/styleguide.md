@@ -41,18 +41,35 @@ Qodo's lesson is that a drawn character carries "lightness" better
 than any adjective. BoopPr has the best mascot on the market — own
 it, with rules.
 
-- **Official art:** [`assets/boop-pr.png`](./assets/boop-pr.png) —
-  flat vector sticker style: cream-fawn coat, chocolate-brown floppy
-  ears and muzzle mask, thick navy outlines, big glossy eyes, chibi
-  proportions. This file is the character reference for every
-  variation.
-- **States (approved set):** `hero` (sitting with PR bubble — the
-  base art), `wag` (success), `sniff` (in progress), `ears-down`
-  (failure), `peek` (empty states), `paw-shake` (welcome), `sleep`
-  (paused), `point` (CTA), `magnify` (reviewing). Files land as
-  `assets/boop-<state>.png`. Generation prompts and the consistency
+- **Style:** flat vector sticker illustration — cream-fawn coat,
+  chocolate-brown floppy ears and muzzle mask, thick navy outlines,
+  big glossy eyes, chibi proportions. `assets/boop-default.jpeg` is
+  the character reference for every variation.
+- **Asset registry** — canonical file per state (alternates live in
+  [`assets/`](./assets/)):
+
+| State | Canonical file | Alternates | Ships in |
+|---|---|---|---|
+| `hero` — PR bubble + wordmark | `boop-default.jpeg` | — | landing hero, nav lockup, logins |
+| `wag` — success | `boop-happy-1.jpeg` | `happy-2` | CTA band, save success, first-run toast |
+| `sniff` — in progress | `boop-search-1.jpeg` | `search-2/3` | loading, in-flight run, provisioning |
+| `ears-down` — failure | `boop-sad-1.jpeg` | `sad-2` | failed run, page error, 404 |
+| `ears-down` — apologetic | `boop-sad-3.jpeg` | — | admin 403, role-gated pages |
+| `peek` — empty states | `boop-popup-3.jpeg` | `popup-1/2/4` | empty runs/PRs/invoices, CTA peek |
+| `paw-shake` — welcome | `boop-handshake-1.jpeg` | `handshake-2/3` | onboarding done, invite sent, tenant created |
+| `sleep` — paused | `boop-sleep-1.jpeg` | — | paused tenant, daily-cap notice |
+| `point` — CTA | `boop-point-2.jpeg` | `point-3` | final CTA, "add a repo" nudges |
+| `magnify` — reviewing | `boop-focus-1.jpeg` | `focus-2/3` | run detail in-flight, docs |
+
+  Do not use `boop-point-1.jpeg` — its background is baked dark,
+  off-set from the rest. Generation prompts and the consistency
   workflow live in [mascot-prompts.md](./mascot-prompts.md). New
-  states join this list explicitly — no ad-hoc art.
+  states join this table explicitly — no ad-hoc art.
+- **Backgrounds:** the set ships as JPEG with a baked white
+  background. On white cards that is invisible; on the paper-cream
+  wash it shows as a square. Finals for non-white surfaces need a
+  transparent-PNG re-export; prototypes blend with
+  `mix-blend-mode: multiply` (see `prototypes/boop.css`).
 - **Usage caps:** hero gets one mascot. Each app view gets at most
   one, in empty/error/loading states. Mascot never appears inside
   tables, findings, forms, or next to pricing.

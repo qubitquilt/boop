@@ -27,7 +27,8 @@ function fmtUSD(v: number): string {
   return `$${v.toFixed(2)}`;
 }
 
-export default async function TenantHome({ params }: { params: { slug: string } }) {
+export default async function TenantHome(props: { params: Promise<{ slug: string }> }) {
+  const params = await props.params;
   const slug = decodeURIComponent(params.slug);
   let summary, config, kpis, runs;
   try {
