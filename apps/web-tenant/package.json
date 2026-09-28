@@ -15,7 +15,7 @@
     "@boop/ui": "workspace:*",
     "jose": "^6.2.12",
     "js-yaml": "^5.4.2",
-    "next": "15.5.25",
+    "next": "15.5.26",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zod": "^4.6.5"
@@ -25,7 +25,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "eslint": "^8.57.1",
-    "eslint-config-next": "15.5.25",
+    "eslint-config-next": "15.5.26",
     "typescript": "^5.9.3"
   }
 }
