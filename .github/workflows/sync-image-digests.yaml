@@ -86,7 +86,7 @@ concurrency:
 jobs:
   sync:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-latest
+    runs-on: boop-runner-set
     steps:
       # QUB-114 (refined): wait for both upstream builds to land
       # before resolving digests. Without this, the first sync run

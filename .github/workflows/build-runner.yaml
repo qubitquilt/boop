@@ -43,7 +43,7 @@ jobs:
     # but a fork CAN carry a typecheck regression and a maintainer
     # who squashes the merge would land a broken build. Running
     # tests on forks surfaces the regression in the PR view.
-    runs-on: ubuntu-latest
+    runs-on: boop-runner-set
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

@@ -57,7 +57,7 @@ permissions:
 
 jobs:
   rebuild:
-    runs-on: ubuntu-latest
+    runs-on: boop-runner-set
     steps:
       - name: Trigger build-runner
         env:

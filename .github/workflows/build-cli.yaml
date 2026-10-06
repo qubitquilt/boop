@@ -24,6 +24,11 @@ env:
 
 jobs:
   test:
+    # ubuntu-latest, NOT boop-runner-set: the smoke build uses
+    # docker/build-push-action with `load: true`, which needs a
+    # docker daemon on the runner itself (not available in the
+    # k8s-pod runner set; the real build job below uses the
+    # buildx kubernetes driver instead).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
