@@ -3,11 +3,14 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/michaelruelas/boop-receiver/internal/auth"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
@@ -64,8 +67,11 @@ func legacyHandler(t *testing.T, platformClientID, platformSecret string) (*Hand
 // creates the tenant row keyed by the account login with the
 // platform App's OAuth credentials stamped in (noop KMS keeps
 // the ciphertext equal to the plaintext), plan Solo, the admin
-// membership for the sender, the per-repo K8s object, and a
-// setup JWT in the X-Boop-Session-Setup header.
+// membership for the sender, the per-repo K8s object, and — the
+// B1 contract — the webhook secret its future deliveries
+// verify against. No X-Boop-Session-Setup: the legacy ack goes
+// to GitHub, never to a browser (F2); the /signup/done page
+// picks the flow up through /api/signup/status.
 func TestHandleLegacyInstallation_CreatesTenantWithPlatformCreds(t *testing.T) {
 	ctx := context.Background()
 	h, st := legacyHandler(t, "Iv23li-platform-client", "platform-client-secret")
@@ -74,9 +80,6 @@ func TestHandleLegacyInstallation_CreatesTenantWithPlatformCreds(t *testing.T) {
 	h.handleLegacyInstallation(ctx, w, "legacy-delivery-001", []byte(stockInstallationCreatedBody))
 	if w.Code < 200 || w.Code >= 300 {
 		t.Fatalf("status = %d, want 2xx; body=%s", w.Code, w.Body.String())
-	}
-	if w.Header().Get("X-Boop-Session-Setup") == "" {
-		t.Error("X-Boop-Session-Setup header missing on legacy created install")
 	}
 
 	tenant, err := st.GetTenant(ctx, "acme")
@@ -92,8 +95,20 @@ func TestHandleLegacyInstallation_CreatesTenantWithPlatformCreds(t *testing.T) {
 	if string(tenant.GitHubAppClientSecretEnc) != "platform-client-secret" {
 		t.Errorf("client_secret_enc = %q, want the platform stamp (noop KMS)", string(tenant.GitHubAppClientSecretEnc))
 	}
-	if len(tenant.WebhookSecretEnc) != 0 {
-		t.Errorf("webhook_secret_enc = %q, want empty (platform webhook secret is env-level)", string(tenant.WebhookSecretEnc))
+	// B1 fix: a legacy-onboarded row MUST carry the webhook
+	// secret its future deliveries verify against, or the very
+	// next PR event 503s forever (verifySecretUnavailable).
+	if string(tenant.WebhookSecretEnc) != "legacy-webhook-secret" {
+		t.Errorf("webhook_secret_enc = %q, want the platform env secret stamped on a fresh row", string(tenant.WebhookSecretEnc))
+	}
+	// ...and the exact read path a future delivery hits must
+	// resolve to verifyOK with that secret.
+	secret, tenantID, status := h.resolveVerifySecret(ctx, 1234567)
+	if status != verifyOK {
+		t.Errorf("resolveVerifySecret status = %d, want verifyOK", status)
+	}
+	if secret != "legacy-webhook-secret" || tenantID != "acme" {
+		t.Errorf("resolved (%q, %q), want the stamped secret and the account slug", secret, tenantID)
 	}
 	if tenant.Plan != store.PlanSolo {
 		t.Errorf("plan = %q, want solo", tenant.Plan)
@@ -237,9 +252,6 @@ func TestHandleWebhook_LegacyInstallationEventCreatedEndToEnd(t *testing.T) {
 	if w.Code < 200 || w.Code >= 300 {
 		t.Fatalf("status = %d, want 2xx; body=%s", w.Code, w.Body.String())
 	}
-	if w.Header().Get("X-Boop-Session-Setup") == "" {
-		t.Error("setup JWT header missing on the end-to-end legacy install")
-	}
 
 	tenant, err := h.store.GetTenant(context.Background(), "acme")
 	if err != nil {
@@ -250,6 +262,107 @@ func TestHandleWebhook_LegacyInstallationEventCreatedEndToEnd(t *testing.T) {
 	}
 	if _, err := h.store.GetMembership(context.Background(), "acme", 4242); err != nil {
 		t.Fatalf("membership: %v", err)
+	}
+}
+
+// TestComposition_InstallWebhookToSignupStatus is the B2 leg:
+// the PoC funnel's middle hop — install webhook onboards the
+// row, then /api/signup/status resolves the SAME row through
+// LookupTenantByInstallation. A field/column misalignment
+// between what the legacy branch stamps and what the status
+// endpoint matches would break the /signup/done page while this
+// suite stayed green.
+func TestComposition_InstallWebhookToSignupStatus(t *testing.T) {
+	h, _ := legacyHandler(t, "Iv23li-platform-client", "platform-client-secret")
+
+	body := []byte(stockInstallationCreatedBody)
+	req := httptest.NewRequest(http.MethodPost, "/webhook/legacy", bytes.NewReader(body))
+	req.Header.Set("X-GitHub-Delivery", "legacy-composition-001")
+	req.Header.Set("X-GitHub-Event", "installation")
+	req.Header.Set("X-Hub-Signature-256", signedPayload(h.cfg.WebhookSecret, body))
+	w := httptest.NewRecorder()
+	h.HandleWebhook(w, req)
+	if w.Code < 200 || w.Code >= 300 {
+		t.Fatalf("install webhook: status %d; body=%s", w.Code, w.Body.String())
+	}
+
+	status := httptest.NewRecorder()
+	h.SignupStatus(status, httptest.NewRequest(http.MethodGet, "/api/signup/status?installation_id=1234567", nil))
+	if status.Code != http.StatusOK {
+		t.Fatalf("status endpoint: %d; body=%s", status.Code, status.Body.String())
+	}
+	var parsed struct {
+		Ready  bool `json:"ready"`
+		Tenant struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"tenant"`
+	}
+	if err := json.Unmarshal(status.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("decode status body %q: %v", status.Body.String(), err)
+	}
+	if !parsed.Ready || parsed.Tenant.ID != "acme" {
+		t.Errorf("composition: %+v, want ready + the onboarding slug", parsed)
+	}
+}
+
+// TestComposition_InstallWebhookToTenantLogin is the B3 leg:
+// after the install webhook stamps the OAuth surface, the
+// LOGIN route must redirect to GitHub with that stamped
+// client_id — the headline PoC promise (sign-up → sign-in
+// works from day one) wired end to end at the exact two
+// surfaces the tenant sees.
+func TestComposition_InstallWebhookToTenantLogin(t *testing.T) {
+	h, st := legacyHandler(t, "Iv23li-platform-client", "platform-client-secret")
+
+	body := []byte(stockInstallationCreatedBody)
+	req := httptest.NewRequest(http.MethodPost, "/webhook/legacy", bytes.NewReader(body))
+	req.Header.Set("X-GitHub-Delivery", "legacy-composition-002")
+	req.Header.Set("X-GitHub-Event", "installation")
+	req.Header.Set("X-Hub-Signature-256", signedPayload(h.cfg.WebhookSecret, body))
+	w := httptest.NewRecorder()
+	h.HandleWebhook(w, req)
+	if w.Code < 200 || w.Code >= 300 {
+		t.Fatalf("install webhook: status %d; body=%s", w.Code, w.Body.String())
+	}
+
+	sessions, err := auth.NewSessionManager("composition-session-secret")
+	if err != nil {
+		t.Fatalf("session manager: %v", err)
+	}
+	authHandler, err := auth.NewHandler(auth.Config{Sessions: sessions, Store: st}, nil)
+	if err != nil {
+		t.Fatalf("auth handler: %v", err)
+	}
+	// PathValue("slug") is mux-populated — the handler cannot
+	// be invoked bare. The same registration main.go wires.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /auth/tenant/{slug}/login", authHandler.Login)
+
+	login := httptest.NewRecorder()
+	mux.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "http://boop.local/auth/tenant/acme/login", nil))
+	if login.Code != http.StatusFound {
+		t.Fatalf("login: status %d, want 302; body=%s", login.Code, login.Body.String())
+	}
+	loc, err := url.Parse(login.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("parse location: %v", err)
+	}
+	q := loc.Query()
+	if q.Get("client_id") != "Iv23li-platform-client" {
+		t.Errorf("authorize client_id = %q, want the stamped platform value", q.Get("client_id"))
+	}
+	if got := q.Get("redirect_uri"); got != "http://boop.local/auth/tenant/acme/callback" {
+		t.Errorf("redirect_uri = %q, want the request-host derivation", got)
+	}
+	var statePresent bool
+	for _, c := range login.Result().Cookies() {
+		if c.Name == "boop_oauth_state" && c.Value != "" {
+			statePresent = true
+		}
+	}
+	if !statePresent {
+		t.Error("boop_oauth_state cookie missing on the composed login")
 	}
 }
 

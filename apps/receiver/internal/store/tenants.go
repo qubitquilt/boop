@@ -171,6 +171,10 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			-- credential fields at all, so an
 			-- unguarded rewrite would 401 every
 			-- delivery for that tenant afterwards.
+			-- Both Go zero values (nil []byte and "")
+			-- map to SQL NULL (nullBytes / nullString),
+			-- so COALESCE covers the byte columns and
+			-- the string columns alike.
 			github_app_id               = COALESCE(excluded.github_app_id, tenants.github_app_id),
 			github_app_client_id        = COALESCE(excluded.github_app_client_id, tenants.github_app_client_id),
 			github_app_client_secret_enc = COALESCE(excluded.github_app_client_secret_enc, tenants.github_app_client_secret_enc),

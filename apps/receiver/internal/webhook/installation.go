@@ -284,7 +284,7 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 
 	switch meta.Action {
 	case "created", "updated":
-		if err := h.onboardTenantFromInstallation(ctx, meta); err != nil {
+		if err := h.onboardTenantFromInstallation(ctx, meta, onboardingCredentials{}); err != nil {
 			h.logger.Error("onboard tenant from installation", "delivery", deliveryID, "tenant", tenantID, "err", err)
 			if errors.Is(err, errReservedTenantSlug) {
 				// 2026-09-17 review: the account login
@@ -318,12 +318,14 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 		}
 		writeAck(w, "accepted", "tenant onboarded", deliveryID)
 	case "added", "removed":
-		if err := h.syncInstallationRepositories(ctx, tenantID, meta); err != nil {
-			h.logger.Error("sync installation repositories", "delivery", deliveryID, "tenant", tenantID, "err", err)
-			http.Error(w, "sync repositories failed", http.StatusInternalServerError)
-			return
-		}
-		writeAck(w, "accepted", "repositories synced", deliveryID)
+		// The `installation_repositories` event's
+		// action names arrived on the dedicated event
+		// header (the dispatch in handler.go already
+		// routed here). The shared helper owns parse
+		// + sync + ack for both webhook paths (F5
+		// lockstep).
+		h.syncRepositoriesEvent(ctx, w, deliveryID, tenantID, body)
+		return
 	}
 }
 
@@ -340,7 +342,13 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 // upsert is the only durable side effect on the
 // repeated path; OnboardTenantRepo is already-exists
 // tolerant).
-func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta installationMeta) error {
+//
+// cred carries the credential fallbacks (see
+// onboardingCredentials): per column, the wire payload wins
+// when it carries the field, otherwise the override fills in,
+// and a both-empty column stays untouched (the UpsertTenant
+// COALESCE contract).
+func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta installationMeta, cred onboardingCredentials) error {
 	if h.store == nil {
 		return errors.New("onboard: data layer disabled")
 	}
@@ -353,6 +361,9 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	if meta.AccountLogin == reservedTenantSlugLegacy {
 		return fmt.Errorf("onboard: account login %q: %w", meta.AccountLogin, errReservedTenantSlug)
 	}
+	meta.ClientID = firstNotEmpty(meta.ClientID, cred.ClientID)
+	meta.ClientSecret = firstNotEmpty(meta.ClientSecret, cred.ClientSecret)
+	meta.WebhookSecret = firstNotEmpty(meta.WebhookSecret, cred.WebhookSecret)
 
 	// BOOP-241b: encrypt the credentials GitHub
 	// delivered. Empty values are preserved as nil bytes
@@ -461,15 +472,16 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 // provide — a fresh signup's installation arrives through
 // this branch instead.
 //
-// The branch reuses onboardTenantFromInstallation with the
-// tenant's OAuth credentials supplied by the platform App:
-// when the payload carries no client_id / client_secret
-// (stock GitHub's shape), the platform App's values are
-// stamped in so the tenant's login leg (BOOP-250) resolves
-// immediately. The webhook secret is left untouched — the
-// delivery verified against WEBHOOK_SECRET, which is what
-// the seeded tenant carries; the empty meta.WebhookSecret
-// keeps UpsertTenant from blanking an existing blob.
+// The branch reuses onboardTenantFromInstallation with
+// credentials supplied by the platform App: when the payload
+// carries no client_id / client_secret (stock GitHub's
+// shape), the platform App's values ride an explicit
+// credentials override so the tenant's login leg (BOOP-250)
+// resolves immediately, and a fresh row also carries
+// WEBHOOK_SECRET as its webhook secret so its first PR event
+// HMAC-verifies instead of landing in the 503-retry limb.
+// An existing row's blob is never rewritten (the COALESCE
+// contract + the empty-override rule above).
 //
 // A 503 with "platform OAuth not configured" makes GitHub
 // retry, so a deployment that boots before the boop-secrets
@@ -503,40 +515,99 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 		http.Error(w, "reserved tenant slug", http.StatusBadRequest)
 		return
 	}
-	// Stamp the platform App's OAuth surface when the
-	// payload (stock GitHub) carries none of it.
-	if meta.ClientID == "" {
-		meta.ClientID = h.cfg.PlatformOAuthClientID
-	}
-	if meta.ClientSecret == "" {
-		meta.ClientSecret = h.cfg.PlatformOAuthClientSecret
-	}
-	if meta.ClientID == "" || meta.ClientSecret == "" {
+	// Stamp the credentials the row will live with. Stock
+	// GitHub omitted all three fields; the overrides come from
+	// the handler config. Because UpsertTenant follows the
+	// "empty means no change" COALESCE contract, a zero
+	// override field (and an empty wire field) leaves an
+	// existing column untouched — the POc preserves a seeded
+	// row's blob while stamping a fresh row.
+	//
+	// Webhook secret (B1 fix): a legacy-onboarded row MUST
+	// carry a secret its future deliveries verify against —
+	// resolveVerifySecret resolves the row by installation id
+	// and decrypts ITS blob, ignoring the env fallback. A row
+	// that landed without one 503s every subsequent PR event
+	// forever. New rows (no blob yet) get the platform App's
+	// shared WEBHOOK_SECRET; a seeded row keeps its blob.
+	clientID := firstNotEmpty(meta.ClientID, h.cfg.PlatformOAuthClientID)
+	clientSecret := firstNotEmpty(meta.ClientSecret, h.cfg.PlatformOAuthClientSecret)
+	if clientID == "" || clientSecret == "" {
 		h.logger.Warn("legacy installation: platform OAuth not configured", "delivery", deliveryID, "account", meta.AccountLogin)
 		http.Error(w, "platform OAuth not configured", http.StatusServiceUnavailable)
 		return
 	}
-	if err := h.onboardTenantFromInstallation(ctx, meta); err != nil {
+	creds := onboardingCredentials{ClientID: clientID, ClientSecret: clientSecret}
+	existing, err := h.store.GetTenant(ctx, meta.AccountLogin)
+	if err != nil && !errors.Is(err, store.ErrUnknownTenant) {
+		h.logger.Warn("legacy installation: tenant lookup", "delivery", deliveryID, "account", meta.AccountLogin, "err", err)
+		http.Error(w, "onboard failed", http.StatusServiceUnavailable)
+		return
+	}
+	if errors.Is(err, store.ErrUnknownTenant) || len(existing.WebhookSecretEnc) == 0 {
+		creds.WebhookSecret = h.cfg.WebhookSecret
+	}
+	if err := h.onboardTenantFromInstallation(ctx, meta, creds); err != nil {
 		h.logger.Error("legacy onboarding", "delivery", deliveryID, "account", meta.AccountLogin, "err", err)
 		http.Error(w, "onboard failed", http.StatusInternalServerError)
 		return
 	}
-	if meta.Action == "created" {
-		jwtStr, err := h.mintSessionJWT(meta.AccountLogin, meta.SenderID, store.RoleAdmin)
-		if err != nil {
-			// The row + membership already landed;
-			// idempotent upserts make the next
-			// redelivery a no-op, so a failed mint
-			// here is worth a retry for the setup
-			// header alone.
-			h.logger.Error("mint legacy session jwt", "delivery", deliveryID, "account", meta.AccountLogin, "err", err)
-			http.Error(w, "mint session", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("X-Boop-Session-Setup", jwtStr)
-	}
+	// F2: the setup JWT is NOT minted here. The legacy branch's
+	// response goes to GitHub, never to a browser that would
+	// read X-Boop-Session-Setup — the /signup/done page picks
+	// the flow up through /api/signup/status →
+	// /auth/tenant/<slug>/login instead. A failed mint would
+	// only 500 a webhook nobody needed the header for.
 	h.logger.Info("legacy onboarding complete", "delivery", deliveryID, "account", meta.AccountLogin, "sender", meta.SenderLogin, "plan", string(store.PlanSolo))
 	writeAck(w, "accepted", "tenant onboarded", deliveryID)
+}
+
+// onboardingCredentials rides explicit fallbacks into
+// onboardTenantFromInstallation: zero fields leave the matching
+// column untouched (the UpsertTenant COALESCE contract). The
+// per-tenant path passes the zero value; the legacy path passes
+// the platform App's OAuth surface (and WEBHOOK_SECRET on a
+// fresh row). Keeping it a parameter keeps parseInstallation's
+// output shape equal to the wire payload — no mid-flight
+// mutation that a future caller would trip over (F4).
+type onboardingCredentials struct {
+	ClientID     string
+	ClientSecret string
+	WebhookSecret string
+}
+
+// firstNotEmpty returns the first non-empty argument.
+func firstNotEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// syncRepositoriesEvent is the shared parse + sync + ack leg
+// both webhook paths ride for `installation_repositories`
+// deliveries (F5): the per-tenant path no longer keeps its own
+// inline copy, so new repo transitions land in one place.
+func (h *Handler) syncRepositoriesEvent(ctx context.Context, w http.ResponseWriter, deliveryID, tenantID string, body []byte) {
+	meta, handled, err := parseInstallation(body)
+	if err != nil {
+		h.logger.Warn("parse installation", "delivery", deliveryID, "err", err)
+		http.Error(w, "parse installation", http.StatusBadRequest)
+		return
+	}
+	if !handled {
+		h.logger.Debug("ignored installation action", "delivery", deliveryID, "action", meta.Action)
+		writeAck(w, "ignored", "installation action not handled", deliveryID)
+		return
+	}
+	if err := h.syncInstallationRepositories(ctx, tenantID, meta); err != nil {
+		h.logger.Error("sync repositories", "delivery", deliveryID, "tenant", tenantID, "err", err)
+		http.Error(w, "sync repositories failed", http.StatusInternalServerError)
+		return
+	}
+	writeAck(w, "accepted", "repositories synced", deliveryID)
 }
 
 // syncInstallationRepositories handles the BOOP-241f
