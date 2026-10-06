@@ -10,6 +10,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -223,6 +224,59 @@ func TestTenantConfig_APIEndToEnd(t *testing.T) {
 	resp = doTenantReq(t, srv, http.MethodPatch, "/api/tenants/acme/config/persona", "", patch)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("no session: status = %d, want 401", resp.StatusCode)
+	}
+}
+
+// BOOP-280c regression: a tenant with NO config row (the
+// signup path never seeds one) gets the BOOP-270c defaults
+// on GET instead of a 404 the dashboard folds into a page
+// 404. GET stays read-only — the store row is still absent
+// after the read.
+func TestTenantConfig_GetServesDefaultsForFreshTenant(t *testing.T) {
+	ctx := context.Background()
+	srv, st, sessions, _ := newTenantConfigAPIFixture(t)
+
+	// Seed: tenant + admin, deliberately no tenant_config row.
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "fresh", DisplayName: "fresh", Plan: store.PlanSolo, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertMembership(ctx, store.Membership{
+		TenantID: "fresh", UserID: 4242, Role: store.RoleAdmin, GitHubLogin: "alice",
+	}); err != nil {
+		t.Fatalf("seed admin: %v", err)
+	}
+	if _, err := st.GetTenantConfig(ctx, "fresh"); !errors.Is(err, store.ErrUnknownTenantConfig) {
+		t.Fatalf("precondition: fresh tenant config err = %v, want ErrUnknownTenantConfig", err)
+	}
+	adminTok := issueCookie(t, sessions, "fresh", 4242, store.RoleAdmin)
+
+	resp := doTenantReq(t, srv, http.MethodGet, "/api/tenants/fresh/config", adminTok, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	var got store.TenantConfig
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.TenantID != "fresh" {
+		t.Errorf("tenant_id = %q, want fresh", got.TenantID)
+	}
+	if len(got.Persona) == 0 {
+		t.Errorf("persona = empty, want the BOOP-270c default document")
+	}
+	if len(got.AllowedRepos) != 1 || got.AllowedRepos[0] != "*" {
+		t.Errorf("allowed_repos = %v, want [\"*\"]", got.AllowedRepos)
+	}
+
+	// The GET did not materialize a row: a store-level read
+	// still reports unknown so the patch path stays the
+	// single way to bootstrap one.
+	if _, err := st.GetTenantConfig(ctx, "fresh"); !errors.Is(err, store.ErrUnknownTenantConfig) {
+		t.Errorf("post-GET config err = %v, want ErrUnknownTenantConfig (GET must stay read-only)", err)
 	}
 }
 

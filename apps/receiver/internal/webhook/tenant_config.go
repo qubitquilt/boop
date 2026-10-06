@@ -35,11 +35,20 @@ import (
 type TenantConfigResponse = store.TenantConfig
 
 // GetTenantConfig serves GET /api/tenants/<id>/config.
-// RBAC: tenant admin (BOOP-251b matrix row: any admin). The
-// handler reads the tenant row via the store; a missing
-// config row is 404 (the row exists for any tenant past
-// BOOP-260's seed; a 404 signals "row was pruned" rather
-// than "row never existed").
+// RBAC: tenant admin (BOOP-251b matrix row: any admin).
+//
+// A tenant without a config row is legal, not an error:
+// BOOP-210 tenants predate the table and the product
+// signup path never seeds one (only the homelab bootstrap
+// writes its BOOP-270c row). The dashboard home (BOOP-280c)
+// reads this endpoint raw and folds any 404/403 into
+// notFound() — a fresh tenant's /t/<slug>/home thus 404'd
+// on its first visit (2026-10-06: every /t/<signup-slug>/
+// page after the free-signup cutover). So the handler
+// serves store.DefaultTenantConfig instead: the same shape
+// the runner resolves inline from an absent row. The row
+// itself is only materialized by an explicit PATCH or
+// UpsertTenantConfig; GET stays read-only.
 func (h *Handler) GetTenantConfig(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -55,12 +64,13 @@ func (h *Handler) GetTenantConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := h.store.GetTenantConfig(ctx, tenantID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenantConfig) {
-			http.Error(w, "tenant config not found", http.StatusNotFound)
+			h.logger.Info("tenant config absent — serving BOOP-270c defaults", "tenant", tenantID)
+			cfg = store.DefaultTenantConfig(tenantID)
+		} else {
+			h.logger.Warn("get tenant config", "tenant", tenantID, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
 			return
 		}
-		h.logger.Warn("get tenant config", "tenant", tenantID, "err", err)
-		http.Error(w, "store error", http.StatusInternalServerError)
-		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(cfg); err != nil {
