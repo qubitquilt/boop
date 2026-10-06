@@ -55,6 +55,16 @@ permissions:
   actions: write
   contents: read
 
+env:
+  # gh resolves the repo from the local git remote when --repo /
+  # GH_REPO are unset. The runner pods have no checkout (this
+  # workflow dispatches via API only), so give gh the repo
+  # directly — the hosted-runner era masked this because every
+  # scheduled failure predates the migration (Oct 3-4 runs) but
+  # the "not a git repository" abort is runner-agnostic; the
+  # pods just make it louder.
+  GH_REPO: ${{ github.repository }}
+
 jobs:
   rebuild:
     runs-on: boop-runner-set
