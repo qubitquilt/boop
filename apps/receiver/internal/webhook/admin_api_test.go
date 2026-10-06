@@ -56,12 +56,13 @@ func newAdminAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	}
 	// Anchor the seeds to a point that is inside TODAY
 	// (UTC) no matter what wall-clock hour the test runs
-	// at: "now - 2h" crosses UTC midnight when the suite
-	// runs between 00:00 and 02:00, which demoted one of
-	// the two runs to yesterday and flipped the
-	// runs_today assertion (seen 2026-09-22, 02:03 UTC).
-	// The audit timestamps ride the same anchor so their
-	// ordering (occurred_at desc) stays intact.
+	// at: "now - N hours" crosses UTC midnight when the
+	// suite runs in the first hours of the day, which
+	// demoted the runs to yesterday and flipped the
+	// runs_today assertion (seen 2026-09-22, 02:03 UTC,
+	// and again 2026-10-06, 00:02 UTC). The audit
+	// timestamps ride the same anchor so their ordering
+	// (occurred_at desc) stays intact.
 	now := time.Now().UTC()
 	todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	base := todayMidnight.Add(8 * time.Hour)
@@ -74,6 +75,13 @@ func newAdminAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 		base = todayMidnight.Add(3 * time.Hour)
 		if base.After(now) {
 			base = now.Add(-time.Minute)
+			// Within the first minute of the day that
+			// step-back is still yesterday: clamp to
+			// midnight so both runs stay inside today's
+			// AND "now"-bounded windows.
+			if base.Before(todayMidnight) {
+				base = todayMidnight
+			}
 		}
 	}
 	if _, err := st.UpsertRun(ctx, store.Run{
@@ -564,4 +572,3 @@ func adminAPIPatchConfig(t *testing.T, srv *httptest.Server, tok, tenantID, fiel
 	t.Helper()
 	return adminAPIPatch(t, srv, tok, fmt.Sprintf("/api/admin/tenants/%s/config/%s", tenantID, field), body)
 }
-

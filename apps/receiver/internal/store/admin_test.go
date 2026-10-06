@@ -26,6 +26,15 @@ func newAdminStore(t *testing.T) *Store {
 // audit list 15 rows with decreasing timestamps.
 func seedAdminStore(t *testing.T, s *Store, ctx context.Context) {
 	t.Helper()
+	// Anchor the runs backwards from a single captured
+	// instant: clamping forward to midnight+1min (the old
+	// anchor) dates the runs a few minutes into the future
+	// when the suite starts right after 00:00 UTC, and the
+	// PlatformByTenant window is capped at `now`, so the
+	// board came up short (seen 2026-10-06 00:01 UTC in the
+	// receiver -race CI). Backward stamps are <= now at any
+	// hour and the [-2h, now] window is not day-scoped.
+	anchor := time.Now().UTC()
 	for i := 0; i < 5; i++ {
 		id := fmt.Sprintf("acme%d", i)
 		if _, err := s.UpsertTenant(ctx, Tenant{
@@ -38,16 +47,6 @@ func seedAdminStore(t *testing.T, s *Store, ctx context.Context) {
 		}); err != nil {
 			t.Fatalf("seed repo %s: %v", id, err)
 		}
-		// Base an hour back, clamped to today's UTC midnight:
-		// RunsToday counts runs started today, and a run
-		// crossing midnight UTC (the 23:xx-00:xx window)
-		// would land "yesterday" and flake the assertion.
-		now := time.Now().UTC()
-		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-		base := now.Add(-time.Hour)
-		if base.Before(midnight.Add(time.Minute)) {
-			base = midnight.Add(time.Minute)
-		}
 		for j := 0; j <= 3-i; j++ {
 			run := Run{
 				ID:    fmt.Sprintf("boop-%s-boop-%d-aaaaaaa", id, j),
@@ -55,7 +54,7 @@ func seedAdminStore(t *testing.T, s *Store, ctx context.Context) {
 				CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1,
 				InstallationID: 1,
 				Status:         StatusSucceeded,
-				StartedAt:      base.Add(time.Duration(j) * time.Minute),
+				StartedAt:      anchor.Add(-time.Duration(3-j) * time.Minute),
 				TenantID:       id,
 			}
 			if _, err := s.UpsertRun(ctx, run); err != nil {

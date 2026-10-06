@@ -54,11 +54,16 @@ func newTenantAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 			t.Fatalf("seed membership: %v", err)
 		}
 	}
-	base := clampToToday(time.Now().UTC().Add(-time.Hour))
+	// Anchor each run independently so a suite start next
+	// to midnight (00:00-01:00 UTC) cannot demote a run to
+	// yesterday and zero out the runs_today assertion.
+	run1At := clampToToday(time.Now().UTC().Add(-time.Hour))
+	run2At := clampToToday(run1At.Add(time.Minute))
+	run3At := clampToToday(run1At.Add(2 * time.Minute))
 	for _, run := range []store.Run{
-		{ID: "boop-acme-boop-1-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 1, CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusSucceeded, StartedAt: base, TenantID: "acme"},
-		{ID: "boop-acme-boop-2-bbbbbbb", Owner: "acme", Repo: "boop", PRNumber: 2, CommitSHA: "bbbbbbb", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusRunning, StartedAt: base.Add(time.Minute), TenantID: "acme"},
-		{ID: "boop-other-repo-1-ccccccc", Owner: "other", Repo: "repo", PRNumber: 1, CommitSHA: "ccccccc", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 2, Status: store.StatusSucceeded, StartedAt: base.Add(2 * time.Minute), TenantID: "other"},
+		{ID: "boop-acme-boop-1-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 1, CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusSucceeded, StartedAt: run1At, TenantID: "acme"},
+		{ID: "boop-acme-boop-2-bbbbbbb", Owner: "acme", Repo: "boop", PRNumber: 2, CommitSHA: "bbbbbbb", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 1, Status: store.StatusRunning, StartedAt: run2At, TenantID: "acme"},
+		{ID: "boop-other-repo-1-ccccccc", Owner: "other", Repo: "repo", PRNumber: 1, CommitSHA: "ccccccc", BaseRef: "main", ReviewNumber: 1, Reason: "pull_request.opened", InstallationID: 2, Status: store.StatusSucceeded, StartedAt: run3At, TenantID: "other"},
 	} {
 		if _, err := st.UpsertRun(ctx, run); err != nil {
 			t.Fatalf("seed run %s: %v", run.ID, err)

@@ -60,27 +60,33 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 		}
 	}
 	now := clampToToday(time.Now().UTC())
+	// Anchor each seeded timestamp individually: around
+	// midnight a bare now-offset lands "yesterday", which
+	// flakes the runs-today assertions downstream.
+	run1At := clampToToday(now.Add(-time.Hour))
+	run2At := clampToToday(now.Add(-30 * time.Minute))
+	run3At := clampToToday(now.Add(-2 * time.Hour))
 	for _, run := range []store.Run{
 		{
 			ID: "boop-acme-boop-1-aaaaaaa", Owner: "acme", Repo: "boop", PRNumber: 1,
 			CommitSHA: "aaaaaaa", BaseRef: "main", ReviewNumber: 1,
 			Reason: "pull_request.opened", InstallationID: 1,
-			Status: store.StatusSucceeded, StartedAt: now.Add(-time.Hour),
-			CreatedAt: now.Add(-time.Hour), TenantID: "acme",
+			Status: store.StatusSucceeded, StartedAt: run1At,
+			CreatedAt: run1At, TenantID: "acme",
 		},
 		{
 			ID: "boop-acme-boop-2-bbbbbbb", Owner: "acme", Repo: "boop", PRNumber: 2,
 			CommitSHA: "bbbbbbbb", BaseRef: "main", ReviewNumber: 1,
 			Reason: "pull_request.opened", InstallationID: 1,
-			Status: store.StatusSucceeded, StartedAt: now.Add(-30 * time.Minute),
-			CreatedAt: now.Add(-30 * time.Minute), TenantID: "acme",
+			Status: store.StatusSucceeded, StartedAt: run2At,
+			CreatedAt: run2At, TenantID: "acme",
 		},
 		{
 			ID: "boop-other-repo-1-ccccccc", Owner: "other", Repo: "repo", PRNumber: 1,
 			CommitSHA: "ccccccc", BaseRef: "main", ReviewNumber: 1,
 			Reason: "pull_request.opened", InstallationID: 2,
-			Status: store.StatusSucceeded, StartedAt: now.Add(-2 * time.Hour),
-			CreatedAt: now.Add(-2 * time.Hour), TenantID: "other",
+			Status: store.StatusSucceeded, StartedAt: run3At,
+			CreatedAt: run3At, TenantID: "other",
 		},
 	} {
 		if _, err := st.UpsertRun(ctx, run); err != nil {
@@ -848,14 +854,23 @@ func TestBOOP274_FindingPKsScopedToRun(t *testing.T) {
 	}
 }
 
-// clampToToday keeps a "recent" timestamp inside today's UTC
-// day: a seeded run an hour back would land "yesterday" when
-// the test runs between 00:00 and 01:00 UTC and flake any
-// runs-today assertion.
+// clampToToday keeps a "recent" timestamp inside the
+// CURRENT UTC day: around midnight (00:00-01:00 UTC) a
+// seeded run "an hour back" would land "yesterday" and
+// flake any runs-today assertion. The previous
+// implementation anchored midnight on the argument's OWN
+// day, so a 23:5x Oct-5 timestamp sailed through the clamp
+// unchanged — the exact 00:00-01:00 UTC case it was
+// written for (seen again 2026-10-06 00:04 UTC in the
+// receiver -race CI). Anchor on the current clock instead
+// and clamp to midnight on the nose: midnight is >= every
+// runs-today lower bound and <= `now`, so no consumer
+// window (0 >= midnight, 30-day <= now) can exclude it.
 func clampToToday(t time.Time) time.Time {
-	midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	if t.Before(midnight.Add(time.Minute)) {
-		return midnight.Add(time.Minute)
+	now := time.Now().UTC()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if t.Before(midnight) {
+		return midnight
 	}
 	return t
 }
