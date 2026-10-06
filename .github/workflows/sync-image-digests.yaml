@@ -122,7 +122,9 @@ jobs:
             -o /tmp/yq.tar.gz
           echo "${YQ_SHA256_ARM64}  /tmp/yq.tar.gz" | sha256sum -c -
           tar -xzf /tmp/yq.tar.gz -C /tmp/yq
-          /tmp/yq/yq_linux_arm64 --version
+          mv /tmp/yq/yq_linux_arm64 /tmp/yq/yq
+          chmod 0755 /tmp/yq/yq
+          /tmp/yq/yq --version
           echo "/tmp/yq" >> "${GITHUB_PATH}"
 
       # QUB-114 (refined): wait for both upstream builds to land
