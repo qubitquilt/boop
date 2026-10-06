@@ -32,6 +32,12 @@ jobs:
         with:
           go-version-file: apps/receiver/go.mod
           cache-dependency-path: apps/receiver/go.sum
+      # The boop-runner-set pods (ubuntu base + git only) do not
+      # ship `make`; hosted runners do. The two api-gen targets
+      # the Makefiles run are otherwise pure `go run` / `bun x`,
+      # so install make before them.
+      - name: Install make
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends make
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: latest
