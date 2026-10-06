@@ -453,6 +453,92 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	return nil
 }
 
+// handleLegacyInstallation is the free-signup PoC branch:
+// an `installation` event delivered to /webhook/legacy by
+// the PLATFORM App (BOOP-240d route). The per-tenant path
+// above assumes the per-tenant App's own webhook secret
+// fired the delivery, which stock GitHub still does not
+// provide — a fresh signup's installation arrives through
+// this branch instead.
+//
+// The branch reuses onboardTenantFromInstallation with the
+// tenant's OAuth credentials supplied by the platform App:
+// when the payload carries no client_id / client_secret
+// (stock GitHub's shape), the platform App's values are
+// stamped in so the tenant's login leg (BOOP-250) resolves
+// immediately. The webhook secret is left untouched — the
+// delivery verified against WEBHOOK_SECRET, which is what
+// the seeded tenant carries; the empty meta.WebhookSecret
+// keeps UpsertTenant from blanking an existing blob.
+//
+// A 503 with "platform OAuth not configured" makes GitHub
+// retry, so a deployment that boots before the boop-secrets
+// PLATFORM_OAUTH_* keys land self-heals on redelivery.
+func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseWriter, deliveryID string, body []byte) {
+	meta, handled, err := parseInstallation(body)
+	if err != nil {
+		h.logger.Warn("parse legacy installation", "delivery", deliveryID, "err", err)
+		http.Error(w, "parse installation", http.StatusBadRequest)
+		return
+	}
+	if !handled {
+		h.logger.Debug("ignored legacy installation action", "delivery", deliveryID, "action", meta.Action)
+		writeAck(w, "ignored", "installation action not handled", deliveryID)
+		return
+	}
+	if h.store == nil {
+		// Data layer disabled: the free-signup PoC is a
+		// no-op. Ack so GitHub does not retry forever.
+		h.logger.Warn("legacy installation: data layer disabled", "delivery", deliveryID)
+		writeAck(w, "ignored", "data layer disabled", deliveryID)
+		return
+	}
+	if meta.AccountLogin == "" {
+		h.logger.Warn("legacy installation: empty account login", "delivery", deliveryID)
+		http.Error(w, "empty account login", http.StatusBadRequest)
+		return
+	}
+	if meta.AccountLogin == reservedTenantSlugLegacy {
+		h.logger.Warn("legacy installation: reserved slug", "delivery", deliveryID)
+		http.Error(w, "reserved tenant slug", http.StatusBadRequest)
+		return
+	}
+	// Stamp the platform App's OAuth surface when the
+	// payload (stock GitHub) carries none of it.
+	if meta.ClientID == "" {
+		meta.ClientID = h.cfg.PlatformOAuthClientID
+	}
+	if meta.ClientSecret == "" {
+		meta.ClientSecret = h.cfg.PlatformOAuthClientSecret
+	}
+	if meta.ClientID == "" || meta.ClientSecret == "" {
+		h.logger.Warn("legacy installation: platform OAuth not configured", "delivery", deliveryID, "account", meta.AccountLogin)
+		http.Error(w, "platform OAuth not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if err := h.onboardTenantFromInstallation(ctx, meta); err != nil {
+		h.logger.Error("legacy onboarding", "delivery", deliveryID, "account", meta.AccountLogin, "err", err)
+		http.Error(w, "onboard failed", http.StatusInternalServerError)
+		return
+	}
+	if meta.Action == "created" {
+		jwtStr, err := h.mintSessionJWT(meta.AccountLogin, meta.SenderID, store.RoleAdmin)
+		if err != nil {
+			// The row + membership already landed;
+			// idempotent upserts make the next
+			// redelivery a no-op, so a failed mint
+			// here is worth a retry for the setup
+			// header alone.
+			h.logger.Error("mint legacy session jwt", "delivery", deliveryID, "account", meta.AccountLogin, "err", err)
+			http.Error(w, "mint session", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("X-Boop-Session-Setup", jwtStr)
+	}
+	h.logger.Info("legacy onboarding complete", "delivery", deliveryID, "account", meta.AccountLogin, "sender", meta.SenderLogin, "plan", string(store.PlanSolo))
+	writeAck(w, "accepted", "tenant onboarded", deliveryID)
+}
+
 // syncInstallationRepositories handles the BOOP-241f
 // `installation_repositories` event: for each added
 // repo, OnboardTenantRepo (PVC + Lease + init Job); for

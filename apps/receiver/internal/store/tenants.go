@@ -160,10 +160,21 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 		ON CONFLICT(id) DO UPDATE SET
 			display_name                = excluded.display_name,
 			plan                        = excluded.plan,
-			github_app_id               = excluded.github_app_id,
-			github_app_client_id        = excluded.github_app_client_id,
-			github_app_client_secret_enc = excluded.github_app_client_secret_enc,
-			webhook_secret_enc          = excluded.webhook_secret_enc,
+			-- The four credential columns follow the
+			-- "empty means no change" contract the
+			-- installation onboarding documents: a
+			-- payload (or an upsert built without
+			-- credentials, e.g. the BOOP-290 smoke
+			-- tenant) must not blank the secret a
+			-- previous write stored. Stock GitHub's
+			-- "updated" install events arrive with no
+			-- credential fields at all, so an
+			-- unguarded rewrite would 401 every
+			-- delivery for that tenant afterwards.
+			github_app_id               = COALESCE(excluded.github_app_id, tenants.github_app_id),
+			github_app_client_id        = COALESCE(excluded.github_app_client_id, tenants.github_app_client_id),
+			github_app_client_secret_enc = COALESCE(excluded.github_app_client_secret_enc, tenants.github_app_client_secret_enc),
+			webhook_secret_enc          = COALESCE(excluded.webhook_secret_enc, tenants.webhook_secret_enc),
 			openrouter_api_key_enc      = excluded.openrouter_api_key_enc,
 			openrouter_monthly_budget_usd = excluded.openrouter_monthly_budget_usd,
 			daily_review_limit          = excluded.daily_review_limit,

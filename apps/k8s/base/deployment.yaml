@@ -301,15 +301,48 @@ spec:
                   optional: true
             # QUB-115: public URL the receiver advertises at
             # startup. Unset = in-cluster only (port-forward).
-            # The Tailscale node IP / public DNS goes here when
-            # the IngressRoute is wired. The value is logged
-            # at startup so an operator can confirm the
-            # surface from `kubectl logs deploy/boop-receiver`
-            # without curling /api/runs. The receiver does not
-            # validate the URL — the operator is responsible
-            # for the value.
+            # The value is logged at startup so an operator can
+            # confirm the surface from
+            # `kubectl logs deploy/boop-receiver` without
+            # curling /api/runs. The receiver does not validate
+            # the URL — the operator is responsible for the
+            # value.
+            #
+            # As of the free-signup PoC the value is ALSO the
+            # OAuth redirect_uri base (auth.redirectURI): login
+            # starts on this origin (app.booppr.com, the tenant
+            # UI, which proxies /auth/* to the receiver
+            # same-origin), and the per-app CSRF state cookie is
+            # host-only — a callback on any other origin cannot
+            # see it (guaranteed "invalid state") and the post-
+            # login redirect to the relative /t/<slug>/home
+            # would land on a host that serves no tenant UI.
+            # Pointed at the api origin by mistake in the very
+            # first prod rollout; the prod 503/invalid-state
+            # walk (2026-10-05 session) pinned the fix.
             - name: PUBLIC_API_URL
-              value: "https://api.booppr.com"
+              value: "https://app.booppr.com"
+            # Free-signup PoC (BOOP-241 legacy onboarding): the
+            # platform App's OAuth surface stamped onto every
+            # tenant onboarded through /webhook/legacy. The
+            # client_id is not secret; the client secret is a
+            # boop-secrets key sourced from OpenBao
+            # (secret/dev-tools/boop/PLATFORM_OAUTH_*).
+            # Both optional: an install event without them acks
+            # 503 "platform OAuth not configured" so GitHub
+            # retries once the secret lands (self-healing).
+            - name: BOOP_PLATFORM_OAUTH_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: PLATFORM_OAUTH_CLIENT_ID
+                  optional: true
+            - name: BOOP_PLATFORM_OAUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: boop-secrets
+                  key: PLATFORM_OAUTH_CLIENT_SECRET
+                  optional: true
             # BOOP-240: dedicated webhook surface. The ingress
             # route controller stamps per-tenant IngressRoutes
             # (PathPrefix /webhook/<slug>) against this host, and

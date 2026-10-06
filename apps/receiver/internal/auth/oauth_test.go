@@ -245,12 +245,17 @@ func TestLogin_FailureModes(t *testing.T) {
 	})
 	t.Run("no client_id", func(t *testing.T) {
 		f := newFixture(t)
-		seedTenant(t, f.store, "legacy-lab")
-		// Overwrite the row without OAuth credentials.
+		// Store upserts follow the "empty credentials mean
+		// no change" contract (see store.UpsertTenant) —
+		// matching the BOOP-241 webhook contract where a
+		// re-delivered install event must not blank a
+		// tenant's OAuth surface. A credential-less row
+		// therefore has to be seeded without a prior
+		// credentialed upsert.
 		if _, err := f.store.UpsertTenant(context.Background(), store.Tenant{
 			ID: "legacy-lab", DisplayName: "legacy-lab", Plan: store.PlanSolo,
 		}); err != nil {
-			t.Fatalf("reseed: %v", err)
+			t.Fatalf("seed: %v", err)
 		}
 		w, _ := runLogin(t, f, "legacy-lab")
 		if w.Code != http.StatusServiceUnavailable {
