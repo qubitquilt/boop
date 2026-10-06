@@ -117,9 +117,15 @@ spec:
             - /bin/sh
             - -c
             - |
+              # BOOP-290e deployment note: probe REACHABILITY, not
+              # migration state. schema_migrations only exists after
+              # the receiver's boot-driven migrations (applyMigrations
+              # runs 0→N inside an advisory lock at boot) — probing it
+              # deadlocked a fresh database: the receiver could never
+              # boot to create the table the init gate demanded.
               for i in $(seq 1 30); do
-                if psql "$BOOP_DATABASE_URL" -tAc "SELECT count(*) FROM schema_migrations" >/dev/null 2>&1; then
-                  psql "$BOOP_DATABASE_URL" -tAc "SELECT count(*) FROM schema_migrations"
+                if psql "$BOOP_DATABASE_URL" -tAc "SELECT 1" >/dev/null 2>&1; then
+                  echo "db reachable (attempt $i/30)"
                   exit 0
                 fi
                 echo "db not ready (attempt $i/30)"
