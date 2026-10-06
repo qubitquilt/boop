@@ -825,18 +825,30 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 				// legacy path: the resolved tenantID
 				// (installation-id lookup in
 				// resolveVerifySecret) is the only
-				// identity we have. The shared helper
-				// acks "ignored" for a delivery that
-				// raced the created event (no row
-				// yet) and syncs a known tenant's
-				// repos — same code the per-tenant
-				// path rides (F5).
+				// identity we have. An unknown tenant
+				// (the first delivery raced the
+				// created event) acks ignored so
+				// GitHub retries after the row lands;
+				// a known one syncs through the same
+				// helper the per-tenant path rides
+				// (F5), with the parse done here once.
 				if tenantID == "" {
 					h.logger.Warn("legacy repo event before onboarding", "delivery", deliveryID, "installation", installationID)
 					writeAck(w, "ignored", "installation not onboarded yet", deliveryID)
-				} else {
-					h.syncRepositoriesEvent(ctx, w, deliveryID, tenantID, body)
+					return
 				}
+				meta, handled, err := parseInstallation(body)
+				if err != nil {
+					h.logger.Warn("parse installation", "delivery", deliveryID, "err", err)
+					http.Error(w, "parse installation", http.StatusBadRequest)
+					return
+				}
+				if !handled {
+					h.logger.Debug("ignored installation action", "delivery", deliveryID, "action", meta.Action)
+					writeAck(w, "ignored", "installation action not handled", deliveryID)
+					return
+				}
+				h.syncRepositoriesEvent(ctx, w, deliveryID, tenantID, meta)
 			}
 			return
 		}

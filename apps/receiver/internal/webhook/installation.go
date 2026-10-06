@@ -324,7 +324,7 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 		// routed here). The shared helper owns parse
 		// + sync + ack for both webhook paths (F5
 		// lockstep).
-		h.syncRepositoriesEvent(ctx, w, deliveryID, tenantID, body)
+		h.syncRepositoriesEvent(ctx, w, deliveryID, tenantID, meta)
 		return
 	}
 }
@@ -348,6 +348,13 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 // when it carries the field, otherwise the override fills in,
 // and a both-empty column stays untouched (the UpsertTenant
 // COALESCE contract).
+//
+// Applying the fallback rewrites meta.ClientID /
+// meta.ClientSecret / meta.WebhookSecret on the meta
+// this function receives (round-2 O2): callers must not read
+// those three fields after the call and expect the wire
+// payload. Re-run parseInstallation where the wire shape
+// matters.
 func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta installationMeta, cred onboardingCredentials) error {
 	if h.store == nil {
 		return errors.New("onboard: data layer disabled")
@@ -520,7 +527,7 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 	// the handler config. Because UpsertTenant follows the
 	// "empty means no change" COALESCE contract, a zero
 	// override field (and an empty wire field) leaves an
-	// existing column untouched — the POc preserves a seeded
+	// existing column untouched — the PoC preserves a seeded
 	// row's blob while stamping a fresh row.
 	//
 	// Webhook secret (B1 fix): a legacy-onboarded row MUST
@@ -528,8 +535,11 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 	// resolveVerifySecret resolves the row by installation id
 	// and decrypts ITS blob, ignoring the env fallback. A row
 	// that landed without one 503s every subsequent PR event
-	// forever. New rows (no blob yet) get the platform App's
-	// shared WEBHOOK_SECRET; a seeded row keeps its blob.
+	// forever. The presence question rides the store's
+	// HasWebhookSecret contract so the handler does not read
+	// the column shape (round-2 F1). New rows (no blob yet)
+	// get the platform App's shared WEBHOOK_SECRET; a seeded
+	// row keeps its blob.
 	clientID := firstNotEmpty(meta.ClientID, h.cfg.PlatformOAuthClientID)
 	clientSecret := firstNotEmpty(meta.ClientSecret, h.cfg.PlatformOAuthClientSecret)
 	if clientID == "" || clientSecret == "" {
@@ -538,13 +548,13 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 		return
 	}
 	creds := onboardingCredentials{ClientID: clientID, ClientSecret: clientSecret}
-	existing, err := h.store.GetTenant(ctx, meta.AccountLogin)
+	hasSecret, err := h.store.HasWebhookSecret(ctx, meta.AccountLogin)
 	if err != nil && !errors.Is(err, store.ErrUnknownTenant) {
-		h.logger.Warn("legacy installation: tenant lookup", "delivery", deliveryID, "account", meta.AccountLogin, "err", err)
+		h.logger.Warn("legacy installation: secret presence", "delivery", deliveryID, "account", meta.AccountLogin, "err", err)
 		http.Error(w, "onboard failed", http.StatusServiceUnavailable)
 		return
 	}
-	if errors.Is(err, store.ErrUnknownTenant) || len(existing.WebhookSecretEnc) == 0 {
+	if !hasSecret {
 		creds.WebhookSecret = h.cfg.WebhookSecret
 	}
 	if err := h.onboardTenantFromInstallation(ctx, meta, creds); err != nil {
@@ -586,22 +596,13 @@ func firstNotEmpty(vals ...string) string {
 	return ""
 }
 
-// syncRepositoriesEvent is the shared parse + sync + ack leg
-// both webhook paths ride for `installation_repositories`
+// syncRepositoriesEvent is the shared sync + ack leg both
+// webhook paths ride for `installation_repositories`
 // deliveries (F5): the per-tenant path no longer keeps its own
 // inline copy, so new repo transitions land in one place.
-func (h *Handler) syncRepositoriesEvent(ctx context.Context, w http.ResponseWriter, deliveryID, tenantID string, body []byte) {
-	meta, handled, err := parseInstallation(body)
-	if err != nil {
-		h.logger.Warn("parse installation", "delivery", deliveryID, "err", err)
-		http.Error(w, "parse installation", http.StatusBadRequest)
-		return
-	}
-	if !handled {
-		h.logger.Debug("ignored installation action", "delivery", deliveryID, "action", meta.Action)
-		writeAck(w, "ignored", "installation action not handled", deliveryID)
-		return
-	}
+// Callers hand in the meta they already parsed, so a delivery
+// is decoded exactly once along each path (round-2 O1).
+func (h *Handler) syncRepositoriesEvent(ctx context.Context, w http.ResponseWriter, deliveryID, tenantID string, meta installationMeta) {
 	if err := h.syncInstallationRepositories(ctx, tenantID, meta); err != nil {
 		h.logger.Error("sync repositories", "delivery", deliveryID, "tenant", tenantID, "err", err)
 		http.Error(w, "sync repositories failed", http.StatusInternalServerError)

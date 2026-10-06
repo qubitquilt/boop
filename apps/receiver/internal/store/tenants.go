@@ -463,6 +463,32 @@ func (s *Store) LookupTenantByInstallation(ctx context.Context, installationID i
 	return s.GetTenant(ctx, id)
 }
 
+// HasWebhookSecret reports whether the tenant's
+// webhook_secret_enc column carries a non-empty blob. The
+// question ("does this row carry a webhook secret") lives on the
+// data side so callers — the legacy onboarding branch decides
+// between stamping the platform secret and leaving an existing
+// blob alone — do not read the persistence shape (round-2 F1).
+// Unknown tenants read as ErrUnknownTenant; a store
+// failure reads as an error the caller 503s on.
+func (s *Store) HasWebhookSecret(ctx context.Context, id string) (bool, error) {
+	if id == "" {
+		return false, errors.New("store: HasWebhookSecret: empty tenant id")
+	}
+	var present bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT (webhook_secret_enc IS NOT NULL AND octet_length(webhook_secret_enc) > 0)
+		FROM tenants WHERE id = $1
+	`, id).Scan(&present)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, ErrUnknownTenant
+		}
+		return false, fmt.Errorf("store: has webhook secret: %w", err)
+	}
+	return present, nil
+}
+
 // UpsertTenantRepo writes the tenant_repo row keyed by the
 // composite (tenant_id, owner, name) triple. On conflict the
 // configurable fields are overwritten. The (tenant_id,
