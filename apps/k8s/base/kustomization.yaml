@@ -9,6 +9,7 @@ resources:
   - serviceaccount.yaml
   - role.yaml
   - network-policy.yaml
+  - boop-db-netpol.yaml
   - deployment.yaml
   - web-site.yaml
   - web-tenant.yaml
