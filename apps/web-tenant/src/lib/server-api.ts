@@ -42,7 +42,20 @@ async function serverFetch(path: string, init?: RequestInit): Promise<Response> 
   const host = h.get("host") ?? "localhost:3002";
   const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   const cookie = await cookies();
-  const res = await fetch(`${proto}://${host}${path}`, {
+  // BOOP-328 (same fix the middleware needed): rebuild the
+  // origin from the request headers and the page fetch
+  // re-enters the public edge (app.booppr.com → Cloudflare →
+  // tunnel) from inside a pod whose egress path to the edge
+  // is flaky — the render fetches died ECONNREFUSED/ETIMEDOUT
+  // and the /t/[slug] layout folded every throw into
+  // notFound(), so all tenant pages 404'd for logged-in,
+  // legitimate members (2026-10-06). Prefer the direct
+  // in-cluster receiver (same cookie jar; the receiver's RBAC
+  // middlewares gate the read) exactly like the middleware's
+  // liveHasTenant, and fall back to the edge origin in dev
+  // (no BOOP_RECEIVER_URL set).
+  const origin = process.env.BOOP_RECEIVER_URL || `${proto}://${host}`;
+  const res = await fetch(`${origin}${path}`, {
     ...init,
     headers: {
       accept: "application/json",
