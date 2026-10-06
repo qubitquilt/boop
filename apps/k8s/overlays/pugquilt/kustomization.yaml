@@ -1,14 +1,11 @@
 ---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-
 namespace: dev-tools
-
 resources:
   - ../../base
   - ingressroute.yaml
   - middlewares.yaml
-
 # Pin the receiver image to a digest. The sync-image-digests workflow
 # updates this whenever a new image is pushed, so the deployed
 # Deployment references the exact bytes that the most recent build
@@ -34,9 +31,9 @@ images:
   # seeded at newTag: latest until their first build publishes,
   # then sync-image-digests converts each to a digest pin.
   - name: ghcr.io/qubitquilt/boop-web-tenant
-    digest: sha256:ff17e528177adaf73c18b6a3bb6e0c641b307c36e1a7e6592192fa0fc835522e
+    digest: sha256:8c365afaa229058cf8933ff3e8d900c8a06baa0397a66054ff8c50060b3c572b
   - name: ghcr.io/qubitquilt/boop-web-admin
-    digest: sha256:b4b6467e345956101cac7af4edb7ebf91799cc2e48341074ce0576767e1629aa
+    digest: sha256:ddc980e9943e61b56e385315e9d0016cc8aa866a4c8ecc0ee5877d934fba2763
 labels:
   - includeSelectors: false
     pairs:
