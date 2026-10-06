@@ -47,6 +47,13 @@ spec:
                 secretKeyRef:
                   name: boop-secrets
                   key: BOOP_SESSION_JWT_SECRET
+            # In-cluster receiver for both the next.config rewrites
+            # (/api/*, /auth/* — evaluated when the image builds, so
+            # the default must be the cluster-internal one; local
+            # .env.local overrides to localhost:8080) and the
+            # middleware's live-membership check (read at runtime).
+            - name: BOOP_RECEIVER_URL
+              value: "http://boop-receiver:8080"
           livenessProbe:
             httpGet:
               path: /login

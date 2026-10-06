@@ -52,7 +52,14 @@ async function claimHasTenant(token: string, slug: string): Promise<boolean> {
 // into the login redirect.
 async function liveHasTenant(request: NextRequest, slug: string): Promise<{ member: boolean; ok: boolean }> {
   try {
-    const origin = request.nextUrl.origin;
+    // Free-signup cutover fix: `${origin}` re-enters the PUBLIC
+    // edge (app.booppr.com → Cloudflare → tunnel) from inside a
+    // pod whose egress policy the edge is not on — the fetch died
+    // ECONNREFUSED and every /t/* page rendered "the receiver is
+    // not answering". The receiver itself is the direct path
+    // (same cookie jar; the in-cluster allow-web-tenant egress
+    // rule covers exactly this hop).
+    const origin = process.env.BOOP_RECEIVER_URL || request.nextUrl.origin;
     const res = await fetch(`${origin}/api/me/tenants`, {
       headers: {
         cookie: request.headers.get("cookie") ?? "",

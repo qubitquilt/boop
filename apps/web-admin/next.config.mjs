@@ -6,7 +6,7 @@
 // and the browser fetches (which ride it). Prod keeps one
 // origin behind Traefik; local dev points BOOP_API_PROXY_URL
 // at the receiver (default :8080).
-const receiverURL = process.env.BOOP_API_PROXY_URL ?? "http://localhost:8080";
+const receiverURL = process.env.BOOP_API_PROXY_URL ?? "http://boop-receiver:8080"  // cluster default; local dev overrides via .env.local (see docs/development.md);
 
 const nextConfig = {
   output: "standalone",
