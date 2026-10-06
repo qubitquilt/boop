@@ -88,6 +88,27 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: boop-runner-set
     steps:
+      # The boop-runner-set pods do not ship the GitHub CLI
+      # (hosted ubuntu-latest runners pre-install it). Every
+      # step below shells out to `gh`, so install the pinned
+      # release first: download the linux/arm64 tarball,
+      # sha256-verify, unpack into /tmp, add to PATH via
+      # GITHUB_PATH so the later steps see it.
+      - name: Install gh CLI
+        env:
+          GH_VERSION: 2.102.0
+          GH_SHA256_ARM64: 7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
+        run: |
+          set -euo pipefail
+          GH_TARBALL="gh_${GH_VERSION}_linux_arm64.tar.gz"
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${GH_TARBALL}" \
+            -o /tmp/gh.tar.gz
+          echo "${GH_SHA256_ARM64}  /tmp/gh.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/gh
+          tar -xzf /tmp/gh.tar.gz -C /tmp/gh --strip-components=1
+          /tmp/gh/bin/gh --version
+          echo "/tmp/gh/bin" >> "${GITHUB_PATH}"
+
       # QUB-114 (refined): wait for both upstream builds to land
       # before resolving digests. Without this, the first sync run
       # races against the slower upstream build and pins a
