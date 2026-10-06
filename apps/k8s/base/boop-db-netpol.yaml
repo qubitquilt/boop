@@ -32,12 +32,18 @@ spec:
     matchLabels:
       app: boop-db
   ingress:
-    - # Same-namespace callers until another workload needs the
-      # drive-by (Postgres also needs DNS in its own PodSec group
-      # — the default-deny pair above the allow-dns policy keeps
-      # everyone else hardened).
+    - # The receiver only. Originally same-namespace-any-caller:
+      # looser than the rest of this file's shapes, and the CI
+      # migration (QUB-136 follow-up) makes it a live concern —
+      # fork-PR test jobs run untrusted code on the ARC runner
+      # pods; every tightening in the netpol layer is free
+      # defense-in-depth (the DSN is namespace-scoped so the
+      # creds never reach them, but the principle holds: this
+      # DB's caller is the receiver and nothing else).
       from:
-        - namespaceSelector: {}
+        - podSelector:
+            matchLabels:
+              app: boop-receiver
       ports:
         - protocol: TCP
           port: 5432
