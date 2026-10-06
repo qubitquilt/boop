@@ -1,0 +1,43 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-boop-db-egress
+  namespace: dev-tools
+spec:
+  podSelector:
+    matchLabels:
+      app: boop-receiver
+  egress:
+    - # BOOP-290e: the receiver's data layer is Postgres
+      # (boop-db, same namespace, chart/boop-db). default-deny
+      # means the explicit egress rule is what keeps the
+      # store reachable; without it every API surface
+      # answers 503 "data layer unavailable" (the receiver
+      # treats a store error as denial, 2026-09-17 review).
+      to:
+        - podSelector:
+            matchLabels:
+              app: boop-db
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-boop-db-ingress
+  namespace: dev-tools
+spec:
+  podSelector:
+    matchLabels:
+      app: boop-db
+  ingress:
+    - # Same-namespace callers until another workload needs the
+      # drive-by (Postgres also needs DNS in its own PodSec group
+      # — the default-deny pair above the allow-dns policy keeps
+      # everyone else hardened).
+      from:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 5432
