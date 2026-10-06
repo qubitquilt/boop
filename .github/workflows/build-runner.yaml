@@ -126,19 +126,19 @@ jobs:
             type=raw,value=stable
           flavor: latest=auto
 
-      # QUB-114: scope the GHA cache per ref so a PR build cannot
-      # invalidate the main cache (and vice-versa). Refs can contain
-      # `/`, which is not legal in a cache scope, so substitute `-`.
+      # QUB-114: scope the GHA cache. Originally per-ref, but per-branch
+      # exports grow past the 10 GB repo cache cap: every merged PR
+      # orphaned its full layer graph (other branches cannot restore
+      # another branch's scope). Since 2026-10-06 the scope is fixed
+      # to `runner-main`: PR builds restore from main's cache and
+      # export nothing (cache-to is gated to push below), so PR runs
+      # cannot create per-branch cache entries at all.
       - name: Compute cache scope
         id: scope
         run: |
-          if [ -n "${{ github.event.pull_request.head.ref }}" ]; then
-            REF="${{ github.event.pull_request.head.ref }}"
-          else
-            REF="${{ github.ref_name }}"
-          fi
-          SCOPE="runner-${REF//\//-}"
+          SCOPE="runner-main"
           echo "scope=${SCOPE}" >> "$GITHUB_OUTPUT"
+
 
       - name: Build and Push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -185,4 +185,7 @@ jobs:
           # export carry layer metadata so downstream `--cache-from` can
           # reuse intermediate layers instead of only the final layer.
           cache-from: type=gha,scope=${{ steps.scope.outputs.scope }}
-          cache-to: type=gha,mode=max,scope=${{ steps.scope.outputs.scope }}
+          # Cache-policy-v2: export only on push. PR builds stay
+          # read-only against main's cache so nothing per-branch is
+          # written to the 10 GB repo cache cap.
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope={0}', steps.scope.outputs.scope) || '' }}
