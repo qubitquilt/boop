@@ -155,6 +155,10 @@ func main() {
 		// homelab-tenant seed has run in production.
 		KMSProvider:             nil, // set after NewFromEnv
 		KeepLegacyWebhookSecret: os.Getenv("BOOP_KEEP_LEGACY_WEBHOOK_SECRET") == "1",
+		// Free-signup PoC: the platform App's OAuth surface for
+		// legacy-onboarded tenants (see handler.go Config).
+		PlatformOAuthClientID:     os.Getenv("BOOP_PLATFORM_OAUTH_CLIENT_ID"),
+		PlatformOAuthClientSecret: os.Getenv("BOOP_PLATFORM_OAUTH_CLIENT_SECRET"),
 		// QUB-101: retention knobs. Env-driven so the same
 		// image can run with a 7-day retention in staging and
 		// 365-day in prod. Empty / unparseable values fall
@@ -360,6 +364,18 @@ func main() {
 	} else {
 		logger.Info("public api", "url", "(unset — /api/* is in-cluster only; reach it via port-forward)")
 	}
+	// Free-signup PoC (BOOP-241 legacy onboarding): log the
+	// platform OAuth wiring so the PoC's failure mode — installs
+	// acking 503 "platform OAuth not configured" — is visible at
+	// boot instead of on GitHub's first webhook redelivery.
+	switch {
+	case os.Getenv("BOOP_PLATFORM_OAUTH_CLIENT_ID") != "" && os.Getenv("BOOP_PLATFORM_OAUTH_CLIENT_SECRET") != "":
+		logger.Info("platform oauth", "state", "configured")
+	case os.Getenv("BOOP_PLATFORM_OAUTH_CLIENT_ID") != "":
+		logger.Warn("platform oauth incomplete", "missing", "BOOP_PLATFORM_OAUTH_CLIENT_SECRET")
+	default:
+		logger.Warn("platform oauth not configured", "impact", "legacy installation foreign created onboarding acks 503 until BOOP_PLATFORM_OAUTH_CLIENT_ID/SECRET land")
+	}
 
 	// BOOP-220: log the RustFS config so an operator can spot a
 	// misconfiguration (missing Secret, unset endpoint) without
@@ -438,6 +454,10 @@ func main() {
 	mux.HandleFunc("POST /auth/admin/logout", authHandler.AdminLogout)
 	mux.HandleFunc("GET /api/me", enforceJSONAccept(authHandler.RequireSession(authHandler.Me)))
 	mux.HandleFunc("GET /api/me/tenants", enforceJSONAccept(authHandler.RequireSession(authHandler.MeTenants)))
+	// Free-signup PoC: the unauthenticated post-install
+	// resolution endpoint the /signup landing's setup poll
+	// rides (GET /api/signup/status?installation_id=N).
+	mux.HandleFunc("GET /api/signup/status", enforceJSONAccept(h.SignupStatus))
 	// BOOP-251: the RBAC-gated tenant + admin API surface.
 	// Composition order is load-bearing: RequireSession
 	// outermost (verifies the cookie, attaches claims),

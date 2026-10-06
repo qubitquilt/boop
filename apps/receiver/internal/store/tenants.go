@@ -160,10 +160,25 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 		ON CONFLICT(id) DO UPDATE SET
 			display_name                = excluded.display_name,
 			plan                        = excluded.plan,
-			github_app_id               = excluded.github_app_id,
-			github_app_client_id        = excluded.github_app_client_id,
-			github_app_client_secret_enc = excluded.github_app_client_secret_enc,
-			webhook_secret_enc          = excluded.webhook_secret_enc,
+			-- The four credential columns follow the
+			-- "empty means no change" contract the
+			-- installation onboarding documents: a
+			-- payload (or an upsert built without
+			-- credentials, e.g. the BOOP-290 smoke
+			-- tenant) must not blank the secret a
+			-- previous write stored. Stock GitHub's
+			-- "updated" install events arrive with no
+			-- credential fields at all, so an
+			-- unguarded rewrite would 401 every
+			-- delivery for that tenant afterwards.
+			-- Both Go zero values (nil []byte and "")
+			-- map to SQL NULL (nullBytes / nullString),
+			-- so COALESCE covers the byte columns and
+			-- the string columns alike.
+			github_app_id               = COALESCE(excluded.github_app_id, tenants.github_app_id),
+			github_app_client_id        = COALESCE(excluded.github_app_client_id, tenants.github_app_client_id),
+			github_app_client_secret_enc = COALESCE(excluded.github_app_client_secret_enc, tenants.github_app_client_secret_enc),
+			webhook_secret_enc          = COALESCE(excluded.webhook_secret_enc, tenants.webhook_secret_enc),
 			openrouter_api_key_enc      = excluded.openrouter_api_key_enc,
 			openrouter_monthly_budget_usd = excluded.openrouter_monthly_budget_usd,
 			daily_review_limit          = excluded.daily_review_limit,
@@ -446,6 +461,32 @@ func (s *Store) LookupTenantByInstallation(ctx context.Context, installationID i
 		return Tenant{}, fmt.Errorf("store: lookup tenant by installation: %w", err)
 	}
 	return s.GetTenant(ctx, id)
+}
+
+// HasWebhookSecret reports whether the tenant's
+// webhook_secret_enc column carries a non-empty blob. The
+// question ("does this row carry a webhook secret") lives on the
+// data side so callers — the legacy onboarding branch decides
+// between stamping the platform secret and leaving an existing
+// blob alone — do not read the persistence shape (round-2 F1).
+// Unknown tenants read as ErrUnknownTenant; a store
+// failure reads as an error the caller 503s on.
+func (s *Store) HasWebhookSecret(ctx context.Context, id string) (bool, error) {
+	if id == "" {
+		return false, errors.New("store: HasWebhookSecret: empty tenant id")
+	}
+	var present bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT (webhook_secret_enc IS NOT NULL AND octet_length(webhook_secret_enc) > 0)
+		FROM tenants WHERE id = $1
+	`, id).Scan(&present)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, ErrUnknownTenant
+		}
+		return false, fmt.Errorf("store: has webhook secret: %w", err)
+	}
+	return present, nil
 }
 
 // UpsertTenantRepo writes the tenant_repo row keyed by the

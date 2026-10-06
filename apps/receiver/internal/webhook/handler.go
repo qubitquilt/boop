@@ -113,6 +113,25 @@ type Config struct {
 	// rollout day; the receiver log line at boot names the
 	// value so an operator can spot a stale deployment.
 	KeepLegacyWebhookSecret bool
+	// Free-signup PoC (BOOP-241 legacy onboarding): the
+	// platform App's own OAuth surface, stamped onto every
+	// legacy-onboarded tenant row. Stock GitHub never
+	// delivers client_id / client_secret inside an
+	// installation webhook — those arrive only via the
+	// app-manifest conversion the per-tenant path is not
+	// using yet — so the platform App's credentials act as
+	// the shared OAuth surface for every tenant that signed
+	// up through a platform App install, and that tenant's
+	// sign-in leg works from day one. Sourced from the
+	// boop-secrets keys PLATFORM_OAUTH_CLIENT_ID /
+	// PLATFORM_OAUTH_CLIENT_SECRET (main.go maps
+	// BOOP_PLATFORM_OAUTH_CLIENT_ID / _OAUTH_CLIENT_SECRET).
+	// Empty values keep the pre-PoC behavior: the onboarding
+	// branch acks installs 503 with a "platform OAuth not
+	// configured" body so GitHub retries once the secret
+	// lands.
+	PlatformOAuthClientID     string
+	PlatformOAuthClientSecret string
 	// QUB-101: data-layer retention knobs. 0 means "use the
 	// store package's default". The retention window deletes
 	// runs whose started_at is older than now-Retention; the
@@ -787,13 +806,52 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		// browser can land on /t/<slug>/home
 		// authenticated.
 		//
-		// The legacy /webhook/legacy path never
-		// reaches this switch — it lands in
-		// handleWebhookWithSlug with slug="" and the
-		// same `installation` event falls through to
-		// the ignored-event ack (the homelab App is
-		// pre-BOOP-241 and has its own onboarding
-		// story).
+		// The legacy path (slug == "", /webhook/legacy)
+		// rides the free-signup PoC branch instead: the
+		// PLATFORM App's installation.created provisions
+		// a new tenant row keyed by the account login,
+		// with the platform App's OAuth credentials
+		// stamped in (stock GitHub delivers neither
+		// client_id nor client_secret in the webhook).
+		// handleLegacyInstallation keeps the same
+		// 503-retry contract for a deployment whose
+		// boop-secrets PLATFORM_OAUTH_* keys have not
+		// landed yet.
+		if slug == "" {
+			if event == "installation" {
+				h.handleLegacyInstallation(ctx, w, deliveryID, body)
+			} else {
+				// installation_repositories on the
+				// legacy path: the resolved tenantID
+				// (installation-id lookup in
+				// resolveVerifySecret) is the only
+				// identity we have. An unknown tenant
+				// (the first delivery raced the
+				// created event) acks ignored so
+				// GitHub retries after the row lands;
+				// a known one syncs through the same
+				// helper the per-tenant path rides
+				// (F5), with the parse done here once.
+				if tenantID == "" {
+					h.logger.Warn("legacy repo event before onboarding", "delivery", deliveryID, "installation", installationID)
+					writeAck(w, "ignored", "installation not onboarded yet", deliveryID)
+					return
+				}
+				meta, handled, err := parseInstallation(body)
+				if err != nil {
+					h.logger.Warn("parse installation", "delivery", deliveryID, "err", err)
+					http.Error(w, "parse installation", http.StatusBadRequest)
+					return
+				}
+				if !handled {
+					h.logger.Debug("ignored installation action", "delivery", deliveryID, "action", meta.Action)
+					writeAck(w, "ignored", "installation action not handled", deliveryID)
+					return
+				}
+				h.syncRepositoriesEvent(ctx, w, deliveryID, tenantID, meta)
+			}
+			return
+		}
 		h.handleInstallation(ctx, w, deliveryID, slug, tenantID, body)
 	default:
 		h.logger.Debug("ignored event", "delivery", deliveryID, "event", event)
