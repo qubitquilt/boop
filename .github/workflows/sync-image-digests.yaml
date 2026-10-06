@@ -94,20 +94,36 @@ jobs:
       # release first: download the linux/arm64 tarball,
       # sha256-verify, unpack into /tmp, add to PATH via
       # GITHUB_PATH so the later steps see it.
-      - name: Install gh CLI
+      - name: Install gh + yq CLIs
         env:
           GH_VERSION: 2.102.0
           GH_SHA256_ARM64: 7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
+          YQ_VERSION: 4.54.1
+          YQ_SHA256_ARM64: 8c27f6e7476fb5acefb9352e3d30f6bc2dc93f1956eb92e8da727173fb7ec6d3
         run: |
           set -euo pipefail
-          GH_TARBALL="gh_${GH_VERSION}_linux_arm64.tar.gz"
-          curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${GH_TARBALL}" \
+          # The boop-runner-set pods do not ship the GitHub CLI or
+          # yq (hosted ubuntu-latest runners pre-install gh, pip
+          # and python tooling). Every step below shells out to
+          # `gh` (API calls, PR creation), and the digest-update
+          # step uses yq instead of the old pip + ruamel.yaml
+          # path. Download each release tarball, sha256-verify,
+          # unpack into /tmp, add to PATH via GITHUB_PATH so the
+          # later steps see it.
+          mkdir -p /tmp/gh
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_arm64.tar.gz" \
             -o /tmp/gh.tar.gz
           echo "${GH_SHA256_ARM64}  /tmp/gh.tar.gz" | sha256sum -c -
-          mkdir -p /tmp/gh
           tar -xzf /tmp/gh.tar.gz -C /tmp/gh --strip-components=1
           /tmp/gh/bin/gh --version
           echo "/tmp/gh/bin" >> "${GITHUB_PATH}"
+          mkdir -p /tmp/yq
+          curl -fsSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64.tar.gz" \
+            -o /tmp/yq.tar.gz
+          echo "${YQ_SHA256_ARM64}  /tmp/yq.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/yq.tar.gz -C /tmp/yq
+          /tmp/yq/yq_linux_arm64 --version
+          echo "/tmp/yq" >> "${GITHUB_PATH}"
 
       # QUB-114 (refined): wait for both upstream builds to land
       # before resolving digests. Without this, the first sync run
@@ -339,65 +355,52 @@ jobs:
           WEB_ADMIN_DIGEST: ${{ steps.digests.outputs.boop-web-admin }}
         run: |
           set -euo pipefail
-          pip install --quiet ruamel.yaml
-          python3 - <<'PY'
-          import os
-          from ruamel.yaml import YAML
-
-          yaml = YAML()
-          yaml.preserve_quotes = True
-          # Re-emit the file in the same shape it was committed in:
-          # 2-space mapping indent, 4-space sequence dash, 2-space
-          # content offset. Defaults drop the dashes to column 0
-          # and the inner `digest:` line lands one column too far
-          # left, which produces a multi-line diff on every run.
-          yaml.indent(mapping=2, sequence=4, offset=2)
-          # Preserve the `---` document start marker.
-          yaml.explicit_start = True
-          # Long digests would otherwise wrap onto a new line.
-          yaml.width = 4096
-
-          overlay = "apps/k8s/overlays/pugquilt/kustomization.yaml"
-          with open(overlay) as f:
-              data = yaml.load(f)
-          for img in data.get("images", []):
-              if img["name"] == "ghcr.io/qubitquilt/boop-receiver":
-                  img["digest"] = os.environ["RECEIVER_DIGEST"]
-              # Web images: seeded with newTag: latest before each
-              # app's first build publishes; convert to the
-              # digest-pin form the receiver entry uses. An empty
-              # digest (bootstrap window) leaves newTag in place.
-              for short, env_name in (
-                  ("boop-web-site", "WEB_SITE_DIGEST"),
-                  ("boop-web-tenant", "WEB_TENANT_DIGEST"),
-                  ("boop-web-admin", "WEB_ADMIN_DIGEST"),
-              ):
-                  digest = os.environ.get(env_name)
-                  if img["name"] == f"ghcr.io/qubitquilt/{short}" and digest:
-                      img.pop("newTag", None)
-                      img["digest"] = digest
-          with open(overlay, "w") as f:
-              yaml.dump(data, f)
+          # yq (mikefarah/yq, sha-pinned above) replaces the old
+          # pip + ruamel.yaml path — the self-hosted runner pods
+          # have python3 but no pip. yq preserves comments, the
+          # `---` document start marker, quote style and the
+          # sequence dash layout (dash at column 2, content at
+          # column 4), so the diff stays value-only. One-time
+          # cosmetic change: blank lines between top-level keys
+          # are not preserved and disappear on the first rewrite.
+          overlay="apps/k8s/overlays/pugquilt/kustomization.yaml"
+          apply_digest() {
+            yq eval --inplace \
+              '(.images[] | select(.name == strenv(IMAGE)) | .digest) = strenv(DIGEST)' \
+              "$overlay"
+          }
+          IMAGE=ghcr.io/qubitquilt/boop-receiver DIGEST="${RECEIVER_DIGEST}" apply_digest
+          # Web images: seeded with newTag: latest before each
+          # app's first build publishes; convert to the digest-pin
+          # form the receiver entry uses. An empty digest (bootstrap
+          # window) leaves the entry untouched.
+          for pair in \
+            "boop-web-site WEB_SITE_DIGEST" \
+            "boop-web-tenant WEB_TENANT_DIGEST" \
+            "boop-web-admin WEB_ADMIN_DIGEST"; do
+            set -- ${pair}
+            short="$1"; env_name="$2"
+            digest="${!env_name:-}"
+            if [ -n "${digest}" ]; then
+              IMAGE="ghcr.io/qubitquilt/${short}" DIGEST="${digest}" apply_digest
+              yq eval --inplace \
+                'del(.images[] | select(.name == strenv(IMAGE)).newTag)' \
+                "$overlay"
+            fi
+          done
 
           # The runner image lives in the boop-config ConfigMap, not
           # in a kustomize image override, so it cannot be pinned
           # via the same images: block. Rewrite the JOB_IMAGE
           # value to embed the digest directly in the tag
           # (image@sha256:... is the canonical immutable ref form).
-          config = "apps/k8s/base/config.yaml"
-          with open(config) as f:
-              cfg = yaml.load(f)
-          runner_digest = os.environ["RUNNER_DIGEST"]
-          # Preserve the existing comment block above JOB_IMAGE.
-          # The receiver reads JOB_IMAGE verbatim and passes it to
-          # the K8s API; K8s accepts both `repo:tag@digest` and
-          # `repo@digest`. We use the latter so the manifest does
-          # not show a stale `:stable` string next to the digest.
-          if "data" in cfg and "JOB_IMAGE" in cfg["data"]:
-              cfg["data"]["JOB_IMAGE"] = f"ghcr.io/qubitquilt/boop-runner@{runner_digest}"
-          with open(config, "w") as f:
-              yaml.dump(cfg, f)
-          PY
+          config="apps/k8s/base/config.yaml"
+          # K8s accepts both `repo:tag@digest` and `repo@digest`.
+          # We use the latter so the manifest does not show a
+          # stale `:stable` string next to the digest.
+          yq eval --inplace \
+            '.data.JOB_IMAGE = "ghcr.io/qubitquilt/boop-runner@" + strenv(RUNNER_DIGEST)' \
+            "$config"
 
       - name: Commit, push, and (re-)enable auto-merge
         env:
