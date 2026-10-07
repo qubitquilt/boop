@@ -1,20 +1,76 @@
 import Link from "next/link";
+import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
-// BOOP-287e: the settings index. The three surfaces are
+// BOOP-287e: the settings index. The four surfaces are
 // sibling routes; 287f's persona preview (BOOP-291
-// dependency) has no stub page here — recorded as a forward
-// reference only.
+// dependency) is a forward reference.
+
+const links = [
+  { href: "/settings/admins", title: "Admins", detail: "Manage the platform_admins rows." },
+  { href: "/settings/feature-flags", title: "Feature flags", detail: "Per-tenant toggles; the next Job picks them up." },
+  { href: "/settings/secret-rotation", title: "Secret rotation", detail: "Fingerprints + rotation status." },
+  { href: "/settings/persona-preview", title: "Persona preview", detail: "A fake review under each voice (BOOP-291)." },
+];
 
 export default function SettingsPage() {
   return (
-    <div style={{ padding: "1rem" }}>
-      <h1 style={{ marginTop: 0 }}>Platform settings</h1>
-      <ul>
-        <li><Link href="/settings/admins">Admins</Link> — manage the platform_admins rows</li>
-        <li><Link href="/settings/feature-flags">Feature flags</Link> — per-tenant toggles; the next Job picks them up</li>
-        <li><Link href="/settings/secret-rotation">Secret rotation</Link> — fingerprints + rotation status</li>
-        <li><Link href="/settings/persona-preview">Persona preview</Link> — a fake review under each voice (BOOP-291)</li>
-      </ul>
+    <div
+      style={{
+        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        maxWidth: 980,
+        margin: "0 auto",
+      }}
+    >
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Platform settings"
+            subtitle="Configure admins, flags, secret rotation, and persona previews"
+          />
+        }
+      >
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gap: "var(--boop-spacing-md)",
+          }}
+        >
+          {links.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              style={{
+                textDecoration: "none",
+                color: "inherit",
+                border: "1px solid var(--boop-border)",
+                borderRadius: "var(--boop-radius)",
+                padding: "var(--boop-spacing-md)",
+                background: "var(--boop-surface-2)",
+              }}
+            >
+              <strong
+                style={{
+                  color: "var(--boop-fg)",
+                  fontSize: "var(--boop-font-size-sm)",
+                  fontWeight: 550,
+                }}
+              >
+                {link.title}
+              </strong>
+              <p
+                style={{
+                  color: "var(--boop-fg-muted)",
+                  fontSize: "var(--boop-font-size-2xs)",
+                  margin: "4px 0 0",
+                }}
+              >
+                {link.detail}
+              </p>
+            </Link>
+          ))}
+        </div>
+      </Surface>
     </div>
   );
 }

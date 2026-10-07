@@ -1,4 +1,4 @@
-import { DataTable } from "@boop/ui";
+import { Surface, SurfaceHeaderTitle, Button, Input } from "@boop/ui";
 import type { PlatformAuditResponse } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
 import { AuditTable } from "./audit-table";
@@ -29,24 +29,112 @@ export default async function AuditPage(
     error = err instanceof Error ? err.message : String(err);
   }
   return (
-    <div style={{ padding: "1rem" }}>
-      <h1 style={{ marginTop: 0 }}>Platform audit</h1>
-      <form method="GET" style={{ display: "flex", gap: 8, marginBottom: "1rem", flexWrap: "wrap", alignItems: "flex-end" }}>
-        <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <span style={{ fontSize: "var(--boop-font-size-sm)" }}>Actor contains</span>
-          <input name="actor" defaultValue={sp.actor ?? ""} />
-        </label>
-        <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <span style={{ fontSize: "var(--boop-font-size-sm)" }}>Action (exact)</span>
-          <input name="action" defaultValue={sp.action ?? ""} placeholder="flag.update" />
-        </label>
-        <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <span style={{ fontSize: "var(--boop-font-size-sm)" }}>Target id</span>
-          <input name="target" defaultValue={sp.target ?? ""} />
-        </label>
-        <button type="submit">Filter</button>
-      </form>
-      {error ? <p style={{ color: "var(--boop-accent-bad)" }}>{error}</p> : <AuditTable events={data?.events ?? []} />}
+    <div
+      style={{
+        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        maxWidth: 1280,
+        margin: "0 auto",
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--boop-spacing-xl)",
+      }}
+    >
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Filters"
+            subtitle="Filter the platform audit by actor, action, or target"
+          />
+        }
+      >
+        <form
+          method="GET"
+          style={{
+            display: "flex",
+            gap: "var(--boop-spacing-md)",
+            flexWrap: "wrap",
+            alignItems: "flex-end",
+          }}
+        >
+          <label
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+              minWidth: 180,
+            }}
+          >
+            <span
+              style={{
+                fontSize: "var(--boop-font-size-2xs)",
+                color: "var(--boop-fg-muted)",
+                textTransform: "uppercase",
+                letterSpacing: "0.06em",
+              }}
+            >
+              Actor contains
+            </span>
+            <Input name="actor" defaultValue={sp.actor ?? ""} />
+          </label>
+          <label
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+              minWidth: 180,
+            }}
+          >
+            <span
+              style={{
+                fontSize: "var(--boop-font-size-2xs)",
+                color: "var(--boop-fg-muted)",
+                textTransform: "uppercase",
+                letterSpacing: "0.06em",
+              }}
+            >
+              Action (exact)
+            </span>
+            <Input
+              name="action"
+              defaultValue={sp.action ?? ""}
+              placeholder="flag.update"
+            />
+          </label>
+          <label
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+              minWidth: 180,
+            }}
+          >
+            <span
+              style={{
+                fontSize: "var(--boop-font-size-2xs)",
+                color: "var(--boop-fg-muted)",
+                textTransform: "uppercase",
+                letterSpacing: "0.06em",
+              }}
+            >
+              Target id
+            </span>
+            <Input name="target" defaultValue={sp.target ?? ""} />
+          </label>
+          <Button type="submit" variant="primary">
+            Filter
+          </Button>
+        </form>
+      </Surface>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Events"
+            subtitle={error ? `Failed to load: ${error}` : `${data?.events.length ?? 0} events`}
+          />
+        }
+      >
+        <AuditTable events={data?.events ?? []} />
+      </Surface>
     </div>
   );
 }

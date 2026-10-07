@@ -1,4 +1,5 @@
 import type { components } from "@boop/api-client";
+import { Surface, SurfaceHeaderTitle, DataTable } from "@boop/ui";
 import { adminApi } from "../../../lib/admin-api";
 
 // BOOP-287e (D8): the secret-rotation status page.
@@ -21,33 +22,71 @@ export default async function SecretRotationPage() {
     error = err instanceof Error ? err.message : String(err);
   }
   return (
-    <div style={{ padding: "1rem" }}>
-      <h1 style={{ marginTop: 0 }}>Secret rotation</h1>
-      {error ? <p style={{ color: "var(--boop-accent-bad)" }}>{error}</p> : null}
-      <table style={{ borderCollapse: "collapse", width: "100%", fontSize: "var(--boop-font-size)", maxWidth: 860 }}>
-        <thead>
-          <tr>
-            {["Secret", "Configured", "Fingerprint", "Last rotated", "Source"].map((h) => (
-              <th key={h} style={{ textAlign: "left", padding: "4px 10px", borderBottom: "2px solid var(--boop-color-border)" }}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {secrets.map((s) => (
-            <tr key={s.name}>
-              <td style={{ padding: "4px 10px", borderBottom: "1px solid var(--boop-color-border)" }}><code>{s.name}</code></td>
-              <td style={{ padding: "4px 10px", borderBottom: "1px solid var(--boop-color-border)" }}>{s.configured ? "yes" : "NO"}</td>
-              <td style={{ padding: "4px 10px", borderBottom: "1px solid var(--boop-color-border)" }}>{s.fingerprint || "—"}</td>
-              <td style={{ padding: "4px 10px", borderBottom: "1px solid var(--boop-color-border)" }}>{s.last_rotated ?? "unknown (env-stamped)"}</td>
-              <td style={{ padding: "4px 10px", borderBottom: "1px solid var(--boop-color-border)" }}>{s.source}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p style={{ color: "var(--boop-color-muted)" }}>
-        Rotation runbooks live in docs/secrets.md. A secret that is not Configured means the receiver booted
-        without it — check the boot logs.
-      </p>
+    <div
+      style={{
+        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        maxWidth: 980,
+        margin: "0 auto",
+      }}
+    >
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Secret rotation"
+            subtitle={
+              error
+                ? `Failed to load: ${error}`
+                : "Rotation status for every secret the receiver boots with"
+            }
+          />
+        }
+      >
+        <DataTable<SecretRotationEntry>
+          columns={[
+            {
+              key: "name",
+              header: "Secret",
+              render: (s) => (
+                <code
+                  style={{
+                    fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
+                    color: "var(--boop-fg-soft)",
+                  }}
+                >
+                  {s.name}
+                </code>
+              ),
+            },
+            {
+              key: "configured",
+              header: "Configured",
+              value: (s) => (s.configured ? "yes" : "NO"),
+            },
+            { key: "fingerprint", header: "Fingerprint" },
+            {
+              key: "last_rotated",
+              header: "Last rotated",
+              value: (s) => s.last_rotated ?? "unknown (env-stamped)",
+            },
+            { key: "source", header: "Source" },
+          ]}
+          rows={secrets}
+          rowKey={(s) => s.name}
+          emptyLabel="No rotation records."
+          csvFilename="secret-rotation.csv"
+        />
+        <p
+          style={{
+            color: "var(--boop-fg-faint)",
+            fontSize: "var(--boop-font-size-2xs)",
+            margin: "var(--boop-spacing-md) 0 0",
+          }}
+        >
+          Rotation runbooks live in docs/secrets.md. A secret that is
+          not Configured means the receiver booted without it — check
+          the boot logs.
+        </p>
+      </Surface>
     </div>
   );
 }
