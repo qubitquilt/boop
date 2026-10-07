@@ -281,8 +281,14 @@ spec:
             # encrypted into tenants.webhook_secret_enc by the KMS
             # provider. 149974124 is the BoopPr App's installation
             # id on the qubitquilt org (from job-creation logs).
+            # 2026-10-07: the seed slug is the org's slug — the
+            # live DB was renamed homelab→qubitquilt (the seed
+            # skips when tenants is non-empty, so this only
+            # matters for a fresh boot, and it must match).
             - name: BOOP_HOMELAB_TENANT_ID
-              value: "homelab"
+              value: "qubitquilt"
+            - name: BOOP_HOMELAB_DISPLAY_NAME
+              value: "Qubit Quilt"
             - name: BOOP_HOMELAB_INSTALLATION_ID
               value: "149974124"
             # BOOP-213 legacy: RUNNER_TOKEN gates only the
