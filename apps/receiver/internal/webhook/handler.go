@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -84,6 +85,15 @@ type Config struct {
 	DBPath          string // sqlite path; empty disables the data layer (legacy mode)
 	RunnerToken     string // BOOP-213: legacy shared secret for the runner's POST endpoints. Deprecated — JobTokenSecret replaces it for per-Job tokens. Empty + JobTokenSecret empty rejects all runner posts.
 	JobTokenSecret  string // BOOP-213: HMAC secret for mintJobToken / validateJobToken. The receiver refuses to start if this is unset; main.go maps BOOP_JOB_TOKEN_SECRET into it. Rotated independently of WebhookSecret.
+	// PublicBaseURL is the operator-facing web origin (e.g.
+	// "https://app.booppr.com"). The Job builder stamps
+	// BOOP_RUN_URL = <PublicBaseURL>/t/<tenant>/runs/<job> so the
+	// runner's summary comment can link the tenant-side run view
+	// instead of leaking the in-cluster dashboard Service URL
+	// (BOOP_DASHBOARD_URL stays in-cluster only — the token-scoped
+	// telemetry surface). Empty disables the link (the artifacts
+	// block then carries no run link at all).
+	PublicBaseURL string
 	// BOOP-241 / BOOP-250: the HS256 session-JWT
 	// signer shared with /auth/tenant/<slug>/callback.
 	// main.go builds one auth.SessionManager from
@@ -324,12 +334,12 @@ type Handler struct {
 	// pointer so the Allow() call costs one mutex
 	// acquisition per request — the alternative
 	// (rate.Reserve) is heavier and we don't need it.
-	feedbackLimiters       map[int64]*rate.Limiter
-	feedbackLimitersMu     sync.Mutex
+	feedbackLimiters   map[int64]*rate.Limiter
+	feedbackLimitersMu sync.Mutex
 	// previewLimiters is the BOOP-291h per-admin persona
 	// preview limiter (10/hour; the call spends LLM budget).
-	previewLimiters   map[string]*rate.Limiter
-	previewLimitersMu sync.Mutex
+	previewLimiters        map[string]*rate.Limiter
+	previewLimitersMu      sync.Mutex
 	onDemandReviewLimiters map[string]*rate.Limiter
 	onDemandReviewMu       sync.Mutex
 }
@@ -1837,10 +1847,11 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		TriggeredBy: args.triggeredBy,
 		BotLogin:    h.cfg.BotLogin,
 		JobName:     jobName,
-		// Dashboard URL is the receiver Service's in-cluster DNS.
-		// Hard-coded to the canonical Service name + namespace so
-		// a misconfigured operator can't accidentally point the
-		// runner at a public URL (where the token would leak).
+		// Public tenant run-view link for the summary comment's
+		// artifacts block (BOOP_RUN_URL). Empty when
+		// PUBLIC_API_URL is unset — the runner then omits the
+		// link; it never renders the in-cluster DashboardURL.
+		RunURL:         h.publicRunURL(tenantID, jobName),
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		JobTokenSecret: h.cfg.JobTokenSecret,
 		// BOOP-215: tenant PVC. Empty when the
@@ -2142,9 +2153,14 @@ type templateVars struct {
 	// runs). Forwarded as BOOP_SENDER_LOGIN so the runner can
 	// render the "Triggered by @user" line on the initial
 	// status comment it creates on its first postStatus call.
-	TriggeredBy    string
-	BotLogin       string // GitHub login of the bot App (e.g. "booppr[bot]"); used to identify prior review artifacts for cleanup
-	DashboardURL   string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
+	TriggeredBy  string
+	BotLogin     string // GitHub login of the bot App (e.g. "booppr[bot]"); used to identify prior review artifacts for cleanup
+	DashboardURL string // receiver Service URL the runner POSTs telemetry to; empty disables telemetry capture
+	// RunURL is the public tenant run-view link
+	// (<PublicBaseURL>/t/<tenant>/runs/<job>) the runner renders
+	// in the artifacts block; empty = no link (never render the
+	// in-cluster DashboardURL in comments).
+	RunURL         string
 	JobTokenSecret string // BOOP-213: HMAC secret used by mintJobToken; the receiver mints a per-Job token and stamps BOOP_DASHBOARD_TOKEN on the Job env. Empty disables telemetry capture.
 	JobName        string // the K8s Job name, which the runner reports back as the run id
 	// BOOP-215: tenant PVC. PVCName is the K8s PVC name
@@ -2676,6 +2692,20 @@ func writeAck(w http.ResponseWriter, status, detail, delivery string) {
 // data layer is on or off; the dashboard handlers use it
 // directly to read.
 func (h *Handler) Store() *store.Store { return h.store }
+
+// publicRunURL builds the tenant-side run-view URL for the
+// summary comment's artifacts block: <PublicBaseURL>/t/<tenant>/
+// runs/<job>. Empty PublicBaseURL yields "" (the runner omits the
+// link rather than guessing an origin). A tenant-less legacy run
+// (empty tenantID) has no tenant page to deep-link, so it also
+// yields "".
+func (h *Handler) publicRunURL(tenantID, jobName string) string {
+	if h.cfg.PublicBaseURL == "" || tenantID == "" {
+		return ""
+	}
+	return strings.TrimRight(h.cfg.PublicBaseURL, "/") + "/t/" +
+		url.PathEscape(tenantID) + "/runs/" + url.PathEscape(jobName)
+}
 
 // resolveTenantForJob returns the (tenantID, priorityClass)
 // pair the BOOP-230 + BOOP-231 paths need at submit time.

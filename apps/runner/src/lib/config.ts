@@ -79,23 +79,28 @@ export const DEFAULT_WALKTHROUGH_TIMEOUT_MS = 10 * 60 * 1000;
 
 // Status stages. The receiver uses the same vocabulary so the user
 // can correlate GitHub comment updates with runner log lines.
+// Copy contract (2026-10-07): plain, no mascot — the status
+// comment's job is to answer "is it moving, did it finish, did it
+// crash". Stage names stay machine-stable (receiver vocabulary).
 export const STATUS: Record<string, string> = {
-  initial: "🐾 **Boop's on the case!** Digging in at `{sha}`. Updates will appear here.",
-  auth: "🤝 **Paw-shaken in** — authenticated with GitHub at `{sha}`.",
-  clone: "🥎 **Boop fetched the repo** at `{sha}`. Checking out the PR head and starting the multi-lens review.",
-  review: "👃 **Boop is sniffing** — running the multi-lens review on `{sha}`.",
-  done: "🦴 **Boop brought you a bone.** See the comment below.",
-  failed: "❌ **Boop lost the bone.** Check the Job logs for details.",
+  initial: "**Reviewing `{sha}`** — updates appear here.",
+  auth: "Authenticated with GitHub at `{sha}`.",
+  clone: "Repo cloned at `{sha}` — review starting.",
+  review: "Reviewing `{sha}` — multi-lens pass in progress.",
+  done: "Review posted — see the summary below.",
+  failed: "Review failed — check the run logs for details.",
 };
 
 // Short labels used in the timeline. The header above always shows
-// the full state; the timeline is a one-line-per-stage log.
+// the full state; the timeline is a one-line-per-stage log, each
+// entry stamped with the time it landed so a stalled (vs. slow)
+// run is visible at a glance.
 export const SHORT: Record<string, string> = {
-  auth: "🤝 paw-shaken in",
-  clone: "🥎 fetched",
-  review: "👃 sniffing",
-  done: "🦴 bone delivered",
-  failed: "❌ lost the bone",
+  auth: "authenticated",
+  clone: "repo cloned",
+  review: "reviewing",
+  done: "review posted",
+  failed: "failed",
 };
 
 // The narrator no longer inlines a fixed lens list. In
@@ -206,6 +211,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   rtkDisabled: boolean;
   dashboardUrl: string | null;
   dashboardToken: string | null;
+  // Public tenant run-view URL (BOOP_RUN_URL); null = no link.
+  runUrl: string | null;
   jobName: string | null;
   parentRunId: string | null;
   openrouterModel: string | null;
@@ -382,6 +389,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // review to GitHub (telemetry is simply not captured).
     dashboardUrl: env.BOOP_DASHBOARD_URL || null,
     dashboardToken: env.BOOP_DASHBOARD_TOKEN || null,
+    runUrl: env.BOOP_RUN_URL || null,
     jobName: env.BOOP_JOB_NAME || null,
     // BOOP-215: tenantRepo + repoMountPath. Empty when
     // the receiver does not provision a tenant PVC (the

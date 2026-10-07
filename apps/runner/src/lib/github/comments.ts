@@ -70,6 +70,12 @@ export type ReviewArtifacts = {
   streamsDir?: string | null;
   lenses?: string[];
   dashboardUrl?: string | null;
+  // runUrl is the PUBLIC tenant run-view link the receiver
+  // stamps as BOOP_RUN_URL (<public origin>/t/<slug>/runs/<job>).
+  // It is the only URL the artifacts block renders — the raw
+  // dashboardUrl is the in-cluster Service DNS and must never
+  // surface in a comment (2026-10-07: leaked in PR #335's review).
+  runUrl?: string | null;
 };
 
 // renderArtifactsBlock builds the `### Artifacts` markdown block
@@ -88,8 +94,13 @@ export function renderArtifactsBlock(
   const streams = (a.streamsDir || "").trim();
   const reviewId = (a.reviewId || "").trim();
   const lenses = (a.lenses || []).filter(Boolean);
-  const dashboard = (a.dashboardUrl || "").trim();
-  if (!bundle && !streams && !reviewId && lenses.length === 0 && !dashboard) {
+  // Protocol gate: only an https run link renders. A non-https
+  // value (a misconfigured env) renders no link at all — and does
+  // not keep an otherwise-empty block alive.
+  const runUrl = /^https:\/\//.test((a.runUrl || "").trim())
+    ? (a.runUrl || "").trim()
+    : "";
+  if (!bundle && !streams && !reviewId && lenses.length === 0 && !runUrl) {
     return "";
   }
   lines.push("### Artifacts", "");
@@ -109,8 +120,8 @@ export function renderArtifactsBlock(
       `- Streams: \`${streams}/<stage>/<stage>.summary.md\` — per-lens digests of every model call`,
     );
   }
-  if (dashboard) {
-    lines.push(`- Dashboard: ${dashboard}`);
+  if (runUrl) {
+    lines.push(`- Run: ${runUrl}`);
   }
   return lines.join("\n");
 }
@@ -132,15 +143,19 @@ export async function postStatus(
   }
   const tpl = STATUS[stage] || `boop status: ${stage}`;
   const short = SHORT[stage] || stage;
+  // Each timeline entry is timestamped (UTC, HH:MM:SS) so a slow
+  // run is distinguishable from a stalled one at a glance
+  // (2026-10-07 copy contract: liveness is the comment's job).
+  const stamp = new Date().toISOString().slice(11, 19) + "Z";
   const entry = detail
-    ? `- ${short}
+    ? `- ${stamp} — ${short}
   <details><summary>details</summary>
 
   \`\`\`
   ${detail}
   \`\`\`
   </details>`
-    : `- ${short}`;
+    : `- ${stamp} — ${short}`;
   try {
     const { data: current } = await octokit.rest.issues.getComment({
       owner: ctx.prOwner,
@@ -199,12 +214,12 @@ export function renderInitialStatusBody(ctx: Ctx, opts: { by?: string } = {}): s
   const short = shortSha(ctx.prHeadSha);
   const label = ctx.reviewNumber > 1 ? `re-review #${ctx.reviewNumber}` : "review";
   const byLine = opts.by ? `Triggered by @${opts.by}\n\n` : "";
-  // The checklist renders unchecked on the first body so the
-  // author sees the full plan from second zero; postStatus's
-  // timeline appends below it and the checklist section itself
-  // is spliced in place by updateStatusChecklist as stages pass.
+  // Copy contract (2026-10-07): plain language, no mascot. The
+  // header line names the commit; the checklist below is the
+  // progress surface; the timeline carries one timestamped line
+  // per stage (the "is it stalled?" signal).
   const checklist = renderChecklist(initialChecklistRows());
-  return `🐾 **Boop's on the case!** (${label})\n\n${byLine}Last commit: \`${short}\`. Digging in now — updates will appear here.\n\n${checklist}\n\n<!-- boop-timeline -->`;
+  return `**Reviewing \`${short}\`** (${label})\n\n${byLine}Updates appear here as the run progresses.\n\n${checklist}\n\n<!-- boop-timeline -->`;
 }
 
 // updateStatusChecklist folds a stage's checklist updates into

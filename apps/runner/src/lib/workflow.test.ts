@@ -1694,15 +1694,15 @@ test("every short status label includes its emoji and matches the receiver (QUB-
   // future PR that adds a stage label must also add it to
   // the receiver's mirror.
   //
-  // The labels must include the matching emoji. The emoji is
-  // the visual signal a PR author skims for; changing the
-  // emoji (or dropping it) breaks the muscle memory.
+  // Copy contract (2026-10-07): plain labels, no emoji — the
+  // timeline entry carries an HH:MM:SSZ timestamp instead,
+  // which is the liveness signal a PR author skims for.
   const expected = {
-    auth: "🤝 paw-shaken in",
-    clone: "🥎 fetched",
-    review: "👃 sniffing",
-    done: "🦴 bone delivered",
-    failed: "❌ lost the bone",
+    auth: "authenticated",
+    clone: "repo cloned",
+    review: "reviewing",
+    done: "review posted",
+    failed: "failed",
   };
   for (const [stage, label] of Object.entries(expected)) {
     assert.ok(
@@ -1713,11 +1713,11 @@ test("every short status label includes its emoji and matches the receiver (QUB-
   }
 });
 
-test("every status header line (STATUS map) carries the same emoji (QUB-93)", async () => {
+test("every status header line (STATUS map) exists and carries no mascot (QUB-93)", async () => {
   // The STATUS map is the body the orchestrator (and the
-  // receiver, for the initial post) uses. It carries the
-  // emoji + the verbose wording. Pinned here so a future
-  // edit to the wording is a deliberate change.
+  // receiver, for the initial post) uses. The emoji gate was
+  // replaced on 2026-10-07: the copy contract is PLAIN — no
+  // mascot — pinned here so a themed wording cannot slip back.
   const { STATUS } = await import("./github.ts");
   // The status keys we expect.
   for (const stage of ["auth", "clone", "review", "done", "failed"]) {
@@ -1725,17 +1725,9 @@ test("every status header line (STATUS map) carries the same emoji (QUB-93)", as
       Object.prototype.hasOwnProperty.call(STATUS, stage),
       `STATUS map missing stage "${stage}"`,
     );
-    // The verbose body must contain the matching emoji.
-    const expectedEmoji = {
-      auth: "🤝",
-      clone: "🥎",
-      review: "👃",
-      done: "🦴",
-      failed: "❌",
-    }[stage];
     assert.ok(
-      STATUS[stage].includes(expectedEmoji),
-      `STATUS["${stage}"] should contain ${expectedEmoji}; got "${STATUS[stage]}"`,
+      !/🐾|🤝|🥎|👃|🦴/.test(STATUS[stage]),
+      `STATUS["${stage}"] must be mascot-free; got "${STATUS[stage]}"`,
     );
   }
 });

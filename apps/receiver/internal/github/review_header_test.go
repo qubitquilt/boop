@@ -9,11 +9,11 @@ func TestReviewSummaryHeader(t *testing.T) {
 		n    int
 		want string
 	}{
-		{0, "## 🐾 Boop's review"},
-		{1, "## 🐾 Boop's review"},
-		{2, "## 🐾 Boop's re-review #2"},
-		{3, "## 🐾 Boop's re-review #3"},
-		{10, "## 🐾 Boop's re-review #10"},
+		{0, "## Boop review"},
+		{1, "## Boop review"},
+		{2, "## Boop re-review #2"},
+		{3, "## Boop re-review #3"},
+		{10, "## Boop re-review #10"},
 	}
 	for _, c := range cases {
 		if got := ReviewSummaryHeader(c.n); got != c.want {

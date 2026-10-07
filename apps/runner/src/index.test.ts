@@ -241,10 +241,10 @@ test("run: happy path posts auth, runs review, posts done", async () => {
   // "cloneRepo is dead code" bug introduced by PR #71: the runner
   // was importing cloneRepo but never calling it, so the timeline
   // skipped from "auth" straight to "review" with no "fetched" line.
-  assert.ok(statuses.some((s) => /paw-shaken in/.test(s)), "missing auth status");
-  assert.ok(statuses.some((s) => /fetched/.test(s)), "missing clone status");
-  assert.ok(statuses.some((s) => /sniffing/.test(s)), "missing review status");
-  assert.ok(statuses.some((s) => /bone delivered/.test(s)), "missing done status");
+  assert.ok(statuses.some((s) => /authenticated/.test(s)), "missing auth status");
+  assert.ok(statuses.some((s) => /repo cloned/.test(s)), "missing clone status");
+  assert.ok(statuses.some((s) => /reviewing/.test(s)), "missing review status");
+  assert.ok(statuses.some((s) => /review posted/.test(s)), "missing done status");
   // Review summary posted.
   assert.equal(octokit.calls.createComment.length, 1);
   assert.match(octokit.calls.createComment[0].body, /## TL;DR/);
@@ -259,7 +259,7 @@ test("run: cloneRepo failure → run rethrows (clone is not best-effort)", async
   // Otherwise the prompt would run against an empty
   // /work/repo and the LLM would produce nonsense findings (or
   // crash on missing files). We re-throw; the outer catch in run()
-  // turns the failure into a "❌ lost the bone" status update.
+  // turns the failure into a "❌ failed" status update.
   const octokit = fakeOctokit();
   const overrides = standardOverrides({
     makeOctokit: () => octokit,
@@ -268,9 +268,9 @@ test("run: cloneRepo failure → run rethrows (clone is not best-effort)", async
   await assert.rejects(() => run(env, overrides), /git clone failed/);
   const statuses = octokit.calls.updateComment.map((c) => c.body);
   // auth still happened; clone did not; review/done must not.
-  assert.ok(statuses.some((s) => /paw-shaken in/.test(s)));
+  assert.ok(statuses.some((s) => /authenticated/.test(s)));
   assert.ok(!statuses.some((s) => /sniffing/.test(s)), "review must not run after clone failure");
-  assert.ok(!statuses.some((s) => /bone delivered/.test(s)), "done must not run after clone failure");
+  assert.ok(!statuses.some((s) => /review posted/.test(s)), "done must not run after clone failure");
 });
 
 test("run: env-var seams on deps.env see every BOOP_* var the caller passed (review.ts --mode=runner-clone)", async () => {
@@ -342,7 +342,7 @@ test("run: cleanupPriorReview failures are logged but do not abort the run", asy
   });
   await run(env3, overrides);
   const statuses = octokit.calls.updateComment.map((c) => c.body);
-  assert.ok(statuses.some((s) => /bone delivered/.test(s)));
+  assert.ok(statuses.some((s) => /review posted/.test(s)));
 });
 
 // --- failure paths ------------------------------------------------------
@@ -355,7 +355,11 @@ test("run: review-skill failure → postStatus failed + rethrows", async () => {
   });
   await assert.rejects(() => run(env, overrides), /review-skill blew up/);
   const failedStatus = octokit.calls.updateComment.find(
-    (c) => /lost the bone/.test(c.body),
+    // The failed timeline entry ("- <stamp> — failed") carries the
+    // error in its details block; a checklist-update comment that
+    // merely mentions "skipped (expert failed)" also matches
+    // /failed/, so the finder must anchor on the em-dash form.
+    (c) => /— failed/.test(c.body) && /review-skill blew up/.test(c.body),
   );
   assert.ok(failedStatus, "expected failed status update");
   assert.match(failedStatus.body, /review-skill blew up/);
@@ -519,7 +523,7 @@ test("run: no status comment id → runner creates initial status comment", asyn
   // First create: the runner's initial status comment.
   assert.equal(octokit.calls.createComment.length, 2); // 1 = initial status, 2 = summary
   const initial = octokit.calls.createComment[0];
-  assert.match(initial.body, /Boop's on the case/);
+  assert.match(initial.body, /Reviewing/);
   // Every subsequent postStatus is a PATCH (no extra create).
   assert.ok(octokit.calls.updateComment.length > 0, "expected at least one PATCH");
   // The new comment id is reused for every PATCH (one per stage).
@@ -602,7 +606,7 @@ test("run: botLogin unset → skip cleanupPriorReview on re-review", async () =>
 // was the JS string-concat echo of the test fixture in the diff
 // (PR #90, #92). The old runner posted that body to the PR. Now:
 // the parser returns an empty summary, the runner logs the parse
-// failure, the status timeline shows a "lost the bone" entry with the
+// failure, the status timeline shows a "failed" entry with the
 // reason, and no comment is posted.
 
 test("run: parse failure skips postReview + postInlineComments + cleanupPriorReview", async () => {
@@ -632,11 +636,11 @@ test("run: parse failure skips postReview + postInlineComments + cleanupPriorRev
   // prior one is still the current one on the PR).
   assert.equal(cleanupCalled, false);
   // Status timeline shows the parse failure with the reason in the
-  // "lost the bone" entry's details block.
+  // "failed" entry's details block.
   const statuses = octokit.calls.updateComment.map((c) => c.body);
   assert.ok(
-    statuses.some((s) => /lost the bone/.test(s)),
-    "expected a 'lost the bone' status entry on parse failure",
+    statuses.some((s) => /failed/.test(s)),
+    "expected a 'failed' status entry on parse failure",
   );
   assert.ok(
     statuses.some((s) => /summary parse failed: JS string-concat echo/.test(s)),
@@ -662,7 +666,7 @@ test("run: parse failure on first review also skips the post (no cleanup either 
   assert.equal(octokit.calls.createComment.length, 0);
   assert.equal(octokit.calls.createReviewComment.length, 0);
   const statuses = octokit.calls.updateComment.map((c) => c.body);
-  assert.ok(statuses.some((s) => /lost the bone/.test(s)));
+  assert.ok(statuses.some((s) => /failed/.test(s)));
   assert.ok(statuses.some((s) => /summary parse failed: no structured block/.test(s)));
 });
 
@@ -723,7 +727,7 @@ function statefulOctokit({
   };
   const STATUS_COMMENT_ID = 111;
   let body =
-    "🐾 **Boop's on the case!**\n\n<!-- boop-timeline -->\n";
+    "**Reviewing**\n\n<!-- boop-timeline -->\n";
   // Seed the comment body with a QUB-92 state line so the
   // runner reads a prior pod's progress on its first
   // onStagePassed callback. Used by the post-summary-pod-1
@@ -862,8 +866,8 @@ test("run: pod-1-fails-mid-sniff + pod-2-starts -> no duplicate posts (QUB-102)"
   // are present, not the order.
   const lastFailed = [...octokit.calls.updateComment]
     .reverse()
-    .find((c) => /lost the bone/.test(c.body));
-  assert.ok(lastFailed, "expected a 'lost the bone' status post on pod 2");
+    .find((c) => /failed/.test(c.body));
+  assert.ok(lastFailed, "expected a 'failed' status post on pod 2");
   assert.match(
     lastFailed.body,
     /another pod already passed \[[^\]]+\]/,
@@ -939,8 +943,8 @@ test("run: pod-1-posted-summary-and-inlines + pod-2-starts -> no duplicate posts
   // sees pod 1 finished through inlines.
   const lastFailed = [...octokit.calls.updateComment]
     .reverse()
-    .find((c) => /lost the bone/.test(c.body));
-  assert.ok(lastFailed, "expected a 'lost the bone' status post on pod 2");
+    .find((c) => /failed/.test(c.body));
+  assert.ok(lastFailed, "expected a 'failed' status post on pod 2");
   for (const stage of ["handshake", "fetch", "sniff", "summary", "inlines"]) {
     assert.ok(
       lastFailed.body.includes(stage),
@@ -965,8 +969,8 @@ test("run: pod-1-posted-summary + pod-2-starts -> no duplicate posts (QUB-102)",
   assert.equal(octokit.calls.createReviewComment.length, 0);
   const lastFailed = [...octokit.calls.updateComment]
     .reverse()
-    .find((c) => /lost the bone/.test(c.body));
-  assert.ok(lastFailed, "expected a 'lost the bone' status post on pod 2");
+    .find((c) => /failed/.test(c.body));
+  assert.ok(lastFailed, "expected a 'failed' status post on pod 2");
   assert.ok(lastFailed.body.includes("summary"));
 });
 
@@ -1025,7 +1029,7 @@ test("run: state-PATCH-502 + pod-2-starts -> no duplicate posts (QUB-103)", asyn
       {
         id: 42,
         body:
-          "## 🐾 Boop's review\n\n✅ **Confidence: high** — ready to merge.\n\n" +
+          "## Boop review\n\n✅ **Confidence: high** — ready to merge.\n\n" +
           "## TL;DR\nLooks good.\n\n" +
           "<sub>Posted by [BoopPr](https://github.com/qubitquilt/boop) · PR `0123456` · good boy powered</sub>\n" +
           "<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->\n",
