@@ -1,3 +1,10 @@
+import {
+  DataTable,
+  KpiCard,
+  SpendingBar,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import type { TenantRunTelemetry } from "@boop/api-client/tenant";
 
 /**
@@ -6,98 +13,176 @@ import type { TenantRunTelemetry } from "@boop/api-client/tenant";
  * and the per-skill rows.
  */
 
-const table: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" };
-const th: React.CSSProperties = { textAlign: "left", borderBottom: "1px solid var(--boop-color-border)", padding: "0.4rem 0.5rem" };
-const td: React.CSSProperties = { borderBottom: "1px solid var(--boop-color-border)", padding: "0.4rem 0.5rem" };
-const block: React.CSSProperties = {
-  border: "1px solid var(--boop-color-border)",
-  borderRadius: "var(--boop-radius-md, 8px)",
-  padding: "1rem",
+const kpiGrid: React.CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+  gap: 10,
 };
-const grid: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "0.75rem" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)" };
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div style={{ ...muted, fontSize: "0.75rem" }}>{label}</div>
-      <div style={{ fontSize: "1.05rem", fontWeight: 600 }}>{value}</div>
-    </div>
-  );
-}
 
 export function TelemetryTab({ telemetry }: { telemetry: TenantRunTelemetry }) {
-  const total = telemetry.total_tokens || telemetry.input_tokens + telemetry.output_tokens;
+  const total =
+    telemetry.total_tokens || telemetry.input_tokens + telemetry.output_tokens;
   const cacheRatio = total > 0 ? Math.min(telemetry.cache_read_tokens / total, 1) : 0;
-  const promptShare = telemetry.cost_usd > 0 ? telemetry.cost_prompt_usd / telemetry.cost_usd : 0;
+  const promptShare =
+    telemetry.cost_usd > 0 ? telemetry.cost_prompt_usd / telemetry.cost_usd : 0;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem", maxWidth: 900 }}>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--boop-spacing-xl)",
+        maxWidth: 900,
+      }}
+    >
       {total === 0 ? (
-        <p style={muted}>No telemetry yet — the run has not reported model usage (queued or running).</p>
+        <Surface
+          header={
+            <SurfaceHeaderTitle
+              title="No telemetry yet"
+              subtitle="The run has not reported model usage"
+            />
+          }
+        >
+          <p
+            style={{
+              color: "var(--boop-fg-muted)",
+              fontSize: "var(--boop-font-size-sm)",
+              margin: 0,
+            }}
+          >
+            The run is queued or running.
+          </p>
+        </Surface>
       ) : (
-        <div style={block}>
-          <div style={grid}>
-            <Stat label="Total tokens" value={total.toLocaleString()} />
-            <Stat label="Input / output" value={`${telemetry.input_tokens.toLocaleString()} / ${telemetry.output_tokens.toLocaleString()}`} />
-            <Stat label="Reasoning" value={telemetry.reasoning_tokens.toLocaleString()} />
-            <Stat label="Cache-hit ratio" value={`${Math.round(cacheRatio * 100)}%`} />
-            <Stat label="Cost" value={`$${telemetry.cost_usd.toFixed(4)}`} />
-            <Stat
+        <Surface
+          header={
+            <SurfaceHeaderTitle
+              title="Run totals"
+              subtitle="Aggregate model usage"
+            />
+          }
+        >
+          <div style={kpiGrid}>
+            <KpiCard
+              label="Total tokens"
+              value={total.toLocaleString()}
+            />
+            <KpiCard
+              label="Input / output"
+              value={`${telemetry.input_tokens.toLocaleString()} / ${telemetry.output_tokens.toLocaleString()}`}
+            />
+            <KpiCard
+              label="Reasoning"
+              value={telemetry.reasoning_tokens.toLocaleString()}
+            />
+            <KpiCard
+              label="Cache-hit ratio"
+              value={`${Math.round(cacheRatio * 100)}%`}
+              accent={
+                cacheRatio >= 0.5
+                  ? "good"
+                  : cacheRatio >= 0.2
+                    ? "warn"
+                    : "default"
+              }
+            />
+            <KpiCard
+              label="Cost"
+              value={`$${telemetry.cost_usd.toFixed(4)}`}
+            />
+            <KpiCard
               label="Prompt vs completion"
               value={`$${telemetry.cost_prompt_usd.toFixed(4)} / $${telemetry.cost_completion_usd.toFixed(4)}`}
             />
-            <Stat label="BYOK key" value={telemetry.is_byok ? "tenant key" : "platform key"} />
-            <Stat label="Steps" value={String(telemetry.step_count)} />
+            <KpiCard
+              label="BYOK key"
+              value={telemetry.is_byok ? "tenant key" : "platform key"}
+            />
+            <KpiCard label="Steps" value={String(telemetry.step_count)} />
           </div>
           {telemetry.cost_usd > 0 ? (
-            <div style={{ marginTop: "0.75rem" }}>
-              <div style={{ height: 8, background: "var(--boop-status-neutral-bg, #eee)", borderRadius: 4, overflow: "hidden" }}>
-                <div style={{ width: `${Math.round(promptShare * 100)}%`, height: "100%", background: "var(--boop-color-fg, #111)", opacity: 0.7 }} />
-              </div>
-              <div style={{ ...muted, fontSize: "0.75rem", marginTop: "0.25rem" }}>
+            <div style={{ marginTop: "var(--boop-spacing-md)" }}>
+              <SpendingBar
+                value={promptShare}
+                color="var(--boop-accent)"
+                height={6}
+              />
+              <div
+                style={{
+                  color: "var(--boop-fg-faint)",
+                  fontSize: "var(--boop-font-size-2xs)",
+                  marginTop: 4,
+                }}
+              >
                 {Math.round(promptShare * 100)}% of spend is prompt tokens
-                {telemetry.cost_upstream_usd > 0 ? ` (upstream ${telemetry.cost_upstream_usd.toFixed(4)})` : ""}
+                {telemetry.cost_upstream_usd > 0
+                  ? ` (upstream ${telemetry.cost_upstream_usd.toFixed(4)})`
+                  : ""}
               </div>
             </div>
           ) : null}
-        </div>
+        </Surface>
       )}
 
-      <div style={block}>
-        <strong>Per skill</strong>
-        <table style={{ ...table, marginTop: "0.5rem" }}>
-          <thead>
-            <tr>
-              <th style={th}>Lens</th>
-              <th style={th}>Model</th>
-              <th style={th}>Tokens</th>
-              <th style={th}>Cache reads</th>
-              <th style={th}>Cost</th>
-              <th style={th}>Steps</th>
-            </tr>
-          </thead>
-          <tbody>
-            {telemetry.lenses.map((l) => (
-              <tr key={l.lens}>
-                <td style={td}>{l.lens}</td>
-                <td style={td}>{l.model}</td>
-                <td style={td}>{l.total_tokens.toLocaleString()}</td>
-                <td style={td}>{l.cache_read_tokens.toLocaleString()}</td>
-                <td style={td}>${l.cost_usd.toFixed(4)}</td>
-                <td style={td}>{l.step_count}</td>
-              </tr>
-            ))}
-            {telemetry.lenses.length === 0 ? (
-              <tr>
-                <td style={td} colSpan={6}>
-                  No per-skill telemetry recorded on this run.
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-      </div>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Per skill"
+            subtitle="Per-lens model usage"
+          />
+        }
+      >
+        <DataTable<typeof telemetry.lenses[number]>
+          columns={[
+            { key: "lens", header: "Lens" },
+            {
+              key: "model",
+              header: "Model",
+              render: (l) => (
+                <code
+                  style={{
+                    fontFamily:
+                      "var(--boop-font-mono, ui-monospace, monospace)",
+                    fontSize: "var(--boop-font-size-2xs)",
+                    color: "var(--boop-fg-soft)",
+                  }}
+                >
+                  {l.model}
+                </code>
+              ),
+            },
+            {
+              key: "total_tokens",
+              header: "Tokens",
+              align: "right",
+              value: (l) => l.total_tokens.toLocaleString(),
+            },
+            {
+              key: "cache_read_tokens",
+              header: "Cache reads",
+              align: "right",
+              value: (l) => l.cache_read_tokens.toLocaleString(),
+            },
+            {
+              key: "cost_usd",
+              header: "Cost",
+              align: "right",
+              value: (l) => `$${l.cost_usd.toFixed(4)}`,
+            },
+            {
+              key: "step_count",
+              header: "Steps",
+              align: "right",
+              value: (l) => String(l.step_count),
+            },
+          ]}
+          rows={telemetry.lenses}
+          rowKey={(l) => l.lens}
+          emptyLabel="No per-skill telemetry recorded on this run."
+          csvFilename="telemetry.csv"
+        />
+      </Surface>
     </div>
   );
 }

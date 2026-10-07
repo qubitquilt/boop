@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import { TimeRangePicker } from "@boop/ui";
+import {
+  Button,
+  Input,
+  Surface,
+  SurfaceHeaderTitle,
+  TimeRangePicker,
+} from "@boop/ui";
 import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
@@ -10,19 +16,21 @@ import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
  * BOOP-284c / D6: the tenant-scoped audit log. Filters:
  * actor, action, target, time range (TimeRangePicker).
  * Row click opens the full-event modal; export writes the
- * filtered page as CSV (the BOOP-279 toCsv util).
+ * filtered page as CSV.
  */
 
 type AuditEvent = components["schemas"]["LegacyAuditEvent"];
 
-// CSV export for the filtered page (the BOOP-279 toCsv util
-// is CostRow-typed; the audit shape gets the same Blob
-// download with its own header row).
 function auditToCsv(events: AuditEvent[]): string {
-  const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const esc = (v: string) =>
+    /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
   const header = "id,occurred_at,action,actor,target_id,details";
   const body = events
-    .map((ev) => [String(ev.ID), ev.OccurredAt, ev.Action, ev.Actor, ev.TargetID, ev.Details ?? ""].map(esc).join(","))
+    .map((ev) =>
+      [String(ev.ID), ev.OccurredAt, ev.Action, ev.Actor, ev.TargetID, ev.Details ?? ""]
+        .map(esc)
+        .join(","),
+    )
     .join("\n");
   return `${header}\n${body}`;
 }
@@ -36,55 +44,18 @@ function downloadAuditCsv(events: AuditEvent[], filename: string): void {
   URL.revokeObjectURL(a.href);
 }
 
-const page: React.CSSProperties = { padding: "1rem", display: "flex", flexDirection: "column", gap: "1rem" };
-const filterBar: React.CSSProperties = { display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" };
-const input: React.CSSProperties = {
-  padding: "0.35rem 0.5rem",
-  border: "1px solid var(--boop-color-border)",
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
-};
-const table: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" };
-const th: React.CSSProperties = { textAlign: "left", borderBottom: "1px solid var(--boop-color-border)", padding: "0.4rem 0.5rem" };
-const td: React.CSSProperties = { borderBottom: "1px solid var(--boop-color-border)", padding: "0.4rem 0.5rem" };
-const button: React.CSSProperties = {
-  padding: "0.3rem 0.6rem",
-  border: "1px solid var(--boop-color-border)",
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
-  cursor: "pointer",
-};
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)" };
-const overlay: React.CSSProperties = {
-  position: "fixed",
-  inset: 0,
-  background: "rgba(0,0,0,0.4)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-};
-const modal: React.CSSProperties = {
-  background: "var(--boop-color-bg, #fff)",
-  borderRadius: "var(--boop-radius-md, 8px)",
-  padding: "1.25rem",
-  minWidth: 420,
-  maxWidth: 640,
-  display: "flex",
-  flexDirection: "column",
-  gap: "0.5rem",
-  maxHeight: "70vh",
-  overflow: "auto",
-};
-
-export default function TenantAuditPage(props: { params: Promise<{ slug: string }> }) {
+export default function TenantAuditPage(props: {
+  params: Promise<{ slug: string }>;
+}) {
   const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [actor, setActor] = useState("");
   const [action, setAction] = useState("");
   const [targetID, setTargetID] = useState("");
-  const [range, setRange] = useState<{ from: string; to: string }>({ from: "", to: "" });
+  const [range, setRange] = useState<{ from: string; to: string }>({
+    from: "",
+    to: "",
+  });
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
@@ -104,11 +75,18 @@ export default function TenantAuditPage(props: { params: Promise<{ slug: string 
         if (range.to) q.set("to", new Date(range.to).toISOString());
         q.set("limit", "50");
         if (nextCursor) q.set("cursor", nextCursor);
-        const body = (await tenantApi().tenantAudit(slug, q.toString())) as TenantAuditResponse;
-        setEvents((prev) => (append ? [...prev, ...(body.events ?? [])] : body.events ?? []));
+        const body = (await tenantApi().tenantAudit(
+          slug,
+          q.toString(),
+        )) as TenantAuditResponse;
+        setEvents((prev) =>
+          append ? [...prev, ...(body.events ?? [])] : body.events ?? [],
+        );
         setCursor(body.next_cursor ?? null);
       } catch (e) {
-        setError(e instanceof BoopApiError ? `load failed (${e.status})` : String(e));
+        setError(
+          e instanceof BoopApiError ? `load failed (${e.status})` : String(e),
+        );
       } finally {
         setLoading(false);
       }
@@ -126,90 +104,261 @@ export default function TenantAuditPage(props: { params: Promise<{ slug: string 
   }
 
   return (
-    <div style={page}>
-      <div style={{ display: "flex", gap: "1rem", alignItems: "baseline", flexWrap: "wrap" }}>
-        <h1 style={{ fontSize: "1.2rem", margin: 0 }}>Audit log</h1>
-        <span style={muted}>{slug}</span>
-        <button style={{ ...button, marginLeft: "auto" }} onClick={exportCsv}>
-          Export CSV
-        </button>
-      </div>
+    <div
+      style={{
+        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        maxWidth: 1280,
+        margin: "0 auto",
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--boop-spacing-lg)",
+      }}
+    >
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Audit log"
+            subtitle={slug}
+          />
+        }
+        actions={
+          <Button onClick={exportCsv}>Export CSV</Button>
+        }
+      >
+        <div
+          style={{
+            display: "flex",
+            gap: "var(--boop-spacing-md)",
+            flexWrap: "wrap",
+            alignItems: "center",
+          }}
+        >
+          <Input
+            placeholder="actor (contains)"
+            value={actor}
+            onChange={(e) => setActor(e.target.value)}
+            style={{ width: 200 }}
+          />
+          <Input
+            placeholder="action (exact, e.g. repo.add)"
+            value={action}
+            onChange={(e) => setAction(e.target.value)}
+            style={{ width: 240 }}
+          />
+          <Input
+            placeholder="target id"
+            value={targetID}
+            onChange={(e) => setTargetID(e.target.value)}
+            style={{ width: 200 }}
+          />
+          <div style={{ marginLeft: "auto" }}>
+            <TimeRangePicker value={range} onChange={setRange} />
+          </div>
+        </div>
+      </Surface>
 
-      <div style={filterBar}>
-        <input style={input} placeholder="actor (contains)" value={actor} onChange={(e) => setActor(e.target.value)} />
-        <input style={input} placeholder="action (exact, e.g. repo.add)" value={action} onChange={(e) => setAction(e.target.value)} />
-        <input style={input} placeholder="target id" value={targetID} onChange={(e) => setTargetID(e.target.value)} />
-        <TimeRangePicker value={range} onChange={setRange} />
-      </div>
+      {error ? (
+        <p
+          role="alert"
+          style={{
+            color: "var(--boop-blocking)",
+            fontSize: "var(--boop-font-size-sm)",
+          }}
+        >
+          {error}
+        </p>
+      ) : null}
 
-      {error ? <p role="alert">{error}</p> : null}
-
-      <table style={table}>
-        <thead>
-          <tr>
-            <th style={th}>When</th>
-            <th style={th}>Action</th>
-            <th style={th}>Actor</th>
-            <th style={th}>Target</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Events"
+            subtitle={
+              loading ? "Loading…" : `${events.length} ${cursor ? "+ more" : "total"}`
+            }
+          />
+        }
+      >
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1.4fr 1.4fr 1fr 1fr",
+            gap: "var(--boop-spacing-md)",
+            padding: "10px 14px",
+            color: "var(--boop-fg-muted)",
+            fontSize: "var(--boop-font-size-2xs)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+            borderBottom: "1px solid var(--boop-border)",
+          }}
+        >
+          <span>When</span>
+          <span>Action</span>
+          <span>Actor</span>
+          <span>Target</span>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column" }}>
           {events.map((ev, i) => (
-            <tr key={`${ev.ID}-${i}`} style={{ cursor: "pointer" }} onClick={() => setSelected(ev)}>
-              <td style={td}>{fmtDateTime(ev.OccurredAt)}</td>
-              <td style={td}>
-                <code>{ev.Action}</code>
-              </td>
-              <td style={td}>{ev.Actor}</td>
-              <td style={td}>{ev.TargetID || <span style={muted}>—</span>}</td>
-            </tr>
+            <button
+              key={`${ev.ID}-${i}`}
+              type="button"
+              onClick={() => setSelected(ev)}
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1.4fr 1.4fr 1fr 1fr",
+                alignItems: "center",
+                gap: "var(--boop-spacing-md)",
+                padding: "10px 14px",
+                fontSize: "var(--boop-font-size-sm)",
+                color: "var(--boop-fg-soft)",
+                background: "transparent",
+                border: 0,
+                borderBottom: "1px solid var(--boop-border-soft)",
+                cursor: "pointer",
+                textAlign: "left",
+                fontFamily: "inherit",
+              }}
+              onMouseEnter={(e) => {
+                (e.currentTarget as HTMLElement).style.background =
+                  "var(--boop-surface-hover)";
+              }}
+              onMouseLeave={(e) => {
+                (e.currentTarget as HTMLElement).style.background = "transparent";
+              }}
+            >
+              <span>{fmtDateTime(ev.OccurredAt)}</span>
+              <span>
+                <code
+                  style={{
+                    fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
+                    color: "var(--boop-fg)",
+                    fontSize: "var(--boop-font-size-2xs)",
+                  }}
+                >
+                  {ev.Action}
+                </code>
+              </span>
+              <span>{ev.Actor}</span>
+              <span>{ev.TargetID || <span style={{ color: "var(--boop-fg-faint)" }}>—</span>}</span>
+            </button>
           ))}
           {events.length === 0 && !loading ? (
-            <tr>
-              <td style={td} colSpan={4}>
-                No audit rows match the filters.
-              </td>
-            </tr>
+            <div
+              style={{
+                padding: "var(--boop-spacing-xl)",
+                color: "var(--boop-fg-faint)",
+                fontSize: "var(--boop-font-size-sm)",
+                textAlign: "center",
+              }}
+            >
+              No audit rows match the filters.
+            </div>
           ) : null}
-        </tbody>
-      </table>
+        </div>
+      </Surface>
 
-      <div>
-        <button style={button} disabled={!cursor || loading} onClick={() => void load(cursor, true)}>
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <Button
+          disabled={!cursor || loading}
+          onClick={() => void load(cursor, true)}
+        >
           {loading ? "Loading…" : cursor ? "Load more" : "End of log"}
-        </button>
+        </Button>
       </div>
 
       {selected ? (
-        <div style={overlay} onClick={() => setSelected(null)} role="presentation">
-          <div style={modal} role="dialog" aria-label="Audit event detail" onClick={(e) => e.stopPropagation()}>
-            <strong>
-              <code>{selected.Action}</code>
+        <div
+          role="presentation"
+          onClick={() => setSelected(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.4)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 50,
+          }}
+        >
+          <div
+            role="dialog"
+            aria-label="Audit event detail"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "var(--boop-surface)",
+              border: "1px solid var(--boop-border)",
+              borderRadius: "var(--boop-radius-md)",
+              padding: "var(--boop-spacing-lg)",
+              minWidth: 420,
+              maxWidth: 640,
+              display: "flex",
+              flexDirection: "column",
+              gap: "var(--boop-spacing-sm)",
+              maxHeight: "70vh",
+              overflow: "auto",
+              boxShadow: "var(--boop-shadow-md)",
+            }}
+          >
+            <strong style={{ color: "var(--boop-fg)" }}>
+              <code
+                style={{
+                  fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
+                }}
+              >
+                {selected.Action}
+              </code>
             </strong>
-            <div>
-              <span style={muted}>When:</span> {new Date(selected.OccurredAt).toLocaleString()}
+            <div
+              style={{
+                color: "var(--boop-fg-soft)",
+                fontSize: "var(--boop-font-size-sm)",
+              }}
+            >
+              <span style={{ color: "var(--boop-fg-faint)" }}>When: </span>
+              {new Date(selected.OccurredAt).toLocaleString()}
             </div>
-            <div>
-              <span style={muted}>Actor:</span> {selected.Actor}
+            <div
+              style={{
+                color: "var(--boop-fg-soft)",
+                fontSize: "var(--boop-font-size-sm)",
+              }}
+            >
+              <span style={{ color: "var(--boop-fg-faint)" }}>Actor: </span>
+              {selected.Actor}
             </div>
-            <div>
-              <span style={muted}>Target:</span> {selected.TargetID || "—"}
+            <div
+              style={{
+                color: "var(--boop-fg-soft)",
+                fontSize: "var(--boop-font-size-sm)",
+              }}
+            >
+              <span style={{ color: "var(--boop-fg-faint)" }}>Target: </span>
+              {selected.TargetID || "—"}
             </div>
             <pre
               style={{
                 whiteSpace: "pre-wrap",
-                fontSize: "0.78rem",
-                background: "var(--boop-color-bg, #fafafa)",
-                border: "1px solid var(--boop-color-border)",
-                borderRadius: 4,
-                padding: "0.5rem",
+                fontSize: "var(--boop-font-size-2xs)",
+                background: "var(--boop-surface-2)",
+                border: "1px solid var(--boop-border)",
+                borderRadius: "var(--boop-radius-sm)",
+                padding: "var(--boop-spacing-sm)",
+                color: "var(--boop-fg)",
+                fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
+                margin: 0,
               }}
             >
               {selected.Details || "{}"}
             </pre>
-            <button style={button} onClick={() => setSelected(null)}>
-              Close
-            </button>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                marginTop: "var(--boop-spacing-sm)",
+              }}
+            >
+              <Button onClick={() => setSelected(null)}>Close</Button>
+            </div>
           </div>
         </div>
       ) : null}

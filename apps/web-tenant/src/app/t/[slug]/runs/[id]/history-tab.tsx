@@ -1,64 +1,117 @@
 import Link from "next/link";
-import { RunStatusBadge } from "@boop/ui";
+import { RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantRun } from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
 
 /**
  * BOOP-281f / D2: the history tab. No lineage endpoint —
  * the runs list for the same owner/repo, filtered to this
- * PR's number and ordered by started_at, IS the lineage:
- * earlier rows are the parents, later rows the reviews
- * that superseded this one. review_number disambiguates
- * re-reviews.
+ * PR's number and ordered by started_at, IS the lineage.
  */
 
-const list: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: 720 };
-const row = (current: boolean): React.CSSProperties => ({
-  border: "1px solid var(--boop-color-border)",
-  borderRadius: "var(--boop-radius-md, 8px)",
-  padding: "0.6rem 0.8rem",
-  fontSize: "0.85rem",
-  display: "flex",
-  gap: "0.75rem",
-  alignItems: "center",
-  background: current ? "var(--boop-status-neutral-bg, #f5f5f5)" : "transparent",
-});
-const link: React.CSSProperties = { color: "inherit", textDecoration: "none" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)" };
-
-export function HistoryTab({ slug, runID, history }: { slug: string; runID: string; history: TenantRun[] }) {
+export function HistoryTab({
+  slug,
+  runID,
+  history,
+}: {
+  slug: string;
+  runID: string;
+  history: TenantRun[];
+}) {
   if (history.length === 0) {
-    return <p style={muted}>No other runs on this PR.</p>;
+    return (
+      <p
+        style={{
+          color: "var(--boop-fg-faint)",
+          fontSize: "var(--boop-font-size-sm)",
+        }}
+      >
+        No other runs on this PR.
+      </p>
+    );
   }
   const idx = history.findIndex((r) => r.id === runID);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: 720 }}>
-      <p style={{ ...muted, margin: 0 }}>
-        Reviews of this PR, oldest first — earlier rows fed this run&apos;s context, later rows superseded it.
+    <Surface
+      header={
+        <SurfaceHeaderTitle
+          title="Lineage"
+          subtitle="Reviews of this PR, oldest first"
+        />
+      }
+    >
+      <p
+        style={{
+          color: "var(--boop-fg-muted)",
+          fontSize: "var(--boop-font-size-xs)",
+          margin: "0 0 var(--boop-spacing-md)",
+        }}
+      >
+        Earlier rows fed this run&apos;s context; later rows
+        superseded it. <code>review_number</code> disambiguates
+        re-reviews.
       </p>
-      <div style={list}>
+      <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-sm)" }}>
         {history.map((r, i) => {
           const isCurrent = r.id === runID;
-          const relation = !isCurrent && idx >= 0 ? (i < idx ? "parent" : i > idx ? "superseded by" : "") : isCurrent ? "this run" : "";
+          const relation =
+            !isCurrent && idx >= 0
+              ? i < idx
+                ? "parent"
+                : i > idx
+                  ? "superseded by"
+                  : ""
+              : isCurrent
+                ? "→ this run"
+                : "";
           return (
-            <div key={r.id} style={row(isCurrent)}>
-              {relation ? (
-                <strong style={{ minWidth: 96, display: "inline-block" }}>
-                  {relation === "this run" ? "→ this run" : relation}
-                </strong>
-              ) : (
-                <span style={{ minWidth: 96, display: "inline-block" }} />
-              )}
-              <Link href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(r.id)}`} style={link}>
+            <div
+              key={r.id}
+              style={{
+                display: "flex",
+                gap: "var(--boop-spacing-md)",
+                alignItems: "center",
+                padding: "10px 14px",
+                border: "1px solid var(--boop-border)",
+                borderRadius: "var(--boop-radius)",
+                background: isCurrent ? "var(--boop-accent-soft)" : "var(--boop-surface-2)",
+                fontSize: "var(--boop-font-size-sm)",
+                color: "var(--boop-fg-soft)",
+              }}
+            >
+              <span
+                style={{
+                  minWidth: 120,
+                  display: "inline-block",
+                  color: "var(--boop-fg-muted)",
+                  fontSize: "var(--boop-font-size-2xs)",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.06em",
+                }}
+              >
+                {relation || "—"}
+              </span>
+              <Link
+                href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(r.id)}`}
+                style={{ color: "var(--boop-fg)", textDecoration: "none" }}
+              >
                 review #{r.review_number}
               </Link>
               <RunStatusBadge status={r.status} />
-              <span style={muted}>{fmtUSD(r.cost_usd)}</span>
-              <span style={muted}>{new Date(r.started_at).toLocaleString()}</span>
+              <span>{fmtUSD(r.cost_usd)}</span>
+              <span
+                style={{
+                  marginLeft: "auto",
+                  color: "var(--boop-fg-faint)",
+                  fontSize: "var(--boop-font-size-2xs)",
+                }}
+              >
+                {new Date(r.started_at).toLocaleString()}
+              </span>
             </div>
           );
         })}
       </div>
-    </div>
+    </Surface>
   );
 }
