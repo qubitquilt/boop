@@ -1,0 +1,166 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { AppShell, type AppShellSection } from "@boop/ui";
+import type { ReactNode } from "react";
+
+// The admin AppShell. Renders the 234px sidebar + the main pane.
+// The active nav key is derived from the current path so the
+// sidebar stays in sync with the URL without page-level wiring.
+//
+// The primary nav: Tenants, Metrics, Audit, Billing.
+// The "Workspace" section: Settings, Feature flags, etc.
+
+const PRIMARY = [
+  { key: "tenants", label: "Tenants", href: "/tenants" },
+  { key: "metrics", label: "Metrics", href: "/metrics" },
+  { key: "audit", label: "Audit", href: "/audit" },
+  { key: "billing", label: "Billing", href: "/billing" },
+];
+
+type SectionItem = { key: string; label: string; href: string };
+type SectionDef = { label: string; items: SectionItem[] };
+
+const SECTIONS: SectionDef[] = [
+  {
+    label: "Platform",
+    items: [
+      { key: "settings", label: "Settings", href: "/settings" },
+      { key: "feature-flags", label: "Feature flags", href: "/settings/feature-flags" },
+      { key: "secret-rotation", label: "Secret rotation", href: "/settings/secret-rotation" },
+      { key: "persona-preview", label: "Persona preview", href: "/settings/persona-preview" },
+    ],
+  },
+];
+
+function activeKeyFor(path: string): string {
+  if (path === "/" || path === "") return "tenants";
+  if (path.startsWith("/tenants")) return "tenants";
+  if (path.startsWith("/metrics")) return "metrics";
+  if (path.startsWith("/audit")) return "audit";
+  if (path.startsWith("/billing")) return "billing";
+  if (path.startsWith("/settings/feature-flags")) return "feature-flags";
+  if (path.startsWith("/settings/secret-rotation")) return "secret-rotation";
+  if (path.startsWith("/settings/persona-preview")) return "persona-preview";
+  if (path.startsWith("/settings")) return "settings";
+  return "tenants";
+}
+
+function NavIcon({ name }: { name: "tenants" | "metrics" | "audit" | "billing" | "settings" | "feature-flags" | "secret-rotation" | "persona-preview" }): ReactNode {
+  switch (name) {
+    case "tenants":
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M3 7h18M3 12h18M3 17h18" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "metrics":
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M3 12h3l2.1-5 3.8 10 2.2-5H21" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "audit":
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M4 5h16v14H4z" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M4 14h4l2 2h4l2-2h4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "billing":
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M12 2v20M17 6H9.5a2.5 2.5 0 0 0 0 5h5a2.5 2.5 0 0 1 0 5H7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "settings":
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.9l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.91-.34 1.7 1.7 0 0 0-1 1.55V21h-4v-.08a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.9.34l-.07.06-2.82-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3v-4h.08a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.9l-.06-.07 2.83-2.82.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3h4v.08a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.9-.34l.07-.06 2.82 2.83-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.55 1H21v4h-.08a1.7 1.7 0 0 0-1.55 1Z" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+    case "feature-flags":
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M4 21V4h13l-2 4 2 4H4" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+        </svg>
+      );
+    case "secret-rotation":
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M21 12a9 9 0 1 1-3-6.7L21 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M21 3v5h-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "persona-preview":
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <circle cx="12" cy="8" r="4" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M4 21c1-4 4-6 8-6s7 2 8 6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+  }
+}
+
+function buildItems() {
+  return PRIMARY.map((p) => ({
+    key: p.key,
+    label: p.label,
+    icon: <NavIcon name={p.key as "tenants" | "metrics" | "audit" | "billing"} />,
+    onClick: () => {
+      if (typeof window !== "undefined") window.location.href = p.href;
+    },
+  }));
+}
+
+function buildSections() {
+  return SECTIONS.map((s) => ({
+    label: s.label,
+    items: s.items.map((it) => ({
+      key: it.key,
+      label: it.label,
+      icon: (
+        <NavIcon
+          name={
+            it.key as
+              | "settings"
+              | "feature-flags"
+              | "secret-rotation"
+              | "persona-preview"
+          }
+        />
+      ),
+      onClick: () => {
+        if (typeof window !== "undefined") window.location.href = it.href;
+      },
+    })),
+  }));
+}
+
+export function AdminShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname() ?? "/";
+  const activeKey = activeKeyFor(pathname);
+  const items = buildItems();
+  const sections = buildSections();
+
+  return (
+    <AppShell
+      workspace={{
+        name: "boop admin",
+        subtitle: "Platform",
+        markSrc: "/boop-mark.png",
+      }}
+      primary={items}
+      sections={sections}
+      activeKey={activeKey}
+      user={{
+        initials: "PA",
+        name: "Platform admin",
+        subtitle: "SSO",
+      }}
+    >
+      {children}
+    </AppShell>
+  );
+}

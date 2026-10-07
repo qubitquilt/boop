@@ -1,0 +1,40 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { Topbar } from "@boop/ui";
+import type { ReactNode } from "react";
+
+// The admin topbar — derives breadcrumbs from the current
+// path. Lives at the top of the AppShell's main pane. Pages
+// that need right-side actions (a search trigger, a primary
+// button) pass them as children.
+
+const pageMeta: Record<string, { eyebrow: string; title: string }> = {
+  "/": { eyebrow: "Platform", title: "Welcome" },
+  "/tenants": { eyebrow: "Platform", title: "Tenants" },
+  "/tenants/[id]": { eyebrow: "Tenants", title: "Tenant detail" },
+  "/metrics": { eyebrow: "Platform", title: "Metrics" },
+  "/metrics/series": { eyebrow: "Metrics", title: "Series explorer" },
+  "/metrics/errors": { eyebrow: "Metrics", title: "Error overlay" },
+  "/audit": { eyebrow: "Platform", title: "Audit log" },
+  "/billing": { eyebrow: "Platform", title: "Billing" },
+  "/settings": { eyebrow: "Settings", title: "Settings" },
+  "/settings/admins": { eyebrow: "Settings", title: "Admins" },
+  "/settings/feature-flags": { eyebrow: "Settings", title: "Feature flags" },
+  "/settings/secret-rotation": { eyebrow: "Settings", title: "Secret rotation" },
+  "/settings/persona-preview": { eyebrow: "Settings", title: "Persona preview" },
+};
+
+function metaFor(path: string): { eyebrow: string; title: string } {
+  if (pageMeta[path]) return pageMeta[path];
+  if (path.startsWith("/tenants/")) {
+    return { eyebrow: "Tenants", title: "Tenant detail" };
+  }
+  return { eyebrow: "Platform", title: "Boop admin" };
+}
+
+export function AdminTopbar({ children }: { children?: ReactNode }) {
+  const pathname = usePathname() ?? "/";
+  const { eyebrow, title } = metaFor(pathname);
+  return <Topbar eyebrow={eyebrow} title={title} actions={children} />;
+}

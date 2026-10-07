@@ -1,43 +1,175 @@
 "use client";
 
-import { KpiCard } from "@boop/ui";
-import type { TenantKpi, TenantRunsResponse } from "@boop/api-client/admin-tenant";
-import { useApiData, errorText } from "../../../lib/use-api-data";
+import { KpiCard, Surface, SurfaceHeaderTitle, RunStatusBadge } from "@boop/ui";
+import Link from "next/link";
+import type {
+  TenantKpi,
+  TenantRunsResponse,
+} from "@boop/api-client/admin-tenant";
+import { useApiData } from "../../../lib/use-api-data";
 
 // BOOP-286a: the overview tab — KPI cards + the most recent
 // runs (the activity feed; the full table is the runs tab).
 
 export function OverviewTab({ tenantId }: { tenantId: string }) {
-  const kpis = useApiData<TenantKpi>(`/api/admin/tenants/${encodeURIComponent(tenantId)}/kpis`);
-  const runs = useApiData<TenantRunsResponse>(`/api/admin/tenants/${encodeURIComponent(tenantId)}/runs?limit=8`);
+  const kpis = useApiData<TenantKpi>(
+    `/api/admin/tenants/${encodeURIComponent(tenantId)}/kpis`,
+  );
+  const runs = useApiData<TenantRunsResponse>(
+    `/api/admin/tenants/${encodeURIComponent(tenantId)}/runs?limit=8`,
+  );
 
   const k = kpis.data;
-  const successPct = k?.success_rate != null ? Math.round(k.success_rate * 100) : null;
+  const successPct =
+    k?.success_rate != null ? Math.round(k.success_rate * 100) : null;
   return (
-    <div>
-      {kpis.error ? <p style={errorText}>Failed to load KPIs: {kpis.error}</p> : null}
-      <div style={{ display: "flex", gap: "var(--boop-spacing-md)", flexWrap: "wrap" }}>
-        <KpiCard label="Reviews today" value={k ? String(k.reviews_today ?? 0) : "—"} />
-        <KpiCard label="Success rate" value={successPct != null ? `${successPct}%` : "—"}
-          accent={successPct != null && successPct < 80 ? "warn" : "default"} />
-        <KpiCard label="Spend this month" value={k ? `$${(k.cost_this_month ?? 0).toFixed(2)}` : "—"}
-          accent={k?.monthly_budget_usd && k?.cost_this_month != null && k.cost_this_month > k.monthly_budget_usd ? "bad" : "default"} />
-        <KpiCard label="Active members" value={k ? String(k.active_members ?? 0) : "—"} />
-      </div>
-      <h3>Recent runs</h3>
-      {runs.error ? <p style={errorText}>{runs.error}</p> : null}
-      {runs.data ? (
-        <ul style={{ paddingLeft: "1.2rem", margin: 0 }}>
-          {runs.data.runs.map((r) => (
-            <li key={r.id} style={{ marginBottom: 4 }}>
-              <code>{r.id}</code> — {r.owner}/{r.repo}#{r.pr_number} · {r.status}
-              {r.model ? ` · ${r.model}` : ""}
-              {r.cost_usd ? ` · $${r.cost_usd.toFixed(4)}` : ""}
-            </li>
-          ))}
-          {runs.data.runs.length === 0 ? <li style={{ color: "var(--boop-color-muted)" }}>No runs yet.</li> : null}
-        </ul>
+    <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-xl)" }}>
+      {kpis.error ? (
+        <p
+          style={{
+            color: "var(--boop-blocking)",
+            fontSize: "var(--boop-font-size-sm)",
+          }}
+        >
+          Failed to load KPIs: {kpis.error}
+        </p>
       ) : null}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+          gap: 10,
+        }}
+      >
+        <KpiCard
+          label="Reviews today"
+          value={k ? String(k.reviews_today ?? 0) : "—"}
+        />
+        <KpiCard
+          label="Success rate"
+          value={successPct != null ? `${successPct}%` : "—"}
+          accent={successPct != null && successPct < 80 ? "warn" : "default"}
+        />
+        <KpiCard
+          label="Spend this month"
+          value={k ? `$${(k.cost_this_month ?? 0).toFixed(2)}` : "—"}
+          accent={
+            k?.monthly_budget_usd &&
+            k?.cost_this_month != null &&
+            k.cost_this_month > k.monthly_budget_usd
+              ? "bad"
+              : "default"
+          }
+        />
+        <KpiCard
+          label="Active members"
+          value={k ? String(k.active_members ?? 0) : "—"}
+        />
+      </div>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Recent runs"
+            subtitle="The last 8 review jobs"
+          />
+        }
+      >
+        {runs.error ? (
+          <p
+            style={{
+              color: "var(--boop-blocking)",
+              fontSize: "var(--boop-font-size-sm)",
+            }}
+          >
+            {runs.error}
+          </p>
+        ) : null}
+        {runs.data ? (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            {runs.data.runs.map((r) => (
+              <div
+                key={r.id}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "90px 1fr 110px",
+                  alignItems: "center",
+                  gap: "var(--boop-spacing-md)",
+                  padding: "10px 14px",
+                  borderBottom: "1px solid var(--boop-border-soft)",
+                  fontSize: "var(--boop-font-size-sm)",
+                  color: "var(--boop-fg-soft)",
+                }}
+              >
+                <code
+                  style={{
+                    color: "var(--boop-fg-soft)",
+                    fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
+                    fontSize: "var(--boop-font-size-2xs)",
+                  }}
+                >
+                  {r.id}
+                </code>
+                <span>
+                  <Link
+                    href={`/tenants/${encodeURIComponent(tenantId)}/runs`}
+                    style={{ color: "inherit", textDecoration: "none" }}
+                  >
+                    {r.owner}/{r.repo}#{r.pr_number}
+                  </Link>
+                  {r.model ? (
+                    <span
+                      style={{
+                        color: "var(--boop-fg-faint)",
+                        fontSize: "var(--boop-font-size-2xs)",
+                        marginLeft: 6,
+                      }}
+                    >
+                      · {r.model}
+                    </span>
+                  ) : null}
+                </span>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    gap: 6,
+                    alignItems: "center",
+                    justifyContent: "flex-end",
+                  }}
+                >
+                  <RunStatusBadge status={r.status} />
+                  {r.cost_usd ? (
+                    <span
+                      style={{
+                        color: "var(--boop-fg-muted)",
+                        fontSize: "var(--boop-font-size-2xs)",
+                      }}
+                    >
+                      ${r.cost_usd.toFixed(4)}
+                    </span>
+                  ) : null}
+                </span>
+              </div>
+            ))}
+            {runs.data.runs.length === 0 ? (
+              <div
+                style={{
+                  padding: "var(--boop-spacing-xl)",
+                  color: "var(--boop-fg-faint)",
+                  fontSize: "var(--boop-font-size-sm)",
+                  textAlign: "center",
+                }}
+              >
+                No runs yet.
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Surface>
     </div>
   );
 }

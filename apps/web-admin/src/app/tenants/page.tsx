@@ -1,6 +1,7 @@
 import { listAdminTenants } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
 import { TenantsTable } from "./tenants-table";
+import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
 // BOOP-279c: the tenants list. Server component over
 // GET /api/admin/tenants (the middleware has already proven
@@ -21,13 +22,34 @@ export default async function TenantsPage() {
     error = err instanceof Error ? err.message : String(err);
   }
   return (
-    <div style={{ padding: "1rem" }}>
-      <h1 style={{ marginTop: 0 }}>Tenants</h1>
-      {error ? (
-        <p style={{ color: "var(--boop-accent-bad)" }}>Failed to load tenants: {error}</p>
-      ) : (
-        <TenantsTable tenants={tenants} />
-      )}
+    <div
+      style={{
+        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        maxWidth: 1200,
+        margin: "0 auto",
+      }}
+    >
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Tenants"
+            subtitle="All workspaces on this platform"
+          />
+        }
+      >
+        {error ? (
+          <p
+            style={{
+              color: "var(--boop-blocking)",
+              fontSize: "var(--boop-font-size-sm)",
+            }}
+          >
+            Failed to load tenants: {error}
+          </p>
+        ) : (
+          <TenantsTable tenants={tenants} />
+        )}
+      </Surface>
     </div>
   );
 }
