@@ -5,16 +5,15 @@ export function CtaBand() {
   return (
     <section className="cta-band" id="cta">
       <div className="mascot-peek">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className="peek-img" src="/assets/boop-popup-3.jpeg" alt="" />
+        🐾
       </div>
       <div className="wrap">
         <h2>Get Boop on your next PR.</h2>
         <p style={{ marginBottom: 24 }}>
           <Link href={signupUrl()} className="btn btn-dark">Get Boop</Link>
         </p>
-        <small style={{ color: "var(--ink-soft)" }}>
-          Five minutes to install. First review on your next PR. 🐾
+        <small>
+          Five minutes to install. First review on your next PR.
         </small>
       </div>
     </section>

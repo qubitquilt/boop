@@ -4,7 +4,12 @@
 > runs, findings, reports, billing, and settings. Implements BOOP-280
 > through BOOP-285. Every screen consumes the
 > [styleguide](./styleguide.md); only page-specific layout and flow
-> live here. Working HTML for the home and run-detail views:
+> live here.
+>
+> **Revision 3** adopts the dark + lavender AppShell (234px sidebar
+> + main pane) per the [prototype bootstrap](../../packages/ui/src/app-shell/).
+> The prior Paper/light chrome is gone. Working HTML for the old
+> home and run-detail views is kept for reference:
 > [`prototypes/tenant-home.html`](./prototypes/tenant-home.html),
 > [`prototypes/run-detail.html`](./prototypes/run-detail.html).
 

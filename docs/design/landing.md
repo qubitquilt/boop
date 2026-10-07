@@ -5,10 +5,12 @@
 > to build against. It follows the
 > [voice rules](./styleguide.md#2-voice-on-the-web-surface).
 >
-> Revision 2 applies the [design direction](./styleguide.md#0-design-direction-consolidated):
-> Macroscope's light editorial flow, Qodo's mascot, CodeRabbit's
-> numbered sections. A working HTML version lives in
-> [`prototypes/landing.html`](./prototypes/landing.html). The
+> **Revision 3** drops the Paper/fawn canvas — the site now ships
+> on the same dark + lavender surface as the apps
+> ([styleguide §0](./styleguide.md#0-design-direction)). The
+> photographic pug mascots and the numbered-section structure
+> stay. A working HTML version of the prior Paper iteration lives
+> in [`prototypes/landing.html`](./prototypes/landing.html). The
 > production implementation is `apps/web-site` (:3003) — section
 > components map 1:1 to the sections below.
 

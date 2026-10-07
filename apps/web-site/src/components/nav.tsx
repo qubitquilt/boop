@@ -6,8 +6,26 @@ export function Nav() {
     <header className="nav">
       <div className="nav-inner">
         <Link className="wordmark" href="/">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="mark" src="/assets/boop-default.jpeg" alt="Boop, the pug" />
+          <span
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 8,
+              background: "#f2c27d",
+              boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.12)",
+              display: "grid",
+              placeItems: "center",
+              flexShrink: 0,
+            }}
+          >
+            <img
+              src="/boop-mark.png"
+              alt=""
+              width={40}
+              height={40}
+              style={{ width: 40, height: 40, objectFit: "contain" }}
+            />
+          </span>
           BoopPr
         </Link>
         <nav className="nav-links">
