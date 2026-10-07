@@ -104,16 +104,41 @@ func presignPutWithRetention(ctx context.Context, mc *minio.Client, bucket, key 
 // against the bucket's default object-lock mode, which
 // is fine for read-only GETs (Compliance mode allows
 // reads; it only blocks deletes / overwrites).
+//
+// When a public endpoint is configured (BOOP_RUSTFS_PUBLIC_ENDPOINT),
+// the URL is signed against the public minio client so the
+// S3 V4 signature is bound to the public host. A browser
+// navigating to the URL connects to the public host and
+// rustfs's Host-header check validates the signature. The
+// in-cluster client is only used for receiver-side Stat
+// calls, never for browser-facing GETs.
 func (c *Client) PresignGetDownload(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if !c.Configured() {
 		return "", fmt.Errorf("artifacts: client not configured")
 	}
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	// Prefer the public client for browser-facing GETs when
+	// the operator has configured BOOP_RUSTFS_PUBLIC_ENDPOINT.
+	// A failure to dial the public client falls back to the
+	// in-cluster client — the URL it returns is unreachable
+	// from a browser, but a temporary dial failure shouldn't
+	// break artifact downloads for in-cluster callers.
+	if public, perr := c.lazyConnectPublic(ctx); perr == nil && public != nil {
+		u, err := public.PresignedGetObject(ctx, c.Bucket(), key, ttl, nil)
+		if err != nil {
+			return "", fmt.Errorf("artifacts: sign GET (public): %w", err)
+		}
+		return u.String(), nil
+	} else if perr != nil {
+		// Logged at the helper; keep going with the in-cluster
+		// client so a misconfigured public endpoint doesn't
+		// take down artifact downloads entirely.
+	}
 	mc, err := c.lazyConnect(ctx)
 	if err != nil {
 		return "", err
-	}
-	if ttl <= 0 {
-		ttl = 5 * time.Minute
 	}
 	u, err := mc.PresignedGetObject(ctx, c.Bucket(), key, ttl, nil)
 	if err != nil {

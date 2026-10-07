@@ -223,6 +223,7 @@ type Config struct {
 	// receiver surfaces the values via the receive-time logger so
 	// a misconfiguration is visible at the first webhook arrival.
 	RustFSEndpoint        string
+	RustFSPublicEndpoint  string
 	RustFSAccessKey       string
 	RustFSSecretKey       string
 	RustFSBucket          string
@@ -458,11 +459,12 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		// deployment without the Secret returns 503
 		// instead of a panic at handler time.
 		artifactsClient: artifacts.NewFromConfig(artifacts.Config{
-			Endpoint:  cfg.RustFSEndpoint,
-			AccessKey: cfg.RustFSAccessKey,
-			SecretKey: cfg.RustFSSecretKey,
-			Bucket:    cfg.RustFSBucket,
-			Region:    "us-east-1",
+			Endpoint:       cfg.RustFSEndpoint,
+			PublicEndpoint: cfg.RustFSPublicEndpoint,
+			AccessKey:      cfg.RustFSAccessKey,
+			SecretKey:      cfg.RustFSSecretKey,
+			Bucket:         cfg.RustFSBucket,
+			Region:         "us-east-1",
 		}),
 		// BOOP-274b/c: per-user feedback rate limiter +
 		// per-tenant on-demand review rate limiter.

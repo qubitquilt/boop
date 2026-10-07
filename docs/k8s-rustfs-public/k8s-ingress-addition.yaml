@@ -1,0 +1,28 @@
+# Apply via:
+#   kubectl -n dev-tools patch ingress boop --type json \
+#     -p "$(cat k8s-ingress-addition.json)"
+#
+# This adds a single rule to the existing `boop` ingress in
+# dev-tools. The cloudflare-tunnel-ingress-controller watches
+# K8s Ingress objects; on its next reconciliation pass it
+# adds the `artifacts.booppr.com` host to the Cloudflare
+# tunnel config.
+#
+# The backend is the `rustfs-public` headless Service in
+# dev-tools, which has a manual EndpointSlice pointing at
+# the rustfs-0/1/2 pod IPs. The K8s Ingress backend must live
+# in the same namespace as the Ingress, so the operator
+# runs the `rustfs-public-service.yaml` shim alongside this.
+- op: add
+  path: /spec/rules/-
+  value:
+    host: artifacts.booppr.com
+    http:
+      paths:
+        - backend:
+            service:
+              name: rustfs-public
+              port:
+                number: 9000
+          path: /
+          pathType: Prefix

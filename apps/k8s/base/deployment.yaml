@@ -435,6 +435,21 @@ spec:
                   name: rustfs-config
                   key: BOOP_RUSTFS_ENDPOINT
                   optional: true
+            # BOOP_RUSTFS_PUBLIC_ENDPOINT: the host:port the
+            # *browser* should hit for presigned URLs. When
+            # unset, the receiver signs against the in-cluster
+            # endpoint (URLs only work for in-cluster callers).
+            # When set, the receiver signs against the public
+            # endpoint so the S3 V4 signature is bound to the
+            # public host; the IngressRoute (apps/k8s/overlays/
+            # pugquilt/ingressroute-rustfs.yaml) routes
+            # `artifacts.booppr.com` to the rustfs Service.
+            - name: RUSTFS_PUBLIC_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: rustfs-config
+                  key: BOOP_RUSTFS_PUBLIC_ENDPOINT
+                  optional: true
             - name: RUSTFS_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
