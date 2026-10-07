@@ -471,6 +471,25 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	return nil
 }
 
+// signupClosedFor is the beta gate for a ledger-new
+// installation. "closed" (BOOP_SIGNUP_MODE) admits only
+// senders in SignupAllowIDs; "open" (and any unknown value,
+// fail-toward-open for the legacy deployments) admits all.
+// An invite means: your GitHub user id is on the list when
+// you click Install. Existing-tenant re-installs and
+// admin-provisioned flows are not consult this gate.
+func (h *Handler) signupClosedFor(senderID int64) bool {
+	if h.cfg.SignupMode != "closed" {
+		return false
+	}
+	for _, id := range h.cfg.SignupAllowIDs {
+		if id == senderID {
+			return false
+		}
+	}
+	return true
+}
+
 // handleLegacyInstallation is the free-signup PoC branch:
 // an `installation` event delivered to /webhook/legacy by
 // the PLATFORM App (BOOP-240d route). The per-tenant path
@@ -520,6 +539,24 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 	if meta.AccountLogin == reservedTenantSlugLegacy {
 		h.logger.Warn("legacy installation: reserved slug", "delivery", deliveryID)
 		http.Error(w, "reserved tenant slug", http.StatusBadRequest)
+		return
+	}
+	// Beta gate: a NON-invited sender whose account has never
+	// onboarded gets a benign "ignored" ack — no tenant row, no
+	// retry loop (a 4xx/5xx here would make GitHub redeliver and
+	// hammer the log for an install we deliberately do not
+	// provision). A row that already exists (invited, onboarding
+	// in progress or a re-visit) is never re-gated: the beta
+	// cutover must not lock an invited user mid-funnel.
+	known, kerr := h.store.HasWebhookSecret(ctx, meta.AccountLogin)
+	if kerr != nil && !errors.Is(kerr, store.ErrUnknownTenant) {
+		h.logger.Warn("legacy installation: secret presence", "delivery", deliveryID, "account", meta.AccountLogin, "err", kerr)
+		http.Error(w, "onboard failed", http.StatusServiceUnavailable)
+		return
+	}
+	if meta.Action == "created" && !known && h.signupClosedFor(meta.SenderID) {
+		h.logger.Info("legacy installation: signup closed (beta)", "delivery", deliveryID, "account", meta.AccountLogin, "sender", meta.SenderID)
+		writeAck(w, "ignored", "signup closed — BoopPr is in closed beta, for more info reach out to hello@booppr.com", deliveryID)
 		return
 	}
 	// Stamp the credentials the row will live with. Stock
@@ -581,8 +618,8 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 // output shape equal to the wire payload — no mid-flight
 // mutation that a future caller would trip over (F4).
 type onboardingCredentials struct {
-	ClientID     string
-	ClientSecret string
+	ClientID      string
+	ClientSecret  string
 	WebhookSecret string
 }
 

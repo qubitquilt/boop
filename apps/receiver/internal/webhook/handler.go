@@ -104,6 +104,18 @@ type Config struct {
 	// invalidate runner auth and vice versa.
 	Sessions            *auth.SessionManager
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
+	// Beta gate (2026-10-07): signup is closed by default. When
+	// SignupMode is "closed" (BOOP_SIGNUP_MODE), the legacy
+	// installation branch only provisions a tenant row for senders
+	// in SignupAllowIDs (BOOP_SIGNUP_ALLOWLIST, comma-separated
+	// GitHub user ids — the person who clicked Install); every
+	// other new install is acked "ignored: signup closed" so
+	// GitHub does not retry, and the funnel just never opens: no
+	// tenant row, no /t/<slug> page. Existing tenants are never
+	// gated by this (an invited org's later repo changes ride the
+	// normal path) and admin-provisioned tenants bypass it.
+	SignupMode     string
+	SignupAllowIDs []int64
 	// KMSProvider is the envelope-encryption provider used
 	// to decrypt per-tenant webhook secrets stored in
 	// tenants.webhook_secret_enc. Required: the webhook
