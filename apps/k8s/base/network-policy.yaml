@@ -389,3 +389,18 @@ spec:
       port: 443
     - protocol: TCP
       port: 80
+  # BOOP-220 egress half (2026-10-07): artifact upload PUTs go to
+  # RustFS's S3 API on 9000 (namespace rustfs). The receiver's
+  # allow policy already covers its half; the runner's PRESIGN
+  # flow issues PUTs directly from the Job pod, and without this
+  # rule every upload dies (observed: 'artifacts PUT exhausted
+  # retries' → circuit-breaker open, run had no artifacts), PR #335
+  # run boop-qubitquilt-boop-335-c4a90f4. Same narrow shape as the
+  # receiver's rule: namespace match + 9000 only.
+  - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: rustfs
+    ports:
+    - protocol: TCP
+      port: 9000
