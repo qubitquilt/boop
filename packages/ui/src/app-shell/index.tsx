@@ -1,0 +1,478 @@
+"use client";
+
+import type { CSSProperties, ReactNode } from "react";
+
+import { Avatar } from "../avatar";
+import { IconButton } from "../icon-button";
+import { SpendingBar } from "../spending-bar";
+
+/**
+ * The 234px left sidebar + the main pane. Mirrors the prototype's
+ * `.app-shell`:
+ *
+ *  - workspace switcher at the top (29×29 brand mark + name + chevron)
+ *  - primary nav (Reviews, Runs, Repositories, Insights)
+ *  - "WORKSPACE" section header + nav (Members, Review rules, Settings)
+ *  - usage card (monthly reviews + bar + "view usage" link)
+ *  - user row (avatar + name + more) at the bottom
+ *
+ * The main pane is a flex column: topbar + content. The caller
+ * provides both.
+ */
+
+export type AppShellNavItem = {
+  key: string;
+  label: string;
+  icon: ReactNode;
+  /** Optional count badge (e.g. "12" reviews). */
+  count?: number;
+  href?: string;
+  onClick?(): void;
+};
+
+export type AppShellSection = {
+  /** Optional small caps header. */
+  label?: string;
+  items: AppShellNavItem[];
+};
+
+export type AppShellProps = {
+  /** Workspace switcher — brand mark + tenant / org name. */
+  workspace: { name: string; subtitle?: string; markSrc?: string };
+  /** Top-level nav. */
+  primary: AppShellNavItem[];
+  /** Sections under the "Workspace" header (Members, Settings, etc.). */
+  sections?: AppShellSection[];
+  /** Active nav key. */
+  activeKey: string;
+  /** Sidebar usage card (typically a Monthly Reviews widget). */
+  usage?: {
+    label: string;
+    value: string;
+    used: number; // 0–1
+    detail: string;
+    onClick?(): void;
+  };
+  /** User row at the bottom. */
+  user?: {
+    initials: string;
+    name: string;
+    subtitle?: string;
+    onMore?(): void;
+  };
+  children: ReactNode;
+};
+
+const sidebar: CSSProperties = {
+  width: "var(--boop-sidebar-width)",
+  minWidth: "var(--boop-sidebar-width)",
+  height: "100vh",
+  display: "flex",
+  flexDirection: "column",
+  borderRight: "1px solid var(--boop-border)",
+  background: "var(--boop-surface)",
+  padding: "11px 10px 10px",
+  position: "sticky",
+  top: 0,
+};
+
+const navItem: CSSProperties = {
+  width: "100%",
+  height: 33,
+  display: "flex",
+  alignItems: "center",
+  gap: 10,
+  padding: "0 10px",
+  border: 0,
+  borderRadius: "var(--boop-radius-sm)",
+  background: "transparent",
+  color: "var(--boop-fg-muted)",
+  fontSize: "var(--boop-font-size-md)",
+  cursor: "pointer",
+  textAlign: "left",
+  fontFamily: "inherit",
+};
+
+const navItemActive: CSSProperties = {
+  ...navItem,
+  color: "var(--boop-fg-strong)",
+  background: "var(--boop-surface-2)",
+  boxShadow: "inset 0 0 0 1px var(--boop-border-strong)",
+};
+
+const navLabel: CSSProperties = {
+  color: "var(--boop-fg-disabled)",
+  fontSize: "var(--boop-font-size-2xs)",
+  fontWeight: 600,
+  letterSpacing: "0.07em",
+  textTransform: "uppercase",
+  padding: "0 10px 7px",
+};
+
+function WorkspaceSwitcher({
+  name,
+  subtitle,
+  markSrc,
+}: {
+  name: string;
+  subtitle?: string;
+  markSrc?: string;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      data-testid="boop-workspace-switcher"
+      style={{
+        height: 48,
+        padding: "0 8px",
+        display: "flex",
+        alignItems: "center",
+        gap: 9,
+        borderRadius: "var(--boop-radius)",
+        border: 0,
+        background: "transparent",
+        cursor: "pointer",
+        color: "inherit",
+        textAlign: "left",
+        fontFamily: "inherit",
+        width: "100%",
+      }}
+    >
+      <span
+        style={{
+          width: 29,
+          height: 29,
+          borderRadius: "var(--boop-radius)",
+          background: "#f2c27d",
+          overflow: "hidden",
+          display: "grid",
+          placeItems: "center",
+          boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.12)",
+        }}
+      >
+        {markSrc ? (
+          <img
+            src={markSrc}
+            alt=""
+            width={37}
+            height={37}
+            style={{ width: 37, height: 37, objectFit: "contain" }}
+          />
+        ) : (
+          <span
+            style={{
+              fontSize: 13,
+              fontWeight: 700,
+              color: "#1c1917",
+            }}
+          >
+            {name.slice(0, 1).toUpperCase()}
+          </span>
+        )}
+      </span>
+      <span
+        style={{
+          display: "flex",
+          flex: 1,
+          minWidth: 0,
+          flexDirection: "column",
+          lineHeight: 1.25,
+        }}
+      >
+        <strong
+          style={{
+            color: "var(--boop-fg)",
+            fontSize: "var(--boop-font-size-md)",
+            fontWeight: 590,
+          }}
+        >
+          {name}
+        </strong>
+        {subtitle ? (
+          <span
+            style={{
+              color: "var(--boop-fg-faint)",
+              fontSize: "var(--boop-font-size-2xs)",
+            }}
+          >
+            {subtitle}
+          </span>
+        ) : null}
+      </span>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden>
+        <path
+          d="m9 18 6-6-6-6"
+          stroke="var(--boop-fg-disabled)"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+  );
+}
+
+function NavList({
+  items,
+  activeKey,
+}: {
+  items: AppShellNavItem[];
+  activeKey: string;
+}): ReactNode {
+  return (
+    <>
+      {items.map((it) => {
+        const active = it.key === activeKey;
+        return (
+          <button
+            key={it.key}
+            type="button"
+            onClick={it.onClick}
+            data-testid={`boop-nav-${it.key}`}
+            style={{
+              ...(active ? navItemActive : navItem),
+            }}
+          >
+            <span
+              style={{
+                color: active ? "var(--boop-fg-soft)" : "var(--boop-fg-faint)",
+                display: "inline-flex",
+              }}
+            >
+              {it.icon}
+            </span>
+            <span style={{ flex: 1, minWidth: 0 }}>{it.label}</span>
+            {it.count != null ? (
+              <span
+                style={{
+                  marginLeft: "auto",
+                  padding: "1px 6px",
+                  color: "var(--boop-fg-muted)",
+                  background: "var(--boop-surface-3)",
+                  borderRadius: "var(--boop-radius-pill)",
+                  fontSize: "var(--boop-font-size-2xs)",
+                }}
+              >
+                {it.count}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+function UsageCard({
+  label,
+  value,
+  used,
+  detail,
+  onClick,
+}: NonNullable<AppShellProps["usage"]>): ReactNode {
+  return (
+    <div
+      data-testid="boop-usage-card"
+      style={{
+        margin: "0 2px 11px",
+        padding: "var(--boop-spacing-md)",
+        background: "var(--boop-surface-2)",
+        border: "1px solid var(--boop-border)",
+        borderRadius: "var(--boop-radius-md)",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          fontSize: "var(--boop-font-size-2xs)",
+          color: "var(--boop-fg-muted)",
+        }}
+      >
+        <span>{label}</span>
+        <strong
+          style={{
+            color: "var(--boop-fg-soft)",
+            fontWeight: 500,
+          }}
+        >
+          {value}
+        </strong>
+      </div>
+      <div style={{ marginTop: 9 }}>
+        <SpendingBar value={used} color="var(--boop-accent)" height={3} />
+      </div>
+      <p
+        style={{
+          color: "var(--boop-fg-faint)",
+          fontSize: "var(--boop-font-size-2xs)",
+          margin: "7px 0 9px",
+        }}
+      >
+        {detail}
+      </p>
+      <button
+        type="button"
+        onClick={onClick}
+        style={{
+          padding: 0,
+          border: 0,
+          background: "none",
+          color: "var(--boop-accent-on-soft)",
+          fontSize: "var(--boop-font-size-2xs)",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 4,
+          cursor: "pointer",
+          fontFamily: "inherit",
+        }}
+      >
+        View usage
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden>
+          <path
+            d="M5 12h14M14 7l5 5-5 5"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+function UserRow({
+  initials,
+  name,
+  subtitle,
+  onMore,
+}: NonNullable<AppShellProps["user"]>): ReactNode {
+  return (
+    <div
+      data-testid="boop-user-row"
+      style={{
+        height: 48,
+        borderTop: "1px solid var(--boop-border)",
+        display: "flex",
+        alignItems: "center",
+        gap: 9,
+        padding: "10px 7px 0",
+      }}
+    >
+      <Avatar initials={initials} size={25} tone="warm" />
+      <div
+        style={{
+          display: "flex",
+          minWidth: 0,
+          flex: 1,
+          flexDirection: "column",
+        }}
+      >
+        <strong
+          style={{
+            color: "var(--boop-fg-soft)",
+            fontSize: "var(--boop-font-size-2xs)",
+            fontWeight: 500,
+          }}
+        >
+          {name}
+        </strong>
+        {subtitle ? (
+          <span
+            style={{
+              color: "var(--boop-fg-disabled)",
+              fontSize: "var(--boop-font-size-2xs)",
+              whiteSpace: "nowrap",
+              textOverflow: "ellipsis",
+              overflow: "hidden",
+            }}
+          >
+            {subtitle}
+          </span>
+        ) : null}
+      </div>
+      {onMore ? (
+        <IconButton aria-label="More" onClick={onMore} size="sm">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="5" cy="12" r="1.4" />
+            <circle cx="12" cy="12" r="1.4" />
+            <circle cx="19" cy="12" r="1.4" />
+          </svg>
+        </IconButton>
+      ) : null}
+    </div>
+  );
+}
+
+export function AppShell({
+  workspace,
+  primary,
+  sections,
+  activeKey,
+  usage,
+  user,
+  children,
+}: AppShellProps): ReactNode {
+  return (
+    <div
+      style={{
+        minHeight: "100vh",
+        display: "flex",
+        background: "var(--boop-bg)",
+      }}
+    >
+      <aside style={sidebar}>
+        <WorkspaceSwitcher
+          name={workspace.name}
+          subtitle={workspace.subtitle}
+          markSrc={workspace.markSrc}
+        />
+        <nav
+          aria-label="Primary"
+          style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 2 }}
+        >
+          <NavList items={primary} activeKey={activeKey} />
+        </nav>
+        {sections?.map((s, i) => (
+          <div
+            key={i}
+            style={{ marginTop: 22, display: "flex", flexDirection: "column", gap: 2 }}
+          >
+            {s.label ? <div style={navLabel}>{s.label}</div> : null}
+            <NavList items={s.items} activeKey={activeKey} />
+          </div>
+        ))}
+        <div style={{ flex: 1 }} />
+        {usage ? (
+          <UsageCard
+            label={usage.label}
+            value={usage.value}
+            used={usage.used}
+            detail={usage.detail}
+            onClick={usage.onClick}
+          />
+        ) : null}
+        {user ? (
+          <UserRow
+            initials={user.initials}
+            name={user.name}
+            subtitle={user.subtitle}
+            onMore={user.onMore}
+          />
+        ) : null}
+      </aside>
+      <main
+        style={{
+          minWidth: 0,
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          position: "relative",
+        }}
+      >
+        {children}
+      </main>
+    </div>
+  );
+}

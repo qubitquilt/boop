@@ -1,48 +1,65 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import type { z } from "zod";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
-// Server error shape, same as BoopApiError.param in @boop/api-client — the
-// screens rethrow that error into onSave and the form surfaces it (278d).
+/**
+ * Generic zod-driven form: per-key field stack of <label>s with one
+ * auto control (checkbox for boolean, number input for number,
+ * textarea for string). Field error messages in --boop-blocking
+ * under the field. Optional `reason` field for admin overrides.
+ * Save button at the bottom. Optional `preview` slot on the right.
+ */
 export type ServerFieldError = { field: string; message: string };
 
+export type ConfigFormField<T> = {
+  key: keyof T & string;
+  label: string;
+  /** Optional help text rendered below the control in --boop-fg-muted. */
+  help?: string;
+};
+
 export type ConfigFormProps<T> = {
-  schema: z.ZodType<T>;
-  value: T;
-  onSave(doc: T, reason?: string): Promise<void>;
-  /** Admin override path: require a reason string (spec: AdminOverrideRequest). */
-  reasonRequired?: boolean;
+  values: T;
+  fields: ConfigFormField<T>[];
+  onSubmit(values: T, reason: string | null): Promise<void> | void;
+  /** Field name for the "override reason" textarea (BOOP-279 D5). */
+  reasonFieldName?: string;
+  /** Per-field errors (server). */
+  serverErrors?: ServerFieldError[];
+  submitLabel?: string;
+  /** Optional right-hand preview pane. */
   preview?: ReactNode;
   disabled?: boolean;
-  serverError?: ServerFieldError | null;
 };
 
-const field: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 4,
-  marginBottom: 12,
-};
-const errorStyle: CSSProperties = {
-  color: "var(--boop-status-failed-fg)",
-  fontSize: "var(--boop-font-size-sm)",
-};
+function AutoControl({
+  value,
+  onChange,
+  hasError,
+}: {
+  value: unknown;
+  onChange(v: unknown): void;
+  hasError: boolean;
+}) {
+  const inputBase: CSSProperties = {
+    background: "var(--boop-surface-3)",
+    border: `1px solid ${hasError ? "var(--boop-blocking)" : "var(--boop-border)"}`,
+    borderRadius: "var(--boop-radius-sm)",
+    color: "var(--boop-fg)",
+    padding: "6px 10px",
+    fontSize: "var(--boop-font-size-sm)",
+    width: "100%",
+    boxSizing: "border-box",
+    fontFamily: "inherit",
+  };
 
-type ZodIssue = { path: (string | number)[]; message: string };
-
-function controlFor(
-  value: unknown,
-  onChange: (v: unknown) => void,
-  disabled?: boolean,
-): ReactNode {
   if (typeof value === "boolean") {
     return (
       <input
         type="checkbox"
         checked={value}
-        disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
+        style={{ width: 16, height: 16, accentColor: "var(--boop-accent)" }}
       />
     );
   }
@@ -51,137 +68,203 @@ function controlFor(
       <input
         type="number"
         value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
+        style={inputBase}
       />
     );
   }
+  // string
   return (
     <textarea
-      value={String(value ?? "")}
-      disabled={disabled}
-      rows={4}
+      value={value == null ? "" : String(value)}
       onChange={(e) => onChange(e.target.value)}
+      style={{
+        ...inputBase,
+        minHeight: 70,
+        resize: "vertical",
+        fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
+      }}
     />
   );
 }
 
-// Generic doc editor: string → textarea, number → input, boolean → checkbox
-// per the ticket. Enum fields are rendered as selects by the screens that
-// supply an options list via the value being str, screens may swap controls —
-// the zod schema stays the single source of validation truth.
+/**
+ * ConfigForm — the BOOP-279 D5 primitive. Stacked fields, server-validates,
+ * renders per-field errors, optional reason field, optional preview pane.
+ */
 export function ConfigForm<T extends Record<string, unknown>>({
-  schema,
-  value,
-  onSave,
-  reasonRequired = false,
+  values: initialValues,
+  fields,
+  onSubmit,
+  reasonFieldName = "override_reason",
+  serverErrors = [],
+  submitLabel = "Save",
   preview,
   disabled = false,
-  serverError = null,
 }: ConfigFormProps<T>) {
-  const [doc, setDoc] = useState<Record<string, unknown>>(value);
+  const [values, setValues] = useState<T>(initialValues);
   const [reason, setReason] = useState("");
-  const [issues, setIssues] = useState<ZodIssue[]>([]);
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<ServerFieldError[]>(serverErrors);
 
-  useEffect(() => {
-    setDoc(value);
-  }, [value]);
-
-  const validate = (): T | null => {
-    const result = schema.safeParse(doc);
-    if (!result.success) {
-      setIssues(result.error.issues as ZodIssue[]);
-      return null;
-    }
-    setIssues([]);
-    return result.data;
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsed = validate();
-    if (!parsed || disabled || saving) return;
-    if (reasonRequired && !reason.trim()) return;
-    setSaving(true);
+  const handleSubmit = async () => {
+    setBusy(true);
+    setErrors([]);
     try {
-      await onSave(parsed, reasonRequired ? reason.trim() : undefined);
+      await onSubmit(values, reason.trim() || null);
+    } catch (e) {
+      // Caller is expected to throw ServerFieldError[]; surface them.
+      if (Array.isArray(e)) setErrors(e as ServerFieldError[]);
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
 
-  const issuesFor = (k: string) =>
-    issues.filter((i) => String(i.path[0]) === k);
-  const mergedError = (k: string) => {
-    const local = issuesFor(k).map((i) => i.message);
-    if (serverError && serverError.field === k) local.push(serverError.message);
-    return local;
-  };
+  const reasonUsed = reasonFieldName !== null && reasonFieldName !== undefined;
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      style={{ display: "flex", gap: "var(--boop-spacing-md)" }}
+    <div
+      style={{
+        display: preview ? "grid" : "block",
+        gridTemplateColumns: preview ? "minmax(0, 1fr) 280px" : undefined,
+        gap: preview ? "var(--boop-spacing-xl)" : undefined,
+      }}
     >
-      <div style={{ flex: 1 }}>
-        {Object.entries(doc).map(([k, v]) => {
-          const errs = mergedError(k);
+      <div
+        style={{
+          border: "1px solid var(--boop-border)",
+          borderRadius: "var(--boop-radius-md)",
+          background: "var(--boop-surface)",
+          padding: "var(--boop-spacing-lg)",
+          display: "flex",
+          flexDirection: "column",
+          gap: "var(--boop-spacing-lg)",
+        }}
+      >
+        {fields.map((f) => {
+          const err = errors.find((e) => e.field === f.key);
           return (
-            <label key={k} style={field} data-field={k}>
-              <span>{k}</span>
-              {controlFor(
-                v,
-                (nv) => setDoc((d) => ({ ...d, [k]: nv })),
-                disabled,
-              )}
-              {errs.length ? (
-                <span style={errorStyle}>
-                  {errs.map((m, i) => (
-                    <div key={i}>⚠ {m}</div>
-                  ))}
+            <label
+              key={f.key}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "var(--boop-spacing-xs)",
+              }}
+            >
+              <span
+                style={{
+                  color: "var(--boop-fg-soft)",
+                  fontSize: "var(--boop-font-size-sm)",
+                  fontWeight: 540,
+                }}
+              >
+                {f.label}
+              </span>
+              <AutoControl
+                value={values[f.key]}
+                onChange={(v) =>
+                  setValues((prev) => ({ ...prev, [f.key]: v }))
+                }
+                hasError={Boolean(err)}
+              />
+              {f.help ? (
+                <span
+                  style={{
+                    color: "var(--boop-fg-faint)",
+                    fontSize: "var(--boop-font-size-2xs)",
+                  }}
+                >
+                  {f.help}
+                </span>
+              ) : null}
+              {err ? (
+                <span
+                  style={{
+                    color: "var(--boop-blocking)",
+                    fontSize: "var(--boop-font-size-2xs)",
+                  }}
+                >
+                  ⚠ {err.message}
                 </span>
               ) : null}
             </label>
           );
         })}
-        {reasonRequired ? (
-          <label style={field}>
-            <span>Reason (required for admin overrides)</span>
-            <input
-              type="text"
+        {reasonUsed ? (
+          <label
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "var(--boop-spacing-xs)",
+            }}
+          >
+            <span
+              style={{
+                color: "var(--boop-fg-soft)",
+                fontSize: "var(--boop-font-size-sm)",
+                fontWeight: 540,
+              }}
+            >
+              Override reason
+            </span>
+            <textarea
               value={reason}
-              disabled={disabled}
               onChange={(e) => setReason(e.target.value)}
+              placeholder="Why are you overriding this value?"
+              style={{
+                background: "var(--boop-surface-3)",
+                border: "1px solid var(--boop-border)",
+                borderRadius: "var(--boop-radius-sm)",
+                color: "var(--boop-fg)",
+                padding: "6px 10px",
+                fontSize: "var(--boop-font-size-sm)",
+                minHeight: 60,
+                resize: "vertical",
+              }}
             />
-            {reasonRequired && !reason.trim() ? (
-              <span style={errorStyle}>
-                ⚠ A reason is required to submit an override.
-              </span>
-            ) : null}
           </label>
         ) : null}
-        {serverError && !mergedError(serverError.field).length ? (
-          <div style={errorStyle}>⚠ {serverError.message}</div>
-        ) : null}
-        <button
-          type="submit"
-          disabled={disabled || saving || (reasonRequired && !reason.trim())}
-        >
-          {saving ? "Saving…" : "Save"}
-        </button>
-      </div>
-      {preview ? (
         <div
           style={{
-            flex: 1,
-            borderLeft: "2px solid var(--boop-color-border)",
-            paddingLeft: "var(--boop-spacing-md)",
+            display: "flex",
+            justifyContent: "flex-end",
+            gap: "var(--boop-spacing-sm)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={disabled || busy}
+            style={{
+              background: "var(--boop-gradient-button)",
+              border: "1px solid var(--boop-accent-strong)",
+              color: "var(--boop-accent-ink)",
+              borderRadius: "var(--boop-radius)",
+              padding: "6px 14px",
+              fontSize: "var(--boop-font-size-sm)",
+              fontWeight: 550,
+              cursor: disabled || busy ? "default" : "pointer",
+              opacity: disabled || busy ? 0.6 : 1,
+              boxShadow: "var(--boop-shadow-sm), inset 0 1px rgba(255,255,255,0.14)",
+            }}
+          >
+            {submitLabel}
+          </button>
+        </div>
+      </div>
+      {preview ? (
+        <aside
+          style={{
+            borderLeft: preview ? "1px solid var(--boop-border)" : undefined,
+            paddingLeft: preview ? "var(--boop-spacing-lg)" : undefined,
+            color: "var(--boop-fg-soft)",
+            fontSize: "var(--boop-font-size-sm)",
           }}
         >
           {preview}
-        </div>
+        </aside>
       ) : null}
-    </form>
+    </div>
   );
 }

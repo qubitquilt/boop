@@ -98,7 +98,12 @@ export function DataTable<T>({
     downloadCsvFile(toCsvMatrix(matrix), csvFilename);
   };
 
-  const cell: React.CSSProperties = { padding: "6px 10px", textAlign: "left" };
+  const cell: React.CSSProperties = {
+    padding: "10px 14px",
+    textAlign: "left",
+    fontSize: "var(--boop-font-size)",
+    color: "var(--boop-fg-soft)",
+  };
   const numericCell: React.CSSProperties = { ...cell, textAlign: "right" };
 
   return (
@@ -110,89 +115,163 @@ export function DataTable<T>({
           marginBottom: "var(--boop-spacing-sm)",
         }}
       >
-        <button type="button" onClick={exportCsv}>
+        <button
+          type="button"
+          onClick={exportCsv}
+          style={{
+            background: "transparent",
+            border: "1px solid var(--boop-border-strong)",
+            color: "var(--boop-fg-soft)",
+            borderRadius: "var(--boop-radius-sm)",
+            padding: "4px 10px",
+            fontSize: "var(--boop-font-size-xs)",
+            cursor: "pointer",
+          }}
+        >
           Export CSV
         </button>
       </div>
-      <table
+      <div
         style={{
-          borderCollapse: "collapse",
-          width: "100%",
-          fontSize: "var(--boop-font-size)",
+          border: "1px solid var(--boop-border)",
+          borderRadius: "var(--boop-radius-md)",
+          background: "var(--boop-surface)",
+          overflow: "hidden",
         }}
       >
-        <thead>
-          <tr>
-            {columns.map((c) => (
-              <th
-                key={c.key}
-                onClick={() => toggleSort(c.key)}
-                style={{
-                  ...(c.align === "right" ? numericCell : cell),
-                  cursor: "pointer",
-                  borderBottom: "2px solid var(--boop-color-border)",
-                }}
-                title={`Sort by ${c.header}`}
-              >
-                {c.header} {sortKey === c.key ? (sortDir === "asc" ? "▲" : "▼") : ""}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {visible.map((row) => (
-            <tr
-              key={rowKey(row)}
-              onClick={onRowClick ? () => onRowClick(row) : undefined}
-              style={onRowClick ? { cursor: "pointer" } : undefined}
-            >
+        <table
+          style={{
+            borderCollapse: "collapse",
+            width: "100%",
+            fontSize: "var(--boop-font-size)",
+          }}
+        >
+          <thead>
+            <tr>
               {columns.map((c) => (
-                <td
+                <th
                   key={c.key}
+                  onClick={() => toggleSort(c.key)}
                   style={{
                     ...(c.align === "right" ? numericCell : cell),
-                    borderBottom: "1px solid var(--boop-color-border)",
+                    cursor: "pointer",
+                    background: "var(--boop-bg)",
+                    color: "var(--boop-fg-muted)",
+                    fontWeight: 500,
+                    fontSize: "var(--boop-font-size-2xs)",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.07em",
+                    borderBottom: "1px solid var(--boop-border)",
                   }}
+                  title={`Sort by ${c.header}`}
                 >
-                  {c.render ? c.render(row) : (cellValue(c, row) ?? "—")}
-                </td>
+                  {c.header}{" "}
+                  {sortKey === c.key ? (sortDir === "asc" ? "▲" : "▼") : ""}
+                </th>
               ))}
             </tr>
-          ))}
-          {visible.length === 0 ? (
-            <tr>
-              <td
-                colSpan={columns.length}
-                style={{
-                  ...cell,
-                  textAlign: "center",
-                  color: "var(--boop-color-muted)",
-                }}
+          </thead>
+          <tbody>
+            {visible.map((row) => (
+              <tr
+                key={rowKey(row)}
+                onClick={onRowClick ? () => onRowClick(row) : undefined}
+                style={
+                  onRowClick
+                    ? { cursor: "pointer" }
+                    : undefined
+                }
+                onMouseEnter={
+                  onRowClick
+                    ? (e) => {
+                        (e.currentTarget as HTMLElement).style.background =
+                          "var(--boop-surface-hover)";
+                      }
+                    : undefined
+                }
+                onMouseLeave={
+                  onRowClick
+                    ? (e) => {
+                        (e.currentTarget as HTMLElement).style.background =
+                          "transparent";
+                      }
+                    : undefined
+                }
               >
-                {emptyLabel}
-              </td>
-            </tr>
-          ) : null}
-        </tbody>
-      </table>
+                {columns.map((c) => (
+                  <td
+                    key={c.key}
+                    style={{
+                      ...(c.align === "right" ? numericCell : cell),
+                      borderBottom: "1px solid var(--boop-border-soft)",
+                    }}
+                  >
+                    {c.render ? c.render(row) : (cellValue(c, row) ?? "—")}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            {visible.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={columns.length}
+                  style={{
+                    ...cell,
+                    textAlign: "center",
+                    color: "var(--boop-fg-faint)",
+                    padding: "20px 14px",
+                  }}
+                >
+                  {emptyLabel}
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
       {pages > 1 ? (
         <div
           style={{
             display: "flex",
             gap: "var(--boop-spacing-sm)",
             marginTop: "var(--boop-spacing-sm)",
+            color: "var(--boop-fg-muted)",
+            fontSize: "var(--boop-font-size-xs)",
+            alignItems: "center",
           }}
         >
-          <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>
+          <button
+            type="button"
+            disabled={current === 0}
+            onClick={() => setPage(current - 1)}
+            style={{
+              background: "transparent",
+              border: "1px solid var(--boop-border-strong)",
+              color: "var(--boop-fg-soft)",
+              borderRadius: "var(--boop-radius-sm)",
+              padding: "3px 9px",
+              cursor: current === 0 ? "default" : "pointer",
+              opacity: current === 0 ? 0.4 : 1,
+            }}
+          >
             Prev
           </button>
-          <span style={{ color: "var(--boop-color-muted)" }}>
+          <span>
             Page {current + 1} of {pages}
           </span>
           <button
             type="button"
             disabled={current >= pages - 1}
             onClick={() => setPage(current + 1)}
+            style={{
+              background: "transparent",
+              border: "1px solid var(--boop-border-strong)",
+              color: "var(--boop-fg-soft)",
+              borderRadius: "var(--boop-radius-sm)",
+              padding: "3px 9px",
+              cursor: current >= pages - 1 ? "default" : "pointer",
+              opacity: current >= pages - 1 ? 0.4 : 1,
+            }}
           >
             Next
           </button>

@@ -12,13 +12,14 @@ export type SecretInputProps = {
 };
 
 const box: CSSProperties = {
-  border: "1px solid var(--boop-color-border)",
+  border: "1px solid var(--boop-border)",
   borderRadius: "var(--boop-radius)",
   padding: "var(--boop-spacing-sm)",
   display: "inline-flex",
   flexDirection: "column",
   gap: 6,
   minWidth: 280,
+  background: "var(--boop-surface-2)",
 };
 
 /** Write-only secret field: blur clears the input, typing enables replace (278e). */
@@ -62,16 +63,37 @@ export function SecretInput({
           disabled={disabled || busy}
           onChange={(e) => setValue(e.target.value)}
           onBlur={handleBlur}
-          style={{ flex: 1 }}
+          style={{
+            flex: 1,
+            background: "var(--boop-surface-3)",
+            border: "1px solid var(--boop-border)",
+            borderRadius: "var(--boop-radius-sm)",
+            color: "var(--boop-fg)",
+            padding: "5px 9px",
+            fontSize: "var(--boop-font-size-sm)",
+          }}
         />
-        <button type="button" disabled={!canReplace} onClick={handleReplace}>
+        <button
+          type="button"
+          disabled={!canReplace}
+          onClick={handleReplace}
+          style={{
+            background: "transparent",
+            border: "1px solid var(--boop-border-strong)",
+            color: canReplace ? "var(--boop-fg)" : "var(--boop-fg-faint)",
+            borderRadius: "var(--boop-radius-sm)",
+            padding: "5px 11px",
+            fontSize: "var(--boop-font-size-xs)",
+            cursor: canReplace ? "pointer" : "default",
+          }}
+        >
           Replace
         </button>
       </div>
       <div
         style={{
-          fontSize: "var(--boop-font-size-sm)",
-          color: "var(--boop-color-muted)",
+          fontSize: "var(--boop-font-size-2xs)",
+          color: "var(--boop-fg-faint)",
         }}
       >
         {fingerprint ? <div>fingerprint: {fingerprint}</div> : null}

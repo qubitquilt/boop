@@ -26,11 +26,20 @@ function isoDaysAgo(days: number): string {
 
 const chip: CSSProperties = {
   padding: "4px 10px",
-  borderRadius: 999,
-  border: "1px solid var(--boop-color-border)",
+  borderRadius: "var(--boop-radius-pill)",
+  border: "1px solid var(--boop-border)",
   cursor: "pointer",
-  background: "var(--boop-color-bg)",
-  fontSize: "var(--boop-font-size-sm)",
+  background: "var(--boop-surface)",
+  color: "var(--boop-fg-muted)",
+  fontSize: "var(--boop-font-size-xs)",
+  fontWeight: 500,
+};
+
+const chipActive: CSSProperties = {
+  ...chip,
+  background: "var(--boop-accent-soft)",
+  color: "var(--boop-accent-on-soft)",
+  borderColor: "var(--boop-accent)",
 };
 
 /** Preset range buttons + custom mode with two datetime-local inputs. Emits ISO strings (278f). */
@@ -58,16 +67,7 @@ export function TimeRangePicker({
         <button
           key={p.label}
           type="button"
-          style={{
-            ...chip,
-            ...(activeLabel === p.label
-              ? {
-                  background: "var(--boop-color-accent)",
-                  color: "#fff",
-                  borderColor: "var(--boop-color-accent)",
-                }
-              : {}),
-          }}
+          style={activeLabel === p.label ? chipActive : chip}
           onClick={() => {
             setActiveLabel(p.label);
             onChange({
@@ -81,16 +81,7 @@ export function TimeRangePicker({
       ))}
       <button
         type="button"
-        style={{
-          ...chip,
-          ...(custom
-            ? {
-                background: "var(--boop-color-accent)",
-                color: "#fff",
-                borderColor: "var(--boop-color-accent)",
-              }
-            : {}),
-        }}
+        style={custom ? chipActive : chip}
         onClick={() => setActiveLabel("custom")}
       >
         Custom
@@ -106,6 +97,14 @@ export function TimeRangePicker({
                 : value.from;
               onChange({ from, to: value.to });
             }}
+            style={{
+              background: "var(--boop-surface-3)",
+              border: "1px solid var(--boop-border)",
+              borderRadius: "var(--boop-radius-sm)",
+              color: "var(--boop-fg)",
+              padding: "3px 7px",
+              fontSize: "var(--boop-font-size-xs)",
+            }}
           />
           <input
             type="datetime-local"
@@ -115,6 +114,14 @@ export function TimeRangePicker({
                 ? new Date(e.target.value).toISOString()
                 : value.to;
               onChange({ from: value.from, to });
+            }}
+            style={{
+              background: "var(--boop-surface-3)",
+              border: "1px solid var(--boop-border)",
+              borderRadius: "var(--boop-radius-sm)",
+              color: "var(--boop-fg)",
+              padding: "3px 7px",
+              fontSize: "var(--boop-font-size-xs)",
             }}
           />
         </span>
