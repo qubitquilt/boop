@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -69,20 +70,33 @@ func (c *Client) PresignPutUpload(ctx context.Context, key string, ttl time.Dura
 // surface supports retention. Until then, the
 // implementation routes the request through minio-go's
 // lower-level signer.
+// presignPutWithRetention is the actual signer. minio-go's
+// public PresignedPutObject does not allow custom query
+// params, so this routes through Presign() WITH the
+// object-lock retention params in the signed request.
+// Canonical S3 V4 signs the full query string: browsering
+// the params in AFTER the signature (the pre-2026-10-07
+// shape) produced a signature the server re-verified
+// against a different canonical query — RustFS then
+// rejected every PUT with 403 and no artifact upload ever
+// succeeded (run boop-qubitquilt-boop-339-d36401e).
+//
+// NOTE: this is still a minimal signer: a future change
+// (BOOP-301 image signing) can replace it with the
+// canonical minio-go internal helper once the public
+// surface supports retention.
 func presignPutWithRetention(ctx context.Context, mc *minio.Client, bucket, key string, ttl time.Duration, retainUntil string) (string, error) {
-	u, err := mc.PresignedPutObject(ctx, bucket, key, ttl)
+	// Signed-params must carry the same canonicalization the
+	// S3 signer applies: pass them via Presign()'s reqParams
+	// (url.Values) rather than string-splicing query pairs.
+	u, err := mc.Presign(ctx, http.MethodPut, bucket, key, ttl, url.Values{
+		"x-amz-object-lock-mode":              []string{"COMPLIANCE"},
+		"x-amz-object-lock-retain-until-date": []string{retainUntil},
+	})
 	if err != nil {
 		return "", err
 	}
-	parsed, err := url.Parse(u.String())
-	if err != nil {
-		return "", err
-	}
-	q := parsed.Query()
-	q.Set("x-amz-object-lock-mode", "COMPLIANCE")
-	q.Set("x-amz-object-lock-retain-until-date", retainUntil)
-	parsed.RawQuery = q.Encode()
-	return parsed.String(), nil
+	return u.String(), nil
 }
 
 // PresignGetDownload returns a presigned GET URL with a

@@ -590,8 +590,7 @@ test("updateStatusChecklist: swallows GitHub errors (best-effort)", async () => 
 
 // --- postReview --------------------------------------------------------
 
-test("postReview posts summary with head-SHA marker", async () => {
-  let captured;
+test("postReview posts summary with head-SHA marker", async () => {  let captured;
   const octokit = makeFakeOctokit({
     createComment: async (args) => { captured = args; return { data: {} }; },
   });
@@ -602,6 +601,52 @@ test("postReview posts summary with head-SHA marker", async () => {
   assert.match(captured.body, /## Boop review/);
   assert.match(captured.body, /✅ \*\*Confidence: high\*\*/);
   assert.match(captured.body, /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->/);
+});
+
+test("postReview retries the summary POST on a transient 5xx (run 339 dead-egg)", async () => {
+  let attempts = 0;
+  let captured: { body: string } | undefined;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => {
+      attempts++;
+      if (attempts === 1) {
+        // GitHub dropped a 500 mid-publish (seen on run
+        // boop-qubitquilt-boop-339-d36401e).
+        throw Object.assign(new Error("POST /repos/... - 500"), { status: 500 });
+      }
+      captured = args as { body: string };
+      return { data: {} };
+    },
+  });
+  await postReview(octokit, "## TL;DR\nLooks good.", 1, "high", ctx);
+  assert.equal(attempts, 2, "first attempt 500s, second succeeds");
+  assert.ok(captured, "summary comment eventually created");
+  assert.match(captured.body, /<!-- boop-head-sha:/);
+});
+
+test("postReview does NOT retry a 4xx-shaped API error", async () => {
+  let attempts = 0;
+  const octokit = makeFakeOctokit({
+    createComment: async () => {
+      attempts++;
+      throw Object.assign(new Error("Validation Failed"), { status: 422 });
+    }
+  });
+  await assert.rejects(() => postReview(octokit, "## TL;DR\nnope", 1, "high", ctx), /Validation/);
+  assert.equal(attempts, 1, "4xx is an answer, not a hiccup");
+});
+
+test("postReview retries the summary POST on a transport failure (no status)", async () => {
+  let attempts = 0;
+  const octokit = makeFakeOctokit({
+    createComment: async (args) => {
+      attempts++;
+      if (attempts === 1) throw new TypeError("fetch failed");
+      return { data: {} };
+    },
+  });
+  await postReview(octokit, "body", 1, "high", ctx);
+  assert.equal(attempts, 2);
 });
 
 test("postReview uses re-review header when reviewNumber > 1", async () => {

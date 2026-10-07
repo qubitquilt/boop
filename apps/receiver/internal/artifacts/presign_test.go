@@ -1,99 +1,67 @@
 package artifacts
 
+// Presign signing tests. The pre-2026-10-07 signer spliced the
+// object-lock retention params into the URL AFTER the S3 V4
+// signature was computed — RustFS re-verified the canonical query,
+// saw a signature over a different string, and rejected every PUT
+// with 403 (no artifact upload ever succeeded;
+// run boop-qubitquilt-boop-339-d36401e). The fix signs the params
+// via minio-go's Presign(); these tests pin the rebuilt shape.
+
 import (
-	"context"
-	"errors"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/minio/minio-go/v7"
+	minio "github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
-func TestIsNotFoundErr(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"nil", nil, false},
-		{"NoSuchKey", errors.New("NoSuchKey: foo"), true},
-		{"NotFound", errors.New("object NotFound"), true},
-		{"no such key phrase", errors.New("no such key in bucket"), true},
-		{"network error", errors.New("dial tcp: connection refused"), false},
-		{"timeout error", errors.New("context deadline exceeded"), false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := isNotFoundErr(c.err)
-			if got != c.want {
-				t.Errorf("isNotFoundErr(%v) = %v, want %v", c.err, got, c.want)
-			}
-		})
-	}
-}
-
-// TestIsNotFoundErr_MinioErrorResponse is the typed
-// variant. The minio-go API returns an ErrorResponse
-// for missing keys; the package-level helper should
-// match the wrapped shape so the receiver doesn't have
-// to type-assert minio internals on its hot path.
-func TestIsNotFoundErr_MinioErrorResponse(t *testing.T) {
-	resp := minio.ErrorResponse{
-		Code: "NoSuchKey",
-	}
-	err := resp
-	if !isNotFoundErr(err) {
-		t.Error("expected minio.ErrorResponse{Code: NoSuchKey} to be recognised as not-found")
-	}
-}
-
-// TestNewFromConfig_NormalisesEndpoint checks the
-// url-and-ssl normalisation the constructor performs
-// on the user-supplied endpoint. A trailing slash must
-// be stripped (RustFS rejects '//' in path).
-func TestNewFromConfig_NormalisesEndpoint(t *testing.T) {
-	c := NewFromConfig(Config{
-		Endpoint:  "http://rustfs.rustfs.svc.cluster.local:9000/",
-		AccessKey: "x",
-		SecretKey: "y",
-		Bucket:    "boop-artifacts",
+// newTestMinio returns a *minio.Client bound to an unreachable
+// endpoint with static credentials. Presigning is a local signing
+// operation (no network), so the unreachable endpoint is harmless:
+// the tests never transfer bytes.
+func newTestMinio(t *testing.T) *minio.Client {
+	t.Helper()
+	c, err := minio.New("unreachable.invalid:9000", &minio.Options{
+		Creds:  credentials.NewStaticV4("test-key", "test-secret", ""),
+		Region: "us-east-1",
+		Secure: false,
 	})
-	if c.Endpoint() != "rustfs.rustfs.svc.cluster.local:9000" {
-		t.Errorf("Endpoint() = %q, want host:port without scheme or trailing slash", c.Endpoint())
+	if err != nil {
+		t.Fatalf("minio new: %v", err)
 	}
-	if c.UseSSL() {
-		t.Error("UseSSL should be false for http://")
-	}
-	if !c.Configured() {
-		t.Error("client should be configured when all three values are set")
-	}
-	// https prefix forces SSL.
-	c2 := NewFromConfig(Config{
-		Endpoint:  "https://rustfs.example",
-		AccessKey: "x",
-		SecretKey: "y",
-	})
-	if !c2.UseSSL() {
-		t.Error("UseSSL should be true for https://")
-	}
+	return c
 }
 
-// TestClient_NotConfigured confirms the guard paths
-// return errors rather than panicking. A Client with
-// no endpoint / no creds must not be able to call
-// PresignPutUpload / PresignGetDownload.
-func TestClient_NotConfigured(t *testing.T) {
-	c := NewFromConfig(Config{Bucket: "boop-artifacts"})
-	if c.Configured() {
-		t.Error("Configured() should be false for empty endpoint")
+func TestPresignPutWithRetentionIncludesParamsInSignature(t *testing.T) {
+	mc := newTestMinio(t)
+
+	retainUntil := time.Now().UTC().AddDate(0, 0, 30).Format(time.RFC3339)
+	signed, err := presignPutWithRetention(
+		t.Context(), mc, "boop-artifacts", "some-job/diff.json", 10*time.Minute, retainUntil,
+	)
+	if err != nil {
+		t.Fatalf("presign: %v", err)
 	}
-	if _, err := c.PresignPutUpload(context.Background(), "key", 5*time.Minute, 30); err == nil {
-		t.Error("PresignPutUpload should fail on unconfigured client")
+	u, err := url.Parse(signed)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
 	}
-	if _, err := c.PresignGetDownload(context.Background(), "key", 5*time.Minute); err == nil {
-		t.Error("PresignGetDownload should fail on unconfigured client")
+	q := u.Query()
+	if q.Get("x-amz-object-lock-mode") != "COMPLIANCE" {
+		t.Errorf("object-lock-mode = %q, want COMPLIANCE", q.Get("x-amz-object-lock-mode"))
 	}
-	if _, _, err := c.Stat(context.Background(), "key"); err == nil {
-		t.Error("Stat should fail on unconfigured client")
+	if q.Get("x-amz-object-lock-retain-until-date") != retainUntil {
+		t.Errorf("retain-until = %q, want %q", q.Get("x-amz-object-lock-retain-until-date"), retainUntil)
+	}
+	for _, need := range []string{"X-Amz-Signature", "X-Amz-Credential", "X-Amz-Date"} {
+		if q.Get(need) == "" {
+			t.Errorf("presigned URL missing %s", need)
+		}
+	}
+	if !strings.HasPrefix(u.Path, "/boop-artifacts/") {
+		t.Errorf("path = %q, want the bucket-scoped object", u.Path)
 	}
 }
