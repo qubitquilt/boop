@@ -366,12 +366,14 @@ spec:
             # the OpenRouter SDK with it. Without this
             # entry, every review Job fails at the sniff
             # gate with "OPENROUTER_MODEL is unset or
-            # empty" and never posts a summary. Pinned
-            # to the cluster's default model — the
-            # value is informational; per-run overrides
-            # are out of scope for QUB-106.
+            # empty" and never posts a summary. `openrouter/auto`
+            # is OpenRouter's router model: the SDK hands it the
+            # raw prompt and the router picks the back end
+            # per call; per-run overrides are out of scope for
+            # QUB-106, and the tenant config `models` document
+            # can pin a concrete model per tenant.
             - name: OPENROUTER_MODEL
-              value: minimax/minimax-m3
+              value: openrouter/auto
             # OpenRouter app identity. The receiver reads these
             # from its own env and forwards them to every runner
             # Job container as the same env vars; the runner's
