@@ -44,7 +44,7 @@ import {
   inlineKeyForComment,
   listExistingInlineKeys,
 } from "./markers.ts";
-import type { Ctx, Deps, OctokitLike, Review } from "../../types.ts";
+import type { Ctx, Deps, LogFn, OctokitLike, Review } from "../../types.ts";
 
 // ReviewArtifacts: the evidence pointers the summary comment
 // surfaces above the git-hash footer (2026-09-16 retro, action
@@ -402,28 +402,87 @@ export async function postReview(
       err: String(err instanceof Error ? err.message : err),
     });
   }
-  if (existingId) {
-    await octokit.rest.issues.updateComment({
+  // Bounded retry for TRANSIENT upstream failures: the summary
+  // comment is the run's deliverable — a single GitHub 500 (seen on
+  // run boop-qubitquilt-boop-339-d36401e: "POST /repos/…
+  // /issues/339/comments - 500") must not kill the whole staged
+  // workflow and leave the run's only visible surface a dead
+  // checklist. 3 attempts, 2s backoff; non-retryables rethrow as
+  // before. Create is idempotent under a lost 2xx (the dedup
+  // marker + findExistingSummaryCommentID sweep-up on the next
+  // re-review).
+  const post = async (): Promise<unknown> => {
+    if (existingId) {
+      return octokit.rest.issues.updateComment({
+        owner: ctx.prOwner,
+        repo: ctx.prRepo,
+        comment_id: existingId,
+        body: fullBody,
+      });
+    }
+    return octokit.rest.issues.createComment({
       owner: ctx.prOwner,
       repo: ctx.prRepo,
-      comment_id: existingId,
+      issue_number: Number(ctx.prNumber),
       body: fullBody,
     });
+  };
+  await withTransientRetry(post, deps.log, "post summary comment");
+  if (existingId) {
     deps.log?.("review", "patched existing summary comment", {
       comment_id: existingId,
       review_id: ctx.reviewId || null,
     });
-    return;
+  } else {
+    deps.log?.("review", "created summary comment", {
+      review_id: ctx.reviewId || null,
+    });
   }
-  await octokit.rest.issues.createComment({
-    owner: ctx.prOwner,
-    repo: ctx.prRepo,
-    issue_number: Number(ctx.prNumber),
-    body: fullBody,
-  });
-  deps.log?.("review", "created summary comment", {
-    review_id: ctx.reviewId || null,
-  });
+}
+
+// withTransientRetry runs fn up to 3 times, sleeping 2s between
+// attempts, re-running only on transport/5xx failures (anything
+// without a structured 4xx response — 500s, network errors DOM
+// fetch failures). Retriable keeps the "status error" contract:
+// Last error is rethrown so the caller's failure path is the same
+// as the un-retrying shape.
+// withTransientRetry runs fn up to 3 times, sleeping 2s between
+// attempts, re-running only on transport/5xx failures (anything
+// without a structured 4xx response — 500s, network errors like
+// fetch failures). The last error is rethrown so the caller's
+// failure path is the same as the un-retrying shape.
+async function withTransientRetry(
+  fn: () => Promise<unknown>,
+  log: LogFn | undefined,
+  what: string,
+): Promise<void> {
+  const max = 3;
+  const emit = (msg: string, extra?: Record<string, unknown>): void => {
+    log?.("review", msg, extra);
+  };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fn();
+      return;
+    } catch (err) {
+      // 4xx-shaped API errors are never retried: a 404/422/403 is
+      // an answer, not a hiccup (F3 discipline — does not fold an
+      // authorization failure into "try again").
+      const status = (err as { status?: unknown })?.status;
+      if (typeof status === "number" && status >= 400 && status < 500) {
+        throw err;
+      }
+      if (attempt >= max) {
+        emit(`${what}: retries exhausted`, { attempt });
+        throw err;
+      }
+      emit(`${what}: transient failure, retrying`, {
+        attempt,
+        err: String(err instanceof Error ? err.message : err),
+      });
+      await new Promise((r) => setTimeout(r, 2000 * attempt));
+    }
+  }
 }
 
 async function postInlineComment(
