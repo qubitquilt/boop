@@ -237,7 +237,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_DEFAULT_SKILL_SET_JSON` | Job template | The tenant's default skill set — replaces the classifier's pick as the dispatch panel. |
 | `BOOP_CUSTOM_SKILLS_JSON` | Job template | Tenant-authored skills (`[{name, prompt}]`); registered into the dispatch pool at boot. |
 | `OPENROUTER_API_KEY` | `boop-secrets` | LLM API key |
-| `OPENROUTER_MODEL` | Job template | Model id (e.g. `minimax/minimax-m3`). The SDK is the only invocation path; this is where the model name comes from. |
+| `OPENROUTER_MODEL` | Job template | Model id (e.g. `openrouter/auto`). The SDK is the only invocation path; this is where the model name comes from. |
 | `BOOP_STATUS_COMMENT_ID` | Job template | Status comment to PATCH (empty if none; runner falls back to posting fresh) |
 | `BOOP_REACTION_COMMENT_ID` | Job template | Comment to react on failure (usually the trigger comment) |
 | `BOOP_REVIEW_NUMBER` | Job template | 1-based index of this review; used for the `re-review #N` header |

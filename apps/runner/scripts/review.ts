@@ -218,7 +218,7 @@ function parseArgs(argv: string[]): {
 const HELP = `Usage: bun run review <PR_URL_or_owner/repo#N> [options]
 
 Options:
-  --model <id>     override the OpenRouter model (default: OPENROUTER_MODEL env or minimax/minimax-m3)
+  --model <id>     override the OpenRouter model (default: OPENROUTER_MODEL env or openrouter/auto)
   --mode <name>    clone behavior (default: local)
                      local        — script clones with \`gh auth\`; deps.cloneRepo is a no-op
                      runner-clone — runner's real cloneRepo() runs end-to-end using \`gh auth token\`
@@ -389,7 +389,7 @@ async function main() {
       const plan =
         rerunMode === "partial"
           ? await applyPartialResume({ workdir, output: outputDir }, prev, {
-              model: process.env.OPENROUTER_MODEL || "minimax/minimax-m3",
+              model: process.env.OPENROUTER_MODEL || "openrouter/auto",
               env: process.env,
             })
           : await applyResume({ workdir, output: outputDir }, prev);
@@ -575,7 +575,7 @@ async function main() {
     delete env.BOOP_GITHUB_APP_PRIVATE_KEY_PATH;
   }
   // Default the model so the runner log line shows it.
-  if (!env.OPENROUTER_MODEL) env.OPENROUTER_MODEL = "minimax/minimax-m3";
+  if (!env.OPENROUTER_MODEL) env.OPENROUTER_MODEL = "openrouter/auto";
   if (args.model) env.OPENROUTER_MODEL = args.model;
 
   // App identity defaults (mirror the chart's values.yaml). A
@@ -600,7 +600,7 @@ async function main() {
   const preflight = await collectPreflight({
     configSrc,
     env,
-    globalModel: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+    globalModel: env.OPENROUTER_MODEL || "openrouter/auto",
   });
   console.log("[review] preflight:");
   for (const line of formatPreflight(preflight)) {
@@ -649,7 +649,7 @@ async function main() {
       headSha,
       startedAt,
       finishedAt: "",
-      model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+      model: env.OPENROUTER_MODEL || "openrouter/auto",
       parseFailed: false,
       expertsCompleted: 0,
       expertsFailed: 0,
@@ -811,7 +811,7 @@ async function main() {
       finishedAt,
       durationMs:
         new Date(finishedAt).getTime() - new Date(startedAt).getTime(),
-      model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+      model: env.OPENROUTER_MODEL || "openrouter/auto",
       toolsEnabled: process.env.BOOP_TOOLS_ENABLED !== "0",
       debug,
       inlineCount: recorder.inlines.length,
@@ -926,7 +926,7 @@ async function main() {
       finishedAt,
       durationMs:
         new Date(finishedAt).getTime() - new Date(startedAt).getTime(),
-      model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+      model: env.OPENROUTER_MODEL || "openrouter/auto",
       toolsEnabled: process.env.BOOP_TOOLS_ENABLED !== "0",
       debug,
       inlineCount: recorder.inlines.length,
@@ -1011,7 +1011,7 @@ async function main() {
         headSha,
         startedAt,
         finishedAt,
-        model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+        model: env.OPENROUTER_MODEL || "openrouter/auto",
         parseFailed,
         expertsCompleted: expertCounts.expertsCompleted,
         expertsFailed: expertCounts.expertsFailed,
@@ -1031,7 +1031,7 @@ async function main() {
       headSha,
       startedAt,
       finishedAt,
-      model: env.OPENROUTER_MODEL || "minimax/minimax-m3",
+      model: env.OPENROUTER_MODEL || "openrouter/auto",
       parseFailed: false,
       expertsCompleted: expertCounts.expertsCompleted,
       expertsFailed: expertCounts.expertsFailed,

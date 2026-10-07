@@ -29,7 +29,7 @@ async function fakeConfigSrc(withAgents: string | null): Promise<string> {
   return root;
 }
 
-const GLOBAL = "minimax/minimax-m3";
+const GLOBAL = "openrouter/auto";
 
 import type { PreflightStatus } from "./status.ts";
 const keyRow = (s: PreflightStatus, name: string) => s.keys.find((k) => k.name === name);
@@ -161,7 +161,7 @@ test("formatPreflight: stable, aligned lines", async () => {
   assert.ok(lines.some((l) => l.includes("resolved models")));
   // The models section aligns site names with padEnd.
   const rowLine = lines.find((l) => l.includes("walkthrough"));
-  assert.match(rowLine ?? "", /minimax\/minimax-m3 \(default\)/);
+  assert.match(rowLine ?? "", /openrouter\/auto \(default\)/);
   assert.match(rowLine ?? "", /temp=model default/);
   await fs.rm(configSrc, { recursive: true, force: true });
 });

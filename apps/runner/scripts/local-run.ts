@@ -35,7 +35,7 @@
 // Optional:
 //   OPENROUTER_MODEL              — defaults to whatever the
 //                                   receiver would forward (set here
-//                                   to "minimax/minimax-m3")
+//                                   to "openrouter/auto")
 //   BOOP_TOOLS_ENABLED=0          — disable the agent tool set
 //                                   for a baseline run
 //
@@ -164,7 +164,7 @@ if (actualHead !== env.PR_HEAD_SHA) {
 // Default the model to whatever the deployment uses, so this
 // wrapper produces the same review shape as a K8s-driven run.
 if (!env.OPENROUTER_MODEL) {
-  env.OPENROUTER_MODEL = "minimax/minimax-m3";
+  env.OPENROUTER_MODEL = "openrouter/auto";
 }
 
 console.log("[local-run] starting");
