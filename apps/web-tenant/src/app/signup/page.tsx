@@ -75,11 +75,28 @@ const steps: React.CSSProperties = {
 };
 
 export default function SignupPage() {
+  // BOOP-BETA-1 (2026-10-07): signup is closed while the product
+  // is in a closed beta. The receiver holds the enforcement — a
+  // non-invited install is acked "ignored: signup closed" and
+  // never provisions a tenant. The page communicates the closed
+  // state; the Install link stays for invited people (the
+  // receiver is the check, not this page). Invites are added by
+  // appending a GitHub user id to BOOP_SIGNUP_ALLOWLIST in the
+  // receiver Deployment (a PR = the audit trail).
+  const closed = process.env.BOOP_SIGNUP_MODE === "closed";
   return (
     <div style={page}>
       <div style={card}>
         <strong style={{ fontSize: "1.4rem" }}>boop</strong>
-        <div style={banner}>Free while in beta — no card today. Every tier is available; billing activates later.</div>
+        {closed ? (
+          <div style={banner}>
+            Boop is in a <strong>closed beta</strong> right now — signup is
+            invite only. Have an invite? Install below and your tenant goes
+            live. If not, ping us at hello@booppr.com.
+          </div>
+        ) : (
+          <div style={banner}>Free while in beta — no card today. Every tier is available; billing activates later.</div>
+        )}
         <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Install BoopPr.</h1>
         <ol style={steps}>
           <li>Install the BoopPr GitHub App and pick your org&apos;s repos.</li>
@@ -87,7 +104,7 @@ export default function SignupPage() {
           <li>You land on your tenant dashboard, signed in with GitHub.</li>
         </ol>
         <a href="https://github.com/apps/booppr/installations/new" target="_blank" rel="noopener noreferrer" style={button}>
-          Install BoopPr on GitHub
+          {closed ? "Install with an invite" : "Install BoopPr on GitHub"}
         </a>
         <a href="/signup/done" style={ghostLink}>
           Already installed? Finish setup →

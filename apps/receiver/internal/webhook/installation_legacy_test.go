@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -60,6 +61,74 @@ func legacyHandler(t *testing.T, platformClientID, platformSecret string) (*Hand
 	h.cfg.PlatformOAuthClientID = platformClientID
 	h.cfg.PlatformOAuthClientSecret = platformSecret
 	return h, h.store
+}
+
+// Beta gate (2026-10-07): with BOOP_SIGNUP_MODE=closed, a NEW
+// installation from a sender NOT on the allowlist is acked
+// "ignored: signup closed" (2xx — no GitHub retry storm), no
+// tenant row is created. An allowlisted sender passes.
+func TestHandleLegacyInstallation_SignupClosedGate(t *testing.T) {
+	ctx := context.Background()
+	h, st := legacyHandler(t, "Iv23li-platform-client", "platform-client-secret")
+	h.cfg.SignupMode = "closed"
+	h.cfg.SignupAllowIDs = []int64{195849}
+
+	// 1. Non-invited sender → ignored ack, no tenant row.
+	w := httptest.NewRecorder()
+	h.handleLegacyInstallation(ctx, w, "closed-001", []byte(stockInstallationCreatedBody))
+	if w.Code < 200 || w.Code >= 300 {
+		t.Fatalf("status = %d, want 2xx (no retry)", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "signup closed") {
+		t.Fatalf("body = %q, want the closed-beta ack", w.Body.String())
+	}
+	if _, err := st.GetTenant(ctx, "acme"); !errors.Is(err, store.ErrUnknownTenant) {
+		t.Errorf("err = %v, want ErrUnknownTenant (no row)", err)
+	}
+
+	// 2. Invited sender → the normal provisioning path.
+	invited := strings.Replace(stockInstallationCreatedBody,
+		`"sender": {
+		"id": 4242,
+		"login": "alice"
+	}`, `"sender": {
+		"id": 195849,
+		"login": "michaelruelas"
+	}`, 1)
+	w = httptest.NewRecorder()
+	h.handleLegacyInstallation(ctx, w, "closed-002", []byte(invited))
+	if w.Code < 200 || w.Code >= 300 {
+		t.Fatalf("invited sender status = %d, want 2xx; body=%s", w.Code, w.Body.String())
+	}
+	if _, err := st.GetTenant(ctx, "acme"); err != nil {
+		t.Errorf("invited sender tenant: %v", err)
+	}
+}
+
+// The gate never re-gates an EXISTING tenant: with signup closed,
+// a `created` (re-install) for an already-onboarded account still
+// upserts normally, so the beta cutover cannot lock an invited
+// tenant mid-funnel.
+func TestHandleLegacyInstallation_ClosedGateDoesNotLockExisting(t *testing.T) {
+	ctx := context.Background()
+	h, st := legacyHandler(t, "Iv23li-platform-client", "platform-client-secret")
+	// Pre-seed the acme row (as an invited install would have).
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	h.cfg.SignupMode = "closed"
+	h.cfg.SignupAllowIDs = nil // nobody invited, acme still updates fine
+
+	w := httptest.NewRecorder()
+	h.handleLegacyInstallation(ctx, w, "closed-003", []byte(stockInstallationCreatedBody))
+	if w.Code < 200 || w.Code >= 300 {
+		t.Fatalf("status = %d, want 2xx for existing-tenant update; body=%s", w.Code, w.Body.String())
+	}
+	if _, err := st.GetTenant(ctx, "acme"); err != nil {
+		t.Errorf("existing tenant after gated update: %v", err)
+	}
 }
 
 // TestHandleLegacyInstallation_CreatesTenantWithPlatformCreds
