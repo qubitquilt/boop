@@ -136,14 +136,14 @@ test("mergeChecklist: detail updates at equal rank (gate learns kill-filter coun
 });
 
 test("applyChecklistToBody: inserts the section before the timeline marker", () => {
-  const body = "🐾 **Boop's on the case!** (review)\n\n<!-- boop-timeline -->\n- 🤝 paw-shaken in";
+  const body = "**Reviewing `abc`** (review)\n\n<!-- boop-timeline -->\n- authenticated";
   const out = applyChecklistToBody(body, allPending());
   const checklistAt = out.indexOf(CHECKLIST_START);
   const timelineAt = out.indexOf("<!-- boop-timeline -->");
   assert.ok(checklistAt >= 0);
   assert.ok(timelineAt > checklistAt);
   // The timeline content survives untouched.
-  assert.match(out, /- 🤝 paw-shaken in/);
+  assert.match(out, /- authenticated/);
 });
 
 test("applyChecklistToBody: replaces an existing section in place", () => {

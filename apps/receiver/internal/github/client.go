@@ -157,12 +157,16 @@ func (c *Client) PostIssueComment(ctx context.Context, owner, repo string, issue
 // itself #N (or "re-review #N" when N > 1).
 //
 // Must stay in lockstep with ReviewSummaryHeader and
-// apps/runner/src/review-header.mjs.
+// apps/runner/src/review-header.ts.
 //
-//	## 🐾 Boop's review
-//	## 🐾 Boop's re-review
-//	## 🐾 Boop's re-review #2
-var priorReviewHeaderRegex = regexp.MustCompile(`(?m)^##\s+🐾\s+Boop's\s+(?:re-)?review(?:\s+#\d+)?\b`)
+//	## Boop review
+//	## Boop re-review
+//	## Boop re-review #2
+//
+// The mascot-prefixed legacy shapes (🐾 Boop's review, pre
+// 2026-10-07) still match so older PRs' comment cleanup and
+// re-review numbering keep working after the copy change.
+var priorReviewHeaderRegex = regexp.MustCompile(`(?m)^##\s+(?:🐾\s+Boop's\s+|Boop\s+)(?:re-)?review(?:\s+#\d+)?\b`)
 
 // priorReviewHeadSHARegex matches the hidden SHA marker the runner
 // appends to every summary comment. Carries the full head SHA so
@@ -175,12 +179,13 @@ var priorReviewHeadSHARegex = regexp.MustCompile(`<!--\s*boop-head-sha:\s*([0-9a
 
 // ReviewSummaryHeader is the H2 the runner posts at the top of each
 // summary comment. n is 1-based; n <= 1 is the first review.
-// Keep identical to apps/runner/src/review-header.mjs.
+// Keep identical to apps/runner/src/review-header.ts.
+// Copy contract (2026-10-07): plain H2, no mascot.
 func ReviewSummaryHeader(n int) string {
 	if n <= 1 {
-		return "## 🐾 Boop's review"
+		return "## Boop review"
 	}
-	return fmt.Sprintf("## 🐾 Boop's re-review #%d", n)
+	return fmt.Sprintf("## Boop re-review #%d", n)
 }
 
 // IsBoopReviewSummary reports whether a comment body is a Boop

@@ -80,6 +80,10 @@ export type Ctx = {
   rtkDisabled: boolean;
   dashboardUrl: string | null;
   dashboardToken: string | null;
+  // Public tenant run-view URL the receiver stamps as
+  // BOOP_RUN_URL; null renders no run link (never the
+  // in-cluster dashboardUrl).
+  runUrl: string | null;
   jobName: string | null;
   parentRunId: string | null;
   openrouterModel: string | null;

@@ -510,9 +510,22 @@ function updateChecklistForStage(
 ): void {
   const updates = checklistUpdatesForStage(ctx, state, stageId);
   if (Object.keys(updates).length === 0) return;
+  // 2026-10-07: the raw `ctx` here never carried statusCommentId —
+  // the live id lives in the statusCommentSlot and only flows into
+  // ctx via deps.currentCtx(). Passing the raw object made every
+  // checklist PATCH skip with "no client or comment id", so the
+  // author watched a permanently unchecked checklist on a run that
+  // was actually fine (PR #335 run boop-qubitquilt-boop-335-c4a90f4).
+  // currentCtx()/getOctokit() are the same surfaces postStatus
+  // uses; state.octokit stays the fallback for the local-run path
+  // and for test deps that do not provide the slot-style helpers.
+  const liveOctokit =
+    (typeof deps.getOctokit === "function" && deps.getOctokit()) ||
+    state.octokit ||
+    null;
   void updateStatusChecklist(
-    ctx,
-    { octokit: state.octokit ?? null, log: deps.log, errlog: deps.errlog },
+    typeof deps.currentCtx === "function" ? deps.currentCtx() : ctx,
+    { octokit: liveOctokit, log: deps.log, errlog: deps.errlog },
     updates,
   );
 }
@@ -960,6 +973,9 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     streamsDir: localMode ? (deps.streamsDir || null) : null,
     lenses: (state.lensTelemetry || []).map((l) => l.lens).filter(Boolean),
     dashboardUrl: ctx.dashboardUrl || null,
+    // Public run link only (QUB-115): never render the in-cluster
+    // dashboard Service URL in a PR comment.
+    runUrl: ctx.runUrl || null,
   };
   await postReview(
     state.octokit,

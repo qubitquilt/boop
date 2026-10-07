@@ -350,7 +350,7 @@ test("postStatus appends to existing timeline", async () => {
   const updates = [];
   const octokit = makeFakeOctokit({
     getComment: async () => ({
-      data: { body: "header\n<!-- boop-timeline -->\n- 🥎 fetched" },
+      data: { body: "header\n<!-- boop-timeline -->\n- repo cloned" },
     }),
     updateComment: async (args) => {
       updates.push(args);
@@ -361,7 +361,7 @@ test("postStatus appends to existing timeline", async () => {
   await postStatus("review", undefined, ctx, { octokit, ...log });
   assert.equal(updates.length, 1);
   assert.ok(updates[0].body.includes("<!-- boop-timeline -->"));
-  assert.ok(updates[0].body.endsWith("- 👃 sniffing"));
+  assert.ok(updates[0].body.endsWith("— reviewing"));
 });
 
 test("postStatus prepends a fresh header + separator when no timeline yet", async () => {
@@ -371,7 +371,7 @@ test("postStatus prepends a fresh header + separator when no timeline yet", asyn
     updateComment: async (args) => { captured = args; return { data: {} }; },
   });
   await postStatus("auth", undefined, ctx, { octokit, log: () => {}, errlog: () => {} });
-  assert.ok(captured.body.startsWith("🤝 **Paw-shaken in** — authenticated with GitHub at"));
+  assert.ok(captured.body.startsWith("Authenticated with GitHub at"));
   assert.ok(captured.body.includes("<!-- boop-timeline -->"));
 });
 
@@ -462,8 +462,8 @@ test("postStatus on failed sweeps pending/in-progress checklist rows", async () 
   assert.match(captured.body, /- \[ \] ~~Requirements gate~~ — skipped \(run failed\)/);
   assert.match(captured.body, /- \[ \] ~~Pattern \+ hierarchy check~~ — skipped \(run failed\)/);
   assert.match(captured.body, /- \[ \] ~~Final summary~~ — skipped \(run failed\)/);
-  // The failure timeline entry still lands.
-  assert.match(captured.body, /- ❌ lost the bone/);
+  // The failure timeline entry still lands (timestamped).
+  assert.match(captured.body, /— failed/);
 });
 
 test("postStatus on a non-failed stage leaves the checklist rows alone", async () => {
@@ -599,7 +599,7 @@ test("postReview posts summary with head-SHA marker", async () => {
   assert.equal(captured.owner, "qubitquilt");
   assert.equal(captured.repo, "boop");
   assert.equal(captured.issue_number, 42);
-  assert.match(captured.body, /## 🐾 Boop's review/);
+  assert.match(captured.body, /## Boop review/);
   assert.match(captured.body, /✅ \*\*Confidence: high\*\*/);
   assert.match(captured.body, /<!-- boop-head-sha: 0123456789abcdef0123456789abcdef01234567 -->/);
 });
@@ -610,7 +610,7 @@ test("postReview uses re-review header when reviewNumber > 1", async () => {
     createComment: async (args) => { captured = args; return { data: {} }; },
   });
   await postReview(octokit, "body", 3, "low", ctx);
-  assert.match(captured.body, /## 🐾 Boop's re-review #3/);
+  assert.match(captured.body, /## Boop re-review #3/);
   assert.match(captured.body, /🚨/);
   assert.match(captured.body, /review #3/);
 });
@@ -1811,32 +1811,27 @@ test("writeWorkflowState swallows errors (best-effort)", async () => {
 // --- renderInitialStatusBody (QUB-99) ---------------------------------
 
 test("renderInitialStatusBody matches the receiver template", () => {
-  // The receiver's pre-QUB-99 postStatus used this exact
-  // body shape. The runner takes over creation on its first
-  // PATCH and must produce the same surface so the user
-  // experience is unchanged. The header is pinned so a
-  // future rename of the "Boop's on the case" template
-  // surfaces here (QUB-93 user-visible surface).
-  const PAW = String.fromCodePoint(0x1f43e);
+  // The header is pinned so a future rename of the status
+  // template surfaces here (QUB-93 user-visible surface).
+  // Copy contract (2026-10-07): plain, no mascot.
   const body = renderInitialStatusBody(ctx, {});
-  assert.ok(body.startsWith(PAW + " **Boop's on the case!** (review)"),
-    "initial body must start with the receiver template, got: " + body.slice(0, 60));
-  assert.match(body, /Last commit: `0123456`/);
+  assert.ok(body.startsWith("**Reviewing `0123456`** (review)"),
+    "initial body must start with the template, got: " + body.slice(0, 60));
+  assert.match(body, /Updates appear here/);
   assert.match(body, /<!-- boop-timeline -->/);
   assert.ok(!body.includes("Triggered by"));
 });
 
 test("renderInitialStatusBody renders re-review label", () => {
-  const PAW = String.fromCodePoint(0x1f43e);
   const body = renderInitialStatusBody({ ...ctx, reviewNumber: 3 }, {});
-  assert.ok(body.startsWith(PAW + " **Boop's on the case!** (re-review #3)"),
+  assert.ok(body.startsWith("**Reviewing `0123456`** (re-review #3)"),
     "re-review body must carry the (re-review #N) label");
 });
 
 test("renderInitialStatusBody appends Triggered by when sender is set", () => {
   const body = renderInitialStatusBody(ctx, { by: "alice" });
   assert.match(body, /Triggered by @alice/);
-  assert.match(body, /Last commit: `0123456`/);
+  assert.match(body, /\*\*Reviewing `0123456`\*\*/);
 });
 
 // --- ensureStatusComment (QUB-99) ------------------------------------
@@ -1867,9 +1862,8 @@ test("ensureStatusComment creates a new comment when id is null", async () => {
   // The create call carries the initial body + the triggered-by line.
   const create = octokit.calls.find((c) => c.createComment);
   assert.ok(create, "createComment was called");
-  const PAW = String.fromCodePoint(0x1f43e);
   assert.ok(
-    create.createComment.body.startsWith(PAW + " **Boop's on the case!** (review)"),
+    create.createComment.body.startsWith("**Reviewing `0123456`** (review)"),
     "createComment body must match the receiver template",
   );
   assert.match(create.createComment.body, /Triggered by @alice/);
@@ -1933,6 +1927,7 @@ test("renderArtifactsBlock: renders the bundle pointers it knows", () => {
     streamsDir: "/home/op/.boop/reviews/qubitquilt-boop/233/00917bf/output/streams/62c5815c",
     lenses: ["api-surface", "scenario-walk"],
     dashboardUrl: "https://boop.example.com",
+    runUrl: "https://app.booppr.com/t/qubitquilt/runs/boop-x",
   });
   assert.match(block, /^### Artifacts/);
   assert.match(block, /run `62c5815c-003e-4074-bcb3-1b8a82f95f63`/);
@@ -1940,7 +1935,21 @@ test("renderArtifactsBlock: renders the bundle pointers it knows", () => {
   assert.match(block, /Bundle: `\/home\/op\/\.boop/);
   assert.match(block, /findings\.json/);
   assert.match(block, /Streams: `\/home\/op\/\.boop.*<stage>\/<stage>\.summary\.md`/);
-  assert.match(block, /Dashboard: https:\/\/boop\.example\.com/);
+  assert.match(block, /Run: https:\/\/app\.booppr\.com\/t\/qubitquilt\/runs\/boop-x/);
+  // The in-cluster dashboard URL must never surface in a comment.
+  assert.ok(!block.includes("boop.example.com"), "internal dashboard URL must not render");
+});
+
+test("renderArtifactsBlock: runUrl without https renders no link (protocol gate)", () => {
+  const block = renderArtifactsBlock({ runUrl: "http://insecure.example.com/x" });
+  assert.equal(block, "");
+  const partial = renderArtifactsBlock({ runUrl: "ftp://x" });
+  assert.equal(partial, "");
+});
+
+test("renderArtifactsBlock: https-only runUrl renders the artifact block", () => {
+  const block = renderArtifactsBlock({ runUrl: "https://app.booppr.com/t/acme/runs/b-1" });
+  assert.equal(block, "### Artifacts\n\n- Run: https://app.booppr.com/t/acme/runs/b-1");
 });
 
 test("postReview: renders the artifacts block above the git-hash footer", async () => {

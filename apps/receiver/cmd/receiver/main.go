@@ -94,7 +94,11 @@ func main() {
 		WebhookSecret:   os.Getenv("WEBHOOK_SECRET"),
 		JobImage:        getenv("JOB_IMAGE", "ghcr.io/qubitquilt/boop-runner:stable"),
 		TargetNamespace: getenv("TARGET_NAMESPACE", "dev-tools"),
-		BotLogin:        os.Getenv("BOT_LOGIN"), // optional; if empty, the receiver ignores all issue_comment events with sender == self check
+		// QUB-115: the operator-facing origin for BOOP_RUN_URL
+		// (the tenant run-view link the runner renders in its
+		// summary comment). Empty = no run link in comments.
+		PublicBaseURL: os.Getenv("PUBLIC_API_URL"),
+		BotLogin:      os.Getenv("BOT_LOGIN"), // optional; if empty, the receiver ignores all issue_comment events with sender == self check
 		// BOOP-290b: the data layer is Postgres. The DSN
 		// comes from BOOP_DATABASE_URL; an empty value
 		// keeps the data-layer-disabled boot mode legal.
