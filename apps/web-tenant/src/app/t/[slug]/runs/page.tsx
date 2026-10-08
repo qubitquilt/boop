@@ -108,7 +108,11 @@ export default function TenantRunsPage(props: {
       style={{
         padding: "var(--boop-gutter)",
         maxWidth: 1280,
-        margin: "0 auto",
+        // Left-aligned, not centered: at wide viewports the
+        // sidebar already anchors the left edge, so `margin: 0 auto`
+        // pushed the runs table into the middle of the content area
+        // and left a dead gap between the nav and the first column.
+        margin: 0,
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-lg)",
