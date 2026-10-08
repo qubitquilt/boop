@@ -7,13 +7,19 @@
   },
   "scripts": {
     "dev": "turbo run dev",
+    "dev:e2e": "BOOP_ADMIN_SESSION_JWT_SECRET=e2e-admin-session-secret-do-not-use-in-prod BOOP_SESSION_JWT_SECRET=e2e-tenant-session-secret-do-not-use-in-prod BOOP_RECEIVER_URL=http://localhost:8080 BOOP_API_PROXY_URL=http://localhost:8080 turbo run dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test"
+    "test": "turbo run test",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:report": "playwright show-report"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "eslint": "^8.57.1",
+    "jose": "^6.2.12",
     "prettier": "^3.6.2",
     "turbo": "^2.5.8",
     "typescript": "^5.9.3",

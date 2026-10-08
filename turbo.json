@@ -3,11 +3,24 @@
   "tasks": {
     "dev": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      // Turbo 2 defaults to strict env mode: a task only sees the
+      // vars it declares here. Without this the console middlewares
+      // get an empty BOOP_*_JWT_SECRET, fail closed, and bounce every
+      // /t/* and gated admin route to /login — including under
+      // `pnpm dev:e2e`, which is how Playwright boots the apps.
+      "env": [
+        "BOOP_ADMIN_SESSION_JWT_SECRET",
+        "BOOP_SESSION_JWT_SECRET",
+        "BOOP_RECEIVER_URL",
+        "BOOP_API_PROXY_URL",
+        "BOOP_PORT"
+      ]
     },
     "build": {
       "dependsOn": ["^build"],
-      "outputs": [".next/**", "!.next/cache/**"]
+      "outputs": [".next/**", "!.next/cache/**"],
+      "env": ["BOOP_API_PROXY_URL", "BOOP_RECEIVER_URL"]
     },
     "lint": {},
     "typecheck": {

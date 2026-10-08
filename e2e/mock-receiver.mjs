@@ -1,0 +1,124 @@
+/**
+ * Mock receiver.
+ *
+ * Both consoles read the Go receiver two ways:
+ *
+ *   1. browser → `/api/*` same-origin rewrite → receiver
+ *   2. server-side render → `BOOP_RECEIVER_URL` + `/api/*`
+ *
+ * Playwright's page.route() only covers (1). Anything the RSC layer
+ * fetches during SSR needs a real listener, so this stands in on
+ * :8080 and answers both.
+ *
+ * Shapes mirror apps/api/openapi.yaml. If a spec starts failing after
+ * a receiver change, this fixture is stale — update it, don't loosen
+ * the assertion.
+ */
+
+import { createServer } from "node:http";
+
+const PORT = Number(process.env.MOCK_RECEIVER_PORT ?? 8080);
+
+/**
+ * Shapes are transcribed from packages/api-client/src/types.gen.ts,
+ * which is generated from apps/api/openapi.yaml. When a generated
+ * type changes, this fixture changes with it — do not paper over it
+ * by loosening the page assertions.
+ */
+const tenant = {
+  id: "acme",
+  display_name: "Acme Corp",
+  plan: "team",
+  // Required by the billing page (summary.plan_limits.priority_class).
+  plan_limits: {
+    priority_class: "boop-medium",
+    storage_quota_gb: 20,
+    daily_review_limit: 25,
+    monthly_review_limit: 500,
+  },
+  paused: false,
+  repo_count: 3,
+  created_at: "2026-01-04T09:12:00Z",
+};
+
+const ROUTES = new Map([
+  ["/api/me/tenants", { tenants: [{ id: "acme", slug: "acme", role: "admin" }] }],
+  ["/api/skills", { skills: [] }],
+
+  [`/api/tenants/acme`, tenant],
+  [`/api/tenants/acme/config`, { persona: { display_name: "Boop" } }],
+  [
+    `/api/tenants/acme/kpis`,
+    {
+      reviews_today: 7,
+      daily_review_limit: 25,
+      cost_this_month: 41.2,
+      monthly_budget_usd: 200,
+      success_rate_7d: 0.94,
+      active_members: 4,
+    },
+  ],
+  [`/api/tenants/acme/runs`, { runs: [], cursor: null }],
+  [`/api/tenants/acme/prs`, { prs: [], cursor: null }],
+  [`/api/tenants/acme/audit`, { events: [], cursor: null }],
+  [`/api/tenants/acme/repos`, { repos: [] }],
+  [`/api/tenants/acme/members`, { members: [] }],
+  [`/api/tenants/acme/secrets`, { secrets: [] }],
+  [`/api/tenants/acme/invoices`, { invoices: [] }],
+  [`/api/tenants/acme/reports`, { by_model: [], by_skill: [], by_user: [], by_repo: [] }],
+
+  [
+    "/api/admin/tenants",
+    {
+      tenants: [
+        {
+          tenant_id: "acme",
+          slug: "acme",
+          display_name: "Acme Corp",
+          plan: "team",
+          status: "active",
+          created_at: "2026-01-04T09:12:00Z",
+          review_count: 128,
+        },
+      ],
+    },
+  ],
+  ["/api/admin/metrics/kpis", { runs_today: 12, success_rate: 0.92, cost_today: 3.4, queued_jobs: 0 }],
+  ["/api/admin/metrics/series", { series: [] }],
+  ["/api/admin/audit", { events: [], cursor: null }],
+  ["/api/admin/billing", { tenants: [] }],
+  ["/api/admin/settings/flags", { flags: [] }],
+  ["/api/admin/settings/admins", { admins: [] }],
+  ["/api/admin/settings/secret-rotation", { secrets: [] }],
+  ["/api/admin/personas", { personas: [] }],
+]);
+
+const server = createServer((req, res) => {
+  const { pathname } = new URL(req.url ?? "/", "http://localhost");
+
+  // The tenant middleware's live-membership fallback hits this from
+  // inside the server, so it has to answer too.
+  const body = ROUTES.get(pathname);
+  if (body !== undefined) {
+    res.writeHead(200, {
+      "content-type": "application/json",
+      "access-control-allow-origin": "*",
+    });
+    res.end(JSON.stringify(body));
+    return;
+  }
+
+  // Unmatched GETs get a clean 404 so the page takes its own
+  // "no data" branch rather than a crash. Writes are refused: a
+  // spec that needs one should stub it explicitly.
+  const status = req.method === "GET" ? 404 : 501;
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "access-control-allow-origin": "*",
+  });
+  res.end(JSON.stringify({ error: `mock receiver: no route for ${pathname}` }));
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`mock receiver listening on http://127.0.0.1:${PORT}`);
+});

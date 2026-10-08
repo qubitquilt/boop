@@ -1,0 +1,108 @@
+name: e2e
+
+# The web surface test suite. Runs against `pnpm dev` — the same
+# command a developer uses — plus a mock receiver, so it needs no
+# cluster, no Postgres, and no GitHub OAuth.
+#
+# Triggers on the three apps, the shared UI package, and the suite
+# itself. packages/ui changes are the ones that break the most here:
+# every surface reads its tokens and primitives from there.
+#
+# Runs on boop-runner-set like every other workflow in this repo.
+# That runner is a k8s pod on arm64 with an ubuntu base and git only,
+# so this job has to install everything Playwright needs — see the
+# steps below. Both facts are known-good: Playwright ships linux-arm64
+# Chromium, and the sudo apt-get pattern is copied from api-drift.yaml,
+# which already installs make on the same runner.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/web-site/**'
+      - 'apps/web-admin/**'
+      - 'apps/web-tenant/**'
+      - 'packages/ui/**'
+      - 'e2e/**'
+      - 'playwright.config.ts'
+      - 'turbo.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/e2e.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/web-site/**'
+      - 'apps/web-admin/**'
+      - 'apps/web-tenant/**'
+      - 'packages/ui/**'
+      - 'e2e/**'
+      - 'playwright.config.ts'
+      - 'turbo.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/e2e.yaml'
+
+# Never let a stuck browser or dev server hold a runner slot.
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  playwright:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: boop-runner-set
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /tmp/ms-playwright
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 12.5.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The runner pod is arm64 ubuntu with git and nothing else.
+      # Chromium needs ~40 shared libraries that are not in the base
+      # image, and `playwright install-deps` is the supported way to
+      # get them. Same sudo apt-get shape api-drift.yaml uses for make.
+      - name: Install Chromium system dependencies
+        run: pnpm exec playwright install-deps chromium
+
+      # ~90MB of browser. Without this cache every run re-downloads it
+      # on the pod, which dominates the job's wall clock.
+      - name: Cache Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /tmp/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ms-playwright-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install Chromium
+        run: pnpm exec playwright install chromium
+
+      # Playwright boots the apps itself (webServer in the config),
+      # so nothing is started here — starting them again would put two
+      # dev servers on the same ports.
+      - name: Run e2e suite
+        run: pnpm test:e2e
+
+      # Same reason api-drift.yaml documents: the runner pods do not
+      # ship the GitHub CLI, so gh is not an option for surfacing
+      # failures. The HTML report lands as an artifact instead.
+      - name: Upload the Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

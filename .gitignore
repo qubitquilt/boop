@@ -47,6 +47,12 @@ apps/runner/diff/
 
 .turbo/cache/
 
+# Playwright e2e (see playwright.config.ts + e2e/)
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
 
 
 # Go (apps/receiver)
@@ -69,3 +75,4 @@ apps/cli/*.test
 *.dump
 .worktrees/
 .openchamber/
+test-results
