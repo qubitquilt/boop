@@ -1,8 +1,8 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AppShell, type AppShellSection } from "@boop/ui";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 // The admin AppShell. Renders the 234px sidebar + the main pane.
 // The active nav key is derived from the current path so the
@@ -103,23 +103,35 @@ function NavIcon({ name }: { name: "tenants" | "metrics" | "audit" | "billing" |
   }
 }
 
-function buildItems() {
-  return PRIMARY.map((p) => ({
-    key: p.key,
-    label: p.label,
-    icon: <NavIcon name={p.key as "tenants" | "metrics" | "audit" | "billing"} />,
-    onClick: () => {
-      if (typeof window !== "undefined") window.location.href = p.href;
-    },
-  }));
+// AppShell renders href as a real anchor; the onClick preventDefaults
+// and hands the hop to the Next router so nav is client-side (no
+// full reload). Middle-click / cmd-click still work — the browser
+// does the whole document load on the new-tab path.
+function spaNav(router: ReturnType<typeof useRouter>) {
+  return (href: string) => (e: MouseEvent) => {
+    e.preventDefault();
+    router.push(href);
+  };
 }
 
-function buildSections() {
-  return SECTIONS.map((s) => ({
+export function AdminShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname() ?? "/";
+  const router = useRouter();
+  const activeKey = activeKeyFor(pathname);
+  const navigate = spaNav(router);
+  const items = PRIMARY.map((p) => ({
+    key: p.key,
+    label: p.label,
+    href: p.href,
+    icon: <NavIcon name={p.key as "tenants" | "metrics" | "audit" | "billing"} />,
+    onClick: navigate(p.href),
+  }));
+  const sections = SECTIONS.map((s) => ({
     label: s.label,
     items: s.items.map((it) => ({
       key: it.key,
       label: it.label,
+      href: it.href,
       icon: (
         <NavIcon
           name={
@@ -131,18 +143,9 @@ function buildSections() {
           }
         />
       ),
-      onClick: () => {
-        if (typeof window !== "undefined") window.location.href = it.href;
-      },
+      onClick: navigate(it.href),
     })),
   }));
-}
-
-export function AdminShell({ children }: { children: ReactNode }) {
-  const pathname = usePathname() ?? "/";
-  const activeKey = activeKeyFor(pathname);
-  const items = buildItems();
-  const sections = buildSections();
 
   return (
     <AppShell
