@@ -58,14 +58,36 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: 12.5.1
-
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          cache: pnpm
+
+      # pnpm comes from corepack, not pnpm/action-setup. This repo's
+      # action allowlist permits actions/*, docker/*,
+      # suzuki-shunsuke/pinact-action@*, Marketplace-verified actions,
+      # and qubitquilt's own — pnpm/action-setup is none of those and
+      # the run is rejected. Corepack ships inside Node 22 and honours
+      # the packageManager field in package.json, so the version stays
+      # pinned to 12.5.1 without a third-party action. Same three
+      # lines the web Dockerfiles already run.
+      - name: Enable pnpm via corepack
+        run: corepack enable
+
+      # setup-node's own `cache: pnpm` shells out to `pnpm store path`,
+      # which does not exist until corepack is enabled — and corepack
+      # needs the Node that setup-node installs. Chicken and egg, so
+      # cache the store here instead, keyed on the lockfile.
+      - name: Resolve the pnpm store path
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pnpm store
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
