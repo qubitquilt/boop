@@ -15,9 +15,24 @@
 name: api-spec-drift
 
 on:
+  # Path-filtered: this workflow only ever reads apps/api/openapi.yaml,
+  # the generated Go types on the receiver, and packages/api-client.
+  # A change anywhere else (a web-tenant style tweak, k8s manifests,
+  # docs) cannot drift the OpenAPI codegen output, so it used to run
+  # on every push and PR for nothing.
   pull_request:
+    paths:
+      - 'apps/api/**'
+      - 'apps/receiver/internal/api/**'
+      - 'packages/api-client/**'
+      - '.github/workflows/api-drift.yaml'
   push:
     branches: [main]
+    paths:
+      - 'apps/api/**'
+      - 'apps/receiver/internal/api/**'
+      - 'packages/api-client/**'
+      - '.github/workflows/api-drift.yaml'
 
 permissions:
   contents: read

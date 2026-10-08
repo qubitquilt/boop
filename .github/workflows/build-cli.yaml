@@ -1,23 +1,29 @@
 name: build-cli
 
+# Allow-list, not the deny-list this used to carry. `paths-ignore`
+# fired on anything the repo contains that is not receiver / runner /
+# k8s / docs — including web-tenant and web-admin changes that
+# cannot affect the CLI. `tags:` stays on the push event: a release
+# tag must build the CLI regardless of which files it touches.
 on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore:
-      - 'apps/k8s/**'
-      - 'apps/receiver/**'
-      - 'apps/runner/**'
-      - '.github/workflows/sync-image-digests.yaml'
-      - 'docs/**'
+    paths:
+      # The CLI is a self-contained Go module: its own go.mod/go.sum,
+      # and a Dockerfile whose build context is apps/cli. It reads the
+      # OpenAPI spec (apps/api) for its client types, and nothing else
+      # outside apps/cli. There is no root go.mod — Go modules are
+      # per-app — so the workspace graph does not gate this build.
+      - 'apps/cli/**'
+      - 'apps/api/**'
+      - '.github/workflows/build-cli.yaml'
   pull_request:
     branches: [main]
-    paths-ignore:
-      - 'apps/k8s/**'
-      - 'apps/receiver/**'
-      - 'apps/runner/**'
-      - '.github/workflows/sync-image-digests.yaml'
-      - 'docs/**'
+    paths:
+      - 'apps/cli/**'
+      - 'apps/api/**'
+      - '.github/workflows/build-cli.yaml'
 
 env:
   IMAGE: ghcr.io/qubitquilt/boop-cli
