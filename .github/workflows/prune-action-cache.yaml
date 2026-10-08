@@ -1,0 +1,201 @@
+# Nightly Actions-cache prune. Keeps the repo under the 10 GB
+# Actions cache cap without touching layers the builds still hit.
+#
+# Why this exists: the buildx kubernetes driver (`type=gha,mode=max`)
+# exports the full layer graph, and buildkit keys layers by *chain
+# ID* (content + parent chain). Every `FROM ubuntu:24.04` rebuild
+# can shift the base digest or an apt package version, which
+# changes the chain ID of everything downstream — so the same ~845 MB
+# toolchains layer of boop-runner is re-exported under a new key on
+# each rebuild. Four such duplicates filled 3.3 GB in one day
+# (2026-10-07). Per-branch exports are already fixed
+# (`<image>-main` scope, no PR exports), but this churn remains.
+#
+# Two rules, both conservative:
+#   1. Age: any cache on a `refs/pull/*` ref, or not accessed in
+#      MAX_AGE_DAYS, is dead — PR caches cannot be restored and
+#      nothing rebuilt in two weeks is coming back soon.
+#   2. Dedupe: buildkit blobs of near-identical size are almost
+#      always chain-ID duplicates of one layer. Keep the KEEP_PER_SIZE
+#      most recently accessed per size bucket; delete the rest. The
+#      newest copies are the ones live builds actually restore.
+#
+# The prune is a no-op unless total usage exceeds USAGE_THRESHOLD_GIB
+# (6 of 10 GiB), so a quiet week costs one API list and nothing else.
+# It is safe to run while builds are in flight: a deleted cache
+# only costs the next build a cache miss, it cannot fail it.
+
+name: prune-action-cache
+
+on:
+  schedule:
+    # 03:30 UTC daily — after the 02:00 rebuild-runner-nightly, so
+    # we never prune mid-rebuild.
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write # delete caches
+  contents: read
+
+concurrency:
+  group: prune-action-cache
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: boop-runner-set
+    steps:
+      # The boop-runner-set pods do not ship the GitHub CLI (hosted
+      # runners pre-install it). Download the pinned release,
+      # sha256-verify, unpack, add to PATH. Same block as
+      # sync-image-digests / rebuild-runner-nightly.
+      - name: Install gh CLI
+        env:
+          GH_VERSION: 2.102.0
+          GH_SHA256_ARM64: 7862c86c72f43df3a2d93ddde6f473285b4e2af61b494849846827e513ef6484
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/gh
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_arm64.tar.gz" \
+            -o /tmp/gh.tar.gz
+          echo "${GH_SHA256_ARM64}  /tmp/gh.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gh.tar.gz -C /tmp/gh --strip-components=1
+          /tmp/gh/bin/gh --version
+          echo "/tmp/gh/bin" >> "${GITHUB_PATH}"
+
+      - name: Prune caches over the threshold
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          # Free only when usage exceeds this. 6 of 10 GiB leaves
+          # headroom for a couple of rebuilds before the next run.
+          USAGE_THRESHOLD_GIB: '6'
+          # Caches not accessed in this long are dead weight.
+          MAX_AGE_DAYS: '14'
+          # Per size cluster, how many copies to keep. 2 covers
+          # "the current layer + the one the previous build used".
+          KEEP_PER_SIZE: '2'
+          # Dedupe tolerance for "same layer, new chain ID". The
+          # copies are not byte-identical: build-time metadata
+          # (apt databases, the rtk trust store) shifts the size
+          # by a couple of KB on an 886 MB layer. Absolute floor
+          # for small layers, relative floor for large ones.
+          DEDUPE_MIN_SIZE: '104857600'
+          DEDUPE_TOLERANCE_BYTES: '1048576'
+          DEDUPE_TOLERANCE_RATIO: '0.001'
+          # Never delete more than this share of current usage in
+          # one run, so a miscalibrated rule degrades into a partial
+          # prune instead of emptying the cache.
+          MAX_DELETE_SHARE: '0.4'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, datetime
+
+          repo = os.environ["GH_REPO"]
+          threshold = int(os.environ["USAGE_THRESHOLD_GIB"]) * 2**30
+          max_age = datetime.timedelta(days=int(os.environ["MAX_AGE_DAYS"]))
+          keep_per_size = int(os.environ["KEEP_PER_SIZE"])
+          dedupe_min = int(os.environ["DEDUPE_MIN_SIZE"])
+          tol_abs = int(os.environ["DEDUPE_TOLERANCE_BYTES"])
+          tol_ratio = float(os.environ["DEDUPE_TOLERANCE_RATIO"])
+          max_delete_share = float(os.environ["MAX_DELETE_SHARE"])
+
+          def gh(*args):
+              return subprocess.run(
+                  ["gh", *args], capture_output=True, text=True, check=True
+              ).stdout
+
+          def parse_ts(s):
+              # gh returns e.g. 2026-10-08T08:15:04.21037Z —
+              # fromisoformat on <3.11 rejects 5-digit fractions.
+              m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.(\d+)Z", s)
+              return datetime.datetime.fromisoformat(
+                  f"{m.group(1)}.{(m.group(2) + '000000')[:6]}+00:00"
+              )
+
+          usage = json.loads(gh("api", f"repos/{repo}/actions/cache/usage"))
+          total = usage["active_caches_size_in_bytes"]
+          gib = total / 2**30
+          print(f"usage: {gib:.2f} GiB in {usage['active_caches_count']} caches")
+          if total < threshold:
+              print(f"under threshold ({gib:.2f} < {threshold/2**30:.0f} GiB); nothing to do")
+              raise SystemExit(0)
+
+          raw = gh("api", "--paginate", f"repos/{repo}/actions/caches?per_page=100")
+          # --paginate emits one JSON array per page; concatenate them.
+          caches = []
+          decoder = json.JSONDecoder()
+          idx = 0
+          while idx < len(raw):
+              obj, end = decoder.raw_decode(raw, idx)
+              caches.extend(obj["actions_caches"])
+              idx = end
+
+          now = datetime.datetime.now(datetime.timezone.utc)
+          victims, reasons = set(), {}
+
+          def mark(cache, reason):
+              victims.add(cache["id"])
+              reasons[cache["id"]] = reason
+
+          for cache in caches:
+              if cache["ref"].startswith("refs/pull/"):
+                  mark(cache, "PR ref (unrestorable)")
+              elif now - parse_ts(cache["last_accessed_at"]) > max_age:
+                  mark(cache, f"unused for >{max_age.days}d")
+
+          # Dedupe survivors: cluster large buildkit blobs whose sizes
+          # are within tolerance (a chain-ID re-key of one layer), then
+          # keep only the KEEP_PER_SIZE most recently accessed per
+          # cluster. Small blobs are excluded: they are cheap, and the
+          # many near-equal small layers are genuinely distinct.
+          survivors = [c for c in caches if c["id"] not in victims]
+          large = sorted(
+              (
+                  c
+                  for c in survivors
+                  if c["key"].startswith("buildkit-blob-")
+                  and c["size_in_bytes"] >= dedupe_min
+              ),
+              key=lambda c: c["size_in_bytes"],
+          )
+          cluster = []
+          for cache in large:
+              if cluster:
+                  biggest = cluster[-1]["size_in_bytes"]
+                  tol = max(tol_abs, int(biggest * tol_ratio))
+                  if cache["size_in_bytes"] - biggest > tol:
+                      # cluster closed: apply the rule to it
+                      cluster.sort(
+                          key=lambda c: parse_ts(c["last_accessed_at"]), reverse=True
+                      )
+                      for stale in cluster[keep_per_size:]:
+                          mark(stale, f"duplicate of {len(cluster)} near-identical layers")
+                      cluster = []
+              cluster.append(cache)
+          if cluster:
+              cluster.sort(key=lambda c: parse_ts(c["last_accessed_at"]), reverse=True)
+              for stale in cluster[keep_per_size:]:
+                  mark(stale, f"duplicate of {len(cluster)} near-identical layers")
+
+          # Safety cap: never free more than MAX_DELETE_SHARE of
+          # current usage in one run.
+          budget = int(total * max_delete_share)
+          freed = 0
+          for cache in caches:
+              if cache["id"] not in victims:
+                  continue
+              if freed + cache["size_in_bytes"] > budget:
+                  del victims[cache["id"]]
+                  continue
+              freed += cache["size_in_bytes"]
+          print(f"deleting {len(victims)} caches, {freed/2**30:.2f} GiB "
+                f"(budget {budget/2**30:.2f} GiB)")
+          for cache in caches:
+              if cache["id"] in victims:
+                  gh("api", "-X", "DELETE", f"repos/{repo}/actions/caches/{cache['id']}")
+                  print(f"  {cache['size_in_bytes']/2**20:6.0f} MB  {reasons[cache['id']]}  {cache['key'][:60]}")
+          print(f"done; freed {freed/2**30:.2f} GiB")
+          PY
