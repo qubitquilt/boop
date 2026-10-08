@@ -68,3 +68,4 @@ apps/cli/*.test
 *.db-journal
 *.dump
 .worktrees/
+.openchamber/

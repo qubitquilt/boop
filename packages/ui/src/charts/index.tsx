@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 /**
  * BOOP-285 D2: zero-dep SVG chart primitives (extends the
@@ -15,16 +15,10 @@ import type { CSSProperties } from "react";
  * bucket query param does the work, not the chart).
  */
 
-const surface: CSSProperties = {
-  width: "100%",
-  height: "auto",
-  display: "block",
-};
-
 const captionStyle: CSSProperties = {
-  fontSize: "var(--boop-font-size-xs, 0.75rem)",
-  color: "var(--boop-color-fg-muted, #666)",
-  margin: "0.25rem 0 0",
+  fontSize: "var(--boop-font-size-2xs)",
+  color: "var(--boop-fg-muted)",
+  margin: "var(--boop-spacing-xs) 0 0",
 };
 
 export type TimeSeriesPoint = { ts: string; value: number };
@@ -39,7 +33,12 @@ export type TimeSeriesChartProps = {
 };
 
 /** TimeSeriesChart renders one series over time (line or area). */
-export function TimeSeriesChart({ label, points, variant = "area", formatValue }: TimeSeriesChartProps) {
+export function TimeSeriesChart({
+  label,
+  points,
+  variant = "area",
+  formatValue,
+}: TimeSeriesChartProps): ReactNode {
   if (points.length === 0) {
     return <p style={captionStyle}>{label}: no data in range</p>;
   }
@@ -62,9 +61,25 @@ export function TimeSeriesChart({ label, points, variant = "area", formatValue }
   const fmt = formatValue ?? ((v: number) => String(v));
   return (
     <figure style={{ margin: 0 }}>
-      <svg viewBox={`0 0 ${W} ${H}`} style={surface} role="img" aria-label={label}>
-        {variant === "area" ? <polygon points={area} fill="var(--boop-color-fg, #111)" opacity={0.12} /> : null}
-        <polyline points={line} fill="none" stroke="var(--boop-color-fg, #111)" strokeWidth={1.5} />
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        style={{ width: "100%", height: "auto", display: "block" }}
+        role="img"
+        aria-label={label}
+      >
+        {variant === "area" ? (
+          <polygon
+            points={area}
+            fill="var(--boop-accent)"
+            opacity={0.18}
+          />
+        ) : null}
+        <polyline
+          points={line}
+          fill="none"
+          stroke="var(--boop-accent)"
+          strokeWidth={1.5}
+        />
       </svg>
       <figcaption style={captionStyle}>
         {label} — max {fmt(max)} · {first.slice(0, 10)} → {last.slice(0, 10)}
@@ -82,7 +97,11 @@ export type BarSeriesChartProps = {
 };
 
 /** BarSeriesChart renders one horizontal bar per dimension bucket. */
-export function BarSeriesChart({ label, entries, formatValue }: BarSeriesChartProps) {
+export function BarSeriesChart({
+  label,
+  entries,
+  formatValue,
+}: BarSeriesChartProps): ReactNode {
   if (entries.length === 0) {
     return <p style={captionStyle}>{label}: no data in range</p>;
   }
@@ -97,10 +116,10 @@ export function BarSeriesChart({ label, entries, formatValue }: BarSeriesChartPr
             <tr key={e.label}>
               <td
                 style={{
-                  fontSize: "var(--boop-font-size-xs, 0.75rem)",
+                  fontSize: "var(--boop-font-size-2xs)",
                   padding: "0.15rem 0.5rem 0.15rem 0",
                   whiteSpace: "nowrap",
-                  color: "var(--boop-color-fg-muted, #666)",
+                  color: "var(--boop-fg-muted)",
                 }}
               >
                 {e.label}
@@ -109,15 +128,22 @@ export function BarSeriesChart({ label, entries, formatValue }: BarSeriesChartPr
                 <div
                   style={{
                     height: 10,
-                    borderRadius: "var(--boop-radius-sm, 3px)",
-                    background: "var(--boop-color-fg, #111)",
-                    opacity: 0.75,
+                    borderRadius: "var(--boop-radius-xs)",
+                    background: "var(--boop-gradient-bar)",
+                    opacity: 0.85,
                     width: `${Math.max((e.value / span) * 100, 1)}%`,
                   }}
                   title={`${e.label}: ${fmt(e.value)}`}
                 />
               </td>
-              <td style={{ fontSize: "var(--boop-font-size-xs, 0.75rem)", paddingLeft: "0.5rem", textAlign: "right" }}>
+              <td
+                style={{
+                  fontSize: "var(--boop-font-size-2xs)",
+                  paddingLeft: "var(--boop-spacing-sm)",
+                  textAlign: "right",
+                  color: "var(--boop-fg-soft)",
+                }}
+              >
                 {fmt(e.value)}
               </td>
             </tr>
@@ -139,10 +165,22 @@ export type DonutChartProps = {
   formatValue?: (v: number) => string;
 };
 
-const donutPalette = ["#111", "#666", "#999", "#bbb", "#ddd"];
+// Three tier colors + two greys. Falls back to greys when the dimension
+// doesn't map to blocking/followup/optional (e.g. by-model breakdown).
+const donutPalette = [
+  "var(--boop-blocking)",
+  "var(--boop-followup)",
+  "var(--boop-optional)",
+  "var(--boop-fg-faint)",
+  "var(--boop-border-strong)",
+];
 
 /** DonutChart renders shares of a whole (SVG arcs, no deps). */
-export function DonutChart({ label, entries, formatValue }: DonutChartProps) {
+export function DonutChart({
+  label,
+  entries,
+  formatValue,
+}: DonutChartProps): ReactNode {
   const total = entries.reduce((acc, e) => acc + e.value, 0);
   if (entries.length === 0 || total <= 0) {
     return <p style={captionStyle}>{label}: no data in range</p>;
@@ -166,8 +204,21 @@ export function DonutChart({ label, entries, formatValue }: DonutChartProps) {
     return seg;
   });
   return (
-    <figure style={{ margin: 0, display: "flex", gap: "1rem", alignItems: "center" }}>
-      <svg viewBox="0 0 100 100" width={100} height={100} role="img" aria-label={label}>
+    <figure
+      style={{
+        margin: 0,
+        display: "flex",
+        gap: "var(--boop-spacing-lg)",
+        alignItems: "center",
+      }}
+    >
+      <svg
+        viewBox="0 0 100 100"
+        width={100}
+        height={100}
+        role="img"
+        aria-label={label}
+      >
         {segments.map((s) => (
           <circle
             key={s.label}
@@ -183,9 +234,25 @@ export function DonutChart({ label, entries, formatValue }: DonutChartProps) {
         ))}
       </svg>
       <figcaption style={captionStyle}>
-        <strong style={{ display: "block", color: "var(--boop-color-fg, #111)" }}>{label}</strong>
+        <strong
+          style={{
+            display: "block",
+            color: "var(--boop-fg)",
+            fontSize: "var(--boop-font-size-md)",
+            fontWeight: 540,
+          }}
+        >
+          {label}
+        </strong>
         {segments.map((s) => (
-          <span key={s.label} style={{ display: "block" }}>
+          <span
+            key={s.label}
+            style={{
+              display: "block",
+              color: "var(--boop-fg-muted)",
+              fontSize: "var(--boop-font-size-2xs)",
+            }}
+          >
             {s.label}: {fmt(s.value)} ({Math.round(s.frac * 100)}%)
           </span>
         ))}

@@ -7,35 +7,47 @@ export type RunStatusBadgeProps = {
   status: RunStatus | "canceled";
 };
 
-// Defined once per BOOP-278 278b: fixed color + glyph pair per state.
+// BOOP-278 278b: fixed color + glyph pair per state. Dot-first to match
+// the prototype's status-dot pattern; the word trails it. The running
+// state pulses the dot.
 const states: Record<
   RunStatusBadgeProps["status"],
-  { fg: string; bg: string; glyph: string }
+  { fg: string; bg: string; border: string; glyph: string; label: string }
 > = {
   pending: {
     fg: "var(--boop-status-pending-fg)",
-    bg: "var(--boop-status-pending-bg)",
-    glyph: "⏳",
+    bg: "transparent",
+    border: "var(--boop-border)",
+    glyph: "○",
+    label: "Pending",
   },
   running: {
     fg: "var(--boop-status-running-fg)",
-    bg: "var(--boop-status-running-bg)",
+    bg: "transparent",
+    border: "var(--boop-info)",
     glyph: "●",
+    label: "Running",
   },
   succeeded: {
     fg: "var(--boop-status-succeeded-fg)",
-    bg: "var(--boop-status-succeeded-bg)",
+    bg: "transparent",
+    border: "var(--boop-optional-border)",
     glyph: "✓",
+    label: "Succeeded",
   },
   failed: {
     fg: "var(--boop-status-failed-fg)",
-    bg: "var(--boop-status-failed-bg)",
+    bg: "transparent",
+    border: "var(--boop-blocking-border)",
     glyph: "✕",
+    label: "Failed",
   },
   canceled: {
     fg: "var(--boop-status-canceled-fg)",
-    bg: "var(--boop-status-canceled-bg)",
+    bg: "transparent",
+    border: "var(--boop-status-canceled-bg)",
     glyph: "—",
+    label: "Canceled",
   },
 };
 
@@ -48,12 +60,14 @@ export function RunStatusBadge({ status }: RunStatusBadgeProps) {
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        padding: "2px 8px",
-        borderRadius: 999,
-        fontSize: "var(--boop-font-size-sm)",
+        padding: "1px 7px",
+        borderRadius: "var(--boop-radius-sm)",
+        border: `1px solid ${s.border}`,
+        fontSize: "var(--boop-font-size-xs)",
+        fontWeight: 550,
         color: s.fg,
         background: s.bg,
-        fontWeight: 500,
+        whiteSpace: "nowrap",
       }}
     >
       <span
@@ -66,7 +80,7 @@ export function RunStatusBadge({ status }: RunStatusBadgeProps) {
       >
         {s.glyph}
       </span>
-      {status}
+      {s.label}
     </span>
   );
 }

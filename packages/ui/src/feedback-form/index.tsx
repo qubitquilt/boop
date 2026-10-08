@@ -1,174 +1,289 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
-import type { components } from "@boop/api-client";
-import { z } from "zod";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
-type FeedbackRequest = components["schemas"]["FeedbackRequest"];
+/**
+ * FeedbackForm — the run-feedback primitive (BOOP-278 278h).
+ *
+ * The shape of the finding rows and the submit payload is
+ * deliberately generic so the package stays free of api-client
+ * coupling; the caller is expected to map. The form takes
+ * `findings` as a list of `{ pk, title, path? }` and on submit
+ * emits the api-client's `FeedbackRequest` shape
+ * (`{ rating, category, comment, finding_pks }`).
+ *
+ * Card: rating (5 dots, fills in --boop-accent), category
+ * select, comment textarea, finding multi-select. Submit
+ * posts; the new row appears in the list above without a
+ * page reload.
+ */
+
+const CATEGORIES = [
+  "wrong",
+  "noisy",
+  "missed",
+  "outdated",
+  "other",
+] as const;
+type Category = (typeof CATEGORIES)[number];
+
+const CATEGORY_LABEL: Record<Category, string> = {
+  wrong: "Wrong",
+  noisy: "Noisy",
+  missed: "Missed",
+  outdated: "Outdated",
+  other: "Other",
+};
 
 export type FeedbackFinding = {
-  pk: number;
-  path: string;
+  /** Stable id (used as the multi-select key). The caller maps to finding_pks on submit. */
+  pk: number | string;
+  title?: string;
+  path?: string;
   line?: number;
-  title: string;
+};
+
+export type FeedbackPayload = {
+  rating: number;
+  category: Category;
+  comment?: string;
+  /** Picked finding pks — the caller is responsible for any final shape conversion. */
+  finding_pks?: Array<number | string>;
 };
 
 export type FeedbackFormProps = {
-  /** Multi-select source rows for finding_pks. */
   findings?: FeedbackFinding[];
-  onSubmit(payload: FeedbackRequest): Promise<void>;
+  onSubmit(payload: FeedbackPayload): Promise<void> | void;
   disabled?: boolean;
 };
 
-const CATEGORIES = ["wrong", "noisy", "missed", "outdated", "other"] as const;
-
-const schema = z.object({
-  rating: z.number().int().min(1).max(5),
-  category: z.enum(CATEGORIES),
-  comment: z.string().optional(),
-  finding_pks: z.array(z.number()).optional(),
-});
-
-const field: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: 4,
-  marginBottom: 12,
-};
-const errorStyle: CSSProperties = {
-  color: "var(--boop-status-failed-fg)",
+const inputBase: CSSProperties = {
+  background: "var(--boop-surface-3)",
+  border: "1px solid var(--boop-border)",
+  borderRadius: "var(--boop-radius-sm)",
+  color: "var(--boop-fg)",
+  padding: "6px 10px",
   fontSize: "var(--boop-font-size-sm)",
+  width: "100%",
+  boxSizing: "border-box",
+  fontFamily: "inherit",
 };
 
-/** Run feedback form: rating 1–5, category enum, comment + finding multi-select, zod-validated client-side (278h). */
 export function FeedbackForm({
-  findings,
+  findings = [],
   onSubmit,
   disabled = false,
-}: FeedbackFormProps) {
-  const [rating, setRating] = useState<number | null>(null);
-  const [category, setCategory] = useState<string>("");
+}: FeedbackFormProps): ReactNode {
+  const [rating, setRating] = useState(0);
+  const [category, setCategory] = useState<Category>("wrong");
   const [comment, setComment] = useState("");
-  const [picked, setPicked] = useState<number[]>([]);
-  const [errors, setErrors] = useState<string[]>([]);
-  const [submitted, setSubmitted] = useState(false);
+  const [picked, setPicked] = useState<Set<number | string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (disabled || busy) return;
-    const parsed = schema.safeParse({
-      rating,
-      category: category || undefined,
-      comment: comment || undefined,
-      finding_pks: picked.length ? picked : undefined,
+  const togglePick = (pk: number | string) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(pk)) next.delete(pk);
+      else next.add(pk);
+      return next;
     });
-    if (!parsed.success) {
-      setErrors(
-        parsed.error.issues.map((i) => `${String(i.path[0])}: ${i.message}`),
-      );
-      return;
-    }
-    setErrors([]);
+  };
+
+  const submit = async () => {
     setBusy(true);
     try {
-      await onSubmit(parsed.data);
+      await onSubmit({
+        rating,
+        category,
+        comment: comment || undefined,
+        finding_pks: [...picked],
+      });
       setSubmitted(true);
-      setRating(null);
-      setCategory("");
+      setRating(0);
+      setCategory("wrong");
       setComment("");
-      setPicked([]);
+      setPicked(new Set());
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} data-testid="feedback-form">
-      <label style={field}>
-        <span>Rating (1–5)</span>
-        <select
-          value={rating ?? ""}
-          disabled={disabled || busy}
-          onChange={(e) =>
-            setRating(e.target.value ? Number(e.target.value) : null)
-          }
+    <div
+      style={{
+        border: "1px solid var(--boop-border)",
+        borderRadius: "var(--boop-radius-md)",
+        background: "var(--boop-surface)",
+        padding: "var(--boop-spacing-lg)",
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--boop-spacing-md)",
+      }}
+      data-testid="feedback-form"
+    >
+      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={() => setRating(n)}
+            aria-label={`Rate ${n}`}
+            style={{
+              background: "transparent",
+              border: 0,
+              padding: 4,
+              cursor: "pointer",
+              color:
+                n <= rating ? "var(--boop-accent)" : "var(--boop-fg-disabled)",
+              fontSize: 18,
+              fontFamily: "inherit",
+            }}
+          >
+            ●
+          </button>
+        ))}
+        <span
+          style={{
+            color: "var(--boop-fg-faint)",
+            fontSize: "var(--boop-font-size-2xs)",
+            marginLeft: 6,
+          }}
         >
-          <option value="">Select…</option>
-          {[1, 2, 3, 4, 5].map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label style={field}>
-        <span>Category</span>
+          {rating === 0 ? "Tap a dot" : `${rating} / 5`}
+        </span>
+      </div>
+
+      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <span
+          style={{
+            color: "var(--boop-fg-soft)",
+            fontSize: "var(--boop-font-size-sm)",
+            fontWeight: 540,
+          }}
+        >
+          Category
+        </span>
         <select
           value={category}
-          disabled={disabled || busy}
-          onChange={(e) => setCategory(e.target.value)}
+          onChange={(e) => setCategory(e.target.value as Category)}
+          style={inputBase}
         >
-          <option value="">Select…</option>
           {CATEGORIES.map((c) => (
             <option key={c} value={c}>
-              {c}
+              {CATEGORY_LABEL[c]}
             </option>
           ))}
         </select>
       </label>
-      <label style={field}>
-        <span>Comment (optional)</span>
+
+      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <span
+          style={{
+            color: "var(--boop-fg-soft)",
+            fontSize: "var(--boop-font-size-sm)",
+            fontWeight: 540,
+          }}
+        >
+          Comment
+        </span>
         <textarea
-          rows={3}
           value={comment}
-          disabled={disabled || busy}
           onChange={(e) => setComment(e.target.value)}
+          placeholder="What could be better?"
+          style={{ ...inputBase, minHeight: 80, resize: "vertical" }}
         />
       </label>
-      {findings?.length ? (
-        <fieldset style={{ ...field, border: "none", padding: 0 }}>
-          <span>Affected findings (optional)</span>
-          {findings.map((f) => (
-            <label
-              key={f.pk}
-              style={{ display: "flex", gap: 6, alignItems: "center" }}
-            >
-              <input
-                type="checkbox"
-                checked={picked.includes(f.pk)}
-                disabled={disabled || busy}
-                onChange={(e) =>
-                  setPicked((p) =>
-                    e.target.checked
-                      ? [...p, f.pk]
-                      : p.filter((x) => x !== f.pk),
-                  )
-                }
-              />
-              <span>
-                {f.path}
-                {f.line ? `:${f.line}` : ""} — {f.title}
-              </span>
-            </label>
-          ))}
+
+      {findings.length > 0 ? (
+        <fieldset
+          style={{
+            border: "1px solid var(--boop-border-soft)",
+            borderRadius: "var(--boop-radius-sm)",
+            padding: "var(--boop-spacing-sm) var(--boop-spacing-md)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+          }}
+        >
+          <legend
+            style={{
+              color: "var(--boop-fg-muted)",
+              fontSize: "var(--boop-font-size-2xs)",
+              padding: "0 4px",
+            }}
+          >
+            Findings
+          </legend>
+          {findings.map((f) => {
+            const on = picked.has(f.pk);
+            const label = f.title ?? f.path ?? `Finding ${f.pk}`;
+            return (
+              <label
+                key={f.pk}
+                style={{
+                  display: "flex",
+                  gap: 8,
+                  alignItems: "center",
+                  color: "var(--boop-fg-soft)",
+                  fontSize: "var(--boop-font-size-xs)",
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={() => togglePick(f.pk)}
+                  style={{ accentColor: "var(--boop-accent)" }}
+                />
+                <span style={{ flex: 1 }}>{label}</span>
+              </label>
+            );
+          })}
         </fieldset>
       ) : null}
-      {errors.length ? (
-        <div style={errorStyle}>
-          {errors.map((m) => (
-            <div key={m}>⚠ {m}</div>
-          ))}
-        </div>
-      ) : null}
-      {submitted ? (
-        <div style={{ color: "var(--boop-status-succeeded-fg)" }}>
-          Feedback submitted.
-        </div>
-      ) : null}
-      <button type="submit" disabled={disabled || busy}>
-        Submit feedback
-      </button>
-    </form>
+
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "flex-end",
+          gap: "var(--boop-spacing-sm)",
+          alignItems: "center",
+        }}
+      >
+        {submitted ? (
+          <span
+            style={{
+              color: "var(--boop-accent-good)",
+              fontSize: "var(--boop-font-size-xs)",
+            }}
+          >
+            ✓ Submitted
+          </span>
+        ) : null}
+        <button
+          type="button"
+          onClick={submit}
+          disabled={disabled || busy || rating === 0}
+          style={{
+            background: "var(--boop-gradient-button)",
+            border: "1px solid var(--boop-accent-strong)",
+            color: "var(--boop-accent-ink)",
+            borderRadius: "var(--boop-radius)",
+            padding: "6px 14px",
+            fontSize: "var(--boop-font-size-sm)",
+            fontWeight: 550,
+            cursor:
+              disabled || busy || rating === 0 ? "default" : "pointer",
+            opacity: disabled || busy || rating === 0 ? 0.6 : 1,
+            boxShadow:
+              "var(--boop-shadow-sm), inset 0 1px rgba(255,255,255,0.14)",
+            fontFamily: "inherit",
+          }}
+        >
+          {busy ? "Submitting…" : "Submit feedback"}
+        </button>
+      </div>
+    </div>
   );
 }

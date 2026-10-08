@@ -1,38 +1,145 @@
 /*
- * Design tokens (starter set — BOOP-278 OQ-3). Loaded once per app root
- * (next layout) / once per Storybook preview. Components reference vars.
+ * Design tokens — BoopPr dark surface (apps).
+ * Source of truth: docs/design/styleguide.md (revision 3, prototype bootstrap).
+ * Loaded once per app root (next layout). All primitives reference these vars.
+ *
+ * Marketing site (apps/web-site) imports this file too — its paper/cream
+ * override lives in apps/web-site/src/app/globals.css under `:root[data-theme="paper"]`.
  */
+
 :root {
+  /* ───── Surfaces ─────────────────────────────────────────── */
+  --boop-bg: #111113;            /* page background — near-black */
+  --boop-surface: #161618;       /* cards, tables, modals (slightly lifted) */
+  --boop-surface-2: #1b1b1e;     /* raised cards, usage card, banners */
+  --boop-surface-3: #1e1e21;     /* inputs, hovered nav rows, search trigger */
+  --boop-surface-hover: #19191c; /* table-row hover, list-row hover */
+  --boop-border: #29292d;        /* default 1px border */
+  --boop-border-strong: #303035;/* inset border on active nav, icon buttons */
+  --boop-border-soft: #252529;   /* row separators inside surfaces */
+
+  /* ───── Text ─────────────────────────────────────────────── */
+  --boop-fg: #f4f4f5;            /* primary text on surfaces */
+  --boop-fg-strong: #efeff1;     /* h1/h2 headings */
+  --boop-fg-soft: #d7d7db;       /* secondary text */
+  --boop-fg-muted: #93939b;      /* tertiary, breadcrumbs, nav labels */
+  --boop-fg-faint: #6f6f76;      /* timestamps, placeholders */
+  --boop-fg-disabled: #55555c;   /* disabled controls */
+
+  /* ───── Accent (lavender purple) ────────────────────────── */
+  --boop-accent: #8977df;            /* primary accent — purple */
+  --boop-accent-strong: #7869c2;     /* gradient stop for primary buttons */
+  --boop-accent-softer: #6759ae;     /* gradient stop for primary buttons */
+  --boop-accent-ink: #faf9ff;        /* text on accent */
+  --boop-accent-soft: #211f2a;       /* selected row wash */
+  --boop-accent-wash: #2d2c33;       /* banner/header gradient border */
+  --boop-accent-on-soft: #a59beb;    /* accent text on accent-soft */
+
+  /* Brand mark — the fawn disc behind the transparent boop-mark.png
+   * in every workspace switcher / nav lockup. Single source so the
+   * amber can't drift between AppShell and the marketing site. */
+  --boop-brand-mark: #f2c27d;
+
+  /* ───── Finding tiers (semantic — same in any theme) ────── */
+  --boop-blocking: #c76f58;          /* 🔴 blocking finding / failed run */
+  --boop-blocking-bg: #38221e;
+  --boop-blocking-border: #5f3227;
+  --boop-followup: #d0ae5c;          /* 🟡 follow-up / warning */
+  --boop-followup-bg: #352f1e;
+  --boop-followup-border: #544926;
+  --boop-optional: #6cc393;          /* 🟢 optional / succeeded */
+  --boop-optional-bg: #193026;
+  --boop-optional-border: #29503b;
+  --boop-info: #6c98e0;              /* running, neutral notice */
+
+  /* ───── Status aliases (maps to RunStatusBadge / PrStatusBadge) */
+  --boop-status-pending-fg: #92919a;
+  --boop-status-pending-bg: #313136;
+  --boop-status-running-fg: var(--boop-info);
+  --boop-status-running-bg: #1a2436;
+  --boop-status-succeeded-fg: var(--boop-optional);
+  --boop-status-succeeded-bg: var(--boop-optional-bg);
+  --boop-status-failed-fg: var(--boop-blocking);
+  --boop-status-failed-bg: var(--boop-blocking-bg);
+  --boop-status-canceled-fg: #b4947b;
+  --boop-status-canceled-bg: #2e2620;
+
+  --boop-accent-good: var(--boop-optional);
+  --boop-accent-warn: var(--boop-followup);
+  --boop-accent-bad: var(--boop-blocking);
+
+  /* ───── Radius ──────────────────────────────────────────── */
+  --boop-radius-xs: 3px;
+  --boop-radius-sm: 4px;
+  --boop-radius: 6px;          /* default — buttons, inputs */
+  --boop-radius-md: 8px;       /* cards, modals, surfaces */
+  --boop-radius-lg: 10px;      /* hero cards, large surfaces */
+  --boop-radius-pill: 999px;   /* badges, chips, toggles */
+
+  /* ───── Spacing (4px base) ──────────────────────────────── */
   --boop-spacing-xs: 4px;
   --boop-spacing-sm: 8px;
-  --boop-spacing-md: 16px;
-  --boop-spacing-lg: 24px;
-  --boop-radius: 6px;
-  --boop-font-size: 14px;
-  --boop-font-size-sm: 12px;
-  --boop-font-size-lg: 18px;
-  --boop-color-fg: #1a1a2e;
-  --boop-color-muted: #6b7280;
-  --boop-color-border: #d1d5db;
-  --boop-color-bg: #ffffff;
-  --boop-color-bg-alt: #f9fafb;
-  --boop-color-accent: #2563eb;
-  --boop-status-pending-fg: #6b7280; /* grey    */
-  --boop-status-pending-bg: #f3f4f6;
-  --boop-status-running-fg: #1d4ed8; /* blue    */
-  --boop-status-running-bg: #dbeafe;
-  --boop-status-succeeded-fg: #15803d; /* green   */
-  --boop-status-succeeded-bg: #dcfce7;
-  --boop-status-failed-fg: #b91c1c; /* red     */
-  --boop-status-failed-bg: #fee2e2;
-  --boop-status-canceled-fg: #b45309; /* amber   */
-  --boop-status-canceled-bg: #fef3c7;
-  --boop-accent-good: var(--boop-status-succeeded-fg);
-  --boop-accent-warn: var(--boop-status-canceled-fg);
-  --boop-accent-bad: var(--boop-status-failed-fg);
+  --boop-spacing-md: 12px;
+  --boop-spacing-lg: 16px;
+  --boop-spacing-xl: 24px;
+  --boop-spacing-2xl: 32px;
+
+  /* ───── Typography ──────────────────────────────────────── */
+  --boop-font-size-2xs: 8px;   /* deliberate floor: micro-labels and
+                                * table column headers only — never
+                                * body-adjacent text. The dense
+                                * prototype scale (2026-10 redesign)
+                                * uses 8px for uppercase, letterspaced
+                                * labels where the glyph set is simple
+                                * and the context carries the meaning.
+                                * If a read needs prose, step up to
+                                * --boop-font-size-xs (9px) or sm (10px). */
+  --boop-font-size-xs: 9px;
+  --boop-font-size-sm: 10px;
+  --boop-font-size: 11px;      /* default body — apps are dense */
+  --boop-font-size-md: 12px;
+  --boop-font-size-lg: 15px;
+  --boop-font-size-xl: 18px;
+  --boop-font-size-2xl: 20px;
+  --boop-font-size-3xl: 23px;  /* kpi values */
+
+  /* ───── Shadows / overlays ──────────────────────────────── */
+  --boop-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --boop-shadow-md: 0 4px 16px rgba(0, 0, 0, 0.32);
+  --boop-shadow-lg: 0 12px 35px rgba(0, 0, 0, 0.32);
+  --boop-shadow-toast: 0 16px 50px rgba(0, 0, 0, 0.6);
+
+  /* ───── Gradients (used by metric cards, hero cards) ────── */
+  --boop-gradient-card: linear-gradient(145deg, #18181b, #151517);
+  --boop-gradient-summary: linear-gradient(135deg, #1b1a20, #18181b);
+  --boop-gradient-banner: linear-gradient(100deg, #1b1922, #17171a);
+  --boop-gradient-button: linear-gradient(#7869c2, #6759ae);
+  --boop-gradient-bar: linear-gradient(#8e7ee3, #514879);
+
+  /* ───── Layout dimensions ───────────────────────────────── */
+  --boop-sidebar-width: 234px;
+  --boop-topbar-height: 59px;
+  --boop-tabbar-height: 40px;
+
+  /* ───── Legacy aliases (BOOP-278 rev 3 migration) ───────── */
+  /* The pre-redesign light theme named its tokens --boop-color-*.
+   * Pages that have not ported to the dark vocabulary yet (the
+   * tenant settings sub-pages, signup, the admin charts lib) still
+   * read these names; without the aliases their inline styles
+   * resolve to unset custom properties and the text/borders
+   * disappear. Each alias maps to the closest dark-surface token.
+   * Delete this block when the last `var(--boop-color-` read is
+   * gone from apps/ — grep for it before removing. */
+  --boop-color-fg: var(--boop-fg);
+  --boop-color-fg-muted: var(--boop-fg-muted);
+  --boop-color-muted: var(--boop-fg-muted);
+  --boop-color-border: var(--boop-border);
+  --boop-color-bg: var(--boop-bg);
+  --boop-color-bg-alt: var(--boop-surface-2);
+  --boop-color-accent: var(--boop-accent);
 }
 
-/* "running" indicator pulse (RunStatusBadge) */
+/* "running" indicator pulse (RunStatusBadge, provisioning badges) */
 @keyframes boop-pulse {
   0%,
   100% {
