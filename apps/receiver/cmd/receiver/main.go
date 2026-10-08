@@ -116,6 +116,7 @@ func main() {
 		// misconfiguration as a 503 rather than a panicked
 		// run-detail load).
 		RustFSEndpoint:        getenv("RUSTFS_ENDPOINT", "http://rustfs.rustfs.svc.cluster.local:9000"),
+		RustFSPublicEndpoint:  os.Getenv("RUSTFS_PUBLIC_ENDPOINT"),
 		RustFSAccessKey:       os.Getenv("RUSTFS_ACCESS_KEY"),
 		RustFSSecretKey:       os.Getenv("RUSTFS_SECRET_KEY"),
 		RustFSBucket:          getenv("RUSTFS_BUCKET", "boop-artifacts"),
@@ -394,7 +395,7 @@ func main() {
 	// handlers refuse to issue a URL until both keys are set,
 	// so the visible-to-operator surface for that state is
 	// the /api/runs/{id}/artifacts/* 503.
-	logger.Info("rustfs", "endpoint", cfg.RustFSEndpoint, "bucket", cfg.RustFSBucket, "retention_days", cfg.RustFSBucketRetention, "credentials_set", cfg.RustFSAccessKey != "" && cfg.RustFSSecretKey != "")
+	logger.Info("rustfs", "endpoint", cfg.RustFSEndpoint, "public_endpoint", cfg.RustFSPublicEndpoint, "bucket", cfg.RustFSBucket, "retention_days", cfg.RustFSBucketRetention, "credentials_set", cfg.RustFSAccessKey != "" && cfg.RustFSSecretKey != "")
 
 	// QUB-115: wrap the public API surface in a small
 	// middleware that enforces `Accept: application/json`

@@ -1,0 +1,89 @@
+---
+# A cross-namespace Service shim for the rustfs API endpoint
+# (apps/k8s/base/rustfs/statefulset.yaml). K8s Ingress
+# backends must live in the same namespace as the Ingress, and
+# the rustfs Service is in `rustfs` while the boop ingress is
+# in `dev-tools`.
+#
+# Why headless + manual Endpoints: K8s Service selectors are
+# namespace-scoped — a Service in dev-tools with selector
+# `app: rustfs` would NOT pick up pods in the `rustfs`
+# namespace. The workaround is a headless Service (clusterIP:
+# None) with an EndpointSlice object whose addresses are the pod
+# IPs. The Endpoints controller does not touch manually-set
+# EndpointSlice objects, so the IPs stay current as long as the
+# pod set is stable (it is — a 3-replica StatefulSet).
+#
+# The IPs below are the static IPs of the rustfs-0/1/2 pods;
+# they were captured with `kubectl -n rustfs get pod -l
+# app=rustfs -o wide`. If a pod is rescheduled to a new node
+# the IP changes; the EndpointSlice object needs to be
+# updated (a follow-up would automate this with a controller
+# or an annotation-driven pod watcher).
+#
+# Why not just route the ingress at a different host: the
+# existing pattern (apps/k8s/overlays/pugquilt/ingressroute.yaml)
+# uses Traefik IngressRoute for path-based routing, but the
+# cloudflare-tunnel-ingress-controller only watches K8s Ingress
+# objects for the host mapping. So the K8s Ingress is the gate
+# for "is this hostname even known to Cloudflare?".
+#
+# The corresponding DNS CNAME for artifacts.booppr.com is
+# added automatically by the cloudflare-tunnel-ingress-
+# controller on its next reconciliation pass.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs-public
+  namespace: dev-tools
+  labels:
+    app: rustfs
+    app.kubernetes.io/component: artifact-store
+spec:
+  type: ClusterIP
+  clusterIP: None
+  ports:
+    - name: api
+      port: 9000
+      targetPort: 9000
+      protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: rustfs-public
+  namespace: dev-tools
+  labels:
+    app: rustfs
+    app.kubernetes.io/component: artifact-store
+    kubernetes.io/service-name: rustfs-public
+addressType: IPv4
+endpoints:
+  - addresses:
+      - 10.42.0.114   # rustfs-0
+    conditions:
+      ready: true
+    targetRef:
+      kind: Pod
+      name: rustfs-0
+      namespace: rustfs
+  - addresses:
+      - 10.42.3.58    # rustfs-1
+    conditions:
+      ready: true
+    targetRef:
+      kind: Pod
+      name: rustfs-1
+      namespace: rustfs
+  - addresses:
+      - 10.42.1.244   # rustfs-2
+    conditions:
+      ready: true
+    targetRef:
+      kind: Pod
+      name: rustfs-2
+      namespace: rustfs
+ports:
+  - name: api
+    port: 9000
+    protocol: TCP

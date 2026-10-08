@@ -1,0 +1,44 @@
+# artifacts.booppr.com: the public read endpoint for BoopPr
+# artifacts. Today (2026-10-07) the receiver's presigned URLs
+# point at the in-cluster rustfs ClusterIP, so a browser click
+# resolves nothing — the public hostname was never set up. The
+# receiver change (RUSTFS_PUBLIC_ENDPOINT) signs against the
+# public host instead; this IngressRoute fronts rustfs so the
+# signed URL actually resolves from the open internet.
+#
+# Auth model: rustfs validates the S3 V4 signature against the
+# Host header. We do NOT add a Traefik basic-auth or rate
+# limiter here — every URL is already short-lived and signed;
+# the secret is in the query string and expires in 5 minutes
+# (BOOP-221 GET default). A leaked URL is a leaked URL;
+# minting one requires the RustFS admin credential. The
+# rate limit on the receiver still applies on the *mint* path
+# (the receiver's per-tenant on-demand review limiter), so
+# scraping the artifact bucket via this hostname is bounded
+# by the number of presigned URLs the receiver will issue.
+#
+# Path rule: the bucket only has S3-style paths
+# (`/<bucket>/<key>`); a path-prefix is unnecessary. The
+# match stays at the host level. CORS: not configured — S3
+# clients use signed query strings, not preflight OPTIONS.
+#
+# TLS: the existing cloudflare-tunnel terminates TLS in
+# front of the Service. Same pattern as the boop ingress.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: boop-artifacts
+  namespace: dev-tools
+  annotations:
+    argocd.argoproj.io/tracking-id: pugquilt-dev-tools-boop-secrets:traefik.containo.us/v1alpha1/IngressRoute:dev-tools/boop-artifacts
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`artifacts.booppr.com`)
+      services:
+        - name: rustfs
+          namespace: rustfs
+          port: api
+  tls: {}
