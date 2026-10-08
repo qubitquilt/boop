@@ -35,6 +35,11 @@
   --boop-accent-wash: #2d2c33;       /* banner/header gradient border */
   --boop-accent-on-soft: #a59beb;    /* accent text on accent-soft */
 
+  /* Brand mark — the fawn disc behind the transparent boop-mark.png
+   * in every workspace switcher / nav lockup. Single source so the
+   * amber can't drift between AppShell and the marketing site. */
+  --boop-brand-mark: #f2c27d;
+
   /* ───── Finding tiers (semantic — same in any theme) ────── */
   --boop-blocking: #c76f58;          /* 🔴 blocking finding / failed run */
   --boop-blocking-bg: #38221e;
@@ -80,7 +85,15 @@
   --boop-spacing-2xl: 32px;
 
   /* ───── Typography ──────────────────────────────────────── */
-  --boop-font-size-2xs: 8px;
+  --boop-font-size-2xs: 8px;   /* deliberate floor: micro-labels and
+                                * table column headers only — never
+                                * body-adjacent text. The dense
+                                * prototype scale (2026-10 redesign)
+                                * uses 8px for uppercase, letterspaced
+                                * labels where the glyph set is simple
+                                * and the context carries the meaning.
+                                * If a read needs prose, step up to
+                                * --boop-font-size-xs (9px) or sm (10px). */
   --boop-font-size-xs: 9px;
   --boop-font-size-sm: 10px;
   --boop-font-size: 11px;      /* default body — apps are dense */
@@ -124,45 +137,6 @@
   --boop-color-bg: var(--boop-bg);
   --boop-color-bg-alt: var(--boop-surface-2);
   --boop-color-accent: var(--boop-accent);
-}
-
-/* Marketing surface — paper/cream. The marketing site overrides
- * `:root` with this block (declared after tokens.css) so every primitive
- * in @boop/ui that consumes a token gets the Paper value. The marketing
- * site is the only place that flips the theme. */
-:root[data-theme="paper"] {
-  --boop-bg: #faf7f2;
-  --boop-surface: #ffffff;
-  --boop-surface-2: #f9fafb;
-  --boop-surface-3: #f3eee7;
-  --boop-surface-hover: #f3eee7;
-  --boop-border: #e7e0d5;
-  --boop-border-strong: #d6cfc1;
-  --boop-border-soft: #ece6dc;
-
-  --boop-fg: #1c1917;
-  --boop-fg-strong: #0f0d0c;
-  --boop-fg-soft: #57534e;
-  --boop-fg-muted: #78716c;
-  --boop-fg-faint: #a8a29e;
-  --boop-fg-disabled: #c8c4be;
-
-  --boop-accent: #b4651d;
-  --boop-accent-strong: #9a5618;
-  --boop-accent-softer: #7c4514;
-  --boop-accent-ink: #ffffff;
-  --boop-accent-soft: #f7e8da;
-  --boop-accent-wash: #efe1d2;
-  --boop-accent-on-soft: #8a4d10;
-
-  --boop-shadow-md: 0 1px 2px rgba(28, 25, 23, 0.06), 0 4px 16px rgba(28, 25, 23, 0.06);
-  --boop-shadow-toast: 0 4px 16px rgba(28, 25, 23, 0.1);
-
-  --boop-gradient-card: #ffffff;
-  --boop-gradient-summary: #ffffff;
-  --boop-gradient-banner: #ffffff;
-  --boop-gradient-button: #b4651d;
-  --boop-gradient-bar: linear-gradient(#b4651d, #8a4d10);
 }
 
 /* "running" indicator pulse (RunStatusBadge, provisioning badges) */

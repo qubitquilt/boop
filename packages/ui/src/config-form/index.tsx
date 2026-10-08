@@ -1,13 +1,25 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 
 /**
- * Generic zod-driven form: per-key field stack of <label>s with one
- * auto control (checkbox for boolean, number input for number,
+ * Generic server-validated form: per-key field stack of <label>s with
+ * one auto control (checkbox for boolean, number input for number,
  * textarea for string). Field error messages in --boop-blocking
- * under the field. Optional `reason` field for admin overrides.
+ * under the field; a form-level message under the button row for
+ * non-field rejections. Optional `reason` field for admin overrides.
  * Save button at the bottom. Optional `preview` slot on the right.
+ *
+ * Validation is entirely server-side (BOOP-279 D5): the caller's
+ * onSubmit receives the raw values and throws on rejection.
+ *
+ * Rejection contract: throw ServerFieldError[] to render per-field
+ * errors. Throw anything else — Error, string, a rejected response
+ * object — and the form renders it as a form-level message; a
+ * rejection is never swallowed silently.
+ *
+ * The fields render inside a real <form>, so Enter in a text input
+ * submits (type="submit" button).
  */
 export type ServerFieldError = { field: string; message: string };
 
@@ -29,6 +41,7 @@ export type ConfigFormProps<T> = {
   submitLabel?: string;
   /** Optional right-hand preview pane. */
   preview?: ReactNode;
+  /** Disables every control and the submit button. */
   disabled?: boolean;
 };
 
@@ -36,10 +49,12 @@ function AutoControl({
   value,
   onChange,
   hasError,
+  disabled,
 }: {
   value: unknown;
   onChange(v: unknown): void;
   hasError: boolean;
+  disabled: boolean;
 }) {
   const inputBase: CSSProperties = {
     background: "var(--boop-surface-3)",
@@ -51,6 +66,8 @@ function AutoControl({
     width: "100%",
     boxSizing: "border-box",
     fontFamily: "inherit",
+    opacity: disabled ? 0.55 : 1,
+    cursor: disabled ? "default" : undefined,
   };
 
   if (typeof value === "boolean") {
@@ -58,6 +75,7 @@ function AutoControl({
       <input
         type="checkbox"
         checked={value}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
         style={{ width: 16, height: 16, accentColor: "var(--boop-accent)" }}
       />
@@ -68,6 +86,7 @@ function AutoControl({
       <input
         type="number"
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
         style={inputBase}
       />
@@ -77,15 +96,30 @@ function AutoControl({
   return (
     <textarea
       value={value == null ? "" : String(value)}
+      disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
       style={{
         ...inputBase,
         minHeight: 70,
-        resize: "vertical",
+        resize: disabled ? "none" : "vertical",
         fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
       }}
     />
   );
+}
+
+/** Flattens any rejection into { fieldErrors, formError }. */
+function toErrors(e: unknown): { fieldErrors: ServerFieldError[]; formError: string | null } {
+  if (Array.isArray(e)) {
+    return { fieldErrors: e as ServerFieldError[], formError: null };
+  }
+  if (e instanceof Error) {
+    return { fieldErrors: [], formError: e.message };
+  }
+  if (typeof e === "string" && e.trim()) {
+    return { fieldErrors: [], formError: e };
+  }
+  return { fieldErrors: [], formError: "The save failed. Try again — if it keeps failing, check the receiver logs." };
 }
 
 /**
@@ -106,15 +140,20 @@ export function ConfigForm<T extends Record<string, unknown>>({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<ServerFieldError[]>(serverErrors);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (disabled || busy) return;
     setBusy(true);
     setErrors([]);
+    setFormError(null);
     try {
       await onSubmit(values, reason.trim() || null);
-    } catch (e) {
-      // Caller is expected to throw ServerFieldError[]; surface them.
-      if (Array.isArray(e)) setErrors(e as ServerFieldError[]);
+    } catch (err) {
+      const { fieldErrors, formError: msg } = toErrors(err);
+      setErrors(fieldErrors);
+      setFormError(msg);
     } finally {
       setBusy(false);
     }
@@ -130,7 +169,8 @@ export function ConfigForm<T extends Record<string, unknown>>({
         gap: preview ? "var(--boop-spacing-xl)" : undefined,
       }}
     >
-      <div
+      <form
+        onSubmit={handleSubmit}
         style={{
           border: "1px solid var(--boop-border)",
           borderRadius: "var(--boop-radius-md)",
@@ -167,6 +207,7 @@ export function ConfigForm<T extends Record<string, unknown>>({
                   setValues((prev) => ({ ...prev, [f.key]: v }))
                 }
                 hasError={Boolean(err)}
+                disabled={disabled}
               />
               {f.help ? (
                 <span
@@ -210,6 +251,7 @@ export function ConfigForm<T extends Record<string, unknown>>({
             </span>
             <textarea
               value={reason}
+              disabled={disabled}
               onChange={(e) => setReason(e.target.value)}
               placeholder="Why are you overriding this value?"
               style={{
@@ -221,9 +263,23 @@ export function ConfigForm<T extends Record<string, unknown>>({
                 fontSize: "var(--boop-font-size-sm)",
                 minHeight: 60,
                 resize: "vertical",
+                fontFamily: "inherit",
+                opacity: disabled ? 0.55 : 1,
               }}
             />
           </label>
+        ) : null}
+        {formError ? (
+          <p
+            role="alert"
+            style={{
+              color: "var(--boop-blocking)",
+              fontSize: "var(--boop-font-size-sm)",
+              margin: 0,
+            }}
+          >
+            ⚠ {formError}
+          </p>
         ) : null}
         <div
           style={{
@@ -233,8 +289,7 @@ export function ConfigForm<T extends Record<string, unknown>>({
           }}
         >
           <button
-            type="button"
-            onClick={handleSubmit}
+            type="submit"
             disabled={disabled || busy}
             style={{
               background: "var(--boop-gradient-button)",
@@ -247,12 +302,13 @@ export function ConfigForm<T extends Record<string, unknown>>({
               cursor: disabled || busy ? "default" : "pointer",
               opacity: disabled || busy ? 0.6 : 1,
               boxShadow: "var(--boop-shadow-sm), inset 0 1px rgba(255,255,255,0.14)",
+              fontFamily: "inherit",
             }}
           >
             {submitLabel}
           </button>
         </div>
-      </div>
+      </form>
       {preview ? (
         <aside
           style={{

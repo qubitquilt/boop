@@ -26,6 +26,13 @@ export type AppShellNavItem = {
   icon: ReactNode;
   /** Optional count badge (e.g. "12" reviews). */
   count?: number;
+  /**
+   * Navigation target. When set the item renders as a real anchor
+   * (middle-click / cmd-click / status-bar URL work). Pair with
+   * onClick for SPA routing: `onClick={(e) => { e.preventDefault();
+   * router.push(href); }}`. When unset the item renders as a
+   * button and onClick alone drives it.
+   */
   href?: string;
   onClick?(): void;
 };
@@ -143,7 +150,7 @@ function WorkspaceSwitcher({
           width: 29,
           height: 29,
           borderRadius: "var(--boop-radius)",
-          background: "#f2c27d",
+          background: "var(--boop-brand-mark)",
           overflow: "hidden",
           display: "grid",
           placeItems: "center",
@@ -223,16 +230,8 @@ function NavList({
     <>
       {items.map((it) => {
         const active = it.key === activeKey;
-        return (
-          <button
-            key={it.key}
-            type="button"
-            onClick={it.onClick}
-            data-testid={`boop-nav-${it.key}`}
-            style={{
-              ...(active ? navItemActive : navItem),
-            }}
-          >
+        const content = (
+          <>
             <span
               style={{
                 color: active ? "var(--boop-fg-soft)" : "var(--boop-fg-faint)",
@@ -256,6 +255,30 @@ function NavList({
                 {it.count}
               </span>
             ) : null}
+          </>
+        );
+        const shared = {
+          "data-testid": `boop-nav-${it.key}`,
+          style: {
+            ...(active ? navItemActive : navItem),
+            textDecoration: "none",
+          } as CSSProperties,
+        };
+        // With `href` the item renders as a real anchor — middle-click,
+        // cmd-click, and the status-bar URL all work, and the shells
+        // can layer SPA routing via onClick + preventDefault. Without
+        // it, a plain button (onClick-only callers, e.g. tab switches
+        // that never navigate).
+        if (it.href) {
+          return (
+            <a key={it.key} href={it.href} onClick={it.onClick} {...shared}>
+              {content}
+            </a>
+          );
+        }
+        return (
+          <button key={it.key} type="button" onClick={it.onClick} {...shared}>
+            {content}
           </button>
         );
       })}

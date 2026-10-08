@@ -67,3 +67,4 @@ apps/cli/*.test
 *.db
 *.db-journal
 *.dump
+.openchamber/
