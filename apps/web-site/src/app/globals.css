@@ -2,10 +2,15 @@
  * Source of truth: docs/design/styleguide.md (revision 3, the
  * prototype bootstrap). The site drops the Paper/fawn theme;
  * the same dark + #8977df lavender that the apps use carries
- * over here. Mascots (boop-default.jpeg etc.) are baked JPEG
- * with a white background, so we use `mix-blend-mode: screen`
- * (or a tinted wrapper) to make them sit naturally on the
- * dark surface.
+ * over here.
+ *
+ * Mascots (boop-default.jpeg etc.) are baked JPEG with a white
+ * background. Blend modes cannot fix that on a dark canvas —
+ * multiply swallows the pug into the background, screen keeps
+ * the white plate — so the photographic mascots sit in
+ * `.mascot-wrap`, a warm cream matte that frames the white plate
+ * as a deliberate photo card. (The square `boop-mark.png` used in
+ * the nav is transparent and needs no matte.)
  */
 
 :root {
@@ -111,19 +116,21 @@ code { font: 400 13px/1.5 var(--boop-font-mono, var(--font-mono)); }
 .hero-mascot { display: none; justify-self: center; }
 @media (min-width: 1024px) { .hero-mascot { display: block; } }
 
-/* ---- mascot (JPEGs have a baked white bg; the amber disc behind
- *      the PNG variant mirrors the prototype's brand mark) ---- */
-.mark { height: 34px; width: auto; display: block; border-radius: var(--boop-radius-sm, 4px); }
-.mascot-img { width: 300px; max-width: 100%; height: auto; display: block; border-radius: var(--boop-radius-md, 8px); }
-.peek-img { width: 96px; height: auto; display: block; }
+/* ---- mascot photo card ----
+ * The JPEG mascots carry a baked white plate. On this dark canvas
+ * they sit in a warm cream matte (the paper theme's bg) so the
+ * plate reads as the photo's own background instead of a render
+ * bug. The nav's boop-mark.png is transparent and renders in the
+ * amber disc inside nav.tsx, not here. */
 .mascot-wrap {
   display: inline-block;
-  padding: 16px;
-  background: var(--boop-gradient-card, linear-gradient(145deg, #18181b, #151517));
+  padding: 20px;
+  background: #faf7f2;
   border: 1px solid var(--boop-border, #29292d);
   border-radius: var(--boop-radius-lg, 10px);
   box-shadow: 0 12px 35px rgba(0,0,0,0.32);
 }
+.mascot-img { width: 300px; max-width: 100%; height: auto; display: block; border-radius: var(--boop-radius-md, 8px); }
 
 /* ---- sections ---- */
 section.block { padding: 72px 0; }

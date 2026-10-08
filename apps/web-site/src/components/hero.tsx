@@ -22,21 +22,11 @@ export function Hero() {
           </div>
         </div>
         <div className="hero-mascot">
-          <div
-            style={{
-              display: "inline-block",
-              padding: 24,
-              background: "var(--boop-gradient-summary, linear-gradient(135deg, #1b1a20, #18181b))",
-              border: "1px solid var(--boop-border, #29292d)",
-              borderRadius: "var(--boop-radius-lg, 10px)",
-              boxShadow: "0 12px 35px rgba(0,0,0,0.32)",
-            }}
-          >
+          <div className="mascot-wrap">
             <img
               className="mascot-img"
               src="/assets/boop-default.jpeg"
               alt="Boop, the pug, holding a PR check"
-              style={{ borderRadius: 8 }}
             />
           </div>
         </div>
