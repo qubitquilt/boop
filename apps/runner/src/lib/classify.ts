@@ -318,12 +318,20 @@ async function ensureMergeBase(
   repoDir: string,
   err: unknown,
 ): Promise<boolean> {
-  // Only fetch on the specific failure shape we can fix. A
-  // `no merge base` from `git diff <base>...<head>` is the only
-  // signal we act on; other git errors (auth, missing file,
-  // bad range) are unchanged.
+  // Only fetch on the specific failure shapes we can fix. The
+  // shallow-clone scenario (a stacked PR whose base ref is a
+  // remote branch the runner never fetched) produces
+  // `fatal: ambiguous argument '<ref>...<sha>': unknown
+  // revision or path not in the working tree` from
+  // `git diff`. The pre-fix behavior also logged `no merge
+  // base` for some git versions, so we still match it. Other
+  // git errors (auth, missing file, bad range) are unchanged.
   const msg = err instanceof Error ? err.message : String(err);
-  if (!/no merge base/i.test(msg)) {
+  const recoverable =
+    /no merge base/i.test(msg) ||
+    /unknown revision/i.test(msg) ||
+    /ambiguous argument/i.test(msg);
+  if (!recoverable) {
     return false;
   }
   if (!ctx.prBaseRef || !ctx.prHeadSha) {

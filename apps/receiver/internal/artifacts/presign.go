@@ -104,16 +104,50 @@ func presignPutWithRetention(ctx context.Context, mc *minio.Client, bucket, key 
 // against the bucket's default object-lock mode, which
 // is fine for read-only GETs (Compliance mode allows
 // reads; it only blocks deletes / overwrites).
+//
+// When a public endpoint is configured (RUSTFS_PUBLIC_ENDPOINT),
+// the URL is signed against the public minio client so the
+// S3 V4 signature is bound to the public host. A browser
+// navigating to the URL connects to the public host and
+// rustfs's Host-header check validates the signature. The
+// in-cluster client is only used for receiver-side Stat
+// calls, never for browser-facing GETs.
+//
+// If the public client fails to build (a config error —
+// minio.New does no I/O, so this is deterministic, not
+// transient), the helper logs a warning and falls back to
+// the in-cluster client. The fallback URL works for
+// in-cluster callers but 403s a browser — exactly the
+// failure this package exists to fix — so the warning is
+// the operator's signal that the mint silently degraded.
 func (c *Client) PresignGetDownload(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if !c.Configured() {
 		return "", fmt.Errorf("artifacts: client not configured")
 	}
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	public, perr := c.lazyConnectPublic(ctx)
+	if perr != nil && c.cfg.Logger != nil {
+		// The public endpoint is configured but unusable. The
+		// fallback below keeps in-cluster callers working; the
+		// warning is what tells the operator every browser
+		// download is about to 403.
+		c.cfg.Logger.Warn(
+			"artifacts: public endpoint configured but unusable; presigned GETs fall back to the in-cluster URL (browser downloads will fail)",
+			"err", perr.Error(),
+		)
+	}
+	if public != nil {
+		u, err := public.PresignedGetObject(ctx, c.Bucket(), key, ttl, nil)
+		if err != nil {
+			return "", fmt.Errorf("artifacts: sign GET (public): %w", err)
+		}
+		return u.String(), nil
+	}
 	mc, err := c.lazyConnect(ctx)
 	if err != nil {
 		return "", err
-	}
-	if ttl <= 0 {
-		ttl = 5 * time.Minute
 	}
 	u, err := mc.PresignedGetObject(ctx, c.Bucket(), key, ttl, nil)
 	if err != nil {
