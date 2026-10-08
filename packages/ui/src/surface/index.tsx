@@ -77,7 +77,7 @@ export function Surface({
           {actions}
         </div>
       ) : null}
-      <div style={{ padding }}>{children}</div>
+      <div style={{ padding, minWidth: 0 }}>{children}</div>
     </div>
   );
 }

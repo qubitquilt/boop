@@ -16,10 +16,16 @@ import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
  * merge).
  */
 
-const page: React.CSSProperties = { padding: "1rem", display: "flex", flexDirection: "column", gap: "1rem", maxWidth: 860 };
+const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "1rem", maxWidth: 860 };
 const rowStyle: React.CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "160px minmax(0, 1fr) 120px 110px auto auto",
+  // Six fixed tracks do not fit a narrow pane: the stage name and
+  // the model dropdown collide. minmax(min(100%, …)) floors each
+  // track at its share of the container instead of a hard px, so
+  // the row reflows down to one column on a phone rather than
+  // overflowing. auto-fit drops the empty tracks.
+  gridTemplateColumns:
+    "repeat(auto-fit, minmax(min(100%, 140px), 1fr))",
   gap: "0.6rem",
   alignItems: "center",
 };
@@ -42,9 +48,9 @@ const button: React.CSSProperties = {
   whiteSpace: "nowrap",
 };
 const buttonPrimary: React.CSSProperties = { ...button, background: "var(--boop-color-fg)", color: "var(--boop-color-bg, #fff)" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.8rem" };
-const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.8rem" };
-const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.8rem" };
+const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
+const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
+const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
 
 type RowState = { model: string; temperature?: number; maxTokens?: number };
 
@@ -152,10 +158,10 @@ export default function ModelsSettingsPage(props: { params: Promise<{ slug: stri
 
       <div>
         <div style={rowStyle}>
-          <strong style={{ fontSize: "0.8rem" }}>Stage</strong>
-          <strong style={{ fontSize: "0.8rem" }}>Model (OpenRouter id)</strong>
-          <strong style={{ fontSize: "0.8rem" }}>Temperature</strong>
-          <strong style={{ fontSize: "0.8rem" }}>Max tokens</strong>
+          <strong style={{ fontSize: "0.875rem" }}>Stage</strong>
+          <strong style={{ fontSize: "0.875rem" }}>Model (OpenRouter id)</strong>
+          <strong style={{ fontSize: "0.875rem" }}>Temperature</strong>
+          <strong style={{ fontSize: "0.875rem" }}>Max tokens</strong>
           <span />
           <span />
         </div>
@@ -164,7 +170,7 @@ export default function ModelsSettingsPage(props: { params: Promise<{ slug: stri
           const test = testState[stage];
           return (
             <div key={stage} style={{ ...rowStyle, marginTop: "0.6rem" }}>
-              <code style={{ fontSize: "0.8rem" }}>{stage}</code>
+              <code style={{ fontSize: "0.875rem" }}>{stage}</code>
               <input
                 style={input}
                 value={row?.model ?? ""}
@@ -197,7 +203,7 @@ export default function ModelsSettingsPage(props: { params: Promise<{ slug: stri
                 Use defaults
               </button>
               {test ? (
-                <div style={{ gridColumn: "2 / -1", fontSize: "0.8rem" }}>
+                <div style={{ gridColumn: "2 / -1", fontSize: "0.875rem" }}>
                   {test === "busy" ? <span style={muted}>Probing OpenRouter…</span> : test.kind === "ok" ? <span style={ok}>{test.text}</span> : <span style={err}>{test.text}</span>}
                 </div>
               ) : null}

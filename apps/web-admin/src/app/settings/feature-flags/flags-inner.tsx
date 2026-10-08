@@ -165,7 +165,7 @@ export function FeatureFlagsPage() {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 1200,
         margin: "0 auto",
       }}

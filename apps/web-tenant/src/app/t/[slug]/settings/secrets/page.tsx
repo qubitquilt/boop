@@ -16,19 +16,19 @@ import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
  * listTenantAudit?action=secret.update.
  */
 
-const page: React.CSSProperties = { padding: "1rem", display: "flex", flexDirection: "column", gap: "1.5rem", maxWidth: 640 };
+const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "1.5rem", maxWidth: 640 };
 const block: React.CSSProperties = {
   border: "1px solid var(--boop-color-border)",
   borderRadius: "var(--boop-radius-md, 8px)",
-  padding: "1rem",
+  padding: "var(--boop-gutter)",
   display: "flex",
   flexDirection: "column",
   gap: "0.5rem",
 };
-const auditRow: React.CSSProperties = { fontSize: "0.8rem", borderBottom: "1px solid var(--boop-color-border)", padding: "0.3rem 0" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.8rem" };
-const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.85rem" };
-const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.85rem" };
+const auditRow: React.CSSProperties = { fontSize: "0.875rem", borderBottom: "1px solid var(--boop-color-border)", padding: "0.3rem 0" };
+const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
+const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
+const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
 
 function randomKeySuggestion(): string {
   // sk-or-v1- + 48 hex chars, generated locally (D4).

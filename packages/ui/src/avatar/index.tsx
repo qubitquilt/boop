@@ -16,14 +16,17 @@ export type AvatarProps = {
   alt?: string;
 };
 
+// Initials scale with the chip, but nothing goes under 11px — the
+// type-scale floor in tokens.css. A 6px "PA" is not an initial, it is
+// a smudge. Caught by the e2e "type scale floor" spec.
 const sizeFontMap: Record<NonNullable<AvatarProps["size"]>, number> = {
-  17: 6,
-  20: 7,
-  24: 8,
-  25: 8,
-  31: 9,
-  38: 11,
-  40: 11,
+  17: 11,
+  20: 11,
+  24: 11,
+  25: 11,
+  31: 12,
+  38: 13,
+  40: 13,
 };
 
 const tones: Record<NonNullable<AvatarProps["tone"]>, string> = {

@@ -48,7 +48,7 @@ export default async function TenantBillingPage(props: {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 980,
         margin: "0 auto",
         display: "flex",
@@ -67,7 +67,7 @@ export default async function TenantBillingPage(props: {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
             gap: "var(--boop-spacing-md)",
           }}
         >

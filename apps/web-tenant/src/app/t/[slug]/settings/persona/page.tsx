@@ -129,10 +129,22 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
   }
 
   return (
-    <div style={{ padding: "1rem", display: "grid", gridTemplateColumns: "minmax(0, 420px) minmax(0, 480px)", gap: "2rem" }}>
+    // auto-fit, not two fixed tracks: the live preview sits beside
+  // the form on desktop and stacks under it once the pane narrows,
+  // with no breakpoint to keep in sync.
+  <div
+    style={{
+      padding: "var(--boop-gutter)",
+      display: "grid",
+      gridTemplateColumns:
+        "repeat(auto-fit, minmax(min(100%, 320px), 1fr))",
+      gap: "var(--boop-spacing-xl)",
+      alignItems: "start",
+    }}
+  >
       <section>
         <h3 style={{ margin: "0 0 0.5rem" }}>Persona</h3>
-        <p style={{ margin: "0 0 1rem", fontSize: "0.85rem", color: "var(--boop-color-fg-muted, #666)" }}>
+        <p style={{ margin: "0 0 1rem", fontSize: "0.875rem", color: "var(--boop-color-fg-muted, #666)" }}>
           The voice every review runs under. Options are filtered to your {picker.plan} plan.
         </p>
         {loadError ? <p role="alert">{loadError}</p> : null}
@@ -160,7 +172,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
                 }}
               />{" "}
               <strong>{p.display_name}</strong>
-              <div style={{ fontSize: "0.8rem", color: "var(--boop-color-fg-muted, #666)", marginTop: "0.25rem" }}>
+              <div style={{ fontSize: "0.875rem", color: "var(--boop-color-fg-muted, #666)", marginTop: "0.25rem" }}>
                 {p.description}
               </div>
             </label>
@@ -170,7 +182,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
 
       <section>
         <h3 style={{ margin: "0 0 0.5rem" }}>Addendum</h3>
-        <p style={{ margin: "0 0 1rem", fontSize: "0.85rem", color: "var(--boop-color-fg-muted, #666)" }}>
+        <p style={{ margin: "0 0 1rem", fontSize: "0.875rem", color: "var(--boop-color-fg-muted, #666)" }}>
           Organization-specific guidance layered on top. The persona honors only the slots it declares; the hard rules are never overridden.
         </p>
 
@@ -197,7 +209,7 @@ export default function PersonaSettingsPage(props: { params: Promise<{ slug: str
           <legend>Forbidden terms</legend>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", marginBottom: "0.5rem" }}>
             {(addendum.forbidden_terms ?? []).map((t) => (
-              <span key={t} style={{ border: "1px solid var(--boop-color-border)", borderRadius: 999, padding: "0.1rem 0.5rem", fontSize: "0.8rem" }}>
+              <span key={t} style={{ border: "1px solid var(--boop-color-border)", borderRadius: 999, padding: "0.1rem 0.5rem", fontSize: "0.875rem" }}>
                 {t}{" "}
                 <button type="button" aria-label={`remove ${t}`} onClick={() => removeTerm(t)}>
                   ×

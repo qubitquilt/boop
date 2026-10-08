@@ -133,7 +133,13 @@ function SummaryPanel() {
           fallback.
         </p>
         <p style={{ marginTop: 10 }}><b>Approving</b> · <em>*wags tail*</em></p>
-        <p style={{ marginTop: 12, color: "var(--ink-faint)", fontSize: 11 }}>
+        <p
+          style={{
+            marginTop: 12,
+            color: "var(--boop-fg-muted)",
+            fontSize: 12,
+          }}
+        >
           Posted by BoopPr · PR <code>a1b2c3d</code> · good boy powered
         </p>
       </div>

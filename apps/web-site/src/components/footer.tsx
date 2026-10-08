@@ -4,10 +4,8 @@ import { signupUrl } from "./site";
 export function CtaBand() {
   return (
     <section className="cta-band" id="cta">
-      <div className="mascot-peek">
-        🐾
-      </div>
       <div className="wrap">
+        <div className="mascot-peek">🐾</div>
         <h2>Get Boop on your next PR.</h2>
         <p style={{ marginBottom: 24 }}>
           <Link href={signupUrl()} className="btn btn-dark">Get Boop</Link>

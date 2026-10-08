@@ -14,13 +14,13 @@ import { BoopApiError, tenantApi } from "@/lib/client-api";
  * ticket).
  */
 
-const page: React.CSSProperties = { padding: "1rem", display: "flex", flexDirection: "column", gap: "0.75rem", maxWidth: 820 };
+const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "0.75rem", maxWidth: 820 };
 const textarea: React.CSSProperties = {
   width: "100%",
   minHeight: 320,
   boxSizing: "border-box",
   fontFamily: "ui-monospace, monospace",
-  fontSize: "0.8rem",
+  fontSize: "0.875rem",
   padding: "0.6rem",
   border: "1px solid var(--boop-color-border)",
   borderRadius: "var(--boop-radius-md, 8px)",
@@ -41,9 +41,9 @@ const buttonGhost: React.CSSProperties = {
   color: "var(--boop-color-fg-muted, #666)",
   cursor: "not-allowed",
 };
-const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.85rem" };
-const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.85rem" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.8rem" };
+const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
+const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
+const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
 
 const DEFAULT_YAML = `version: 1
 env:
@@ -148,7 +148,7 @@ export default function SetupSettingsPage(props: { params: Promise<{ slug: strin
       </div>
 
       {issues.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: "1.2rem", fontSize: "0.8rem" }}>
+        <ul style={{ margin: 0, paddingLeft: "1.2rem", fontSize: "0.875rem" }}>
           {issues.map((i, n) => (
             <li key={n}>
               <code>{i.path}</code> — {i.message}

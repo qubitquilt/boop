@@ -132,7 +132,7 @@ export default function BudgetSettingsPage(props: {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 640,
         margin: "0 auto",
         display: "flex",

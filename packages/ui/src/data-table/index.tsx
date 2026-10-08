@@ -132,10 +132,15 @@ export function DataTable<T>({
         </button>
       </div>
       <div
+        data-boop-scroll-x
         style={{
           border: "1px solid var(--boop-border)",
           borderRadius: "var(--boop-radius-md)",
           background: "var(--boop-surface)",
+          // hidden on the container clips the rounded corners;
+          // the responsive layer adds overflow-x below 900px so a
+          // dense table scrolls inside its own box instead of
+          // pushing the page sideways.
           overflow: "hidden",
         }}
       >

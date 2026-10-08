@@ -17,7 +17,7 @@ export default function SettingsIndexPage() {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 980,
         margin: "0 auto",
       }}
@@ -33,7 +33,7 @@ export default function SettingsIndexPage() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
             gap: "var(--boop-spacing-md)",
           }}
         >

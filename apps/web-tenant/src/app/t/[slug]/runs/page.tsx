@@ -106,7 +106,7 @@ export default function TenantRunsPage(props: {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 1280,
         margin: "0 auto",
         display: "flex",
@@ -194,10 +194,14 @@ export default function TenantRunsPage(props: {
           />
         }
       >
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1.4fr 1.4fr 100px 1fr 90px 90px 1.1fr",
+        {/* One scroll container around the header row AND the body
+            rows: they share a fixed grid template, so they have to
+            scroll as one unit or the columns drift apart. */}
+        <div data-boop-scroll-x style={{ minWidth: 0 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1.4fr 1.4fr 100px 1fr 90px 90px 1.1fr",
             gap: "var(--boop-spacing-md)",
             padding: "10px 14px",
             color: "var(--boop-fg-muted)",
@@ -277,6 +281,7 @@ export default function TenantRunsPage(props: {
               No runs match the filters.
             </div>
           ) : null}
+          </div>
         </div>
       </Surface>
 

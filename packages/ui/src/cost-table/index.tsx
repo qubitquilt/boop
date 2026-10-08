@@ -185,6 +185,7 @@ export function CostTable({
         </button>
       </div>
       <div
+        data-boop-scroll-x
         style={{
           border: "1px solid var(--boop-border)",
           borderRadius: "var(--boop-radius-md)",

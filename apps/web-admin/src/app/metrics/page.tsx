@@ -78,7 +78,7 @@ export default async function MetricsPage() {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 1280,
         margin: "0 auto",
         display: "flex",
@@ -124,7 +124,7 @@ export default async function MetricsPage() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
             gap: 10,
           }}
         >

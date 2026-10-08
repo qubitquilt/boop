@@ -3,6 +3,11 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import "@boop/ui/tokens.css";
 import "./globals.css";
 
+// next/font downloads at build time and self-hosts; no runtime
+// request to Google. Exposed under the token names from
+// @boop/ui/tokens.css so the site and the apps resolve one pair of
+// variables. --font-ui / --font-mono stay as aliases for any rule
+// that still reaches for them.
 const inter = Inter({
   subsets: ["latin"],
   variable: "--font-inter",
@@ -31,8 +36,12 @@ export default function RootLayout({
       className={`${inter.variable} ${jetbrainsMono.variable}`}
       style={
         {
+          "--boop-font-ui":
+            "var(--font-inter), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          "--boop-font-mono":
+            "var(--font-jb-mono), ui-monospace, 'SF Mono', Menlo, monospace",
           "--font-ui":
-            "var(--font-inter), -apple-system, 'Segoe UI', sans-serif",
+            "var(--font-inter), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
           "--font-mono":
             "var(--font-jb-mono), ui-monospace, 'SF Mono', Menlo, monospace",
         } as React.CSSProperties

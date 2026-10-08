@@ -7,8 +7,7 @@ import { IconButton } from "../icon-button";
 import { SpendingBar } from "../spending-bar";
 
 /**
- * The 234px left sidebar + the main pane. Mirrors the prototype's
- * `.app-shell`:
+ * The 234px left sidebar + the main pane:
  *
  *  - workspace switcher at the top (29×29 brand mark + name + chevron)
  *  - primary nav (Reviews, Runs, Repositories, Insights)
@@ -73,7 +72,11 @@ export type AppShellProps = {
 
 const sidebar: CSSProperties = {
   width: "var(--boop-sidebar-width)",
+  // minWidth is what actually pins the column open; width alone
+  // would let the flex parent shrink it. Both read the same token
+  // so the responsive layer collapses them together.
   minWidth: "var(--boop-sidebar-width)",
+  maxWidth: "var(--boop-sidebar-width)",
   height: "100vh",
   display: "flex",
   flexDirection: "column",
@@ -82,6 +85,7 @@ const sidebar: CSSProperties = {
   padding: "11px 10px 10px",
   position: "sticky",
   top: 0,
+  overflowX: "hidden",
 };
 
 const navItem: CSSProperties = {
@@ -91,6 +95,9 @@ const navItem: CSSProperties = {
   alignItems: "center",
   gap: 10,
   padding: "0 10px",
+  // A long tenant name or nav label must not set a min-content
+  // floor on the sidebar and push the rail open at narrow widths.
+  minWidth: 0,
   border: 0,
   borderRadius: "var(--boop-radius-sm)",
   background: "transparent",
@@ -179,6 +186,7 @@ function WorkspaceSwitcher({
         )}
       </span>
       <span
+        data-boop-rail-hide
         style={{
           display: "flex",
           flex: 1,
@@ -207,7 +215,14 @@ function WorkspaceSwitcher({
           </span>
         ) : null}
       </span>
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <svg
+        data-boop-rail-hide
+        width="13"
+        height="13"
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden
+      >
         <path
           d="m9 18 6-6-6-6"
           stroke="var(--boop-fg-disabled)"
@@ -241,7 +256,9 @@ function NavList({
             >
               {it.icon}
             </span>
-            <span style={{ flex: 1, minWidth: 0 }}>{it.label}</span>
+            <span data-boop-rail-hide style={{ flex: 1, minWidth: 0 }}>
+              {it.label}
+            </span>
             {it.count != null ? (
               <span
                 style={{
@@ -297,6 +314,7 @@ function UsageCard({
   return (
     <div
       data-testid="boop-usage-card"
+      data-boop-rail-hide
       style={{
         margin: "0 2px 11px",
         padding: "var(--boop-spacing-md)",
@@ -386,6 +404,7 @@ function UserRow({
     >
       <Avatar initials={initials} size={25} tone="warm" />
       <div
+        data-boop-rail-hide
         style={{
           display: "flex",
           minWidth: 0,
@@ -440,6 +459,7 @@ export function AppShell({
 }: AppShellProps): ReactNode {
   return (
     <div
+      data-boop-shell
       style={{
         minHeight: "100vh",
         display: "flex",
@@ -454,6 +474,7 @@ export function AppShell({
         />
         <nav
           aria-label="Primary"
+          data-boop-rail
           style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 2 }}
         >
           <NavList items={primary} activeKey={activeKey} />
@@ -461,9 +482,14 @@ export function AppShell({
         {sections?.map((s, i) => (
           <div
             key={i}
+            data-boop-rail
             style={{ marginTop: 22, display: "flex", flexDirection: "column", gap: 2 }}
           >
-            {s.label ? <div style={navLabel}>{s.label}</div> : null}
+            {s.label ? (
+              <div data-boop-rail-hide style={navLabel}>
+                {s.label}
+              </div>
+            ) : null}
             <NavList items={s.items} activeKey={activeKey} />
           </div>
         ))}

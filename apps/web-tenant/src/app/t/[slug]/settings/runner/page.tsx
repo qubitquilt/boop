@@ -14,9 +14,16 @@ import { BoopApiError, tenantApi } from "@/lib/client-api";
  * submit time; the screen never does a live digest lookup.
  */
 
-const page: React.CSSProperties = { padding: "1rem", display: "flex", flexDirection: "column", gap: "2rem", maxWidth: 640 };
-const label: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.25rem", fontSize: "0.85rem" };
-const grid2: React.CSSProperties = { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" };
+const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "2rem", maxWidth: 640 };
+const label: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.25rem", fontSize: "0.875rem" };
+// auto-fit, not 1fr 1fr: two fixed tracks overflow a phone pane.
+// minmax(min(100%, …)) floors each track at its share of the
+// container, so the pair collapses to one column on its own.
+const grid2: React.CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))",
+  gap: "0.75rem",
+};
 const input: React.CSSProperties = {
   padding: "0.35rem 0.5rem",
   border: "1px solid var(--boop-color-border)",
@@ -32,9 +39,9 @@ const button: React.CSSProperties = {
   color: "var(--boop-color-bg, #fff)",
   cursor: "pointer",
 };
-const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.85rem" };
-const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.85rem" };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.8rem" };
+const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
+const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
+const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
 
 export default function RunnerSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);

@@ -11,7 +11,7 @@ export default function Page() {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-2xl) var(--boop-spacing-2xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 1080,
         margin: "0 auto",
       }}
@@ -21,10 +21,15 @@ export default function Page() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          // wrap + gap: at phone width the action button cannot sit
+          // beside the title block without squeezing the lead copy
+          // into a two-word-per-line column. It drops below instead.
+          flexWrap: "wrap",
+          gap: "var(--boop-spacing-md)",
           marginBottom: "var(--boop-spacing-xl)",
         }}
       >
-        <div>
+        <div style={{ minWidth: 0, flex: "1 1 240px" }}>
           <h1
             style={{
               margin: 0,
@@ -54,7 +59,11 @@ export default function Page() {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+          // auto-fit, not repeat(4, …): four KPI cards across a phone pane
+          // means four ~60px slivers. minmax(min(100%, 220px), 1fr))
+          // keeps each card readable and drops to 2x2 then 1-up.
+          gridTemplateColumns:
+            "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
           gap: 10,
           marginBottom: "var(--boop-spacing-xl)",
         }}
@@ -77,7 +86,7 @@ export default function Page() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
             gap: "var(--boop-spacing-md)",
           }}
         >

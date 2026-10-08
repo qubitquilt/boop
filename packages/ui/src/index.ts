@@ -1,5 +1,5 @@
-// Existing primitives — public APIs preserved, visuals aligned to the
-// dark prototype (BOOP-278 / BOOP-279 D7 / BOOP-285 D2).
+// Pre-redesign primitives — public APIs preserved, visuals aligned to
+// the dark + lavender system (BOOP-278 / BOOP-279 D7 / BOOP-285 D2).
 export * from "./kpi-card";
 export * from "./run-status-badge";
 export * from "./pr-status-badge";
@@ -13,8 +13,8 @@ export * from "./data-table";
 export * from "./csv";
 export * from "./charts";
 
-// New primitives — added in BOOP-278 revision 3 (the prototype bootstrap).
-// Apps migrate to these as the per-page ports land in PRs 2–5.
+// New primitives — added in BOOP-278 revision 3, the October 2026
+// redesign. All three surfaces are ported onto these.
 export * from "./button";
 export * from "./icon-button";
 export * from "./toggle";
@@ -47,9 +47,8 @@ export * from "./app-shell";
  *     and the admin metrics deep-dives consume them.
  *
  *   - `BarChart` / `DonutLarge` (./bar-chart, ./donut-large) are the
- *     PROTOTYPE-MIRRORED presentational pair — gradient fills, grid
- *     lines, center-label donut — for the tenant home / insights
- *     surfaces styled directly against the prototype.
+ *     presentational pair — gradient fills, grid lines, center-label
+ *     donut — for the tenant home / insights surfaces.
  *
  * A page picks by job, not by preference: data plots use the charts
  * pair; a styled summary visual uses the presentational pair. If a

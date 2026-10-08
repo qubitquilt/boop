@@ -1,8 +1,8 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AppShell, type AppShellSection } from "@boop/ui";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 /**
  * The tenant AppShell. The 234px sidebar carries the primary
@@ -122,29 +122,39 @@ function NavIcon({ name }: { name: string }): ReactNode {
   }
 }
 
-function buildItems(slug: string) {
+// AppShell renders href as a real anchor; onClick preventDefaults and
+// hands the hop to the Next router so nav stays client-side. Without
+// the href the item is a <button> and every click is a full document
+// load — and cmd-click / middle-click open nothing. The admin shell
+// does this; the tenant shell did not, until now.
+function spaNav(router: ReturnType<typeof useRouter>, href: string) {
+  return (e: MouseEvent) => {
+    e.preventDefault();
+    router.push(href);
+  };
+}
+
+function buildItems(slug: string, router: ReturnType<typeof useRouter>) {
+  const base = `/t/${encodeURIComponent(slug)}`;
   return PRIMARY.map((p) => ({
     key: p.key,
     label: p.label,
+    href: `${base}${p.href}`,
     icon: <NavIcon name={p.key} />,
-    onClick: () => {
-      if (typeof window !== "undefined")
-        window.location.href = `/t/${encodeURIComponent(slug)}${p.href}`;
-    },
+    onClick: spaNav(router, `${base}${p.href}`),
   }));
 }
 
-function buildSections(slug: string) {
+function buildSections(slug: string, router: ReturnType<typeof useRouter>) {
+  const base = `/t/${encodeURIComponent(slug)}`;
   return SECTIONS.map((s) => ({
     label: s.label,
     items: s.items.map((it) => ({
       key: it.key,
       label: it.label,
+      href: `${base}${it.href}`,
       icon: <NavIcon name={it.key} />,
-      onClick: () => {
-        if (typeof window !== "undefined")
-          window.location.href = `/t/${encodeURIComponent(slug)}${it.href}`;
-      },
+      onClick: spaNav(router, `${base}${it.href}`),
     })),
   }));
 }
@@ -167,9 +177,10 @@ export function TenantShell({
   children: ReactNode;
 }) {
   const pathname = usePathname() ?? "/";
+  const router = useRouter();
   const activeKey = activeKeyFor(pathname);
-  const items = buildItems(slug);
-  const sections = buildSections(slug);
+  const items = buildItems(slug, router);
+  const sections = buildSections(slug, router);
   return (
     <AppShell
       workspace={{

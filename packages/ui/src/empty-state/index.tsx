@@ -14,6 +14,13 @@ export type EmptyStateProps = {
   /** Optional decorative image (mascot, illustration). */
   image?: ReactNode;
   tone?: "neutral" | "error" | "success";
+  /**
+   * Horizontal alignment. Defaults to "start" — the apps and the
+   * site both favor the left edge, and a centered empty state reads
+   * as a splash screen. Pass "center" for a standalone card that
+   * genuinely wants it (auth screens).
+   */
+  align?: "start" | "center";
 };
 
 const tones: Record<NonNullable<EmptyStateProps["tone"]>, { title: string; description: string }> = {
@@ -28,6 +35,7 @@ export function EmptyState({
   action,
   image,
   tone = "neutral",
+  align = "start",
 }: EmptyStateProps): ReactNode {
   const t = tones[tone];
   return (
@@ -36,11 +44,14 @@ export function EmptyState({
       style={{
         display: "flex",
         flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
+        // Left-aligned by default: the apps favor the left edge, and
+        // a centered empty state reads as a splash screen. Pass
+        // align="center" for a card that genuinely wants it.
+        alignItems: align === "center" ? "center" : "flex-start",
+        justifyContent: "flex-start",
         gap: 6,
         padding: "var(--boop-spacing-2xl) var(--boop-spacing-lg)",
-        textAlign: "center",
+        textAlign: align,
         minHeight: 220,
       }}
     >

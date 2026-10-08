@@ -135,7 +135,7 @@ export default function TenantPRsPage(props: {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 1280,
         margin: "0 auto",
         display: "flex",
@@ -249,6 +249,8 @@ export default function TenantPRsPage(props: {
           />
         }
       >
+        {/* Header + rows scroll as one unit — see runs/audit. */}
+        <div data-boop-scroll-x style={{ minWidth: 0 }}>
         <div
           style={{
             display: "grid",
@@ -356,6 +358,7 @@ export default function TenantPRsPage(props: {
               No tracked PRs match the filters.
             </div>
           ) : null}
+          </div>
         </div>
       </Surface>
 

@@ -42,7 +42,7 @@ const banner: React.CSSProperties = {
   borderRadius: "var(--boop-radius-sm, 4px)",
   border: "1px solid var(--boop-color-border)",
   padding: "0.5rem 0.9rem",
-  fontSize: "0.85rem",
+  fontSize: "0.875rem",
   color: "var(--boop-color-fg-muted, #666)",
 };
 
@@ -61,7 +61,7 @@ const ghostLink: React.CSSProperties = {
   color: "var(--boop-color-fg-muted, #666)",
   marginTop: "-0.75rem",
   textAlign: "center",
-  fontSize: "0.9rem",
+  fontSize: "0.9375rem",
 };
 
 const steps: React.CSSProperties = {
@@ -71,7 +71,7 @@ const steps: React.CSSProperties = {
   flexDirection: "column",
   gap: "0.4rem",
   color: "var(--boop-color-fg-muted, #666)",
-  fontSize: "0.9rem",
+  fontSize: "0.9375rem",
 };
 
 export default function SignupPage() {

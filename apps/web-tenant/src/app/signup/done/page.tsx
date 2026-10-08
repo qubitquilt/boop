@@ -55,7 +55,7 @@ const button: React.CSSProperties = {
 };
 
 const muted: React.CSSProperties = {
-  fontSize: "0.85rem",
+  fontSize: "0.875rem",
   color: "var(--boop-color-fg-muted, #666)",
 };
 

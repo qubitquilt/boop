@@ -24,7 +24,7 @@ export default async function SecretRotationPage() {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 980,
         margin: "0 auto",
       }}

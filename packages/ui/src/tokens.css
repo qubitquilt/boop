@@ -1,10 +1,10 @@
 /*
- * Design tokens — BoopPr dark surface (apps).
- * Source of truth: docs/design/styleguide.md (revision 3, prototype bootstrap).
+ * Design tokens — BoopPr dark + lavender surface (all three surfaces).
+ * Source of truth: docs/design/styleguide.md (revision 3).
  * Loaded once per app root (next layout). All primitives reference these vars.
  *
- * Marketing site (apps/web-site) imports this file too — its paper/cream
- * override lives in apps/web-site/src/app/globals.css under `:root[data-theme="paper"]`.
+ * apps/web-site imports this file too and layers its own rules on top in
+ * src/app/globals.css. There is one theme — no light override.
  */
 
 :root {
@@ -84,24 +84,35 @@
   --boop-spacing-xl: 24px;
   --boop-spacing-2xl: 32px;
 
-  /* ───── Typography ──────────────────────────────────────── */
-  --boop-font-size-2xs: 8px;   /* deliberate floor: micro-labels and
-                                * table column headers only — never
-                                * body-adjacent text. The dense
-                                * prototype scale (2026-10 redesign)
-                                * uses 8px for uppercase, letterspaced
-                                * labels where the glyph set is simple
-                                * and the context carries the meaning.
-                                * If a read needs prose, step up to
-                                * --boop-font-size-xs (9px) or sm (10px). */
-  --boop-font-size-xs: 9px;
-  --boop-font-size-sm: 10px;
-  --boop-font-size: 11px;      /* default body — apps are dense */
-  --boop-font-size-md: 12px;
-  --boop-font-size-lg: 15px;
-  --boop-font-size-xl: 18px;
-  --boop-font-size-2xl: 20px;
-  --boop-font-size-3xl: 23px;  /* kpi values */
+  /* ───── Typography ────────────────────────────────────── */
+  /* Readability floor. The first redesign shipped an 8/9/10/11px
+   * scale on the theory that dense apps want tiny type; in practice
+   * 11px body and 8px labels were hard to read and the apps felt
+   * cramped. This scale is still dense — nothing below 11px, body
+   * at 14px — but every step is legible without zooming.
+   *
+   * 2xs is the floor and it is labels-only: uppercase,
+   * letterspaced micro-labels and table column headers where the
+   * context carries the meaning. If a read needs prose, step up to
+   * xs or sm. Never put sentence case at 2xs. */
+  --boop-font-size-2xs: 11px;  /* micro labels, column headers */
+  --boop-font-size-xs: 12px;   /* timestamps, captions */
+  --boop-font-size-sm: 13px;   /* secondary text, table cells */
+  --boop-font-size: 14px;      /* default body */
+  --boop-font-size-md: 15px;   /* emphasized body, nav labels */
+  --boop-font-size-lg: 16px;
+  --boop-font-size-xl: 19px;   /* h3 */
+  --boop-font-size-2xl: 22px;  /* page titles */
+  --boop-font-size-3xl: 28px;  /* kpi values */
+
+  /* Families. The apps override these in their root layout with
+   * next/font (Inter + JetBrains Mono); the fallbacks here keep
+   * text rendering if a font fails to load, and they are what
+   * Storybook / tests / any consumer of tokens.css alone sees. */
+  --boop-font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  --boop-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo,
+    Consolas, "Liberation Mono", monospace;
 
   /* ───── Shadows / overlays ──────────────────────────────── */
   --boop-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
@@ -117,9 +128,14 @@
   --boop-gradient-bar: linear-gradient(#8e7ee3, #514879);
 
   /* ───── Layout dimensions ───────────────────────────────── */
+  /* These are the knobs the responsive layer below drives. Keep the
+   * desktop values here and let the media queries at the bottom of
+   * this file override them — do not hardcode a second width in a
+   * component. */
   --boop-sidebar-width: 234px;
   --boop-topbar-height: 59px;
   --boop-tabbar-height: 40px;
+  --boop-gutter: 24px;
 
   /* ───── Legacy aliases (BOOP-278 rev 3 migration) ───────── */
   /* The pre-redesign light theme named its tokens --boop-color-*.
@@ -147,5 +163,116 @@
   }
   50% {
     opacity: 0.3;
+  }
+}
+
+/* The <Input> primitive's focus ring. It lives here rather than in an
+ * injected onFocus handler so the component stays free of event
+ * handlers and can render inside a Server Component. */
+.boop-input:focus {
+  border-color: var(--boop-accent);
+}
+.boop-input::placeholder {
+  color: var(--boop-fg-faint);
+}
+
+/* ═══════ Responsive layer ═══════════════════════════════════
+ *
+ * The whole UI is inline styles, so the breakpoints live here as
+ * CSS custom-property overrides plus a handful of rules for the
+ * structural cases media queries cannot reach through a var
+ * (sidebar label visibility, wide-table scroll, touch targets).
+ *
+ * Components must read these tokens — never hardcode a width, a
+ * gutter, or a media query of their own. If a new component needs
+ * to react to a breakpoint, add a token here first.
+ */
+
+/* Tablet: the 234px sidebar plus content stops fitting comfortably
+ * against a data table. Collapse to an icon rail. */
+@media (max-width: 900px) {
+  :root {
+    --boop-sidebar-width: 60px;
+    --boop-gutter: 20px;
+  }
+}
+
+/* Phone: no room for a rail either. The rail stays (it is the only
+ * nav) but the content gutter tightens and the topbar drops so a
+ * data table gets the vertical room instead. */
+@media (max-width: 640px) {
+  :root {
+    --boop-gutter: 14px;
+    --boop-topbar-height: 54px;
+  }
+}
+
+/* Structural rules the tokens cannot express. */
+
+@media (max-width: 900px) {
+  /* Rail mode: hide every text label in the sidebar. Elements are
+   * marked data-boop-rail-hide by AppShell. */
+  [data-boop-shell] [data-boop-rail-hide] {
+    display: none !important;
+  }
+  /* Centre the remaining icons. */
+  [data-boop-shell] [data-boop-rail] {
+    justify-content: center !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+}
+
+/* Every table in the apps is dense by design. Below tablet, let the
+ * table scroll inside its own container instead of pushing the page
+ * sideways — a horizontally scrolling page loses the sidebar and the
+ * topbar with it.
+ *
+ * min-width: max-content is scoped to real <table> children on
+ * purpose. Applying it to every child would stop prose and form
+ * fields from ever wrapping. */
+@media (max-width: 900px) {
+  [data-boop-scroll-x] {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  [data-boop-scroll-x] > table {
+    min-width: max-content;
+  }
+}
+
+/* Touch targets. Pointer:coarse keeps this off desktop mice, where
+ * a 28px target is correct for a dense admin tool. */
+@media (pointer: coarse) {
+  [data-boop-touch] {
+    min-height: 40px !important;
+    min-width: 40px !important;
+  }
+  [data-boop-scroll-x] {
+    /* Room for a scrollbar-less flick gesture without a sticky
+     * hover state catching the wrong row. */
+    scroll-snap-type: x proximity;
+  }
+}
+
+/* Long unbroken strings — repo paths, SHAs, URLs — are the main
+ * cause of overflow in a narrow column. Break them rather than let
+ * them set a min-content floor. */
+@media (max-width: 900px) {
+  [data-boop-break] {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

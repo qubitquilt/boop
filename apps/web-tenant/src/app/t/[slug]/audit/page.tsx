@@ -106,7 +106,7 @@ export default function TenantAuditPage(props: {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 1280,
         margin: "0 auto",
         display: "flex",
@@ -179,25 +179,28 @@ export default function TenantAuditPage(props: {
           />
         }
       >
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1.4fr 1.4fr 1fr 1fr",
-            gap: "var(--boop-spacing-md)",
-            padding: "10px 14px",
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-2xs)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-            borderBottom: "1px solid var(--boop-border)",
-          }}
-        >
-          <span>When</span>
-          <span>Action</span>
-          <span>Actor</span>
-          <span>Target</span>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column" }}>
+        {/* Header row + body rows share a fixed grid, so they scroll as
+            one unit or the columns drift apart. */}
+        <div data-boop-scroll-x style={{ minWidth: 0 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1.4fr 1.4fr 1fr 1fr",
+              gap: "var(--boop-spacing-md)",
+              padding: "10px 14px",
+              color: "var(--boop-fg-muted)",
+              fontSize: "var(--boop-font-size-2xs)",
+              textTransform: "uppercase",
+              letterSpacing: "0.06em",
+              borderBottom: "1px solid var(--boop-border)",
+            }}
+          >
+            <span>When</span>
+            <span>Action</span>
+            <span>Actor</span>
+            <span>Target</span>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column" }}>
           {events.map((ev, i) => (
             <button
               key={`${ev.ID}-${i}`}
@@ -254,6 +257,7 @@ export default function TenantAuditPage(props: {
               No audit rows match the filters.
             </div>
           ) : null}
+          </div>
         </div>
       </Surface>
 

@@ -5,6 +5,13 @@ import { forwardRef, type CSSProperties, type InputHTMLAttributes } from "react"
 // their own inline-styled inputs; this one is for free-form
 // page inputs like the audit-page filter form and the
 // settings persona text fields.
+//
+// The focus ring is a CSS rule (.boop-input:focus in tokens.css),
+// NOT an injected onFocus handler. This component has no "use
+// client", so it renders inside Server Components — an injected
+// event handler makes React throw "Event handlers cannot be
+// passed to Client Component props" and takes the whole page
+// down. Found by e2e/20-admin.spec.ts on /audit.
 
 const baseStyle: CSSProperties = {
   background: "var(--boop-surface-3)",
@@ -22,23 +29,14 @@ const baseStyle: CSSProperties = {
 export type InputProps = InputHTMLAttributes<HTMLInputElement>;
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { style, ...rest },
+  { style, className, ...rest },
   ref,
 ) {
   return (
     <input
       ref={ref}
+      className={["boop-input", className].filter(Boolean).join(" ")}
       style={{ ...baseStyle, ...style }}
-      onFocus={(e) => {
-        (e.currentTarget as HTMLElement).style.borderColor =
-          "var(--boop-accent)";
-        rest.onFocus?.(e);
-      }}
-      onBlur={(e) => {
-        (e.currentTarget as HTMLElement).style.borderColor =
-          "var(--boop-border)";
-        rest.onBlur?.(e);
-      }}
       {...rest}
     />
   );

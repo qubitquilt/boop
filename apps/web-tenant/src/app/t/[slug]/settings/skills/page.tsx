@@ -14,8 +14,8 @@ import { BoopApiError, tenantApi } from "@/lib/client-api";
  * are {name, prompt} docs added into custom_skills.
  */
 
-const page: React.CSSProperties = { padding: "1rem", display: "flex", flexDirection: "column", gap: "1.5rem", maxWidth: 760 };
-const list: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "0.5rem" };
+const page: React.CSSProperties = { padding: "var(--boop-gutter)", display: "flex", flexDirection: "column", gap: "1.5rem", maxWidth: 760 };
+const list: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))", gap: "0.5rem" };
 const item: React.CSSProperties = {
   border: "1px solid var(--boop-color-border)",
   borderRadius: "var(--boop-radius-md, 8px)",
@@ -23,7 +23,7 @@ const item: React.CSSProperties = {
   display: "flex",
   gap: "0.5rem",
   alignItems: "center",
-  fontSize: "0.85rem",
+  fontSize: "0.875rem",
 };
 const button: React.CSSProperties = {
   padding: "0.3rem 0.6rem",
@@ -43,11 +43,11 @@ const input: React.CSSProperties = {
   width: "100%",
   boxSizing: "border-box",
   fontFamily: "ui-monospace, monospace",
-  fontSize: "0.8rem",
+  fontSize: "0.875rem",
 };
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.8rem" };
-const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.85rem" };
-const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.85rem" };
+const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)", fontSize: "0.875rem" };
+const ok: React.CSSProperties = { color: "var(--boop-status-succeeded-fg, #1a6b3c)", fontSize: "0.875rem" };
+const err: React.CSSProperties = { color: "var(--boop-status-failed-fg, #a02020)", fontSize: "0.875rem" };
 
 type Skill = {
   name: string;
@@ -166,7 +166,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
           draws from; a toggled-off skill is skipped entirely. Toggles beyond the ceiling do not dispatch.
         </p>
         {loadError ? <p role="alert">{loadError}</p> : null}
-        <div style={{ ...list, gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
+        <div style={{ ...list, gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 280px), 1fr))" }}>
           {resolved.map((s) => (
             <label key={s.name} style={item}>
               <input type="checkbox" checked={isEnabled(s.name)} onChange={() => void toggle(s.name)} />

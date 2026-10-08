@@ -38,8 +38,9 @@ export function Topbar({ eyebrow, title, actions }: TopbarProps): ReactNode {
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        padding: "0 var(--boop-spacing-xl)",
+        padding: "0 var(--boop-gutter)",
         background: "var(--boop-surface-2)",
+        gap: "var(--boop-spacing-md)",
       }}
     >
       <div
@@ -48,23 +49,44 @@ export function Topbar({ eyebrow, title, actions }: TopbarProps): ReactNode {
           alignItems: "center",
           gap: 8,
           fontSize: "var(--boop-font-size-sm)",
+          // The actions slot is the part that must never be
+          // squeezed; the breadcrumb truncates instead.
+          minWidth: 0,
+          overflow: "hidden",
         }}
       >
-        <span style={{ color: "var(--boop-fg-muted)" }}>{eyebrow}</span>
-        <span style={{ color: "var(--boop-fg-disabled)" }}>
+        <span
+          data-boop-rail-hide
+          style={{ color: "var(--boop-fg-muted)", flexShrink: 0 }}
+        >
+          {eyebrow}
+        </span>
+        <span
+          data-boop-rail-hide
+          style={{ color: "var(--boop-fg-disabled)", flexShrink: 0 }}
+        >
           <Chevron />
         </span>
         <strong
+          data-boop-break
           style={{
             color: "var(--boop-fg-soft)",
             fontWeight: 500,
+            minWidth: 0,
           }}
         >
           {title}
         </strong>
       </div>
       {actions ? (
-        <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: 7,
+            alignItems: "center",
+            flexShrink: 0,
+          }}
+        >
           {actions}
         </div>
       ) : null}

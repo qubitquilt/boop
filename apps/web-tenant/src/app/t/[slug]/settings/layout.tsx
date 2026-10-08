@@ -25,7 +25,7 @@ const nav: React.CSSProperties = {
   display: "flex",
   gap: "0.9rem",
   flexWrap: "wrap",
-  fontSize: "0.85rem",
+  fontSize: "0.875rem",
   padding: "0 1rem 0.75rem",
   borderBottom: "1px solid var(--boop-color-border)",
 };

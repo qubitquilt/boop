@@ -130,7 +130,11 @@ function AdminsInner() {
           onSubmit={grant}
           style={{
             display: "grid",
-            gridTemplateColumns: "1fr 1fr 1fr auto",
+            // Four fixed tracks (three fields + the button) overflow
+            // a phone pane. auto-fit drops the button onto its own
+            // row once the fields can no longer hold their share.
+            gridTemplateColumns:
+              "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
             gap: "var(--boop-spacing-md)",
             alignItems: "flex-end",
           }}
@@ -249,7 +253,7 @@ export function AdminsPage() {
   return (
     <div
       style={{
-        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        padding: "var(--boop-gutter)",
         maxWidth: 1200,
         margin: "0 auto",
       }}
