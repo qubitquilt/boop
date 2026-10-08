@@ -101,7 +101,8 @@ stage of the chain.
 | `build-runner` | `push` to `v*` tag | yes | each release tag |
 | `build-runner` | `pull_request` to `main` (scoped to `apps/runner`) | no | PR builds; fork PRs skipped |
 | `build-runner` | `workflow_dispatch` | yes | manual re-run from the Actions tab; also fired by the nightly schedule |
-| `build-cli` | `push`/`pull_request` to `main`, `v*` tags (`paths-ignore:` k8s/receiver/runner/docs) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. NOT in the `sync-image-digests` chain (`workflow_run` only watches build-receiver/build-runner) |
+| `api-spec-drift` | `push`/`pull_request` scoped to `apps/api`, `apps/receiver/internal/api`, `packages/api-client` | n/a | regenerates the Go + TS types from `openapi.yaml` and fails on drift; also runs `redocly lint` |
+| `build-cli` | `push`/`pull_request` to `main` scoped to `apps/cli` + `apps/api`; `push` on `v*` tags (path filters are not evaluated for tag pushes) | yes (on push) | builds/tests/pushes `ghcr.io/qubitquilt/boop-cli` from `apps/cli`. NOT in the `sync-image-digests` chain (`workflow_run` only watches build-receiver/build-runner) |
 | `rebuild-runner-nightly` | `schedule` (daily 02:00 UTC) | no | calls `gh workflow run build-runner --ref main`, then `sync-image-digests` |
 | `rebuild-runner-nightly` | `workflow_dispatch` | no | manual run of the same chain |
 | `sync-image-digests` | `workflow_run` of either build, on `success` | n/a | runs after every successful build |
@@ -116,11 +117,16 @@ The two image workflows are independently scoped via `on.push.paths:`
   `.github/workflows/build-receiver.yaml`.
 - `build-runner` matches `apps/runner/**` and
   `.github/workflows/build-runner.yaml`.
-- `build-cli` is the complement: it uses `paths-ignore:` on
-  `apps/k8s/**`, `apps/receiver/**`, `apps/runner/**`,
-  `sync-image-digests.yaml`, and `docs/**`, so an edit that lands
-  outside both image scopes (kustomize manifests, root CI, docs, the
-  CLI itself) fires `build-cli` instead of producing no build.
+- `build-cli` is its own scope, not a complement: `apps/cli/**`,
+  `apps/api/**`, and its own workflow file. It previously carried a
+  `paths-ignore:` deny-list (k8s / receiver / runner / docs), which
+  meant any edit outside those — a web-tenant style tweak, for
+  instance — fired a CLI build and test. The CLI is a self-contained
+  Go module whose Dockerfile context is `apps/cli`, so nothing
+  outside those paths can affect it. `api-spec-drift` is scoped the
+  same way (`apps/api/**`, `apps/receiver/internal/api/**`,
+  `packages/api-client/**`, its own workflow file); it previously
+  had no path filter at all and ran on every push and PR.
 
 The image build steps also carry the fork guard:
 
