@@ -107,6 +107,23 @@
   --boop-sidebar-width: 234px;
   --boop-topbar-height: 59px;
   --boop-tabbar-height: 40px;
+
+  /* ───── Legacy aliases (BOOP-278 rev 3 migration) ───────── */
+  /* The pre-redesign light theme named its tokens --boop-color-*.
+   * Pages that have not ported to the dark vocabulary yet (the
+   * tenant settings sub-pages, signup, the admin charts lib) still
+   * read these names; without the aliases their inline styles
+   * resolve to unset custom properties and the text/borders
+   * disappear. Each alias maps to the closest dark-surface token.
+   * Delete this block when the last `var(--boop-color-` read is
+   * gone from apps/ — grep for it before removing. */
+  --boop-color-fg: var(--boop-fg);
+  --boop-color-fg-muted: var(--boop-fg-muted);
+  --boop-color-muted: var(--boop-fg-muted);
+  --boop-color-border: var(--boop-border);
+  --boop-color-bg: var(--boop-bg);
+  --boop-color-bg-alt: var(--boop-surface-2);
+  --boop-color-accent: var(--boop-accent);
 }
 
 /* Marketing surface — paper/cream. The marketing site overrides

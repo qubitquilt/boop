@@ -36,3 +36,21 @@ export * from "./bar-chart";
 export * from "./donut-large";
 export * from "./topbar";
 export * from "./app-shell";
+
+/**
+ * Chart surface guide — two pairs ship, one per job:
+ *
+ *   - `TimeSeriesChart` / `BarSeriesChart` / `DonutChart` (./charts)
+ *     are the DATA-DRIVEN reports pair. They take already-bucketed
+ *     series and lay them out on a fixed viewBox; the reports page
+ *     and the admin metrics deep-dives consume them.
+ *
+ *   - `BarChart` / `DonutLarge` (./bar-chart, ./donut-large) are the
+ *     PROTOTYPE-MIRRORED presentational pair — gradient fills, grid
+ *     lines, center-label donut — for the tenant home / insights
+ *     surfaces styled directly against the prototype.
+ *
+ * A page picks by job, not by preference: data plots use the charts
+ * pair; a styled summary visual uses the presentational pair. If a
+ * future change unifies them, delete this comment with the merge.
+ */

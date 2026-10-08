@@ -4,12 +4,16 @@ import type { CSSProperties, ReactNode } from "react";
  * The standard card. 1px border, 8px radius, --boop-surface fill.
  * Optional `header` slot for a card header (matches the prototype's
  * `.surface-header`: 64px tall, padded, 1px border-bottom).
+ *
+ * `actions` renders on the header row. Passing `actions` without
+ * `header` renders a slim right-aligned actions bar above the body
+ * — the controls are never silently dropped.
  */
 export type SurfaceProps = {
   children: ReactNode;
   /** Header content rendered in a 64px-tall bar with a 1px divider. */
   header?: ReactNode;
-  /** Right-side actions inside the header. */
+  /** Right-side actions. Renders on the header row, or in a slim bar above the body when no header is set. */
   actions?: ReactNode;
   /** Pad the body. Default: 16px. */
   padding?: number | string;
@@ -60,6 +64,17 @@ export function Surface({
           {actions ? (
             <div style={{ display: "flex", gap: 6 }}>{actions}</div>
           ) : null}
+        </div>
+      ) : actions ? (
+        <div
+          style={{
+            padding: "var(--boop-spacing-md) var(--boop-spacing-lg) 0",
+            display: "flex",
+            justifyContent: "flex-end",
+            gap: 6,
+          }}
+        >
+          {actions}
         </div>
       ) : null}
       <div style={{ padding }}>{children}</div>

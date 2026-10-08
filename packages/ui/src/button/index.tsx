@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, MouseEvent, ReactNode } from "react";
 
 /**
  * The BoopPr button. Mirrors the prototype's `.btn`:
@@ -10,16 +10,23 @@ import type { CSSProperties, ReactNode } from "react";
  *  - `ghost` — no chrome, just text + icon (for inline actions)
  *
  * Icons: pass any `ReactNode` and it'll be rendered before the label.
+ *
+ * `onClick` receives the DOM event, so a Button inside a form can
+ * call `preventDefault()` / `stopPropagation()` — the common case
+ * is a submit-adjacent button that must not submit. `aria-label`
+ * and `title` pass through for icon-only / tooltip use.
  */
 export type ButtonProps = {
   variant?: "primary" | "secondary" | "danger" | "ghost";
   size?: "sm" | "md";
   icon?: ReactNode;
   children: ReactNode;
-  onClick?: () => void;
+  onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   type?: "button" | "submit" | "reset";
   fullWidth?: boolean;
+  title?: string;
+  "aria-label"?: string;
 };
 
 const baseStyle: CSSProperties = {
@@ -75,6 +82,8 @@ export function Button({
   disabled = false,
   type = "button",
   fullWidth = false,
+  title,
+  "aria-label": ariaLabel,
 }: ButtonProps): ReactNode {
   return (
     <button
@@ -82,6 +91,8 @@ export function Button({
       onClick={onClick}
       disabled={disabled}
       data-testid={`boop-button-${variant}`}
+      title={title}
+      aria-label={ariaLabel}
       style={{
         ...baseStyle,
         ...sizeStyle[size],
