@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, MouseEvent, ReactNode } from "react";
 
 import { Avatar } from "../avatar";
 import { IconButton } from "../icon-button";
@@ -34,7 +34,8 @@ export type AppShellNavItem = {
    * button and onClick alone drives it.
    */
   href?: string;
-  onClick?(): void;
+  /** Receives the DOM event (anchors need preventDefault for SPA routing). */
+  onClick?(event: MouseEvent<HTMLElement>): void;
 };
 
 export type AppShellSection = {
