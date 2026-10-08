@@ -23,6 +23,13 @@ RUN pnpm install --frozen-lockfile --filter @boop/web-site...
 
 # Source, then build. next/font downloads the fonts at build time —
 # the build stage needs network access; the runtime image does not.
+# packages/ui + packages/api-client must be present: the layout
+# imports @boop/ui/tokens.css, and pnpm links workspace packages as
+# relative symlinks (node_modules/@boop/ui -> ../../../packages/ui)
+# that dangle unless the sources are in the context. Mirrors the
+# web-tenant Dockerfile.
+COPY packages/ui packages/ui
+COPY packages/api-client packages/api-client
 COPY apps/web-site apps/web-site
 RUN pnpm --filter @boop/web-site build
 
