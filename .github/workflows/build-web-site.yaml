@@ -6,6 +6,10 @@ on:
     tags: ['v*']
     paths:
       - 'apps/web-site/**'
+      # web-site imports @boop/ui/tokens.css, so a token change
+      # changes this image. Mirrors build-web-admin / build-web-tenant.
+      - 'packages/ui/**'
+      - 'packages/api-client/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'package.json'
@@ -15,6 +19,8 @@ on:
     branches: [main]
     paths:
       - 'apps/web-site/**'
+      - 'packages/ui/**'
+      - 'packages/api-client/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'package.json'
