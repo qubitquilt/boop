@@ -105,13 +105,21 @@ func presignPutWithRetention(ctx context.Context, mc *minio.Client, bucket, key 
 // is fine for read-only GETs (Compliance mode allows
 // reads; it only blocks deletes / overwrites).
 //
-// When a public endpoint is configured (BOOP_RUSTFS_PUBLIC_ENDPOINT),
+// When a public endpoint is configured (RUSTFS_PUBLIC_ENDPOINT),
 // the URL is signed against the public minio client so the
 // S3 V4 signature is bound to the public host. A browser
 // navigating to the URL connects to the public host and
 // rustfs's Host-header check validates the signature. The
 // in-cluster client is only used for receiver-side Stat
 // calls, never for browser-facing GETs.
+//
+// If the public client fails to build (a config error —
+// minio.New does no I/O, so this is deterministic, not
+// transient), the helper logs a warning and falls back to
+// the in-cluster client. The fallback URL works for
+// in-cluster callers but 403s a browser — exactly the
+// failure this package exists to fix — so the warning is
+// the operator's signal that the mint silently degraded.
 func (c *Client) PresignGetDownload(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if !c.Configured() {
 		return "", fmt.Errorf("artifacts: client not configured")
@@ -119,22 +127,23 @@ func (c *Client) PresignGetDownload(ctx context.Context, key string, ttl time.Du
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-	// Prefer the public client for browser-facing GETs when
-	// the operator has configured BOOP_RUSTFS_PUBLIC_ENDPOINT.
-	// A failure to dial the public client falls back to the
-	// in-cluster client — the URL it returns is unreachable
-	// from a browser, but a temporary dial failure shouldn't
-	// break artifact downloads for in-cluster callers.
-	if public, perr := c.lazyConnectPublic(ctx); perr == nil && public != nil {
+	public, perr := c.lazyConnectPublic(ctx)
+	if perr != nil && c.cfg.Logger != nil {
+		// The public endpoint is configured but unusable. The
+		// fallback below keeps in-cluster callers working; the
+		// warning is what tells the operator every browser
+		// download is about to 403.
+		c.cfg.Logger.Warn(
+			"artifacts: public endpoint configured but unusable; presigned GETs fall back to the in-cluster URL (browser downloads will fail)",
+			"err", perr.Error(),
+		)
+	}
+	if public != nil {
 		u, err := public.PresignedGetObject(ctx, c.Bucket(), key, ttl, nil)
 		if err != nil {
 			return "", fmt.Errorf("artifacts: sign GET (public): %w", err)
 		}
 		return u.String(), nil
-	} else if perr != nil {
-		// Logged at the helper; keep going with the in-cluster
-		// client so a misconfigured public endpoint doesn't
-		// take down artifact downloads entirely.
 	}
 	mc, err := c.lazyConnect(ctx)
 	if err != nil {

@@ -465,6 +465,7 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 			SecretKey:      cfg.RustFSSecretKey,
 			Bucket:         cfg.RustFSBucket,
 			Region:         "us-east-1",
+			Logger:         logger,
 		}),
 		// BOOP-274b/c: per-user feedback rate limiter +
 		// per-tenant on-demand review rate limiter.

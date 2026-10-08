@@ -9,6 +9,8 @@ package artifacts
 // via minio-go's Presign(); these tests pin the rebuilt shape.
 
 import (
+	"bytes"
+	"log/slog"
 	"net/url"
 	"strings"
 	"testing"
@@ -128,5 +130,43 @@ func TestPresignGetDownload_NoPublicEndpointFallsBackToInternal(t *testing.T) {
 	}
 	if u.Host != "rustfs.rustfs.svc.cluster.local:9000" {
 		t.Errorf("host = %q, want rustfs.rustfs.svc.cluster.local:9000 (in-cluster fallback)", u.Host)
+	}
+}
+
+// TestPresignGetDownload_UnusablePublicEndpointWarnsAndFallsBack pins
+// the review finding on PR #351: when RUSTFS_PUBLIC_ENDPOINT is set
+// but unusable (here: empty after the scheme strip), the helper must
+// WARN via the injected logger and fall back to the in-cluster
+// client — not silently mint the in-cluster URL that a browser will
+// 403. The warning is the operator's only signal.
+func TestPresignGetDownload_UnusablePublicEndpointWarnsAndFallsBack(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	c := NewFromConfig(Config{
+		Endpoint: "rustfs.rustfs.svc.cluster.local:9000",
+		// "//" trims to an empty host — the deterministic
+		// unusable-public shape (minio.New does no I/O, so every
+		// lazyConnectPublic failure is a config error, not a
+		// transient dial).
+		PublicEndpoint: "//",
+		AccessKey:      "test-key",
+		SecretKey:      "test-secret",
+		Bucket:         "boop-artifacts",
+		Region:         "us-east-1",
+		Logger:         logger,
+	})
+	signed, err := c.PresignGetDownload(t.Context(), "tenant/repo/job/prompt/x.json", 5*time.Minute)
+	if err != nil {
+		t.Fatalf("presign: %v", err)
+	}
+	u, err := url.Parse(signed)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if u.Host != "rustfs.rustfs.svc.cluster.local:9000" {
+		t.Errorf("host = %q, want the in-cluster fallback", u.Host)
+	}
+	if !strings.Contains(buf.String(), "public endpoint configured but unusable") {
+		t.Errorf("logger output missing the fallback warning; got %q", buf.String())
 	}
 }

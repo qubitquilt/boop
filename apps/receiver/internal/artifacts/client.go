@@ -20,6 +20,7 @@ package artifacts
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -46,6 +47,12 @@ import (
 // host; the browser's request then validates against
 // rustfs's `Host`-header check. The internal client
 // (used for receiver-side Stat calls) is unaffected.
+//
+// Logger is optional. When set, the client warns on the
+// PresignGetDownload public→in-cluster fallback so a
+// misconfigured RUSTFS_PUBLIC_ENDPOINT does not present
+// as a successful mint (the URL it returns is the same
+// browser-403 shape this package exists to fix).
 type Config struct {
 	Endpoint       string
 	PublicEndpoint string
@@ -54,6 +61,7 @@ type Config struct {
 	Bucket         string
 	UseSSL         bool
 	Region         string
+	Logger         *slog.Logger
 }
 
 // Client is the process-wide RustFS handle. The struct
@@ -168,7 +176,9 @@ func (c *Client) lazyConnectPublic(ctx context.Context) (*minio.Client, error) {
 		return nil, nil
 	}
 	endpoint := strings.TrimSpace(c.cfg.PublicEndpoint)
-	endpoint = strings.TrimRight(endpoint, "/")
+	// Scheme strip BEFORE the slash trim: "https://" must collapse
+	// to "" (→ clean config error) rather than "https:" (→ a client
+	// bound to a garbage host that mints garbage URLs).
 	useSSL := false
 	if strings.HasPrefix(endpoint, "https://") {
 		endpoint = strings.TrimPrefix(endpoint, "https://")
@@ -176,12 +186,13 @@ func (c *Client) lazyConnectPublic(ctx context.Context) (*minio.Client, error) {
 	} else if strings.HasPrefix(endpoint, "http://") {
 		endpoint = strings.TrimPrefix(endpoint, "http://")
 	}
+	endpoint = strings.TrimRight(endpoint, "/")
 	if endpoint == "" {
-		c.pubErr = fmt.Errorf("artifacts: BOOP_RUSTFS_PUBLIC_ENDPOINT set but empty after scheme strip")
+		c.pubErr = fmt.Errorf("artifacts: RUSTFS_PUBLIC_ENDPOINT set but empty after scheme strip")
 		return nil, c.pubErr
 	}
 	if c.cfg.AccessKey == "" || c.cfg.SecretKey == "" {
-		c.pubErr = fmt.Errorf("artifacts: BOOP_RUSTFS_PUBLIC_ENDPOINT requires access key + secret key (set RUSTFS_ACCESS_KEY, RUSTFS_SECRET_KEY)")
+		c.pubErr = fmt.Errorf("artifacts: RUSTFS_PUBLIC_ENDPOINT requires access key + secret key (set RUSTFS_ACCESS_KEY, RUSTFS_SECRET_KEY)")
 		return nil, c.pubErr
 	}
 	mc, err := minio.New(endpoint, &minio.Options{
