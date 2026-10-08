@@ -35,6 +35,7 @@ export * from "./spending-bar";
 export * from "./bar-chart";
 export * from "./donut-large";
 export * from "./topbar";
+export * from "./input";
 export * from "./app-shell";
 
 /**

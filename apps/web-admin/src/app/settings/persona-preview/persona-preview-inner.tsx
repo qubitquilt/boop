@@ -3,7 +3,14 @@
 import { useEffect, useState } from "react";
 import { useAdminApi } from "../../../lib/admin-api-client";
 import { useApiData } from "../../../lib/use-api-data";
-import { BoopApiError } from "@boop/api-client";
+import {
+  BoopApiError,
+} from "@boop/api-client";
+import {
+  Button,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 
 /**
  * BOOP-287f / BOOP-291h: the persona preview pane (client
@@ -34,6 +41,20 @@ type PreviewResponse = {
     rationale: string;
   };
   rendered: string;
+};
+
+const labelStyle = {
+  display: "flex",
+  flexDirection: "column" as const,
+  gap: 4,
+  marginBottom: "var(--boop-spacing-md)",
+};
+
+const labelTextStyle = {
+  fontSize: "var(--boop-font-size-2xs)",
+  color: "var(--boop-fg-muted)",
+  textTransform: "uppercase" as const,
+  letterSpacing: "0.06em",
 };
 
 export function PersonaPreviewInner() {
@@ -74,7 +95,11 @@ export function PersonaPreviewInner() {
       setPreview(result);
     } catch (err) {
       if (err instanceof BoopApiError) {
-        setError(err.status === 429 ? "preview rate limited (10/hour/admin)" : `preview failed (${err.status})`);
+        setError(
+          err.status === 429
+            ? "preview rate limited (10/hour/admin)"
+            : `preview failed (${err.status})`,
+        );
       } else {
         setError(String(err));
       }
@@ -84,67 +109,215 @@ export function PersonaPreviewInner() {
   }
 
   return (
-    <div style={{ padding: "1rem", maxWidth: 880 }}>
-      <h1 style={{ marginTop: 0 }}>Persona preview</h1>
-      <p style={{ fontSize: "0.9rem", color: "var(--boop-color-fg-muted, #666)" }}>
-        Compose a fake walkthrough under a persona&apos;s voice. Each call spends the platform LLM key — 10 per hour per admin.
-      </p>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--boop-spacing-xl)",
+        maxWidth: 880,
+        margin: "0 auto",
+      }}
+    >
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Persona preview"
+            subtitle="Compose a fake walkthrough under a persona's voice. Each call spends the platform LLM key — 10 per hour per admin."
+          />
+        }
+      >
+        {loadError ? (
+          <p
+            role="alert"
+            style={{
+              color: "var(--boop-blocking)",
+              fontSize: "var(--boop-font-size-sm)",
+            }}
+          >
+            {loadError}
+          </p>
+        ) : null}
 
-      {loadError ? (
-        <p role="alert" style={{ color: "#c00" }}>
-          {loadError}
-        </p>
-      ) : null}
+        <label style={labelStyle}>
+          <span style={labelTextStyle}>Persona</span>
+          <select
+            value={selected}
+            onChange={(e) => setSelected(e.target.value)}
+            style={{
+              background: "var(--boop-surface-3)",
+              border: "1px solid var(--boop-border)",
+              borderRadius: "var(--boop-radius-sm)",
+              color: "var(--boop-fg)",
+              padding: "6px 10px",
+              fontSize: "var(--boop-font-size-sm)",
+              fontFamily: "inherit",
+            }}
+          >
+            {personas.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.display_name} ({p.tier_min}+)
+              </option>
+            ))}
+          </select>
+        </label>
 
-      <label style={{ display: "block", margin: "1rem 0" }}>
-        Persona{" "}
-        <select value={selected} onChange={(e) => setSelected(e.target.value)}>
-          {personas.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.display_name} ({p.tier_min}+)
-            </option>
-          ))}
-        </select>
-      </label>
+        <label style={labelStyle}>
+          <span style={labelTextStyle}>Walkthrough</span>
+          <textarea
+            value={walkthrough}
+            onChange={(e) => setWalkthrough(e.target.value)}
+            rows={4}
+            style={{
+              background: "var(--boop-surface-3)",
+              border: "1px solid var(--boop-border)",
+              borderRadius: "var(--boop-radius-sm)",
+              color: "var(--boop-fg)",
+              padding: "6px 10px",
+              fontSize: "var(--boop-font-size-sm)",
+              fontFamily: "inherit",
+              resize: "vertical",
+              minHeight: 90,
+            }}
+          />
+        </label>
 
-      <label style={{ display: "block", margin: "1rem 0" }}>
-        Walkthrough
-        <textarea value={walkthrough} onChange={(e) => setWalkthrough(e.target.value)} rows={4} style={{ width: "100%" }} />
-      </label>
+        <label style={labelStyle}>
+          <span style={labelTextStyle}>Diff summary</span>
+          <textarea
+            value={diffSummary}
+            onChange={(e) => setDiffSummary(e.target.value)}
+            rows={3}
+            style={{
+              background: "var(--boop-surface-3)",
+              border: "1px solid var(--boop-border)",
+              borderRadius: "var(--boop-radius-sm)",
+              color: "var(--boop-fg)",
+              padding: "6px 10px",
+              fontSize: "var(--boop-font-size-sm)",
+              fontFamily: "inherit",
+              resize: "vertical",
+              minHeight: 70,
+            }}
+          />
+        </label>
 
-      <label style={{ display: "block", margin: "1rem 0" }}>
-        Diff summary
-        <textarea value={diffSummary} onChange={(e) => setDiffSummary(e.target.value)} rows={3} style={{ width: "100%" }} />
-      </label>
+        <label style={labelStyle}>
+          <span style={labelTextStyle}>Addendum (JSON, optional)</span>
+          <textarea
+            value={addendum}
+            onChange={(e) => setAddendum(e.target.value)}
+            rows={2}
+            style={{
+              background: "var(--boop-surface-3)",
+              border: "1px solid var(--boop-border)",
+              borderRadius: "var(--boop-radius-sm)",
+              color: "var(--boop-fg)",
+              padding: "6px 10px",
+              fontSize: "var(--boop-font-size-sm)",
+              fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
+              resize: "vertical",
+              minHeight: 50,
+            }}
+          />
+        </label>
 
-      <label style={{ display: "block", margin: "1rem 0" }}>
-        Addendum (JSON, optional)
-        <textarea value={addendum} onChange={(e) => setAddendum(e.target.value)} rows={2} style={{ width: "100%", fontFamily: "monospace" }} />
-      </label>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            marginTop: "var(--boop-spacing-md)",
+          }}
+        >
+          <Button
+            variant="primary"
+            onClick={runPreview}
+            disabled={busy || !selected}
+          >
+            {busy ? "Previewing…" : "Preview finding"}
+          </Button>
+        </div>
 
-      <button type="button" onClick={runPreview} disabled={busy || !selected}>
-        {busy ? "Previewing…" : "Preview finding"}
-      </button>
-
-      {error ? (
-        <p role="alert" style={{ color: "#c00" }}>
-          {error}
-        </p>
-      ) : null}
+        {error ? (
+          <p
+            role="alert"
+            style={{
+              color: "var(--boop-blocking)",
+              fontSize: "var(--boop-font-size-sm)",
+              margin: "var(--boop-spacing-md) 0 0",
+            }}
+          >
+            {error}
+          </p>
+        ) : null}
+      </Surface>
 
       {preview ? (
-        <div style={{ marginTop: "1.5rem" }}>
-          <h2 style={{ fontSize: "1rem" }}>Finding</h2>
-          <p>
-            <strong>{preview.finding.title}</strong> — {preview.finding.severity} @ {preview.finding.path}:{preview.finding.line}
+        <Surface
+          header={
+            <SurfaceHeaderTitle
+              title="Finding"
+              subtitle="The receiver's preview under the chosen voice"
+            />
+          }
+        >
+          <p style={{ color: "var(--boop-fg)", margin: 0 }}>
+            <strong>{preview.finding.title}</strong> —{" "}
+            <span
+              style={{
+                color: "var(--boop-fg-muted)",
+                fontSize: "var(--boop-font-size-xs)",
+              }}
+            >
+              {preview.finding.severity} @ {preview.finding.path}:
+              {preview.finding.line}
+            </span>
           </p>
-          <p>{preview.finding.body}</p>
-          <p style={{ fontSize: "0.85rem", color: "var(--boop-color-fg-muted, #666)" }}>Rationale: {preview.finding.rationale}</p>
-          <h2 style={{ fontSize: "1rem" }}>Rendered</h2>
-          <pre style={{ whiteSpace: "pre-wrap", fontFamily: "system-ui, sans-serif", border: "1px solid var(--boop-color-border)", borderRadius: 8, padding: "0.75rem" }}>
+          <p
+            style={{
+              color: "var(--boop-fg-soft)",
+              fontSize: "var(--boop-font-size-sm)",
+              lineHeight: 1.55,
+              margin: "var(--boop-spacing-sm) 0",
+            }}
+          >
+            {preview.finding.body}
+          </p>
+          <p
+            style={{
+              color: "var(--boop-fg-faint)",
+              fontSize: "var(--boop-font-size-2xs)",
+              margin: 0,
+            }}
+          >
+            Rationale: {preview.finding.rationale}
+          </p>
+          <h3
+            style={{
+              margin: "var(--boop-spacing-lg) 0 var(--boop-spacing-sm)",
+              fontSize: "var(--boop-font-size-sm)",
+              color: "var(--boop-fg)",
+              fontWeight: 560,
+            }}
+          >
+            Rendered
+          </h3>
+          <pre
+            style={{
+              whiteSpace: "pre-wrap",
+              fontFamily: "var(--boop-font-ui, system-ui, sans-serif)",
+              border: "1px solid var(--boop-border)",
+              borderRadius: "var(--boop-radius)",
+              padding: "var(--boop-spacing-md)",
+              background: "var(--boop-surface-2)",
+              color: "var(--boop-fg)",
+              fontSize: "var(--boop-font-size-sm)",
+              lineHeight: 1.55,
+              margin: 0,
+            }}
+          >
             {preview.rendered}
           </pre>
-        </div>
+        </Surface>
       ) : null}
     </div>
   );

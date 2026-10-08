@@ -1,4 +1,4 @@
-import { DataTable } from "@boop/ui";
+import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { components } from "@boop/api-client";
 import { adminApi } from "../../lib/admin-api";
 import { BillingTable } from "./billing-table";
@@ -20,13 +20,27 @@ export default async function BillingPage() {
     error = err instanceof Error ? err.message : String(err);
   }
   return (
-    <div style={{ padding: "1rem" }}>
-      <h1 style={{ marginTop: 0 }}>Billing</h1>
-      {error ? (
-        <p style={{ color: "var(--boop-accent-bad)" }}>Failed to load: {error}</p>
-      ) : (
+    <div
+      style={{
+        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        maxWidth: 1280,
+        margin: "0 auto",
+      }}
+    >
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Billing"
+            subtitle={
+              error
+                ? `Failed to load: ${error}`
+                : "Spend per tenant this month"
+            }
+          />
+        }
+      >
         <BillingTable rows={data?.tenants ?? []} />
-      )}
+      </Surface>
     </div>
   );
 }

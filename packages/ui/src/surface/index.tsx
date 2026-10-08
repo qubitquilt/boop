@@ -85,19 +85,23 @@ export function Surface({
 /**
  * The two-line header used inside a <Surface header={…}>. The
  * strong is the title; the trailing span is the secondary line.
+ * `tone="danger"` tints the title for destructive surfaces.
  */
 export function SurfaceHeaderTitle({
   title,
   subtitle,
+  tone = "default",
 }: {
   title: string;
   subtitle?: string;
+  tone?: "default" | "danger";
 }): ReactNode {
   return (
     <>
       <strong
         style={{
-          color: "var(--boop-fg)",
+          color:
+            tone === "danger" ? "var(--boop-blocking)" : "var(--boop-fg)",
           fontSize: "var(--boop-font-size-md)",
           fontWeight: 550,
         }}

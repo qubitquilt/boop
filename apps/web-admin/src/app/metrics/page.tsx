@@ -1,12 +1,12 @@
 import Link from "next/link";
-import { KpiCard } from "@boop/ui";
+import { KpiCard, Surface, SurfaceHeaderTitle, SpendingBar } from "@boop/ui";
 import type {
   ByTenantResponse,
   KpiBlock,
   TimeSeriesResponse,
 } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
-import { BudgetBar, MixBars, SeriesChart } from "../../lib/charts";
+import { MixBars, SeriesChart } from "../../lib/charts";
 import { LeaderboardTable } from "./leaderboard-table";
 
 // BOOP-287a: the platform metrics page — KPI cards, the
@@ -20,6 +20,42 @@ export const dynamic = "force-dynamic";
 type AdminModelMixResponse = {
   buckets?: { model?: string; runs?: number; cost_usd?: number }[];
 };
+
+function BudgetBar({ pct }: { pct: number }) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  const color =
+    clamped <= 25
+      ? "var(--boop-accent-bad)"
+      : clamped <= 50
+        ? "var(--boop-accent-warn)"
+        : "var(--boop-accent-good)";
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 6,
+        maxWidth: 420,
+      }}
+    >
+      <SpendingBar
+        value={clamped / 100}
+        color={color}
+        height={12}
+        trackColor="var(--boop-border)"
+      />
+      <p
+        style={{
+          color: "var(--boop-fg-muted)",
+          fontSize: "var(--boop-font-size-xs)",
+          margin: 0,
+        }}
+      >
+        {clamped.toFixed(0)}% of the 95%-success error budget remains
+      </p>
+    </div>
+  );
+}
 
 export default async function MetricsPage() {
   const api = await adminApi();
@@ -40,43 +76,125 @@ export default async function MetricsPage() {
   }
   const successPct = kpis ? Math.round((kpis.success_rate ?? 0) * 100) : null;
   return (
-    <div style={{ padding: "1rem" }}>
-      <h1 style={{ marginTop: 0 }}>Platform metrics</h1>
-      <p style={{ color: "var(--boop-color-muted)" }}>
-        Deep dives: <Link href="/metrics/series">series</Link> · <Link href="/metrics/errors">errors</Link>
-      </p>
-      {error ? <p style={{ color: "var(--boop-accent-bad)" }}>Failed to load: {error}</p> : null}
+    <div
+      style={{
+        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        maxWidth: 1280,
+        margin: "0 auto",
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--boop-spacing-xl)",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "var(--boop-spacing-md)",
+          color: "var(--boop-fg-muted)",
+          fontSize: "var(--boop-font-size-xs)",
+        }}
+      >
+        <span>Deep dives:</span>
+        <Link
+          href="/metrics/series"
+          style={{ color: "var(--boop-accent-on-soft)" }}
+        >
+          series
+        </Link>
+        <span>·</span>
+        <Link
+          href="/metrics/errors"
+          style={{ color: "var(--boop-accent-on-soft)" }}
+        >
+          errors
+        </Link>
+      </div>
+      {error ? (
+        <p
+          style={{
+            color: "var(--boop-blocking)",
+            fontSize: "var(--boop-font-size-sm)",
+          }}
+        >
+          Failed to load: {error}
+        </p>
+      ) : null}
       {kpis ? (
-        <>
-          <div style={{ display: "flex", gap: "var(--boop-spacing-md)", flexWrap: "wrap" }}>
-            <KpiCard label="Active tenants" value={String(kpis.active_tenants ?? 0)} />
-            <KpiCard label="Runs today" value={String(kpis.runs_today ?? 0)} />
-            <KpiCard
-              label="Success rate"
-              value={successPct != null ? `${successPct}%` : "—"}
-              accent={successPct != null && successPct < 95 ? "warn" : "default"}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gap: 10,
+          }}
+        >
+          <KpiCard
+            label="Active tenants"
+            value={String(kpis.active_tenants ?? 0)}
+          />
+          <KpiCard label="Runs today" value={String(kpis.runs_today ?? 0)} />
+          <KpiCard
+            label="Success rate"
+            value={successPct != null ? `${successPct}%` : "—"}
+            accent={successPct != null && successPct < 95 ? "warn" : "default"}
+          />
+          <KpiCard
+            label="Cost today"
+            value={`$${(kpis.cost_today ?? 0).toFixed(2)}`}
+          />
+          <KpiCard label="MRR" value={`$${kpis.mrr ?? 0}`} />
+        </div>
+      ) : null}
+      {kpis ? (
+        <Surface
+          header={
+            <SurfaceHeaderTitle
+              title="Error budget"
+              subtitle="95% success target over a rolling window"
             />
-            <KpiCard label="Cost today" value={`$${(kpis.cost_today ?? 0).toFixed(2)}`} />
-            <KpiCard label="MRR" value={`$${kpis.mrr ?? 0}`} />
-          </div>
-          <h3>Error budget</h3>
+          }
+        >
           <BudgetBar pct={kpis.error_budget_pct ?? 0} />
-        </>
+        </Surface>
       ) : null}
-      <h3>Runs per day (errors overlay)</h3>
-      {series ? <SeriesChart points={series.points ?? []} overlayErrors /> : null}
-      <h3>Model mix (30d)</h3>
-      {mix ? (
-        <MixBars
-          rows={(mix.buckets ?? []).slice(0, 8).map((b) => ({
-            label: b.model ?? "unknown",
-            value: b.runs ?? 0,
-            caption: `$${b.cost_usd?.toFixed(2) ?? "0.00"}`,
-          }))}
-        />
-      ) : null}
-      <h3>Per-tenant leaderboard (30d)</h3>
-      {byTenant ? <LeaderboardTable rows={byTenant.tenants ?? []} /> : null}
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Runs per day"
+            subtitle="Errors overlay (red)"
+          />
+        }
+      >
+        {series ? <SeriesChart points={series.points ?? []} overlayErrors /> : null}
+      </Surface>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Model mix (30d)"
+            subtitle="Per-model runs and cost"
+          />
+        }
+      >
+        {mix ? (
+          <MixBars
+            rows={(mix.buckets ?? []).slice(0, 8).map((b) => ({
+              label: b.model ?? "unknown",
+              value: b.runs ?? 0,
+              caption: `$${b.cost_usd?.toFixed(2) ?? "0.00"}`,
+            }))}
+          />
+        ) : null}
+      </Surface>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Per-tenant leaderboard (30d)"
+            subtitle="Top tenants by activity"
+          />
+        }
+      >
+        {byTenant ? <LeaderboardTable rows={byTenant.tenants ?? []} /> : null}
+      </Surface>
     </div>
   );
 }

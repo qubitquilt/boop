@@ -1,9 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { CostTable, fromReportByModel, fromReportBySkill, fromReportByRepo } from "@boop/ui";
+import {
+  CostTable,
+  fromReportByModel,
+  fromReportBySkill,
+  fromReportByRepo,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import type { components } from "@boop/api-client";
-import { useApiData, errorText } from "../../../lib/use-api-data";
+import { useApiData } from "../../../lib/use-api-data";
 
 // BOOP-286c: the reports tab — the tenant's dimension
 // reports rendered through CostTable + the BOOP-278
@@ -18,51 +25,93 @@ type ReportByRepo = components["schemas"]["ReportByRepo"];
 const DIMENSIONS = ["by-model", "by-skill", "by-user", "by-repo"] as const;
 type Dimension = (typeof DIMENSIONS)[number];
 
+const pillBase: React.CSSProperties = {
+  padding: "4px 10px",
+  borderRadius: "var(--boop-radius-sm)",
+  border: "1px solid var(--boop-border)",
+  background: "transparent",
+  color: "var(--boop-fg-soft)",
+  fontSize: "var(--boop-font-size-2xs)",
+  cursor: "pointer",
+  fontFamily: "inherit",
+};
+
+const pillActive: React.CSSProperties = {
+  ...pillBase,
+  background: "var(--boop-accent-soft)",
+  color: "var(--boop-accent-on-soft)",
+  borderColor: "var(--boop-accent)",
+};
+
 export function ReportsTab({ tenantId }: { tenantId: string }) {
   const [dimension, setDimension] = useState<Dimension>("by-model");
-  const report = useApiData<unknown>(`/api/admin/tenants/${encodeURIComponent(tenantId)}/reports/${dimension}`);
+  const report = useApiData<unknown>(
+    `/api/admin/tenants/${encodeURIComponent(tenantId)}/reports/${dimension}`,
+  );
 
   const table = () => {
     switch (dimension) {
       case "by-model":
-        return <CostTable rows={fromReportByModel(report.data as ReportByModel)} />;
+        return (
+          <CostTable rows={fromReportByModel(report.data as ReportByModel)} />
+        );
       case "by-skill":
-        return <CostTable rows={fromReportBySkill(report.data as ReportBySkill)} />;
+        return (
+          <CostTable rows={fromReportBySkill(report.data as ReportBySkill)} />
+        );
       case "by-user":
-        return <CostTable rows={(report.data as ReportByUser | null)?.buckets?.map((b) => ({
-          label: b.login ?? `user_${b.user_id ?? "?"}`,
-          count: b.runs ?? 0,
-          totalCost: 0,
-        })) ?? []} />;
+        return (
+          <CostTable
+            rows={
+              (report.data as ReportByUser | null)?.buckets?.map((b) => ({
+                label: b.login ?? `user_${b.user_id ?? "?"}`,
+                count: b.runs ?? 0,
+                totalCost: 0,
+              })) ?? []
+            }
+          />
+        );
       case "by-repo":
         return <CostTable rows={fromReportByRepo(report.data as ReportByRepo)} />;
     }
   };
 
   return (
-    <div>
-      <div style={{ display: "flex", gap: 6, marginBottom: "1rem" }}>
-        {DIMENSIONS.map((d) => (
-          <button
-            key={d}
-            type="button"
-            onClick={() => setDimension(d)}
-            style={{
-              padding: "4px 10px",
-              cursor: "pointer",
-              background: dimension === d ? "var(--boop-color-fg)" : "transparent",
-              color: dimension === d ? "var(--boop-color-bg)" : "inherit",
-              border: "1px solid var(--boop-color-border)",
-              borderRadius: 4,
-            }}
-          >
-            {d}
-          </button>
-        ))}
-      </div>
+    <Surface
+      header={
+        <SurfaceHeaderTitle
+          title="Reports"
+          subtitle="Cost and runs by dimension"
+        />
+      }
+      actions={
+        <div style={{ display: "flex", gap: 4 }}>
+          {DIMENSIONS.map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setDimension(d)}
+              style={dimension === d ? pillActive : pillBase}
+            >
+              {d}
+            </button>
+          ))}
+        </div>
+      }
+    >
       {report.error ? (
-        <p style={errorText}>{report.error}</p>
-      ) : table()}
-    </div>
+        <p
+          style={{
+            color: "var(--boop-blocking)",
+            fontSize: "var(--boop-font-size-sm)",
+            margin: 0,
+          }}
+        >
+          {report.error}
+        </p>
+      ) : (
+        table()
+      )}
+    </Surface>
   );
 }

@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { components } from "@boop/api-client";
+import { Button, Input, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { useAdminApi } from "../../../lib/admin-api-client";
-import { useApiData, errorText, mutedText } from "../../../lib/use-api-data";
+import { useApiData } from "../../../lib/use-api-data";
 
 // BOOP-286b: the config tab. The receiver keeps ONE config
 // row per tenant (the admin override is the same merge-patch
@@ -12,12 +13,9 @@ import { useApiData, errorText, mutedText } from "../../../lib/use-api-data";
 // the audit trail: a field whose newest relevant audit event
 // is an admin override renders the badge. The PATCH goes
 // through the admin path with the required override_reason.
-// When BOOP-282/283 land their per-field forms, they lift
-// into packages/ui and this tab adopts them (D4).
 
 type TenantConfig = components["schemas"]["TenantConfig"];
 type TenantAuditResponse = components["schemas"]["TenantAuditResponse"];
-type LegacyAuditEvent = components["schemas"]["LegacyAuditEvent"];
 
 const FIELDS = [
   "persona",
@@ -34,9 +32,34 @@ const FIELDS = [
 
 type FieldName = (typeof FIELDS)[number];
 
+const pillBase: React.CSSProperties = {
+  padding: "4px 10px",
+  borderRadius: "var(--boop-radius-sm)",
+  border: "1px solid var(--boop-border)",
+  background: "transparent",
+  color: "var(--boop-fg-soft)",
+  fontSize: "var(--boop-font-size-2xs)",
+  cursor: "pointer",
+  fontFamily: "inherit",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 4,
+};
+
+const pillActive: React.CSSProperties = {
+  ...pillBase,
+  background: "var(--boop-accent-soft)",
+  color: "var(--boop-accent-on-soft)",
+  borderColor: "var(--boop-accent)",
+};
+
 export function ConfigTab({ tenantId }: { tenantId: string }) {
-  const config = useApiData<TenantConfig>(`/api/admin/tenants/${encodeURIComponent(tenantId)}/config`);
-  const audit = useApiData<TenantAuditResponse>(`/api/admin/tenants/${encodeURIComponent(tenantId)}/audit?limit=200`);
+  const config = useApiData<TenantConfig>(
+    `/api/admin/tenants/${encodeURIComponent(tenantId)}/config`,
+  );
+  const audit = useApiData<TenantAuditResponse>(
+    `/api/admin/tenants/${encodeURIComponent(tenantId)}/audit?limit=200`,
+  );
   const [field, setField] = useState<FieldName>("persona");
 
   // Per-field override state: derived from the audit trail —
@@ -49,7 +72,9 @@ export function ConfigTab({ tenantId }: { tenantId: string }) {
     const latestUpdate = new Map<string, number>();
     for (const ev of audit.data?.events ?? []) {
       const at = ev.OccurredAt ? Date.parse(ev.OccurredAt) : 0;
-      const m = /^(admin\.)?config\.([a-z_]+)\.(override|update)$/.exec(ev.Action ?? "");
+      const m = /^(admin\.)?config\.([a-z_]+)\.(override|update)$/.exec(
+        ev.Action ?? "",
+      );
       if (!m) continue;
       const [, isAdmin, fieldName, kind] = m;
       if (!(FIELDS as readonly string[]).includes(fieldName)) continue;
@@ -64,39 +89,80 @@ export function ConfigTab({ tenantId }: { tenantId: string }) {
   }, [audit.data]);
 
   if (config.error) {
-    return <p style={errorText}>Failed to load config: {config.error}</p>;
+    return (
+      <p
+        style={{
+          color: "var(--boop-blocking)",
+          fontSize: "var(--boop-font-size-sm)",
+        }}
+      >
+        Failed to load config: {config.error}
+      </p>
+    );
   }
   if (!config.data) {
-    return <p style={mutedText}>Loading config…</p>;
+    return (
+      <p
+        style={{
+          color: "var(--boop-fg-faint)",
+          fontSize: "var(--boop-font-size-sm)",
+        }}
+      >
+        Loading config…
+      </p>
+    );
   }
   const raw = (config.data as Record<string, unknown>)[field];
   const updatedBy = (config.data as Record<string, unknown>)["updated_by"];
   const updatedAt = (config.data as Record<string, unknown>)["updated_at"];
   return (
-    <div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: "1rem" }}>
+    <Surface
+      header={
+        <SurfaceHeaderTitle
+          title="Config"
+          subtitle="Pick a field to view + override. ◆ marks a platform override as the field's newest write."
+        />
+      }
+    >
+      <div
+        style={{
+          display: "flex",
+          gap: 4,
+          flexWrap: "wrap",
+          marginBottom: "var(--boop-spacing-md)",
+        }}
+      >
         {FIELDS.map((f) => (
           <button
             key={f}
             type="button"
             onClick={() => setField(f)}
-            style={{
-              padding: "4px 10px",
-              cursor: "pointer",
-              background: field === f ? "var(--boop-color-fg)" : "transparent",
-              color: field === f ? "var(--boop-color-bg)" : "inherit",
-              border: "1px solid var(--boop-color-border)",
-              borderRadius: 4,
-            }}
+            style={field === f ? pillActive : pillBase}
           >
-            {f}
-            {overrides.has(f) ? " ◆" : ""}
+            <span>{f}</span>
+            {overrides.has(f) ? (
+              <span
+                style={{
+                  color: "var(--boop-accent)",
+                  fontSize: "var(--boop-font-size-2xs)",
+                }}
+                title="Platform override is the newest write"
+              >
+                ◆
+              </span>
+            ) : null}
           </button>
         ))}
       </div>
-      <p style={mutedText}>
-        Last write by <code>{String(updatedBy ?? "—")}</code> at {String(updatedAt ?? "—")}. ◆ = a platform
-        override is the field&#39;s newest write.
+      <p
+        style={{
+          color: "var(--boop-fg-muted)",
+          fontSize: "var(--boop-font-size-2xs)",
+          margin: "0 0 var(--boop-spacing-md)",
+        }}
+      >
+        Last write by <code>{String(updatedBy ?? "—")}</code> at{" "}
+        {String(updatedAt ?? "—")}.
       </p>
       <FieldEditor
         key={field}
@@ -105,7 +171,7 @@ export function ConfigTab({ tenantId }: { tenantId: string }) {
         value={raw}
         onSaved={config.reload}
       />
-    </div>
+    </Surface>
   );
 }
 
@@ -121,7 +187,9 @@ function FieldEditor({
   onSaved: () => void;
 }) {
   const api = useAdminApi();
-  const [text, setText] = useState(() => JSON.stringify(value ?? null, null, 2));
+  const [text, setText] = useState(() =>
+    JSON.stringify(value ?? null, null, 2),
+  );
   const [reason, setReason] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -147,10 +215,13 @@ function FieldEditor({
     }
     setSaving(true);
     try {
-      await api.patch(`/api/admin/tenants/${encodeURIComponent(tenantId)}/config/${field}`, {
-        doc,
-        override_reason: reason.trim(),
-      });
+      await api.patch(
+        `/api/admin/tenants/${encodeURIComponent(tenantId)}/config/${field}`,
+        {
+          doc,
+          override_reason: reason.trim(),
+        },
+      );
       setSaved(true);
       setReason("");
       onSaved();
@@ -163,22 +234,110 @@ function FieldEditor({
 
   return (
     <form onSubmit={save}>
-      <label style={{ display: "flex", flexDirection: "column", gap: 4, maxWidth: 640 }}>
-        <span>
-          <code>{field}</code> document (JSON)
+      <label
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 4,
+          maxWidth: 640,
+        }}
+      >
+        <span
+          style={{
+            fontSize: "var(--boop-font-size-2xs)",
+            color: "var(--boop-fg-muted)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+          }}
+        >
+          <code
+            style={{
+              fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
+              textTransform: "none",
+              letterSpacing: 0,
+            }}
+          >
+            {field}
+          </code>{" "}
+          document (JSON)
         </span>
-        <textarea value={text} rows={12} onChange={(e) => setText(e.target.value)} spellCheck={false}
-          style={{ fontFamily: "ui-monospace, monospace", fontSize: "0.85rem" }} />
+        <textarea
+          value={text}
+          rows={12}
+          onChange={(e) => setText(e.target.value)}
+          spellCheck={false}
+          style={{
+            background: "var(--boop-surface-3)",
+            border: "1px solid var(--boop-border)",
+            borderRadius: "var(--boop-radius-sm)",
+            color: "var(--boop-fg)",
+            padding: "10px 12px",
+            fontSize: "var(--boop-font-size-sm)",
+            fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
+            resize: "vertical",
+            minHeight: 220,
+          }}
+        />
       </label>
-      <label style={{ display: "flex", flexDirection: "column", gap: 4, maxWidth: 640, marginTop: 8 }}>
-        <span>Override reason (required — audited with the change)</span>
-        <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} />
+      <label
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 4,
+          maxWidth: 640,
+          marginTop: "var(--boop-spacing-md)",
+        }}
+      >
+        <span
+          style={{
+            fontSize: "var(--boop-font-size-2xs)",
+            color: "var(--boop-fg-muted)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+          }}
+        >
+          Override reason (required — audited with the change)
+        </span>
+        <Input
+          type="text"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
       </label>
-      {err ? <p style={errorText}>⚠ {err}</p> : null}
-      {saved ? <p style={{ color: "var(--boop-accent-good)" }}>Saved — the override is audited as admin.config.{field}.override.</p> : null}
-      <button type="submit" disabled={saving} style={{ marginTop: 8 }}>
-        {saving ? "Saving…" : `Override ${field}`}
-      </button>
+      {err ? (
+        <p
+          role="alert"
+          style={{
+            color: "var(--boop-blocking)",
+            fontSize: "var(--boop-font-size-sm)",
+            margin: "var(--boop-spacing-md) 0 0",
+          }}
+        >
+          ⚠ {err}
+        </p>
+      ) : null}
+      {saved ? (
+        <p
+          style={{
+            color: "var(--boop-accent-good)",
+            fontSize: "var(--boop-font-size-sm)",
+            margin: "var(--boop-spacing-md) 0 0",
+          }}
+        >
+          Saved — the override is audited as admin.config.{field}.override.
+        </p>
+      ) : null}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "flex-end",
+          marginTop: "var(--boop-spacing-md)",
+        }}
+      >
+        <Button type="submit" variant="primary" disabled={saving}>
+          {saving ? "Saving…" : `Override ${field}`}
+        </Button>
+      </div>
     </form>
   );
 }
