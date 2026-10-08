@@ -167,7 +167,6 @@ export function FeatureFlagsPage() {
       style={{
         padding: "var(--boop-gutter)",
         maxWidth: 1200,
-        margin: "0 auto",
       }}
     >
       <AdminApiProvider>

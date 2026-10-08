@@ -50,7 +50,6 @@ export default async function TenantBillingPage(props: {
       style={{
         padding: "var(--boop-gutter)",
         maxWidth: 980,
-        margin: "0 auto",
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-xl)",

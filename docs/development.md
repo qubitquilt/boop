@@ -78,7 +78,7 @@ Suites:
 | File | Covers |
 |---|---|
 | `00-styling.spec.ts` | Every surface is actually styled: the stylesheet resolves, tokens resolve, Inter is applied, the dark canvas is painted, no console errors. This suite exists because of the stale-build incident above. |
-| `10-responsive.spec.ts` | No page scrolls sideways at 390 / 768 / 1440; the sidebar collapses to the 60px rail below 900px; the site is left-anchored; nothing renders under the 11px type floor. |
+| `10-responsive.spec.ts` | No page scrolls sideways at 390 / 768 / 1440; the sidebar collapses to the 60px rail below 900px; the marketing site is centered and the console panes favor the left; nothing renders under the 11px type floor. |
 | `20-admin.spec.ts` | The admin gate (with and without a session), nav routing + active state, every gated page rendering clean. |
 | `30-tenant.spec.ts` | The tenant gate, the shell, every tenant page, and the rail collapse. |
 

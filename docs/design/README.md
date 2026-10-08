@@ -43,14 +43,16 @@ public site carries a fourth door into the tenant app.
 4. **Data is the interface.** The apps are tables, badges, and forms.
    Boop's users are developers; density beats decoration. Every screen
    answers its question above the fold.
-5. **Favor the left edge.** Content is left-anchored, not centered in
-   the viewport: `.wrap` is `margin: 0`, section copy is
-   `text-align: left`, empty states start at the left. A centered
-   block reads as a splash screen and makes the eye jump between the
-   scroll position and the center of the window. The two exceptions
-   are standalone auth cards (`EmptyState align="center"`) and
-   anything that is genuinely a centered figure — a donut with a
-   center label, a metric on its own.
+5. **The consoles favor the left edge; the marketing site is centered.**
+   The two are different surfaces and the rule is not shared. In the
+   apps (admin, tenant) the content pane starts at the gutter — no
+   `maxWidth` + `margin: auto`, empty states start at the left, and
+   the eye does not jump between the scroll position and the center of
+   the window. On booppr.com the page is a centered marketing page:
+   `.wrap` is `margin: 0 auto`, the CTA band copy is centered, and
+   the paw chip straddles the band's top edge. Exceptions in the apps:
+   standalone auth cards (`EmptyState align="center"`) and anything
+   that is genuinely a centered figure — a donut with a center label.
 6. **Honest states.** Empty states say what to do next. Error states
    say what broke and who can fix it. Loading states say what is
    happening. No spinners without words.

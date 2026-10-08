@@ -15,9 +15,9 @@
 
 ## Page at a glance
 
-Left-anchored throughout — `.wrap` is `margin: 0`, so every band
-starts at the page gutter rather than floating in the middle of the
-viewport.
+Centered page — `.wrap` is `margin: 0 auto`, so the 1120px column
+sits in the middle of the viewport. (The consoles are the opposite;
+see [README.md design principle 5](./README.md#design-principles).)
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -49,8 +49,9 @@ viewport.
 ## Section 1 — Nav
 
 Sticky top, `--boop-bg` fill, 1px `--boop-border` bottom. 64px tall.
-Left-anchored: `.wrap` is `margin: 0`, so the wordmark and the link
-row both hang off the page gutter instead of the centered column.
+Centered on the same 1120px column as the page: `.wrap` is
+`margin: 0 auto`, so the wordmark and the link row align with every
+other band.
 
 - Left: the square `boop-mark.png` on its `--boop-brand-mark` disc
   (32px) + **BoopPr** wordmark, links to `/`.
@@ -84,8 +85,9 @@ sitting on the right at ≥1024px, wash behind everything.
   > reviews your pull requests.
 
   line 1 in `--boop-fg-strong`, line 2 in `--boop-accent`. Display
-  size: 46px desktop, 34px below 768px. The lock sits hard left —
-  no centered hero.
+  size: 46px desktop, 34px below 768px. The lock is left-aligned
+  within the centered column — a centered hero reads as a splash
+  screen.
 - **Subline** (unchanged from rev 1): "Boop reads every PR, posts the
   findings as line comments, and sums up what matters in one review.
   Your human reviewers start where Boop leaves off."
@@ -165,12 +167,14 @@ with a `+` that flips to `–` when open.
 
 ## Section 9 — Final CTA
 
-Left-aligned band on the banner gradient (`--boop-gradient-banner`),
+Centered band on the banner gradient (`--boop-gradient-banner`),
 1px `--boop-border` on top. Headline **Get Boop on your next PR.**
-with the gradient `Get Boop` pill, and a 🐾 peek chip above it — one
-flourish, per the usage cap. The chip rides inline with the headline
-rather than straddling the band's edge: an absolute offset collided
-with the FAQ section above on narrow screens. Footnote:
+with the gradient `Get Boop` pill, and a 🐾 peek chip straddling the
+band's top edge — one flourish, per the usage cap. The chip is a
+direct child of the band (not of `.wrap`) so its `left: 50%` resolves
+against the band rather than the content column. Below 640px it tucks
+inline instead, where the absolute offset would collide with the FAQ
+section above. Footnote:
 `Five minutes to install. First review on your next PR.`
 
 ## Section 10 — Footer

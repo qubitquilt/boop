@@ -36,7 +36,7 @@ a { color: var(--boop-accent-on-soft, #a59beb); text-decoration: none; }
 small { font-size: 14px; }
 code { font: 400 14px/1.5 var(--boop-font-mono); }
 
-.wrap { max-width: var(--maxw); margin: 0; padding: 0 var(--gutter); }
+.wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 var(--gutter); }
 
 /* ---- micro labels ---- */
 .eyebrow {
@@ -54,7 +54,7 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
   border-bottom: 1px solid var(--boop-border, #29292d);
 }
 .nav-inner {
-  max-width: var(--maxw); margin: 0; padding: 0 var(--gutter);
+  max-width: var(--maxw); margin: 0 auto; padding: 0 var(--gutter);
   height: 64px; display: flex; align-items: center; gap: 32px;
 }
 .wordmark {
@@ -112,7 +112,7 @@ code { font: 400 14px/1.5 var(--boop-font-mono); }
 }
 .hero-inner {
   position: relative;
-  max-width: var(--maxw); margin: 0; padding: 96px var(--gutter) 88px;
+  max-width: var(--maxw); margin: 0 auto; padding: 96px var(--gutter) 88px;
   display: grid; grid-template-columns: 1fr; gap: 48px;
 }
 @media (min-width: 1024px) {
@@ -179,7 +179,7 @@ section[id] { scroll-margin-top: 80px; }
 .carousel-panel { padding: 24px; }
 @media (min-width: 900px) { .carousel-panel { padding: 32px; } }
 [hidden] { display: none !important; }
-.caption { margin-top: 12px; color: var(--boop-fg-faint, #6f6f76); font-size: 14px; text-align: left; }
+.caption { margin-top: 12px; color: var(--boop-fg-faint, #6f6f76); font-size: 14px; text-align: center; }
 
 .cols-3 { display: grid; gap: 16px; grid-template-columns: 1fr; }
 @media (min-width: 768px) { .cols-3 { grid-template-columns: repeat(3, 1fr); } }
@@ -319,14 +319,21 @@ section[id] { scroll-margin-top: 80px; }
 .cta-band {
   background: var(--boop-gradient-banner, linear-gradient(100deg, #1b1922, #17171a));
   border-top: 1px solid var(--boop-border, #29292d);
-  text-align: left;
-  padding: 72px 0;
+  text-align: center;
+  padding: 80px 0;
+  position: relative;
 }
 .cta-band h2 { font-size: 32px; margin-bottom: 20px; color: var(--boop-fg-strong, #efeff1); }
-/* One flourish, per the usage cap: a paw chip riding the band's
- * top-left edge. It sits inline with the headline on narrow screens
- * where an absolute offset would collide with the section above. */
+/* One flourish, per the usage cap: a paw chip straddling the band's
+ * top edge, centered over the headline. Direct child of the band (not
+ * of .wrap) so 50% resolves against the band, not the content column.
+ * Narrow screens tuck it inside instead — an absolute offset at 390px
+ * collides with the FAQ section above. */
 .cta-band .mascot-peek {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -334,10 +341,16 @@ section[id] { scroll-margin-top: 80px; }
   border: 1px solid var(--boop-accent, #8977df);
   border-radius: 999px;
   padding: 6px 14px;
-  margin: 0 0 20px;
   color: var(--boop-accent-on-soft, #a59beb);
   font-size: 13px;
   font-weight: 600;
+}
+@media (max-width: 640px) {
+  .cta-band .mascot-peek {
+    position: static;
+    transform: none;
+    margin-bottom: 20px;
+  }
 }
 
 /* ---- footer ---- */

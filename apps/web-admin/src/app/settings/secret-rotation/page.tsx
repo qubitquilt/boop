@@ -26,7 +26,6 @@ export default async function SecretRotationPage() {
       style={{
         padding: "var(--boop-gutter)",
         maxWidth: 980,
-        margin: "0 auto",
       }}
     >
       <Surface

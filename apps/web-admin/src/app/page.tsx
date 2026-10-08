@@ -13,7 +13,6 @@ export default function Page() {
       style={{
         padding: "var(--boop-gutter)",
         maxWidth: 1080,
-        margin: "0 auto",
       }}
     >
       <div

@@ -115,7 +115,6 @@ export function PersonaPreviewInner() {
         flexDirection: "column",
         gap: "var(--boop-spacing-xl)",
         maxWidth: 880,
-        margin: "0 auto",
       }}
     >
       <Surface

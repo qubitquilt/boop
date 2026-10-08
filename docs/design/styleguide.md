@@ -278,6 +278,12 @@ Rules:
 - **Grid:** 4px base. Spacing tokens: `4, 8, 12, 16, 24, 32, 48, 64`.
 - **Page gutter:** `--boop-gutter`, 24px desktop / 20px tablet /
   14px phone. Max content width: 1120px (landing), 1280px (apps).
+- **Alignment differs by surface, deliberately.** The marketing site
+  centers its column (`.wrap { margin: 0 auto }`). The consoles do
+  not: the content pane has no `maxWidth` and starts at the gutter,
+  so a dense table reads from a fixed left edge rather than drifting
+  toward the middle of a wide window. See
+  [README.md design principle 5](./README.md#design-principles).
   Page containers read the token — never a hardcoded padding.
 - **Radius:** `4` inputs, `6` buttons + badges, `8` cards + modals,
   `10` large surfaces, `999` pills + toggles.

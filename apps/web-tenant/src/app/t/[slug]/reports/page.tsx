@@ -280,7 +280,6 @@ export default function TenantReportsPage(props: {
       style={{
         padding: "var(--boop-gutter)",
         maxWidth: 1280,
-        margin: "0 auto",
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-lg)",

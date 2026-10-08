@@ -19,7 +19,6 @@ export default function SettingsIndexPage() {
       style={{
         padding: "var(--boop-gutter)",
         maxWidth: 980,
-        margin: "0 auto",
       }}
     >
       <Surface

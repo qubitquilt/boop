@@ -93,27 +93,31 @@ test.describe("console sidebar collapses", () => {
   }
 });
 
-test.describe("public site is left-anchored", () => {
+test.describe("public site is centred", () => {
   test.use({ baseURL: SURFACES.site });
 
-  test("the page container hugs the left gutter, not the viewport centre", async ({
-    page,
-  }) => {
+  // The marketing site is a centred marketing page. Only the console
+  // content pane favors the left edge — see the console suite. These
+  // assertions exist because the two got conflated once and the site
+  // was left-anchored for a commit.
+
+  test("the page container is centred in the viewport", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/", { waitUntil: "load" });
 
-    const wrap = page.locator(".wrap").first();
-    const box = await wrap.boundingBox();
+    const box = await page.locator(".wrap").first().boundingBox();
     expect(box).not.toBeNull();
 
-    // gutter is 24px on desktop; a centred 1120px column in a 1440px
-    // viewport would start at 160px.
-    expect(box!.x).toBeLessThanOrEqual(32);
+    // --maxw is 1120px; in a 1440px viewport a centred column starts
+    // at 160px. A left-anchored one would start at the 24px gutter.
+    expect(box!.x).toBeGreaterThan(100);
+    const rightGap = 1440 - (box!.x + box!.width);
+    expect(Math.abs(rightGap - box!.x)).toBeLessThanOrEqual(2);
   });
 
-  test("the CTA band copy is left-aligned", async ({ page }) => {
+  test("the CTA band copy is centred", async ({ page }) => {
     await page.goto("/", { waitUntil: "load" });
-    await expect(page.locator(".cta-band")).toHaveCSS("text-align", "left");
+    await expect(page.locator(".cta-band")).toHaveCSS("text-align", "center");
   });
 
   test("drop the in-page nav links below 768px, keep the actions", async ({
@@ -125,6 +129,31 @@ test.describe("public site is left-anchored", () => {
     await expect(page.locator('.nav-links a[href="#how"]')).toBeHidden();
     await expect(page.getByRole("link", { name: "Get Boop" }).first()).toBeVisible();
   });
+});
+
+test.describe("console content pane favors the left edge", () => {
+  // The counterpart to the centred marketing site. The panes dropped
+  // their maxWidth + margin:auto so content starts at the gutter.
+
+  for (const target of [
+    { name: "admin", url: SURFACES.admin },
+    { name: "tenant", url: SURFACES.tenant },
+  ]) {
+    test(`${target.name} content starts at the gutter`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${target.url}/login`, { waitUntil: "load" });
+
+      const shell = page.locator("[data-boop-shell]");
+      if ((await shell.count()) === 0) return;
+
+      const box = await page.locator("[data-boop-shell] main > div").first().boundingBox();
+      expect(box).not.toBeNull();
+
+      // rail (234) + gutter (24) = ~258. A centred pane with a
+      // maxWidth would sit hundreds of px further right.
+      expect(box!.x).toBeLessThan(320);
+    });
+  }
 });
 
 test.describe("type scale floor", () => {

@@ -16,7 +16,6 @@ export default function ErrorsPage() {
       style={{
         padding: "var(--boop-gutter)",
         maxWidth: 1280,
-        margin: "0 auto",
       }}
     >
       <Surface

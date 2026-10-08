@@ -143,7 +143,6 @@ export default function ReposSettingsPage(props: {
       style={{
         padding: "var(--boop-gutter)",
         maxWidth: 1100,
-        margin: "0 auto",
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-xl)",
