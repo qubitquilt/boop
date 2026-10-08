@@ -7,8 +7,8 @@
       }
     ],
     "paths": {
-      "@boop/ui": ["../../packages/ui/src/index.ts"],
-      "@boop/ui/*": ["../../packages/ui/src/*"]
+      "@boop/ui": ["packages/ui/src/index.ts"],
+      "@boop/ui/*": ["packages/ui/src/*"]
     },
     // The api-client sources use explicit .ts extension
     // imports (its own tsconfig: allowImportingTsExtensions);
