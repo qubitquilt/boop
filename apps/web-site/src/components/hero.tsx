@@ -22,12 +22,13 @@ export function Hero() {
           </div>
         </div>
         <div className="hero-mascot">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            className="mascot-img"
-            src="/assets/boop-default.jpeg"
-            alt="Boop, the pug, holding a PR check"
-          />
+          <div className="mascot-wrap">
+            <img
+              className="mascot-img"
+              src="/assets/boop-default.jpeg"
+              alt="Boop, the pug, holding a PR check"
+            />
+          </div>
         </div>
       </div>
     </section>

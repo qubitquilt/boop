@@ -4,20 +4,24 @@
 > everything a human sees in a browser: the public site, the signup
 > funnel, the tenant app, and the super-admin app.
 
-Status: **draft**. Nothing here is built yet. The web apps are ticketed
-as BOOP-277 through BOOP-287; these documents are the design contract
-those tickets build against.
+Status: **active**. The web apps are ticketed as BOOP-277 through
+BOOP-287; this directory is the design contract those tickets
+build against. The UI redesign stack
+(`.openchamber/redesign-plan.md` + the 5 stacked PRs off
+`redesign/ui-prototype-bootstrap`) carries the implementation.
 
 ## The three surfaces
 
 | Surface | URL (prod) | App | Audience | Auth |
 |---|---|---|---|---|
-| Public site | `booppr.com` | `apps/web-site` (:3003) — built | anyone | none |
+| Public site | `booppr.com` | `apps/web-site` (:3003) | anyone | none |
 | Tenant app | `app.booppr.com` | `apps/web-tenant` (:3002) | tenant members | GitHub OAuth, `boop_session` |
 | Admin app | `admin.booppr.com` | `apps/web-admin` (:3001) | platform admins | SSO (OIDC), `boop_admin_session` |
 
-One product, three front doors. The public site sells. The tenant app
-is where customers live. The admin app is where we run the platform.
+One product, three front doors. The public site sells. The tenant
+app is where customers live. The admin app is where we run the
+platform. All three share the same dark + lavender visual language
+(see [styleguide.md §0](./styleguide.md#0-design-direction)).
 
 ## Design principles
 
@@ -53,9 +57,10 @@ is where customers live. The admin app is where we run the platform.
 5. [admin-app.md](./admin-app.md) — the super-admin app, page by page.
 6. [mascot-prompts.md](./mascot-prompts.md) — generation prompts for
    Boop in every state, with the consistency workflow.
-7. [prototypes/](./prototypes/README.md) — static HTML builds of the
-   landing page, tenant home, and run detail, plus `boop.css`, the
-   tokens as real CSS.
+7. [prototypes/](./prototypes/) — historical HTML builds of the landing
+   page, the tenant home, and the run detail (kept for reference;
+   the current visual language is in the Figma Make prototype at
+   `/Users/michaelruelas/code/michaelruelas/boop-prototype-ui/`).
 
 ## Site map
 
@@ -76,7 +81,7 @@ app.booppr.com (tenant, auth: GitHub OAuth + membership)
 ├── /t/<slug>/runs/<id>   run detail (summary, findings, telemetry,
 │                         artifacts, feedback, history)
 ├── /t/<slug>/prs         tracked PRs + "Review now"
-├── /t/<slug>/reports     by-model / by-lens / by-user / by-repo
+├── /t/<slug>/reports     by-model / by-skill / by-user / by-repo
 ├── /t/<slug>/billing     plan, usage, invoices
 ├── /t/<slug>/audit       tenant audit log
 └── /t/<slug>/settings/   persona, models, lenses, budget, runner,
@@ -92,7 +97,7 @@ admin.booppr.com (platform, auth: SSO + platform_admins)
 ├── /audit                platform audit log
 ├── /billing              per-tenant billing overview
 └── /settings/            admins, feature-flags, secret-rotation,
-                          personas
+                          persona-preview
 ```
 
 ## The one-paragraph user story

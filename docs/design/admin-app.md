@@ -4,6 +4,10 @@
 > tenant, the platform's health, billing, and the levers (pause,
 > override, offboard). Implements BOOP-279, BOOP-286, BOOP-287.
 > Read-heavy by default; every write is deliberate and audited.
+>
+> **Revision 3** adopts the dark + lavender AppShell (234px sidebar
+> + main pane) per the [prototype bootstrap](../../packages/ui/src/app-shell/).
+> The prior Paper/light chrome is gone.
 
 ## Audience and auth
 
@@ -21,7 +25,7 @@ BOOP-279a). Middleware gates every route except `/login`.
 ## App shell
 
 Same chrome grammar as the tenant app (styleguide §7), tuned for
-operators: Ink theme default (Paper available), denser tables, a
+operators: dark + lavender canvas (no theme toggle), denser tables, a
 platform-health dot in the top bar (green/amber/red from the metrics
 API) next to the admin's avatar.
 
