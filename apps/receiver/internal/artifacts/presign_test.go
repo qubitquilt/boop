@@ -69,7 +69,7 @@ func TestPresignPutWithRetentionIncludesParamsInSignature(t *testing.T) {
 }
 
 // TestPresignGetDownload_PublicEndpointSignsAgainstPublicHost exercises
-// the BOOP_RUSTFS_PUBLIC_ENDPOINT path: when a public endpoint is
+// the RUSTFS_PUBLIC_ENDPOINT path: when a public endpoint is
 // configured, the returned URL is signed against the public host so
 // rustfs's Host-header check accepts the browser's request. The
 // signature is bound to the public host — replacing the host after
