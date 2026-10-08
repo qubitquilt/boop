@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { KpiCard, RunStatusBadge } from "@boop/ui";
+import { KpiCard, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import type {
   TenantConfig,
@@ -12,22 +12,16 @@ import type {
 /**
  * BOOP-280c / D5: the tenant home. Three parallel server
  * fetches — config (persona display for the header), KPIs
- * (four cards), and the recent runs feed — all through the
- * same-origin proxy with the session cookie forwarded.
+ * (four cards), and the recent runs feed.
  */
-
-const page: React.CSSProperties = { padding: "1rem", display: "flex", flexDirection: "column", gap: "1.25rem" };
-const cards: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "1rem" };
-const table: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" };
-const th: React.CSSProperties = { textAlign: "left", borderBottom: "1px solid var(--boop-color-border)", padding: "0.4rem 0.5rem" };
-const td: React.CSSProperties = { borderBottom: "1px solid var(--boop-color-border)", padding: "0.4rem 0.5rem" };
-const link: React.CSSProperties = { color: "inherit", textDecoration: "none" };
 
 function fmtUSD(v: number): string {
   return `$${v.toFixed(2)}`;
 }
 
-export default async function TenantHome(props: { params: Promise<{ slug: string }> }) {
+export default async function TenantHome(props: {
+  params: Promise<{ slug: string }>;
+}) {
   const params = await props.params;
   const slug = decodeURIComponent(params.slug);
   let summary, config, kpis, runs;
@@ -36,12 +30,13 @@ export default async function TenantHome(props: { params: Promise<{ slug: string
       serverGet<TenantSummary>(`/api/tenants/${encodeURIComponent(slug)}`),
       serverGet<TenantConfig>(`/api/tenants/${encodeURIComponent(slug)}/config`),
       serverGet<TenantKpi>(`/api/tenants/${encodeURIComponent(slug)}/kpis`),
-      serverGet<TenantRunsResponse>(`/api/tenants/${encodeURIComponent(slug)}/runs?limit=10`),
+      serverGet<TenantRunsResponse>(
+        `/api/tenants/${encodeURIComponent(slug)}/runs?limit=10`,
+      ),
     ]);
   } catch (err) {
-    // Review F4: an unknown tenant is an honest 404; any
-    // other failure falls through to the error boundary.
-    if (err instanceof ServerApiError && (err.status === 404 || err.status === 403)) notFound();
+    if (err instanceof ServerApiError && (err.status === 404 || err.status === 403))
+      notFound();
     throw err;
   }
 
@@ -49,75 +44,179 @@ export default async function TenantHome(props: { params: Promise<{ slug: string
     config.persona && typeof config.persona === "object" && !Array.isArray(config.persona)
       ? String((config.persona as Record<string, unknown>)["name"] ?? "")
       : "";
-  const budget = kpis.monthly_budget_usd > 0 ? ` / ${fmtUSD(kpis.monthly_budget_usd)} budget` : "";
+  const budget =
+    kpis.monthly_budget_usd > 0
+      ? ` / ${fmtUSD(kpis.monthly_budget_usd)} budget`
+      : "";
 
   return (
-    <div style={page}>
+    <div
+      style={{
+        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        maxWidth: 1280,
+        margin: "0 auto",
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--boop-spacing-xl)",
+      }}
+    >
       <header>
-        <h1 style={{ margin: 0, fontSize: "1.3rem" }}>
+        <h1
+          style={{
+            margin: 0,
+            color: "var(--boop-fg-strong)",
+            fontSize: "var(--boop-font-size-2xl)",
+            fontWeight: 570,
+            letterSpacing: "-0.025em",
+          }}
+        >
           {personaName ? personaName : summary.display_name}
         </h1>
-        {personaName ? <p style={{ margin: "0.25rem 0 0", color: "var(--boop-color-fg-muted, #666)" }}>{summary.display_name}</p> : null}
+        {personaName ? (
+          <p
+            style={{
+              color: "var(--boop-fg-muted)",
+              fontSize: "var(--boop-font-size-sm)",
+              margin: "5px 0 0",
+            }}
+          >
+            {summary.display_name}
+          </p>
+        ) : null}
       </header>
 
-      <section style={cards} aria-label="Key metrics">
+      <section
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+          gap: 10,
+        }}
+        aria-label="Key metrics"
+      >
         <KpiCard
           label="Reviews today"
           value={kpis.reviews_today}
-          delta={{ pct: 0, direction: "flat", caption: `limit ${kpis.daily_review_limit}` }}
-          accent={kpis.daily_review_limit > 0 && kpis.reviews_today >= kpis.daily_review_limit ? "bad" : "default"}
+          delta={{
+            pct: 0,
+            direction: "flat",
+            caption: `limit ${kpis.daily_review_limit}`,
+          }}
+          accent={
+            kpis.daily_review_limit > 0 &&
+            kpis.reviews_today >= kpis.daily_review_limit
+              ? "bad"
+              : "default"
+          }
         />
         <KpiCard
           label="Success rate"
           value={`${Math.round(kpis.success_rate * 100)}%`}
-          accent={kpis.success_rate >= 0.95 ? "good" : kpis.success_rate >= 0.85 ? "warn" : "bad"}
+          accent={
+            kpis.success_rate >= 0.95
+              ? "good"
+              : kpis.success_rate >= 0.85
+                ? "warn"
+                : "bad"
+          }
         />
-        <KpiCard label="Cost this month" value={fmtUSD(kpis.cost_this_month)} delta={{ pct: 0, direction: "flat", caption: budget }} />
-        <KpiCard label="Active members" value={kpis.active_members} />
+        <KpiCard
+          label="Cost this month"
+          value={fmtUSD(kpis.cost_this_month)}
+          delta={{ pct: 0, direction: "flat", caption: budget }}
+        />
+        <KpiCard
+          label="Active members"
+          value={kpis.active_members}
+        />
       </section>
 
-      <section>
-        <h2 style={{ fontSize: "1.05rem", margin: "0 0 0.5rem" }}>Recent runs</h2>
-        <table style={table}>
-          <thead>
-            <tr>
-              <th style={th}>PR</th>
-              <th style={th}>Status</th>
-              <th style={th}>Model</th>
-              <th style={th}>Cost</th>
-              <th style={th}>Started</th>
-            </tr>
-          </thead>
-          <tbody>
-            {runs.runs.map((run) => (
-              <tr key={run.id}>
-                <td style={td}>
-                  <Link href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`} style={link}>
-                    {run.owner}/{run.repo}#{run.pr_number}
-                  </Link>
-                </td>
-                <td style={td}>
-                  <RunStatusBadge status={run.status} />
-                </td>
-                <td style={td}>{run.model || "—"}</td>
-                <td style={td}>{fmtUSD(run.cost_usd)}</td>
-                <td style={td}>{new Date(run.started_at).toLocaleString()}</td>
-              </tr>
-            ))}
-            {runs.runs.length === 0 ? (
-              <tr>
-                <td style={td} colSpan={5}>
-                  No runs yet — open a PR with the BoopPr GitHub App installed, or trigger one from the{" "}
-                  <Link href={`/t/${encodeURIComponent(slug)}/prs`} style={link}>
-                    PRs feed
-                  </Link>
-                  .
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-      </section>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Recent runs"
+            subtitle="The last 10 review jobs"
+          />
+        }
+      >
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1.5fr 110px 1fr 100px 1.2fr",
+            gap: "var(--boop-spacing-md)",
+            padding: "10px 14px",
+            color: "var(--boop-fg-muted)",
+            fontSize: "var(--boop-font-size-2xs)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+            borderBottom: "1px solid var(--boop-border)",
+          }}
+        >
+          <span>PR</span>
+          <span>Status</span>
+          <span>Model</span>
+          <span>Cost</span>
+          <span>Started</span>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          {runs.runs.map((run) => (
+            <div
+              key={run.id}
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1.5fr 110px 1fr 100px 1.2fr",
+                alignItems: "center",
+                gap: "var(--boop-spacing-md)",
+                padding: "10px 14px",
+                borderBottom: "1px solid var(--boop-border-soft)",
+                fontSize: "var(--boop-font-size-sm)",
+                color: "var(--boop-fg-soft)",
+              }}
+            >
+              <Link
+                href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`}
+                style={{ color: "var(--boop-fg)", textDecoration: "none" }}
+              >
+                {run.owner}/{run.repo}#{run.pr_number}
+              </Link>
+              <span>
+                <RunStatusBadge status={run.status} />
+              </span>
+              <span
+                style={{
+                  color: "var(--boop-fg-soft)",
+                  fontFamily:
+                    "var(--boop-font-mono, ui-monospace, monospace)",
+                  fontSize: "var(--boop-font-size-2xs)",
+                }}
+              >
+                {run.model || "—"}
+              </span>
+              <span>{fmtUSD(run.cost_usd)}</span>
+              <span>{new Date(run.started_at).toLocaleString()}</span>
+            </div>
+          ))}
+          {runs.runs.length === 0 ? (
+            <div
+              style={{
+                padding: "var(--boop-spacing-xl)",
+                color: "var(--boop-fg-faint)",
+                fontSize: "var(--boop-font-size-sm)",
+                textAlign: "center",
+              }}
+            >
+              No runs yet — open a PR with the BoopPr GitHub App
+              installed, or trigger one from the{" "}
+              <Link
+                href={`/t/${encodeURIComponent(slug)}/prs`}
+                style={{ color: "var(--boop-accent-on-soft)" }}
+              >
+                PRs feed
+              </Link>
+              .
+            </div>
+          ) : null}
+        </div>
+      </Surface>
     </div>
   );
 }

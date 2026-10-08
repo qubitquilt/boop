@@ -1,7 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { FeedbackForm } from "@boop/ui";
+import {
+  FeedbackForm,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
 import type {
   FeedbackListResponse,
   TenantFinding,
@@ -13,21 +17,10 @@ import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
  * BOOP-281e / D5: the feedback tab. Lists existing rows and
  * hosts the BOOP-278 FeedbackForm; onSubmit maps to
  * recordTenantFeedback, then prepends the created row.
- * Server 422s (a cross-run finding_pk) surface through
- * BoopApiError.param.
  */
 
 type FeedbackRequest = components["schemas"]["FeedbackRequest"];
 type ReviewFeedback = components["schemas"]["ReviewFeedback"];
-
-const list: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "0.5rem" };
-const row: React.CSSProperties = {
-  border: "1px solid var(--boop-color-border)",
-  borderRadius: "var(--boop-radius-md, 8px)",
-  padding: "0.6rem 0.8rem",
-  fontSize: "0.85rem",
-};
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)" };
 
 export function FeedbackTab({
   slug,
@@ -48,7 +41,11 @@ export function FeedbackTab({
     setError(null);
     setSaved(false);
     try {
-      const created = (await tenantApi().recordTenantFeedback(slug, runID, payload)) as ReviewFeedback;
+      const created = (await tenantApi().recordTenantFeedback(
+        slug,
+        runID,
+        payload,
+      )) as ReviewFeedback;
       setRows((prev) => [created, ...prev]);
       setSaved(true);
     } catch (err) {
@@ -65,34 +62,111 @@ export function FeedbackTab({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1rem", maxWidth: 720 }}>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--boop-spacing-xl)",
+        maxWidth: 720,
+      }}
+    >
       <FeedbackForm
         findings={findings
           .filter((f) => f.posted)
-          .map((f) => ({ pk: f.pk, path: f.path ?? "", line: f.line ?? undefined, title: f.headline }))}
+          .map((f) => ({
+            pk: f.pk,
+            path: f.path ?? "",
+            line: f.line ?? undefined,
+            title: f.headline,
+          }))}
         onSubmit={submit}
       />
-      {saved ? <p style={{ color: "var(--boop-status-succeeded-fg, #1a6b3c)" }}>Feedback recorded — thank you.</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {saved ? (
+        <p
+          style={{
+            color: "var(--boop-accent-good)",
+            fontSize: "var(--boop-font-size-sm)",
+            margin: 0,
+          }}
+        >
+          Feedback recorded — thank you.
+        </p>
+      ) : null}
+      {error ? (
+        <p
+          role="alert"
+          style={{
+            color: "var(--boop-blocking)",
+            fontSize: "var(--boop-font-size-sm)",
+            margin: 0,
+          }}
+        >
+          {error}
+        </p>
+      ) : null}
 
-      <div>
-        <h3 style={{ margin: "0 0 0.5rem", fontSize: "1rem" }}>Feedback on this run</h3>
-        <div style={list}>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Feedback on this run"
+            subtitle={`${rows.length} ${rows.length === 1 ? "entry" : "entries"}`}
+          />
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "var(--boop-spacing-sm)" }}>
           {rows.map((f) => (
-            <div key={f.id} style={row}>
-              <strong>
+            <div
+              key={f.id}
+              style={{
+                padding: "10px 14px",
+                border: "1px solid var(--boop-border-soft)",
+                borderRadius: "var(--boop-radius)",
+                background: "var(--boop-surface-2)",
+                fontSize: "var(--boop-font-size-sm)",
+                color: "var(--boop-fg-soft)",
+              }}
+            >
+              <strong style={{ color: "var(--boop-fg)" }}>
                 {f.rating}/5 · {f.category}
               </strong>
-              {f.comment ? <p style={{ margin: "0.25rem 0 0" }}>{f.comment}</p> : null}
-              <div style={muted}>
+              {f.comment ? (
+                <p
+                  style={{
+                    margin: "4px 0 0",
+                    color: "var(--boop-fg-soft)",
+                    fontSize: "var(--boop-font-size-xs)",
+                    lineHeight: 1.5,
+                  }}
+                >
+                  {f.comment}
+                </p>
+              ) : null}
+              <div
+                style={{
+                  color: "var(--boop-fg-faint)",
+                  fontSize: "var(--boop-font-size-2xs)",
+                  marginTop: 4,
+                }}
+              >
                 {fmtDateTime(f.created_at)}
-                {f.finding_pks?.length ? ` · findings ${f.finding_pks.join(", ")}` : ""}
+                {f.finding_pks?.length
+                  ? ` · findings ${f.finding_pks.join(", ")}`
+                  : ""}
               </div>
             </div>
           ))}
-          {rows.length === 0 ? <p style={muted}>No feedback yet.</p> : null}
+          {rows.length === 0 ? (
+            <p
+              style={{
+                color: "var(--boop-fg-faint)",
+                fontSize: "var(--boop-font-size-sm)",
+              }}
+            >
+              No feedback yet.
+            </p>
+          ) : null}
         </div>
-      </div>
+      </Surface>
     </div>
   );
 }

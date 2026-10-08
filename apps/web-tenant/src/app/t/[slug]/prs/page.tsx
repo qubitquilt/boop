@@ -2,52 +2,56 @@
 
 import { useCallback, useEffect, useState, use } from "react";
 import Link from "next/link";
-import { PrStatusBadge } from "@boop/ui";
-import type { PRsResponse, TrackedPRReviewStatus } from "@boop/api-client/tenant";
+import {
+  Button,
+  Input,
+  PrStatusBadge,
+  Surface,
+  SurfaceHeaderTitle,
+} from "@boop/ui";
+import type {
+  PRsResponse,
+  TrackedPRReviewStatus,
+} from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-285b / D4: the PRs feed. Status badges via the new
+ * BOOP-285b / D4: the PRs feed. Status badges via
  * <PrStatusBadge>, filters (repo, status, mine,
  * triggered-by), cursor pagination, and the per-row
- * "Review now" button → triggerOnDemandReview. The 429
- * rate-limit ack renders the receiver's message; an
- * already-queued response renders as a status, not an
- * error.
+ * "Review now" button → triggerOnDemandReview.
  */
 
-const STATUSES: (TrackedPRReviewStatus | "")[] = ["", "none", "in_flight", "reviewed", "skipped", "failed"];
+const STATUSES: (TrackedPRReviewStatus | "")[] = [
+  "",
+  "none",
+  "in_flight",
+  "reviewed",
+  "skipped",
+  "failed",
+];
 
-const page: React.CSSProperties = { padding: "1rem", display: "flex", flexDirection: "column", gap: "1rem" };
-const filterBar: React.CSSProperties = { display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" };
-const input: React.CSSProperties = {
-  padding: "0.35rem 0.5rem",
-  border: "1px solid var(--boop-color-border)",
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
-};
-const label: React.CSSProperties = { display: "inline-flex", gap: "0.35rem", alignItems: "center", fontSize: "0.85rem" };
-const table: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" };
-const th: React.CSSProperties = { textAlign: "left", borderBottom: "1px solid var(--boop-color-border)", padding: "0.4rem 0.5rem" };
-const td: React.CSSProperties = { borderBottom: "1px solid var(--boop-color-border)", padding: "0.4rem 0.5rem" };
-const button: React.CSSProperties = {
-  padding: "0.25rem 0.6rem",
-  border: "1px solid var(--boop-color-border)",
-  borderRadius: "var(--boop-radius-sm, 4px)",
-  background: "var(--boop-color-bg, #fff)",
-  color: "var(--boop-color-fg)",
-  cursor: "pointer",
-};
-const muted: React.CSSProperties = { color: "var(--boop-color-fg-muted, #666)" };
-const toast: React.CSSProperties = {
-  border: "1px solid var(--boop-color-border)",
-  borderRadius: "var(--boop-radius-md, 8px)",
-  padding: "0.5rem 0.75rem",
-  fontSize: "0.85rem",
+const selectStyle: React.CSSProperties = {
+  background: "var(--boop-surface-3)",
+  border: "1px solid var(--boop-border)",
+  borderRadius: "var(--boop-radius-sm)",
+  color: "var(--boop-fg)",
+  padding: "5px 9px",
+  fontSize: "var(--boop-font-size-sm)",
+  fontFamily: "inherit",
 };
 
-export default function TenantPRsPage(props: { params: Promise<{ slug: string }> }) {
+const labelStyle: React.CSSProperties = {
+  display: "inline-flex",
+  gap: 6,
+  alignItems: "center",
+  fontSize: "var(--boop-font-size-sm)",
+  color: "var(--boop-fg-soft)",
+};
+
+export default function TenantPRsPage(props: {
+  params: Promise<{ slug: string }>;
+}) {
   const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
   const [repo, setRepo] = useState("");
@@ -60,7 +64,10 @@ export default function TenantPRsPage(props: { params: Promise<{ slug: string }>
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [reviewBusy, setReviewBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [runLink, setRunLink] = useState<string | null>(null);
 
   const load = useCallback(
@@ -79,7 +86,9 @@ export default function TenantPRsPage(props: { params: Promise<{ slug: string }>
         setPrs((prev) => (append ? [...prev, ...body.prs] : body.prs));
         setCursor(body.next_cursor ?? null);
       } catch (e) {
-        setError(e instanceof BoopApiError ? `load failed (${e.status})` : String(e));
+        setError(
+          e instanceof BoopApiError ? `load failed (${e.status})` : String(e),
+        );
       } finally {
         setLoading(false);
       }
@@ -103,11 +112,20 @@ export default function TenantPRsPage(props: { params: Promise<{ slug: string }>
       void load(null, false);
     } catch (e) {
       if (e instanceof BoopApiError && e.status === 429) {
-        setNotice({ kind: "err", text: "Rate limited — the tenant is at its on-demand review limit for this hour." });
+        setNotice({
+          kind: "err",
+          text: "Rate limited — the tenant is at its on-demand review limit for this hour.",
+        });
       } else if (e instanceof BoopApiError && e.status === 409) {
-        setNotice({ kind: "err", text: "This exact head SHA is already queued or reviewed." });
+        setNotice({
+          kind: "err",
+          text: "This exact head SHA is already queued or reviewed.",
+        });
       } else {
-        setNotice({ kind: "err", text: e instanceof BoopApiError ? `trigger failed (${e.status})` : String(e) });
+        setNotice({
+          kind: "err",
+          text: e instanceof BoopApiError ? `trigger failed (${e.status})` : String(e),
+        });
       }
     } finally {
       setReviewBusy(null);
@@ -115,89 +133,244 @@ export default function TenantPRsPage(props: { params: Promise<{ slug: string }>
   }
 
   return (
-    <div style={page}>
-      <h1 style={{ fontSize: "1.2rem", margin: 0 }}>Pull requests</h1>
-
-      <div style={filterBar}>
-        <input style={input} placeholder="repo" value={repo} onChange={(e) => setRepo(e.target.value)} aria-label="Filter by repo" />
-        <select style={input} value={status} onChange={(e) => setStatus(e.target.value as TrackedPRReviewStatus | "")} aria-label="Filter by review status">
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s === "" ? "all statuses" : s}
-            </option>
-          ))}
-        </select>
-        <label style={label}>
-          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> my PRs
-        </label>
-        <label style={label}>
-          <input type="checkbox" checked={triggeredByMe} onChange={(e) => setTriggeredByMe(e.target.checked)} /> triggered by me
-        </label>
-      </div>
+    <div
+      style={{
+        padding: "var(--boop-spacing-xl) var(--boop-spacing-2xl)",
+        maxWidth: 1280,
+        margin: "0 auto",
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--boop-spacing-lg)",
+      }}
+    >
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Filters"
+            subtitle="Filter tracked PRs by repo, status, mine, or triggered-by-me"
+          />
+        }
+      >
+        <div
+          style={{
+            display: "flex",
+            gap: "var(--boop-spacing-md)",
+            flexWrap: "wrap",
+            alignItems: "center",
+          }}
+        >
+          <Input
+            placeholder="repo"
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            aria-label="Filter by repo"
+            style={{ width: 220 }}
+          />
+          <select
+            value={status}
+            onChange={(e) => setStatus(e.target.value as TrackedPRReviewStatus | "")}
+            aria-label="Filter by review status"
+            style={selectStyle}
+          >
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s === "" ? "all statuses" : s}
+              </option>
+            ))}
+          </select>
+          <label style={labelStyle}>
+            <input
+              type="checkbox"
+              checked={mine}
+              onChange={(e) => setMine(e.target.checked)}
+              style={{ accentColor: "var(--boop-accent)" }}
+            />{" "}
+            my PRs
+          </label>
+          <label style={labelStyle}>
+            <input
+              type="checkbox"
+              checked={triggeredByMe}
+              onChange={(e) => setTriggeredByMe(e.target.checked)}
+              style={{ accentColor: "var(--boop-accent)" }}
+            />{" "}
+            triggered by me
+          </label>
+        </div>
+      </Surface>
 
       {notice ? (
-        <div style={{ ...toast, borderColor: notice.kind === "ok" ? "var(--boop-accent-good)" : "var(--boop-accent-bad)" }}>
+        <div
+          role="status"
+          style={{
+            background: "var(--boop-surface-2)",
+            border: `1px solid ${notice.kind === "ok" ? "var(--boop-optional-border)" : "var(--boop-blocking-border)"}`,
+            color: notice.kind === "ok" ? "var(--boop-optional)" : "var(--boop-blocking)",
+            borderRadius: "var(--boop-radius-md)",
+            padding: "10px 14px",
+            fontSize: "var(--boop-font-size-sm)",
+          }}
+        >
           {notice.text}
           {runLink ? (
             <>
               {" "}
-              <Link href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runLink)}`}>View run →</Link>
+              <Link
+                href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runLink)}`}
+                style={{ color: "var(--boop-accent-on-soft)" }}
+              >
+                View run →
+              </Link>
             </>
           ) : null}
         </div>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? (
+        <p
+          role="alert"
+          style={{
+            color: "var(--boop-blocking)",
+            fontSize: "var(--boop-font-size-sm)",
+          }}
+        >
+          {error}
+        </p>
+      ) : null}
 
-      <table style={table}>
-        <thead>
-          <tr>
-            <th style={th}>PR</th>
-            <th style={th}>Author</th>
-            <th style={th}>Review status</th>
-            <th style={th}>Last seen</th>
-            <th style={th}>Triggered by</th>
-            <th style={th}>Action</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Tracked PRs"
+            subtitle={
+              loading
+                ? "Loading…"
+                : `${prs.length} ${cursor ? "+ more" : "total"}`
+            }
+          />
+        }
+      >
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1.6fr 100px 110px 1fr 110px 120px",
+            gap: "var(--boop-spacing-md)",
+            padding: "10px 14px",
+            color: "var(--boop-fg-muted)",
+            fontSize: "var(--boop-font-size-2xs)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+            borderBottom: "1px solid var(--boop-border)",
+          }}
+        >
+          <span>PR</span>
+          <span>Author</span>
+          <span>Status</span>
+          <span>Last seen</span>
+          <span>Triggered by</span>
+          <span>Action</span>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column" }}>
           {prs.map((pr) => {
             const key = `${pr.owner}/${pr.repo}#${pr.pr_number}`;
             return (
-              <tr key={key}>
-                <td style={td}>
-                  <a href={`https://github.com/${pr.owner}/${pr.repo}/pull/${pr.pr_number}`} target="_blank" rel="noreferrer">
+              <div
+                key={key}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1.6fr 100px 110px 1fr 110px 120px",
+                  alignItems: "center",
+                  gap: "var(--boop-spacing-md)",
+                  padding: "10px 14px",
+                  borderBottom: "1px solid var(--boop-border-soft)",
+                  fontSize: "var(--boop-font-size-sm)",
+                  color: "var(--boop-fg-soft)",
+                }}
+              >
+                <span>
+                  <a
+                    href={`https://github.com/${pr.owner}/${pr.repo}/pull/${pr.pr_number}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: "var(--boop-fg)" }}
+                  >
                     {pr.owner}/{pr.repo}#{pr.pr_number}
                   </a>
-                  {pr.title ? <div style={muted}>{pr.title}</div> : null}
-                </td>
-                <td style={td}>{pr.author_login ? `@${pr.author_login}` : <span style={muted}>—</span>}</td>
-                <td style={td}>
+                  {pr.title ? (
+                    <div
+                      style={{
+                        color: "var(--boop-fg-faint)",
+                        fontSize: "var(--boop-font-size-2xs)",
+                        marginTop: 2,
+                      }}
+                    >
+                      {pr.title}
+                    </div>
+                  ) : null}
+                </span>
+                <span>
+                  {pr.author_login ? (
+                    `@${pr.author_login}`
+                  ) : (
+                    <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
+                  )}
+                </span>
+                <span>
                   <PrStatusBadge status={pr.review_status} />
-                </td>
-                <td style={td}>{fmtDateTime(pr.last_seen_at)}</td>
-                <td style={td}>{pr.triggered_by_login ? `@${pr.triggered_by_login}` : <span style={muted}>—</span>}</td>
-                <td style={td}>
-                  <button style={button} disabled={reviewBusy !== null} onClick={() => void reviewNow(pr.owner, pr.repo, pr.pr_number)}>
+                </span>
+                <span
+                  style={{
+                    fontSize: "var(--boop-font-size-2xs)",
+                    color: "var(--boop-fg-faint)",
+                  }}
+                >
+                  {fmtDateTime(pr.last_seen_at)}
+                </span>
+                <span>
+                  {pr.triggered_by_login ? (
+                    `@${pr.triggered_by_login}`
+                  ) : (
+                    <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
+                  )}
+                </span>
+                <span>
+                  <Button
+                    size="sm"
+                    disabled={reviewBusy !== null}
+                    onClick={() => void reviewNow(pr.owner, pr.repo, pr.pr_number)}
+                  >
                     {reviewBusy === key ? "Triggering…" : "Review now"}
-                  </button>
-                </td>
-              </tr>
+                  </Button>
+                </span>
+              </div>
             );
           })}
           {prs.length === 0 && !loading ? (
-            <tr>
-              <td style={td} colSpan={6}>
-                No tracked PRs match the filters.
-              </td>
-            </tr>
+            <div
+              style={{
+                padding: "var(--boop-spacing-xl)",
+                color: "var(--boop-fg-faint)",
+                fontSize: "var(--boop-font-size-sm)",
+                textAlign: "center",
+              }}
+            >
+              No tracked PRs match the filters.
+            </div>
           ) : null}
-        </tbody>
-      </table>
+        </div>
+      </Surface>
 
-      <div>
-        <button style={button} disabled={!cursor || loading} onClick={() => void load(cursor, true)}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "flex-end",
+        }}
+      >
+        <Button
+          disabled={!cursor || loading}
+          onClick={() => void load(cursor, true)}
+        >
           {loading ? "Loading…" : cursor ? "Load more" : "End of list"}
-        </button>
+        </Button>
       </div>
     </div>
   );
