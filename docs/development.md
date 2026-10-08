@@ -18,25 +18,124 @@ pnpm install                     # from the repo root
 pnpm dev                         # turbo: web-site on :3003, web-admin on :3001, web-tenant on :3002
 pnpm build                       # standalone bundles in apps/web-*/.next/standalone
 pnpm typecheck && pnpm lint && pnpm test
+pnpm test:e2e                    # Playwright against the three surfaces
 ```
 
-#### Public site (`apps/web-site`)
+> **Never run `pnpm build` while `pnpm dev` is up.** Both write the
+
+> **Never run `pnpm build` while `pnpm dev` is up.** Both write the
+> same `apps/web-*/.next` directory. The production build replaces the
+> dev server's assets on disk while the dev server keeps serving HTML
+> that points at the dev-time paths, so `/_next/static/css/...`
+> starts 404ing and the page renders completely unstyled — Times New
+> Roman, black on white, default blue links, every
+> `var(--boop-*)` custom property unresolved. The DOM still has all
+> its inline styles, which makes it look like a CSS bug rather than a
+> stale-build one.
+>
+> Recovery: stop the dev server, `rm -rf apps/web-{site,admin,tenant}/.next`,
+> restart. Check `curl -o /dev/null -w '%{http_code}' <the css href>`
+> if a page looks unstyled.
+
+#### E2E suite (`e2e/`)
+
+Playwright drives the three surfaces against the **real** `pnpm dev`
+workspace, so a failure is a real rendering failure rather than a
+fixture artifact. Two things make it self-contained:
+
+1. **`e2e/mock-receiver.mjs`** stands in for the Go receiver on :8080.
+   Both consoles read it two ways — the browser through the same-origin
+   `/api/*` rewrite, and the RSC layer directly during SSR — so it has
+   to be a real listener. (Playwright's `page.route()` only covers the
+   browser side and silently 404s everything else.)
+2. **Minted session JWTs.** `e2e/lib/auth.ts` signs cookies with the
+   same HS256 secrets the middleware verifies, carrying the claims it
+   checks (`platform_admin` for the admin app, `tenants[]` for the
+   tenant app). No IdP, no cluster.
+
+```sh
+pnpm exec playwright install chromium   # once
+pnpm test:e2e                           # headless
+pnpm test:e2e -- --ui                   # inspector
+pnpm test:e2e -- --grep "icon rail"     # one describe
+```
+
+Playwright starts the apps itself via `webServer` in
+`playwright.config.ts`. **Do not start `pnpm dev` first** — it will
+reuse the running server, which lacks the two JWT secrets and fails
+every authenticated test at the login redirect. Run `pnpm test:e2e`
+from a cold checkout.
+
+`dev:e2e` (not `dev`) is the script the config boots. It sets
+`BOOP_ADMIN_SESSION_JWT_SECRET` and `BOOP_SESSION_JWT_SECRET`. Those
+must also be declared in `turbo.json` under the `dev` task's `env`
+array — Turbo 2 defaults to strict env mode and silently strips
+undeclared vars, which makes every middleware fail closed with no
+error anywhere. **If you add a `BOOP_*` var, add it to that array.**
+
+Suites:
+
+| File | Covers |
+|---|---|
+| `00-styling.spec.ts` | Every surface is actually styled: the stylesheet resolves, tokens resolve, Inter is applied, the dark canvas is painted, no console errors. This suite exists because of the stale-build incident above. |
+| `10-responsive.spec.ts` | No page scrolls sideways at 390 / 768 / 1440; the sidebar collapses to the 60px rail below 900px; the site is left-anchored; nothing renders under the 11px type floor. |
+| `20-admin.spec.ts` | The admin gate (with and without a session), nav routing + active state, every gated page rendering clean. |
+| `30-tenant.spec.ts` | The tenant gate, the shell, every tenant page, and the rail collapse. |
+
+Adding a page to cover: drop the route into the appropriate
+`for (const path of [...])` list. Adding a receiver fixture: add it to
+`ROUTES` in `e2e/mock-receiver.mjs`, shaped from the generated types
+in `packages/api-client/src/types.gen.ts` — if a page 500s in tests
+and not in the browser, the fixture is missing a field, and the right
+fix is the fixture, not a looser assertion.
+
+CI runs it on `boop-runner-set` like every other workflow here. That
+runner is a k8s pod — arm64, ubuntu base with git and nothing else —
+so the job installs Chromium's system libraries via
+`pnpm exec playwright install-deps` (the same `sudo apt-get` shape
+`api-drift.yaml` uses for `make`) and caches the browser under
+`/tmp/ms-playwright`, keyed on the lockfile. Without the cache every
+run re-downloads ~90MB and the apt step dominates the job.
+
+**Watch for port collisions on the first runs.** The suite binds
+:3001, :3002, :3003, and :8080. Each Actions runner runs one job at a
+time, so this is fine unless two runner pods share a network
+namespace (`hostNetwork: true`). If you see a `webServer` timeout on
+concurrent PRs, that is the cause — the fix is the pod spec, not the
+config.
+
+The report lands as a workflow artifact; the runner pods do not ship
+the GitHub CLI, so `gh` is not an option for surfacing failures (same
+constraint `api-drift.yaml` documents).
+
+#### Public site (`apps/web-site`, :3003)
 
 The booppr.com landing page. Pure static content — no auth, no API
-proxy, no env vars. Implements
-[docs/design/landing.md](./design/landing.md) with the tokens from
-[docs/design/styleguide.md](./design/styleguide.md); mascot art is
-copied into `apps/web-site/public/assets/` from
-`docs/design/assets/` (registry in styleguide §1.1). Links to the
-funnel point at `app.booppr.com` (`src/components/site.ts`) — no
-signup flow lives in this app.
+proxy, no env vars. One route, `/`. Implements
+[design/landing.md](./design/landing.md) with the tokens from
+[design/styleguide.md](./design/styleguide.md); it imports
+`@boop/ui/tokens.css` and its own `globals.css` layers the site rules
+on top. Mascot art is copied into `apps/web-site/public/assets/` from
+`docs/design/assets/` (registry in styleguide §1.1) — only
+`boop-default.jpeg` and `boop-popup-3.jpeg` today. The square
+`boop-mark.png` in the nav lockup ships from
+`apps/web-site/public/`. Links to the funnel point at
+`app.booppr.com` (`src/components/site.ts`) — no signup flow lives in
+this app.
 
-- Route shells only for now (BOOP-277): admin at
-  `/tenants`, `/login`, `/metrics`, `/audit`, `/billing`, `/settings`;
-  tenant at `/login`, `/t/[slug]/…`. Real screens land with BOOP-279+.
 - Standalone smoke (BOOP-277 D5):
   `node apps/web-admin/.next/standalone/apps/web-admin/server.js` (set
   `PORT` to change ports) and curl it.
+- The site image builds the workspace packages in, so `pnpm-lock.yaml`
+  and `packages/ui/tokens.css` both have to be present in the build
+  context. CI rebuilds the image on `packages/ui/**` changes; the
+  Dockerfile copies the workspace packages and declares `@boop/ui` as a
+  dependency so the token import resolves.
+
+All three apps carry the dark + lavender surface from
+`@boop/ui/tokens.css`. Both console apps mount the `AppShell`
+primitive at the root; `packages/ui/src/app-shell/` owns the 234px
+sidebar and the 59px topbar.
 
 #### Admin SSO local dev (BOOP-279)
 

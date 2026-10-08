@@ -54,11 +54,11 @@ reaction mode the 🐾 comment never appears and the 👀 becomes 🎉 or 👎.
 8. **[deployment.md](./deployment.md)** — K8s overlays, CI, image tags, ArgoCD, release lifecycle.
 9. **[secrets.md](./secrets.md)** — GitHub App credentials, OpenBao secret store.
 10. **[operations.md](./operations.md)** — Lease runbook, retention/backup, operator procedures.
-11. **[development.md](./development.md)** — local dev, build, test.
+11. **[development.md](./development.md)** — local dev, build, test, and the Playwright e2e suite (`e2e/`).
 12. **[cli.md](./cli.md)** — `boop` CLI reference (receiver API client).
 13. **[pricing.md](./pricing.md)** — the four-tier ladder (Solo → Enterprise).
 14. **[workflow-engine.md](./workflow-engine.md)** — engine choice for the staged PR review (QUB-87).
-15. **[design/](./design/README.md)** — web design: styleguide, landing page, signup funnel, tenant app, super-admin app.
+15. **[design/](./design/README.md)** — web design: styleguide, landing page, signup funnel, tenant app, super-admin app. The dark + lavender system in [design/styleguide.md](./design/styleguide.md) is the contract; `packages/ui/src/tokens.css` is the implementation.
 
 The component READMEs (`apps/receiver/README.md`, `apps/runner/README.md`,
 `apps/k8s/base/runner-config/README.md`) are scoped to that component and stay
@@ -174,10 +174,14 @@ and any contract or process change implied.
 │   │   ├── Dockerfile         # golang → distroless/static
 │   │   ├── Makefile           # build/test/vet
 │   │   └── README.md
-│   ├── web-admin/             # Next.js 14 App Router: admin console (:3001, BOOP-277)
-│   │   └── src/app/           # route shells — real screens land with BOOP-279/286/287
-│   ├── web-tenant/            # Next.js 14 App Router: tenant console (:3002, BOOP-277)
-│   │   └── src/app/           # route shells — real screens land with BOOP-280–285
+│   ├── web-site/              # Next.js 15 App Router: public site (:3003)
+│   │   └── src/               # one route (/), components/ per landing section
+│   ├── web-admin/             # Next.js 15 App Router: admin console (:3001)
+│   │   └── src/app/           # tenants, metrics, audit, billing, settings
+│   ├── web-tenant/            # Next.js 15 App Router: tenant console (:3002)
+│   │   └── src/app/           # login, /t/[slug]/{home,runs,prs,reports,
+│   │                          #   billing,audit,settings/*}
+│   ├── api/                   # OpenAPI 3.1 spec + codegen config (BOOP-276)
 │   └── k8s/
 │       ├── base/              # cluster-agnostic manifests (incl. rustfs/,
 │       │   │                  #   priority-class.yaml, network-policy.yaml)
@@ -186,7 +190,7 @@ and any contract or process change implied.
 │       └── overlays/
 │           └── pugquilt/      # home cluster overlay
 ├── packages/
-│   ├── ui/                    # @boop/ui shared primitives + Storybook (:6006, BOOP-278)
+│   ├── ui/                    # @boop/ui design tokens + primitives (BOOP-278)
 │   └── api-client/            # @boop/api-client typed fetcher (BOOP-276c)
 ├── chart/boop/                # alpha Helm chart for other clusters (PR #211)
 ├── audits/                    # run-audit notes that drove tickets 306+

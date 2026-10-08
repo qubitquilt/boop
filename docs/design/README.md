@@ -4,11 +4,13 @@
 > everything a human sees in a browser: the public site, the signup
 > funnel, the tenant app, and the super-admin app.
 
-Status: **active**. The web apps are ticketed as BOOP-277 through
-BOOP-287; this directory is the design contract those tickets
-build against. The UI redesign stack
-(`.openchamber/redesign-plan.md` + the 5 stacked PRs off
-`redesign/ui-prototype-bootstrap`) carries the implementation.
+Status: **active, and shipped.** The three surfaces were ticketed as
+BOOP-277 through BOOP-287 and the dark + lavender redesign landed
+across all of them in October 2026. `packages/ui` carries the tokens
+and the primitives; `apps/web-site`, `apps/web-tenant`, and
+`apps/web-admin` consume them. This directory is the design contract
+and the shipped apps are the implementation — where the two disagree,
+the apps win and the fix lands here.
 
 ## The three surfaces
 
@@ -21,7 +23,8 @@ build against. The UI redesign stack
 One product, three front doors. The public site sells. The tenant
 app is where customers live. The admin app is where we run the
 platform. All three share the same dark + lavender visual language
-(see [styleguide.md §0](./styleguide.md#0-design-direction)).
+(see [styleguide.md §0](./styleguide.md#0-design-direction)), and the
+public site carries a fourth door into the tenant app.
 
 ## Design principles
 
@@ -40,7 +43,15 @@ platform. All three share the same dark + lavender visual language
 4. **Data is the interface.** The apps are tables, badges, and forms.
    Boop's users are developers; density beats decoration. Every screen
    answers its question above the fold.
-5. **Honest states.** Empty states say what to do next. Error states
+5. **Favor the left edge.** Content is left-anchored, not centered in
+   the viewport: `.wrap` is `margin: 0`, section copy is
+   `text-align: left`, empty states start at the left. A centered
+   block reads as a splash screen and makes the eye jump between the
+   scroll position and the center of the window. The two exceptions
+   are standalone auth cards (`EmptyState align="center"`) and
+   anything that is genuinely a centered figure — a donut with a
+   center label, a metric on its own.
+6. **Honest states.** Empty states say what to do next. Error states
    say what broke and who can fix it. Loading states say what is
    happening. No spinners without words.
 
@@ -57,25 +68,23 @@ platform. All three share the same dark + lavender visual language
 5. [admin-app.md](./admin-app.md) — the super-admin app, page by page.
 6. [mascot-prompts.md](./mascot-prompts.md) — generation prompts for
    Boop in every state, with the consistency workflow.
-7. [prototypes/](./prototypes/) — historical HTML builds of the landing
-   page, the tenant home, and the run detail (kept for reference;
-   the current visual language is in the Figma Make prototype at
-   `/Users/michaelruelas/code/michaelruelas/boop-prototype-ui/`).
+
+The pre-redesign static HTML builds are gone. They were deleted with
+the redesign that superseded them; git history before October 2026
+still holds them if anyone needs the old cream canvas.
 
 ## Site map
 
 ```
-booppr.com (public)
-├── /                     landing (hero, how it works, sample review,
-│                         pricing, FAQ)
-├── /pricing              pricing detail (same table, more words)
-├── /docs                 links out to the repo docs
-├── /signup               entry to the funnel
-└── /login                redirect to app.booppr.com
+booppr.com (public, apps/web-site)
+└── /                     the whole site, one route
+    in-page anchors: #how, #artifact, #pricing, #cta
+    off-site: Sign in / Get Boop → app.booppr.com
 
 app.booppr.com (tenant, auth: GitHub OAuth + membership)
 ├── /login
 ├── /                     → redirect to /t/<slug>/home (last tenant)
+├── /signup               the funnel entry (+ /signup/done)
 ├── /t/<slug>/home        KPIs + recent runs
 ├── /t/<slug>/runs        all runs, cursor-paginated, filters
 ├── /t/<slug>/runs/<id>   run detail (summary, findings, telemetry,
@@ -84,16 +93,18 @@ app.booppr.com (tenant, auth: GitHub OAuth + membership)
 ├── /t/<slug>/reports     by-model / by-skill / by-user / by-repo
 ├── /t/<slug>/billing     plan, usage, invoices
 ├── /t/<slug>/audit       tenant audit log
-└── /t/<slug>/settings/   persona, models, lenses, budget, runner,
+└── /t/<slug>/settings/   persona, models, skills, budget, runner,
                           setup, secrets, repos, members
 
 admin.booppr.com (platform, auth: SSO + platform_admins)
 ├── /login
+├── /                     → redirect to /tenants
 ├── /tenants              tenant list
 ├── /tenants/<id>         tenant detail (overview, config, secrets,
 │                         repos, members, billing, runs, reports,
 │                         audit, danger zone)
-├── /metrics              platform KPIs (+ /series, /errors)
+├── /metrics              platform KPIs (+ /metrics/series,
+│                         /metrics/errors)
 ├── /audit                platform audit log
 ├── /billing              per-tenant billing overview
 └── /settings/            admins, feature-flags, secret-rotation,

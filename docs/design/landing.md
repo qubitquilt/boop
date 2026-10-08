@@ -5,39 +5,42 @@
 > to build against. It follows the
 > [voice rules](./styleguide.md#2-voice-on-the-web-surface).
 >
-> **Revision 3** drops the Paper/fawn canvas — the site now ships
+> **Revision 3** drops the old cream canvas — the site now ships
 > on the same dark + lavender surface as the apps
 > ([styleguide §0](./styleguide.md#0-design-direction)). The
 > photographic pug mascots and the numbered-section structure
-> stay. A working HTML version of the prior Paper iteration lives
-> in [`prototypes/landing.html`](./prototypes/landing.html). The
-> production implementation is `apps/web-site` (:3003) — section
-> components map 1:1 to the sections below.
+> stay. The implementation is `apps/web-site` (:3003) — section
+> components map 1:1 to the sections below, and this spec is the
+> draft they were built against.
 
 ## Page at a glance
 
+Left-anchored throughout — `.wrap` is `margin: 0`, so every band
+starts at the page gutter rather than floating in the middle of the
+viewport.
+
 ```
 ┌──────────────────────────────────────────────────────────┐
-│ NAV          [pug] BoopPr   How it works  Pricing  Docs  │
-│                                    Sign in   [Get Boop]  │
+│ NAV          ▣ BoopPr   How it works  Pricing  Docs     │
+│                             Sign in      [Get Boop]     │
 ├──────────────────────────────────────────────────────────┤
-│ HERO (soft wash, mascot sitting right)                   │
+│ HERO (lavender radial wash, mascot photo card right)     │
 │   eyebrow: AI PR REVIEW                                  │
 │   A loyal little pug who                                 │
 │   reviews your pull requests.          (accent line)     │
 │   subline                    [Get Boop] [sample review]  │
 ├──────────────────────────────────────────────────────────┤
-│ ARTIFACT CAROUSEL                                        │
+│ THE PROOF — ARTIFACT CAROUSEL   (#artifact)              │
 │   01 Summary   02 Inline     03 Tiers    04 Re-review    │
 │   [─── real product UI per tab ───]                      │
 ├──────────────────────────────────────────────────────────┤
 │ 01 HOW IT WORKS       Install · Open a PR · Read         │
-│ 02 WHAT YOU GET       tiers table + inline sample        │
-│ 03 WHAT BOOP WON'T DO the honesty list                   │
+│ 02 WHAT BOOP SURFACES  tiers table + inline sample       │
+│ 03 THE HONEST LIST     what Boop will not do             │
 │ 04 PRICING            Solo · Power Solo · Team · Ent.    │
-│ 05 FAQ                five questions                     │
+│ 05 QUESTIONS          five items                         │
 ├──────────────────────────────────────────────────────────┤
-│ FINAL CTA         Get Boop on your next PR. (mascot wag) │
+│ FINAL CTA         Get Boop on your next PR.  (🐾 chip)   │
 ├──────────────────────────────────────────────────────────┤
 │ FOOTER                                                   │
 └──────────────────────────────────────────────────────────┘
@@ -45,49 +48,65 @@
 
 ## Section 1 — Nav
 
-Fixed top, `bg` paper, 1px `line` bottom border on scroll. 64px tall.
+Sticky top, `--boop-bg` fill, 1px `--boop-border` bottom. 64px tall.
+Left-anchored: `.wrap` is `margin: 0`, so the wordmark and the link
+row both hang off the page gutter instead of the centered column.
 
-- Left: mascot face (32px) + **BoopPr** wordmark, links to `/`.
-- Center-right links (`small`): **How it works**, **Pricing**,
-  **Docs** (→ repo docs).
-- Right: **Sign in** (ghost) and **Get Boop** (dark pill — the
-  Macroscope nav button, `ink` filled, not `accent`; accent is saved
-  for in-page CTAs).
-- Mobile: links collapse into a menu button. The two buttons stay.
+- Left: the square `boop-mark.png` on its `--boop-brand-mark` disc
+  (32px) + **BoopPr** wordmark, links to `/`.
+- Center-right links: **How it works** (`#how`), **Pricing**
+  (`#pricing`), **Docs** (→ the repo on GitHub), **Sign in** (→
+  `app.booppr.com/login`).
+- Right: **Get Boop** — the lavender gradient pill (`.btn-dark` →
+  `--boop-gradient-button`), linking to the signup funnel on
+  `app.booppr.com`. One primary action in the nav.
+- `Sign in` and **Docs** are both on-site links in the nav row; the
+  shipped nav renders all five in one right-aligned group.
+- Below 768px the in-page links (**How it works**, **Pricing**,
+  **Docs**) are dropped — they wrap mid-word at that width and every
+  one is reachable from the page body or the footer. **Sign in** and
+  **Get Boop** stay.
 
 ## Section 2 — Hero
 
 Editorial flow: headline left/single-column up to 60ch, mascot
 sitting on the right at ≥1024px, wash behind everything.
 
-- **Background:** `bg-sunken` wash (warm cream) with a fine noise
-  texture (SVG turbulence, 4% opacity) — Macroscope's airy treatment
-  in our palette. No illustration except the mascot.
+- **Background:** the dark page canvas with a wide lavender radial
+  wash behind the mascot (`--boop-accent-soft` fading out at 60%),
+  1px `--boop-border` along the bottom. No illustration except the
+  mascot.
 - **Eyebrow:** `AI PR REVIEW` — micro-label in mono, uppercase,
-  tracking wide, `ink-soft`. Qodo's label discipline.
+  wide tracking, `--boop-fg-muted`.
 - **Headline:** two-tone lock (Qodo's second-line-in-accent pattern):
 
   > A loyal little pug who
   > reviews your pull requests.
 
-  line 1 in `ink`, line 2 in `accent`. `display` size.
+  line 1 in `--boop-fg-strong`, line 2 in `--boop-accent`. Display
+  size: 46px desktop, 34px below 768px. The lock sits hard left —
+  no centered hero.
 - **Subline** (unchanged from rev 1): "Boop reads every PR, posts the
   findings as line comments, and sums up what matters in one review.
   Your human reviewers start where Boop leaves off."
-- **CTAs:** `Get Boop` (dark pill) + `Read a sample review ↓` (white
-  pill, `line` border → §artifact).
-- **Mascot:** Boop sitting, 240px, flat line-art per
-  [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug).
-  Below 1024px the mascot drops to 96px above the headline; below
-  640px it is gone (the wordmark carries it).
+- **CTAs:** `Get Boop` (lavender gradient pill → the signup funnel) +
+  `Read a sample review ↓` (`--boop-surface-3` pill with a
+  `--boop-border-strong` edge → §artifact).
+- **Mascot:** `assets/boop-default.jpeg` at 300px inside the cream
+  photo matte (see [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug)).
+  Below 1024px the mascot column drops out entirely and the headline
+  runs full width — the wordmark carries the character.
 
 ## Section 3 — Artifact carousel (the proof)
 
-CodeRabbit's numbered carousel, our content. A bordered card (10
-radius, one elevation) that fills the width below the hero:
+A numbered carousel in a bordered card (10px radius, one
+elevation) that fills the width below the hero. Section eyebrow
+`THE PROOF`, heading "What lands on your PR", lead "Real output,
+rendered the way your team reads it."
 
 - **Tabs:** `01 Summary` · `02 Inline` · `03 Tiers` · `04 Re-review` —
-  mono uppercase labels, active tab gets the `accent` underline.
+  mono uppercase labels with the number in `--boop-accent`, active tab
+  gets a 1px `--boop-accent` underline.
 - **01 Summary:** a real `## 🐾 Boop's review` summary comment
   (TL;DR + findings table + "What this PR does well"), rendered by
   `<ReviewSummary>` in GitHub chrome.
@@ -100,73 +119,86 @@ radius, one elevation) that fills the width below the hero:
   👀 → 🎉 reaction sequence, showing re-review costs nothing.
 
 Caption under the card: `An actual Boop review. Nothing staged.`
-Tabs auto-advance every 6s and pause on hover/focus; manual tab
-clicks stop auto-advance (CodeRabbit's interaction, plus
-`prefers-reduced-motion` disables it outright).
+Tabs auto-advance every 6s and pause on hover; a manual tab click
+stops auto-advance for good, and `prefers-reduced-motion: reduce`
+disables the timer outright.
 
 ## Section 4 — 01 · How it works
 
-Section eyebrow `01 · HOW IT WORKS`, then three numbered cards
-across (copy unchanged from rev 1):
+Eyebrow `01 · HOW IT WORKS`, heading "Three steps. No manual.", lead
+"Install, open a PR, read the findings." Then three numbered cards
+across:
 
 > ### 1. Install the app — Your org gets its own BoopPr GitHub App.
 > ### 2. Open a PR — Boop posts a 🐾 status comment and starts reading.
 > ### 3. Read the findings — one summary, up to eight inline comments.
 
-Plus the re-review footnote line.
+Plus the re-review footnote: `Re-review on demand: comment
+@BoopPr review on any PR. Boop re-reads only what changed since his
+last pass.`
 
-## Section 5 — 02 · What a review gets you
+## Section 5 — 02 · What Boop surfaces
 
-Eyebrow `02 · WHAT BOOP SURFACES`. Left, the tier table; right, the
-inline-comment sample (copy unchanged from rev 1). The tier dots are
-the only color in the section.
+Eyebrow `02 · WHAT BOOP SURFACES`, heading "Every finding, labeled",
+lead "Three tiers. The author decides what each is worth." Left, the
+tier table; right, the inline-comment sample. The tier dots are the
+only color in the section.
 
 ## Section 6 — 03 · What Boop will not do
 
-Eyebrow `03 · THE HONEST LIST`. Two-column list, copy unchanged from
-rev 1. This stays the conversion lever for senior engineers — above
-pricing on purpose.
+Eyebrow `03 · THE HONEST LIST`, heading "What Boop will not do",
+lead "Promises that are specific get kept." Two-column list of five
+items, each prefixed with a ✕ in `--boop-blocking`. This stays the
+conversion lever for senior engineers — above pricing on purpose.
 
 ## Section 7 — 04 · Pricing
 
-Eyebrow `04 · PRICING`. Four cards in bordered grid (copy and ladder
-unchanged from rev 1). Team carries the `accent-soft`
-`Most teams pick this` badge. Cards are flat — no mascot, per the
-usage cap.
+Eyebrow `04 · PRICING`. Four cards in a bordered grid. Team carries
+the `Most teams pick this` badge (`--boop-accent-soft` wash with a
+`--boop-accent` border). Cards are flat — no mascot, per the usage
+cap.
 
-## Section 8 — 05 · FAQ
+## Section 8 — 05 · Questions
 
-Eyebrow `05 · QUESTIONS`. Five accordion items (copy unchanged from
-rev 1).
+Eyebrow `05 · QUESTIONS`. Five accordion items, each row a button
+with a `+` that flips to `–` when open.
 
 ## Section 9 — Final CTA
 
-Centered `bg-sunken` band: headline **Get Boop on your next PR.**
-(dark pill `Get Boop`), with the mascot's wag pose at 96px sitting on
-the band's top edge — one flourish, per the usage cap. Footnote:
-`Five minutes to install. First review on your next PR. 🐾`
+Left-aligned band on the banner gradient (`--boop-gradient-banner`),
+1px `--boop-border` on top. Headline **Get Boop on your next PR.**
+with the gradient `Get Boop` pill, and a 🐾 peek chip above it — one
+flourish, per the usage cap. The chip rides inline with the headline
+rather than straddling the band's edge: an absolute offset collided
+with the FAQ section above on narrow screens. Footnote:
+`Five minutes to install. First review on your next PR.`
 
 ## Section 10 — Footer
 
-Unchanged from rev 1.
+Wordmark and a Docs / Pricing / Sign in / GitHub link row on the
+left, `© 2026 Qubitquilt · Terms · Privacy · Status` on the right.
+1px `--boop-border` on top, `--boop-fg-soft` at 13px.
 
 ## Responsive behavior
 
 | Breakpoint | Change |
 |---|---|
-| ≥1024px | hero two-column; pricing four-across |
-| 640–1023px | hero stacks (artifact under CTA); pricing two-across; how-it-works three-across kept |
-| <640px | everything single column; tier table becomes stacked rows; nav links in menu |
+| ≥1024px | hero two-column (60ch + mascot); pricing four-across |
+| 640–1023px | hero stacks, mascot column drops out, h1 drops to 34px; pricing two-across; how-it-works three-across kept |
+| <768px | nav drops the in-page links, keeps Sign in + Get Boop |
+| <640px | everything single column; tier table becomes stacked rows |
 
 ## States and meta
 
 - **Loading:** none — static page, no client data.
-- **Signup CTA when signed in:** the nav swaps **Get Boop** for
-  **Open the app** (→ `app.booppr.com`). Detection via the
-  `boop_session` cookie, server-rendered, no flicker.
+- **Auth:** none. The nav always shows **Get Boop** → the signup
+  funnel on `app.booppr.com`. Swapping it for **Open the app** when a
+  `boop_session` cookie is present is specced but not built; the site
+  does not read auth.
 - **SEO:** title `BoopPr — a loyal little pug who reviews your pull
-  requests`; description ≤155 chars from the hero subline; OG image is
-  the sample-review card, generated static.
+  requests`; description is the hero subline verbatim (the metadata
+  block in `src/app/layout.tsx`); favicon points at
+  `/assets/boop-default.jpeg`. No OG image is configured yet.
 - **Performance budget:** <100KB fonts (two variable fonts, subset),
   no client JS framework on the landing page beyond the accordion and
-  the menu. The sample review is server-rendered HTML.
+  the carousel. The sample review is server-rendered HTML.

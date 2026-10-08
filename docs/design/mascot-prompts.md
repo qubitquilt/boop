@@ -33,7 +33,7 @@ dark background
 
 ## The states
 
-Eight states cover every surface. Usage mapping follows
+Nine states cover every surface. Usage mapping follows
 [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug).
 
 ### 0. `hero` — sitting with PR bubble (exists)
@@ -159,7 +159,8 @@ wordmark.
 
 ## Consistency workflow
 
-1. **Always attach the reference.** Send `assets/boop-pr.png` as the
+1. **Always attach the reference.** Send
+   [`assets/boop-default.jpeg`](./assets/boop-default.jpeg) as the
    character-reference image with every prompt. Text alone drifts.
 2. **Anchor first, pose second.** The anchor paragraph must be
    byte-identical across prompts. If you edit the anchor, regenerate
@@ -170,13 +171,15 @@ wordmark.
    ears are chocolate-brown and floppy (not pointed, not round),
    eyes are round with white catchlights, outlines are navy (not
    black), the muzzle mask is present, no collar or clothing.
-5. **The 32px test.** Every state must stay readable at 32px — that
-   is the empty-state and favicon size. If the pose reads as a blob,
-   simplify the pose, not the character.
-6. **Export.** Transparent PNG, square canvas, character centered
-   with 8% margin. Name: `boop-<state>.png` into
-   `docs/design/assets/`. The hero keeps the "Boop" wordmark; all
-   other states omit it (they render small).
+5. **The 72px test.** Every state must stay readable at 72px — the
+   empty-state size. If the pose reads as a blob, simplify the pose,
+   not the character.
+6. **Export.** Square canvas, character centered with 8% margin, as
+   `boop-<state>.jpeg` into `docs/design/assets/`. The hero keeps the
+   "Boop" wordmark; all other states omit it (they render small).
+   The set ships as JPEG with a baked white background, which is why
+   the site frames it in a cream matte — see
+   [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug).
 7. **Register the state.** When a new state lands, add it to the
    poses table in [styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug)
    and note the usage in the page spec that consumes it.
@@ -185,12 +188,18 @@ wordmark.
 
 | State | Landing | Tenant app | Admin app |
 |---|---|---|---|
-| hero | hero, nav lockup | login | login |
-| wag | final CTA | save success, first-run toast | — |
+| hero | hero photo card | login card | login card |
+| wag | — | save success, first-run toast | — |
 | sniff | — | loading, in-flight run | provisioning |
 | ears-down | — | failed run, page error | failed provisioning, 403 |
-| peek | — | empty runs/PRs/invoices | empty tenants list |
+| peek | CTA band 🐾 chip | empty runs/PRs/invoices | empty tenants list |
 | paw-shake | — | onboarding done, invite sent | tenant created |
 | sleep | — | daily-cap notice | paused tenant |
-| point | final CTA alt | "add a repo" checklist | — |
-| magnify | docs link card | run detail (in-flight) | metrics empty range |
+| point | — | "add a repo" checklist | — |
+| magnify | — | run detail (in-flight) | metrics empty range |
+
+The apps carry the square `boop-mark.png`, not these JPEGs — see
+[styleguide §1.1](./styleguide.md#11-the-mascot-boop-the-pug). The
+Landing column above is the aspirational mapping from before the
+redesign; what actually ships on booppr.com today is the hero photo
+card plus the 🐾 chip on the CTA band.

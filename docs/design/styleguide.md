@@ -4,17 +4,17 @@
 > surfaces consumes from this page and nothing else. When a
 > screen needs a value that is not here, add it here first.
 >
-> **Revision 3** drops the Paper / Ink split. The prototype
-> (Figma Make) settled on a single dark + lavender (`#8977df`)
-> direction; this is the new default for every BoopPr surface
-> (booppr.com, app.booppr.com, admin.booppr.com). The marketing
-> site carries the photographic pug mascots on this canvas;
-> the apps carry the square brand mark.
+> **Revision 3** drops the old light/cream split. The October 2026
+> redesign settled on a single dark + lavender (`#8977df`) direction;
+> this is the default for every BoopPr surface (booppr.com,
+> app.booppr.com, admin.booppr.com). The marketing site carries the
+> photographic pug mascots on this canvas; the apps carry the square
+> brand mark.
 
 ## 0. Design direction
 
-One source — the [Figma Make prototype](../../apps/web-site/src/app/globals.css
-parallels it; the package tokens are the canonical source of truth).
+One source: [`packages/ui/src/tokens.css`](../../packages/ui/src/tokens.css).
+The apps and the marketing site both load it and nothing else.
 Anything new must fit the dark + lavender + dense system below.
 
 | Surface | Theme | Notes |
@@ -54,38 +54,48 @@ it, with rules.
 
 | State | Canonical file | Alternates | Ships in |
 |---|---|---|---|
-| `hero` — PR bubble + wordmark | `boop-default.jpeg` | — | landing hero, nav lockup, logins |
-| `wag` — success | `boop-happy-1.jpeg` | `happy-2` | CTA band, save success, first-run toast |
+| `hero` — PR bubble + wordmark | `boop-default.jpeg` | — | landing hero photo card |
+| `wag` — success | `boop-happy-1.jpeg` | `happy-2` | save success, first-run toast |
 | `sniff` — in progress | `boop-search-1.jpeg` | `search-2/3` | loading, in-flight run, provisioning |
 | `ears-down` — failure | `boop-sad-1.jpeg` | `sad-2` | failed run, page error, 404 |
 | `ears-down` — apologetic | `boop-sad-3.jpeg` | — | admin 403, role-gated pages |
 | `peek` — empty states | `boop-popup-3.jpeg` | `popup-1/2/4` | empty runs/PRs/invoices, CTA peek |
 | `paw-shake` — welcome | `boop-handshake-1.jpeg` | `handshake-2/3` | onboarding done, invite sent, tenant created |
 | `sleep` — paused | `boop-sleep-1.jpeg` | — | paused tenant, daily-cap notice |
-| `point` — CTA | `boop-point-2.jpeg` | `point-3` | final CTA, "add a repo" nudges |
+| `point` — CTA | `boop-point-2.jpeg` | `point-3` | "add a repo" nudges |
 | `magnify` — reviewing | `boop-focus-1.jpeg` | `focus-2/3` | run detail in-flight, docs |
 
   Do not use `boop-point-1.jpeg` — its background is baked dark,
   off-set from the rest. Generation prompts and the consistency
   workflow live in [mascot-prompts.md](./mascot-prompts.md). New
   states join this table explicitly — no ad-hoc art.
+
+  What ships today: `boop-default.jpeg` and `boop-popup-3.jpeg` are
+  the only two copied into `apps/web-site/public/assets/`. The rest
+  are registered for future states. Both apps use `boop-mark.png`
+  instead (below).
 - **Backgrounds:** the set ships as JPEG with a baked white
-  background. On the dark surface the app wraps them in a
-  amber-tinted card (the same disc the prototype uses for the
-  brand mark) or uses `mix-blend-mode: screen`; the marketing
-  site uses the dark card.
+  background. Blend modes do not fix a baked white plate on a dark
+  canvas — `multiply` swallows the pug, `screen` keeps the plate — so
+  the marketing site frames each mascot in `.mascot-wrap`, a warm
+  cream (`#faf7f2`) matte that reads as a deliberate photo card
+  (`apps/web-site/src/app/globals.css`). The apps do not use these
+  JPEGs at all; they use the transparent square mark below.
 - **Usage caps:** hero gets one mascot. Each app view gets at
   most one, in empty/error/loading states. Mascot never appears inside
   tables, findings, forms, or next to pricing.
-- **Sizes:** 34px (nav lockup), 72px (empty states), 300px (hero).
+- **Sizes:** 40px (nav lockup, inside the amber disc), 72px
+  (empty states), 300px (hero).
 - **Wordmark:** the hero art carries the "Boop" wordmark; every other
   state omits it. In app chrome, pair the mark with `BoopPr` in
   display weight.
-- **Square brand mark (`boop-mark.png`)** — a 1024×1024 PNG that
-  lives in the sidebar workspace switcher and the auth screens.
-  It's the prototype's mark; the same file ships from
-  `apps/web-admin/public/boop-mark.png` and
-  `apps/web-tenant/public/boop-mark.png`.
+- **Square brand mark (`boop-mark.png`)** — a transparent 906×906 PNG
+  on the fawn disc (`--boop-brand-mark`). It is the mark in the
+  `AppShell` workspace switcher on both apps, in the tenant login
+  card, and in the marketing nav lockup. The same file ships from
+  `apps/web-admin/public/boop-mark.png`,
+  `apps/web-tenant/public/boop-mark.png`, and
+  `apps/web-site/public/boop-mark.png`.
 
 This governs alongside the voice rule "dog, lightly": the drawing is
 the lightness; the copy stays plain.
@@ -144,6 +154,7 @@ own `:root` block (it imports the package tokens).
 | `--boop-surface` | `#161618` | cards, tables, modals |
 | `--boop-surface-2` | `#1b1b1e` | raised cards, usage card, banners |
 | `--boop-surface-3` | `#1e1e21` | inputs, hover, search trigger |
+| `--boop-surface-hover` | `#19191c` | table-row and list-row hover |
 | `--boop-border` | `#29292d` | default 1px border |
 | `--boop-border-strong` | `#303035` | inset border on active nav, icon buttons |
 | `--boop-border-soft` | `#252529` | row separators inside surfaces |
@@ -160,6 +171,7 @@ own `:root` block (it imports the package tokens).
 | `--boop-accent-soft` | `#211f2a` | selected row wash |
 | `--boop-accent-wash` | `#2d2c33` | banner/header gradient border |
 | `--boop-accent-on-soft` | `#a59beb` | accent text on accent-soft |
+| `--boop-brand-mark` | `#f2c27d` | fawn disc behind the transparent `boop-mark.png` |
 | `--boop-blocking` | `#c76f58` | 🔴 blocking finding / failed run |
 | `--boop-followup` | `#d0ae5c` | 🟡 follow-up / warning |
 | `--boop-optional` | `#6cc393` | 🟢 optional / succeeded |
@@ -182,12 +194,17 @@ Rules:
 - Contrast floor: WCAG AA (4.5:1 body, 3:1 large text). The pairs
   above already pass.
 
-### Marketing override (deprecated)
+### Legacy aliases
 
-The previous Paper theme (warm cream `#faf7f2` + fawn `#b4651d`) is
-no longer the default. The override is preserved at `:root[data-theme="paper"]`
-inside the package tokens for any future use; the marketing site no
-longer flips it.
+The pre-redesign light theme named its tokens `--boop-color-*`.
+Pages that have not been ported yet — the tenant settings
+sub-pages, the signup funnel, and the admin charts lib — still read
+those names, so `tokens.css` keeps a block of aliases mapping each
+one to the closest dark-surface token. Without them those inline
+styles resolve to unset custom properties and the text and borders
+disappear. Grep for `var(--boop-color-` across `apps/` before
+deleting the block; when the last read is gone, the block goes with
+it.
 
 ## 4. Typography
 
@@ -195,29 +212,59 @@ Two families, loaded as variable fonts with system fallbacks.
 
 | Role | Font | Fallback |
 |---|---|---|
-| UI + display | **Inter** | `-apple-system, "Segoe UI", sans-serif` |
+| UI + display | **Inter** | `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` |
 | Code + data | **JetBrains Mono** | `ui-monospace, "SF Mono", Menlo, monospace` |
 
-Apps set the variables through `next/font/google`; the marketing site
-does the same. Exposed CSS variables: `--boop-font-ui`,
-`--boop-font-mono`. The marketing site additionally exposes the
-un-prefixed `--font-ui` / `--font-mono` for its existing
-`globals.css` rules.
+**All three surfaces load both families through `next/font/google`.**
+Each root layout declares `Inter` and `JetBrains_Mono` with a CSS
+variable and maps it onto the two token names:
 
-Scale (rem, base 16) — apps are dense, the marketing site uses the
-upper end:
+| Variable | Defined by | Value |
+|---|---|---|
+| `--boop-font-ui` | every root layout | Inter + the system stack |
+| `--boop-font-mono` | every root layout | JetBrains Mono + the system mono stack |
+
+`tokens.css` also declares both with the system stacks as the value,
+so anything reading the tokens without a layout (tests, Storybook, a
+consumer of `@boop/ui` alone) still renders real text. A root
+layout always wins over the `:root` default because its value is an
+inline style on `<html>`.
+
+`next/font` downloads at build time and self-hosts the files — there
+is no runtime request to Google, and the Docker build stages need
+network access (they already have it for `pnpm install`). The
+marketing site keeps `--font-ui` / `--font-mono` as aliases for its
+own `globals.css`.
+
+**Never write `var(--boop-font-ui, <fallback>)` in app code.** The
+variable always resolves; a second fallback in the `var()` only
+hides the mistake where a component asks for a family that was never
+loaded.
+
+Scale — dense, but nothing under 11px and 14px body:
 
 | Token | Size | Use |
 |---|---|---|
-| `2xs` | 8px | micro labels, table column headers |
-| `xs` | 9px | timestamps, captions |
-| `sm` | 10px | secondary text, table cells |
-| `md` | 11px | default body in the apps |
-| `lg` | 15px | body in the marketing site |
-| `xl` | 18px | h3 in the marketing site |
-| `2xl` | 20px | page titles (apps + landing) |
-| `3xl` | 23px | kpi values |
-| (landing only) | 30 / 34 / 46px | h2, h1 mobile, h1 desktop |
+| `2xs` | 11px | micro labels, table column headers — labels only, never prose |
+| `xs` | 12px | timestamps, captions |
+| `sm` | 13px | secondary text, table cells |
+| (no token) | 14px | default body — `--boop-font-size` |
+| `md` | 15px | emphasized body, nav labels |
+| `lg` | 16px | |
+| `xl` | 19px | h3 |
+| `2xl` | 22px | page titles |
+| `3xl` | 28px | kpi values |
+| (landing only) | 24 / 32 / 34 / 46px | h2, h1 mobile, h1 desktop |
+
+The first redesign shipped 8/9/10/11px on the theory that dense apps
+want tiny type. It did not survive contact: 8px labels were hard to
+read and 11px body made every screen feel cramped. 11px is the floor
+now and it is labels-only — uppercase, letterspaced, context-carried.
+If a read needs prose, step up to `xs` or `sm`.
+
+The unported tenant settings pages still set `fontSize: "0.875rem"`
+(14px) and friends inline rather than reading a token. Same values —
+match them to the token scale when those pages get ported.
 
 Rules:
 
@@ -229,8 +276,9 @@ Rules:
 ## 5. Space, radius, elevation
 
 - **Grid:** 4px base. Spacing tokens: `4, 8, 12, 16, 24, 32, 48, 64`.
-- **Page gutter:** 24px mobile, 48px desktop. Max content width:
-  1120px (landing), 1280px (apps).
+- **Page gutter:** `--boop-gutter`, 24px desktop / 20px tablet /
+  14px phone. Max content width: 1120px (landing), 1280px (apps).
+  Page containers read the token — never a hardcoded padding.
 - **Radius:** `4` inputs, `6` buttons + badges, `8` cards + modals,
   `10` large surfaces, `999` pills + toggles.
 - **Elevation:** one level only on the dark surface —
@@ -239,6 +287,51 @@ Rules:
   `0 12px 35px rgba(0,0,0,0.32)`.
 - **Density:** apps default to compact tables (36–50px rows). The
   landing page breathes; the apps work.
+
+### 5.1 Breakpoints
+
+Three tiers. They live in the **responsive layer at the bottom of
+`packages/ui/src/tokens.css`** as custom-property overrides plus a
+handful of structural rules.
+
+The whole UI is inline styles, so a component cannot react to a
+breakpoint on its own. **The contract is: read the tokens. If a
+component needs to react to a width, add a token there first.**
+
+| Tier | Width | Sidebar | Gutter | Topbar |
+|---|---|---|---|---|
+| Desktop | >900px | 234px, labels | 24px | 59px |
+| Tablet | 641–900px | 60px icon rail, labels hidden | 20px | 59px |
+| Phone | ≤640px | 60px icon rail | 14px | 54px |
+
+Rules that hold at every width:
+
+- **Never a fixed-width sidebar that isn't the token.** The `AppShell`
+  reads `--boop-sidebar-width` for `width`, `minWidth`, and
+  `maxWidth` together — `minWidth` alone is what pins the column
+  open, and all three must collapse together.
+- **Sidebar labels hide via `data-boop-rail-hide`.** Anything textual
+  in the rail carries it; anything that must stay gets
+  `data-boop-rail` on its flex parent so it can center.
+- **Tables scroll inside their card, never the page.** Mark the
+  scroll container `data-boop-scroll-x`. A page-level horizontal
+  scroll takes the sidebar and topbar with it. When a table is built
+  from div grids rather than `<table>`, the header row and the body
+  rows go in **one** scroll container — they share a fixed grid, so
+  scrolling them separately drifts the columns apart.
+- **Grid tracks floor at their share of the container.** Use
+  `minmax(min(100%, 220px), 1fr)`, never `minmax(220px, 1fr)` and
+  never `repeat(4, 1fr)`. The `min(100%, …)` is what lets a track
+  collapse instead of forcing an overflow.
+- **Page headers wrap.** A title block beside an action needs
+  `flexWrap: "wrap"` and a `flex: "1 1 240px"` on the text, or the
+  action squeezes the lead copy into a two-word column.
+- **Touch targets** grow to 40px under `pointer: coarse` only. Mark
+  them `data-boop-touch`. A mouse keeps the dense 28px target.
+- **Long strings break.** Repo paths and SHAs get `data-boop-break`
+  (`overflow-wrap: anywhere`) instead of setting a min-content floor.
+- `prefers-reduced-motion` is honored globally, including
+  `scroll-behavior: auto`.
 
 ## 6. Iconography and emoji
 
@@ -266,35 +359,47 @@ Rules:
 The full set ships from `packages/ui/src/`. Apps import from
 `@boop/ui`. The list:
 
-| Component | Notes |
-|---|---|
-| `AppShell` | 234px sidebar + main pane. The workspace switcher, primary nav, optional section, usage card, and user row all live in this primitive. |
-| `Topbar` | 59px-tall breadcrumbs + right-side actions. |
-| `Surface`, `SurfaceHeaderTitle` | the standard card. `tone="danger"` tints the title. |
-| `Button` | `primary` (gradient lavender) / `secondary` / `danger` / `ghost`, `sm` and `md`. |
-| `IconButton` | 25×25 / 28×28 quiet button. |
-| `Toggle` | 29×17 pill switch. |
-| `Tabs` | underline-style tabs with 1px accent indicator. |
-| `FilterPills` | the "All runs / Needs attention" pattern. |
-| `EmptyState` | title + description + action + optional image. |
-| `Toast` | bottom-right 310×62 dark surface. |
-| `KpiCard` | gradient card with optional icon, big mono value, trend chip. |
-| `RunStatusBadge` | dot+label, status-colored border. |
-| `PrStatusBadge` | same as `RunStatusBadge`; spec-keyed. |
-| `DataTable` | bordered surface, dark header, Export-CSV button. |
-| `CostTable` | the cost-shaped table. |
-| `ConfigForm` | zod-driven form, dark + gradient primary. |
-| `SecretInput` | write-only password field. |
-| `TimeRangePicker` | preset chips with dark + accent-soft active state. |
-| `RoleGate` | invisible server gate. |
-| `FeedbackForm` | rating dots in `--boop-accent`, generic payload shape. |
-| `charts` | `TimeSeriesChart` / `BarSeriesChart` / `DonutChart` with the new palette. |
-| `SpendingBar` | the spend/usage bar. |
-| `BarChart` / `DonutLarge` | the larger chart visualizations (prototype mirror). |
-| `Avatar`, `LangDot` | identity primitives. |
-| `FindingRow`, `ReviewRow`, `MemberRow`, `RepoCard`, `HealthRow` | the list primitives. |
-| `Input` | the dark text input. |
-| `csv` | `toCsvMatrix` + `downloadCsvFile` utilities. |
+The primitives split into two groups by origin. The **original set**
+predates the redesign and kept its public APIs when the visuals
+changed; the **new set** arrived with it. Every name here is exported
+from `packages/ui/src/index.ts`.
+
+| Component | Group | Notes |
+|---|---|---|
+| `AppShell` | new | 234px sidebar + main pane. The workspace switcher, primary nav, optional sections, usage card, and user row all live in this primitive. Both apps mount it at the root. |
+| `Topbar` | new | 59px-tall breadcrumbs + right-side actions. |
+| `Surface`, `SurfaceHeaderTitle` | new | the standard card. `tone="danger"` tints the title. |
+| `Button` | new | `primary` (gradient lavender) / `secondary` / `danger` / `ghost`, `sm` and `md`. |
+| `IconButton` | new | 25×25 / 28×28 quiet button. |
+| `Toggle` | new | 29×17 pill switch. |
+| `Tabs` | new | underline-style tabs with 1px accent indicator. |
+| `FilterPills` | new | the "All runs / Needs attention" pattern. |
+| `EmptyState` | new | title + description + action + optional image. |
+| `Toast` | new | bottom-right 310×62 dark surface. |
+| `StatusDot` | new | the standalone status glyph behind the badges. |
+| `KpiCard` | original | gradient card with optional icon, big mono value, trend chip. |
+| `RunStatusBadge` | original | dot+label, status-colored border. |
+| `PrStatusBadge` | original | same as `RunStatusBadge`; spec-keyed. |
+| `DataTable` | original | bordered surface, dark header, Export-CSV button. |
+| `CostTable` | original | the cost-shaped table. |
+| `ConfigForm` | original | zod-driven form, dark + gradient primary. |
+| `SecretInput` | original | write-only password field. |
+| `TimeRangePicker` | original | preset chips with dark + accent-soft active state. |
+| `RoleGate` | original | invisible server gate. |
+| `FeedbackForm` | original | rating dots in `--boop-accent`, generic payload shape. |
+| `charts` | original | `TimeSeriesChart` / `BarSeriesChart` / `DonutChart` with the new palette. |
+| `SpendingBar` | new | the spend/usage bar. Also the bar inside the `AppShell` usage card. |
+| `BarChart` / `DonutLarge` | new | the larger presentational charts. |
+| `Avatar`, `LangDot` | new | identity primitives. |
+| `FindingRow`, `ReviewRow`, `MemberRow`, `RepoCard`, `HealthRow` | new | the list primitives. |
+| `Input` | new | the dark text input. |
+| `csv` | original | `toCsvMatrix` + `downloadCsvFile` utilities. |
+
+`BarChart` / `DonutLarge` are a presentational pair, not a second
+generation of the `charts` trio. The `charts` exports take
+already-bucketed series for the reports and metrics pages; the
+presentational pair carries gradient fills and a center-label donut
+for styled summary surfaces. Pick by job.
 
 ## 8. Accessibility
 

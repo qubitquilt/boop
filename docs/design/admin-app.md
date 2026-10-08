@@ -5,9 +5,12 @@
 > override, offboard). Implements BOOP-279, BOOP-286, BOOP-287.
 > Read-heavy by default; every write is deliberate and audited.
 >
-> **Revision 3** adopts the dark + lavender AppShell (234px sidebar
-> + main pane) per the [prototype bootstrap](../../packages/ui/src/app-shell/).
-> The prior Paper/light chrome is gone.
+> **Revision 3** adopts the dark + lavender `AppShell` (234px sidebar
+> + main pane). The prior light chrome is gone. `AdminShell` in
+> [`apps/web-admin/src/app/_components/admin-shell.tsx`] mounts
+> `AppShell` from
+> [`packages/ui/src/app-shell/`](../../packages/ui/src/app-shell/)
+> at the root layout, with `AdminTopbar` in the main pane.
 
 ## Audience and auth
 
@@ -24,28 +27,52 @@ BOOP-279a). Middleware gates every route except `/login`.
 
 ## App shell
 
-Same chrome grammar as the tenant app (styleguide §7), tuned for
-operators: dark + lavender canvas (no theme toggle), denser tables, a
-platform-health dot in the top bar (green/amber/red from the metrics
-API) next to the admin's avatar.
+Same chrome grammar as the tenant app
+([styleguide §7](./styleguide.md#7-components)), tuned for operators:
+dark + lavender canvas with no theme switch, denser tables, and a
+hardcoded `boop admin` / `Platform` workspace switcher in place of a
+real tenant switcher. There is no usage card — platform billing is
+its own page, not a sidebar widget.
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│ 🐾 BoopPr Admin              ● platform   admin ▾  sign out │
-├──────────┬───────────────────────────────────────────────┤
-│ Tenants  │                                               │
-│ Metrics  │               page content                    │
-│ Audit    │                                               │
-│ Billing  │                                               │
-│ Settings │                                               │
+┌──────────┬───────────────────────────────────────────────┐
+│ ▣ boop   │  Platform · {page}                 actions…    │
+│   admin  ├───────────────────────────────────────────────┤
+│          │                                               │
+│ ≣ Tenants│               page content                    │
+│ 〰 Metrics│                                               │
+│ ▤ Audit  │                                               │
+│ ⌸ Billing│                                               │
+│          │                                               │
+│ PLATFORM │                                               │
+│ ⚙ Settings                                               │
+│ ⚑ Feature flags                                          │
+│ ↻ Secret rotation                                         │
+│ ◍ Persona preview                                         │
+│          │                                               │
+│ ──────── │                                               │
+│ ◍ PA     │                                               │
 └──────────┴───────────────────────────────────────────────┘
 ```
 
+- **Sidebar (234px, `AppShell`):** primary nav — Tenants, Metrics,
+  Audit, Billing — then a `PLATFORM` section — Settings, Feature
+  flags, Secret rotation, Persona preview. The active key comes from
+  the path. Nav items render as real anchors with `onClick` +
+  `preventDefault` handing the hop to the Next router, so middle-click
+  and cmd-click still open a new tab. Below 900px it collapses to a
+  60px icon rail — see [styleguide §5.1](./styleguide.md#51-breakpoints).
+- **Topbar (59px):** eyebrow + chevron + page title on the left,
+  actions on the right.
+- **`/`** redirects to `/tenants`; `activeKeyFor` treats the bare
+  path as `tenants` so the nav highlights correctly on first paint.
+
 ## `/login`
 
-Centered card: 🐾, "BoopPr platform admin", one `Sign in with SSO`
-button. No tenant context, no signup link — this door is not for
-customers.
+Centered card: the square brand mark, "BoopPr platform admin", one
+`Sign in with SSO` button. No tenant context, no signup link — this
+door is not for customers. The card renders inside the shell but
+without the workspace context a signed-in admin has.
 
 ## `/tenants`
 
@@ -139,7 +166,9 @@ MRR, COGS, gross margin %.
 
 ## `/settings/*`
 
-Sub-nav: Admins, Feature flags, Secret rotation, Personas.
+Sub-nav: Admins, Feature flags, Secret rotation, Personas. The
+sidebar exposes Settings, Feature flags, Secret rotation, and
+Persona preview; Admins is reachable from the Settings index.
 
 ### Admins
 

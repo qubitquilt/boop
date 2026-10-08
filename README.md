@@ -71,7 +71,7 @@ Full documentation lives in [`docs/`](./docs/README.md):
 - [docs/secrets.md](./docs/secrets.md) — GitHub App + OpenBao wiring.
 - [docs/development.md](./docs/development.md) — local dev, build, test, debug.
 - [docs/cli.md](./docs/cli.md) — `boop` CLI reference (receiver API client).
-- [docs/design/](./docs/design/README.md) — web design: styleguide, landing, signup, tenant + admin UX.
+- [docs/design/](./docs/design/README.md) — web design: styleguide, landing, signup, tenant + admin UX. Dark + lavender across all three surfaces; tokens in `packages/ui/src/tokens.css`.
 
 ## How it works
 
@@ -105,6 +105,13 @@ Full documentation lives in [`docs/`](./docs/README.md):
   [rtk adapter](./docs/runner.md#rtk-adapter-qub-85) (QUB-85).
 - `apps/cli/` — Go single-binary client for the receiver API
   (agent + human investigation); see [docs/cli.md](./docs/cli.md).
+- `apps/web-site`, `apps/web-tenant`, `apps/web-admin/` — the
+  Next.js surfaces (public site, tenant console, admin console). All
+  three render the dark + lavender system from
+  `packages/ui/src/tokens.css`; the two consoles share the `AppShell`
+  primitive. See [docs/design/](./docs/design/README.md).
+- `apps/api/` — the OpenAPI 3.1 spec both consoles are typed
+  against, plus the codegen targets.
 - `apps/k8s/base/` — Kustomize manifests (cluster-agnostic).
 - `apps/k8s/overlays/<cluster>/` — per-cluster namespace
   + image tags. `pugquilt` is the home cluster. `chart/boop/` is
@@ -148,7 +155,8 @@ make test    # go test ./...
 Web apps (pnpm workspace — do NOT run `bun install` at the root):
 ```sh
 pnpm install
-pnpm dev     # web-admin :3001, web-tenant :3002
+pnpm dev     # web-site :3003, web-admin :3001, web-tenant :3002
+pnpm test:e2e   # Playwright across all three surfaces
 ```
 
 ## Deploy

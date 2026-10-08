@@ -6,12 +6,12 @@
 > [styleguide](./styleguide.md); only page-specific layout and flow
 > live here.
 >
-> **Revision 3** adopts the dark + lavender AppShell (234px sidebar
-> + main pane) per the [prototype bootstrap](../../packages/ui/src/app-shell/).
-> The prior Paper/light chrome is gone. Working HTML for the old
-> home and run-detail views is kept for reference:
-> [`prototypes/tenant-home.html`](./prototypes/tenant-home.html),
-> [`prototypes/run-detail.html`](./prototypes/run-detail.html).
+> **Revision 3** adopts the dark + lavender `AppShell` (234px
+> sidebar + main pane). The prior light chrome is gone. The
+> shell is `TenantShell` in
+> [`apps/web-tenant/src/app/_components/tenant-shell.tsx`],
+> which mounts `AppShell` from
+> [`packages/ui/src/app-shell/`](../../packages/ui/src/app-shell/).
 
 ## Roles
 
@@ -26,36 +26,69 @@ disabled-menu teasing).
 ## App shell
 
 ```
-┌────────────────────────────────────────────────────────┐
-│ 🐾 BoopPr  [acme ▾]              avatar · theme · sign out │
-├──────────┬─────────────────────────────────────────────┤
-│ Home     │                                             │
-│ Runs     │              page content                   │
-│ PRs      │                                             │
-│ Reports  │                                             │
-│ Billing  │                                             │
-│ Audit    │                                             │
-│ ───────  │                                             │
-│ Settings │                                             │
+┌──────────┬─────────────────────────────────────────────┐
+│ ▣ acme   │  Home · acme                    actions…    │
+│          ├─────────────────────────────────────────────┤
+│ ⌂ Home   │                                             │
+│ 〰 Runs   │              page content                   │
+│ ⑂ PRs    │                                             │
+│ 〽 Reports│                                             │
+│ ⌸ Billing│                                             │
+│          │                                             │
+│ WORKSPACE│                                             │
+│  Persona │                                             │
+│  Models  │                                             │
+│  Skills  │                                             │
+│  Budget  │                                             │
+│  Runner  │                                             │
+│  Setup   │                                             │
+│  Secrets │                                             │
+│  Repos   │                                             │
+│  Members │                                             │
+│  Audit   │                                             │
+│          │                                             │
+│ ▨ Monthly│                                             │
+│   reviews│                                             │
+│ ──────── │                                             │
+│ ◍ alice  │                                             │
 └──────────┴─────────────────────────────────────────────┘
 ```
 
-- **Top bar (56px):** wordmark → home; **tenant switcher** for
-  multi-tenant users (sets `X-Tenant-Id`, BOOP-280b); avatar menu with
-  theme toggle (Paper/Ink) and sign out.
-- **Side nav (200px, collapses to icons <1024px, bottom tabs
-  <640px):** Home, Runs, PRs, Reports, Billing, Audit; divider;
-  Settings (admin only). Active item: `accent-soft` wash + `accent`
-  left bar.
-- **Page header:** h1 + primary action on the right. One primary
-  action per page (styleguide §7.1).
+- **Sidebar (234px, `AppShell`):** the workspace switcher at the top
+  (the `boop-mark.png` on its fawn disc, tenant name, subtitle,
+  chevron), then the primary nav — Home, Runs, PRs, Reports, Billing —
+  then a `WORKSPACE` section — Persona, Models, Skills, Budget, Runner,
+  Setup, Secrets, Repos, Members, Audit. `<RoleGate>` hides the
+  admin-only items from members entirely (no disabled-menu teasing).
+  Below 900px it collapses to a 60px icon rail with the labels,
+  section header, and usage card hidden — see
+  [styleguide §5.1](./styleguide.md#51-breakpoints).
+- **Active item:** `--boop-surface-2` fill with a 1px inset
+  `--boop-border-strong` ring and `--boop-fg-strong` text. The active
+  key is derived from the path, so the sidebar tracks the URL without
+  per-page wiring.
+- **Usage card:** pinned above the user row — monthly reviews as a
+  percentage, a `SpendingBar`, and a detail line. Omitted when the
+  layout has no usage figure to report.
+- **User row:** avatar, name, subtitle at the bottom of the sidebar.
+  There is no theme toggle; dark + lavender is the only theme.
+- **Topbar (59px, `Topbar`):** eyebrow + chevron + page title on the
+  left, page actions on the right, `--boop-surface-2` fill over a
+  1px `--boop-border` bottom edge. The `AppShell` has no top bar of
+  its own — `/login` and `/signup` render without the sidebar at all,
+  and `/t/[slug]/…` wraps everything in `TenantShell`.
+- **Page content:** one primary action per page
+  ([styleguide §7.1](./styleguide.md#71-the-component-set)).
 
 ## `/login`
 
-Single centered card, 400px: 🐾, "Sign in to BoopPr", one
-`Continue with GitHub` button. `?return=` round-trips through OAuth
-(BOOP-280e). A signed-in user hitting `/login` redirects to their last
-tenant's home.
+Single centered card, 400px: the square brand mark,
+"Sign in to BoopPr", one `Continue with GitHub` button. `?return=`
+round-trips through OAuth (BOOP-280e). A signed-in user hitting
+`/login` redirects to their last tenant's home.
+
+`/login` sits outside `TenantShell` — no sidebar, no topbar. The
+root layout is chrome-free precisely so this card can stand alone.
 
 - **No-tenants state:** the card swaps to "You are not a member of any
   BoopPr organization yet." + `Create one` (→ `/signup`) + a note:
@@ -109,7 +142,8 @@ rate-limited reply explains the daily cap when hit).
 | **History** | Re-run lineage: this run's parent ↑ and superseding runs ↓ as linked rows with SHAs. |
 
 - **Failed run:** the summary tab leads with the error tail in a
-  `bg-sunken` well + `Rerun` primary action.
+  sunken well (`--boop-bg` inside a bordered `--boop-surface`) +
+  `Rerun` primary action.
 - **In-flight run:** the timeline animates (👃 pulsing); tabs that
   need finished data show skeletons. Poll every 5s; stop on terminal
   state.
@@ -155,9 +189,12 @@ event JSON (mono, collapsible). `Export CSV` top-right.
 
 ## `/t/<slug>/settings/*`
 
-Settings has its own sub-nav (left, inside the content area): Persona,
-Models, Lenses, Budget, Runner, Setup, Secrets, Repos, Members. Every
-page is a `<ConfigForm>` with the sticky save bar.
+Settings has its own sub-nav (a wrapping row under a `Settings`
+heading, inside the content area): Persona, Models, Skills, Budget,
+Runner, Setup, Secrets, Repos, Members, then an `Audit log →` link
+out. The whole segment is admin-gated — a member sees
+"Admins only — your membership in `<slug>` is a member role." and no
+nav. Most pages are a `<ConfigForm>` with the sticky save bar.
 
 ### Persona
 
@@ -175,11 +212,17 @@ temperature slider (0–1, 0.05 steps), max-tokens input. `Test
 connection` per row (spinner → ✓ / error line). `Use defaults` ghost
 resets the whole table (confirm modal).
 
-### Lenses
+### Skills
 
-The 28-lens catalog as toggle rows: lens name, one-line description,
-enable switch, `Custom prompt` expander (textarea). `Add custom lens`
-opens a small form (name + prompt).
+The 28-skill catalog as toggle cards: skill name, one-line
+description, tier floor, enable switch. Rows come from `/api/skills`
+— the same source the runner's ConfigMap renders from — and toggling
+PATCHes `default_skill_set`. Custom skills are `{name, prompt}` pairs
+added into `custom_skills` behind a small name + prompt form.
+
+Note the naming: the screen and the API say **skills**. Earlier
+revisions of this spec said "lenses"; the rename is done in code and
+the old vocabulary is gone.
 
 ### Budget
 
