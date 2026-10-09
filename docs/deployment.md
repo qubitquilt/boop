@@ -498,6 +498,11 @@ configuration per App:
   `?installation_id=<n>&setup_action=install`; the page polls
   `GET /api/signup/status` until the tenant row lands. Optional
   while `BOOP_SIGNUP_MODE=closed` — set it when the gate opens.
+  Leave **Redirect on update** off (see
+  [secrets.md](./secrets.md#github-app-setup-walkthrough)). The
+  `installation_id` is not trusted for identity — the endpoint
+  only names a tenant, and the OAuth membership check is what
+  admits anyone.
 - **Callback URLs** (the platform App; BOOP-335): exactly
   `https://app.booppr.com/auth/callback` and
   `https://admin.booppr.com/auth/admin/callback`, wildcard

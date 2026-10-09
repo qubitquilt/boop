@@ -223,6 +223,24 @@ If you are creating a new App (or rotating the existing one's key):
    (`BOOP_SIGNUP_MODE=closed`, the default): no installer is
    provisioned, so there is no landing to miss. Set it when the
    gate opens.
+
+   **Do not enable "Redirect on update"** unless a ticket
+   decides otherwise. It also fires when an installation adds
+   or removes a repo — an action the settings UI handles
+   in-session — so it would bounce someone out of the app they
+   just configured into a "Setting up your Boop…" polling
+   page. Left off.
+
+   GitHub's docs warn that `installation_id` is not proof of
+   identity and recommend minting a user token for the
+   installer to verify the installation belongs to them. We do
+   not, on purpose: `GET /api/signup/status` only resolves an
+   id to a tenant slug, which is already public, and the caller
+   still has to pass the tenant OAuth membership check before
+   any session exists. See the comment in
+   `internal/webhook/signup_status.go` for why the endpoint
+   must never become one that grants access on the strength of
+   the query param.
 6. **Callback URLs** (BOOP-335). Under Settings → General → Callback
    URLs, register exactly these two, with wildcard matching **off**
    on both:
