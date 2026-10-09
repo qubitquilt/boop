@@ -876,6 +876,7 @@ func main() {
 		parseDurationEnv("RETRO_SAMPLER_INTERVAL", 0),
 		parseListEnv("RETRO_REPO_ALLOWLIST", webhook.DefaultRetroRepoAllowlist),
 		parseIntEnv("RETRO_MAX_PER_WINDOW", webhook.DefaultRetroMaxPerWindow),
+		parseFloatEnv("RETRO_MONTHLY_BUDGET_USD", webhook.DefaultRetroMonthlyBudgetUSD),
 	)
 	defer stopSampler()
 
@@ -1114,6 +1115,24 @@ func parseIntEnv(name string, def int) int {
 		return def
 	}
 	return n
+}
+
+// parseFloatEnv reads a float env var. A parse error falls back to the
+// default rather than to 0: for a MONEY knob, "unset" and "zero" are very
+// different, and silently disabling the ceiling on a typo is the one failure
+// this feature cannot afford.
+func parseFloatEnv(name string, def float64) float64 {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		slog.Warn("invalid float env, using default",
+			"name", name, "value", v, "default", def, "err", err)
+		return def
+	}
+	return f
 }
 
 // parseListEnv reads a comma-separated env var into a slice, trimming

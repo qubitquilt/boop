@@ -1990,6 +1990,11 @@ func migrateV25(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_stratum ON retrospectives(stratum, status)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_window ON retrospectives(window_seed)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_tenant ON retrospectives(tenant_id, started_at DESC)`)
+	// BOOP-350: the analyzer's free-form per-stage notes. Persisted because
+	// two things need them: the admin detail view shows them, and the scope
+	// alarm reads notes.scope_violations rather than keeping a second
+	// counter in step with prose a human reads on the console.
+	m.addColumn("retrospectives", "notes", "JSONB NOT NULL DEFAULT '{}'::jsonb")
 	return m.migrationError()
 }
 

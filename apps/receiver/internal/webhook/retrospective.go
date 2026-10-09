@@ -27,6 +27,16 @@ import (
 // DefaultRetroMaxPerWindow is the per-window candidate cap.
 const DefaultRetroMaxPerWindow = 20
 
+// DefaultRetroMonthlyBudgetUSD is BOOP-350's monthly ceiling — the BACKSTOP.
+//
+// Two independent limits, because they fail differently. RETRO_MAX_PER_WINDOW
+// bounds how many retros run; this bounds what they cost. The residual race
+// is that two replicas read under the ceiling in the same tick and both
+// dispatch — but UNIQUE (run_id) means the second loses and skips, so the
+// ceiling holds in aggregate even when both pass the check. That reads like a
+// bug until you find the constraint, hence the comment here too.
+const DefaultRetroMonthlyBudgetUSD = 5.00
+
 // DefaultRetroRepoAllowlist is the first-cut allowlist: Boop reviewing
 // itself. That gives real artifacts, real reactions, and findings about
 // code the operator controls. Widening to all tenants is a config change,
@@ -44,6 +54,7 @@ func (h *Handler) StartRetrospectiveSampler(
 	interval time.Duration,
 	repoAllowlist []string,
 	maxPerWindow int,
+	monthlyBudgetUSD float64,
 ) func() {
 	if h.store == nil {
 		return func() {}
@@ -67,6 +78,7 @@ func (h *Handler) StartRetrospectiveSampler(
 		"interval", interval,
 		"repo_allowlist", repoAllowlist,
 		"max_per_window", maxPerWindow,
+		"monthly_budget_usd", monthlyBudgetUSD,
 		"quotas", store.RetroStratumQuotas(maxPerWindow),
 	)
 	samplerCtx, cancel := context.WithCancel(ctx)
@@ -82,7 +94,7 @@ func (h *Handler) StartRetrospectiveSampler(
 			case <-t.C:
 			}
 			tickCtx, tickCancel := context.WithTimeout(samplerCtx, 2*time.Minute)
-			if _, err := h.sampleRetrospectivesOnce(tickCtx, repoAllowlist, maxPerWindow); err != nil {
+			if _, err := h.sampleRetrospectivesOnce(tickCtx, repoAllowlist, maxPerWindow, monthlyBudgetUSD); err != nil {
 				// The loop never returns an error and is never fatal: a
 				// failed tick is logged and the next tick tries again.
 				h.logger.Warn("retrospective sampler tick failed", "err", err)
@@ -117,9 +129,11 @@ func (h *Handler) sampleRetrospectivesOnce(
 	ctx context.Context,
 	repoAllowlist []string,
 	maxPerWindow int,
+	monthlyBudgetUSD float64,
 ) (int, error) {
 	return h.sampleRetrospectivesOnceDeps(ctx, repoAllowlist, maxPerWindow, RetroSamplerDeps{
-		RunID: func(runID string) string { return "retro-" + runID },
+		MonthlyBudgetUSD: monthlyBudgetUSD,
+		RunID:            func(runID string) string { return "retro-" + runID },
 	})
 }
 
@@ -176,6 +190,15 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 	// (600s) plus the drain window the token already allows.
 	if err := h.sweepStuckRetrospectives(ctx); err != nil {
 		h.logger.Warn("retro sweep failed", "err", err)
+	}
+
+	// The scope-violation alarm (BOOP-350). The most important guard in the
+	// feature is a prompt line, and prompt lines do not fail loudly when
+	// they stop working — they quietly produce the output the feature
+	// exists to exclude. The mechanical gate drops what it can catch; this
+	// is how a human finds out the gate is no longer keeping up.
+	if err := h.checkScopeDrift(ctx); err != nil {
+		h.logger.Warn("retro scope drift check failed", "err", err)
 	}
 	candidates, err := h.store.SelectRetrospectiveCandidates(ctx, store.RetroSampleRequest{
 		WindowSeed:    windowSeed,
@@ -342,6 +365,55 @@ func (h *Handler) sweepStuckRetrospectives(ctx context.Context) error {
 		}
 		h.logger.Warn("retro job killed mid-run; row marked failed",
 			"retro", r.ID, "run_id", r.RunID, "stratum", r.Stratum)
+	}
+	return nil
+}
+
+// ScopeDriftThreshold is the share of dropped observations above which the
+// rubric is considered to be drifting. 20% is not a tuned number: it is
+// "enough to notice", chosen because the gate is a backstop and a small
+// amount of drift is normal.
+const ScopeDriftThreshold = 0.20
+
+// checkScopeDrift warns when the scope gate is dropping more than its
+// threshold share of observations over a recent window.
+//
+// A guard that never fires is indistinguishable from a guard that is broken,
+// so the alarm reads the DROP RATE, not just the presence of drops. A single
+// violation is noise; a fifth of everything is the rubric no longer saying
+// what the ticket says it says.
+func (h *Handler) checkScopeDrift(ctx context.Context) error {
+	from := time.Now().UTC().Add(-7 * 24 * time.Hour)
+	to := time.Now().UTC()
+
+	dropped, err := h.store.RetroScopeViolations(ctx, from, to)
+	if err != nil {
+		return err
+	}
+	if dropped == 0 {
+		// Nothing dropped in the window. That is the healthy case, and it
+		// is indistinguishable from a broken gate — which is why the metric
+		// (boop_retro_scope_violations_total) exists alongside this check:
+		// an operator can see both zero drops AND a non-zero observation
+		// count and conclude the gate is unreachable.
+		return nil
+	}
+	total, err := h.store.RetroObservationTotal(ctx, from, to)
+	if err != nil {
+		return err
+	}
+	if total == 0 {
+		return nil
+	}
+	share := float64(dropped) / float64(total+dropped)
+	if share > ScopeDriftThreshold {
+		h.logger.Warn("retro rubric appears to be drifting toward the reviewed repo",
+			"scope_violation_share", share,
+			"dropped", dropped,
+			"observations_kept", total,
+			"window_days", 7,
+			"action", "read the rubric (apps/k8s/base/runner-config/skills/boop/agents/retro.md); "+
+				"the mechanical gate is a backstop, not the mechanism")
 	}
 	return nil
 }

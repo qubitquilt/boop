@@ -39,7 +39,7 @@ func newBOOP344Handler(t *testing.T) *Handler {
 
 func TestBOOP344_SamplerNoStoreReturnsNoOp(t *testing.T) {
 	h := &Handler{logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
-	cancel := h.StartRetrospectiveSampler(context.Background(), time.Minute, nil, 20)
+	cancel := h.StartRetrospectiveSampler(context.Background(), time.Minute, nil, 20, 0)
 	if cancel == nil {
 		t.Fatal("cancel must never be nil, even without a store")
 	}
@@ -51,7 +51,7 @@ func TestBOOP344_SamplerNoStoreReturnsNoOp(t *testing.T) {
 // goroutine at all.
 func TestBOOP344_SamplerDisabledByDefault(t *testing.T) {
 	h := newBOOP344Handler(t)
-	cancel := h.StartRetrospectiveSampler(context.Background(), 0, nil, 20)
+	cancel := h.StartRetrospectiveSampler(context.Background(), 0, nil, 20, 0)
 	if cancel == nil {
 		t.Fatal("cancel must never be nil")
 	}
@@ -60,7 +60,7 @@ func TestBOOP344_SamplerDisabledByDefault(t *testing.T) {
 	// a started goroutine here would dispatch retrospectives in a test that
 	// never asked for one. The interval floor means a misconfigured negative
 	// is also a no-op rather than a busy-loop.
-	neg := h.StartRetrospectiveSampler(context.Background(), -time.Second, nil, 20)
+	neg := h.StartRetrospectiveSampler(context.Background(), -time.Second, nil, 20, 0)
 	neg()
 }
 
@@ -69,7 +69,7 @@ func TestBOOP344_SamplerCancelIsIdempotent(t *testing.T) {
 	h := newBOOP344Handler(t)
 	ctx, cancelCtx := context.WithCancel(context.Background())
 	defer cancelCtx()
-	cancel := h.StartRetrospectiveSampler(ctx, time.Minute, nil, 20)
+	cancel := h.StartRetrospectiveSampler(ctx, time.Minute, nil, 20, 0)
 	cancel()
 	cancel()
 }

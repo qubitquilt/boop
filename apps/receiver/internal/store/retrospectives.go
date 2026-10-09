@@ -32,6 +32,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -168,13 +170,17 @@ type Retrospective struct {
 	SeverityMismatch  int64 `json:"severity_mismatch"`
 	ObservationsCount int64 `json:"observations_count"`
 
-	RetroCostUSD      float64    `json:"retro_cost_usd"`
-	RetroInputTokens  int64      `json:"retro_input_tokens"`
-	RetroOutputTokens int64      `json:"retro_output_tokens"`
-	RetroDurationMS   *int64     `json:"retro_duration_ms,omitempty"`
-	Model             *string    `json:"model,omitempty"`
-	StartedAt         time.Time  `json:"started_at"`
-	EndedAt           *time.Time `json:"ended_at,omitempty"`
+	RetroCostUSD      float64 `json:"retro_cost_usd"`
+	RetroInputTokens  int64   `json:"retro_input_tokens"`
+	RetroOutputTokens int64   `json:"retro_output_tokens"`
+	RetroDurationMS   *int64  `json:"retro_duration_ms,omitempty"`
+	Model             *string `json:"model,omitempty"`
+	// Notes is the analyzer's free-form per-stage output (BOOP-350). JSONB
+	// because the keys are open; stored rather than discarded because the
+	// scope alarm and the admin detail view both read it.
+	Notes     map[string]string `json:"notes"`
+	StartedAt time.Time         `json:"started_at"`
+	EndedAt   *time.Time        `json:"ended_at,omitempty"`
 }
 
 // RetroObservation is one analyzer observation. Evidence is a list of
@@ -214,7 +220,7 @@ const retroCols = `id, run_id, tenant_id, stratum, window_seed, status, error,
 	reviewed_owner, reviewed_repo, reviewed_pr, reviewed_sha,
 	findings_total, true_positives, false_positives, severity_mismatch,
 	observations_count, retro_cost_usd, retro_input_tokens, retro_output_tokens,
-	retro_duration_ms, model, started_at, ended_at`
+	retro_duration_ms, model, notes, started_at, ended_at`
 
 // CreateRetrospective inserts a pending retrospective for a run.
 //
@@ -317,6 +323,10 @@ type RetroCounters struct {
 	OutputTokens      int64
 	DurationMS        *int64
 	Model             string
+	// Notes is the analyzer's free-form per-stage output (BOOP-350). It is
+	// persisted rather than discarded: the admin detail view shows it, and
+	// the scope alarm reads notes.scope_violations from it.
+	Notes map[string]string
 }
 
 // FinishRetrospective writes the counters, cost, model, ended_at and status
@@ -833,6 +843,7 @@ func scanRetrospective(sc rowScanner) (Retrospective, error) {
 		reviewedPR int64
 		durationMS sql.NullInt64
 		model      sql.NullString
+		notesRaw   []byte
 		startedAt  string
 		endedAt    sql.NullString
 	)
@@ -841,7 +852,7 @@ func scanRetrospective(sc rowScanner) (Retrospective, error) {
 		&r.ReviewedOwner, &r.ReviewedRepo, &reviewedPR, &r.ReviewedSHA,
 		&r.FindingsTotal, &r.TruePositives, &r.FalsePositives, &r.SeverityMismatch,
 		&r.ObservationsCount, &r.RetroCostUSD, &r.RetroInputTokens,
-		&r.RetroOutputTokens, &durationMS, &model, &startedAt, &endedAt,
+		&r.RetroOutputTokens, &durationMS, &model, &notesRaw, &startedAt, &endedAt,
 	); err != nil {
 		return Retrospective{}, err
 	}
@@ -854,6 +865,14 @@ func scanRetrospective(sc rowScanner) (Retrospective, error) {
 		r.RetroDurationMS = &v
 	}
 	r.Model = nullStringFrom(model)
+	if len(notesRaw) > 0 {
+		// A malformed notes blob must not lose the row: the claims and the
+		// counters are the substance, the notes are commentary.
+		_ = json.Unmarshal(notesRaw, &r.Notes)
+	}
+	if r.Notes == nil {
+		r.Notes = map[string]string{}
+	}
 	r.StartedAt, _ = time.Parse(time.RFC3339Nano, startedAt)
 	if endedAt.Valid {
 		if t, err := time.Parse(time.RFC3339Nano, endedAt.String); err == nil {
@@ -972,6 +991,15 @@ func (s *Store) WriteRetroResult(ctx context.Context, runID string, obs []RetroO
 	}
 	scopeSignatures = dedupeStrings(scopeSignatures)
 
+	notes := counters.Notes
+	if notes == nil {
+		notes = map[string]string{}
+	}
+	notesJSON, err := json.Marshal(notes)
+	if err != nil {
+		return fmt.Errorf("store: marshal retro notes: %w", err)
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin retro result tx: %w", err)
@@ -985,13 +1013,13 @@ func (s *Store) WriteRetroResult(ctx context.Context, runID string, obs []RetroO
 			findings_total = $1, true_positives = $2, false_positives = $3,
 			severity_mismatch = $4, observations_count = $5,
 			retro_cost_usd = $6, retro_input_tokens = $7, retro_output_tokens = $8,
-			model = $9, ended_at = $10
-		WHERE id = $11
+			model = $9, notes = $10, ended_at = $11
+		WHERE id = $12
 	`,
 		counters.FindingsTotal, counters.TruePositives, counters.FalsePositives,
 		counters.SeverityMismatch, int64(len(obs)), counters.CostUSD,
 		counters.InputTokens, counters.OutputTokens,
-		nullString(counters.Model), ended, row.ID,
+		nullString(counters.Model), notesJSON, ended, row.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("store: update retro result: %w", err)
@@ -1067,4 +1095,143 @@ func dedupeStrings(in []string) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// RetroStatusCounts tallies retrospectives by "stratum/status" over a
+// window. The composite key keeps the Prometheus label set small and stable
+// rather than emitting only the combinations that happen to exist.
+func (s *Store) RetroStatusCounts(ctx context.Context, from, to time.Time) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT stratum, status, COUNT(*) FROM retrospectives
+		WHERE started_at >= $1 AND started_at <= $2
+		GROUP BY stratum, status
+	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, fmt.Errorf("store: retro status counts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var stratum, status string
+		var n int
+		if err := rows.Scan(&stratum, &status, &n); err != nil {
+			return nil, fmt.Errorf("store: scan retro status count: %w", err)
+		}
+		out[stratum+"/"+status] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: retro status count rows: %w", err)
+	}
+	return out, nil
+}
+
+// RetroObservationCounts tallies observations by "subsystem,severity" over a
+// window. The key is pre-joined into one label string so the caller does not
+// have to know the label syntax.
+func (s *Store) RetroObservationCounts(ctx context.Context, from, to time.Time) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT o.subsystem, o.severity, COUNT(*)
+		FROM retrospective_observations o
+		JOIN retrospectives r ON r.id = o.retrospective_id
+		WHERE r.status = 'succeeded'
+		  AND o.created_at >= $1 AND o.created_at <= $2
+		GROUP BY o.subsystem, o.severity
+	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, fmt.Errorf("store: retro observation counts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var subsystem, severity string
+		var n int
+		if err := rows.Scan(&subsystem, &severity, &n); err != nil {
+			return nil, fmt.Errorf("store: scan retro observation count: %w", err)
+		}
+		out[fmt.Sprintf("subsystem=%q,severity=%q", subsystem, severity)] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: retro observation count rows: %w", err)
+	}
+	return out, nil
+}
+
+// RetroScopeViolations sums the scope-gate drop counts the runner recorded in
+// its notes. It reads the persisted notes map rather than a second counter,
+// because a dedicated column would be a second thing to keep in step with
+// the note a human reads on the console.
+//
+// The runner's phrasing is "N observation(s) dropped (X scope, Y uncited)";
+// only the leading count is parsed. A note that does not parse contributes
+// nothing rather than failing the scrape — a scope alarm is not worth taking
+// /metrics down for.
+func (s *Store) RetroScopeViolations(ctx context.Context, from, to time.Time) (int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT notes FROM retrospectives
+		WHERE started_at >= $1 AND started_at <= $2 AND status = 'succeeded'
+	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return 0, fmt.Errorf("store: retro scope violations: %w", err)
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return 0, fmt.Errorf("store: scan retro notes: %w", err)
+		}
+		var notes map[string]string
+		if err := json.Unmarshal(raw, &notes); err != nil {
+			continue
+		}
+		note, ok := notes["scope_violations"]
+		if !ok {
+			continue
+		}
+		n, err := leadingInt(note)
+		if err != nil {
+			continue
+		}
+		total += n
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("store: retro scope violation rows: %w", err)
+	}
+	return total, nil
+}
+
+// leadingInt parses the leading integer of a string, which is how the runner
+// writes its scope-violation note ("12 observation(s) dropped ...").
+func leadingInt(s string) (int, error) {
+	s = strings.TrimSpace(s)
+	end := 0
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, fmt.Errorf("no leading integer in %q", s)
+	}
+	n, err := strconv.Atoi(s[:end])
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// RetroObservationTotal counts observations kept by SUCCESSFUL
+// retrospectives over a window. Paired with RetroScopeViolations it gives
+// the scope-drift ratio: dropped / (kept + dropped).
+func (s *Store) RetroObservationTotal(ctx context.Context, from, to time.Time) (int, error) {
+	var n sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM retrospective_observations o
+		JOIN retrospectives r ON r.id = o.retrospective_id
+		WHERE r.status = 'succeeded'
+		  AND o.created_at >= $1 AND o.created_at <= $2
+	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("store: retro observation total: %w", err)
+	}
+	return int(n.Int64), nil
 }

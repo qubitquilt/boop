@@ -135,6 +135,9 @@ func (h *Handler) RetroResultPost(w http.ResponseWriter, r *http.Request) {
 		InputTokens:       body.Counters.RetroInputTokens,
 		OutputTokens:      body.Counters.RetroOutputTokens,
 		Model:             body.Counters.Model,
+		// BOOP-350: the notes carry the scope-gate drop count the alarm
+		// reads, so they are persisted rather than dropped.
+		Notes: body.Notes,
 	}); err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
 			h.logger.Info("retro result: run not yet persisted, runner should retry",

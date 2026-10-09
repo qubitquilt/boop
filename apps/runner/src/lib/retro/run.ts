@@ -129,11 +129,22 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
     cost_usd: Number(analysis.cost.costUsd.toFixed(4)),
   });
 
+  // --- scope gate --------------------------------------------------------
+  // BOOP-350's mechanical backstop, applied before the POST so a drifting
+  // observation never reaches the rollup.
+  //
+  // THIS IS A BACKSTOP, NOT THE MECHANISM. The mechanism is the rubric text.
+  // A hard-coded path list cannot know about a new top-level directory, and
+  // a suggestion phrased as prose ("the summary framing should describe the
+  // change rather than the diff") passes every check below while still being
+  // about the reviewed repo. Both layers are needed; neither is sufficient.
+  const gated = enforceScope(analysis, evidence, log);
+
   // --- post back ---------------------------------------------------------
   // Wrapped in try/catch like every other dashboard helper: the analysis is
   // already done, and losing it to a 400 would be the worse outcome.
   try {
-    await postRetroResult(jobRunID, analysis, {
+    await postRetroResult(jobRunID, gated.analysis, {
       dashboardUrl,
       dashboardToken,
       fetchImpl: deps.fetchImpl ?? (fetch as unknown as FetchLike),
@@ -145,6 +156,120 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
   }
 
   await postStatus("succeeded");
+}
+
+/** The Boop source trees. A suggested change naming a path under one of
+ *  these is legitimately about the platform. */
+const BOOP_TREES = [
+  "apps/runner/",
+  "apps/receiver/",
+  "apps/cli/",
+  "apps/k8s/",
+  "apps/api/",
+  "apps/web-admin/",
+  "apps/web-tenant/",
+  "apps/web-site/",
+  "packages/",
+];
+
+/** A path-shaped token: a slash plus a file extension. Narrow on purpose, so
+ *  prose that merely names a stage is not flagged. */
+const PATH_LIKE = /(?:^|[\s"'`(,])((?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8})\b/g;
+
+export type ScopeGateResult = {
+  analysis: RetroAnalysis;
+  /** Observations dropped, by reason. Surfaced as notes.scope_violations. */
+  dropped: number;
+  violations: string[];
+  uncited: number;
+};
+
+/**
+ * Drop observations that propose a change to the reviewed repository, or that
+ * cite nothing.
+ *
+ * Two rules, in this order:
+ *   - a suggestion naming a path in the reviewed diff AND not under a Boop
+ *     tree is a scope violation;
+ *   - an observation with no `evidence[]` is dropped, re-checking BOOP-340's
+ *     rule at the boundary rather than trusting the model to have honoured
+ *     it.
+ *
+ * The drop count lands in notes.scope_violations so the admin page can show
+ * that the guard is firing. A guard that never fires is indistinguishable
+ * from a guard that is broken.
+ */
+export function enforceScope(
+  analysis: RetroAnalysis,
+  evidence: RetroEvidence,
+  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
+): ScopeGateResult {
+  // Paths the REVIEWED run actually touched. A suggestion naming one of
+  // these is unambiguously about the reviewed repo; a suggestion naming some
+  // other path could be anything, so only reviewed-diff paths count.
+  const reviewedPaths = new Set<string>();
+  for (const a of evidence.artifacts) {
+    if (a.kind !== "diff") continue;
+    for (const line of a.body.split("\n")) {
+      const m = line.match(/^\+\+\+ b\/(.+)$/);
+      if (m?.[1]) reviewedPaths.add(m[1].trim());
+    }
+  }
+
+  const kept: typeof analysis.observations = [];
+  const violations: string[] = [];
+  let uncited = 0;
+
+  for (const o of analysis.observations) {
+    const named = nonBoopPaths(o.suggested_change, reviewedPaths);
+    if (named.length > 0) {
+      violations.push(`${o.signature}: ${named.join(", ")}`);
+      continue;
+    }
+    if (o.evidence.length === 0 || !o.evidence.some((e) => e.trim())) {
+      uncited += 1;
+      continue;
+    }
+    kept.push(o);
+  }
+
+  if (violations.length > 0) {
+    log?.("retro", "scope violations dropped", {
+      count: violations.length,
+      signatures: violations,
+    });
+  }
+
+  const notes = { ...analysis.notes };
+  const dropped = violations.length + uncited;
+  if (dropped > 0) {
+    notes["scope_violations"] = `${dropped} observation(s) dropped ` +
+      `(${violations.length} scope, ${uncited} uncited)`;
+  }
+
+  return {
+    analysis: {
+      ...analysis,
+      observations: kept,
+      notes,
+    },
+    dropped,
+    violations,
+    uncited,
+  };
+}
+
+/** Paths in `text` that name a reviewed-diff file and not a Boop tree. */
+function nonBoopPaths(text: string, reviewedPaths: ReadonlySet<string>): string[] {
+  const found = new Set<string>();
+  for (const m of text.matchAll(PATH_LIKE)) {
+    const p = m[1];
+    if (!p) continue;
+    if (BOOP_TREES.some((t) => p.startsWith(t))) continue;
+    if (!reviewedPaths.has(p)) continue;
+    found.add(p);
+  }
+  return [...found];
 }
 
 // --- helpers ---------------------------------------------------------------

@@ -29,6 +29,7 @@ package webhook
 import (
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"sort"
@@ -294,6 +295,10 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 		h.metrics = newMetricsCounters()
 	}
 	h.metrics.WriteProm(w)
+	// BOOP-350: the retrospective series are store-derived, so they are
+	// written AFTER the in-memory counters rather than inside WriteProm —
+	// the counters struct knows nothing about the store.
+	h.writeRetroProm(r.Context(), w)
 }
 
 // CounterAccess returns the receiver's metrics counters.
@@ -369,3 +374,84 @@ func (h *Handler) MetricsFromStore(ctx context.Context) {
 // panel reads from store.KillFilterRatio via
 // /api/stats/kill-filter.
 var _ = (*Handler)(nil) // keep imports in sync
+
+// --- BOOP-350: the retrospective series --------------------------------
+//
+// These are read from the STORE at scrape time rather than accumulated in
+// memory like the review counters. The retro's own state lives in Postgres
+// and a receiver restart must not reset its series — and the budget gauge in
+// particular is meaningless as an in-memory counter, since it has to reflect
+// the whole month's spend including everything before this process started.
+//
+// boop_retro_budget_remaining_usd is a gauge, which is unusual for this file:
+// the existing Prometheus surface is export-only. It earns the place because
+// a silent budget exhaustion is otherwise indistinguishable from a quiet
+// week.
+
+const retroBudgetCeilingUSD = 5.00
+
+// writeRetroProm emits the five BOOP-350 series. Best-effort: a store error
+// emits nothing rather than failing the scrape, because a broken
+// /metrics is worse than a missing retrospective series.
+func (h *Handler) writeRetroProm(ctx context.Context, w io.Writer) {
+	if h.store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, storeQueryTimeout)
+	defer cancel()
+
+	from := time.Now().UTC().Add(-30 * 24 * time.Hour)
+	to := time.Now().UTC()
+
+	runs, err := h.store.RetroStatusCounts(ctx, from, to)
+	if err != nil {
+		h.logger.Debug("retro metrics: status counts", "err", err)
+		return
+	}
+	obs, err := h.store.RetroObservationCounts(ctx, from, to)
+	if err != nil {
+		h.logger.Debug("retro metrics: observation counts", "err", err)
+		return
+	}
+	spend, err := h.store.RetroSpendThisMonth(ctx)
+	if err != nil {
+		h.logger.Debug("retro metrics: spend", "err", err)
+		return
+	}
+	violations, err := h.store.RetroScopeViolations(ctx, from, to)
+	if err != nil {
+		h.logger.Debug("retro metrics: scope violations", "err", err)
+		return
+	}
+
+	fmt.Fprintln(w, "# HELP boop_retro_runs_total Retrospectives by stratum and status")
+	fmt.Fprintln(w, "# TYPE boop_retro_runs_total counter")
+	for _, stratum := range []string{"baseline", "negative_reaction", "low_feedback", "prior_still_open", "run_failed"} {
+		for _, status := range []string{"pending", "running", "succeeded", "failed", "skipped"} {
+			fmt.Fprintf(w, "boop_retro_runs_total{stratum=%q,status=%q} %d\n",
+				stratum, status, runs[stratum+"/"+status])
+		}
+	}
+
+	fmt.Fprintln(w, "# HELP boop_retro_observations_total Retrospective observations by subsystem and severity")
+	fmt.Fprintln(w, "# TYPE boop_retro_observations_total counter")
+	for _, key := range sortedKeys(obs) {
+		fmt.Fprintf(w, "boop_retro_observations_total{%s} %d\n", key, obs[key])
+	}
+
+	fmt.Fprintln(w, "# HELP boop_retro_cost_usd_total Total spend on retrospective analysis this month")
+	fmt.Fprintln(w, "# TYPE boop_retro_cost_usd_total counter")
+	fmt.Fprintf(w, "boop_retro_cost_usd_total %.6f\n", spend)
+
+	fmt.Fprintln(w, "# HELP boop_retro_budget_remaining_usd Remaining monthly retrospective budget")
+	fmt.Fprintln(w, "# TYPE boop_retro_budget_remaining_usd gauge")
+	remaining := retroBudgetCeilingUSD - spend
+	if remaining < 0 {
+		remaining = 0
+	}
+	fmt.Fprintf(w, "boop_retro_budget_remaining_usd %.6f\n", remaining)
+
+	fmt.Fprintln(w, "# HELP boop_retro_scope_violations_total Observations dropped by the scope gate (BOOP-350)")
+	fmt.Fprintln(w, "# TYPE boop_retro_scope_violations_total counter")
+	fmt.Fprintf(w, "boop_retro_scope_violations_total %d\n", violations)
+}

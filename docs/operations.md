@@ -353,3 +353,127 @@ kubectl -n dev-tools exec -i boop-db-0 -- \
 
 `DB_VACUUM_INTERVAL` is accepted but ignored (kept so old
 deployment manifests boot); the value does nothing since BOOP-290.
+
+### Retrospective sampler (BOOP-344/350)
+
+A background loop picks completed review runs and dispatches a Job that
+deep-dives each one for how effective the review was. **It ships disabled**
+and stays that way until an operator sets `RETRO_SAMPLER_INTERVAL`.
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `RETRO_SAMPLER_INTERVAL` | `0` | Tick period. **`0` (or empty, or negative) disables the loop entirely** — the feature's default state is off. Floored at `1m`. |
+| `RETRO_REPO_ALLOWLIST` | `qubitquilt/boop` | Comma-separated `owner/name` entries the sampler may pick from. **The allowlist is the gate** — widening it is how you change the blast radius. |
+| `RETRO_MAX_PER_WINDOW` | `20` | Hard per-window candidate cap. Quotas are a 60/15/10/10/5 split of it across the five strata, floored at one each. |
+| `RETRO_MONTHLY_BUDGET_USD` | `5.00` | **The backstop.** At or over this, the tick logs and dispatches nothing. A parse error falls back to the default, never to 0 — silently disabling a money ceiling on a typo is the one failure this cannot afford. |
+
+#### Kill switch
+
+```sh
+# one line, no data loss — rows stay, the loop just stops
+kubectl -n dev-tools set env deploy/boop-receiver RETRO_SAMPLER_INTERVAL=0
+```
+
+Nothing else is needed. There is no queue to drain and no partial state:
+retrospective rows are already written, and the loop resumes exactly where
+it left off when you set the interval back.
+
+#### Budget exhausted
+
+The tick logs, once per tick:
+
+```
+INFO  retrospective budget exhausted  spent_usd=5.02 ceiling_usd=5
+```
+
+This is **not** an error and not a warning. The loop does nothing until
+the calendar month rolls over — the query sums `started_at >= date_trunc('month', now())`.
+If it trips every month, raise the ceiling or narrow the allowlist; do not
+raise it blindly, because a retro that costs more than the review it
+evaluates is not worth automating.
+
+#### A row stuck at `running`
+
+A retrospective Job is the **only** writer of its row, and it is excluded
+from the K8s reconciler (BOOP-345), so a Job that is OOM-killed or evicted
+leaves its row at `running` forever. The sampler tick sweeps anything older
+than 15 minutes:
+
+```sql
+SELECT id, run_id, stratum, started_at FROM retrospectives
+WHERE status = 'running' AND started_at < now() - interval '15 minutes';
+```
+
+If that query returns rows long after a tick, the loop is off — see the
+kill switch above.
+
+#### Empty themes
+
+`GET /api/admin/retro-themes` returning nothing means, **in this order**:
+
+1. the loop is off (`RETRO_SAMPLER_INTERVAL=0`, or the budget is spent);
+2. the allowlist excludes every repo that actually runs reviews;
+3. the rubric is emitting unaggregatable signatures — check
+   `boop_retro_observations_total{subsystem=...}` in `/metrics`; a non-zero
+   observation count with zero themes means the signatures are not
+   repeating.
+
+#### A high-frequency theme appears
+
+**The loop does not change Boop.** A `high` observation naming a code
+change is evidence to read, not a conclusion to apply. Before touching
+anything:
+
+1. read at least three sample retrospectives (`GET /api/admin/retrospectives/{id}`)
+   and confirm they describe the same defect, not three different ones
+   wearing one signature;
+2. confirm the observation is about **Boop**, not the reviewed repo — the
+   mechanical gate catches only paths, never prose (see the scope-drift
+   alarm below);
+3. confirm the evidence pointers resolve: an artifact filename that exists
+   in RustFS, a findings row id that exists, a telemetry field with a real
+   value;
+4. then decide **by hand**, and file a ticket like any other change.
+
+If it turns out to be a false positive, delete the theme row
+(`DELETE FROM retro_themes WHERE signature = ...`), add the signature to
+the rubric's list of known shapes, and let the next window re-aggregate.
+Do not leave a false theme in the rollup: it will keep counting.
+
+#### Scope drift
+
+The rubric's platform-only rule ("every suggestion is a change to Boop")
+is a **prompt line**, and prompt lines do not fail loudly when they stop
+working — they quietly produce the output the feature exists to exclude.
+Two mechanisms watch it:
+
+- a mechanical gate in the runner drops any observation whose
+  `suggested_change` names a path in the reviewed diff and not under a Boop
+  tree, and drops any observation with no evidence;
+- a **theme-frequency alarm** logs a `Warn` when the gate drops more than
+  20% of a window's observations.
+
+```
+WARN  retro rubric appears to be drifting toward the reviewed repo  scope_violation_share=0.31 dropped=9 observations_kept=20
+```
+
+A warning means **the rubric text has stopped working** — read
+`apps/k8s/base/runner-config/skills/boop/agents/retro.md`. Widening the
+mechanical gate's path list is not the fix: a hard-coded list cannot know
+about a new top-level directory, and a suggestion phrased as prose passes
+every mechanical check while still being about the reviewed repo.
+
+`boop_retro_scope_violations_total` at exactly `0` is not proof the gate is
+broken — it is also what a healthy rubric looks like. To tell the two
+apart, compare it against `boop_retro_observations_total`: a non-zero
+observation count alongside zero drops means the gate has stopped firing.
+
+#### Only `baseline` supports a population claim
+
+The five strata are sampled 60/15/10/10/5, so the sample is **not** the
+population. `run_failed` runs are 5% of the sample and 100% failures. The
+API refuses an unfiltered `/api/admin/retro-themes` read with a 400, and
+every list response carries `population_claim_supported`, which is true
+only for `baseline`. If you are about to quote a number, check that flag
+first — an unweighted average across strata is not a number, it is an
+invitation to a wrong decision.
