@@ -26,24 +26,25 @@
 // six so a reader does not have to learn it per entry:
 //
 //   - A scalar answer (`decideComplexityTier`, `isBotBump`,
-//     `hasSameClaims`) returns `null` when the decision did
-//     not run, failed, or returned an answer of the wrong
-//     primitive.
+//     `hasSameClaims`) has an arm for "no answer": `null` for the
+//     first two, `"unknown"` for the third — words rather than a
+//     boolean there, because a falsy "no answer" and a falsy "no"
+//     are the same value and `!verdict` cannot tell them apart.
 //   - On a `noul`, below-threshold is NOT that: a low value is a
 //     real answer in the conservative direction ("not
-//     mechanical", "it drifted"), so `isBotBump` and
-//     `hasSameClaims` return `false` and `null` stays
-//     reserved for "no answer". A `score` has no conservative
-//     direction to fall back to, so `decideComplexityTier` returns
-//     `null` for both.
+//     mechanical", "it drifted"), so `isBotBump` returns `false`
+//     and `hasSameClaims` returns `"drifted"`, with the no-answer
+//     arm reserved. A `score` has no conservative direction to
+//     fall back to, so `decideComplexityTier` returns `null` for
+//     both.
 //   - A collection answer (`scanForSecrets`, `creditNotVerifiable`,
 //     `checkAttribution`) returns its input unchanged — no
 //     redactions, no upgrades, no misattributions — which is the
 //     only shape the caller has to handle anyway.
 //
 // Either way the caller keeps today's behaviour. What a decision
-// cannot do is invent a `false` it did not read: the fail-forward
-// path is `null`, never a fabricated answer.
+// cannot do is invent an answer it did not read: the fail-forward
+// path is the no-answer arm, never a fabricated verdict.
 
 import { decisionLensRow, resolveDecider } from "./client.ts";
 import { clearsThreshold, isDecisionEnabled, type DecisionName } from "./policy.ts";
@@ -69,9 +70,7 @@ async function ask(
       sessionId: ctx.jobName ?? null,
     }, deps.fetch);
     const response = await call(req, { env, log: deps.log });
-    deps.decideLensTelemetry?.push(
-      decisionLensRow(name, response, ctx.decisionModel ?? null),
-    );
+    deps.decideLensTelemetry?.push(decisionLensRow(name, response));
     return response;
   } catch (err) {
     deps.log?.("decisions", `${name} decision failed; using today's behaviour`, {
@@ -270,12 +269,24 @@ export async function scanForSecrets<T extends { id: string; expert: string; bod
 // --- 4. STE polisher drift + meaning -------------------------------------
 
 /**
+ * The three outcomes of a meaning check.
+ *
+ * Words, not booleans. `boolean | null` invites `if (!verdict)`,
+ * which treats a disabled or failed decision as drift and throws
+ * away a draft the model never said was wrong. Every arm is
+ * truthy, so the only way to act is to compare against the arm
+ * you mean — and a `switch` over this union is exhaustive without
+ * a `default`.
+ */
+export type MeaningVerdict = "same" | "drifted" | "unknown";
+
+/**
  * Does the rewrite still say the same thing?
  *
- * `true` the draft kept its claims, `false` it drifted, `null` no
- * usable answer — the same three arms `isBotBump` returns, and the
- * polarity lives in the name so `=== false` cannot be misread as a
- * pass. A failing meaning check keeps the PRIOR draft — the same
+ * `"same"` the draft kept its claims, `"drifted"` it did not,
+ * `"unknown"` no usable answer — the same three arms
+ * `isBotBump` returns, named so the call site cannot read one as
+ * another. A drifting check keeps the PRIOR draft — the same
  * contract the parse-failure path already uses. Meaning drift is
  * the real risk of a text-rewriting polisher: a draft can score
  * fewer lint violations and quietly stop making the claims it
@@ -286,9 +297,9 @@ export async function hasSameClaims(
   after: string,
   ctx: Ctx,
   deps: Deps,
-): Promise<boolean | null> {
+): Promise<MeaningVerdict> {
   const env = deps.env ?? {};
-  if (!isDecisionEnabled("ste_meaning", env)) return null;
+  if (!isDecisionEnabled("ste_meaning", env)) return "unknown";
   const response = await ask(
     {
       state: { before, after },
@@ -305,14 +316,14 @@ export async function hasSameClaims(
     deps,
   );
   const answer = response?.answers.meaning;
-  if (!answer || answer.type !== "noul") return null;
+  if (!answer || answer.type !== "noul") return "unknown";
   const sameClaims = clearsThreshold(answer, "ste_meaning", env);
   if (!sameClaims) {
     deps.log?.("ste-polisher", "meaning drift detected; keeping the prior draft", {
       noul: answer.noul,
     });
   }
-  return sameClaims;
+  return sameClaims ? "same" : "drifted";
 }
 
 // --- 5. prior-findings credit --------------------------------------------

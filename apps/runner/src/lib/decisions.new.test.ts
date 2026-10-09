@@ -182,23 +182,35 @@ test("meaning drift is off by default so the polisher loop is unchanged", async 
   });
   const out = await hasSameClaims("before", "after", ctx(), deps);
   assert.equal(called, 0);
-  assert.equal(out, null);
+  assert.equal(out, "unknown");
 });
 
-test("a drifting rewrite returns false so the caller keeps the prior draft", async () => {
+test("a drifting rewrite returns 'drifted' so the caller keeps the prior draft", async () => {
   const deps = depsWith({
     env: { BOOP_DECISION_STE_MEANING: "1" },
     decide: async () => noulAnswer("meaning", 0.1),
   });
-  assert.equal(await hasSameClaims("a", "b", ctx(), deps), false);
+  assert.equal(await hasSameClaims("a", "b", ctx(), deps), "drifted");
 });
 
-test("a faithful rewrite returns true", async () => {
+test("a faithful rewrite returns 'same'", async () => {
   const deps = depsWith({
     env: { BOOP_DECISION_STE_MEANING: "1" },
     decide: async () => noulAnswer("meaning", 0.95),
   });
-  assert.equal(await hasSameClaims("a", "b", ctx(), deps), true);
+  assert.equal(await hasSameClaims("a", "b", ctx(), deps), "same");
+});
+
+test("every arm is truthy, so `!verdict` cannot read 'unknown' as drift", async () => {
+  // The trap the union closes: with boolean | null, the natural
+  // `if (!verdict)` treats a disabled or failed decision as drift
+  // and discards a draft the model never said was wrong.
+  const deps = depsWith({
+    decide: async () => noulAnswer("meaning", 0.01),
+  });
+  const unknown = await hasSameClaims("a", "b", ctx(), deps);
+  assert.ok(unknown, `"${unknown}" must be truthy`);
+  assert.notEqual(unknown, "drifted");
 });
 
 // --- 5. prior-findings credit --------------------------------------------
@@ -371,5 +383,5 @@ test("a throwing decision degrades to today's behaviour rather than failing the 
   assert.equal(await isBotBump(FINGERPRINT, ctx(), deps), null);
   const scan = await scanForSecrets([{ id: "A", expert: "e", body: "unchanged" }], ctx(), deps);
   assert.equal(scan.findings[0]!.body, "unchanged");
-  assert.equal(await hasSameClaims("a", "b", ctx(), deps), null);
+  assert.equal(await hasSameClaims("a", "b", ctx(), deps), "unknown");
 });

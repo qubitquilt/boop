@@ -112,7 +112,7 @@ export async function decideNarratorConfidence(
       clearsThreshold(answer, "narrator_confidence", env)
     ) {
       deps.decideLensTelemetry?.push(
-        decisionLensRow("narrator_confidence", response, ctx.decisionModel ?? null),
+        decisionLensRow("narrator_confidence", response),
       );
       return choice as Review["confidence"];
     }
@@ -195,7 +195,7 @@ export async function decideSeverities(
   });
   if (resolved.size === 0) return findings;
   deps.decideLensTelemetry?.push(
-    decisionLensRow("expert_severity", response, ctx.decisionModel ?? null),
+    decisionLensRow("expert_severity", response),
   );
   return findings.map((f) => {
     const severity = resolved.get(f.id);
@@ -278,7 +278,7 @@ export async function screenUnparsedFindings(
   });
   if (drop.size === 0) return { findings, rejected };
   deps.decideLensTelemetry?.push(
-    decisionLensRow("unparsed_finding", response, ctx.decisionModel ?? null),
+    decisionLensRow("unparsed_finding", response),
   );
   for (const f of findings) {
     if (drop.has(f.id)) {
@@ -395,7 +395,7 @@ export async function reviewBorderlineDrops(
   });
   if (reinstated.length > 0) {
     deps.decideLensTelemetry?.push(
-      decisionLensRow("kill_borderline", response, ctx.decisionModel ?? null),
+      decisionLensRow("kill_borderline", response),
     );
   }
   const ids = new Set(reinstated.map((f) => f.id));

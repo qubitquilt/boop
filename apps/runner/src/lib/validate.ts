@@ -396,7 +396,7 @@ async function llmPass(
       });
     }
   }
-  deps.decideLensTelemetry?.push(decisionLensRow("verdict", response, ctx.decisionModel ?? null));
+  deps.decideLensTelemetry?.push(decisionLensRow("verdict", response));
   return verdicts;
 }
 

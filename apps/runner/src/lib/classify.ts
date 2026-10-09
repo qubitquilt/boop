@@ -313,7 +313,7 @@ export async function defaultClassify(
     ) ??
     (type !== "unknown" ? defaultRankedForType(type) : null) ??
     defaultRankedForType("unknown");
-  deps.decideLensTelemetry?.push(decisionLensRow("pr_type", response, ctx.decisionModel ?? null));
+  deps.decideLensTelemetry?.push(decisionLensRow("pr_type", response));
   return { type, confidence, ranked, degraded };
 }
 

@@ -367,13 +367,16 @@ export async function runSteLint(
     // draft, the same contract the parse-failure path uses, and
     // the iteration still counts against the budget.
     if (next && !parseFailed) {
-      const keptItsClaims = await hasSameClaims(
+      // Compared against the arm, never negated: "unknown" is not
+      // drift, and a decision that never ran must not discard a
+      // draft the model said nothing about.
+      const meaning = await hasSameClaims(
         current.summary,
         next.summary,
         ctx,
         deps,
       );
-      if (keptItsClaims === false) {
+      if (meaning === "drifted") {
         parseFailed = true;
         deps.log?.("ste-polisher", "meaning drift; keeping prior draft", {
           iteration: i,

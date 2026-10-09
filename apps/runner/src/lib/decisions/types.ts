@@ -128,6 +128,17 @@ export type DecisionsResponse = {
    * parse discarding answers that parsed.
    */
   model?: string;
+  /**
+   * The model id this request actually sent. NOT from the wire —
+   * `callDecisions` attaches it from the resolved `deps.model`,
+   * which is the only place that knows what went out after
+   * `resolveDecider`'s per-call precedence has been applied. A
+   * call site must not pass this in by hand: recording the
+   * run-wide pin for a request that named another model is the
+   * one way this field can be wrong. Absent on a response
+   * assembled without the client (the `Deps.decide` test seam).
+   */
+  requestedModel?: string;
   provider?: string;
   usage: DecisionUsage;
 };

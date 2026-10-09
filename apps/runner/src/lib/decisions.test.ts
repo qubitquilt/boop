@@ -404,31 +404,55 @@ test("a blank model is treated as absent, not as a served id", () => {
   assert.equal(parsed.model, undefined);
 });
 
-test("a lens row marks the model unconfirmed instead of reporting a blank", () => {
-  const response = {
-    answers: { team: { type: "choice", choice: "a" as const } },
-    usage: { input_tokens: 1, output_tokens: 1 },
-  };
-  const row = decisionLensRow("pr_type", response, "typesafe/jev-1.13");
-  assert.match(row.model, /^typesafe\/jev-1\.13 \(unconfirmed\)$/);
-  assert.equal(
-    decisionLensRow("pr_type", response).model,
-    "unconfirmed",
-    "with no requested id either, the bare marker is still not a blank",
+test("a lens row marks the model unconfirmed instead of reporting a blank", async () => {
+  const { fetch } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const res = await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fetch, { model: "typesafe/jev-1.13" }),
+  );
+  assert.match(
+    decisionLensRow("pr_type", res).model,
+    /^typesafe\/jev-1\.13 \(unconfirmed\)$/,
   );
 });
 
-test("a served model is recorded verbatim and never marked", () => {
-  const row = decisionLensRow(
-    "pr_type",
-    {
-      answers: {},
-      model: "typesafe/jev-1.13-20260917",
-      usage: { input_tokens: 1, output_tokens: 1 },
-    },
-    "typesafe/jev-1.13",
+test("a response assembled off the client records the bare marker, not a blank", () => {
+  // The Deps.decide test seam builds a response with no client
+  // behind it, so there is no requested id to fall back to.
+  const row = decisionLensRow("pr_type", {
+    answers: { team: { type: "choice", choice: "a" } },
+    usage: { input_tokens: 1, output_tokens: 1 },
+  });
+  assert.equal(row.model, "unconfirmed");
+});
+
+test("the unconfirmed fallback names the model the request actually sent", async () => {
+  // The client stamps the resolved id, so a per-call override is
+  // recorded under its own name rather than the run-wide pin.
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = await resolveDecider({}, { model: "run-wide/model" }, fetch);
+  const res = await call(
+    { state: "s", questions: CHOICE_Q },
+    { env: { OPENROUTER_API_KEY: "sk-test" }, model: "per-call/model" },
   );
-  assert.equal(row.model, "typesafe/jev-1.13-20260917");
+  assert.equal(JSON.parse(calls[0]!.opts.body as string).model, "per-call/model");
+  assert.match(decisionLensRow("pr_type", res).model, /^per-call\/model \(unconfirmed\)$/);
+  assert.doesNotMatch(res.requestedModel, /run-wide/);
+});
+
+test("a served model is recorded verbatim and never marked", async () => {
+  const { fetch } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "typesafe/jev-1.13-20260917", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const res = await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fetch, { model: "typesafe/jev-1.13" }),
+  );
+  assert.equal(decisionLensRow("pr_type", res).model, "typesafe/jev-1.13-20260917");
 });
 
 // --- policy --------------------------------------------------------------

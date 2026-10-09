@@ -340,7 +340,13 @@ export async function callDecisions(
     const outcome = await attemptOnce(fetchImpl, headers, body, timeoutMs, remaining || timeoutMs);
     if (outcome.ok) {
       recordSuccess();
-      return outcome.response;
+      // Stamp the id that actually went out. A response names the
+      // served snapshot; when it names none, the lens row falls back
+      // to this, and only this is correct after resolveDecider's
+      // per-call precedence — a call site passing its own value
+      // would record the run-wide pin for a request that named
+      // something else.
+      return { ...outcome.response, requestedModel: model };
     }
 
     lastError = outcome.error;
@@ -438,8 +444,9 @@ const MODEL_UNCONFIRMED = "unconfirmed";
  * What to record in a lens row when the provider named no model:
  * the id this request asked for, marked so a reader can tell a
  * confirmed dated snapshot from a request nobody confirmed. With
- * no requested id either, the bare marker — a blank is the one
- * value this row cannot use.
+ * no requested id either — a response assembled off the client,
+ * as the `Deps.decide` test seam does — the bare marker. A blank is
+ * the one value this row cannot use.
  */
 function unconfirmedModel(requested: string | null | undefined): string {
   return requested ? `${requested} (${MODEL_UNCONFIRMED})` : MODEL_UNCONFIRMED;
@@ -452,18 +459,21 @@ function unconfirmedModel(requested: string | null | undefined): string {
  * dated snapshot the provider actually served
  * (`typesafe/jev-1.13-20260917`), so a model bump shows up on the
  * dashboard instead of passing silently. A response that named none
- * falls back to `requestedModel` marked unconfirmed: the answers
- * are real, so the row still reports the cost, and the mark keeps
- * the reader from reading a request as a served snapshot.
+ * falls back to `requestedModel`, which `callDecisions` stamped from
+ * the id it sent, marked unconfirmed: the answers are real, so the
+ * row still reports the cost, and the mark keeps a reader from
+ * reading a request as a served snapshot.
+ *
+ * The requested id comes off the response rather than off `Ctx` so
+ * it cannot name a model this request never asked for.
  */
 export function decisionLensRow(
   lens: string,
   response: DecisionsResponse,
-  requestedModel?: string | null,
 ): LensTelemetry {
   return {
     lens: `decisions:${lens}`,
-    model: response.model ?? unconfirmedModel(requestedModel),
+    model: response.model ?? unconfirmedModel(response.requestedModel),
     provider: response.provider ?? "",
     inputTokens: response.usage.input_tokens,
     outputTokens: response.usage.output_tokens,
