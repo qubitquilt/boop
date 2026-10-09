@@ -380,7 +380,7 @@ func TestReconcileOnce_OffboardedTenantNotReapplied(t *testing.T) {
 	}
 
 	// Offboard acme (the endpoint's stamp, not a row delete).
-	if err := st.OffboardTenant(ctx, "acme", "oidc:review-test"); err != nil {
+	if err := st.OffboardTenant(ctx, "acme", "admin:review-test"); err != nil {
 		t.Fatalf("offboard: %v", err)
 	}
 

@@ -31,7 +31,7 @@ import (
 // RequireSession outermost, RequireTenantRole(admin) inside
 // — so the RBAC matrix BOOP-251 pins is exercised for the
 // config surface too.
-func newTenantConfigAPIFixture(t *testing.T) (*httptest.Server, *store.Store, *auth.SessionManager, *auth.Handler) {
+func newTenantConfigAPIFixture(t *testing.T) (*httptest.Server, *store.Store, *auth.SessionManager, *auth.SessionManager, *auth.Handler) {
 	t.Helper()
 	st := openTestStore(t)
 	// BOOP-291b: the persona PATCH validates persona_id
@@ -49,7 +49,17 @@ func newTenantConfigAPIFixture(t *testing.T) (*httptest.Server, *store.Store, *a
 		t.Fatalf("session manager: %v", err)
 	}
 	sessions.SetPlatformAdminIDs([]int64{9090})
-	authH, err := auth.NewHandler(auth.Config{Sessions: sessions, Store: st}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	// BOOP-337: the admin surface authenticates on its own
+	// cookie + secret, signed by a second manager.
+	adminSessions, err := auth.NewSessionManager("test-admin-session-jwt-secret")
+	if err != nil {
+		t.Fatalf("admin session manager: %v", err)
+	}
+	authH, err := auth.NewHandler(auth.Config{
+		Sessions:      sessions,
+		AdminSessions: adminSessions,
+		Store:         st,
+	}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("auth handler: %v", err)
 	}
@@ -70,9 +80,14 @@ func newTenantConfigAPIFixture(t *testing.T) (*httptest.Server, *store.Store, *a
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/tenants/{id}/config", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.GetTenantConfig)))
 	mux.HandleFunc("PATCH /api/tenants/{id}/config/{field}", authH.RequireSession(authH.RequireTenantRole(store.RoleAdmin, wh.PatchTenantConfigField)))
+	// The admin override route mounts the same handler behind
+	// RequirePlatformAdmin instead of RequireTenantRole — that
+	// is how an admin actor gets recorded against a tenant.
+	mux.HandleFunc("PATCH /api/admin/tenants/{id}/config/{field}",
+		authH.RequireSession(authH.RequirePlatformAdmin(wh.AdminPatchTenantConfigField)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, st, sessions, authH
+	return srv, st, sessions, adminSessions, authH
 }
 
 // issueCookie mint a session token for an actor at a tenant
@@ -88,6 +103,85 @@ func issueCookie(t *testing.T, sessions *auth.SessionManager, tenantID string, u
 
 func doTenantReq(t *testing.T, srv *httptest.Server, method, path, tok string, body string) *http.Response {
 	t.Helper()
+	return doTenantReqAs(t, srv, method, path, tok, body, auth.SessionCookieName)
+}
+
+// doAdminReqAs issues the request against the ADMIN cookie, so
+// the audit actor is stamped with the admin: prefix. BOOP-337:
+// both surfaces mint a GitHub user id as the subject, so the
+// prefix can only come from which cookie verified.
+func doAdminReq(t *testing.T, srv *httptest.Server, method, path, tok string, body string) *http.Response {
+	t.Helper()
+	return doTenantReqAs(t, srv, method, path, tok, body, auth.AdminSessionCookieName)
+}
+
+// issueAdminCookie mints a boop_admin_session token. The
+// subject is a GitHub user id, the same shape a tenant session
+// carries (BOOP-337) — only the cookie and the secret differ.
+func issueAdminCookie(t *testing.T, adminSessions *auth.SessionManager, userID string) string {
+	t.Helper()
+	tok, err := adminSessions.MintAdminSession(userID)
+	if err != nil {
+		t.Fatalf("mint admin session: %v", err)
+	}
+	return tok
+}
+
+// TestConfigPatch_AuditActorPrefixFollowsTheCookie pins the
+// rule BOOP-337 nearly broke: sessionActor used to pick the
+// audit prefix by testing whether the subject parsed as an
+// integer, which was a proxy for "tenant cookie" only because
+// OIDC subjects were strings. Both surfaces now mint a GitHub
+// user id, so the prefix has to come from which cookie
+// RequireSession verified. An admin override filed as a tenant
+// action would corrupt the tenant audit page's actor scoping.
+func TestConfigPatch_AuditActorPrefixFollowsTheCookie(t *testing.T) {
+	ctx := context.Background()
+	srv, st, _, adminSessions, _ := newTenantConfigAPIFixture(t)
+
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	// The SAME GitHub user id on both surfaces. The only
+	// difference is which cookie carries it.
+	const userID = "9090"
+	adminTok := issueAdminCookie(t, adminSessions, userID)
+
+	resp := doAdminReq(t, srv, http.MethodPatch,
+		"/api/admin/tenants/acme/config/custom_skills", adminTok,
+		`{"doc":[{"name":"x","path":"./x"}],"override_reason":"pinpointing the regression"}`)
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("admin PATCH: status = %d, want 200; body=%s", resp.StatusCode, body)
+	}
+
+	events, err := st.ListAuditEvents(ctx, 10)
+	if err != nil {
+		t.Fatalf("list audit: %v", err)
+	}
+	var found *store.AuditEvent
+	for i := range events {
+		if strings.Contains(events[i].Action, "custom_skills") {
+			found = &events[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("no custom_skills audit row; events = %+v", events)
+	}
+	if found.Actor != "admin:"+userID {
+		t.Errorf("actor = %q, want admin:%s (the admin cookie must not file as a tenant action)", found.Actor, userID)
+	}
+}
+
+func doTenantReqAs(t *testing.T, srv *httptest.Server, method, path, tok string, body, cookieName string) *http.Response {
+	t.Helper()
 	var reqBody io.Reader
 	if body != "" {
 		reqBody = strings.NewReader(body)
@@ -100,7 +194,7 @@ func doTenantReq(t *testing.T, srv *httptest.Server, method, path, tok string, b
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if tok != "" {
-		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tok})
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: tok})
 	}
 	resp, err := srv.Client().Do(req)
 	if err != nil {
@@ -115,7 +209,7 @@ func doTenantReq(t *testing.T, srv *httptest.Server, method, path, tok string, b
 // BOOP-251); a non-member 403 too.
 func TestTenantConfig_APIEndToEnd(t *testing.T) {
 	ctx := context.Background()
-	srv, st, sessions, _ := newTenantConfigAPIFixture(t)
+	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
 
 	// Seed: acme tenant with an admin and a member.
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
@@ -234,7 +328,7 @@ func TestTenantConfig_APIEndToEnd(t *testing.T) {
 // after the read.
 func TestTenantConfig_GetServesDefaultsForFreshTenant(t *testing.T) {
 	ctx := context.Background()
-	srv, st, sessions, _ := newTenantConfigAPIFixture(t)
+	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
 
 	// Seed: tenant + admin, deliberately no tenant_config row.
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
@@ -284,7 +378,7 @@ func TestTenantConfig_GetServesDefaultsForFreshTenant(t *testing.T) {
 // with the field + reason, and the store row is untouched.
 func TestTenantConfig_PatchInvalidBudgetReturns422(t *testing.T) {
 	ctx := context.Background()
-	srv, st, sessions, _ := newTenantConfigAPIFixture(t)
+	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
 
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
@@ -360,7 +454,7 @@ func TestTenantConfig_PatchInvalidBudgetReturns422(t *testing.T) {
 // reached on these paths.
 func TestTenantConfig_PatchInputGuards(t *testing.T) {
 	ctx := context.Background()
-	srv, st, sessions, _ := newTenantConfigAPIFixture(t)
+	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
 	}); err != nil {
@@ -405,7 +499,7 @@ func TestTenantConfig_PatchInputGuards(t *testing.T) {
 // carries the patched document.
 func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 	ctx := context.Background()
-	srv, st, sessions, _ := newTenantConfigAPIFixture(t)
+	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
 
 	// Seed tenant + admin membership, then default config.
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
@@ -533,7 +627,7 @@ func ptr(v int64) *int64 { return &v }
 // how the untagged regression shipped.
 func TestTenantConfig_WireKeysMatchFieldEnum(t *testing.T) {
 	ctx := context.Background()
-	srv, st, sessions, _ := newTenantConfigAPIFixture(t)
+	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
 
 	if _, err := st.UpsertTenant(ctx, store.Tenant{
 		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,

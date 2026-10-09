@@ -218,45 +218,39 @@ restart invalidates tokens held by in-flight runners —
 their final telemetry/status POSTs will 401 until a
 re-delivery or rerun. Rotate only when a token leak is
 suspected, and expect to requeue in-flight reviews.
-### Seeding platform admins (BOOP-279)
+### Granting platform admin (BOOP-337)
 
-The admin SSO flow (BOOP-279a) matches a caller against the
-`platform_admins` table — subject first, then verified
-email — before minting a `boop_admin_session`. Until
-BOOP-287e ships the management UI, the first row is seeded
-by hand against the receiver's Postgres database (BOOP-290):
+Nothing to seed. Admin admission is GitHub **org ownership**:
+the callback calls `GET /orgs/qubitquilt/memberships/{user}` with
+the signer's own access token and admits only `role == "admin"`. To
+grant someone admin, make them an owner of the `qubitquilt` org on
+GitHub. To revoke, demote them there. There is no `platform_admins`
+row to insert and no IdP client to configure.
 
-```sql
-INSERT INTO platform_admins (oidc_sub, email, display_name, added_by)
-VALUES ('', 'operator@example.com', 'Operator Name', 'manual');
-```
+The receiver 503s `/auth/admin/login` until the admin session
+secret and the platform GitHub OAuth credentials are present — see
+[secrets.md](./secrets.md#admin-sso-surface-boop-279-boop-337). An
+authenticated non-owner gets a receiver-rendered 403 page and never
+reaches the admin console.
 
-The empty `oidc_sub` is the by-email seeding shape: the
-subject is usually unknowable before the first login, so
-the row carries a placeholder and the login callback adopts
-the caller's real subject on first match (the row is
-re-keyed; the seed's `added_by` stamp survives). Seed by
-subject directly when it is known:
+`platform_admins` still exists and is still worth knowing about,
+but it is **no longer the admission source**:
 
-```sql
-INSERT INTO platform_admins (oidc_sub, email, display_name, added_by)
-VALUES ('<idp-subject-claim>', 'operator@example.com', 'Operator Name', 'manual');
-```
+- It backs the settings UI at
+  `GET/POST/DELETE /api/admin/settings/admins` (BOOP-287e, audited
+  `admin.grant` / `admin.revoke`), so its rows are a managed list.
+- Those rows grant nothing at login. An owner with no row signs in;
+  a non-owner with a row still gets the 403.
+- Whether the table is deleted or repurposed as an explicit
+  deny-list is a separate decision.
 
-Notes:
-
-- The email column only matches when the IdP marks it
-  verified; an unverified address never grants admin.
-- `BOOP_PLATFORM_ADMIN_IDS` (the BOOP-251d env list) stays
-  the claim-stamp source for the tenant `boop_session`
-  JWTs — the two surfaces are documented separately in
-  docs/secrets.md until BOOP-287e unifies them.
-- Removing an admin before 287e: `DELETE FROM
-  platform_admins WHERE oidc_sub = '<sub>';` — the admin's
-  existing cookie still verifies until it expires (24h) or
-  the operator restarts the receiver (the revocation list
-  is in-memory). Rotate `BOOP_ADMIN_SESSION_JWT_SECRET` for
-  an immediate cutoff.
+Revoking an admin's access therefore means changing their GitHub org
+role. Their existing `boop_admin_session` cookie keeps verifying
+until it expires (24h), because the claim is mint-time state. For an
+immediate cutoff, rotate `BOOP_ADMIN_SESSION_JWT_SECRET` — that
+invalidates every admin cookie at once (and only admin cookies;
+`BOOP_SESSION_JWT_SECRET` is a separate key and tenant sessions are
+untouched).
 
 ### Offboarding a tenant (BOOP-286)
 

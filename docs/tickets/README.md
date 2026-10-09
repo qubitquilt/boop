@@ -381,6 +381,11 @@ BOOP-331  runner: route non-issue findings out of the posted stream
 BOOP-332  runner: post what the 8-inline cap hides (Also flagged section)
 BOOP-333  runner: pre-post summary lint (empty spans, orphan ids, husked prose)
 BOOP-334  receiver: live delivery smoke for mode=github
+BOOP-335  GitHub App: register the two static callback URLs
+BOOP-336  receiver: one static tenant callback, slug carried in a cookie
+BOOP-337  receiver: admin login over the GitHub OAuth flow
+BOOP-338  docs: retire the OIDC + platform_admins seeding story
+BOOP-339  ci: mirror the Docker Hub base images to ghcr (429 rate limit)
 BOOP-341  runner: Decisions API (Jev) client — typed choice/noul/score, breaker, policy table, per-decision lens telemetry. Lands inert.
 BOOP-342  runner: classify via the Decisions API — drops parseClassifyReply + both fuzzy matchers
 BOOP-343  runner: validator verdicts via the Decisions API — one typed question per finding, prose reasons become probabilities

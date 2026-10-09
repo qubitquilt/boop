@@ -141,6 +141,21 @@ test.describe("tenant pages render with fixture data", () => {
   }
 });
 
+test.describe("runs index", () => {
+  test.use({ baseURL: SURFACES.tenant });
+
+  test("a run row renders with its cost and model", async ({ page, tenant }) => {
+    await tenant.open({ path: "/home" });
+    const row = page.locator('[data-boop-shell] a[href="/t/acme/runs/run-99"]');
+    await expect(row).toBeVisible();
+    await expect(row).toHaveText("qubitquilt/boop#357");
+    // fmtUSD(run.cost_usd) on the home feed — guards the home render
+    // against the same missing-field class of bug.
+    await expect(page.getByText("$0.42")).toBeVisible();
+    await expect(page.getByText("claude-3-opus")).toBeVisible();
+  });
+});
+
 test.describe("tenant responsive", () => {
   test.use({ baseURL: SURFACES.tenant });
 
@@ -161,5 +176,23 @@ test.describe("tenant responsive", () => {
       return de.scrollWidth - de.clientWidth;
     });
     expect(overflow, `page scrolls ${overflow}px sideways`).toBeLessThanOrEqual(1);
+  });
+});
+test.describe("run detail tabs (RSC serialization guard)", () => {
+  test.use({ baseURL: SURFACES.tenant });
+
+  test("findings and telemetry tabs load without error boundary", async ({ page, tenant }) => {
+    await tenant.open({ path: "/runs/run-99?tab=findings" });
+    await expect(page.locator("[role='alert']")).toHaveCount(0);
+    await expect(page.getByText("clarity-patterns")).toBeVisible();
+
+    await tenant.open({ path: "/runs/run-99?tab=telemetry" });
+    await expect(page.locator("[role='alert']")).toHaveCount(0);
+    // Tab-only values: the header renders run.model + fmtUSD at 2dp,
+    // so neither "6,000" nor the 4dp cost can come from it. Both
+    // collapse to the empty state if TelemetryTab regresses.
+    await expect(page.getByText("Total tokens")).toBeVisible();
+    await expect(page.getByText("6,000")).toBeVisible();
+    await expect(page.getByText("$0.4200")).toBeVisible();
   });
 });

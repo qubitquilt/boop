@@ -1,4 +1,7 @@
-# syntax=docker/dockerfile:1.7
+# BOOP-339: the syntax frontend comes from mirror.gcr.io too —
+# `docker/dockerfile` is itself a Docker Hub image, and BuildKit
+# fetches it before it reads anything else in this file.
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 # QUB-114: 5-stage build (rtk, node, bun, toolchains, build, runtime).
 # Each stage has its own cache layer; the runtime stage only carries
 # the binaries it actually needs (node, rtk, toolchain shims,
@@ -69,7 +72,7 @@ ARG RUST_SHA256_ARM64=ef4da9c1ecd56bbbb36f42793524cce3062e6a823ae22cb679a945c075
 
 # Stage 1: download + verify the rtk binary. Independent cache layer
 # so a Node or app-source change does not re-download the release.
-FROM ubuntu:24.04 AS rtk
+FROM mirror.gcr.io/library/ubuntu:24.04 AS rtk
 ARG TARGETARCH
 ARG RTK_VERSION
 ARG RTK_SHA256_ARM64
@@ -100,7 +103,7 @@ RUN set -eux; \
 # ships unstripped binaries; strip here so the runtime image does not
 # carry debug symbols. binutils is only needed in this stage, so it
 # does not bloat the runtime.
-FROM ubuntu:24.04 AS node
+FROM mirror.gcr.io/library/ubuntu:24.04 AS node
 ARG TARGETARCH
 ARG NODE_VERSION=22.21.1
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -135,7 +138,7 @@ RUN set -eux; \
 # encodes version) so a downgrade attack or version drift shows
 # up immediately as a 404. BUN_VERSION is bumped in lockstep
 # with the version the local dev loop + CI run on.
-FROM ubuntu:24.04 AS bun
+FROM mirror.gcr.io/library/ubuntu:24.04 AS bun
 ARG TARGETARCH
 ARG BUN_VERSION
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -183,7 +186,7 @@ RUN set -eux; \
 # runtime image stays read-only when the tenant PVC (BOOP-214) is
 # mounted on top — the cache survives across Jobs and the runner
 # never writes into it.
-FROM ubuntu:24.04 AS toolchains
+FROM mirror.gcr.io/library/ubuntu:24.04 AS toolchains
 ARG TARGETARCH
 ARG PYTHON_VERSION
 ARG PYTHON_DATE
@@ -393,7 +396,7 @@ RUN mkdir -p /home/runner/.local/share/rtk \
 # Stage 4: minimal runtime. ubuntu base + git + ca-certificates + the
 # stripped node tarball + the rtk binary + the app + the rtk trust
 # store + the rtk config dir + the toolchains.
-FROM ubuntu:24.04
+FROM mirror.gcr.io/library/ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \

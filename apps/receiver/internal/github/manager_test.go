@@ -11,11 +11,32 @@ import (
 
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
+	return newTestManagerAt(t, Endpoints{})
+}
+
+// newTestManagerAt builds a Manager pointed at a specific host.
+// The endpoint is fixed here at construction, so these tests hold
+// no shared mutable state and can run in parallel.
+func newTestManagerAt(t *testing.T, endpoints Endpoints) *Manager {
+	t.Helper()
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatalf("rsa.GenerateKey: %v", err)
 	}
-	return NewManager(AppConfig{AppID: 1, PrivateKey: priv})
+	return NewManager(AppConfig{AppID: 1, PrivateKey: priv, Endpoints: endpoints})
+}
+
+// endpointsFor turns an httptest server's URL into Endpoints. The
+// server is expected to serve the real GitHub path shapes under
+// its root (/app, /app/installations, /user, …), which is what the
+// receiver would ask for against a single-host GitHub.
+func endpointsFor(t *testing.T, serverURL string) Endpoints {
+	t.Helper()
+	e, err := FromBase(serverURL)
+	if err != nil {
+		t.Fatalf("FromBase(%q): %v", serverURL, err)
+	}
+	return e
 }
 
 func TestClientForCachesByInstallationID(t *testing.T) {
@@ -74,11 +95,7 @@ func TestAppBotLogin(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	orig := appInfoURL
-	appInfoURL = srv.URL + "/app"
-	defer func() { appInfoURL = orig }()
-
-	m := newTestManager(t)
+	m := newTestManagerAt(t, endpointsFor(t, srv.URL))
 	login, err := m.AppBotLogin(context.Background(), 99)
 	if err != nil {
 		t.Fatalf("AppBotLogin: %v", err)
@@ -95,11 +112,7 @@ func TestAppBotLoginLowercasesSlug(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	orig := appInfoURL
-	appInfoURL = srv.URL + "/app"
-	defer func() { appInfoURL = orig }()
-
-	m := newTestManager(t)
+	m := newTestManagerAt(t, endpointsFor(t, srv.URL))
 	login, err := m.AppBotLogin(context.Background(), 1)
 	if err != nil {
 		t.Fatalf("AppBotLogin: %v", err)
@@ -116,11 +129,7 @@ func TestAppBotLoginEmptySlug(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	orig := appInfoURL
-	appInfoURL = srv.URL + "/app"
-	defer func() { appInfoURL = orig }()
-
-	m := newTestManager(t)
+	m := newTestManagerAt(t, endpointsFor(t, srv.URL))
 	if _, err := m.AppBotLogin(context.Background(), 1); err == nil {
 		t.Fatal("AppBotLogin: want error for empty slug, got nil")
 	}
@@ -135,11 +144,7 @@ func TestAppBotLoginCachesPerInstallation(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	orig := appInfoURL
-	appInfoURL = srv.URL + "/app"
-	defer func() { appInfoURL = orig }()
-
-	m := newTestManager(t)
+	m := newTestManagerAt(t, endpointsFor(t, srv.URL))
 	if _, err := m.AppBotLogin(context.Background(), 1); err != nil {
 		t.Fatalf("first call: %v", err)
 	}

@@ -111,8 +111,10 @@ func TestRequireSession_AttachesClaims(t *testing.T) {
 	}
 	var got SessionClaims
 	var ok bool
+	var adminSurface bool
 	wrapped := h.RequireSession(func(w http.ResponseWriter, r *http.Request) {
 		got, ok = ClaimsFromContext(r.Context())
+		adminSurface = AdminSurfaceFromContext(r.Context())
 		w.WriteHeader(http.StatusOK)
 	})
 	w := httptest.NewRecorder()
@@ -128,6 +130,63 @@ func TestRequireSession_AttachesClaims(t *testing.T) {
 	}
 	if len(got.Tenants) != 1 || got.Tenants[0].ID != "qubitquilt" || got.Tenants[0].Role != "member" {
 		t.Errorf("tenants = %+v", got.Tenants)
+	}
+	if adminSurface {
+		t.Error("a tenant cookie must not report the admin surface")
+	}
+}
+
+// BOOP-337: the surface flag records WHICH cookie verified, not
+// the subject's shape. Both surfaces mint a GitHub user id, so
+// an audit reader must be able to tell an admin action from a
+// tenant action even though the subject is numeric in both
+// cases.
+func TestRequireSession_RecordsAdminSurface(t *testing.T) {
+	h, _, _ := newMiddlewareFixture(t)
+	adminSessions, err := NewSessionManager("test-admin-session-secret")
+	if err != nil {
+		t.Fatalf("admin session manager: %v", err)
+	}
+	h.cfg.AdminSessions = adminSessions
+
+	adminTok, err := adminSessions.MintAdminSession("90210")
+	if err != nil {
+		t.Fatalf("mint admin: %v", err)
+	}
+	tenantTok, err := h.cfg.Sessions.Mint("qubitquilt", 90210, store.RoleAdmin)
+	if err != nil {
+		t.Fatalf("mint tenant: %v", err)
+	}
+
+	var gotAdmin bool
+	var gotSub string
+	wrapped := h.RequireSession(func(w http.ResponseWriter, r *http.Request) {
+		gotAdmin = AdminSurfaceFromContext(r.Context())
+		claims, _ := ClaimsFromContext(r.Context())
+		gotSub = claims.Subject
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// Same subject, same numeric shape, different surface.
+	adminReq := httptest.NewRequest(http.MethodGet, "/api/admin/tenants", nil)
+	adminReq.AddCookie(&http.Cookie{Name: AdminSessionCookieName, Value: adminTok})
+	wrapped(httptest.NewRecorder(), adminReq)
+	if !gotAdmin {
+		t.Error("admin cookie must report the admin surface")
+	}
+	if gotSub != "90210" {
+		t.Errorf("admin sub = %q, want 90210", gotSub)
+	}
+
+	wrapped(httptest.NewRecorder(), mintCookie(http.MethodGet, tenantTok))
+	if gotAdmin {
+		t.Error("tenant cookie must report the tenant surface even with the same subject")
+	}
+
+	// No middleware means no surface — the zero value reads as
+	// the tenant surface.
+	if AdminSurfaceFromContext(context.Background()) {
+		t.Error("an unattached context must not claim the admin surface")
 	}
 }
 

@@ -292,14 +292,18 @@ const (
 	StartTenantLoginParamsCliN1 StartTenantLoginParamsCli = "1"
 )
 
-// AdminAdminGrantRequest defines model for AdminAdminGrantRequest.
+// AdminAdminGrantRequest Adds a managed list entry. BOOP-337: this does not grant sign-in access.
 type AdminAdminGrantRequest struct {
 	DisplayName *string `json:"display_name,omitempty"`
 	Email       *string `json:"email,omitempty"`
-	OidcSub     *string `json:"oidc_sub,omitempty"`
+
+	// OidcSub The subject key. Now holds a GitHub user id; when empty the row is keyed on the email.
+	OidcSub *string `json:"oidc_sub,omitempty"`
 }
 
-// AdminAdminsResponse defines model for AdminAdminsResponse.
+// AdminAdminsResponse The platform_admins list. BOOP-337: NOT an admission source —
+// sign-in admits owners of the qubitquilt GitHub org, and no
+// row here grants or revokes access.
 type AdminAdminsResponse struct {
 	Admins []PlatformAdmin `json:"admins"`
 }
@@ -1282,7 +1286,7 @@ type FinishAdminLoginParams struct {
 
 // StartAdminLoginParams defines parameters for StartAdminLogin.
 type StartAdminLoginParams struct {
-	// Return Optional same-origin admin path to land on after a successful login (validated server-side; falls back to /tenants).
+	// Return Optional same-origin admin path to land on after a successful login (validated server-side; falls back to the admin UI's /tenants).
 	Return *string `form:"return,omitempty" json:"return,omitempty"`
 }
 

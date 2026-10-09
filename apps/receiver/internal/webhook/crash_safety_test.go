@@ -116,17 +116,20 @@ func newRecordingHandlerForTest(t *testing.T, opts recordingOpts) (*recordingRou
 		t.Fatalf("rsa.GenerateKey: %v", err)
 	}
 	rt := newRecordingHandler(opts)
-	mgr := boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv})
-	mgr.SetBaseHTTPForTest(&http.Client{Transport: rt})
-	// The recordingRoundTripper routes on URL path only; the
-	// host is irrelevant. Point AppBotLogin at a benign
-	// localhost so the /app hit lands on our handler.
-	// Save the package-level appInfoURL so other tests (and
-	// the background poller) keep their original endpoint
-	// after this test returns.
-	orig := boopgithub.AppInfoURLForTest()
-	boopgithub.SetAppInfoURLForTest("http://test/app")
-	t.Cleanup(func() { boopgithub.SetAppInfoURLForTest(orig) })
+	// The recordingRoundTripper routes on URL path only, so the
+	// host is arbitrary — but it must be one the Manager was
+	// built with, and a host of our own beats reaching the real
+	// internet if the transport ever falls through.
+	endpoints, err := boopgithub.FromBase("http://github.test")
+	if err != nil {
+		t.Fatalf("FromBase: %v", err)
+	}
+	mgr := boopgithub.NewManager(boopgithub.AppConfig{
+		AppID:      1,
+		PrivateKey: priv,
+		Endpoints:  endpoints,
+		HTTPClient: &http.Client{Transport: rt},
+	})
 	return rt, mgr
 }
 

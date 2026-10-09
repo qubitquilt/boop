@@ -33,7 +33,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
-	"net/url"
 )
 
 // TestRenderStatusBody locks the initial status comment template the
@@ -1052,25 +1051,23 @@ func TestHandleWebhookBoundsSlowGitHubRequest(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	origApp := boopgithub.AppInfoURLForTest()
-	boopgithub.SetAppInfoURLForTest(srv.URL + "/app")
-	t.Cleanup(func() { boopgithub.SetAppInfoURLForTest(origApp) })
-
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatalf("rsa.GenerateKey: %v", err)
 	}
-	mgr := boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv})
-	// go-github builds absolute URLs against api.github.com.
-	// Point the manager's HTTP client at a Transport that
-	// rewrites api.github.com -> srv.URL so the test server
-	// actually sees the request.
-	testURL, err := url.Parse(srv.URL)
+	// Point the Manager at the test server's host directly.
+	// This used to need a Transport that rewrote api.github.com
+	// after the fact, because go-github's BaseURL was not
+	// configurable; now the endpoint is supplied at construction
+	// and no rewriting is involved.
+	endpoints, err := boopgithub.FromBase(srv.URL)
 	if err != nil {
-		t.Fatalf("parse test server URL: %v", err)
+		t.Fatalf("FromBase: %v", err)
 	}
-	mgr.SetBaseHTTPForTest(&http.Client{
-		Transport: &rewriteTransport{base: testURL, inner: http.DefaultTransport},
+	mgr := boopgithub.NewManager(boopgithub.AppConfig{
+		AppID:      1,
+		PrivateKey: priv,
+		Endpoints:  endpoints,
 	})
 
 	// The slow PR fetch returns before claimJobSlot runs, so the
@@ -1141,28 +1138,6 @@ func signedPayload(secret string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write(body)
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
-}
-
-// rewriteTransport is an http.RoundTripper that rewrites every
-// request whose host is api.github.com to point at a test
-// server, then delegates to the inner RoundTripper. Used by
-// TestHandleWebhookBoundsSlowGitHubRequest to redirect go-github
-// (which builds absolute URLs against api.github.com) at a
-// httptest.Server.
-type rewriteTransport struct {
-	base  *url.URL
-	inner http.RoundTripper
-}
-
-func (t *rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host == "api.github.com" {
-		clone := *req.URL
-		clone.Scheme = t.base.Scheme
-		clone.Host = t.base.Host
-		req = req.Clone(req.Context())
-		req.URL = &clone
-	}
-	return t.inner.RoundTrip(req)
 }
 
 // BOOP-212: resolveVerifySecret is the load-bearing glue

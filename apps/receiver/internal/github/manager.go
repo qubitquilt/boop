@@ -18,15 +18,39 @@ import (
 // installation is identified per-webhook, first from the
 // X-GitHub-Installation-ID header (if a proxy injects it) and then
 // from installation.id in the JSON payload; it is NOT pinned here.
+//
+// Endpoints is optional: the zero value reaches real GitHub.
+// HTTPClient is optional too; nil builds the default timeout
+// client. Both exist so a test can point the Manager at an
+// httptest server at construction instead of mutating the Manager
+// afterwards — the mutation form made every test that shared a
+// package-level Manager unsafe to run in parallel.
 type AppConfig struct {
 	AppID      int64
 	PrivateKey *rsa.PrivateKey
+
+	// Endpoints resolves every GitHub URL the Manager builds.
+	Endpoints Endpoints
+	// HTTPClient is the transport. Injected separately from
+	// Endpoints because a base URL says where to go while the
+	// client carries timeout and TLS policy.
+	HTTPClient *http.Client
 }
 
 // Manager owns App credentials and the per-installation token cache.
 // Safe for concurrent use.
 type Manager struct {
-	cfg      AppConfig
+	cfg AppConfig
+	// endpoints says where GitHub traffic goes. Carried on the
+	// Manager so AppBotLogin, ListInstallations, and every
+	// per-installation Client resolve the same host. Fixed at
+	// construction — there is no setter, so two Managers can
+	// never disagree mid-flight and tests cannot mutate a
+	// shared value.
+	endpoints Endpoints
+	// baseHTTP carries transport concerns (timeout, TLS, redirect
+	// policy) that a base URL cannot express. Also fixed at
+	// construction.
 	baseHTTP *http.Client
 
 	mu              sync.Mutex
@@ -51,29 +75,22 @@ const botLoginCacheTTL = 24 * time.Hour
 // NewManager returns a Manager that can hand out per-installation
 // Clients on demand. Each Client mints its own installation token
 // (cached) the first time it's used.
+//
+// Endpoints and the HTTP client are fixed here and never mutated,
+// so a Manager in a test points wherever that test wanted from the
+// moment it was built.
 func NewManager(cfg AppConfig) *Manager {
+	base := cfg.HTTPClient
+	if base == nil {
+		base = &http.Client{Timeout: httpTimeout}
+	}
 	return &Manager{
 		cfg:           cfg,
-		baseHTTP:      &http.Client{Timeout: httpTimeout},
+		endpoints:     cfg.Endpoints,
+		baseHTTP:      base,
 		clients:       make(map[int64]*Client),
 		botLoginCache: make(map[int64]botLoginCacheEntry),
 	}
-}
-
-// SetBaseHTTPForTest replaces the manager's underlying HTTP
-// client. Tests use it to point GitHub calls at a httptest.Server
-// without having to stand up a TLS terminator. Test-only — the
-// `*_test.go` convention would scope this to the github package's
-// own tests, but the webhook package's tests also need it, so it
-// is exported. Do not call from production code.
-//
-// QUB-99: swapping baseHTTP once redirects every API call the
-// Manager makes (AppBotLogin, ListInstallations, and every
-// per-installation Client call) to the test server.
-func (m *Manager) SetBaseHTTPForTest(c *http.Client) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.baseHTTP = c
 }
 
 // ClientFor returns the per-installation Client, creating and caching
@@ -155,9 +172,7 @@ func (m *Manager) AppBotLogin(ctx context.Context, installationID int64) (string
 		return "", fmt.Errorf("mint app jwt: %w", err)
 	}
 
-	url := appInfoURL
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.endpoints.AppInfoURL(), nil)
 	if err != nil {
 		return "", fmt.Errorf("build request: %w", err)
 	}
@@ -247,7 +262,7 @@ func (m *Manager) ListInstallations(ctx context.Context) ([]Installation, error)
 	// unconditional until the API stops handing out next links.
 	var out []Installation
 	for page := 1; ; page++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, installationsListURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.endpoints.InstallationsURL(), nil)
 		if err != nil {
 			return nil, fmt.Errorf("build request: %w", err)
 		}
@@ -338,24 +353,3 @@ const (
 	appJWTLeeway          = 30 * time.Second
 	installationsCacheTTL = 5 * time.Minute
 )
-
-// appInfoURL is the endpoint AppBotLogin queries. It is a var (not a
-// const) so tests can point it at a httptest.Server without standing
-// up a TLS terminator. Test-only accessors below the var; not
-// production API.
-var appInfoURL = "https://api.github.com/app"
-
-// AppInfoURLForTest returns the current appInfoURL value. Tests
-// use it to save and restore the original when they swap in a
-// httptest.Server. Test-only.
-func AppInfoURLForTest() string { return appInfoURL }
-
-// SetAppInfoURLForTest replaces the appInfoURL value. Tests use it
-// to point AppBotLogin at a httptest.Server. Test-only.
-func SetAppInfoURLForTest(s string) { appInfoURL = s }
-
-// installationsListURL is the App endpoint that returns every
-// installation of the App. Paged by GitHub; we walk pages until
-// NextPage is zero. Like appInfoURL it's a var so tests can
-// point it at an httptest.Server.
-var installationsListURL = "https://api.github.com/app/installations"

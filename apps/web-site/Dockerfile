@@ -1,4 +1,7 @@
-# syntax=docker/dockerfile:1
+# BOOP-339: the syntax frontend comes from mirror.gcr.io too —
+# `docker/dockerfile` is itself a Docker Hub image, and BuildKit
+# fetches it before it reads anything else in this file.
+# syntax=mirror.gcr.io/docker/dockerfile:1
 
 # boop-web-site image: the booppr.com landing page.
 # Build context must be the REPO ROOT — the pnpm workspace files
@@ -6,7 +9,7 @@
 # there, and the Next standalone output mirrors the monorepo path
 # layout. Mirrors the conventions in .github/workflows/build-web-site.yaml.
 
-FROM node:22-bookworm-slim AS build
+FROM mirror.gcr.io/library/node:22-bookworm-slim AS build
 WORKDIR /repo
 RUN corepack enable && corepack prepare pnpm@12.5.1 --activate
 

@@ -26,6 +26,25 @@ type Client struct {
 
 const githubCallTimeout = 5 * time.Second
 
+// newAPIClient builds a go-github client pointed at the Manager's
+// resolved base. go-github defaults BaseURL to api.github.com, so
+// without this every installation call would ignore the
+// configured endpoint — which is why tests used to need a
+// Transport that rewrote the host after the fact. Setting the
+// exported BaseURL field is the supported way in, and it keeps the
+// trailing slash that ResolveReference composition requires.
+func (c *Client) newAPIClient(token string) *github.Client {
+	client := github.NewClient(c.m.baseHTTP).WithAuthToken(token)
+	// Assign the exported field rather than calling
+	// WithEnterpriseURLs: that helper appends "api/v3/" to any
+	// host that is not api.*, which would rewrite a local stub
+	// base into http://localhost:3300/api/v3/. Direct
+	// assignment is exact, and Endpoints already guarantees the
+	// trailing slash go-github's ResolveReference needs.
+	client.BaseURL = c.m.endpoints.APIClientBase()
+	return client
+}
+
 // installationClient returns a GitHub client authenticated as this
 // installation, reusing a cached one if its token is still valid.
 func (c *Client) installationClient(ctx context.Context) (*github.Client, error) {
@@ -40,12 +59,12 @@ func (c *Client) installationClient(ctx context.Context) (*github.Client, error)
 	if err != nil {
 		return nil, fmt.Errorf("mint app JWT: %w", err)
 	}
-	app := github.NewClient(c.m.baseHTTP).WithAuthToken(jwtStr)
+	app := c.newAPIClient(jwtStr)
 	tok, _, err := app.Apps.CreateInstallationToken(ctx, c.installationID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create installation token: %w", err)
 	}
-	inst := github.NewClient(c.m.baseHTTP).WithAuthToken(tok.GetToken())
+	inst := c.newAPIClient(tok.GetToken())
 
 	c.mu.Lock()
 	c.cached = inst

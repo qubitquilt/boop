@@ -224,22 +224,29 @@ func writeValidationError(w http.ResponseWriter, field tenantconfig.FieldName, m
 }
 
 // sessionActor pulls the subject from the JWT claims
-// RequireSession attached. A numeric subject is a GitHub
-// user id (tenant sessions, BOOP-250); anything else is an
-// OIDC subject (admin SSO sessions, BOOP-279a). The prefix
-// mirrors ActorFromToken's prefix discipline: the audit
-// query can split dashboard vs runner actions by prefix,
-// and github:/oidc: splits tenant-surface vs admin-surface
-// actors.
+// RequireSession attached and prefixes it by the surface the
+// session was verified on: admin for boop_admin_session,
+// github for boop_session. The prefix mirrors ActorFromToken's
+// prefix discipline — the audit query splits dashboard vs
+// runner actions by prefix, and admin:/github: splits
+// admin-surface vs tenant-surface actors.
+//
+// The surface comes from the cookie RequireSession verified
+// (auth.AdminSurfaceFromContext), NOT from the subject's
+// shape. BOOP-250's OIDC subjects were non-numeric strings, so
+// "parses as an int" used to be a usable proxy for "tenant
+// cookie"; BOOP-337 made both subjects GitHub user ids, and
+// that proxy would have filed every admin action as a tenant
+// action.
 func sessionActor(r *http.Request) string {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok || claims.Subject == "" {
 		return "github:unknown"
 	}
-	if _, err := strconv.ParseInt(claims.Subject, 10, 64); err == nil {
-		return "github:" + claims.Subject
+	if auth.AdminSurfaceFromContext(r.Context()) {
+		return "admin:" + claims.Subject
 	}
-	return "oidc:" + claims.Subject
+	return "github:" + claims.Subject
 }
 
 // clientIP returns the client's IP from the request,

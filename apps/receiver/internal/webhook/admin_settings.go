@@ -168,10 +168,11 @@ func (h *Handler) AdminAdminsList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, AdminAdminsResponse{Admins: admins})
 }
 
-// AdminAdminGrantRequest is the POST body. Store-first: the
-// oidc_sub may be unknown at grant time (seed by email with
-// an empty sub — the SSO callback adopts the real subject on
-// first login, docs/operations.md); a known sub wins.
+// AdminAdminGrantRequest is the POST body. BOOP-337: nothing
+// reads this table for login any more — admission is GitHub org
+// ownership — so a row here is a managed list entry, not a
+// grant. oidc_sub stays the primary key name (BOOP-287e
+// created it) and still accepts a GitHub user id.
 type AdminAdminGrantRequest struct {
 	OIDCSub     string `json:"oidc_sub,omitempty"`
 	Email       string `json:"email,omitempty"`
@@ -198,9 +199,10 @@ func (h *Handler) AdminAdminGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	sub := req.OIDCSub
 	if sub == "" {
-		// The email-seeded placeholder subject the SSO
-		// callback's adoption looks for. A predictable,
-		// collision-free prefix keeps the row distinct.
+		// No subject given: keep the row keyed on the email so
+		// it stays distinct and addressable. Nothing adopts
+		// this key any more (BOOP-337 removed the login
+		// lookup), so it is a label, not a pending match.
 		sub = "email:" + req.Email
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)

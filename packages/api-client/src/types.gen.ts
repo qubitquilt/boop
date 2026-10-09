@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is GET below. The BOOP-289 CLI appends cli=1 + client_id + state + port to route the flow through the loopback hand-off. */
+        /** Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is the static GET /auth/callback below (BOOP-336). The BOOP-289 CLI appends cli=1 + client_id + state + port to route the flow through the loopback hand-off. */
         get: operations["startTenantLogin"];
         put?: never;
         post?: never;
@@ -55,14 +55,19 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/tenant/{slug}/callback": {
+    "/auth/callback": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** OAuth callback; verifies the tenant_memberships row and issues the boop_session cookie. */
+        /**
+         * OAuth callback; verifies the tenant_memberships row and issues the boop_session cookie.
+         *     One static path serves every tenant (BOOP-336): the slug travels in the
+         *     host-only boop_oauth_tenant cookie the login step seeded, so the GitHub App
+         *     needs one registered callback URL rather than one per tenant.
+         */
         get: operations["finishTenantLogin"];
         put?: never;
         post?: never;
@@ -96,7 +101,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Start the platform-admin OIDC SSO flow (BOOP-279a). Redirects to the configured IdP's authorize endpoint; the callback is GET below. */
+        /** Start the platform-admin GitHub OAuth flow (BOOP-337). Redirects to github.com/login/oauth/authorize with the BoopPr App's client_id and the admin-origin redirect_uri; the callback is GET below. */
         get: operations["startAdminLogin"];
         put?: never;
         post?: never;
@@ -113,7 +118,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** OIDC callback; exchanges the code, verifies the ID token (signature, audience, nonce), looks up the caller in platform_admins (subject OR verified email), and issues the boop_admin_session cookie. A verified caller with no platform_admins row gets the 403 page — the non-admin path never reaches the admin UI. */
+        /**
+         * GitHub OAuth callback; exchanges the code, resolves the profile, and requires
+         *     ownership of the admin GitHub org (role "admin" on the qubitquilt membership)
+         *     before issuing the boop_admin_session cookie. GitHub is authoritative — no
+         *     platform_admins row is consulted. A signed-in caller who does not own the org
+         *     gets the 403 page, so the non-admin path never reaches the admin UI.
+         */
         get: operations["finishAdminLogin"];
         put?: never;
         post?: never;
@@ -1045,10 +1056,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The platform_admins rows (BOOP-287 D2 — the managed source; the BOOP-251d env list stays the tenant-claim bootstrap). */
+        /**
+         * The platform_admins list (BOOP-287 D2; the BOOP-251d env list stays
+         *     the tenant-claim bootstrap). BOOP-337: this is not an admission
+         *     source — sign-in admits owners of the qubitquilt GitHub org, so no
+         *     row here grants or revokes console access.
+         */
         get: operations["listAdminAdmins"];
         put?: never;
-        /** Grant platform admin (BOOP-287 D2). Store-first: a known oidc_sub wins; otherwise the row seeds by email (the SSO callback adopts the real subject on first login). Audited as `admin.grant`. */
+        /** Add a platform_admins list entry (BOOP-287 D2). A known oidc_sub wins; otherwise the row is keyed on the email. BOOP-337: this does NOT grant console access — admission is GitHub org ownership. Audited as `admin.grant`. */
         post: operations["grantPlatformAdmin"];
         delete?: never;
         options?: never;
@@ -1066,7 +1082,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke platform admin by oidc_sub (BOOP-287 D2). Audited as `admin.revoke`. The revoked admin's cookie verifies until expiry (24h) or the next receiver restart; the rotation runbook documents the immediate cutoff. */
+        /** Remove a platform_admins list entry by oidc_sub (BOOP-287 D2). BOOP-337: this does NOT revoke console access — remove org ownership on GitHub for that. Audited as `admin.revoke`. */
         delete: operations["revokePlatformAdmin"];
         options?: never;
         head?: never;
@@ -1764,10 +1780,17 @@ export interface components {
             added_at: string;
             added_by: string;
         };
+        /**
+         * @description The platform_admins list. BOOP-337: NOT an admission source —
+         *     sign-in admits owners of the qubitquilt GitHub org, and no
+         *     row here grants or revokes access.
+         */
         AdminAdminsResponse: {
             admins: components["schemas"]["PlatformAdmin"][];
         };
+        /** @description Adds a managed list entry. BOOP-337: this does not grant sign-in access. */
         AdminAdminGrantRequest: {
+            /** @description The subject key. Now holds a GitHub user id; when empty the row is keyed on the email. */
             oidc_sub?: string;
             email?: string;
             display_name?: string;
@@ -2112,15 +2135,40 @@ export interface operations {
                 state?: string;
             };
             header?: never;
-            path: {
-                slug: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Unknown tenant, missing client_id, or the OAuth code exchange failed membership check. */
+            /** @description Mismatched or missing state, missing code, or no tenant context cookie. Never falls through to a default tenant. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The slug in the tenant cookie names a tenant that no longer exists. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The GitHub token exchange or user fetch failed. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Data layer disabled, or the tenant has no App OAuth credentials. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2167,7 +2215,7 @@ export interface operations {
     startAdminLogin: {
         parameters: {
             query?: {
-                /** @description Optional same-origin admin path to land on after a successful login (validated server-side; falls back to /tenants). */
+                /** @description Optional same-origin admin path to land on after a successful login (validated server-side; falls back to the admin UI's /tenants). */
                 return?: string;
             };
             header?: never;
@@ -2185,7 +2233,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Admin SSO not configured (BOOP_ADMIN_OIDC_ISSUER / client id unset). */
+            /** @description Admin SSO not configured (BOOP_ADMIN_SESSION_JWT_SECRET or the platform GitHub OAuth client id/secret unset). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -2194,7 +2242,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Redirect to the IdP authorize URL with the state + nonce cookies seeded (or 503 when admin SSO is unconfigured). */
+            /** @description Redirect to the GitHub authorize URL with the state cookie seeded (or 503 when admin SSO is unconfigured). */
             "2XX": {
                 headers: {
                     [name: string]: unknown;
@@ -2215,7 +2263,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Invalid state or missing code/nonce. */
+            /** @description Invalid state or missing code. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2224,7 +2272,7 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description The verified identity has no platform_admins row (rendered HTML page). */
+            /** @description The caller does not own the admin org (rendered HTML page). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2233,8 +2281,17 @@ export interface operations {
                     "text/html": string;
                 };
             };
-            /** @description The OIDC token exchange or ID-token verification failed. */
+            /** @description The GitHub token exchange, user fetch, or org membership lookup failed. Fails closed — an unknown answer never admits the caller. */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Admin SSO not configured. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
