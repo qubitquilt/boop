@@ -139,6 +139,28 @@ export function minConfidenceFor(
 }
 
 /**
+ * What a threshold is read from.
+ *
+ * A `DecisionAnswer` as the client parsed it, or the partial
+ * shape a call site holds before it has narrowed — `answers[id]`
+ * is `DecisionAnswer | undefined` under `noUncheckedIndexedAccess`,
+ * and `classify.ts` gates a bare `{ type, confidence }` it built
+ * itself. The discriminant is the union of the three primitives
+ * the API defines, not `string`, so a fourth arm cannot pass as a
+ * type-legal answer the client would never parse.
+ */
+export type ThresholdAnswer =
+  | {
+      type: "noul" | "choice" | "score";
+      noul?: number;
+      confidence?: number;
+      probabilities?: Record<string, number>;
+      choice?: string;
+    }
+  | null
+  | undefined;
+
+/**
  * The single number a threshold is compared against, or null when
  * the answer carried none.
  *
@@ -149,7 +171,7 @@ export function minConfidenceFor(
  * gateable rather than silently accepted.
  */
 export function answerProbability(
-  answer: { type: string; noul?: number; confidence?: number; probabilities?: Record<string, number>; choice?: string } | null | undefined,
+  answer: ThresholdAnswer,
 ): number | null {
   if (!answer) return null;
   if (answer.type === "noul") {
@@ -170,7 +192,7 @@ export function answerProbability(
  * provider said no" the same event.
  */
 export function clearsThreshold(
-  answer: Parameters<typeof answerProbability>[0],
+  answer: ThresholdAnswer,
   name: DecisionName,
   env: Record<string, string | undefined>,
 ): boolean {

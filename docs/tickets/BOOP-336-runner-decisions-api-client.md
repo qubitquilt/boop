@@ -163,7 +163,9 @@ Why this fits boop specifically:
 
 `apps/runner/src/lib/decisions/{types,client,policy}.ts`, with
 `Deps.decide` / `Deps.decideLensTelemetry` on the deps bag and
-`decisionsEnabled` / `decisionModel` on `Ctx`.
+`decisionModel` on `Ctx`. The module brake is read from
+`Deps.env` by `isDecisionEnabled` at the gate rather than
+duplicated on `Ctx`.
 `decisions.test.ts` (26 tests).
 
 Two corrections to the plan above, both from the live OpenRouter

@@ -367,13 +367,13 @@ export async function runSteLint(
     // draft, the same contract the parse-failure path uses, and
     // the iteration still counts against the budget.
     if (next && !parseFailed) {
-      const judged = await judgePolishedDraft(
+      const sameClaims = await judgePolishedDraft(
         current.summary,
         next.summary,
         ctx,
         deps,
       );
-      if (judged.sameClaims === false) {
+      if (sameClaims === false) {
         parseFailed = true;
         deps.log?.("ste-polisher", "meaning drift; keeping prior draft", {
           iteration: i,

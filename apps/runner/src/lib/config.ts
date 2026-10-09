@@ -225,8 +225,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // caps the challenge→refine iterations (default 2).
   validateEnabled: boolean;
   metaReviewPasses: number;
-  // BOOP-336: the Decisions API (Jev) module brake and model pin.
-  decisionsEnabled: boolean;
+  // BOOP-336: the Decisions API (Jev) model pin. The module brake
+  // and the per-decision switches live in policy.ts, which reads
+  // `Deps.env` at the gate rather than a field here.
   decisionModel: string | null;
   // BOOP-215: when the receiver has provisioned a tenant
   // PVC for this repo (BOOP-214), tenantRepo is the
@@ -454,16 +455,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
         DEFAULT_META_REVIEW_PASSES,
       ),
     ),
-    // BOOP-336: the Decisions API (Jev) module. The brake reads
-    // here so `ctx.decisionsEnabled` answers "may this run issue a
-    // decision request at all"; the per-decision switches and
-    // thresholds live in lib/decisions/policy.ts, which reads env
-    // at its own seam so a new decision needs no field on Ctx.
+    // BOOP-336: the Decisions API (Jev) model pin. The module-wide
+    // brake (BOOP_DECISIONS_ENABLED) and the per-decision switches
+    // and thresholds are NOT parsed here: policy.ts reads
+    // `Deps.env` at the gate, so the env map stays the single
+    // source of truth and a new decision needs no field on Ctx.
     // Sibling knobs (BOOP_VALIDATE_ENABLED, BOOP_STE_LINT_ENABLED)
     // reach the runner as Job-template env rather than through the
     // receiver's reviewJobEnvVars, so no receiver change is needed
     // for these either.
-    decisionsEnabled: env.BOOP_DECISIONS_ENABLED !== "0",
     decisionModel: env.BOOP_DECISION_MODEL || null,
     // Per-call timeouts. Defaults are generous (Q1 2026
     // "let it fly"); operators tighten via BOOP_*_TIMEOUT_MS.

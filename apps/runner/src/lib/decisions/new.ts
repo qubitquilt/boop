@@ -21,6 +21,29 @@
 //     its `not-verifiable` bucket is the honest answer to "I
 //     cannot tell from git alone", which is also the answer to
 //     "this fix does not address the finding it claims to fix".
+//
+// One convention for "unavailable", spelled the same way in all
+// six so a reader does not have to learn it per entry:
+//
+//   - A scalar answer (`decideComplexityTier`, `isBotBump`,
+//     `judgePolishedDraft`) returns `null` when the decision did
+//     not run, failed, or returned an answer of the wrong
+//     primitive.
+//   - On a `noul`, below-threshold is NOT that: a low value is a
+//     real answer in the conservative direction ("not
+//     mechanical", "it drifted"), so `isBotBump` and
+//     `judgePolishedDraft` return `false` and `null` stays
+//     reserved for "no answer". A `score` has no conservative
+//     direction to fall back to, so `decideComplexityTier` returns
+//     `null` for both.
+//   - A collection answer (`scanForSecrets`, `creditNotVerifiable`,
+//     `checkAttribution`) returns its input unchanged — no
+//     redactions, no upgrades, no misattributions — which is the
+//     only shape the caller has to handle anyway.
+//
+// Either way the caller keeps today's behaviour. What a decision
+// cannot do is invent a `false` it did not read: the fail-forward
+// path is `null`, never a fabricated answer.
 
 import { decisionLensRow, resolveDecider } from "./client.ts";
 import { clearsThreshold, isDecisionEnabled, type DecisionName } from "./policy.ts";
@@ -245,9 +268,9 @@ export async function scanForSecrets<T extends { id: string; expert: string; bod
 // --- 4. STE polisher drift + meaning -------------------------------------
 
 /**
- * Did the rewrite make the draft better, and does it still say the
- * same thing?
+ * Does the rewrite still say the same thing?
  *
+ * `true` same claims, `false` drifted, `null` no usable answer.
  * A failing meaning check keeps the PRIOR draft — the same contract
  * the parse-failure path already uses. Meaning drift is the real
  * risk of a text-rewriting polisher: a draft can score fewer lint
@@ -258,10 +281,9 @@ export async function judgePolishedDraft(
   after: string,
   ctx: Ctx,
   deps: Deps,
-): Promise<{ sameClaims: boolean | null }> {
+): Promise<boolean | null> {
   const env = deps.env ?? {};
-  const unavailable = { sameClaims: null };
-  if (!isDecisionEnabled("ste_meaning", env)) return unavailable;
+  if (!isDecisionEnabled("ste_meaning", env)) return null;
   const response = await ask(
     {
       state: { before, after },
@@ -278,14 +300,14 @@ export async function judgePolishedDraft(
     deps,
   );
   const answer = response?.answers.meaning;
-  if (!answer || answer.type !== "noul") return unavailable;
+  if (!answer || answer.type !== "noul") return null;
   const sameClaims = clearsThreshold(answer, "ste_meaning", env);
   if (!sameClaims) {
     deps.log?.("ste-polisher", "meaning drift detected; keeping the prior draft", {
       noul: answer.noul,
     });
   }
-  return { sameClaims };
+  return sameClaims;
 }
 
 // --- 5. prior-findings credit --------------------------------------------

@@ -6,6 +6,7 @@ import {
   parseDecisionsResponse,
   decisionLensRow,
   resetDecisionBreaker,
+  resolveDecider,
   DecisionCallError,
   DEFAULT_DECISION_MODEL,
   DECISIONS_URL,
@@ -149,6 +150,51 @@ test("a missing API key throws the sdk.ts message shape and sends nothing", asyn
   assert.equal(calls.length, 0, "no unauthenticated request may be sent");
 });
 
+// --- the routed client (resolveDecider) ----------------------------------
+
+test("the routed client sends the resolved config's model and session id", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = await resolveDecider({}, { model: "pinned/model", sessionId: "job-9" }, fetch);
+  await call({ state: "s", questions: CHOICE_Q }, { env: { OPENROUTER_API_KEY: "sk-test" } });
+
+  const body = JSON.parse(calls[0]!.opts.body as string);
+  assert.equal(body.model, "pinned/model");
+  assert.equal(body.session_id, "job-9");
+});
+
+test("the routed client honors a per-call model and session id over the config", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = await resolveDecider({}, { model: "pinned/model", sessionId: "job-9" }, fetch);
+  await call(
+    { state: "s", questions: CHOICE_Q },
+    {
+      env: { OPENROUTER_API_KEY: "sk-test" },
+      model: "per-call/model",
+      sessionId: "per-call-session",
+    },
+  );
+
+  const body = JSON.parse(calls[0]!.opts.body as string);
+  assert.equal(body.model, "per-call/model", "a caller-passed model must not be discarded");
+  assert.equal(body.session_id, "per-call-session");
+});
+
+test("the routed client falls back to the built-in model when neither config nor call sets one", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = await resolveDecider({}, {}, fetch);
+  await call({ state: "s", questions: CHOICE_Q }, { env: { OPENROUTER_API_KEY: "sk-test" } });
+
+  const body = JSON.parse(calls[0]!.opts.body as string);
+  assert.equal(body.model, DEFAULT_DECISION_MODEL);
+  assert.equal(body.session_id, undefined, "no session id means no session_id field");
+});
+
 // --- response parsing ----------------------------------------------------
 
 test("each primitive parses into its typed arm", async () => {
@@ -206,6 +252,27 @@ test("a malformed answer throws rather than yielding a partial object", () => {
   for (const [label, body, questions] of cases) {
     assert.throws(() => parseDecisionsResponse(body, questions), DecisionCallError, label);
   }
+});
+
+test("a response with no model throws rather than reporting a blank one", () => {
+  // The lens row exists to make a silent model bump visible, so a
+  // blank is the one value it cannot report.
+  assert.throws(
+    () =>
+      parseDecisionsResponse(
+        { answers: { team: { type: "choice", choice: "a" } }, usage: { input_tokens: 1, output_tokens: 1 } },
+        CHOICE_Q,
+      ),
+    DecisionCallError,
+  );
+  assert.throws(
+    () =>
+      parseDecisionsResponse(
+        { answers: { team: { type: "choice", choice: "a" } }, model: "", usage: { input_tokens: 1, output_tokens: 1 } },
+        CHOICE_Q,
+      ),
+    DecisionCallError,
+  );
 });
 
 test("usage defaults to zero when the provider omits it", () => {

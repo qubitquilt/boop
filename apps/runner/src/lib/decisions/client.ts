@@ -40,20 +40,24 @@ export const DEFAULT_DECISION_MODEL = "typesafe/jev-1.13";
  * decision call does not, so a generous ceiling here would only
  * delay the fail-forward path.
  */
-export const DECISION_TIMEOUT_MS = 5_000;
+const DECISION_TIMEOUT_MS = 5_000;
 
 /**
  * Wall-clock budget for the whole retry loop, not per attempt. A
  * 5xx burst burns it in one or two tries and the caller takes its
  * fallback; a lone 429 gets its backoff.
  */
-export const DECISION_RETRY_BUDGET_MS = 20_000;
+const DECISION_RETRY_BUDGET_MS = 20_000;
 
 const DECISION_RETRY_INITIAL_MS = 500;
 const DECISION_RETRY_MAX_MS = 4_000;
 
-/** Consecutive failures that open the breaker for the rest of the Job. */
-export const DECISION_BREAKER_THRESHOLD = 3;
+/**
+ * Consecutive failures that open the breaker for the rest of the
+ * Job. Not overridable per call: the breaker is per process, so a
+ * threshold that moved mid-Job would be a different breaker.
+ */
+const DECISION_BREAKER_THRESHOLD = 3;
 
 /**
  * Retryable status codes. Mirrors the SDK's list at
@@ -237,10 +241,21 @@ export function parseDecisionsResponse(
     output_tokens: typeof usageRaw.output_tokens === "number" ? usageRaw.output_tokens : 0,
     ...(typeof usageRaw.cost === "number" ? { cost: usageRaw.cost } : {}),
   };
+  // `model` is the dated snapshot the provider actually served.
+  // It is required, and a missing or blank one throws like a
+  // malformed answer does: `decisionLensRow` exists to make a
+  // silent model bump visible on the dashboard, and a blank model
+  // is the one value that row cannot report. Every call site has
+  // a fail-forward path, so a provider that stops naming the
+  // model degrades routing loudly rather than lying in the
+  // telemetry.
+  if (typeof raw.model !== "string" || raw.model === "") {
+    throw new DecisionCallError("decisions: response has no model");
+  }
   return {
     answers,
+    model: raw.model,
     ...(typeof raw.id === "string" ? { id: raw.id } : {}),
-    model: typeof raw.model === "string" ? raw.model : "",
     ...(typeof raw.provider === "string" ? { provider: raw.provider } : {}),
     usage,
   };
@@ -463,13 +478,19 @@ export async function resolveDecider(
 ) => Promise<DecisionsResponse>> {
   if (deps.decide) return deps.decide;
   const fetchForCall = fetchImpl ?? ((globalThis.fetch as FetchLike | undefined) ?? undefined);
+  const envForCall = process.env as Record<string, string | undefined>;
+  // Every field resolves the same way: the caller's `callDeps` value
+  // first, the routed `config` (ctx.decisionModel / ctx.jobName)
+  // second, the module default last. Nothing is dropped silently —
+  // setting `model` in the wrong order discards a type-legal
+  // argument with no error and no log.
   return (req, callDeps = {}) =>
     callDecisions(req, {
       ...callDeps,
       fetch: callDeps.fetch ?? fetchForCall,
-      env: callDeps.env ?? (process.env as Record<string, string | undefined>),
-      model: config.model ?? DEFAULT_DECISION_MODEL,
-      sessionId: config.sessionId ?? null,
+      env: callDeps.env ?? envForCall,
+      model: callDeps.model ?? config.model ?? DEFAULT_DECISION_MODEL,
+      sessionId: callDeps.sessionId ?? config.sessionId ?? null,
     });
 }
 

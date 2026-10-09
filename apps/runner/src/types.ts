@@ -122,13 +122,16 @@ export type Ctx = {
   // run continues with whatever findings survived.
   metaReviewPasses?: number;
   validateEnabled?: boolean;
-  // BOOP-336: the Decisions API (Jev) module. `decisionsEnabled`
-  // is the module-wide brake (BOOP_DECISIONS_ENABLED=0); the
-  // per-decision switches and thresholds live in
-  // lib/decisions/policy.ts, which reads env directly so a new
-  // decision does not need a field here. `decisionModel` pins the
-  // model id; unset means the built-in default.
-  decisionsEnabled: boolean;
+  // BOOP-336: the Decisions API (Jev) module. `decisionModel`
+  // pins the model id; unset means the built-in default.
+  //
+  // There is deliberately no `decisionsEnabled` field here. The
+  // module-wide brake (BOOP_DECISIONS_ENABLED=0) and every
+  // per-decision switch are read from `Deps.env` by
+  // `isDecisionEnabled` in lib/decisions/policy.ts, at the seam
+  // where the gate fires. A second copy on Ctx would be a brake
+  // nobody pulls, and a new decision would need a field here to
+  // stay consistent with a gate that never read it.
   decisionModel?: string | null;
   reviewId?: string;
   // Narration augmentation: the narrate sub-stage injects the

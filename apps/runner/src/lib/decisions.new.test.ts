@@ -182,15 +182,15 @@ test("meaning drift is off by default so the polisher loop is unchanged", async 
   });
   const out = await judgePolishedDraft("before", "after", ctx(), deps);
   assert.equal(called, 0);
-  assert.equal(out.sameClaims, null);
+  assert.equal(out, null);
 });
 
-test("a failing meaning check returns sameClaims=false so the caller keeps the prior draft", async () => {
+test("a failing meaning check returns false so the caller keeps the prior draft", async () => {
   const deps = depsWith({
     env: { BOOP_DECISION_STE_MEANING: "1" },
     decide: async () => noulAnswer("meaning", 0.1),
   });
-  assert.equal((await judgePolishedDraft("a", "b", ctx(), deps)).sameClaims, false);
+  assert.equal(await judgePolishedDraft("a", "b", ctx(), deps), false);
 });
 
 test("a passing meaning check returns true", async () => {
@@ -198,7 +198,7 @@ test("a passing meaning check returns true", async () => {
     env: { BOOP_DECISION_STE_MEANING: "1" },
     decide: async () => noulAnswer("meaning", 0.95),
   });
-  assert.equal((await judgePolishedDraft("a", "b", ctx(), deps)).sameClaims, true);
+  assert.equal(await judgePolishedDraft("a", "b", ctx(), deps), true);
 });
 
 // --- 5. prior-findings credit --------------------------------------------
@@ -371,5 +371,5 @@ test("a throwing decision degrades to today's behaviour rather than failing the 
   assert.equal(await isBotBump(FINGERPRINT, ctx(), deps), null);
   const scan = await scanForSecrets([{ id: "A", expert: "e", body: "unchanged" }], ctx(), deps);
   assert.equal(scan.findings[0]!.body, "unchanged");
-  assert.equal((await judgePolishedDraft("a", "b", ctx(), deps)).sameClaims, null);
+  assert.equal(await judgePolishedDraft("a", "b", ctx(), deps), null);
 });
