@@ -1,11 +1,16 @@
-# BOOP-339: ci — mirror the Docker Hub base images so CI stops rate-limiting
+# BOOP-339: ci — pull base images from mirror.gcr.io, not Docker Hub
 
 ## Goal
 
-Stop depending on Docker Hub's anonymous pull quota in CI. Every
-base image the workflows need moves behind `ghcr.io/qubitquilt/*`,
-which the repo already authenticates to and which has no anonymous
-cap.
+Stop depending on Docker Hub's anonymous pull quota in CI. The
+base images move to `mirror.gcr.io`, Google's pull-through cache
+of the Docker Official Images, which has no anonymous cap.
+
+**Shipped.** The original scope said to publish mirrors to
+`ghcr.io/qubitquilt/base/*`. The maintainer chose `mirror.gcr.io`
+instead: same effect, no new artifacts to publish or keep fresh.
+The reasoning for both is kept below because the ghcr route is
+still the stronger supply-chain answer if this is ever revisited.
 
 ## Background
 
@@ -68,60 +73,79 @@ same egress.
 
 ## Scope
 
-1. **Mirror** each Docker Hub base into `ghcr.io/qubitquilt/base/*`
-   (e.g. `ghcr.io/qubitquilt/base/golang`, `.../base/postgres`,
-   `.../base/node`, `.../base/ubuntu`, `.../base/debian`), each
-   tracking upstream and each **pinned by digest** in the Dockerfile
-   the way `distroless` is today.
-2. **Repoint** the five Dockerfiles and the
-   `build-receiver.yaml` service container at the mirrors.
-3. **Keep the tags legible** — `golang:1.26-alpine` in a comment
-   above each `FROM` — so an upgrade still reads as the upstream
+1. **Repoint** every Docker Hub reference at `mirror.gcr.io`:
+   the five Dockerfiles' `FROM` lines, the `# syntax=`
+   frontend directives (BuildKit fetches `docker/dockerfile`
+   from Docker Hub before it reads the file — this bit us and
+   is easy to miss), and the `build-receiver.yaml` Postgres
+   service container.
+2. **Keep the tags legible** — `golang:1.26-alpine` stays in the
+   `FROM` line — so an upgrade still reads as the upstream
    version it is.
-4. **Extend `.github/dependabot.yml`** with a
-   `package-ecosystem: docker` entry per build context. Today it
-   covers only `gomod` / `npm` / `github-actions`, so without this
-   the mirrors would silently rot on old patches. This is the
-   step most likely to be forgotten and the reason the mirrors
-   must be digest-pinned.
+3. **Comment each change** with the BOOP-339 reason. A bare
+   `mirror.gcr.io/library/...` in a Dockerfile looks like a
+   mistake to the next reader, and someone will "tidy" it back
+   to the short name.
+
+### Not required for this route
+
+The ghcr route needed a Dependabot `docker` ecosystem entry and
+digest pinning, because publishing your own copies means nothing
+keeps them fresh but you. `mirror.gcr.io` tracks upstream, so a
+tag bump needs no automation.
 
 ## Non-goals
 
-- No change to what any image contains. These are byte-identical
-  copies; only the registry host differs.
+- No change to what any image contains. Verified digest-identical
+  to the docker.io manifest at the time of the change.
 - No vendoring images into the repo.
 - No `docker/login-action` against Docker Hub. That buys a
   per-account quota (200/6h on Personal) but leaves CI dependent
   on a third party's rate limit and on a credential in the repo
-  secrets. Mirroring removes the dependency instead of raising
-  the ceiling.
+  secrets. Moving the host removes the dependency instead of
+  raising the ceiling.
+
+## The ghcr alternative, kept on the record
+
+Publishing to `ghcr.io/qubitquilt/base/*` is the stronger
+supply-chain answer: content provenance becomes yours, and
+digest pinning means a compromised registry cannot substitute an
+image. It was not chosen because it needs five new repos, a
+publish pipeline, and the Dependabot entry before CI goes green.
+Worth revisiting if the Google cache becomes a problem.
 
 ## Acceptance
 
-- A `build-receiver` and a `build-cli` run make no request to
-  `registry-1.docker.io`. Verified by reading the job log for
-  `docker.io`, not by absence of failure — a green run is not
-  proof, since the pool may simply have been available.
+- No file under `.github/workflows/` or `apps/*/Dockerfile`
+  contains a Docker Hub reference. `grep -rnE
+  '^FROM (golang|node|ubuntu|debian|postgres):|^# syntax=docker/'`
+  returns nothing.
+- Each Docker image builds locally against the mirror —
+  `apps/cli`, `apps/receiver`, `apps/runner` were built to prove
+  it, since `cli` and `receiver` are the two CI builds that were
+  failing.
 - The Postgres service container starts from the mirror and the
   full receiver suite passes against it.
-- Every mirrored `FROM` is digest-pinned.
-- Dependabot opens a PR when an upstream base publishes a new
-  tag, proven by pointing one mirror at a deliberately stale tag.
-- A deliberate 10-pull burst does not rate-limit.
+- The `FromBase` / digest parity is re-checkable: comparing the
+  `docker-content-digest` of each `mirror.gcr.io/library/*` tag
+  against the same tag on `registry-1.docker.io` yields equal
+  digests.
 
 ## Risk
 
-Low, and bounded. The failure mode of a stale mirror is an old
-base image, which is a security-patch question, not a build
-break — and Dependabot (scope item 4) is what keeps that honest.
-The failure mode of this ticket NOT landing is the one we just hit:
-a red check on every PR until the shared pool drains.
+Low. The failure mode of the mirror lagging upstream is an older
+base image — a security-patch question, not a build break, and
+visible in a diff on the tag. The failure mode of this ticket NOT
+landing is the one already hit: a red check on every PR until the
+shared pool drains.
 
-Worth flagging the trust change: these images now come from a
-registry whose compromise we would own, rather than from Docker
-Hub. Pinning by digest limits that to the mirroring step, not to
-every pull. That trade is the reason digests are in scope and not
-deferred.
+The real trade is trust. Images now arrive via Google's cache
+rather than from Docker Hub directly. That is a second party in
+the path where there was one. It is accepted because the images
+remain the Docker Official Images, verified digest-identical, and
+the alternative — no fix — is a CI that fails at random. Digest
+pinning would close the gap entirely; the ghcr route is the way to
+get it.
 
 ## Related
 

@@ -32,8 +32,19 @@ jobs:
       # Postgres major version production uses. Each test
       # gets its own schema (storetest package); the suite
       # serializes schema creation and is -race clean.
+      #
+      # BOOP-339: served from Google's Docker Hub pull-through
+      # cache, not docker.io. Anonymous Docker Hub pulls are
+      # capped at 100 per 6h per IP, GitHub-hosted runners are
+      # NAT'd behind a shared egress, and this job died on
+      # `toomanyrequests` before running a single test. The tag
+      # tracks upstream exactly — verified digest-identical to
+      # the docker.io manifest — so this changes the host, not
+      # the image. GitHub does exempt Actions runners from the
+      # limit, but the exemption leaks (docker/hub-feedback#2414)
+      # and does not cover service-container pulls.
       postgres:
-        image: postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine
         env:
           POSTGRES_USER: boop
           POSTGRES_PASSWORD: boop
