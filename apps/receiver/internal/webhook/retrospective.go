@@ -132,6 +132,14 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 	if h.store == nil {
 		return 0, nil
 	}
+	// Default to the real Job submit. Tests inject a builder instead, which
+	// is why this is a field rather than a direct call.
+	if deps.BuildJob == nil && h.kube != nil {
+		vars := h.retroTemplateVars()
+		deps.BuildJob = func(c store.RetroCandidate, seed string) error {
+			return h.submitRetrospectiveJob(ctx, vars, c, seed)
+		}
+	}
 	// The window is derived from the current time, not stored separately:
 	// BOOP-343's table IS the history, and a separate window table is not
 	// needed until the quotas have to adapt.
@@ -280,5 +288,23 @@ func (h *Handler) recordDispatchAudit(
 		Details:  string(details),
 	}); err != nil {
 		h.logger.Warn("retrospective: record audit", "err", err)
+	}
+}
+
+// retroTemplateVars builds the receiver-level knobs the retro Job needs.
+// A retrospective has no PR, so the PR-shaped fields stay empty — the
+// builder reads only Image, RunnerImage, DashboardURL, JobTokenSecret and
+// OpenRouterModel.
+func (h *Handler) retroTemplateVars() templateVars {
+	return templateVars{
+		Image: h.cfg.JobImage,
+		// The in-cluster receiver Service URL, matching the literal the
+		// review path (handler.go) and the rerun path (rerun.go) already
+		// use. BOOP_DASHBOARD_URL is deliberately in-cluster only; the
+		// operator-facing link is BOOP_RUN_URL, which a retro Job has no
+		// use for.
+		DashboardURL:    "http://boop-receiver.dev-tools.svc.cluster.local:8080",
+		JobTokenSecret:  h.cfg.JobTokenSecret,
+		OpenRouterModel: h.cfg.OpenRouterModel,
 	}
 }
