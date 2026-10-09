@@ -184,7 +184,54 @@ export async function postFindings(
       rationale: f.body || "",
       posted: !f.rejected_reason,
       rejected_reason: f.rejected_reason,
+      // BOOP-341: the machine-readable death stage. The receiver also
+      // derives it from the reason prefix, so this is belt-and-braces —
+      // sending it means the column is right even if a reason string ever
+      // gains a new prefix.
+      reject_stage: f.reject_stage,
     })),
+  });
+  await postWithRetry(url, body, ctx.dashboardToken, deps);
+}
+
+// postPriorFindings (BOOP-341) ships the classifier's verdict so a
+// retrospective can answer "did the author act on what Boop flagged?".
+//
+// Until this existed the classification reached prior-findings.json in the
+// local bundle ONLY, so the signal was invisible in production — it
+// reached the narrator's comment and the checklist row, and then died.
+//
+// Fire-and-forget by construction (postWithRetry swallows its own errors and
+// this never throws): a missing endpoint or an unreachable receiver must
+// degrade to a log line, never fail a review that already happened.
+//
+// The endpoint is the UNDERSCORED prior_findings. The hyphenated
+// prior-findings is the read that seeds this classification.
+export async function postPriorFindings(
+  findings: import("./prior_findings.ts").PriorFinding[],
+  summary: import("./prior_findings.ts").PriorFindingsSummary | null,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<void> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (!Array.isArray(findings) || findings.length === 0) return;
+  const url = runUrl(ctx, "prior_findings");
+  const body = JSON.stringify({
+    findings: findings.map((f) => ({
+      finding_id: f.id,
+      status: f.status,
+      rationale: f.rationale,
+    })),
+    ...(summary
+      ? {
+          summary: {
+            total: summary.total,
+            fixed: summary.fixed,
+            still_open: summary.stillOpen,
+            not_verifiable: summary.notVerifiable,
+          },
+        }
+      : {}),
   });
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }

@@ -38,7 +38,12 @@ type Finding struct {
 	Posted          bool      `json:"posted"`
 	PostedCommentID *int64    `json:"posted_comment_id,omitempty"`
 	RejectedReason  *string   `json:"rejected_reason,omitempty"`
-	RecordedAt      time.Time `json:"recorded_at"`
+	// BOOP-341. The machine-readable death stage. Set by the runner when it
+	// knows, and derived from the rejected_reason prefix when it does not —
+	// see RejectStageFromReason. Empty means the reason was unrecognised,
+	// which is reported as NULL rather than guessed.
+	RejectStage    *string   `json:"reject_stage,omitempty"`
+	RecordedAt     time.Time `json:"recorded_at"`
 }
 
 // ReplaceFindings atomically replaces the per-run rows in
@@ -68,8 +73,8 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 		INSERT INTO findings (
 			id, run_id, lens, severity,
 			path, line, headline, rationale,
-			posted, posted_comment_id, rejected_reason, recorded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			posted, posted_comment_id, rejected_reason, reject_stage, recorded_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT(run_id, id) DO UPDATE SET
 			lens = excluded.lens,
 			severity = excluded.severity,
@@ -80,6 +85,7 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			posted = excluded.posted,
 			posted_comment_id = excluded.posted_comment_id,
 			rejected_reason = excluded.rejected_reason,
+			reject_stage = excluded.reject_stage,
 			recorded_at = excluded.recorded_at
 	`)
 	if err != nil {
@@ -91,12 +97,22 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 		if r.ID == "" {
 			return fmt.Errorf("store: insert finding: empty id")
 		}
+		// BOOP-341: the runner's explicit reject_stage wins; otherwise
+		// derive it from the reason prefix so a Job predating the field
+		// still populates the column.
+		rejectStage := r.RejectStage
+		if (rejectStage == nil || *rejectStage == "") && r.RejectedReason != nil {
+			if derived := RejectStageFromReason(*r.RejectedReason); derived != "" {
+				derivedStage := derived
+				rejectStage = &derivedStage
+			}
+		}
 		if _, err := stmt.ExecContext(ctx,
 			r.ID, runID, nullString(r.Lens), nullString(r.Severity),
 			nullStringPtr(r.Path), nullIntPtr(r.Line),
 			nullString(r.Headline), nullString(r.Rationale),
 			boolToInt(r.Posted), nullInt64Ptr(r.PostedCommentID),
-			nullStringPtr(r.RejectedReason), now,
+			nullStringPtr(r.RejectedReason), nullStringPtr(rejectStage), now,
 		); err != nil {
 			return fmt.Errorf("store: insert finding %s/%s: %w", runID, r.ID, err)
 		}
@@ -115,7 +131,7 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT pk, id, run_id, lens, severity,
 			path, line, headline, rationale,
-			posted, posted_comment_id, rejected_reason, recorded_at
+			posted, posted_comment_id, rejected_reason, reject_stage, recorded_at
 		FROM findings
 		WHERE run_id = $1
 		ORDER BY posted DESC,
@@ -141,15 +157,17 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 			posted int
 			cmtID  sql.NullInt64
 			reason sql.NullString
+			stage  sql.NullString
 			recAt  string
 		)
 		if err := rows.Scan(
 			&f.PK, &f.ID, &f.RunID, &f.Lens, &f.Severity,
 			&path, &line, &f.Headline, &f.Rationale,
-			&posted, &cmtID, &reason, &recAt,
+			&posted, &cmtID, &reason, &stage, &recAt,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan finding: %w", err)
 		}
+		f.RejectStage = nullStringFrom(stage)
 		if path.Valid {
 			f.Path = &path.String
 		}
@@ -194,7 +212,7 @@ func (s *Store) PriorFindingsForPR(
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT f.pk, f.id, f.run_id, f.lens, f.severity,
 			f.path, f.line, f.headline, f.rationale,
-			f.posted, f.posted_comment_id, f.rejected_reason, f.recorded_at
+			f.posted, f.posted_comment_id, f.rejected_reason, f.reject_stage, f.recorded_at
 		FROM findings f
 		JOIN runs r ON r.id = f.run_id
 		WHERE r.owner = $1 AND r.repo = $2 AND r.pr_number = $3
@@ -215,15 +233,17 @@ func (s *Store) PriorFindingsForPR(
 			posted int
 			cmtID  sql.NullInt64
 			reason sql.NullString
+			stage  sql.NullString
 			recAt  string
 		)
 		if err := rows.Scan(
 			&f.PK, &f.ID, &f.RunID, &f.Lens, &f.Severity,
 			&path, &line, &f.Headline, &f.Rationale,
-			&posted, &cmtID, &reason, &recAt,
+			&posted, &cmtID, &reason, &stage, &recAt,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan prior finding: %w", err)
 		}
+		f.RejectStage = nullStringFrom(stage)
 		if path.Valid {
 			f.Path = &path.String
 		}
@@ -317,4 +337,16 @@ func nullIntPtr(i *int) any {
 		return nil
 	}
 	return int64(*i)
+}
+
+// nullStringFrom is the scan-side inverse: a NULL column becomes a nil
+// pointer rather than a pointer to "". Every nullable TEXT column in the
+// store scans through it so the distinction between "absent" and "empty"
+// survives the round trip.
+func nullStringFrom(ns sql.NullString) *string {
+	if !ns.Valid {
+		return nil
+	}
+	v := ns.String
+	return &v
 }

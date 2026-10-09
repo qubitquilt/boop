@@ -464,9 +464,19 @@ export function applyVerdicts(
       continue;
     }
     if (v.verdict === "rejected") {
+      // BOOP-341: the mechanical pass and the LLM challenge pass both
+      // reject, and a retrospective needs to tell them apart — a path
+      // outside the diff is a different defect from a weak finding.
+      const mechanical = v.reason === "path not in diff";
       rejected.push({
         ...f,
-        rejected_reason: `validator: ${v.reason || "rejected by challenge pass"}`,
+        // The mechanical pass's own reason string is kept unprefixed; only
+        // an LLM rejection gets the "validator: " prefix, so the store's
+        // prefix map can tell the two apart.
+        rejected_reason: mechanical
+          ? "path not in diff"
+          : `validator: ${v.reason || "rejected by challenge pass"}`,
+        reject_stage: mechanical ? "validator.not_in_diff" : "validator.rejected",
       });
       continue;
     }

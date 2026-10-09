@@ -688,6 +688,17 @@ export type GateResult =
 
 // --- Finding + Review ---------------------------------------------------
 
+// BOOP-341: the five places a finding can die. These mirror the store's
+// RejectStageFromReason map, which is the fallback for a runner predating
+// the field — the two must stay in step, and a test asserts the strings
+// match.
+export type RetroRejectStage =
+  | "kill_filter.no_anchor"
+  | "kill_filter.too_short"
+  | "validator.rejected"
+  | "validator.not_in_diff"
+  | "repag.re_gate";
+
 export type Finding = {
   id: string;
   expert: string;
@@ -699,6 +710,12 @@ export type Finding = {
   // Set by the kill filter on rejected candidates.
   // Posted findings never carry a rejected_reason.
   rejected_reason?: string;
+  // BOOP-341: the machine-readable reason the finding died, stamped
+  // alongside `rejected_reason` at the point of death. `rejected_reason`
+  // stays the human-readable detail a retrospective quotes verbatim;
+  // this is the join key it aggregates on, because `posted=false` alone
+  // conflates kill-filter, validator, and re-gate deaths.
+  reject_stage?: RetroRejectStage;
   // BOOP-316: the challenge pass's one-sentence rationale for a
   // confirmed (or revised) finding, stamped by applyVerdicts when
   // the validator supplied a reason of its own. Absent when the

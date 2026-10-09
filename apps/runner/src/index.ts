@@ -60,6 +60,7 @@ import {
   postLensTelemetry,
   postOrchestratorLensRows,
   postFindings,
+  postPriorFindings,
   startHeartbeat,
 } from "./lib/dashboard.ts";
 import { createRtkAdapter } from "./lib/rtk.ts";
@@ -598,6 +599,21 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
   const allFindings = findings.concat(rejected);
   if (allFindings.length > 0) {
     await postFindings(allFindings, ctx, {
+      log: deps.log,
+      errlog: deps.errlog,
+      fetchImpl: deps.fetchImpl,
+    });
+  }
+  // BOOP-341: the prior-findings classification. Posted here, beside the
+  // findings batch, because it is the other half of the same question —
+  // not here because of where the sub-stage ran, which is three stages
+  // earlier and would have to be duplicated across its three exit paths.
+  //
+  // Fire-and-forget: postPriorFindings never throws, so an unreachable
+  // receiver cannot fail a review that has already been posted.
+  const priorFindings = state.priorFindings || [];
+  if (priorFindings.length > 0) {
+    await postPriorFindings(priorFindings, state.priorFindingsSummary ?? null, ctx, {
       log: deps.log,
       errlog: deps.errlog,
       fetchImpl: deps.fetchImpl,

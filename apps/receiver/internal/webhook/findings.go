@@ -44,6 +44,10 @@ type findingRequestItem struct {
 	Posted          bool    `json:"posted"`
 	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
 	RejectedReason  *string `json:"rejected_reason,omitempty"`
+	// BOOP-341. Optional on the wire: a runner predating the field sends
+	// only rejected_reason and the store derives the stage from its prefix
+	// (store.RejectStageFromReason). Absent means "the runner did not say".
+	RejectStage *string `json:"reject_stage,omitempty"`
 }
 
 // RecordFindings handles POST /api/runs/:id/findings.
@@ -93,6 +97,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			Posted:          f.Posted,
 			PostedCommentID: f.PostedCommentID,
 			RejectedReason:  f.RejectedReason,
+			RejectStage:     f.RejectStage,
 		})
 	}
 	if err := h.store.ReplaceFindings(r.Context(), id, rows); err != nil {

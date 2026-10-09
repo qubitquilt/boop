@@ -751,6 +751,26 @@ func main() {
 	mux.HandleFunc("POST /api/runs/{id}/findings", h.RecordFindings)
 	mux.HandleFunc("GET /api/runs/{id}/findings", enforceJSONAccept(h.ListFindings))
 	mux.HandleFunc("GET /api/runs/{id}/prior-findings", enforceJSONAccept(h.PriorFindings))
+	// BOOP-341: the CLASSIFICATION of that prior set (fixed /
+	// still-open / not-verifiable), which the runner computes
+	// mechanically and previously discarded.
+	//
+	// READ THE UNDERSCORE. The two paths are one character apart and
+	// mean opposite halves of the feature:
+	//
+	//   /prior-findings   (hyphen)   READ  — the prior run's findings,
+	//                                  for the runner to classify. The
+	//                                  runner's prior_findings.ts fetches
+	//                                  exactly this.
+	//   /prior_findings   (underscore) WRITE — the classification the
+	//                                  runner computed, plus the read side
+	//                                  for retrospectives.
+	//
+	// Go's ServeMux treats them as distinct patterns, so this is a
+	// readability trap rather than a routing bug: do not "normalise" one
+	// to the other.
+	mux.HandleFunc("POST /api/runs/{id}/prior_findings", h.PriorFindingsPost)
+	mux.HandleFunc("GET /api/runs/{id}/prior_findings", enforceJSONAccept(h.PriorFindingsGet))
 	mux.HandleFunc("POST /api/runs/{id}/reactions", h.RecordReaction)
 	mux.HandleFunc("GET /api/runs/{id}/reactions", enforceJSONAccept(h.ReactionsForRun))
 	mux.HandleFunc("POST /api/runs/{id}/bot_findings", h.RecordBotFinding)
