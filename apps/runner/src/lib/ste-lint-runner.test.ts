@@ -593,8 +593,18 @@ test("runSteLint publishes the input review unchanged on full-budget abort, even
 // `hasSameClaims` is unit-tested in decisions.new.test.ts. What
 // only this file can pin is what runSteLint DOES with each arm,
 // because the guard that consumes the verdict is here and nowhere
-// else. A negation restored at this guard — `if (!meaning)` — would
-// make every case below fail, which is the point.
+// else — and what it hands the decision, which only the `decide`
+// stub can see.
+//
+// What each mutation costs, so these names claim no more than
+// they pin:
+//   - `if (meaning === "drifted")` → `if (!meaning)`: with three
+//     non-empty strings `!meaning` is false everywhere, so the
+//     drifted case fails and the three accept cases still pass.
+//   - the union → `boolean | null`: all three no-answer cases
+//     discard, so the switch-off and throwing cases fail.
+//   - swapping `hasSameClaims(prior, candidate)`'s arguments, or
+//     dropping one: the drift case fails on its observed state.
 
 /** A polisher reply that fixes DIRTY_REVIEW's contraction. */
 const IMPROVING_REPLY =
@@ -609,16 +619,26 @@ const IMPROVING_REPLY =
   "high\n" +
   "=== END ===";
 
+/**
+ * A deps bag whose meaning decision answers `noul`, recording the
+ * state it was handed so a test can pin what the call site passed.
+ */
 function meaningDeps(noul: number) {
-  return fakeDeps({
+  const seen: Array<{ before?: string; after?: string }> = [];
+  const deps = fakeDeps({
     env: { OPENROUTER_API_KEY: "fake", BOOP_DECISION_STE_MEANING: "1" },
     callOpenRouter: callOpenRouterReturning([IMPROVING_REPLY]),
-    decide: async () => ({
-      answers: { meaning: { type: "noul" as const, noul } },
-      model: "m",
-      usage: { input_tokens: 1, output_tokens: 1 },
-    }),
+    decide: async (req: { state?: unknown }) => {
+      const state = (req.state ?? {}) as { before?: string; after?: string };
+      seen.push({ before: state.before, after: state.after });
+      return {
+        answers: { meaning: { type: "noul" as const, noul } },
+        model: "m",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    },
   });
+  return { deps, seen };
 }
 
 test("runSteLint keeps the prior draft when the meaning check reports drift", async () => {
@@ -626,47 +646,79 @@ test("runSteLint keeps the prior draft when the meaning check reports drift", as
   // otherwise reach the threshold is discarded because the model
   // said it dropped a claim.
   const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
-  const result = await runSteLint(DIRTY_REVIEW, ctx, meaningDeps(0.1));
+  const { deps, seen } = meaningDeps(0.1);
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
   assert.equal(
     result.review.summary,
     DIRTY_REVIEW.summary,
     "a drifting rewrite must not replace the prior draft",
   );
   assert.ok(result.finalDrift > 0, "the discarded rewrite must not lower the drift");
+  // What the decision was handed. A swapped pair would make it
+  // compare the candidate against itself, which no canned answer
+  // can detect on its own.
+  assert.deepEqual(
+    seen[0],
+    { before: DIRTY_REVIEW.summary, after: parseReviewOutput(IMPROVING_REPLY).summary },
+    "the guard must ask about the prior draft against the candidate",
+  );
+  // Meaning drift reuses parseFailed, so it counts against the
+  // consecutive-failure stop. A guard that dropped the flag would
+  // still keep the draft but would spend more iterations proving
+  // it, which is the behaviour this pins.
+  assert.equal(result.telemetry[0]?.parseFailed, true, "drift is a failed iteration");
+  assert.equal(result.iterations, 2, "one drift plus one unparseable reply stops the loop");
+  assert.ok(
+    result.telemetry.every((it) => it.parseFailed),
+    "no iteration in a drift run reports a clean draft",
+  );
 });
 
 test("runSteLint accepts an improving rewrite when the meaning check confirms it", async () => {
   // Counterpart: the same reply the drift case rejects, so a
   // guard that always discarded would fail here.
   const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
-  const result = await runSteLint(DIRTY_REVIEW, ctx, meaningDeps(0.95));
+  const { deps, seen } = meaningDeps(0.95);
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
   assert.equal(result.finalDrift, 0);
   assert.ok(result.review.summary.includes("It is a small fix"));
+  assert.equal(seen[0]?.before, DIRTY_REVIEW.summary);
+  assert.ok(
+    (seen[0]?.after ?? "").includes("It is a small fix"),
+    "the candidate is the polisher's rewrite, not the prior draft",
+  );
+  assert.equal(
+    result.telemetry[0]?.parseFailed,
+    false,
+    "a confirmed rewrite is a clean iteration",
+  );
 });
 
 test("runSteLint accepts an improving rewrite when the meaning decision is off", async () => {
-  // The "unknown" arm. hasSameClaims returns it, and the guard
-  // compares against "drifted", so a decision that never ran
-  // cannot discard a draft the model said nothing about. Under
-  // `boolean | null` with `if (!verdict)` this case discarded.
+  // The "unknown" arm from a disabled switch. `ask()` swallows a
+  // throw into the same verdict, so the counter is what tells the
+  // two apart: this one must issue no request at all.
   const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
+  let called = 0;
   const deps = fakeDeps({
-    // No BOOP_DECISION_STE_MEANING: the switch is off, so the
-    // decision issues no request and no verdict exists.
+    // No BOOP_DECISION_STE_MEANING: the switch is off.
     env: { OPENROUTER_API_KEY: "fake" },
     callOpenRouter: callOpenRouterReturning([IMPROVING_REPLY]),
     decide: async () => {
-      throw new Error("the meaning decision must not run when its switch is off");
+      called += 1;
+      throw new Error("unreachable: a disabled decision must not be called");
     },
   });
   const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  assert.equal(called, 0, "a disabled decision issues no request");
   assert.equal(result.finalDrift, 0);
   assert.ok(result.review.summary.includes("It is a small fix"));
 });
 
 test("runSteLint accepts an improving rewrite when the meaning decision throws", async () => {
-  // The third no-answer path: an open breaker or a transport
-  // failure. Same contract as a disabled switch.
+  // The other no-answer path: an open breaker or a transport
+  // failure. Same contract as a disabled switch, reached through
+  // ask()'s catch rather than its gate.
   const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
   const deps = fakeDeps({
     env: { OPENROUTER_API_KEY: "fake", BOOP_DECISION_STE_MEANING: "1" },

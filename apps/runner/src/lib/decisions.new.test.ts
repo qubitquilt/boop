@@ -203,7 +203,7 @@ test("a cleared meaning check returns 'same'", async () => {
   assert.equal(await hasSameClaims("a", "b", ctx(), deps), "same");
 });
 
-test("the disabled, throwing, and below-threshold paths all return 'unknown'", async () => {
+test("the disabled, throwing, and wrong-primitive paths all return 'unknown'", async () => {
   // Three routes to the no-answer arm, asserted by value rather
   // than by truthiness: `assert.ok("same")` also passes, so a
   // truthy check pins nothing. The guard that consumes this arm
