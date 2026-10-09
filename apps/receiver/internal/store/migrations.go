@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 24
+const currentSchemaVersion = 27
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -792,6 +792,33 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 24: %w", err)
 		}
 		v = 24
+	}
+	// v25–v27 (BOOP-343): the retrospective tables. retrospectives is the unit
+	// of dispatch (one row per analysed run), retrospective_observations is
+	// what the analyzer produced, and retro_themes is the rollup that turns
+	// 41 prose reports into one countable claim.
+	//
+	// All three carry CHECK constraints on their closed vocabularies. They
+	// are the schema's only defence against a bad stratum or severity
+	// silently poisoning the rollup, which is why they live here rather
+	// than only in Go.
+	if v < 25 {
+		if err := applyBlock(ctx, db, 25, "migrateV25", migrateV25); err != nil {
+			return fmt.Errorf("migration 25: %w", err)
+		}
+		v = 25
+	}
+	if v < 26 {
+		if err := applyBlock(ctx, db, 26, "migrateV26", migrateV26); err != nil {
+			return fmt.Errorf("migration 26: %w", err)
+		}
+		v = 26
+	}
+	if v < 27 {
+		if err := applyBlock(ctx, db, 27, "migrateV27", migrateV27); err != nil {
+			return fmt.Errorf("migration 27: %w", err)
+		}
+		v = 27
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1913,5 +1940,120 @@ func migrateV24(ctx context.Context, tx *sql.Tx) error {
 	m.addColumn("findings", "validator_reason", "TEXT")
 	m.addColumn("findings", "validator_verdict",
 		`TEXT CHECK (validator_verdict IS NULL OR validator_verdict = '' OR validator_verdict IN ('confirmed','rejected','revised','unavailable'))`)
+	return m.migrationError()
+}
+
+// migrateV25 (BOOP-343) creates `retrospectives` — one row per analysed run.
+//
+// UNIQUE (run_id) is load-bearing in two places. It makes a re-analysis an
+// update rather than a second row, and it is the arbiter when two samplers
+// pick the same run concurrently: the loser learns it lost from the conflict
+// rather than from a second query.
+func migrateV25(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v25")
+	m.createTable(`CREATE TABLE IF NOT EXISTS retrospectives (
+		id                TEXT PRIMARY KEY,
+		run_id            TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+		tenant_id         TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+		stratum           TEXT NOT NULL CHECK (stratum IN
+		                      ('baseline','negative_reaction','low_feedback',
+		                       'prior_still_open','run_failed')),
+		window_seed       TEXT NOT NULL,
+		status            TEXT NOT NULL DEFAULT 'pending'
+		                  CHECK (status IN ('pending','running','succeeded','failed','skipped')),
+		error             TEXT,
+		-- Snapshotted from the reviewed run at dispatch time, not joined
+		-- live: the run row is pruned at 365d, and an aggregate query must
+		-- not change its answer under a retention sweep.
+		reviewed_owner    TEXT NOT NULL,
+		reviewed_repo     TEXT NOT NULL,
+		reviewed_pr       BIGINT NOT NULL,
+		reviewed_sha      TEXT NOT NULL,
+		-- Effectiveness counters, promoted to columns so the admin rollup
+		-- sorts and filters without opening JSONB.
+		findings_total    BIGINT NOT NULL DEFAULT 0,
+		true_positives    BIGINT NOT NULL DEFAULT 0,
+		false_positives   BIGINT NOT NULL DEFAULT 0,
+		severity_mismatch BIGINT NOT NULL DEFAULT 0,
+		observations_count BIGINT NOT NULL DEFAULT 0,
+		-- The retrospective's own cost, never the reviewed run's.
+		retro_cost_usd    DOUBLE PRECISION NOT NULL DEFAULT 0,
+		retro_input_tokens  BIGINT NOT NULL DEFAULT 0,
+		retro_output_tokens BIGINT NOT NULL DEFAULT 0,
+		retro_duration_ms BIGINT,
+		model             TEXT,
+		started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		ended_at   TIMESTAMPTZ,
+		UNIQUE (run_id)
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_run ON retrospectives(run_id)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_stratum ON retrospectives(stratum, status)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_window ON retrospectives(window_seed)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_tenant ON retrospectives(tenant_id, started_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV26 (BOOP-343) creates `retrospective_observations`.
+//
+// `evidence` is JSONB because it is an array of strings the analyzer
+// appends to. No GIN index: nothing queries inside the array, and an unused
+// GIN index is write cost on every observation.
+//
+// `signature` is deliberately free-text with no CHECK. BOOP-340's exit
+// criterion that ≤15 distinct signatures appear across a corpus is a
+// rubric-tuning signal, not a schema constraint — a closed enum would make
+// a genuinely new observation mode a migration.
+func migrateV26(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v26")
+	m.createTable(`CREATE TABLE IF NOT EXISTS retrospective_observations (
+		id               BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+		retrospective_id TEXT NOT NULL REFERENCES retrospectives(id) ON DELETE CASCADE,
+		run_id           TEXT NOT NULL,
+		subsystem        TEXT NOT NULL CHECK (subsystem IN
+		                 ('kill_filter','validate','narrate','experts','classify',
+		                  'prompts','skills','artifacts','ste_lint','scheduling')),
+		signature        TEXT NOT NULL,
+		severity         TEXT NOT NULL CHECK (severity IN ('low','medium','high')),
+		claim            TEXT NOT NULL,
+		evidence         JSONB NOT NULL DEFAULT '[]'::jsonb,
+		suggested_change TEXT NOT NULL,
+		finding_id       TEXT,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_ro_retro ON retrospective_observations(retrospective_id)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_ro_signature ON retrospective_observations(signature)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_ro_subsystem ON retrospective_observations(subsystem)`)
+	return m.migrationError()
+}
+
+// migrateV27 (BOOP-343) creates `retro_themes`, the rollup.
+//
+// PRIMARY KEY (signature, subsystem) rather than signature alone: two
+// subsystems can legitimately reach the same conclusion ("no evidence" in
+// the kill filter and "no evidence" in the validator are different fixes),
+// and collapsing them loses the routing information that is the point of
+// tagging.
+func migrateV27(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v27")
+	m.createTable(`CREATE TABLE IF NOT EXISTS retro_themes (
+		signature  TEXT NOT NULL,
+		subsystem  TEXT NOT NULL,
+		first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+		occurrences   BIGINT NOT NULL DEFAULT 1,
+		distinct_runs BIGINT NOT NULL DEFAULT 1,
+		runs_high     BIGINT NOT NULL DEFAULT 0,
+		runs_medium   BIGINT NOT NULL DEFAULT 0,
+		runs_low      BIGINT NOT NULL DEFAULT 0,
+		-- Both severity samples are retained: the low one is often the more
+		-- precise reading of the same pattern.
+		sample_change_low  TEXT,
+		sample_change_high TEXT,
+		sample_claim       TEXT,
+		sample_run_id      TEXT,
+		PRIMARY KEY (signature, subsystem)
+	)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retro_themes_count ON retro_themes(occurrences DESC)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retro_themes_subsystem ON retro_themes(subsystem, occurrences DESC)`)
 	return m.migrationError()
 }
