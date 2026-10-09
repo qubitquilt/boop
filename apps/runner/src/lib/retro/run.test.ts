@@ -1,4 +1,4 @@
-// BOOP-346: the retro mode.
+// BOOP-352: the retro mode.
 //
 // The tests that matter are the partial-failure ones. The mode's contract is
 // deliberately asymmetric — a failed FETCH skips, a failed ANALYSIS fails —

@@ -246,9 +246,9 @@ later tickets depend on earlier ones.
   the rename), PRs feed with per-row on-demand "Review now"
   (429/409 ack surfaces as status text + run link), and
   billing pages (285).
-- **Landed (unverified rubric):** BOOP-340 → 350 (`f426c63` …), the
+- **Landed (unverified rubric):** BOOP-346 → 356 (`f426c63` …), the
   self-improving retrospective wave. All eleven tickets are implemented,
-  typechecked and tested. **The rubric itself is unvalidated**: BOOP-340's
+  typechecked and tested. **The rubric itself is unvalidated**: BOOP-346's
   exit criterion requires measuring evidence-citation rate, scope
   violations and per-retro cost against a real corpus, and that was not
   run (no `OPENROUTER_API_KEY`, no `~/.boop/reviews/` bundles in the
@@ -399,20 +399,20 @@ BOOP-342  runner: classify via the Decisions API — drops parseClassifyReply + 
 BOOP-343  runner: validator verdicts via the Decisions API — one typed question per finding, prose reasons become probabilities
 BOOP-344  runner: typed decisions behind prose stages — narrator confidence, severity backstop, unparsed-finding catch, kill-filter borderline
 BOOP-345  runner: six new decisions (complexity→tier, bot-bump gate, secret guardrail, STE meaning drift, prior-findings credit, summary attribution), all default-off
-BOOP-340  runner: offline harness + rubric for the retrospective analyzer
-BOOP-341  runner+store: persist the prior-findings classification
-BOOP-342  store+runner: persist the validator's per-finding reason
-BOOP-343  store: retrospective schema (retrospectives, observations, themes)
-BOOP-344  receiver: deterministic stratified retrospective sampler
-BOOP-345  receiver: retrospective K8s Job builder
-BOOP-346  runner: BOOP_RETRO_MODE=1 entry point
-BOOP-347  store+receiver: accept retrospective results
-BOOP-348  api+receiver+web-admin+cli: retrospective admin surface
-BOOP-349  k8s: mount the retrospective rubric into the Job
-BOOP-350  receiver: retrospective rollout, spend caps, ops runbook
+BOOP-346  runner: offline harness + rubric for the retrospective analyzer
+BOOP-347  runner+store: persist the prior-findings classification
+BOOP-348  store+runner: persist the validator's per-finding reason
+BOOP-349  store: retrospective schema (retrospectives, observations, themes)
+BOOP-350  receiver: deterministic stratified retrospective sampler
+BOOP-351  receiver: retrospective K8s Job builder
+BOOP-352  runner: BOOP_RETRO_MODE=1 entry point
+BOOP-353  store+receiver: accept retrospective results
+BOOP-354  api+receiver+web-admin+cli: retrospective admin surface
+BOOP-355  k8s: mount the retrospective rubric into the Job
+BOOP-356  receiver: retrospective rollout, spend caps, ops runbook
 ```
 
-### Self-improving retrospective wave (BOOP-340 → BOOP-350)
+### Self-improving retrospective wave (BOOP-346 → BOOP-356)
 
 Turns the manual process behind `docs/retros/` into a
 background loop: a deterministic stratified sampler picks
@@ -425,31 +425,31 @@ rather than a prompt line.
 
 Ordering is deliberate in three places:
 
-- **340 lands first and alone.** It is the rubric, and the
+- **346 lands first and alone.** It is the rubric, and the
   rubric is the product. Its exit criterion — ≥80% of
   observations carrying a concrete evidence pointer, zero
   proposing a change to the reviewed repo, cost measured
   and recorded — is the gate for whether the rest is worth
   building. No migration, no Job, no sampler.
-- **341 + 342 before 343.** The prior-findings classification
+- **347 + 348 before 349.** The prior-findings classification
   and `validatorReason` are the two effectiveness signals
   that exist in code and die before reaching disk. A
   retrospective without them can judge the pipeline and not
   the review.
-- **344 lands last and disabled.** `RETRO_SAMPLER_INTERVAL=0`
+- **350 lands last and disabled.** `RETRO_SAMPLER_INTERVAL=0`
   is a no-op, so the tables and the write path can sit in
-  production with no producer. BOOP-350 carries the rollout
+  production with no producer. BOOP-356 carries the rollout
   order and the spend cap.
 
 The 60/15/10/5/10 quota is the load-bearing design choice.
 Only the `baseline` stratum supports a platform-wide claim;
 `run_failed` runs are 5% of the sample and 100% failures.
-BOOP-348 makes the admin API 400 rather than serve an
+BOOP-354 makes the admin API 400 rather than serve an
 unweighted aggregate, and `population_claim_supported` is
 true only for `baseline`.
 
 **The rubric is unvalidated.** All eleven tickets are implemented and
-tested, but BOOP-340's exit criterion — ≥80% of observations carrying a
+tested, but BOOP-346's exit criterion — ≥80% of observations carrying a
 concrete evidence pointer, zero proposing a change to the reviewed repo,
 and cost measured and recorded — was never run, because the implementing
 environment had no `OPENROUTER_API_KEY` and no `~/.boop/reviews/` corpus.
@@ -461,17 +461,17 @@ bun run retro:offline --repo higharc/product --out /tmp/obs.json
 bun run retro:offline --rubric-only --out /tmp/obs.json   # exits non-zero on failure
 ```
 
-Until that runs, treat BOOP-341 → 350 as built against an unvalidated
+Until that runs, treat BOOP-347 → 356 as built against an unvalidated
 analyzer, and do not widen the sampler allowlist past the dogfood repo.
 Two of the gate's checks are also explicitly *not* the mechanism: the
 rubric text is, and a prose-scoped observation ("describe the change
 rather than the diff") passes every mechanical check — a fact asserted by
-a test in both BOOP-340 and BOOP-350 so nobody mistakes the gate for it.
+a test in both BOOP-346 and BOOP-356 so nobody mistakes the gate for it.
 
-**BOOP-317 should land before 341 ships.** Fix-credit
+**BOOP-317 should land before 347 ships.** Fix-credit
 under-counts — a line-anchored in-place fix falls outside the
 classifier's ±5 window (the b96692f run credited 0 fixed
-while the commit fixed eight). 341 starts persisting that
+while the commit fixed eight). 347 starts persisting that
 signal; without 317, every retrospective over-reports "the
 author ignored Boop."
 
@@ -480,9 +480,9 @@ currently invisible in the data:
 
 | Invisible today | Column after | Ticket |
 |---|---|---|
-| prior-findings fixed / still-open (local bundle only) | `prior_findings.status` | BOOP-341 |
-| "validator confirmed this" vs "validator unavailable → confirmed" | `findings.validator_verdict` | BOOP-342 |
-| kill-filter vs validator vs re-gate deaths, one free-text prefix | `findings.reject_stage` | BOOP-341 |
+| prior-findings fixed / still-open (local bundle only) | `prior_findings.status` | BOOP-347 |
+| "validator confirmed this" vs "validator unavailable → confirmed" | `findings.validator_verdict` | BOOP-348 |
+| kill-filter vs validator vs re-gate deaths, one free-text prefix | `findings.reject_stage` | BOOP-347 |
 
 BOOP-305 covers runner LLM-call retries — classifier
 empty-text and expert-failure fallbacks; from the 2026-09-04

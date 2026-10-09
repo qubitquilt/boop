@@ -689,7 +689,7 @@ func main() {
 	// flags, admin management, secret-rotation status) and
 	// the model-mix aggregation, all platform-admin gated
 	// off the same two middlewares.
-	// BOOP-348: the retrospective read surface. Read-only by
+	// BOOP-354: the retrospective read surface. Read-only by
 	// construction — the runner-path Job is the only producer, and
 	// a high observation is an invitation someone must act on by
 	// hand, not a conclusion the loop reaches.
@@ -761,7 +761,7 @@ func main() {
 	mux.HandleFunc("POST /api/runs/{id}/findings", h.RecordFindings)
 	mux.HandleFunc("GET /api/runs/{id}/findings", enforceJSONAccept(h.ListFindings))
 	mux.HandleFunc("GET /api/runs/{id}/prior-findings", enforceJSONAccept(h.PriorFindings))
-	// BOOP-341: the CLASSIFICATION of that prior set (fixed /
+	// BOOP-347: the CLASSIFICATION of that prior set (fixed /
 	// still-open / not-verifiable), which the runner computes
 	// mechanically and previously discarded.
 	//
@@ -781,8 +781,8 @@ func main() {
 	// to the other.
 	mux.HandleFunc("POST /api/runs/{id}/prior_findings", h.PriorFindingsPost)
 	mux.HandleFunc("GET /api/runs/{id}/prior_findings", enforceJSONAccept(h.PriorFindingsGet))
-	// BOOP-347: the retro Job's result. The Job is the ONLY writer of these
-	// rows — it has no `runs` row and BOOP-345 excludes it from
+	// BOOP-353: the retro Job's result. The Job is the ONLY writer of these
+	// rows — it has no `runs` row and BOOP-351 excludes it from
 	// reconciliation — so nothing else drives this lifecycle.
 	mux.HandleFunc("POST /api/runs/{id}/retrospective", h.RetroResultPost)
 	mux.HandleFunc("GET /api/runs/{id}/retrospective", enforceJSONAccept(h.RetroResultGet))
@@ -863,10 +863,10 @@ func main() {
 	stopReconciler := h.StartJobReconciler(ctx, parseDurationEnv("RECONCILER_INTERVAL", 0))
 	defer stopReconciler()
 
-	// BOOP-344: the retrospective sampler. Ships DISABLED — an unset or
+	// BOOP-350: the retrospective sampler. Ships DISABLED — an unset or
 	// non-positive RETRO_SAMPLER_INTERVAL returns a no-op, so the tables
-	// (BOOP-343) and the write path (BOOP-347) sit in production with no
-	// producer until an operator opts in. BOOP-350 carries the rollout
+	// (BOOP-349) and the write path (BOOP-353) sit in production with no
+	// producer until an operator opts in. BOOP-356 carries the rollout
 	// order and the monthly spend ceiling.
 	//
 	// The repo allowlist is the gate, not feature_flags: flags affect runner

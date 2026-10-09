@@ -220,10 +220,10 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     return {} as State;
   }
 
-  // BOOP-346: the retrospective mode. The receiver's sampler
-  // (BOOP-344) submits a Job with BOOP_RETRO_MODE=1 that
+  // BOOP-352: the retrospective mode. The receiver's sampler
+  // (BOOP-350) submits a Job with BOOP_RETRO_MODE=1 that
   // deep-dives one COMPLETED review run's artifacts for how
-  // effective the review was, and POSTs the result (BOOP-347).
+  // effective the review was, and POSTs the result (BOOP-353).
   //
   // It shares this image for the same reason the init mode
   // does: a toolchain bump (BOOP-203) rolls the retro path
@@ -635,7 +635,7 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
       fetchImpl: deps.fetchImpl,
     });
   }
-  // BOOP-341: the prior-findings classification. Posted here, beside the
+  // BOOP-347: the prior-findings classification. Posted here, beside the
   // findings batch, because it is the other half of the same question —
   // not here because of where the sub-stage ran, which is three stages
   // earlier and would have to be duplicated across its three exit paths.
@@ -710,7 +710,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 }
 
 /**
- * retroLoggerCtx (BOOP-346) builds a Ctx-shaped object from the reviewed
+ * retroLoggerCtx (BOOP-352) builds a Ctx-shaped object from the reviewed
  * run's coordinates so makeLogger can stamp `pr` and `sha` on every line.
  *
  * Supplying the REVIEWED PR's coordinates is not a fudge: it makes every

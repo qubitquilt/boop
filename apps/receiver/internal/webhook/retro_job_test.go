@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-345 tests: the retrospective Job builder and the reconciler opt-out.
+// BOOP-351 tests: the retrospective Job builder and the reconciler opt-out.
 //
 // Two acceptance properties are worth stating plainly because they are the
 // whole ticket:
@@ -367,7 +367,7 @@ func TestBOOP345_RetroJobRejectsBadInput(t *testing.T) {
 	}
 }
 
-// The rubric mount is a hand-written prefix entry (BOOP-349), NOT one of
+// The rubric mount is a hand-written prefix entry (BOOP-355), NOT one of
 // the generated review-skill items.
 func TestBOOP345_RubricIsMountedFromTheHandWrittenPrefix(t *testing.T) {
 	job, err := buildRetrospectiveJob(boop345Vars(), "dev-tools", boop345Candidate(), "seed-1")

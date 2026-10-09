@@ -1,13 +1,13 @@
 package store
 
-// Retrospective storage (BOOP-343).
+// Retrospective storage (BOOP-349).
 //
 // A retrospective per run is an anecdote. What makes the feature worth
 // building is the aggregate: 41 retrospectives reporting 12 instances of
 // `kill-filter.over-reject.no-anchor` is a trend that justifies a ticket;
 // 41 individual prose reports are 41 reading tasks.
 //
-// The compounding primitive is `signature`, defined by BOOP-340's
+// The compounding primitive is `signature`, defined by BOOP-346's
 // RetroObservation. This file gives it a row, a unique-ish index, and a
 // count.
 //
@@ -43,7 +43,7 @@ import (
 // exist because they are over-sampled relative to their population: a
 // `run_failed` run is 5% of the sample and 100% failures, so an average
 // across all strata is not a number, it is an invitation to a wrong
-// decision. BOOP-348 enforces this at the API.
+// decision. BOOP-354 enforces this at the API.
 type RetroStratum string
 
 const (
@@ -77,9 +77,9 @@ func (s RetroStratum) SupportsPopulationClaim() bool {
 // RetroStatus is the lifecycle of one retrospective.
 //
 // The Job is the ONLY writer: a retro Job has no `runs` row and is excluded
-// from reconciliation (BOOP-345), so nothing else transitions these. That
+// from reconciliation (BOOP-351), so nothing else transitions these. That
 // also means a Job killed mid-run leaves its row at `running` forever —
-// ListStuckRetrospectives exists to sweep those (BOOP-347).
+// ListStuckRetrospectives exists to sweep those (BOOP-353).
 type RetroStatus string
 
 const (
@@ -175,7 +175,7 @@ type Retrospective struct {
 	RetroOutputTokens int64   `json:"retro_output_tokens"`
 	RetroDurationMS   *int64  `json:"retro_duration_ms,omitempty"`
 	Model             *string `json:"model,omitempty"`
-	// Notes is the analyzer's free-form per-stage output (BOOP-350). JSONB
+	// Notes is the analyzer's free-form per-stage output (BOOP-356). JSONB
 	// because the keys are open; stored rather than discarded because the
 	// scope alarm and the admin detail view both read it.
 	Notes     map[string]string `json:"notes"`
@@ -184,7 +184,7 @@ type Retrospective struct {
 }
 
 // RetroObservation is one analyzer observation. Evidence is a list of
-// pointers (artifact filenames, row ids, telemetry values); BOOP-340's
+// pointers (artifact filenames, row ids, telemetry values); BOOP-346's
 // boundary enforcement guarantees it is never empty by the time it lands.
 type RetroObservation struct {
 	ID              int64          `json:"id"`
@@ -323,7 +323,7 @@ type RetroCounters struct {
 	OutputTokens      int64
 	DurationMS        *int64
 	Model             string
-	// Notes is the analyzer's free-form per-stage output (BOOP-350). It is
+	// Notes is the analyzer's free-form per-stage output (BOOP-356). It is
 	// persisted rather than discarded: the admin detail view shows it, and
 	// the scope alarm reads notes.scope_violations from it.
 	Notes map[string]string
@@ -424,7 +424,7 @@ func (s *Store) ReplaceObservations(ctx context.Context, retroID string, runID s
 	return tx.Commit()
 }
 
-// ListObservationsForRun is the online read side (BOOP-346's evidence
+// ListObservationsForRun is the online read side (BOOP-352's evidence
 // builder) and the admin detail view.
 func (s *Store) ListObservationsForRun(ctx context.Context, runID string) ([]RetroObservation, error) {
 	rows, err := s.db.QueryContext(ctx, `
@@ -548,7 +548,7 @@ func (s *Store) ListRetrospectives(ctx context.Context, f ListRetrospectivesFilt
 }
 
 // StratumCounts is the per-stratum denominator the admin list carries
-// alongside the page (BOOP-348: without it the reader has to guess what the
+// alongside the page (BOOP-354: without it the reader has to guess what the
 // current quota produced, and a quota change silently reinterprets every
 // prior number).
 type StratumCounts map[RetroStratum]int
@@ -580,7 +580,7 @@ func (s *Store) CountByStratum(ctx context.Context, from, to time.Time) (Stratum
 }
 
 // ListRetroThemesFilter narrows the rollup. An unfiltered read is refused at
-// the API layer (BOOP-348 returns 400), so every caller here supplies at
+// the API layer (BOOP-354 returns 400), so every caller here supplies at
 // least one of these.
 type ListRetroThemesFilter struct {
 	Subsystem      RetroSubsystem
@@ -643,7 +643,7 @@ func (s *Store) ListRetroThemes(ctx context.Context, f ListRetroThemesFilter) ([
 // a recompute rather than a counter bump on insert.
 //
 // scope limits the rebuild to the signatures a single run touched, which is
-// what BOOP-347 calls after a write; passing nil rebuilds everything.
+// what BOOP-353 calls after a write; passing nil rebuilds everything.
 func (s *Store) RecomputeRetroThemes(ctx context.Context, scope *RetroThemeScope) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -784,7 +784,7 @@ func ObservationsScopeForRun(ctx context.Context, s *Store, runID string) (*Retr
 
 // ListStuckRetrospectives returns retrospectives stuck at `running` past the
 // deadline. A retro Job is the only writer and is excluded from
-// reconciliation (BOOP-345), so an evicted or OOM-killed Job leaves its row
+// reconciliation (BOOP-351), so an evicted or OOM-killed Job leaves its row
 // at running forever; this is the sweep that clears it.
 func (s *Store) ListStuckRetrospectives(ctx context.Context, olderThan time.Duration, limit int) ([]Retrospective, error) {
 	if limit <= 0 {
@@ -816,7 +816,7 @@ func (s *Store) ListStuckRetrospectives(ctx context.Context, olderThan time.Dura
 	return out, nil
 }
 
-// RetroSpendThisMonth sums the month's retrospective cost. BOOP-350's budget
+// RetroSpendThisMonth sums the month's retrospective cost. BOOP-356's budget
 // ceiling reads it at the top of every sampler tick, so the check must run
 // before any candidate is selected.
 func (s *Store) RetroSpendThisMonth(ctx context.Context) (float64, error) {

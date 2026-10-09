@@ -1,4 +1,4 @@
-# BOOP-341: runner + store — persist the prior-findings classification
+# BOOP-347: runner + store — persist the prior-findings classification
 
 ## Goal
 
@@ -12,7 +12,7 @@ Today `classifyPriorFindings` computes exactly this and then throws it away. The
 
 `classifyOne` (`:333`) steps: file gone at HEAD → fixed; line beyond EOF → fixed; diff touched within ±5 of the anchor → not-verifiable; else still-open.
 
-The signal is the entire **recall-and-action** half of review effectiveness. Without it, a retrospective can only judge the pipeline (did it stay in budget, did the validator earn its cost) and cannot judge the review (were we right, did it land). This ticket is the prerequisite that makes BOOP-340's pass 3 sharp.
+The signal is the entire **recall-and-action** half of review effectiveness. Without it, a retrospective can only judge the pipeline (did it stay in budget, did the validator earn its cost) and cannot judge the review (were we right, did it land). This ticket is the prerequisite that makes BOOP-346's pass 3 sharp.
 
 ## Scope
 
@@ -65,7 +65,7 @@ Bump `currentSchemaVersion` to 23 (`migrations.go:24`) and add the `if v < 23 { 
 ### 3. `internal/webhook/prior_findings.go` + route
 
 - `PriorFindingsPost` — `checkJobToken(r, jobName)` on the URL `:id`, `MaxBytesReader` 64 KiB (matching the other runner POSTs), upsert-on-conflict-do-nothing so a retried POST is idempotent. **202** when the run row is not visible yet, so the runner's write is retried rather than lost.
-- `PriorFindingsForRun(ctx, runID)` — list, for BOOP-340's evidence packet.
+- `PriorFindingsForRun(ctx, runID)` — list, for BOOP-346's evidence packet.
 
 Route in `main.go`, in the runner-POST block:
 
@@ -95,11 +95,11 @@ Set `reject_stage` from the prefix at write time in `store/findings.go` so old r
 - **BOOP-317 is not this ticket.** Fix-credit currently under-counts — a line-anchored in-place fix falls outside the ±5 window (the b96692f run credited 0 fixed while the commit fixed eight). This ticket *starts persisting* the signal; it does not fix it. Land BOOP-317 in the same wave or every retrospective over-reports "the author ignored Boop". Flagging it here so the ordering is deliberate.
 - No change to the three-bucket status set. The narrator's triage line and the checklist row both render three buckets; a fourth "changed" bucket is out of scope.
 - No LLM re-judging of seeded findings. The classification stays mechanical and free.
-- No tenant-facing surface. These rows are read by retrospectives and by `GET /api/admin/*` (BOOP-348), not by the tenant console.
+- No tenant-facing surface. These rows are read by retrospectives and by `GET /api/admin/*` (BOOP-354), not by the tenant console.
 
 ## Acceptance
 
-- A re-review Job with BOOP-341 lands writes `prior_findings` rows; `GET /api/runs/{id}/prior_findings` returns them.
+- A re-review Job with BOOP-347 lands writes `prior_findings` rows; `GET /api/runs/{id}/prior_findings` returns them.
 - Re-POSTing the same payload does not duplicate rows.
 - A POST for a run whose row is not yet visible returns 202 and the row appears after the run is created.
 - A runner built before this change (no `reject_stage` in its payload) still populates `reject_stage` from the `rejected_reason` prefix.
@@ -113,7 +113,7 @@ Set `reject_stage` from the prefix at write time in `store/findings.go` so old r
 ## Related
 
 - BOOP-317 — the fix-credit defect this signal carries. Land alongside.
-- BOOP-340 — the retrospective that reads this column
-- BOOP-342 — `validator_reason`, the other half of "was the pipeline honest about this finding"
-- BOOP-344 — the `prior_still_open` stratum reads this table
-- BOOP-343 — `retrospective_observations`; the retro stores a `prior_still_open` stratum off this data
+- BOOP-346 — the retrospective that reads this column
+- BOOP-348 — `validator_reason`, the other half of "was the pipeline honest about this finding"
+- BOOP-350 — the `prior_still_open` stratum reads this table
+- BOOP-349 — `retrospective_observations`; the retro stores a `prior_still_open` stratum off this data

@@ -1,7 +1,7 @@
-// BOOP-340: the rubric's mechanical exit criteria.
+// BOOP-346: the rubric's mechanical exit criteria.
 //
 // These are the checks behind the ticket's "zero observations propose a
-// change to the reviewed repo" gate. They are a BACKSTOP — BOOP-350 says so
+// change to the reviewed repo" gate. They are a BACKSTOP — BOOP-356 says so
 // in terms, and the test "a prose-scoped observation is not caught" below is
 // the assertion that keeps anyone from mistaking this for the mechanism.
 
@@ -140,10 +140,10 @@ describe("scoreRubric", () => {
   });
 });
 
-describe("BOOP-350's honesty clause", () => {
+describe("BOOP-356's honesty clause", () => {
   // The mechanical gate's own admission. If this test ever fails, the gate
   // has become smarter than its documentation claims — which is fine, but
-  // then BOOP-350's text needs updating too.
+  // then BOOP-356's text needs updating too.
   test("a prose-scoped observation is NOT caught", () => {
     const prose = observation({
       signature: "narrate.framing-mismatch",

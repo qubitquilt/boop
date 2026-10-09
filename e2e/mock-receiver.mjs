@@ -163,7 +163,7 @@ const ROUTES = new Map([
   ["/api/admin/settings/admins", { admins: [] }],
   ["/api/admin/settings/secret-rotation", { secrets: [] }],
   ["/api/admin/personas", { personas: [] }],
-  // BOOP-348: the retrospective admin surface. The list response carries the
+  // BOOP-354: the retrospective admin surface. The list response carries the
   // two guard fields for real (sampled_runs_by_stratum and
   // population_claim_supported) so the page renders the same way it does
   // against a live receiver — a mock that omitted them would let a page that

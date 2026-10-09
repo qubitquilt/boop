@@ -1,6 +1,6 @@
 package store
 
-// BOOP-342 tests: the validator's verdict and reason.
+// BOOP-348 tests: the validator's verdict and reason.
 //
 // The load-bearing assertion is the fail-forward one: a run whose validator
 // threw must record `unavailable` on every finding, whatever the runner
@@ -114,7 +114,7 @@ func TestBOOP342_FallbackReasonWinsOverAbsentVerdict(t *testing.T) {
 	}
 }
 
-// A runner predating BOOP-342 sends neither field. Both columns must stay
+// A runner predating BOOP-348 sends neither field. Both columns must stay
 // empty rather than gaining a placeholder that reads as a verdict.
 func TestBOOP342_AbsentFieldsLeaveColumnsEmpty(t *testing.T) {
 	s := newTestStore(t)

@@ -64,7 +64,7 @@ func renderHuman(w io.Writer, v any) error {
 		return renderTenantPRs(w, tv)
 	case *api.ReviewFeedback:
 		return renderFeedback(w, tv)
-	// BOOP-348: the retrospective admin surface. These are the terminal
+	// BOOP-354: the retrospective admin surface. These are the terminal
 	// cases for the three `boop retros` subcommands, so a JSON run is a
 	// byte-identical echo of what the API returned.
 	case *api.AdminRetrospectivesResponse:
@@ -552,7 +552,7 @@ func humanDuration(ms int) string {
 	return fmt.Sprintf("%dm%02ds", sec/60, sec%60)
 }
 
-// BOOP-348: the three retrospective tables. cmd/boop/retro.go does its own
+// BOOP-354: the three retrospective tables. cmd/boop/retro.go does its own
 // layout for the interactive path (it has to, to print the "this read does
 // not support a population claim" note); these are the bare table form that
 // renderHuman reaches when a caller uses the package directly.

@@ -1,6 +1,6 @@
 "use client";
 
-// BOOP-348: the retrospective console page.
+// BOOP-354: the retrospective console page.
 //
 // The refusal is the feature. With a 60/15/10/10/5 sampling quota, an
 // unweighted average across all retrospectives is meaningless: `run_failed`

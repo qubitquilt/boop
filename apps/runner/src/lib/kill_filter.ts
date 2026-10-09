@@ -145,7 +145,7 @@ export function killFilter(findings: Finding[]): KillFilterResult {
 }
 
 // tagRejected stamps both the human-readable reason and the
-// machine-readable stage (BOOP-341). The reason is what a retrospective
+// machine-readable stage (BOOP-347). The reason is what a retrospective
 // quotes; the stage is what it groups by. They are set together so the two
 // can never disagree.
 function tagRejected(

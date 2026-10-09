@@ -161,7 +161,7 @@ emitted with a warning.
 
 The platform currently cannot tell whether its reviews are getting better,
 because the data that would answer it never reached disk. That is changing
-(BOOP-341 and BOOP-342 persist the missing signals), and these observations
+(BOOP-347 and BOOP-348 persist the missing signals), and these observations
 are what gets read once it does.
 
 So: be concrete, be falsifiable, and stay on this side of the boundary.

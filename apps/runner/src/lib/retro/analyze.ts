@@ -1,4 +1,4 @@
-// BOOP-340: the three-pass retrospective analyzer.
+// BOOP-346: the three-pass retrospective analyzer.
 //
 // A pure function over `RetroEvidence`. It opens no files, makes no HTTP
 // calls, and touches no database — the offline harness and the in-cluster
@@ -35,7 +35,7 @@ export type RetroSubsystem =
 
 /**
  * One compounding observation. `signature` is the aggregation key —
- * `retro_themes` counts it across retrospectives (BOOP-343), which is what
+ * `retro_themes` counts it across retrospectives (BOOP-349), which is what
  * turns 41 individual prose reports into one statement.
  */
 export type RetroObservation = {
@@ -212,7 +212,7 @@ function buildVerdictPrompt(evidence: RetroEvidence): string {
     }
   }
   if (evidence.priorFindings.length > 0) {
-    lines.push("", "## Prior findings from the previous run (BOOP-341)");
+    lines.push("", "## Prior findings from the previous run (BOOP-347)");
     for (const p of evidence.priorFindings) {
       lines.push(`- ${p.finding_id}: ${p.status}${p.rationale ? ` (${p.rationale})` : ""}`);
     }
@@ -286,7 +286,7 @@ function deterministicAutopsy(evidence: RetroEvidence): Record<string, string> {
           .map(([k, v]) => `${k}=${v}`)
           .join(", ");
 
-  // BOOP-342's whole point: a confirmation earned by a validator is not a
+  // BOOP-348's whole point: a confirmation earned by a validator is not a
   // confirmation produced by its absence.
   const unavailable = findings.filter(
     (f) => f.validator_verdict === "unavailable" || !f.validator_verdict,
@@ -450,7 +450,7 @@ function buildSynthesisPrompt(
  * Drop anything the schema cannot carry: an unknown subsystem, an empty
  * evidence array, or a signature that is not a slug. This is the boundary
  * enforcement of the rubric's evidence rule — enforced here rather than
- * trusted to the model, because BOOP-350's guard is a backstop and this is
+ * trusted to the model, because BOOP-356's guard is a backstop and this is
  * the primary mechanism.
  */
 function normalizeObservations(
@@ -556,7 +556,7 @@ function isNegativeEmoji(emoji: string): boolean {
 
 /** Coerce a possibly-unknown usage field to a finite number. Usage arrives
  *  from a third-party shape, so a string or a missing key must not poison the
- *  cost total that BOOP-350's budget ceiling depends on. */
+ *  cost total that BOOP-356's budget ceiling depends on. */
 function num(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
 }

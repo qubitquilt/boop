@@ -1,4 +1,4 @@
-# BOOP-344: receiver — deterministic stratified retrospective sampler
+# BOOP-350: receiver — deterministic stratified retrospective sampler
 
 ## Goal
 
@@ -12,7 +12,7 @@ The receiver runs five background loops today: installations poller, retention, 
 
 No sampling code exists anywhere in the repo — no `ORDER BY RAND()`, no hash-based selection, no reservoir. This is greenfield.
 
-**The strata exist because selection bias is the whole ballgame.** With a 60/15/10/10/5 quota, a naive average across all retrospectives is meaningless: `run_failed` runs are 5% of the sample and 100% failures. Only the `baseline` stratum carries a population claim. The `retro_themes` rollup must always be read per-stratum, and the admin page must refuse to show an unweighted aggregate (BOOP-348).
+**The strata exist because selection bias is the whole ballgame.** With a 60/15/10/10/5 quota, a naive average across all retrospectives is meaningless: `run_failed` runs are 5% of the sample and 100% failures. Only the `baseline` stratum carries a population claim. The `retro_themes` rollup must always be read per-stratum, and the admin page must refuse to show an unweighted aggregate (BOOP-354).
 
 ## Strata and quotas
 
@@ -21,7 +21,7 @@ No sampling code exists anywhere in the repo — no `ORDER BY RAND()`, no hash-b
 | `baseline` | 60% | succeeded, no negative signal — the unbiased denominator |
 | `negative_reaction` | 15% | any 👎 in `reactions` joined to a `findings.pk` |
 | `low_feedback` | 10% | `review_feedback.rating <= 3` |
-| `prior_still_open` | 10% | BOOP-341 data: `fixed = 0` AND `still_open >= 1` |
+| `prior_still_open` | 10% | BOOP-347 data: `fixed = 0` AND `still_open >= 1` |
 | `run_failed` | 5% | `status = 'failed'` |
 
 The four signal strata exist so the mechanism doubles as a failure-finder. Sampling only on signals is the cheap high-yield option, but it means the platform never learns about drift or a regression that does not trip a signal — and no unweighted claim about average quality is ever possible.
@@ -84,7 +84,7 @@ WHERE rn <= quota_for(stratum)
 Four things in that query are deliberate:
 
 1. **`md5(id || windowSeed)`** — deterministic, stable ordering, recomputable. `ROW_NUMBER` over this is reproducible for a given `(windowSeed, allowlist, since)`, so the sampled set is auditable forever.
-2. **`NOT EXISTS` against `retrospectives`** — dedup without a join, served by the `UNIQUE (run_id)` index from BOOP-343.
+2. **`NOT EXISTS` against `retrospectives`** — dedup without a join, served by the `UNIQUE (run_id)` index from BOOP-349.
 3. **`$2::text[]` allowlist** — empty array means "no repo filter", which is the local-dev default. `cardinality(...) = 0` is the whole gate; no second code path.
 4. **The `CASE` order is the precedence rule** and must match the quota table exactly. `run_failed` wins over everything because a failed run is the strongest signal available. `baseline` is the `ELSE` by construction — a run with no signal is baseline, and cannot accidentally become an unstratified leftover.
 
@@ -107,7 +107,7 @@ Extract the body to `sampleRetrospectivesOnce(ctx) (int, error)` for unit-testab
 
 ### 3. Dispatch
 
-For each candidate: `CreateRetrospective` (BOOP-343). On conflict, skip — another sampler won the race. Then `buildRetrospectiveJob` (BOOP-345). A build or submit failure marks the row `failed` with the error and moves on; one bad candidate must not abort the batch.
+For each candidate: `CreateRetrospective` (BOOP-349). On conflict, skip — another sampler won the race. Then `buildRetrospectiveJob` (BOOP-351). A build or submit failure marks the row `failed` with the error and moves on; one bad candidate must not abort the batch.
 
 Log per dispatch:
 
@@ -150,7 +150,7 @@ Config in the `webhook.Config` literal (`main.go:92-215`), parsed with the exist
 
 - **No `ORDER BY RAND()`.** Not here, not anywhere. See Background.
 - No LLM work in the receiver. Go has no LLM client in this repo and should not grow one.
-- No window-rollover bookkeeping beyond storing `window_seed` on the row. BOOP-343's table is the history; a separate window table is not needed until the quotas need to adapt.
+- No window-rollover bookkeeping beyond storing `window_seed` on the row. BOOP-349's table is the history; a separate window table is not needed until the quotas need to adapt.
 - No per-stratum quota tuning from stored outcomes. The 60/15/10/10/5 split is a starting point to be revised by hand once there is evidence, not a self-adjusting controller.
 
 ## Acceptance
@@ -172,8 +172,8 @@ Config in the `webhook.Config` literal (`main.go:92-215`), parsed with the exist
 
 ## Related
 
-- BOOP-341 — the `prior_still_open` stratum has no data without it
-- BOOP-343 — `retrospectives`, `retro_themes`, `UNIQUE (run_id)`
-- BOOP-345 — `buildRetrospectiveJob`
-- BOOP-348 — per-stratum admin view; the rule that `baseline` is the only population-claim stratum
+- BOOP-347 — the `prior_still_open` stratum has no data without it
+- BOOP-349 — `retrospectives`, `retro_themes`, `UNIQUE (run_id)`
+- BOOP-351 — `buildRetrospectiveJob`
+- BOOP-354 — per-stratum admin view; the rule that `baseline` is the only population-claim stratum
 - `docs/receiver.md` — the loop contract this copies

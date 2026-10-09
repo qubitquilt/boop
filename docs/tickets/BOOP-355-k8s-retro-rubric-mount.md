@@ -1,4 +1,4 @@
-# BOOP-349: k8s — mount the retrospective rubric into the Job
+# BOOP-355: k8s — mount the retrospective rubric into the Job
 
 ## Goal
 
@@ -21,7 +21,7 @@ The second edit is the trap. `boopReviewSkillItems` is generated and appends *af
 
 ### 1. `apps/k8s/base/runner-config/skills/boop/agents/retro.md`
 
-The rubric body from BOOP-340. Same frontmatter shape as `ste-polisher.md` — `name` + `description`, stripped by `stripFrontmatter` (`prompt_parts.ts`) before it becomes a system prompt.
+The rubric body from BOOP-346. Same frontmatter shape as `ste-polisher.md` — `name` + `description`, stripped by `stripFrontmatter` (`prompt_parts.ts`) before it becomes a system prompt.
 
 This file is the rubric's **only** home. It is not duplicated in `review/` and not added to the catalog.
 
@@ -45,7 +45,7 @@ Add to the hand-written `Items` prefix:
 {Key: "skill-boop-agent-retro", Path: "skills/boop/agents/retro.md"},
 ```
 
-So the prefix becomes four entries. `buildRetrospectiveJob` (BOOP-345) mounts the same `boop-runner-config` ConfigMap, so no separate volume is needed.
+So the prefix becomes four entries. `buildRetrospectiveJob` (BOOP-351) mounts the same `boop-runner-config` ConfigMap, so no separate volume is needed.
 
 ### 4. `apps/receiver/internal/webhook/skillvolumes_gen.go`
 
@@ -57,7 +57,7 @@ Add a comment at the hand-written prefix noting that entries there are not gener
 
 - **No change to `gen-skill-index.ts`.** Retro is not a `review/` skill and must not enter `SKILL_INDEX`, `MAX_DISPATCH_SKILLS`, or the tier quota system. Retro cost is bounded by the sampler, not by a tenant's skill allowance.
 - No `skill_seed.json` row. The retro is platform-owned, not tenant-togglable.
-- No `RUNNER_MODEL` or temperature knob. That comes from `agents.experts.retrospective` in `agents.yaml` (BOOP-340), which needs no mount change.
+- No `RUNNER_MODEL` or temperature knob. That comes from `agents.experts.retrospective` in `agents.yaml` (BOOP-346), which needs no mount change.
 - No separate ConfigMap for the rubric. One volume, four entries.
 
 ## Acceptance
@@ -75,8 +75,8 @@ Add a comment at the hand-written prefix noting that entries there are not gener
 
 ## Related
 
-- BOOP-340 — the rubric text and the offline harness that reads it locally
-- BOOP-345 — mounts `boop-runner-config` into the retro Job
-- BOOP-346 — `config.ts:120` gains `RETRO_RUBRIC_FILE = "agents/retro.md"`
+- BOOP-346 — the rubric text and the offline harness that reads it locally
+- BOOP-351 — mounts `boop-runner-config` into the retro Job
+- BOOP-352 — `config.ts:120` gains `RETRO_RUBRIC_FILE = "agents/retro.md"`
 - `apps/k8s/base/runner-config/README.md` — the ConfigMap size budget and git-sync escape hatch
 - `apps/runner/scripts/gen-skill-index.ts:194` — the anchor line whose absence makes the generator throw

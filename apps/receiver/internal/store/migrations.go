@@ -753,7 +753,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 22
 	}
-	// v23 (BOOP-341): the prior-findings classification becomes a column, and
+	// v23 (BOOP-347): the prior-findings classification becomes a column, and
 	// rejected findings learn which stage killed them.
 	//
 	// prior_findings is the recall-and-action half of review effectiveness.
@@ -776,7 +776,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 23
 	}
-	// v24 (BOOP-342): the validator's per-finding verdict and reason.
+	// v24 (BOOP-348): the validator's per-finding verdict and reason.
 	//
 	// Without these, "the validator confirmed this finding, and here is
 	// why" and "the validator was unavailable, so everything was confirmed
@@ -793,7 +793,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 24
 	}
-	// v25–v27 (BOOP-343): the retrospective tables. retrospectives is the unit
+	// v25–v27 (BOOP-349): the retrospective tables. retrospectives is the unit
 	// of dispatch (one row per analysed run), retrospective_observations is
 	// what the analyzer produced, and retro_themes is the rollup that turns
 	// 41 prose reports into one countable claim.
@@ -1902,7 +1902,7 @@ func migrateV22(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV23 (BOOP-341) adds the prior_findings table and
+// migrateV23 (BOOP-347) adds the prior_findings table and
 // findings.reject_stage. See the v23 block in RunMigrations for why
 // finding_id is not a FK.
 func migrateV23(ctx context.Context, tx *sql.Tx) error {
@@ -1919,7 +1919,7 @@ func migrateV23(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_prior_findings_run ON prior_findings(run_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_prior_findings_finding ON prior_findings(finding_id)`)
 	// The status rollup the sampler's prior_still_open stratum reads
-	// (BOOP-344: `fixed = 0 AND still_open >= 1`). Without it that stratum
+	// (BOOP-350: `fixed = 0 AND still_open >= 1`). Without it that stratum
 	// scans every prior_findings row on every tick.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_prior_findings_status ON prior_findings(run_id, status)`)
 	// Nullable, no CHECK: a runner predating this ticket sends only
@@ -1928,7 +1928,7 @@ func migrateV23(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV24 (BOOP-342) adds the validator's verdict + reason to findings.
+// migrateV24 (BOOP-348) adds the validator's verdict + reason to findings.
 // The CHECK on validator_verdict mirrors review_feedback.category: the store
 // drops an unknown string rather than coercing it, and the DB is the last
 // line of defence against a bad value reaching the rollup.
@@ -1943,7 +1943,7 @@ func migrateV24(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV25 (BOOP-343) creates `retrospectives` — one row per analysed run.
+// migrateV25 (BOOP-349) creates `retrospectives` — one row per analysed run.
 //
 // UNIQUE (run_id) is load-bearing in two places. It makes a re-analysis an
 // update rather than a second row, and it is the arbiter when two samplers
@@ -1990,7 +1990,7 @@ func migrateV25(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_stratum ON retrospectives(stratum, status)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_window ON retrospectives(window_seed)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_tenant ON retrospectives(tenant_id, started_at DESC)`)
-	// BOOP-350: the analyzer's free-form per-stage notes. Persisted because
+	// BOOP-356: the analyzer's free-form per-stage notes. Persisted because
 	// two things need them: the admin detail view shows them, and the scope
 	// alarm reads notes.scope_violations rather than keeping a second
 	// counter in step with prose a human reads on the console.
@@ -1998,13 +1998,13 @@ func migrateV25(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV26 (BOOP-343) creates `retrospective_observations`.
+// migrateV26 (BOOP-349) creates `retrospective_observations`.
 //
 // `evidence` is JSONB because it is an array of strings the analyzer
 // appends to. No GIN index: nothing queries inside the array, and an unused
 // GIN index is write cost on every observation.
 //
-// `signature` is deliberately free-text with no CHECK. BOOP-340's exit
+// `signature` is deliberately free-text with no CHECK. BOOP-346's exit
 // criterion that ≤15 distinct signatures appear across a corpus is a
 // rubric-tuning signal, not a schema constraint — a closed enum would make
 // a genuinely new observation mode a migration.
@@ -2031,7 +2031,7 @@ func migrateV26(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV27 (BOOP-343) creates `retro_themes`, the rollup.
+// migrateV27 (BOOP-349) creates `retro_themes`, the rollup.
 //
 // PRIMARY KEY (signature, subsystem) rather than signature alone: two
 // subsystems can legitimately reach the same conclusion ("no evidence" in

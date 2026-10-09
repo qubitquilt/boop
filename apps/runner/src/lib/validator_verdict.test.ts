@@ -1,4 +1,4 @@
-// BOOP-342: the validator's verdict survives to disk.
+// BOOP-348: the validator's verdict survives to disk.
 //
 // The runner's half of the contract: stamp a verdict that says whether a
 // confirmation was earned, and never record the fallback sentinel as a

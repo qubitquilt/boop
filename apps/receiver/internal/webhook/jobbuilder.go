@@ -242,7 +242,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 	}
 
 	// Pod-level and container-level security contexts are shared with the
-	// retrospective Job (BOOP-345). Extracting them means the two builders
+	// retrospective Job (BOOP-351). Extracting them means the two builders
 	// cannot drift apart on hardening — the failure mode being a retro Job
 	// that quietly runs with a weaker posture than a review Job.
 	// TestSharedSecurityContextsUnchanged pins the values.
@@ -390,8 +390,8 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 										// in-process.
 										{Key: "skill-boop", Path: "skills/boop/SKILL.md"},
 										{Key: "skill-boop-agent-ste-polisher", Path: "skills/boop/agents/ste-polisher.md"},
-										// BOOP-349: the retrospective rubric, read
-										// by BOOP-346's retro mode. Not a dispatchable
+										// BOOP-355: the retrospective rubric, read
+										// by BOOP-352's retro mode. Not a dispatchable
 										// skill, so it is absent from
 										// GET /api/skills by construction.
 										{Key: "skill-boop-agent-retro", Path: "skills/boop/agents/retro.md"},

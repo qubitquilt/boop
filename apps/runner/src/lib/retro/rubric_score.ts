@@ -1,4 +1,4 @@
-// BOOP-340: the rubric's mechanical exit criteria, as code.
+// BOOP-346: the rubric's mechanical exit criteria, as code.
 //
 // The ticket's gate is three numbers: ≥80% of observations carry a concrete
 // evidence pointer, zero propose a change to the reviewed repository, and
@@ -10,7 +10,7 @@
 // A hard-coded path list cannot know about a new top-level directory, and a
 // suggestion phrased as prose ("the summary framing should describe the
 // change rather than the diff") passes every mechanical check while still
-// being about the reviewed repo. BOOP-350 owns that admission explicitly;
+// being about the reviewed repo. BOOP-356 owns that admission explicitly;
 // do not let anyone later mistake this file for the guarantee.
 
 import type { RetroAnalysis, RetroObservation } from "./analyze.ts";
@@ -113,7 +113,7 @@ export function scoreRubric(
  *
  * This checks that a pointer EXISTS, not that it means what the claim says.
  * Whether a cited finding id actually supports the sentence is the judgement
- * BOOP-340's exit review makes by hand — no mechanical check can stand in
+ * BOOP-346's exit review makes by hand — no mechanical check can stand in
  * for it, and pretending otherwise would make the number look stronger than
  * it is.
  */
@@ -145,7 +145,7 @@ export function nonBoopPaths(
 }
 
 /** Fraction of observations carrying ≥1 concrete pointer. The number
- *  BOOP-340's exit criterion quotes. */
+ *  BOOP-346's exit criterion quotes. */
 export function evidenceBackedRatio(observations: readonly RetroObservation[]): number {
   if (observations.length === 0) return 0;
   const cited = observations.filter((o) => o.evidence.some(isConcretePointer)).length;

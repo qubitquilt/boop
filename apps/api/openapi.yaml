@@ -1324,7 +1324,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   # BOOP-287: the platform-settings surface + model mix.
-  # BOOP-348: the retrospective read surface. Read-only by construction.
+  # BOOP-354: the retrospective read surface. Read-only by construction.
   #
   # The rule these three ops exist to enforce: an UNWEIGHTED aggregate
   # across all retrospectives is not a number, it is an invitation to a
@@ -2540,7 +2540,7 @@ components:
         flags:
           type: array
           items: { $ref: "#/components/schemas/FeatureFlag" }
-    # --- BOOP-348: retrospective read surface ---------------------------
+    # --- BOOP-354: retrospective read surface ---------------------------
     AdminRetrospective:
       type: object
       required:
@@ -2603,7 +2603,7 @@ components:
         signature:
           type: string
           description: >-
-            The aggregation key. Free-form by design; BOOP-340's exit
+            The aggregation key. Free-form by design; BOOP-346's exit
             criterion is that ≤15 distinct signatures appear across a corpus,
             which is a rubric-tuning signal rather than a schema constraint.
         severity:

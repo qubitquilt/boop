@@ -1,6 +1,6 @@
 package store
 
-// BOOP-344 tests: the deterministic stratified sampler.
+// BOOP-350 tests: the deterministic stratified sampler.
 //
 // The acceptance list's hard requirement is #3: the same
 // (windowSeed, allowlist, since) returns the IDENTICAL candidate list. That
@@ -364,7 +364,7 @@ func TestBOOP344_SignalStrataClassification(t *testing.T) {
 	}
 }
 
-// BOOP-341's signal: fixed = 0 AND still_open >= 1.
+// BOOP-347's signal: fixed = 0 AND still_open >= 1.
 func TestBOOP344_PriorStillOpenStratum(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

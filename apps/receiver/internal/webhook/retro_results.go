@@ -1,6 +1,6 @@
 package webhook
 
-// Retrospective result intake (BOOP-347).
+// Retrospective result intake (BOOP-353).
 //
 // The write path. Without it the feature has an expensive producer and no
 // consumer.
@@ -18,7 +18,7 @@ package webhook
 //     suggested_change per observation can exceed it. Rather than raise the
 //     cap to 512 KiB and let a runaway retro ship a 4 MB body, the retro Job
 //     POSTs its narrative as an artifact and this endpoint stores the
-//     REFERENCES plus the counters. That is why BOOP-340's exit criterion
+//     REFERENCES plus the counters. That is why BOOP-346's exit criterion
 //     requires every claim to cite a concrete pointer: the pointers have to
 //     be resolvable, and a pointer is a RustFS key or a DB row id, not prose.
 
@@ -135,7 +135,7 @@ func (h *Handler) RetroResultPost(w http.ResponseWriter, r *http.Request) {
 		InputTokens:       body.Counters.RetroInputTokens,
 		OutputTokens:      body.Counters.RetroOutputTokens,
 		Model:             body.Counters.Model,
-		// BOOP-350: the notes carry the scope-gate drop count the alarm
+		// BOOP-356: the notes carry the scope-gate drop count the alarm
 		// reads, so they are persisted rather than dropped.
 		Notes: body.Notes,
 	}); err != nil {
@@ -165,7 +165,7 @@ func (h *Handler) RetroResultPost(w http.ResponseWriter, r *http.Request) {
 }
 
 // RetroResultGet handles GET /api/runs/:id/retrospective — the row plus its
-// observations. This is what BOOP-346's fetch layer and the admin detail
+// observations. This is what BOOP-352's fetch layer and the admin detail
 // view read.
 func (h *Handler) RetroResultGet(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {

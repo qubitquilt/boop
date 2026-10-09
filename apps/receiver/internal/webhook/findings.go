@@ -44,11 +44,11 @@ type findingRequestItem struct {
 	Posted          bool    `json:"posted"`
 	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
 	RejectedReason  *string `json:"rejected_reason,omitempty"`
-	// BOOP-341. Optional on the wire: a runner predating the field sends
+	// BOOP-347. Optional on the wire: a runner predating the field sends
 	// only rejected_reason and the store derives the stage from its prefix
 	// (store.RejectStageFromReason). Absent means "the runner did not say".
 	RejectStage *string `json:"reject_stage,omitempty"`
-	// BOOP-342. Both optional: a runner predating the field sends neither,
+	// BOOP-348. Both optional: a runner predating the field sends neither,
 	// and the store then writes NULL/'' rather than a placeholder. An
 	// unrecognized validator_verdict is dropped, not coerced — see
 	// store.ValidValidatorVerdict.
@@ -92,7 +92,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "finding id is required", http.StatusBadRequest)
 			return
 		}
-		// BOOP-342: drop an unrecognized verdict here rather than letting it
+		// BOOP-348: drop an unrecognized verdict here rather than letting it
 		// reach the column. A retrospective must not read a verdict the
 		// validator never returned, and one bad row should not fail the
 		// other nineteen in the batch.

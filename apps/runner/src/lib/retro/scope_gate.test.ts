@@ -1,4 +1,4 @@
-// BOOP-350: the scope-violation gate.
+// BOOP-356: the scope-violation gate.
 //
 // The mechanical backstop. It is NOT the mechanism — the rubric text is —
 // and the last test in this file is the one that keeps that honest: a
@@ -168,10 +168,10 @@ describe("enforceScope — path-scoped violations", () => {
   });
 });
 
-describe("BOOP-350's honesty clause", () => {
+describe("BOOP-356's honesty clause", () => {
   // The mechanical gate's own admission. If this test ever fails, the gate
   // has become smarter than its documentation claims — which is fine, but
-  // then BOOP-350's text needs updating too.
+  // then BOOP-356's text needs updating too.
   test("a prose-scoped observation is NOT caught by the mechanical gate", () => {
     const ev = evidenceWithDiff(["lib/studio/manips/EntitySelectorManip.tsx"]);
     const prose = obs({

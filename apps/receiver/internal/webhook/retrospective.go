@@ -1,6 +1,6 @@
 package webhook
 
-// The retrospective sampler loop (BOOP-344).
+// The retrospective sampler loop (BOOP-350).
 //
 // Loop six of the receiver's background goroutines, following the same
 // contract as the other five (documented at the top of loops.go):
@@ -10,7 +10,7 @@ package webhook
 // The loop ships DISABLED. interval <= 0 returns a no-op, matching
 // RECONCILER_INTERVAL and INGRESS_ROUTE_INTERVAL — "unset means off" is the
 // house style for opt-in loops, and the default state of this feature is
-// off. BOOP-350 carries the rollout order that turns it on.
+// off. BOOP-356 carries the rollout order that turns it on.
 //
 // The repo allowlist is the gate, deliberately NOT feature_flags: the
 // documented contract is that flags affect runner behavior only, never
@@ -27,7 +27,7 @@ import (
 // DefaultRetroMaxPerWindow is the per-window candidate cap.
 const DefaultRetroMaxPerWindow = 20
 
-// DefaultRetroMonthlyBudgetUSD is BOOP-350's monthly ceiling — the BACKSTOP.
+// DefaultRetroMonthlyBudgetUSD is BOOP-356's monthly ceiling — the BACKSTOP.
 //
 // Two independent limits, because they fail differently. RETRO_MAX_PER_WINDOW
 // bounds how many retros run; this bounds what they cost. The residual race
@@ -112,10 +112,10 @@ func (h *Handler) StartRetrospectiveSampler(
 // Job builder is injected so the selection logic can be tested without
 // Kubernetes.
 type RetroSamplerDeps struct {
-	// BuildJob is the BOOP-345 builder. nil disables dispatch while keeping
+	// BuildJob is the BOOP-351 builder. nil disables dispatch while keeping
 	// selection testable.
 	BuildJob func(store.RetroCandidate, string) error
-	// MonthlyBudgetUSD is BOOP-350's ceiling. 0 disables the check, which
+	// MonthlyBudgetUSD is BOOP-356's ceiling. 0 disables the check, which
 	// is correct for the windows before that ticket lands.
 	MonthlyBudgetUSD float64
 	// RunID seeds the retrospective's own id, so a re-run of the same
@@ -155,13 +155,13 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 		}
 	}
 	// The window is derived from the current time, not stored separately:
-	// BOOP-343's table IS the history, and a separate window table is not
+	// BOOP-349's table IS the history, and a separate window table is not
 	// needed until the quotas have to adapt.
 	now := time.Now().UTC()
 	windowSeed := now.Format("2006-01-02T15") // hourly window
 	since := now.Add(-24 * time.Hour)
 
-	// BOOP-350's backstop. This runs BEFORE any candidate is selected, so
+	// BOOP-356's backstop. This runs BEFORE any candidate is selected, so
 	// an exhausted budget dispatches nothing at all rather than selecting a
 	// batch and then refusing to submit it.
 	if deps.MonthlyBudgetUSD > 0 {
@@ -183,7 +183,7 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 	}
 
 	// The stuck-row sweep. The retro Job is the only writer of a
-	// retrospective row and is excluded from reconciliation (BOOP-345), so
+	// retrospective row and is excluded from reconciliation (BOOP-351), so
 	// a Job that is OOM-killed or evicted leaves its row at `running`
 	// forever. Sweeping it here reuses the sampler's existing tick rather
 	// than adding a seventh goroutine, and its deadline is the Job's own
@@ -192,7 +192,7 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 		h.logger.Warn("retro sweep failed", "err", err)
 	}
 
-	// The scope-violation alarm (BOOP-350). The most important guard in the
+	// The scope-violation alarm (BOOP-356). The most important guard in the
 	// feature is a prompt line, and prompt lines do not fail loudly when
 	// they stop working — they quietly produce the output the feature
 	// exists to exclude. The mechanical gate drops what it can catch; this
@@ -257,7 +257,7 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 
 		if deps.BuildJob == nil {
 			// Selection-only mode: the row is created but no Job is
-			// submitted. Used by tests and by the pre-BOOP-345 window.
+			// submitted. Used by tests and by the pre-BOOP-351 window.
 			dispatched++
 			continue
 		}
@@ -351,7 +351,7 @@ const StuckRetroDeadline = 15 * time.Minute
 
 // sweepStuckRetrospectives marks retro rows stuck at `running` as failed.
 // Without it those rows are stuck forever, because nothing else transitions
-// them (BOOP-347: the Job is the only writer).
+// them (BOOP-353: the Job is the only writer).
 func (h *Handler) sweepStuckRetrospectives(ctx context.Context) error {
 	stuck, err := h.store.ListStuckRetrospectives(ctx, StuckRetroDeadline, 50)
 	if err != nil {

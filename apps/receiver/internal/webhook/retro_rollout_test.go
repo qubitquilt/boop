@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-350 tests: spend cap, scope-drift alarm, and the retro metrics.
+// BOOP-356 tests: spend cap, scope-drift alarm, and the retro metrics.
 //
 // The load-bearing acceptance item is the honest one: a PROSE-SCOPED
 // observation is NOT caught by the mechanical gate. That test exists so

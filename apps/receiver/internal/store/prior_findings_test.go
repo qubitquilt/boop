@@ -1,6 +1,6 @@
 package store
 
-// BOOP-341 tests: the prior_findings table and the reject_stage derivation.
+// BOOP-347 tests: the prior_findings table and the reject_stage derivation.
 //
 // These run against a per-test Postgres schema (storetest.Open). The point
 // of most of them is the idempotency and the cascade, which are the two
@@ -213,7 +213,7 @@ func TestBOOP341_RejectStageFromReason(t *testing.T) {
 	}
 }
 
-// A runner predating BOOP-341 sends only rejected_reason. The store derives
+// A runner predating BOOP-347 sends only rejected_reason. The store derives
 // the stage so the column is populated anyway.
 func TestBOOP341_RejectStageDerivedFromReasonPrefix(t *testing.T) {
 	s := newTestStore(t)

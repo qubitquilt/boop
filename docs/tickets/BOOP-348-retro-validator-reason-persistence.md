@@ -1,4 +1,4 @@
-# BOOP-342: store + runner — persist the validator's per-finding reason
+# BOOP-348: store + runner — persist the validator's per-finding reason
 
 ## Goal
 
@@ -32,7 +32,7 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS validator_verdict TEXT;
 
 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` keeps the v23→v24 path safe on a live table; the migration runner already wraps each version in a tx with `pg_advisory_xact_lock` (`migrations.go:1653`).
 
-Bump `currentSchemaVersion` to 24 and add the `if v < 24 { ... }` block. Note v23 is BOOP-341 — this ticket stacks on it and the order matters for nothing but reviewability.
+Bump `currentSchemaVersion` to 24 and add the `if v < 24 { ... }` block. Note v23 is BOOP-347 — this ticket stacks on it and the order matters for nothing but reviewability.
 
 ### 2. `internal/store/findings.go` — carry both columns
 
@@ -63,14 +63,14 @@ Add a comment at both declarations saying they are a cross-language pair and whi
 
 ### 4. `src/lib/artifacts.ts` + `scripts/artifact-writer.ts` — stop dropping it
 
-- `artifact-writer.ts`'s `findings.json` writer adds `validatorReason` to its projection so the local bundle carries it too. This is what makes BOOP-340's offline harness able to read pass-1 evidence.
+- `artifact-writer.ts`'s `findings.json` writer adds `validatorReason` to its projection so the local bundle carries it too. This is what makes BOOP-346's offline harness able to read pass-1 evidence.
 - No change to `postFindings` — the runner already sends whatever `findingRequestItem` accepts.
 
 ## Non-goals
 
 - **No change to the validator's fail-forward behavior.** Failing forward is correct: a validator outage must not delete a review's findings. This ticket makes the fallback *visible* so a retrospective can discount those runs, not so the runner can stop falling forward.
 - No new validator prompt work. That is a tuning question the retro raises, not one this ticket answers.
-- No retro consumer. BOOP-340's evidence packet reads the column; this ticket only makes it exist.
+- No retro consumer. BOOP-346's evidence packet reads the column; this ticket only makes it exist.
 
 ## Acceptance
 
@@ -88,6 +88,6 @@ Add a comment at both declarations saying they are a cross-language pair and whi
 ## Related
 
 - BOOP-316 — the ticket that created `validatorReason` and left it unpersisted
-- BOOP-341 — the other missing effectiveness column (`prior_findings`)
-- BOOP-340 — reads both columns; its autopsy pass surfaces the `unavailable` share directly
+- BOOP-347 — the other missing effectiveness column (`prior_findings`)
+- BOOP-346 — reads both columns; its autopsy pass surfaces the `unavailable` share directly
 - `docs/retros/2026-08-31-pr221-7031b93.md` — "This conflates 'model health' with 'review substance'", the same class of bug this column makes measurable

@@ -184,12 +184,12 @@ export async function postFindings(
       rationale: f.body || "",
       posted: !f.rejected_reason,
       rejected_reason: f.rejected_reason,
-      // BOOP-341: the machine-readable death stage. The receiver also
+      // BOOP-347: the machine-readable death stage. The receiver also
       // derives it from the reason prefix, so this is belt-and-braces —
       // sending it means the column is right even if a reason string ever
       // gains a new prefix.
       reject_stage: f.reject_stage,
-      // BOOP-342: the validator's rationale and its verdict. Without these,
+      // BOOP-348: the validator's rationale and its verdict. Without these,
       // "the validator confirmed this" and "the validator was unavailable,
       // so everything was confirmed" are the same row in production.
       // Undefined is omitted rather than sent as null — an absent field
@@ -201,7 +201,7 @@ export async function postFindings(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
-// postPriorFindings (BOOP-341) ships the classifier's verdict so a
+// postPriorFindings (BOOP-347) ships the classifier's verdict so a
 // retrospective can answer "did the author act on what Boop flagged?".
 //
 // Until this existed the classification reached prior-findings.json in the

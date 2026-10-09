@@ -1,6 +1,6 @@
 package webhook
 
-// Prior-findings persistence (BOOP-341).
+// Prior-findings persistence (BOOP-347).
 //
 // The runner classifies every prior finding on a re-review
 // (fixed / still-open / not-verifiable) and previously had nowhere to put
@@ -101,7 +101,7 @@ func (h *Handler) PriorFindingsPost(w http.ResponseWriter, r *http.Request) {
 }
 
 // PriorFindingsGet handles GET /api/runs/:id/prior_findings. This is the
-// read side BOOP-340's online evidence builder and BOOP-348's admin rollup
+// read side BOOP-346's online evidence builder and BOOP-354's admin rollup
 // use. Open within the cluster, like the other per-run GETs.
 func (h *Handler) PriorFindingsGet(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {

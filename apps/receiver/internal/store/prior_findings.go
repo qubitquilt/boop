@@ -1,6 +1,6 @@
 package store
 
-// Prior-findings classification (BOOP-341).
+// Prior-findings classification (BOOP-347).
 //
 // "Did the author act on what Boop flagged?" is the recall-and-action half
 // of review effectiveness. The runner's classifyPriorFindings has always
@@ -182,7 +182,7 @@ func (s *Store) PriorFindingsSummaryForRun(ctx context.Context, runID string) (P
 }
 
 // PriorRollup is the per-run aggregate the sampler's prior_still_open
-// stratum selects on (BOOP-344): `fixed = 0 AND still_open >= 1`.
+// stratum selects on (BOOP-350): `fixed = 0 AND still_open >= 1`.
 type PriorRollup struct {
 	RunID      string `json:"run_id"`
 	Total      int    `json:"total"`
@@ -215,12 +215,12 @@ func (s *Store) HasPriorStillOpen(ctx context.Context, runID string) (bool, erro
 //
 // The runner stamps these prefixes at the point of death, so this mapping is
 // the inverse of a set of literals that live in kill_filter.ts and
-// validate.ts. It exists so a runner built before BOOP-341 still populates
+// validate.ts. It exists so a runner built before BOOP-347 still populates
 // a populated column — a retrospective filtering on reject_stage must not
 // see a hole just because the Job predates the field.
 //
 // An unrecognized prefix returns "" (column stays NULL). Guessing would
-// poison the rollup, which is the one thing BOOP-343's CHECK constraints
+// poison the rollup, which is the one thing BOOP-349's CHECK constraints
 // cannot catch.
 func RejectStageFromReason(reason string) string {
 	switch {

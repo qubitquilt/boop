@@ -1,6 +1,6 @@
 package main
 
-// BOOP-348: `boop retros list | get | themes`.
+// BOOP-354: `boop retros list | get | themes`.
 //
 // Read-only by construction. There is deliberately no mutating subcommand:
 // the runner-path Job is the only producer, and a `high` observation naming

@@ -1,16 +1,16 @@
-# BOOP-343: store — retrospective schema
+# BOOP-349: store — retrospective schema
 
 ## Goal
 
 Three tables for the retrospective feature: the retrospective itself, the observations it produced, and the theme rollup that turns one retrospective into a signal.
 
-No behavior here. This ticket is schema + store helpers, so the sampler (BOOP-344) and the writer (BOOP-347) have something to write to.
+No behavior here. This ticket is schema + store helpers, so the sampler (BOOP-350) and the writer (BOOP-353) have something to write to.
 
 ## Background
 
 A retrospective per run is an anecdote. What makes the feature worth building is the **aggregate**: 41 retrospectives reporting 12 instances of `kill-filter.over-reject.no-anchor` is a trend that justifies a ticket; 41 individual prose reports are 41 reading tasks.
 
-The compounding primitive is `signature`, defined in BOOP-340's `RetroObservation`. This ticket gives it a column, a unique-ish index, and a count.
+The compounding primitive is `signature`, defined in BOOP-346's `RetroObservation`. This ticket gives it a column, a unique-ish index, and a count.
 
 The existing precedent for "a run-scoped fact table with a store helper and a runner POST" is `lens_telemetry` (`store/lens_telemetry.go`, one row per `(run_id, lens)`). The precedent for "a run-scoped fact that outlives the run row" is `artifacts` (`ON DELETE CASCADE`, metadata only, content in RustFS). This design follows both.
 
@@ -67,7 +67,7 @@ CREATE INDEX IF NOT EXISTS idx_retrospectives_window ON retrospectives(window_se
 CREATE INDEX IF NOT EXISTS idx_retrospectives_tenant ON retrospectives(tenant_id, started_at DESC);
 ```
 
-Add `UNIQUE (run_id)` — one retrospective per run. A re-run of the analyzer for the same run is an update, not a second row. This also makes the sampler's dedup check a single indexed lookup, and it is what lets BOOP-344's quota query skip already-sampled runs with an `EXISTS` rather than a join.
+Add `UNIQUE (run_id)` — one retrospective per run. A re-run of the analyzer for the same run is an update, not a second row. This also makes the sampler's dedup check a single indexed lookup, and it is what lets BOOP-350's quota query skip already-sampled runs with an `EXISTS` rather than a join.
 
 ### Migration v26 — `retrospective_observations`
 
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS retrospective_observations (
     subsystem        TEXT NOT NULL CHECK (subsystem IN
                      ('kill_filter','validate','narrate','experts','classify',
                       'prompts','skills','artifacts','ste_lint','scheduling')),
-    -- The aggregation key from BOOP-340.
+    -- The aggregation key from BOOP-346.
     signature        TEXT NOT NULL,
     severity         TEXT NOT NULL CHECK (severity IN ('low','medium','high')),
     claim            TEXT NOT NULL,
@@ -131,7 +131,7 @@ CREATE INDEX IF NOT EXISTS idx_retro_themes_subsystem ON retro_themes(subsystem,
 
 `recomputeRetroThemes(ctx, runID)` rebuilds the affected `(signature, subsystem)` rows from `retrospective_observations` joined to `retrospectives WHERE status='succeeded'`. It is **not** a trigger and **not** an incremental counter update: a recompute over one run's observations is a handful of indexed rows, and a full rebuild is one `GROUP BY`. Counters that drift are worse than counters that cost a query.
 
-Call it from BOOP-347 after a successful write, and expose it as a manual repair path.
+Call it from BOOP-353 after a successful write, and expose it as a manual repair path.
 
 ## Store helpers (`internal/store/retrospectives.go`)
 
@@ -162,7 +162,7 @@ const (
 | `UpdateRetrospectiveStatus` | COALESCE-merge, matching `UpdateRunStatus` (`store/runs.go:164`) so absent fields keep existing values. |
 | `FinishRetrospective` | Writes the counters, cost, model, `ended_at`, and status in one statement. |
 | `ReplaceObservations` | `DELETE` then `INSERT` inside one tx. Re-analysis replaces rather than appends, so a corrected run does not leave two contradictory observation sets. |
-| `ListObservationsForRun` | BOOP-340's evidence packet in the online path. |
+| `ListObservationsForRun` | BOOP-346's evidence packet in the online path. |
 | `ListRetrospectives` | Admin list. `ListRetrospectivesFilter{Stratum, Status, TenantID, From, To, Cursor, Limit}` — same keyset-cursor shape as `ListRuns` (`store/runs.go:720`). |
 | `ListRetroThemes` | Admin rollup, ordered by `occurrences DESC`. |
 | `RecomputeRetroThemes` | Rebuild from observations. |
@@ -192,8 +192,8 @@ const (
 
 ## Related
 
-- BOOP-340 — defines `signature`, `subsystem`, `severity`
-- BOOP-344 — the sampler that writes `CreateRetrospective`
-- BOOP-347 — the retro Job's result writer
-- BOOP-348 — admin read surface over these tables
+- BOOP-346 — defines `signature`, `subsystem`, `severity`
+- BOOP-350 — the sampler that writes `CreateRetrospective`
+- BOOP-353 — the retro Job's result writer
+- BOOP-354 — admin read surface over these tables
 - BOOP-317 — fix-credit under-counts; the `prior_still_open` stratum inherits its error until that lands

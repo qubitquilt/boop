@@ -457,7 +457,7 @@ export function applyVerdicts(
       // survived. The fallback reason describes the validator
       // (unavailable), not the finding — never record it.
       //
-      // BOOP-342: the verdict is the part that survives that rule. A
+      // BOOP-348: the verdict is the part that survives that rule. A
       // fallback confirmation is real evidence — "unavailable" — and
       // without it the finding looks exactly like an earned
       // confirmation, which is the conflation this column exists to
@@ -473,7 +473,7 @@ export function applyVerdicts(
       continue;
     }
     if (v.verdict === "rejected") {
-      // BOOP-341: the mechanical pass and the LLM challenge pass both
+      // BOOP-347: the mechanical pass and the LLM challenge pass both
       // reject, and a retrospective needs to tell them apart — a path
       // outside the diff is a different defect from a weak finding.
       const mechanical = v.reason === "path not in diff";
@@ -498,7 +498,7 @@ export function applyVerdicts(
         ...f,
         severity: v.severity,
         body: `${stripRevisionAnnotation(f.body)}\n\n(severity revised by challenge pass: ${f.severity} → ${v.severity}${v.reason ? ` — ${v.reason}` : ""})`,
-        // Same BOOP-342 rule as the confirmed branch: a fallback revision
+        // Same BOOP-348 rule as the confirmed branch: a fallback revision
         // did not happen, so the verdict says unavailable.
         validatorVerdict: revisedUnavailable ? "unavailable" : "revised",
         ...(v.reason && !revisedUnavailable ? { validatorReason: v.reason } : {}),

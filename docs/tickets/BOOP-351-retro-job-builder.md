@@ -1,4 +1,4 @@
-# BOOP-345: receiver — retrospective K8s Job builder
+# BOOP-351: receiver — retrospective K8s Job builder
 
 ## Goal
 
@@ -88,7 +88,7 @@ Every review Job already carries `app: boop` (`jobbuilder.go:294`), so this narr
 
 ## Related
 
-- BOOP-344 — the sampler that calls this
-- BOOP-346 — the runner-side `BOOP_RETRO_MODE=1` entry point
-- BOOP-343 — `store.RetroCandidate`, the input type
+- BOOP-350 — the sampler that calls this
+- BOOP-352 — the runner-side `BOOP_RETRO_MODE=1` entry point
+- BOOP-349 — `store.RetroCandidate`, the input type
 - BOOP-334 — "every audited run was local-recorder, so the live posting path has not been exercised"; this Job is another path that needs a live smoke test before it is trusted

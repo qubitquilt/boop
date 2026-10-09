@@ -234,7 +234,7 @@ type RerunResponse struct {
 	ParentRunID string `json:"parent_run_id"`
 }
 
-// --- BOOP-348: the retrospective admin surface -------------------------
+// --- BOOP-354: the retrospective admin surface -------------------------
 //
 // Re-declared here rather than imported: the CLI does not import the
 // receiver module. The generated specs (internal/api/types.gen.go) carry

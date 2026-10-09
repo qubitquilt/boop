@@ -354,7 +354,7 @@ kubectl -n dev-tools exec -i boop-db-0 -- \
 `DB_VACUUM_INTERVAL` is accepted but ignored (kept so old
 deployment manifests boot); the value does nothing since BOOP-290.
 
-### Retrospective sampler (BOOP-344/350)
+### Retrospective sampler (BOOP-350/350)
 
 A background loop picks completed review runs and dispatches a Job that
 deep-dives each one for how effective the review was. **It ships disabled**
@@ -395,7 +395,7 @@ evaluates is not worth automating.
 #### A row stuck at `running`
 
 A retrospective Job is the **only** writer of its row, and it is excluded
-from the K8s reconciler (BOOP-345), so a Job that is OOM-killed or evicted
+from the K8s reconciler (BOOP-351), so a Job that is OOM-killed or evicted
 leaves its row at `running` forever. The sampler tick sweeps anything older
 than 15 minutes:
 

@@ -1,4 +1,4 @@
-# BOOP-348: api + receiver + web-admin + cli — retrospective admin surface
+# BOOP-354: api + receiver + web-admin + cli — retrospective admin surface
 
 ## Goal
 
@@ -88,7 +88,7 @@ The page must show, above the numbers: the current `window_seed` and quota split
 
 Follow `cmdRunsRerun` (`main.go:409`) for shape: `--json` works positionally via the pre-scan at `main.go:90`, subcommand flags go in a `flag.NewFlagSet` with `SetOutput(io.Discard)`.
 
-No mutating `retros` command in this ticket. The runner-path Job is the only producer, and BOOP-349 adds re-run if it is needed.
+No mutating `retros` command in this ticket. The runner-path Job is the only producer, and BOOP-355 adds re-run if it is needed.
 
 ## Non-goals
 
@@ -115,8 +115,8 @@ No mutating `retros` command in this ticket. The runner-path Job is the only pro
 
 ## Related
 
-- BOOP-343 — the tables this reads
-- BOOP-347 — the write path
-- BOOP-344 — the quota split and `window_seed` this surfaces
+- BOOP-349 — the tables this reads
+- BOOP-353 — the write path
+- BOOP-350 — the quota split and `window_seed` this surfaces
 - `apps/api/README.md:74` — the documented "adding an endpoint" checklist this follows
 - `apps/web-admin/src/app/settings/feature-flags/` — the page template

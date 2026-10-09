@@ -38,17 +38,17 @@ type Finding struct {
 	Posted          bool    `json:"posted"`
 	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
 	RejectedReason  *string `json:"rejected_reason,omitempty"`
-	// BOOP-341. The machine-readable death stage. Set by the runner when it
+	// BOOP-347. The machine-readable death stage. Set by the runner when it
 	// knows, and derived from the rejected_reason prefix when it does not —
 	// see RejectStageFromReason. Empty means the reason was unrecognised,
 	// which is reported as NULL rather than guessed.
 	RejectStage *string `json:"reject_stage,omitempty"`
-	// BOOP-342. The validator's free-text rationale, quoted verbatim by a
+	// BOOP-348. The validator's free-text rationale, quoted verbatim by a
 	// retrospective. Empty when the validator supplied none of its own (the
 	// runner deliberately does not record the fallback sentinel — it
 	// describes the validator, not the finding).
 	ValidatorReason *string `json:"validator_reason,omitempty"`
-	// BOOP-342. confirmed | rejected | revised | unavailable. The enum a
+	// BOOP-348. confirmed | rejected | revised | unavailable. The enum a
 	// retrospective filters on, so it need not parse prose to find the
 	// fail-forward cases. Empty when a runner predating the field sent
 	// neither column.
@@ -56,7 +56,7 @@ type Finding struct {
 	RecordedAt       time.Time `json:"recorded_at"`
 }
 
-// The four validator verdicts (BOOP-342). "unavailable" is the one the
+// The four validator verdicts (BOOP-348). "unavailable" is the one the
 // store synthesises: the validator fails forward, so a run whose validator
 // threw reports `confirmed` on every finding while having confirmed none of
 // them.
@@ -71,7 +71,7 @@ const (
 // VALIDATOR_FALLBACK_REASON in apps/runner/src/lib/validate.ts.
 //
 // These two declarations are a cross-language pair. A change to one is a
-// change to both, and BOOP-342 owns that edit — nothing else may move
+// change to both, and BOOP-348 owns that edit — nothing else may move
 // either string without re-checking the other, because the store compares
 // the reason to decide whether a confirmation was earned.
 const ValidatorFallbackReason = "validator unavailable"
@@ -162,7 +162,7 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 		if r.ID == "" {
 			return fmt.Errorf("store: insert finding: empty id")
 		}
-		// BOOP-341: the runner's explicit reject_stage wins; otherwise
+		// BOOP-347: the runner's explicit reject_stage wins; otherwise
 		// derive it from the reason prefix so a Job predating the field
 		// still populates the column.
 		rejectStage := r.RejectStage
@@ -172,7 +172,7 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 				rejectStage = &derivedStage
 			}
 		}
-		// BOOP-342: the store is the last place that can tell an earned
+		// BOOP-348: the store is the last place that can tell an earned
 		// confirmation from a fail-forward one, so the verdict is normalized
 		// here rather than trusted from the wire.
 		reasonText := ""

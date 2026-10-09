@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-344 loop tests.
+// BOOP-350 loop tests.
 //
 // The loop's contract mirrors loops_test.go: a no-op without a store, a
 // no-op when disabled, and a cancel func that is safe to call twice. The
@@ -193,7 +193,7 @@ func TestBOOP344_OneFailingCandidateDoesNotAbortTheBatch(t *testing.T) {
 	}
 }
 
-// BOOP-350's backstop: the budget check runs BEFORE selection, so an
+// BOOP-356's backstop: the budget check runs BEFORE selection, so an
 // exhausted ceiling dispatches nothing at all.
 func TestBOOP344_BudgetExhaustedDispatchesNothing(t *testing.T) {
 	h := newBOOP344Handler(t)

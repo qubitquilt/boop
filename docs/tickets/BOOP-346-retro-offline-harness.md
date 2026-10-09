@@ -1,4 +1,4 @@
-# BOOP-340: runner — offline harness + rubric for the retrospective analyzer
+# BOOP-346: runner — offline harness + rubric for the retrospective analyzer
 
 ## Goal
 
@@ -21,7 +21,7 @@ That last file's finding 4 is the sharpest statement of what a retrospective is 
 
 And the 2026-08-31 retro's "What BoopPr got wrong" section describes exactly the class of defect a retrospective should catch systematically — the narrator failed, confidence dropped to `low` on findings that were valid and acted on. That conflation of model health with review substance is invisible in the data today.
 
-This ticket builds the analyzer and validates it offline. No infra. The wiring lands in BOOP-341 → BOOP-349.
+This ticket builds the analyzer and validates it offline. No infra. The wiring lands in BOOP-347 → BOOP-355.
 
 ## Scope
 
@@ -48,7 +48,7 @@ export type RetroEvidence = {
   stages: StageRow[];
   /** RustFS objects. Present in both modes. */
   artifacts: RetroArtifact[];      // parsed prompt/response/diff/tool_invocation
-  /** Only online (BOOP-346+). [] offline until that ticket lands. */
+  /** Only online (BOOP-352+). [] offline until that ticket lands. */
   priorFindings: RetroPriorFinding[];
 };
 ```
@@ -73,7 +73,7 @@ export type RetroSubsystem =
 
 export type RetroObservation = {
   subsystem: RetroSubsystem;
-  /** Stable slug. The aggregation key — see BOOP-350. */
+  /** Stable slug. The aggregation key — see BOOP-356. */
   signature: string;
   severity: "low" | "medium" | "high";
   claim: string;
@@ -125,7 +125,7 @@ This is also where the runner's `makeLogger` constraint shows up — `makeLogger
 
 ## Non-goals
 
-- **No infra.** No migration, no sampler loop, no K8s Job, no receiver route. BOOP-341 → BOOP-349 own those.
+- **No infra.** No migration, no sampler loop, no K8s Job, no receiver route. BOOP-347 → BOOP-355 own those.
 - **No retro LLM calls in the review path.** The retro is a separate process; it is never a review stage. An inline retro would have no outcome data anyway (see the `T+72h` question) and would couple the review's fate to the retro's.
 - **No tools.** `run_command` / `read_file` / `git_diff` are all scoped to the reviewed PR's repo (`tools.ts:381`). Handing them to the retro is precisely how you get "please fix the reviewed repo" observations. Evidence about the repo comes from the recorded `diff` artifact; every conclusion must be about Boop. Enforced in code, not just in the prompt.
 - **No `experts` pool integration.** The retro is not dispatchable and does not appear in the 28-skill catalog.
@@ -138,7 +138,7 @@ Run against `audits/boop-posted.summary.json` (159 KB, 15 PRs) and any `~/.boop/
 - **≥80% of emitted observations cite ≥1 concrete pointer** — an artifact filename, a findings row id, or a telemetry field value.
 - **Zero observations propose a change to the reviewed repo.** Checked mechanically: grep every `suggested_change` for a path under a non-Boop tree. This is the ticket's real exit gate.
 - Observations group into ≤15 distinct `signature` values across the corpus — if every run produces unique signatures, `retro_themes` is dead on arrival and the rubric needs another pass.
-- **Cost is measured and recorded in the ticket body.** Per-retro cost × the corpus size sets the sampler budget in BOOP-350, and a retro that costs more than the review it evaluates is not worth automating.
+- **Cost is measured and recorded in the ticket body.** Per-retro cost × the corpus size sets the sampler budget in BOOP-356, and a retro that costs more than the review it evaluates is not worth automating.
 - Unit tests: `safeJsonParse` on a fenced reply, a prose-prefixed reply, and a truncated reply; evidence-packet builder against a fixture bundle; signature extraction rejects an observation with an empty `evidence[]`.
 
 ### Acceptance status (2026-10-09, at implementation time)
@@ -168,12 +168,12 @@ bun run retro:offline --rubric-only --out /tmp/obs.json   # exits non-zero on fa
 ```
 
 The harness prints total USD cost and cost-per-observation; record them
-above. **Until then the rubric is a hypothesis, and BOOP-341 → BOOP-350
+above. **Until then the rubric is a hypothesis, and BOOP-347 → BOOP-356
 should be read as built against an unvalidated analyzer.**
 
 One consequence worth flagging: `scoreRubric`'s scope check is a
 hard-coded path list, so it cannot know about a new top-level directory,
-and a prose-scoped observation passes it. BOOP-350 says this outright and
+and a prose-scoped observation passes it. BOOP-356 says this outright and
 tests it deliberately — do not let the passing score here be mistaken for
 the platform-only constraint being enforced. The mechanism is the rubric
 text.
@@ -184,9 +184,9 @@ text.
 
 ## Related
 
-- BOOP-341 — persist prior-findings + validator reason (the effectiveness metric this analyzer reads; absent it, passes 1–2 run and pass 3 loses its sharpest input)
-- BOOP-345 — the retro Job that runs `analyzeRun` in-cluster
-- BOOP-343 — `retro_themes`, which counts the `signature` this ticket defines
+- BOOP-347 — persist prior-findings + validator reason (the effectiveness metric this analyzer reads; absent it, passes 1–2 run and pass 3 loses its sharpest input)
+- BOOP-351 — the retro Job that runs `analyzeRun` in-cluster
+- BOOP-349 — `retro_themes`, which counts the `signature` this ticket defines
 - BOOP-317 — fix-credit under-counts (line-anchored in-place edits fall outside the ±5 window). Land it before the retro reads the signal, or every retrospective over-reports "the author ignored Boop".
 - `audits/2026-09-09-enforcer-eval-mapping.md` §4 — the product findings this feature automates
 - `docs/retros/2026-08-31-pr221-7031b93.md` — "What BoopPr got wrong": the model-health-vs-substance conflation, invisible today

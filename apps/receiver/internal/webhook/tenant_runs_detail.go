@@ -93,7 +93,7 @@ type TenantFinding struct {
 	Posted          bool    `json:"posted"`
 	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
 	RejectedReason  *string `json:"rejected_reason,omitempty"`
-	// BOOP-342. The validator's verdict and rationale. The tab renders the
+	// BOOP-348. The validator's verdict and rationale. The tab renders the
 	// verdict as a badge so a reader can see at a glance whether a finding
 	// was checked or merely passed through because the validator was down.
 	ValidatorVerdict string  `json:"validator_verdict,omitempty"`

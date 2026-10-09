@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-349: the retrospective rubric's mount is two HAND-WRITTEN edits, and
+// BOOP-355: the retrospective rubric's mount is two HAND-WRITTEN edits, and
 // neither is covered by the skill-index generator. That is why this file
 // exists: the risk in this ticket is entirely in forgetting, not in code.
 //
@@ -51,7 +51,7 @@ func TestBOOP349_RubricIsMountedIntoTheReviewJobConfigMap(t *testing.T) {
 }
 
 // The retro Job mounts the SAME ConfigMap, so the rubric is reachable there
-// without a second volume. This is the path BOOP-346 reads.
+// without a second volume. This is the path BOOP-352 reads.
 func TestBOOP349_RubricIsMountedIntoTheRetroJob(t *testing.T) {
 	job, err := buildRetrospectiveJob(boop345Vars(), "dev-tools", boop345Candidate(), "seed-1")
 	if err != nil {
@@ -72,7 +72,7 @@ func TestBOOP349_RubricIsMountedIntoTheRetroJob(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatal("the retro Job cannot read the rubric; BOOP-346 would fail at startup")
+		t.Fatal("the retro Job cannot read the rubric; BOOP-352 would fail at startup")
 	}
 }
 

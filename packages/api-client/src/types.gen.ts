@@ -1869,7 +1869,7 @@ export interface components {
             run_id?: string;
             /** @description One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling. */
             subsystem: string;
-            /** @description The aggregation key. Free-form by design; BOOP-340's exit criterion is that ≤15 distinct signatures appear across a corpus, which is a rubric-tuning signal rather than a schema constraint. */
+            /** @description The aggregation key. Free-form by design; BOOP-346's exit criterion is that ≤15 distinct signatures appear across a corpus, which is a rubric-tuning signal rather than a schema constraint. */
             signature: string;
             /** @description One of: low, medium, high. */
             severity: string;

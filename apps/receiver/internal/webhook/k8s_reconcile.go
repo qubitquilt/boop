@@ -192,7 +192,7 @@ func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration
 // the integration tests can drive a single pass without
 // spawning a goroutine.
 func (h *Handler) reconcileJobsOnce(ctx context.Context) {
-	// BOOP-345: scope the walk to review Jobs. Every review Job already
+	// BOOP-351: scope the walk to review Jobs. Every review Job already
 	// carries `app: boop` (jobbuilder.go), so this excludes the retrospective
 	// Job, which is labeled `app: boop-retrospective`.
 	//

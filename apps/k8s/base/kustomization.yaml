@@ -31,7 +31,7 @@ configMapGenerator:
     files:
       - skill-boop=runner-config/skills/boop/SKILL.md
       - skill-boop-agent-ste-polisher=runner-config/skills/boop/agents/ste-polisher.md
-      # BOOP-349: the retrospective rubric. This line is HAND-WRITTEN and
+      # BOOP-355: the retrospective rubric. This line is HAND-WRITTEN and
       # must stay OUTSIDE the generated block below.
       #
       # The generator rewrites everything between the BEGIN/END markers

@@ -828,7 +828,7 @@ type RetroObservation struct {
 	// Severity One of: low, medium, high.
 	Severity string `json:"severity"`
 
-	// Signature The aggregation key. Free-form by design; BOOP-340's exit criterion is that ≤15 distinct signatures appear across a corpus, which is a rubric-tuning signal rather than a schema constraint.
+	// Signature The aggregation key. Free-form by design; BOOP-346's exit criterion is that ≤15 distinct signatures appear across a corpus, which is a rubric-tuning signal rather than a schema constraint.
 	Signature string `json:"signature"`
 
 	// Subsystem One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling.

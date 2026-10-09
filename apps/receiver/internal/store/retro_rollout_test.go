@@ -1,6 +1,6 @@
 package store
 
-// BOOP-350: the spend query, the scope-violation counter, and the notes
+// BOOP-356: the spend query, the scope-violation counter, and the notes
 // persistence they read.
 //
 // The notes are stored rather than kept in a dedicated counter because the

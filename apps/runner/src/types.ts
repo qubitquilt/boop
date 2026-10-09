@@ -688,7 +688,7 @@ export type GateResult =
 
 // --- Finding + Review ---------------------------------------------------
 
-// BOOP-341: the five places a finding can die. These mirror the store's
+// BOOP-347: the five places a finding can die. These mirror the store's
 // RejectStageFromReason map, which is the fallback for a runner predating
 // the field — the two must stay in step, and a test asserts the strings
 // match.
@@ -710,7 +710,7 @@ export type Finding = {
   // Set by the kill filter on rejected candidates.
   // Posted findings never carry a rejected_reason.
   rejected_reason?: string;
-  // BOOP-341: the machine-readable reason the finding died, stamped
+  // BOOP-347: the machine-readable reason the finding died, stamped
   // alongside `rejected_reason` at the point of death. `rejected_reason`
   // stays the human-readable detail a retrospective quotes verbatim;
   // this is the join key it aggregates on, because `posted=false` alone
@@ -722,7 +722,7 @@ export type Finding = {
   // validator was unavailable (the fallback reason is not
   // recorded — it describes the validator, not the finding).
   validatorReason?: string;
-  // BOOP-342: the validator's verdict on the same four-value vocabulary.
+  // BOOP-348: the validator's verdict on the same four-value vocabulary.
   // Absent when the validator never judged this finding. Distinct from
   // validatorReason: the reason is prose the validator wrote, the verdict
   // is the enum a retrospective filters on so it need not parse prose to

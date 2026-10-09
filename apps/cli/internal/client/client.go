@@ -405,7 +405,7 @@ func (c *Client) Rerun(ctx context.Context, runID, reason string) (*api.RerunRes
 	return &out, nil
 }
 
-// --- BOOP-348: the retrospective admin surface -------------------------
+// --- BOOP-354: the retrospective admin surface -------------------------
 //
 // Read-only. The runner-path Job is the only producer, and a `high`
 // observation is an invitation a person acts on — the CLI therefore has no
