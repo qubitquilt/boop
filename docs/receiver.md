@@ -26,7 +26,7 @@ apps/receiver/
 ├── internal/
 │   ├── auth/                     # BOOP-250: OAuth login/callback, session JWTs, RBAC middleware
 │   │   ├── oauth.go              # login + callback, CSRF nonce, boop_session cookie
-│   │   ├── admin.go              # BOOP-279: admin OIDC SSO (login/callback/logout), boop_admin_session cookie
+│   │   ├── admin.go              # BOOP-337: admin sign-in over the GitHub OAuth flow, org-ownership gate, boop_admin_session cookie
 │   │   ├── session.go            # HS256 mint/verify, 24h TTL, refresh-on-use <6h, jti revocation
 │   │   ├── logout.go             # POST /auth/logout
 │   │   └── middleware.go         # RequireSession / RequireTenantRole / RequirePlatformAdmin
@@ -73,7 +73,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Webhook | POST | `/webhook/legacy` | Legacy single-App path for the migration window (`BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1`). A bare `/webhook` is a 404 (main.go:344-356). |
 | Health | GET | `/health` | Liveness/readiness. Returns `200 ok`. Used by the K8s probes. |
 | Health | GET | `/metrics` | Prometheus metrics. |
-| Auth (BOOP-250) | GET | `/auth/tenant/{slug}/login`, `/auth/tenant/{slug}/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-289): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie. |
+| Auth (BOOP-250/336) | GET | `/auth/tenant/{slug}/login`, `/auth/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. The callback path is **static** — the tenant rides the `boop_oauth_tenant` cookie Login seeds, so one registered callback URL serves every tenant and a new tenant needs no new registration. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-289): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie. |
 | Auth (BOOP-289) | POST | `/auth/tenant/{slug}/cli-callback` | Trades the loopback exchange code (`{code, state}`) for `{session_jwt, tenant_id, role, expires_at}`. Single-use, 2 min TTL; re-checks the tenant's `allowed_cli_client_ids`. |
 | Skills (BOOP-292) | GET | `/api/tenants/{id}/skills` | The settings page's resolved skill list — tier-filtered, allow-listed, ceiling-stamped (member gated). |
 | Skills (BOOP-292) | GET/PATCH | `/api/admin/skills[/{name}]` | Skill catalog CRUD (platform-admin). PATCH audits `skill.<name>.update`. |
@@ -83,7 +83,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Personas (BOOP-291) | POST | `/api/admin/personas/{id}/preview` | One model-produced finding under the proposed persona + addendum (BOOP-287f's preview pane). 10 calls/hour/admin; the platform key pays. |
 | Auth (BOOP-289) | POST | `/auth/tenant/{slug}/refresh` | Session-gated refresh for the CLI; answers the fresh JWT in the body. The path slug must match the session's tenant claim. |
 | Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
-| Auth (BOOP-279) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin OIDC SSO; callback verifies the ID token (nonce), matches a `platform_admins` row (subject OR verified email), issues the `boop_admin_session` cookie, and 302s to the admin UI. A verified non-admin gets a receiver-rendered 403 page. |
+| Auth (BOOP-337) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin sign-in over the same GitHub OAuth flow the tenant surface uses, with the platform App's credentials. The `redirect_uri` comes from `BOOP_ADMIN_UI_URL` (`admin.booppr.com/auth/callback`), **not** `PUBLIC_API_URL` — the admin console proxies `/auth/*` same-origin. The callback requires ownership of the `qubitquilt` org on the fresh access token, then issues the `boop_admin_session` cookie. No IdP, no `platform_admins` lookup; a signed-in non-owner gets a receiver-rendered 403 page and a GitHub lookup failure is a 502 (fails closed). |
 | Auth (BOOP-279) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
 | Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims (`/api/me`); live store memberships behind a 60s cache on `/api/me/tenants` (BOOP-328 landed — `RequireTenantRole` additionally re-resolves per route). |
 | Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
@@ -311,6 +311,7 @@ missing (main.go:202-216).
 | `RUNNER_TOKEN` | (empty) | Gates `POST /api/runs/{id}/rerun` only (BOOP-213). |
 | `BOOP_PLATFORM_ADMIN_IDS` | (empty) | Comma-separated GitHub user IDs stamped with the `platform_admin` claim. Unset = `/api/admin/*` 403s everyone (warned at boot). |
 | `PUBLIC_API_URL` | (unset) | Advertised public surface; logged at startup. Unset = in-cluster only. |
+| `BOOP_GITHUB_BASE_URL` | (unset) | GitHub API host. Unset = real GitHub, which is the only supported value in production. Resolved once at boot into one `github.Endpoints` shared by the App client and the OAuth flow; an invalid value warns and falls back to real GitHub rather than failing boot. It exists so a local dev loop can point at a stub without a rebuild — it is NOT a mock switch and does not make any authz check pass. |
 | `BOOP_KMS_PROVIDER` | `noop` | KMS provider. `noop` is the only supported value today — tenant webhook secrets are stored as plaintext. |
 | `BOOP_KEEP_LEGACY_WEBHOOK_SECRET` | (off) | `=1` keeps the legacy `WEBHOOK_SECRET` fallback for unknown tenants. Flip off after the homelab seed has run. |
 | `RUSTFS_ENDPOINT` / `RUSTFS_BUCKET` / `RUSTFS_BUCKET_RETENTION_DAYS` | `http://rustfs.rustfs.svc.cluster.local:9000` / `boop-artifacts` / `90` | BOOP-220 artifact store. |
@@ -564,10 +565,27 @@ drift is corrected by delete + recreate.
 ## Session auth (BOOP-250)
 
 `internal/auth` owns session identity: `GET /auth/tenant/{slug}/login`
-starts the tenant App's GitHub OAuth flow, `/callback` exchanges the
-code with a CSRF nonce, verifies the `tenant_memberships` row, and
-issues the `boop_session` cookie (24h HS256 JWT,
-`auth/session.go SessionJWTTTL`). `POST /auth/logout` revokes the jti.
+starts the tenant App's GitHub OAuth flow, `/auth/callback`
+exchanges the code with a CSRF nonce, verifies the
+`tenant_memberships` row, and issues the `boop_session` cookie (24h
+HS256 JWT, `auth/session.go SessionJWTTTL`). `POST /auth/logout`
+revokes the jti.
+
+**Static callback (BOOP-336).** The callback carries no tenant in
+its path. `Login` seeds two host-only cookies (`Path=/auth/`,
+`HttpOnly`, `Secure`, `SameSite=Lax`, 10 min): `boop_oauth_state`
+(the CSRF nonce) and `boop_oauth_tenant` (the slug). The callback
+verifies the state first, then resolves the tenant from its own
+cookie; a missing slug cookie is a 400, never a fall-through to a
+default tenant. GitHub matches `redirect_uri` exactly, so the
+registered URL is the single `https://app.booppr.com/auth/callback`
+for every tenant. The slug does not ride `state` because the
+callback uses it to select the `client_secret` it decrypts — a
+client-controlled slug would let an attacker pick whose credentials
+the exchange runs against. This drops the path as a second factor:
+the state check is a constant-time compare against an unguessable
+`randomHex(32)`, and a wrong slug no longer matches the
+`redirect_uri` GitHub saw, so the exchange is rejected.
 `RequireSession` gates the tenant + admin API surfaces; tokens with
 <6h remaining are refreshed on use (new jti, same cookie). The
 `installation` flow's setup header and the OAuth callback mint through
@@ -610,19 +628,58 @@ CLI trades it at `POST cli-callback` for the JWT in JSON. The tenant's
 `["boop-cli"]`) gates the flow at login and again at exchange.
 `POST /auth/tenant/{slug}/refresh` re-issues the session for the CLI.
 
-**Admin SSO (BOOP-279a).** `GET /auth/admin/login` +
-`/auth/admin/callback` run the platform-admin OIDC flow against the
-configured IdP (`BOOP_ADMIN_OIDC_ISSUER` + client id/secret): state +
-nonce cookies, go-oidc ID-token verification, and a
-`platform_admins` lookup by subject or verified email before the
-`boop_admin_session` cookie is minted (`MintAdminSession` — a second
-session manager signed with `BOOP_ADMIN_SESSION_JWT_SECRET`). A
-verified identity with no `platform_admins` row gets a receiver-side
-403 page; the non-admin path never reaches the admin UI.
+**Admin sign-in (BOOP-337).** `GET /auth/admin/login` +
+`/auth/admin/callback` run the platform-admin flow over the *same*
+GitHub OAuth surface the tenant flow uses (`githubOAuthAPI`), with the
+platform App's credentials (`BOOP_PLATFORM_OAUTH_CLIENT_ID` /
+`_SECRET`). A state cookie is seeded at login and constant-time
+compared at the callback; there is no nonce cookie, because GitHub's
+response carries no ID token to hold a nonce claim. The callback
+exchanges the code, resolves the profile, and calls
+`GET /orgs/qubitquilt/memberships/{user}` on the *same fresh access
+token* — the caller's own token answers the membership question, so
+the check needs no extra permission grant and no database row. Only
+role `admin` (an org owner) is admitted; anything else gets a
+receiver-side 403 page, and a GitHub failure is a 502 rather than a
+pass, because an unknown answer must not open the console.
+
+The `redirect_uri` is derived from `BOOP_ADMIN_UI_URL`
+(`https://admin.booppr.com/auth/callback`), never `PUBLIC_API_URL` —
+that is the tenant origin (`app.booppr.com`) and would send GitHub's
+callback to the wrong host. The admin UI proxies `/auth/*` to the
+receiver same-origin, so the UI origin is the registered callback
+origin. The registered App callback URLs are the tenant one above and
+this admin one (BOOP-335).
+
+On success `MintAdminSession(sub)` stamps `platform_admin`
+unconditionally, so the `/api/admin/*` gate needs no change. `sub` is
+the **GitHub user id**, the same identity shape `SessionClaims.Subject`
+carries on the tenant side. Identity is shared; authority is not —
+tenant checks `tenant_memberships`, admin checks org ownership.
 `RequireSession` falls back to the admin cookie for the `/api/admin/*`
 gate (claims: `sub`, `platform_admin: true`, `exp`, `jti`; no
 refresh-on-use — 24h fixed window). Audit actors from admin sessions
-carry the `oidc:` prefix (`github:` for tenant sessions).
+carry the `admin:` prefix (`github:` for tenant sessions). The prefix
+comes from the cookie `RequireSession` verified, not from the subject's
+shape — both surfaces mint a GitHub user id, so the subject cannot
+distinguish them. `ListAuditEventsForTenant` scopes a tenant's audit
+page to `github:<member id>` actors; admin rows surface through the
+widened `ListAuditEventsForTenantAdmin`.
+
+**Two separate cookies, by design.** `boop_session` (tenant, signed
+with `BOOP_SESSION_JWT_SECRET`) and `boop_admin_session` (admin,
+signed with `BOOP_ADMIN_SESSION_JWT_SECRET`) are both **host-only**:
+no `Domain=` attribute. A domain-wide cookie would reach `api.`,
+`hooks.`, and the `booppr.com` marketing site, so one XSS on any of
+them would exfiltrate both sessions. The two surfaces authenticate
+independently; an operator signing into both carries two cookies and
+the double sign-in is accepted. See [secrets.md](./secrets.md#admin-sso-surface-boop-279).
+
+**`platform_admins` is vestigial for login.** Nothing reads the table
+for admission any more — BOOP-337 replaced it with GitHub org
+ownership. It still backs the BOOP-287e settings UI
+(`GET/POST/DELETE /api/admin/settings/admins`). Whether to delete it or
+keep it as an explicit deny-list is a separate decision.
 
 ## RBAC middleware (BOOP-251)
 

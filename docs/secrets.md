@@ -60,41 +60,91 @@ The receiver exits(1) at boot without these (main.go:202-216):
 - `BOOP_PLATFORM_ADMIN_IDS` — comma-separated GitHub user IDs;
   unset = `/api/admin/*` 403s every caller (warned at boot).
 
-### Admin SSO surface (BOOP-279)
+### Admin SSO surface (BOOP-279, BOOP-337)
 
-The platform-admin SSO flow adds three secrets of its own.
-They follow the same OpenBao → ESO → `boop-secrets` path as
-the session secret:
+The platform-admin sign-in flow adds one secret of its own and
+reuses two the receiver already reads. It follows the same OpenBao →
+ESO → `boop-secrets` path as the session secret:
 
 - `BOOP_ADMIN_SESSION_JWT_SECRET` — HS256 secret for the
-  `boop_admin_session` cookie (BOOP-279a). Deliberately a
-  DIFFERENT key from `BOOP_SESSION_JWT_SECRET`: rotating the
-  tenant-session secret must not log platform admins out,
-  and an admin token minted under one secret verifies
-  nowhere near the other surface. Set it alone and the
-  admin API gate works (the RequireSession fallback); the
-  login route additionally needs the issuer.
-- `BOOP_ADMIN_OIDC_ISSUER` + `BOOP_ADMIN_OIDC_CLIENT_ID` +
-  `BOOP_ADMIN_OIDC_CLIENT_SECRET` — the IdP coordinates
-  (BOOP-279a). The secret rides the OpenBao
-  `admin-oidc-client-secret` key; issuer + client id are
-  plain ConfigMap/env values. Unset issuer = the login
-  route 503s and the rest of the receiver boots normally.
+  `boop_admin_session` cookie. Deliberately a DIFFERENT key
+  from `BOOP_SESSION_JWT_SECRET`: rotating the tenant-session
+  secret must not log platform admins out, and an admin token
+  minted under one secret verifies nowhere near the other
+  surface. Set it alone and the admin API gate works (the
+  `RequireSession` fallback); the login route additionally
+  needs the GitHub credentials below.
+- `BOOP_PLATFORM_OAUTH_CLIENT_ID` +
+  `BOOP_PLATFORM_OAUTH_CLIENT_SECRET` — the BoopPr GitHub
+  App's OAuth credentials (Secret keys `PLATFORM_OAUTH_*` on
+  the OpenBao path). The same pair the free-signup install
+  flow stamps onto newly onboarded tenants. **BOOP-337** moved
+  the admin flow onto GitHub OAuth, so these are what
+  `/auth/admin/login` uses; there is no IdP and no
+  OIDC IdP block any more. GitHub is not an OIDC
+  issuer (`github.com/.well-known/openid-configuration` is a
+  404) and its response carries no `id_token`, so the previous
+  go-oidc path could never have run against it.
+- `BOOP_ADMIN_UI_URL` — the admin console origin
+  (`https://admin.booppr.com`). Plain env, not a secret. Two
+  things derive from it: the post-login landing
+  (`<base>/tenants`) and the admin OAuth `redirect_uri`
+  (`<base>/auth/callback`). It must **not** be set to
+  `PUBLIC_API_URL` (the tenant origin) — that would send
+  GitHub's callback to `app.booppr.com`. Empty falls back to
+  the request's own host, which is correct behind the
+  same-origin proxy.
 
-Precedence note (BOOP-279 D2): the `platform_admins` table
-is the admin-SSO surface's source of truth (who may mint a
-`boop_admin_session`), while `BOOP_PLATFORM_ADMIN_IDS` stays
-the claim-stamp source for the tenant `boop_session` JWTs.
-BOOP-287e turns the table into the managed surface
-(GET/POST/DELETE `/api/admin/settings/admins`, audited
-`admin.grant` / `admin.revoke`) — the env list remains a
-BOOTSTRAP OVERRIDE for the tenant-session claim stamp, so
-both may be true at once. The rotation-status page
-(GET `/api/admin/settings/secret-rotation`, BOOP-287 D8)
-reports each platform secret as a SHA-256-prefix
-fingerprint — never a secret byte — with `last_rotated`
-null where the source cannot know: env-stamped values have
-no birthday, and the rotation runbooks below are the
+| Var | Secret? | Unset behaviour |
+|---|---|---|
+| `BOOP_ADMIN_SESSION_JWT_SECRET` | yes (`boop-secrets`) | Admin SSO disabled entirely; `/api/admin/*` does not boot its gate. |
+| `BOOP_PLATFORM_OAUTH_CLIENT_ID` | no (public) | `/auth/admin/login` and `/auth/admin/callback` 503; the signup install path acks 503 and GitHub retries. |
+| `BOOP_PLATFORM_OAUTH_CLIENT_SECRET` | yes (`boop-secrets`) | Same as above. |
+| `BOOP_ADMIN_UI_URL` | no | Landing and admin `redirect_uri` fall back to the request host. |
+
+**Registered GitHub App callback URLs (BOOP-335).** Two, and no
+others. Wildcard matching is **off** on both — GitHub's own warning
+is that a wildcard "allows an attacker to send authorization codes to
+any subdomain or subdirectory", and an authorization code is a
+single-use credential the callback trades for an access token.
+
+| Surface | Callback URL |
+|---|---|
+| Tenant console (`app.booppr.com`) | `https://app.booppr.com/auth/callback` |
+| Admin console (`admin.booppr.com`) | `https://admin.booppr.com/auth/callback` |
+
+The tenant callback is **static** (BOOP-336): the slug rides the
+`boop_oauth_tenant` cookie instead of the path, so a tenant onboarded
+after this change signs in with no new registration. The old
+`https://app.booppr.com/auth/tenant/<slug>/callback` is removed.
+
+GitHub also documents that "apps that had a single callback URL
+enabled prior to August 3, 2026 have wildcard matching enabled for
+that callback URL". If the BoopPr App predates that date its former
+tenant callback may have had wildcards on, which would have let
+`https://app.booppr.com/<anything>` receive codes. Disabling it is
+safe — the tenant callback was always exactly
+`https://app.booppr.com/auth/tenant/<slug>/callback` — and is a
+follow-up if you want it separated from BOOP-335.
+
+**Admission is GitHub org ownership.** The callback calls
+`GET /orgs/qubitquilt/memberships/{user}` on the caller's own access
+token and requires `role == "admin"`. Nothing reads the
+`platform_admins` table for login any more, and there is no row to
+seed. The table still backs the BOOP-287e settings UI
+(`GET/POST/DELETE /api/admin/settings/admins`, audited `admin.grant`
+/ `admin.revoke`); whether to delete it or keep it as an explicit
+deny-list is tracked separately.
+
+Precedence note (BOOP-279 D2, unchanged): `BOOP_PLATFORM_ADMIN_IDS`
+stays the claim-stamp source for the tenant `boop_session` JWTs,
+which is a different surface from the admin cookie's
+`platform_admin` claim (stamped unconditionally by
+`MintAdminSession`). The rotation-status page (GET
+`/api/admin/settings/secret-rotation`, BOOP-287 D8) reports each
+platform secret as a SHA-256-prefix fingerprint — never a secret byte
+— with `last_rotated` null where the source cannot know: env-stamped
+values have no birthday, and the rotation runbooks below are the
 operator record.
 
 ### Optional surface
@@ -104,7 +154,8 @@ operator record.
 | `BOOP_KMS_PROVIDER` | env | `noop` is the only supported value today: tenant webhook secrets are stored as **plaintext** in the tenants table. |
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | `rustfs-admin` Secret (optional refs, deployment.yaml) | Presign refuses (503) until both are set. |
 | `RUSTFS_ENDPOINT` / `RUSTFS_BUCKET` / `RUSTFS_BUCKET_RETENTION_DAYS` | `rustfs-config` ConfigMap / env | Artifact store coordinates. |
-| `PUBLIC_API_URL` | deployment.yaml | Advertised public URL; unset = in-cluster only. |
+| `PUBLIC_API_URL` | deployment.yaml | Tenant public origin (`https://app.booppr.com`); unset = in-cluster only. Also the source of the tenant OAuth `redirect_uri` (`<base>/auth/callback`). |
+| `BOOP_ADMIN_UI_URL` | deployment.yaml | Admin console origin (`https://admin.booppr.com`). The admin login landing and its `redirect_uri` derive from it — **not** from `PUBLIC_API_URL`. |
 | `BOOP_HOMELAB_TENANT_ID` (+ `_INSTALLATION_ID`, `_DISPLAY_NAME`, `_PLAN`, `_PRIORITY_CLASS`) | env | Homelab tenant seed on a fresh DB; skipped when unset. |
 | `BOOP_KEEP_LEGACY_WEBHOOK_SECRET` | env | `=1` keeps the `WEBHOOK_SECRET` fallback for unknown tenants during the migration window. |
 | `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES` | `boop-config` ConfigMap | Forwarded to runner Jobs for OpenRouter attribution headers. |
@@ -149,11 +200,32 @@ If you are creating a new App (or rotating the existing one's key):
 3. **Permissions:** as listed in [deployment.md](./deployment.md#github-app-setup).
 4. **Subscribe to events:** `Pull request`, `Issue comment`,
    `Installation`, `Installation repositories`.
-5. **Create.** Capture the App ID — it becomes `app-id` (and the
+5. **Callback URLs** (BOOP-335). Under Settings → General → Callback
+   URLs, register exactly these two, with wildcard matching **off**
+   on both:
+
+   - `https://app.booppr.com/auth/callback` (tenant console)
+   - `https://admin.booppr.com/auth/callback` (admin console)
+
+   No others. Do not register a per-tenant callback: the tenant
+   callback is static (BOOP-336) — the slug travels in a cookie — so
+   one URL serves every tenant. If the App predates 2026-08-03, its
+   old single callback may still have wildcard matching enabled;
+   turn it off.
+6. **Generate a client secret.** This is the `client_secret` for the
+   OAuth flow. Store it on the OpenBao path as
+   `PLATFORM_OAUTH_CLIENT_SECRET`, which the ExternalSecret maps to
+   the `boop-secrets` key the receiver Deployment reads as
+   `BOOP_PLATFORM_OAUTH_CLIENT_SECRET`. The client id is public and
+   rides the same Secret as `PLATFORM_OAUTH_CLIENT_ID`. Both drive
+   the signup install path and, since BOOP-337, the admin sign-in
+   flow. Rotating this secret invalidates in-flight OAuth codes
+   (they live 10 minutes) but no session cookie.
+7. **Create.** Capture the App ID — it becomes `app-id` (and the
    tenant row's `github_app_id`).
-6. **Generate a private key.** Download the `.pem`. That is the
+8. **Generate a private key.** Download the `.pem`. That is the
    `private-key` value in OpenBao.
-7. **Install the App** on the tenant's org. The install event
+9. **Install the App** on the tenant's org. The install event
    onboards the tenant (BOOP-241); the `installation-id` OpenBao key
    is legacy and nothing consumes it from the Secret today.
 

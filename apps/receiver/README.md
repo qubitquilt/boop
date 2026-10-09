@@ -42,11 +42,25 @@ and the session JWT secret (`BOOP_SESSION_JWT_SECRET`,
 BOOP-241/250) are required for the receiver to boot;
 both can be generated with `openssl rand -hex 32`.
 
-The OAuth flow (BOOP-250) builds its `redirect_uri` from
-`PUBLIC_API_URL` when set (`<base>/auth/tenant/<slug>/callback`);
-the value must match a callback URL registered on the
-per-tenant GitHub App. When unset the receiver derives it
-from the request host, honouring `X-Forwarded-Proto`.
+The tenant OAuth flow (BOOP-250) builds its `redirect_uri` from
+`PUBLIC_API_URL` when set (`<base>/auth/callback`); the value
+must match the `https://app.booppr.com/auth/callback` callback
+URL registered on the BoopPr GitHub App. When unset the
+receiver derives it from the request host, honouring
+`X-Forwarded-Proto`. One static callback serves every tenant —
+the slug rides the `boop_oauth_tenant` cookie, not the path
+(BOOP-336).
+
+The platform-admin sign-in flow (BOOP-337) is a separate pair of
+routes on the admin origin. Its `redirect_uri` comes from
+`BOOP_ADMIN_UI_URL` (`<base>/auth/callback`), never from
+`PUBLIC_API_URL` — the admin console runs on
+`admin.booppr.com` and proxies `/auth/*` to this receiver
+same-origin, so the UI origin is the registered callback. The
+flow uses the same platform GitHub OAuth credentials the signup
+install path reads (`BOOP_PLATFORM_OAUTH_CLIENT_ID` /
+`_SECRET`), and admission is ownership of the `qubitquilt` org
+— there is no IdP and no `platform_admins` row to seed.
 
 The platform-admin surface (`/api/admin/*`, BOOP-251d) is
 gated on `BOOP_PLATFORM_ADMIN_IDS` — a comma-separated list
@@ -58,8 +72,11 @@ JWT mint. Unset, the admin surface 403s every caller.
 - `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-240). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret. Handles `pull_request`, `issue_comment`, and the App-management events `installation` / `installation_repositories` (BOOP-241).
 - `POST /webhook/legacy` — legacy single-App webhook entry point. Reserved for the BOOP-240 → BOOP-241 migration window; BOOP-241e drops it once every tenant has migrated.
 - `GET /health` — liveness/readiness
-- `GET /auth/tenant/{slug}/login` — start the GitHub OAuth user flow for the tenant (BOOP-250). Seeds the CSRF nonce cookie and redirects to GitHub's authorize endpoint with the per-tenant App's `client_id`.
-- `GET /auth/tenant/{slug}/callback` — GitHub's OAuth redirect target (BOOP-250). Exchanges the code via the KMS-decrypted `client_secret`, verifies the `tenant_memberships` row (403 page for non-members), and issues the `boop_session` cookie (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT).
+- `GET /auth/tenant/{slug}/login` — start the GitHub OAuth user flow for the tenant (BOOP-250). Seeds the CSRF nonce cookie plus the `boop_oauth_tenant` slug cookie, and redirects to GitHub's authorize endpoint with the per-tenant App's `client_id`.
+- `GET /auth/callback` — GitHub's OAuth redirect target, static for every tenant (BOOP-250 + BOOP-336). Reads the tenant back out of the slug cookie, exchanges the code via the KMS-decrypted `client_secret`, verifies the `tenant_memberships` row (403 page for non-members), and issues the `boop_session` cookie (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT).
+- `GET /auth/admin/login` — start the platform-admin GitHub OAuth flow (BOOP-337). Seeds the admin state cookie and redirects to GitHub with the platform App's `client_id` and the admin-origin `redirect_uri`.
+- `GET /auth/admin/callback` — the admin callback (BOOP-337). Exchanges the code, requires ownership of the `qubitquilt` org (403 page otherwise), and issues the `boop_admin_session` cookie signed with `BOOP_ADMIN_SESSION_JWT_SECRET`.
+- `POST /auth/admin/logout` — revoke the admin session's `jti` and clear the admin cookie.
 - `POST /auth/logout` — clear the session cookie and revoke the JWT's `jti` in the in-memory revocation list (BOOP-250c). POST-only.
 - `GET /api/me` — the verified session claims, behind `RequireSession` (BOOP-250 exit criterion). 401 without a valid `boop_session` cookie.
 - `GET /api/tenants/{id}` — tenant summary + plan limits (BOOP-251b / BOOP-260c, member role). Behind `RequireSession` + `RequireTenantRole`: a non-member gets 403 whether or not the tenant exists. The `plan_limits` block is what the billing page (BOOP-285c) renders; the limits themselves come from the plan ladder (`internal/store/pricing.go`, documented in `docs/pricing.md`).

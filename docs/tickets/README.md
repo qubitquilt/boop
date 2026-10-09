@@ -371,6 +371,10 @@ BOOP-331  runner: route non-issue findings out of the posted stream
 BOOP-332  runner: post what the 8-inline cap hides (Also flagged section)
 BOOP-333  runner: pre-post summary lint (empty spans, orphan ids, husked prose)
 BOOP-334  receiver: live delivery smoke for mode=github
+BOOP-335  GitHub App: register the two static callback URLs
+BOOP-336  receiver: one static tenant callback, slug carried in a cookie
+BOOP-337  receiver: admin login over the GitHub OAuth flow
+BOOP-338  docs: retire the OIDC + platform_admins seeding story
 ```
 
 BOOP-305 covers runner LLM-call retries — classifier
