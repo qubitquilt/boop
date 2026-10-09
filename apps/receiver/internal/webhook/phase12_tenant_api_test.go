@@ -18,7 +18,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -555,12 +554,15 @@ func TestTenantMembersEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rsa.GenerateKey: %v", err)
 	}
-	mgr := boopgithub.NewManager(boopgithub.AppConfig{AppID: 1, PrivateKey: priv})
-	testURL, err := url.Parse(ghStub.URL)
+	endpoints, err := boopgithub.FromBase(ghStub.URL)
 	if err != nil {
-		t.Fatalf("parse stub url: %v", err)
+		t.Fatalf("FromBase: %v", err)
 	}
-	mgr.SetBaseHTTPForTest(&http.Client{Transport: &rewriteTransport{base: testURL, inner: http.DefaultTransport}})
+	mgr := boopgithub.NewManager(boopgithub.AppConfig{
+		AppID:      1,
+		PrivateKey: priv,
+		Endpoints:  endpoints,
+	})
 
 	srv, st, sessions := newPhase12Fixture(t, phase12FixtureOpts{gh: mgr})
 	ctx := context.Background()
