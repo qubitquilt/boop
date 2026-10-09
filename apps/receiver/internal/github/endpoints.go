@@ -31,10 +31,20 @@ import (
 	"strings"
 )
 
-// DefaultBase is the public GitHub API host. The zero Endpoints
-// (Base == "") resolves to it, so a caller that never calls
-// FromBase still reaches real GitHub.
-const DefaultBase = "https://api.github.com"
+// DefaultBase is the public GitHub API host, WITH the trailing
+// slash every builder on this type assumes. The slash is part of
+// the value, not decoration: UserURL and friends concatenate
+// straight onto it, and go-github's ResolveReference drops the
+// last path segment without one.
+//
+// Carrying it here means `Endpoints{Base: DefaultBase}` is a
+// legal field value. An exported constant that is NOT a legal
+// field value is a trap — the obvious construction compiles,
+// passes the non-empty check, and then produces
+// "https://api.github.comuser". Use FromBase for anything else;
+// this constant exists so a caller spelling out the default
+// host cannot get the slash wrong.
+const DefaultBase = "https://api.github.com/"
 
 // githubWebHost is the host serving the OAuth browser flow.
 // GitHub splits API and web across two hosts, so FromBase maps
@@ -53,7 +63,7 @@ type Endpoints struct {
 }
 
 // RealGitHub is the production endpoints value.
-func RealGitHub() Endpoints { return Endpoints{Base: DefaultBase + "/"} }
+func RealGitHub() Endpoints { return Endpoints{Base: DefaultBase} }
 
 // FromBase builds Endpoints from a configured base URL. An empty
 // string means real GitHub, which is how an unset
@@ -92,16 +102,28 @@ func FromBase(base string) (Endpoints, error) {
 // Endpoints was built as a zero value.
 func (e Endpoints) apiBase() string {
 	if e.Base == "" {
-		return DefaultBase + "/"
+		return DefaultBase
 	}
 	return e.Base
 }
 
 // WebBase is the origin serving the OAuth browser flow
 // (/login/oauth/authorize). Real GitHub splits this onto
-// github.com while the API lives on api.github.com; any other
-// base (a local stub, GitHub Enterprise) serves both from one
-// host, so it is used as-is.
+// github.com while the API lives on api.github.com, and only
+// that one host pair is remapped. Any other base is used as-is,
+// which is correct for the case this exists for — a local stub
+// that serves the whole surface from one host (BOOP_GITHUB_BASE_URL
+// in tests and local dev).
+//
+// GitHub Enterprise is NOT supported, and this is the one place
+// that has to be honest about it. GHE serves its REST API under
+// an /api/v3 prefix but its browser flow at the host root, so a
+// base like https://ghe.example.com/api/v3 yields an authorize
+// URL of https://ghe.example.com/api/v3/login/oauth/authorize,
+// which 404s. Supporting it means stripping the REST prefix when
+// deriving the web base — a deliberate change with its own tests,
+// not something to leave implied in a comment. Until then, do
+// not point BOOP_GITHUB_BASE_URL at a GHE host.
 func (e Endpoints) WebBase() string {
 	base := strings.TrimSuffix(e.apiBase(), "/")
 	if strings.EqualFold(stripScheme(base), "api."+githubWebHost) {
@@ -146,7 +168,7 @@ func (e Endpoints) APIClientBase() *url.URL {
 		// already parsed, so this is unreachable in practice.
 		// Fall back to the default rather than panicking in a
 		// path the receiver calls on every webhook.
-		u, _ = url.Parse(DefaultBase + "/")
+		u, _ = url.Parse(DefaultBase)
 	}
 	return u
 }

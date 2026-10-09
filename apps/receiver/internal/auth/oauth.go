@@ -40,6 +40,20 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
+// TenantCallbackPath is the tenant flow's static OAuth
+// callback (BOOP-336). One registered callback URL serves every
+// tenant because the slug rides the boop_oauth_tenant cookie
+// instead of the path.
+//
+// Exported for the same reason as AdminCallbackPath: main.go
+// registers it on the mux and redirectURI builds the redirect_uri
+// from it, so the route and the redirect_uri read one value.
+// A literal that drifted between the two would send GitHub to a
+// path this receiver does not serve, and every tenant sign-in
+// would fail on its last step — the admin flow's bug, in the
+// other direction.
+const TenantCallbackPath = "/auth/callback"
+
 // oauthStateCookieName carries the CSRF nonce from login to
 // callback. SameSite=Lax (not Strict) is deliberate: the
 // callback navigation arrives as a top-level redirect from
@@ -492,7 +506,7 @@ func (h *Handler) decryptClientSecret(ctx context.Context, tenant store.Tenant) 
 // string for every tenant, which is what lets one registered
 // callback URL on the App serve all of them.
 func (h *Handler) redirectURI(r *http.Request) string {
-	return requestOrigin(r, h.cfg.PublicBaseURL) + "/auth/callback"
+	return requestOrigin(r, h.cfg.PublicBaseURL) + TenantCallbackPath
 }
 
 // requestOrigin resolves the externally reachable origin for

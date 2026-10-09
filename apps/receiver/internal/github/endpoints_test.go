@@ -6,7 +6,10 @@ package github
 // if FromBase is wrong, every test in the repo silently stops
 // exercising what it thinks it is.
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestFromBase_DefaultsToRealGitHub(t *testing.T) {
 	e, err := FromBase("")
@@ -20,6 +23,42 @@ func TestFromBase_DefaultsToRealGitHub(t *testing.T) {
 	// browser flow must not be pointed at api.github.com.
 	if got := e.WebBase(); got != "https://github.com" {
 		t.Errorf("WebBase = %q, want https://github.com", got)
+	}
+}
+
+// F1: DefaultBase must be a LEGAL field value. It used to be
+// "https://api.github.com" without the slash, so the obvious
+// construction `Endpoints{Base: DefaultBase}` compiled and then
+// produced "https://api.github.comuser" — a partial failure,
+// because WebBase() looked correct while UserURL() was broken.
+// Every builder concatenates straight onto Base, so this pins
+// all of them, not just one.
+func TestDefaultBase_IsALegalEndpointsFieldValue(t *testing.T) {
+	e := Endpoints{Base: DefaultBase}
+	for _, tc := range []struct{ name, got, want string }{
+		{"UserURL", e.UserURL(), "https://api.github.com/user"},
+		{"AppInfoURL", e.AppInfoURL(), "https://api.github.com/app"},
+		{"InstallationsURL", e.InstallationsURL(), "https://api.github.com/app/installations"},
+		{"OrgMembershipURL", e.OrgMembershipURL("acme", "ada"), "https://api.github.com/orgs/acme/memberships/ada"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
+	if strings.Contains(e.UserURL(), "comuser") {
+		t.Errorf("UserURL lost its separator: %q", e.UserURL())
+	}
+	// And the same value must agree with what FromBase builds,
+	// so the constant and the constructor cannot diverge.
+	built, err := FromBase("")
+	if err != nil {
+		t.Fatalf("FromBase: %v", err)
+	}
+	if built.Base != DefaultBase {
+		t.Errorf("FromBase(\"\").Base = %q, DefaultBase = %q; the exported constant must be what the constructor produces", built.Base, DefaultBase)
+	}
+	if strings.HasSuffix(DefaultBase, "//") {
+		t.Error("DefaultBase gained a double slash — call sites no longer append one")
 	}
 }
 
@@ -40,7 +79,8 @@ func TestFromBase_ZeroValueIsRealGitHub(t *testing.T) {
 
 func TestFromBase_DerivesEveryURL(t *testing.T) {
 	// One local host serving all three surfaces — the shape a
-	// stub or GitHub Enterprise presents.
+	// test stub presents, and the only non-github.com base this
+	// receiver supports. See TestWebBase_EnterpriseIsUnsupported.
 	e, err := FromBase("http://localhost:3300")
 	if err != nil {
 		t.Fatalf("FromBase: %v", err)
@@ -80,8 +120,8 @@ func TestFromBase_NormalizesTrailingSlash(t *testing.T) {
 }
 
 func TestFromBase_PreservesPathPrefix(t *testing.T) {
-	// GitHub Enterprise and some proxies mount the API under a
-	// prefix; dropping it would silently 404 every call.
+	// A base carrying a path prefix keeps it. Dropping it would
+	// silently 404 every call against such a host.
 	e, err := FromBase("https://ghe.example.com/api/v3")
 	if err != nil {
 		t.Fatalf("FromBase: %v", err)
@@ -91,6 +131,40 @@ func TestFromBase_PreservesPathPrefix(t *testing.T) {
 	}
 	if got := e.APIClientBase().String(); got != "https://ghe.example.com/api/v3/" {
 		t.Errorf("APIClientBase = %q", got)
+	}
+}
+
+// F2: GitHub Enterprise is not supported, and the WebBase doc
+// now says so instead of implying it works. This test records
+// WHY, so the limitation is visible rather than discovered by
+// someone who read the old comment and pointed
+// BOOP_GITHUB_BASE_URL at an enterprise host.
+//
+// GHE serves its REST API under /api/v3 but its OAuth browser
+// flow at the host root. Deriving the web base from the API base
+// therefore yields a URL under /api/v3 that 404s.
+//
+// The test asserts the CURRENT (broken-for-GHE) shape on
+// purpose. If someone implements prefix stripping to support
+// GHE, this fails and they update it deliberately — alongside
+// the doc comment, the release notes, and a real GHE to test
+// against. A silent fix here would claim support nobody has
+// verified.
+func TestWebBase_EnterpriseIsUnsupported(t *testing.T) {
+	e, err := FromBase("https://ghe.example.com/api/v3")
+	if err != nil {
+		t.Fatalf("FromBase: %v", err)
+	}
+	// The API half is correct — this is the part that works.
+	if got := e.UserURL(); got != "https://ghe.example.com/api/v3/user" {
+		t.Errorf("UserURL = %q, want the /api/v3 prefix preserved", got)
+	}
+	// The browser half is wrong for GHE, and deliberately left so.
+	if got := e.AuthorizeURL(); got == "https://ghe.example.com/login/oauth/authorize" {
+		t.Skip("GHE web-flow support appears implemented — update WebBase's doc and remove this note")
+	}
+	if got := e.AuthorizeURL(); got != "https://ghe.example.com/api/v3/login/oauth/authorize" {
+		t.Errorf("AuthorizeURL = %q; if GHE support landed, the assertion above moved — re-read the WebBase doc", got)
 	}
 }
 

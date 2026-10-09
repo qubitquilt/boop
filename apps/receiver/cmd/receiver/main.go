@@ -67,6 +67,46 @@ func enforceJSONAccept(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// retiredOIDCEnvKeys are the BOOP-279a admin OIDC variables
+// BOOP-337 removed. They are read by nothing in this binary.
+var retiredOIDCEnvKeys = []string{
+	"BOOP_ADMIN_OIDC_ISSUER",
+	"BOOP_ADMIN_OIDC_CLIENT_ID",
+	"BOOP_ADMIN_OIDC_CLIENT_SECRET",
+	"BOOP_ADMIN_OIDC_REDIRECT_URL",
+}
+
+// warnStaleAdminOIDCEnv points an operator at an unmigrated
+// deployment.
+//
+// BOOP-337 removed the OIDC admin login. An upgrade that leaves
+// the old variables set in the Secret or the manifest gets no
+// other signal: the receiver ignores them silently, the admin
+// login route 503s, and the logs say only that admin SSO is
+// disabled. That reads like a missing credential and sends
+// someone to the wrong place, because the credential they are
+// looking at (BOOP_ADMIN_OIDC_*) is one this binary has never
+// read and never will.
+//
+// The warning names the variables to delete. It is the only
+// place the retired names survive in the code, and deliberately
+// so: BOOP-338's "no doc tells an operator to configure
+// BOOP_ADMIN_OIDC_*" is about documentation, and a boot log
+// that says "delete these" is the opposite of configuring them.
+func warnStaleAdminOIDCEnv(logger *slog.Logger) {
+	stale := make([]string, 0, len(retiredOIDCEnvKeys))
+	for _, key := range retiredOIDCEnvKeys {
+		if os.Getenv(key) != "" {
+			stale = append(stale, key)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	logger.Warn("admin SSO: ignoring retired BOOP_ADMIN_OIDC_* env (removed by BOOP-337; admin sign-in is GitHub OAuth now). Remove these from the Secret and the Deployment, they have no effect.",
+		"stale_vars", strings.Join(stale, ","))
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: parseLevel(os.Getenv("LOG_LEVEL")),
@@ -288,6 +328,7 @@ func main() {
 	} else {
 		logger.Info("admin SSO disabled (BOOP_ADMIN_SESSION_JWT_SECRET unset, BOOP-337)")
 	}
+	warnStaleAdminOIDCEnv(logger)
 
 	// BOOP-212: KMS provider. The webhook handler refuses
 	// to start without one; the noop provider is the dev /
@@ -470,8 +511,10 @@ func main() {
 	// BOOP-336: one static callback for every tenant. The
 	// slug rides the boop_oauth_tenant cookie Login seeded,
 	// so a tenant onboarded later signs in with no new GitHub
-	// App callback registration.
-	mux.HandleFunc("GET /auth/callback", authHandler.Callback)
+	// App callback registration. The path is the auth package's
+	// constant because redirectURI builds the redirect_uri from
+	// it — same reason as the admin routes below.
+	mux.HandleFunc("GET "+auth.TenantCallbackPath, authHandler.Callback)
 	mux.HandleFunc("POST /auth/tenant/{slug}/cli-callback", authHandler.CLICallback)
 	mux.HandleFunc("POST /auth/tenant/{slug}/refresh", authHandler.RequireSession(authHandler.Refresh))
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
