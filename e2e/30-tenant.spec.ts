@@ -167,10 +167,15 @@ test.describe("run detail tabs (RSC serialization guard)", () => {
   test.use({ baseURL: SURFACES.tenant });
 
   test("findings and telemetry tabs load without error boundary", async ({ page, tenant }) => {
-    await tenant.open({ path: "/t/acme/runs/run-99?tab=findings" });
-    // No error-boundary overlay; tabs render client-side DataTable
-    await expect(page.locator("text=Something went wrong")).toHaveCount(0);
+    await tenant.open({ path: "/runs/run-99?tab=findings" });
+    // Assert no error-boundary overlay (real copy: "Something went sideways loading this page")
+    await expect(page.locator("[role='alert']")).toHaveCount(0);
+    // Positive check: findings content renders
+    await expect(page.locator("text=clarity-patterns")).toBeVisible();
+
     await page.goto("/t/acme/runs/run-99?tab=telemetry");
-    await expect(page.locator("text=Something went wrong")).toHaveCount(0);
+    await expect(page.locator("[role='alert']")).toHaveCount(0);
+    // Positive check: telemetry content renders
+    await expect(page.locator("text=120")).toBeVisible();
   });
 });
