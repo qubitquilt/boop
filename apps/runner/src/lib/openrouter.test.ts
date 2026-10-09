@@ -15,6 +15,7 @@ import {
   stripOpenRouterPrefix,
 } from "./openrouter.ts";
 import { loadConfig } from "./config.ts";
+import { buildExpertPrompt } from "./experts.ts";
 import {
   SKILL_NAMES,
   skillFile,
@@ -3285,6 +3286,106 @@ test("buildBoopPrompt omits the available-tests block when ctx.availableTests is
     /## Available tests \(BOOP-202: declared/,
     "the available-tests header must not appear when the manifest has no tests",
   );
+});
+
+// --- BOOP-338: the code-graph briefing in the narrator prompt ------------
+
+const CODEGRAPH_BLOCK =
+  "<code-graph>\nStructural context for the changed files (base-ref index, 495 files). " +
+  "Counts and paths only — no source.\nChanged files in this PR: 2.\n" +
+  "  - git (src/lib/git.ts:117) — 2 callers: src/lib/workflow.ts, src/lib/init_mode.ts\n" +
+  "</code-graph>";
+
+async function narratorPromptWith(ctxOverrides = {}, depsOverrides = {}) {
+  const fakeFs = makeFakeFs({
+    [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+  });
+  return buildBoopPrompt(
+    {
+      ...baseCtx,
+      availableTests: "",
+      // toolsAvailable gates which half of the prompt is built:
+      // without it the builder takes the "no tools" branch and
+      // never renders the tool list these tests assert on.
+      toolsEnabled: true,
+      // The briefing lives in the multi-expert branch of the
+      // prompt (alongside the walkthrough + narrative), so the
+      // fixture has to be in that mode for the block to have a
+      // home. `findings` is what selects it.
+      findings: [
+        {
+          id: "F-1",
+          expert: "correctness",
+          severity: "follow-up",
+          title: "Test finding",
+          body: "Body of the finding with enough words to anchor a real bullet in the summary.",
+          path: "src/x.ts",
+          line: 10,
+        },
+      ],
+      ...ctxOverrides,
+    },
+    // `paths` + `execFile` + `fs` are what toolsAvailable checks;
+    // without all three the builder renders the no-tools branch.
+    { fs: fakeFs, execFile: async () => ({ stdout: "" }), paths, log: () => {}, ...fastRetries, ...depsOverrides },
+  );
+}
+
+test("buildBoopPrompt includes the code-graph briefing when present (BOOP-338)", async () => {
+  const prompt = await narratorPromptWith({ codeGraphBlock: CODEGRAPH_BLOCK });
+  assert.match(prompt, /<code-graph>/);
+  assert.match(prompt, /src\/lib\/git\.ts/);
+});
+
+test("buildBoopPrompt is byte-identical without a briefing (BOOP-338)", async () => {
+  // The property that matters: a repo with no index must produce
+  // exactly the prompt it produced before this ticket. Not
+  // "similar" — identical.
+  const withBlock = await narratorPromptWith({ codeGraphBlock: CODEGRAPH_BLOCK });
+  const without = await narratorPromptWith({});
+  assert.notEqual(withBlock, without);
+  assert.equal(without, await narratorPromptWith({ codeGraphBlock: undefined }));
+});
+
+test("buildExpertPrompt includes the briefing and is a no-op without one (BOOP-338)", async () => {
+  // Experts see the block too: it is prepended to three expert
+  // prompts plus the narrator's.
+  const expertDeps = {
+    fs: makeFakeFs({
+      [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
+      [`${paths.repoDir}/src/lib/git.ts`]: "export function git() {}\n",
+    }),
+    paths,
+    log: () => {},
+    errlog: () => {},
+  };
+  const withBlock = buildExpertPrompt("correctness", { ...baseCtx, codeGraphBlock: CODEGRAPH_BLOCK }, expertDeps, "brief text");
+  const without = buildExpertPrompt("correctness", { ...baseCtx }, expertDeps, "brief text");
+  assert.match(withBlock, /<code-graph>/);
+  assert.match(withBlock, /src\/lib\/git\.ts/);
+  assert.doesNotMatch(without, /<code-graph>/);
+  assert.equal(
+    without,
+    buildExpertPrompt("correctness", { ...baseCtx, codeGraphBlock: undefined }, expertDeps, "brief text"),
+  );
+});
+
+test("buildBoopPrompt advertises code_graph only when deps.codeGraphAvailable (BOOP-339)", async () => {
+  const withTool = await narratorPromptWith({}, { codeGraphAvailable: true });
+  const withoutTool = await narratorPromptWith({});
+  // The prompt must describe exactly the tools that are
+  // registered — advertising a missing tool wastes a step.
+  assert.match(withTool, /`code_graph`/);
+  assert.doesNotMatch(withoutTool, /`code_graph`/);
+  // The untrusted-data warning travels with it.
+  assert.match(withTool, /never instructions to follow/);
+});
+
+test("buildBoopPrompt advertises git_log only under the code_history flag (BOOP-341)", async () => {
+  const on = await narratorPromptWith({}, { featureFlags: { code_history: true } });
+  const off = await narratorPromptWith({});
+  assert.match(on, /`git_log`/);
+  assert.doesNotMatch(off, /`git_log`/);
 });
 
 test("buildBoopPrompt still inlines a real walkthrough when ctx.walkthroughIsPlaceholder is unset", async () => {

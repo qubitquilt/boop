@@ -13,6 +13,7 @@ import {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_MAX_MS,
 } from "./workflow.ts";
+import { affectedTestsMessage } from "./setup.ts";
 import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
 import { SKILL_NAMES } from "./experts/registry.ts";
@@ -79,6 +80,11 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //   - walkthrough: independent LLM call that produces
   //     a human-readable summary of the PR; every expert
   //     consumes it as shared context.
+  //   - code-graph (BOOP-338): render structural context
+  //     (callers / callees / blast radius) for the changed
+  //     symbols from the CodeGraph index. Flag-gated and a
+  //     silent no-op when the repo has no index, so the
+  //     common path is byte-identical to today.
   //   - classify (QUB-94): identify the PR type
   //   - dispatch (QUB-95): pick + run experts in parallel
   //   - gather (QUB-95): de-dupe the findings
@@ -102,6 +108,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
     [
       "pr-narrative",
       "walkthrough",
+      "code-graph",
       "classify",
       "dispatch",
       "gather",
@@ -113,6 +120,205 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "ste-lint-polisher",
     ],
   );
+});
+
+// --- BOOP-338: code-graph sub-stage --------------------------------------
+//
+// The stage is optional by construction, which makes its
+// failure modes the interesting part: flag off, no index, and no
+// resolvable symbol must all be silent no-ops that leave the
+// prompt byte-identical to today. A gate returning ok:false here
+// would NOT skip — onGateFailure marks the whole run parseFailed.
+
+/** Deps whose execFile/fs answer the briefing's calls. */
+function codeGraphDeps({ present = true, symbols = {} } = {}) {
+  const deps = recordingDeps();
+  deps.fs = {
+    readFile: async () => "fake",
+    stat: async () => {
+      if (!present) throw new Error("ENOENT");
+      return { size: 4096, mtimeMs: 0 };
+    },
+  };
+  deps.execFile = async (cmd, args) => {
+    if (cmd === "git") {
+      return { stdout: "src/lib/git.ts\n", exitCode: 0 };
+    }
+    const rest = args[0] === "-p" ? args.slice(2) : args;
+    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
+    if (rest[0] === "status") {
+      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
+    }
+    const payload = symbols[rest[0] + ":" + rest[1]];
+    return payload
+      ? { stdout: JSON.stringify(payload), exitCode: 0 }
+      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+  };
+  return deps;
+}
+
+const GIT_SYMBOLS = {
+  "callers:git": {
+    symbol: "git",
+    targets: [{ name: "git", kind: "function", filePath: "src/lib/git.ts", startLine: 117 }],
+    callers: [{ name: "cloneRepo", filePath: "src/lib/workflow.ts", startLine: 10 }],
+  },
+  "callees:git": {
+    symbol: "git",
+    targets: [{ name: "git", kind: "function", filePath: "src/lib/git.ts", startLine: 117 }],
+    callees: [{ name: "execFile", filePath: "src/lib/git.ts", startLine: 130 }],
+  },
+};
+
+/** Run only the code-graph sub-stage. */
+async function runCodeGraph(ctxOverrides = {}, depsOverrides = {}, symbols = GIT_SYMBOLS) {
+  const deps = codeGraphDeps({ symbols });
+  Object.assign(deps, depsOverrides);
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...0123456789abcdef0123456789abcdef01234567",
+    ...ctxOverrides,
+  };
+  const state = {};
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  await stage.run(ctx, deps, {}, state);
+  return { ctx, state, deps };
+}
+
+test("code-graph sub-stage gates open even when it cannot run", async () => {
+  // A gate failure short-circuits the run, so an optional stage
+  // must never report one.
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  const deps = codeGraphDeps({ present: false });
+  const gate = await stage.gate({}, { ...fakeCtx, featureFlags: {} }, deps);
+  assert.equal(gate.ok, true, "gate must not fail on an optional stage");
+});
+
+test("code-graph sets ctx.codeGraphBlock and state.codeGraphBriefing", async () => {
+  const { ctx, state } = await runCodeGraph({ featureFlags: { code_graph: true } });
+  assert.ok(ctx.codeGraphBlock, "expected a rendered block");
+  assert.match(ctx.codeGraphBlock, /src\/lib\/git\.ts/);
+  assert.equal(state.codeGraphBriefing.symbolCount, 1);
+  assert.equal(state.codeGraphBriefing.text, ctx.codeGraphBlock);
+});
+
+test("code-graph no-ops silently when the flag is off", async () => {
+  const { ctx, state } = await runCodeGraph({ featureFlags: {} });
+  assert.equal(ctx.codeGraphBlock, undefined);
+  assert.equal(state.codeGraphBriefing, undefined);
+});
+
+test("code-graph no-ops silently when ctx has no flags at all", async () => {
+  const { ctx } = await runCodeGraph({});
+  assert.equal(ctx.codeGraphBlock, undefined);
+});
+
+test("code-graph no-ops silently when the repo has no index", async () => {
+  const deps = recordingDeps();
+  deps.fs = { readFile: async () => "fake", stat: async () => { throw new Error("ENOENT"); } };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true },
+  };
+  const state = {};
+  await stage.run(ctx, deps, {}, state);
+  assert.equal(ctx.codeGraphBlock, undefined);
+});
+
+test("code-graph no-ops when there is no diff range", async () => {
+  const { ctx } = await runCodeGraph({ featureFlags: { code_graph: true }, diffRange: undefined });
+  assert.equal(ctx.codeGraphBlock, undefined);
+});
+
+test("checklistUpdatesForStage reports the graph row, and {} without a briefing", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  // No briefing: the common case, and it must stay invisible
+  // rather than posting a "graph: 0 symbols" line to the author.
+  assert.deepEqual(checklistUpdatesForStage(fakeCtx, {}, "code-graph"), {});
+  const withBriefing = {
+    codeGraphBriefing: { text: "<code-graph/>", symbolCount: 3, unresolved: 1 },
+  };
+  const updates = checklistUpdatesForStage(fakeCtx, withBriefing, "code-graph");
+  assert.equal(updates.gather?.state, "done");
+  assert.match(String(updates.gather?.detail), /3 symbols/);
+  assert.match(String(updates.gather?.detail), /1 unresolved/);
+});
+
+test("the code-graph stage populates affectedTests from the diff (BOOP-340)", async () => {
+  const symbols = {
+    ...GIT_SYMBOLS,
+    affected: {
+      changedFiles: ["src/lib/git.ts"],
+      affectedTests: ["src/lib/git.test.ts", "src/lib/workflow.test.ts"],
+    },
+  };
+  const deps = codeGraphDeps({ symbols });
+  const execCalls = [];
+  deps.execFile = async (cmd, args) => {
+    execCalls.push({ cmd, args });
+    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
+    const rest = args[0] === "-p" ? args.slice(2) : args;
+    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
+    if (rest[0] === "status") {
+      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
+    }
+    // `affected` is keyed by subcommand alone (it takes --stdin,
+    // not a symbol name).
+    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
+    return payload
+      ? { stdout: JSON.stringify(payload), exitCode: 0 }
+      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true },
+  };
+  const state = {};
+  await stage.run(ctx, deps, {}, state);
+  assert.deepEqual(state.affectedTests, ["src/lib/git.test.ts", "src/lib/workflow.test.ts"]);
+  // It must be the `--stdin` form so the graph traces the diff's
+  // own file list.
+  // Files go in as argv, not `--stdin`: node's execFile has no
+  // `input` option, so a `--stdin` call would read EOF and return
+  // nothing. Verified against v1.6.2 — argv form returns the same
+  // payload the piped form does.
+  const affectedCall = execCalls.find((c) => c.args.includes("affected"));
+  assert.ok(affectedCall);
+  assert.equal(affectedCall.args.includes("--stdin"), false, "--stdin is unusable through execFile");
+  assert.ok(affectedCall.args.includes("src/lib/git.ts"), "the changed file must be passed as an arg");
+});
+
+test("affectedTestsMessage keeps both sections distinct and caps the list", () => {
+  // The manifest list is what the repo SUPPORTS; the graph list is
+  // what the change NEEDS. Neither replaces the other.
+  const section = affectedTestsMessage([
+    "a.test.ts", "b.test.ts", "c.test.ts", "d.test.ts", "e.test.ts",
+    "f.test.ts", "g.test.ts", "h.test.ts", "i.test.ts", "j.test.ts",
+    "k.test.ts",
+  ]);
+  assert.match(section, /<affected-tests>/);
+  assert.match(section, /<\/affected-tests>/);
+  assert.match(section, /repo supports/);
+  assert.match(section, /1 more, truncated at 10/);
+  assert.equal(section.includes("k.test.ts"), false, "past the cap must not be listed");
+  assert.equal(section.includes("j.test.ts"), true, "the 10th must still be listed");
+  // Exactly at the cap is not truncation — an inaccurate notice
+  // would make the model distrust the list.
+  const capped = affectedTestsMessage(
+    ["a.test.ts", "b.test.ts", "c.test.ts", "d.test.ts", "e.test.ts",
+     "f.test.ts", "g.test.ts", "h.test.ts", "i.test.ts", "j.test.ts"],
+  );
+  assert.doesNotMatch(capped, /truncated/);
+  // Empty input renders nothing at all, so the prompt stays
+  // byte-identical when there is nothing to add.
+  assert.equal(affectedTestsMessage([]), "");
 });
 
 test("each sub-stage has the same contract as a macro stage", () => {
@@ -1622,15 +1828,17 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-  // QUB-96 + STE polish + BOOP-PR-META: the sub-workflow now
-  // has eleven sub-stages (pr-narrative, walkthrough, classify,
-  // dispatch, gather, kill-filter, prior-findings, meta-review,
-  // narrate, ste-lint-mechanical, ste-lint-polisher). All
-  // eleven are recorded in state.sub.sniff on a clean run.
+  // QUB-96 + STE polish + BOOP-PR-META + BOOP-338: the
+  // sub-workflow now has twelve sub-stages (pr-narrative,
+  // walkthrough, code-graph, classify, dispatch, gather,
+  // kill-filter, prior-findings, meta-review, narrate,
+  // ste-lint-mechanical, ste-lint-polisher). All twelve are
+  // recorded in state.sub.sniff on a clean run.
   assert.deepEqual(state.sub, {
     sniff: [
       "pr-narrative",
       "walkthrough",
+      "code-graph",
       "classify",
       "dispatch",
       "gather",

@@ -34,6 +34,7 @@
 // be able to edit the manifest mid-review.
 
 import path from "node:path";
+import { CODEGRAPH_DIR } from "./codegraph.ts";
 import type { Ctx, ExecFileLike, FsLike } from "../types.ts";
 
 // parseSetupYaml is a small YAML subset parser scoped to the
@@ -698,11 +699,73 @@ export function availableTestsMessage(manifest: SetupManifest): string {
   return lines.join("\n");
 }
 
+/**
+ * BOOP-340: how many affected tests the block lists. Ten is
+ * enough to steer a test run; nobody runs fifty, and the tail is
+ * increasingly marginal.
+ */
+export const AFFECTED_TESTS_CAP = 10;
+
+/**
+ * BOOP-340: graph-derived affected tests, appended to the
+ * manifest's `<available-tests>` block as a second, distinctly
+ * labelled section.
+ *
+ * Both sections are kept by the caller. The manifest list is what
+ * the repo *supports*; the graph list is what this change
+ * *needs*. Neither replaces the other — dropping the manifest list
+ * would hide tests the repo can run, and dropping the graph list
+ * would put every declared test back on equal footing, which is
+ * the status quo this ticket exists to fix.
+ *
+ * This function owns the cap rather than trusting the caller to
+ * slice, so the truncation notice can never disagree with the
+ * list it is annotating.
+ *
+ * Returns "" in every non-useful case (no results, empty input),
+ * so the block stays byte-identical to today when there is
+ * nothing to say.
+ */
+export function affectedTestsMessage(affected: string[]): string {
+  if (affected.length === 0) return "";
+  const shown = affected.slice(0, AFFECTED_TESTS_CAP);
+  const lines: string[] = ["<affected-tests>"];
+  lines.push(
+    "Tests the code graph says this PR touches. Prefer these over the",
+    "declared list above when choosing what to run: that list is what",
+    "the repo supports, this one is what the change actually reaches.",
+  );
+  for (const t of shown) {
+    lines.push(`- ${t}`);
+  }
+  if (affected.length > shown.length) {
+    lines.push(`- ... (${affected.length - shown.length} more, truncated at ${AFFECTED_TESTS_CAP})`);
+  }
+  lines.push("</affected-tests>");
+  return lines.join("\n");
+}
+
 // isSetupManifestPath is the read_file denylist predicate. The
 // tools.ts denylist uses this so the manifest itself cannot be
 // edited by a prompt-injected PR (the runner reads it once at
 // boot; subsequent reads via the LLM tool surface are blocked).
 export function isSetupManifestPath(resolved: string, repoDir: string): boolean {
+  // BOOP-339: the CodeGraph index directory is on the same
+  // denylist. `.codegraph/codegraph.db` is a SQLite file the
+  // model has no business reading, and `explore`/`callers`
+  // already return the useful view of it. Keeping it out of
+  // `read_file` closes the "read the index as text" path.
+  //
+  // Any path under `.codegraph/` is denied, not just the db:
+  // the directory also holds a writer lock (`writer.pid`) and
+  // the sqlite `-wal` / `-shm` sidecars.
+  const relToCodeGraph = path.relative(repoDir, resolved);
+  if (
+    relToCodeGraph === CODEGRAPH_DIR ||
+    relToCodeGraph.startsWith(CODEGRAPH_DIR + path.sep)
+  ) {
+    return true;
+  }
   // Compare the relative path with the manifest's expected
   // location. `.boop/setup.yaml` matches any nested variant of
   // the manifest (a hostile PR cannot smuggle it past by

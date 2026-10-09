@@ -282,6 +282,65 @@ func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
 	t.Error("BOOP_DASHBOARD_TOKEN not in env")
 }
 
+// BOOP-337: the init Job must mount the tenant PVC at the
+// same subPath the review Job mounts, so both see one
+// working tree.
+//
+// The bug this pins is easy to reintroduce because the mount
+// *path* (/work) was already identical — only the SubPath
+// differed, and nothing asserted on it. With the SubPath
+// missing, the init Job cloned to <pvc>/repo while reviews
+// read <pvc>/<tenant>/<owner>-<name>/repo: the review path's
+// empty-PVC probe then failed on every single review, so
+// every review re-cloned and the init Job's clone plus its
+// full LFS pull were never read by anyone.
+//
+// The assertion is written as init-mount == review-mount
+// (both derived from pvcWorkMount / tenantRepoSubPath)
+// rather than as a hardcoded string, so a future change to
+// the on-PVC layout moves both sides together instead of
+// silently diverging again.
+func TestOnboardTenantRepo_InitJobSharesSubPathWithReviewJob(t *testing.T) {
+	h, kube := newOnboardingHandler(t)
+	seedTenant(t, h.store, "acme")
+	if _, err := h.OnboardTenantRepo(context.Background(), "acme", "alpha", "boop"); err != nil {
+		t.Fatalf("onboard: %v", err)
+	}
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(context.Background(), "boop-init-acme-alpha-boop", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get init job: %v", err)
+	}
+
+	var got *corev1.VolumeMount
+	for i := range job.Spec.Template.Spec.Containers[0].VolumeMounts {
+		m := job.Spec.Template.Spec.Containers[0].VolumeMounts[i]
+		if m.MountPath == workMountPath {
+			got = &m
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("no volume mount at %s; got %+v", workMountPath, job.Spec.Template.Spec.Containers[0].VolumeMounts)
+	}
+
+	wantSubPath := tenantRepoSubPath("acme", "alpha", "boop")
+	if got.SubPath != wantSubPath {
+		t.Errorf("init /work SubPath = %q, want %q (this is the mismatch that made every review re-clone)", got.SubPath, wantSubPath)
+	}
+
+	// The real invariant: the init Job's /work mount and a
+	// review Job's /work mount are the same mount. pvcWorkMount
+	// is the review-side helper, so comparing against it keeps
+	// the two from drifting if tenantRepoSubPath ever changes.
+	reviewMount := pvcWorkMount("boop-acme-alpha-boop", wantSubPath)
+	if got.Name != reviewMount.Name || got.SubPath != reviewMount.SubPath || got.MountPath != reviewMount.MountPath {
+		t.Errorf("init mount %+v does not match review mount %+v", *got, reviewMount)
+	}
+	if got.SubPath == "" {
+		t.Error("init /work SubPath is empty; the PVC root is mounted and reviews will not find the tree")
+	}
+}
+
 // BOOP-214: CompleteTenantRepoOnboarding flips the
 // tenant_repo row to "ready" and stamps last_synced_at.
 func TestCompleteTenantRepoOnboarding(t *testing.T) {

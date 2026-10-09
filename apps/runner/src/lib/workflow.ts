@@ -61,6 +61,14 @@ import {
 } from "./experts.ts";
 import { cloneRepo } from "./git.ts";
 import {
+  buildCodeGraphBriefing,
+  changedFilesInRange,
+  codeGraphAffected,
+  codeGraphIndexPresent,
+} from "./codegraph.ts";
+import { isEnabled } from "./flags.ts";
+import {
+  affectedTestsMessage,
   availableTestsMessage,
   loadSetupManifest,
   runSetup,
@@ -142,6 +150,7 @@ type MacroStageId =
 type SubStageId =
   | "pr-narrative"
   | "walkthrough"
+  | "code-graph"
   | "classify"
   | "dispatch"
   | "gather"
@@ -252,6 +261,18 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     retryable: true,
     gate: walkthroughGate,
     run: walkthroughSubStage,
+  },
+  {
+    id: "code-graph",
+    statusStage: null,
+    description:
+      "Render the structural context for the changed symbols (callers, callees, blast radius) from the CodeGraph index into ctx.codeGraphBlock. Gated on the `code_graph` feature flag AND a present index; silent no-op otherwise. Counts and paths only — no source — because the block is prepended to three expert prompts plus the narrator's.",
+    input: "ctx.featureFlags, ctx.paths.repoDir, ctx.diffRange, deps.execFile, deps.fs",
+    output: "state.codeGraphBriefing; ctx.codeGraphBlock",
+    idempotent: true,
+    retryable: false,
+    gate: codeGraphGate,
+    run: codeGraphSubStage,
   },
   {
     id: "classify",
@@ -387,6 +408,20 @@ export function checklistUpdatesForStage(
       return { gather: { state: "in_progress" } };
     case "walkthrough":
       return { gather: { state: "done" } };
+    case "code-graph": {
+      // BOOP-338: without a case here the stage is invisible on
+      // the status thread (the default branch returns {}).
+      // Silent when there is no briefing — the common case.
+      const b = state.codeGraphBriefing;
+      if (!b) return {};
+      return {
+        gather: {
+          state: "done",
+          detail: `graph: ${b.symbolCount} symbol${b.symbolCount === 1 ? "" : "s"}` +
+            (b.unresolved > 0 ? `, ${b.unresolved} unresolved` : ""),
+        },
+      };
+    }
     case "classify": {
       const c = state.classification;
       return {
@@ -924,6 +959,27 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
     log: deps.log,
     errlog: deps.errlog,
   });
+  // BOOP-339: resolve whether this repo has a code graph, once,
+  // right after the checkout. Only the runner can answer it —
+  // the receiver cannot know whether this particular repo was
+  // onboarded after BOOP-337 — and buildAgentTools is sync, so
+  // the answer has to be a value rather than a probe.
+  //
+  // The flag gate is applied here too, so the tool stays off for
+  // a tenant outside the rollout even if an index exists. Absent
+  // flag = absent index = the three tools from before.
+  deps.codeGraphAvailable =
+    isEnabled(ctx.featureFlags ?? {}, "code_graph") &&
+    (await codeGraphIndexPresent(deps.fs, deps.paths.repoDir));
+  // BOOP-341: mirror the flags onto deps so the prompt builder can
+  // describe `git_log` under `code_history` without re-deriving
+  // them from ctx. One source, two readers.
+  deps.featureFlags = ctx.featureFlags ?? {};
+  if (deps.codeGraphAvailable) {
+    deps.log("clone", "code graph available; code_graph tool enabled", {
+      dir: deps.paths.repoDir,
+    });
+  }
 }
 
 async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
@@ -1120,6 +1176,77 @@ async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, s
     chars: (walkthrough || "").length,
     isPlaceholder: walkthrough.startsWith("(walkthrough unavailable"),
   });
+}
+
+/**
+ * codeGraphGate is deliberately unconditional.
+ *
+ * A gate that returns `ok: false` does not "skip" a stage in
+ * this orchestrator — `onGateFailure` marks the whole run
+ * parseFailed and short-circuits it. An optional stage therefore
+ * cannot express "off" through its gate; it gates open and
+ * decides in `run`, which no-ops silently.
+ */
+async function codeGraphGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: State): Promise<void> {
+  // Two independent reasons to skip, both of which are the
+  // normal case for most repos today:
+  //   - the tenant is not in the rollout (flag off)
+  //   - the repo was onboarded before BOOP-337, so there is no
+  //     index. The review proceeds without one; it must never
+  //     build one (an index built mid-review races the checkout
+  //     the review already did).
+  if (!isEnabled(ctx.featureFlags ?? {}, "code_graph")) {
+    return;
+  }
+  const repoDir = ctx.paths?.repoDir;
+  if (!repoDir || !ctx.diffRange) {
+    return;
+  }
+  // Mechanical, zero-LLM work: a handful of bounded CLI calls
+  // against a graph the init Job already built.
+  const briefing = await buildCodeGraphBriefing(
+    deps.execFile,
+    deps.fs,
+    repoDir,
+    ctx.diffRange,
+  );
+  if (!briefing) {
+    // Silent by design. This is the common case (no index).
+    deps.log("code-graph", "no briefing; proceeding without structural context", {
+      dir: repoDir,
+    });
+    return;
+  }
+  state.codeGraphBriefing = briefing;
+  ctx.codeGraphBlock = briefing.text;
+  deps.log("code-graph", "briefing rendered", {
+    symbols: briefing.symbolCount,
+    unresolved: briefing.unresolved,
+    bytes: briefing.text.length,
+  });
+
+  // BOOP-340: which tests does this change reach? Computed here
+  // rather than in the narrate stage because this is the one
+  // place the diff's file list is already resolved.
+  //
+  // Note the provenance differs from the briefing's: `affected`
+  // is computed from the PR's own changed files, which is correct
+  // (the tests to run ARE determined by what the PR touched) and
+  // does mean a hostile PR influences which tests are suggested.
+  // The blast radius is bounded — the narrator can still run
+  // anything in the declared list, which is kept in the prompt —
+  // so this is worth noting rather than defending against.
+  const changed = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
+  state.affectedTests = await codeGraphAffected(deps.execFile, repoDir, changed);
+  if (state.affectedTests.length > 0) {
+    deps.log("code-graph", "affected tests resolved", {
+      count: state.affectedTests.length,
+    });
+  }
 }
 
 async function classifyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
@@ -1812,9 +1939,25 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // inlines the block so the model knows which tests are wired
   // up via run_command. The block lives on a copy of ctx (the
   // shared Ctx is not mutated).
-  const availableTests = state.setupManifest
+  let availableTests = state.setupManifest
     ? availableTestsMessage(state.setupManifest)
     : "";
+  // BOOP-340: when the repo has a graph, append the tests this PR
+  // actually touches. Gated on the same flag AND the same index
+  // probe as the briefing + tool, so a repo without a graph is
+  // untouched. `affectedTests` is computed once in the code-graph
+  // sub-stage; here we only render it.
+  if (deps.codeGraphAvailable && state.affectedTests && state.affectedTests.length > 0) {
+    // Both sections are kept, as two sibling blocks with their own
+    // tags. Dropping the manifest list would hide tests the repo
+    // can run; dropping the graph list would put every declared
+    // test back on equal footing, which is the status quo this
+    // ticket exists to fix. The graph section says which is which,
+    // so the model can prefer it without losing the other.
+    availableTests = [availableTests, affectedTestsMessage(state.affectedTests)]
+      .filter(Boolean)
+      .join("\n");
+  }
   // CRITICAL: the narrate ctx must carry the walkthrough, the
   // findings, and the dispatched skill list. Pre-2026-09 this
   // ctx never did — buildBoopPrompt saw an empty
@@ -1838,6 +1981,12 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     testGapClusters: state.testGapClusters,
     walkthroughIsPlaceholder,
     availableTests,
+    // BOOP-338: the briefing rides along in the spread. Setting
+    // it here rather than mutating the shared ctx is the same
+    // contract the comment above describes for walkthrough and
+    // findings — the narrator's prompt must see it, and a
+    // mutation would leak it into stages that run later.
+    codeGraphBlock: ctx.codeGraphBlock,
   };
   if (typeof overrides.runNarrator === "function") {
     const skillFn = overrides.runNarrator;

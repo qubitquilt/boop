@@ -248,14 +248,17 @@ later tickets depend on earlier ones.
   billing pages (285).
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
   305, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327,
-  328, 329, 330, 331, 332, 333, 334 (305 covers runner
-  LLM-call retries — classifier empty-text and expert-failure
-  fallbacks; from the 2026-09-04 review-all audit. 317/318 come
-  from the 2026-09-16 multi-run metadata audit of PR #233;
-  319–324 come from the 2026-09-17 retro of the higharc/canon#5
-  review run; 325–328 come from the 2026-09-17 Boop review of
-  the PR #233 docs sync; 329–334 come from the 2026-09-17 retro
-  of the last ten review runs).
+  328, 329, 330, 331, 332, 333, 334, 336, 337, 338, 339, 340,
+  341 (305 covers runner LLM-call retries — classifier empty-text
+  and expert-failure fallbacks; from the 2026-09-04 review-all
+  audit. 317/318 come from the 2026-09-16 multi-run metadata
+  audit of PR #233; 319–324 come from the 2026-09-17 retro of
+  the higharc/canon#5 review run; 325–328 come from the
+  2026-09-17 Boop review of the PR #233 docs sync; 329–334 come
+  from the 2026-09-17 retro of the last ten review runs.
+  336–341 are the CodeGraph capability wave — a persistent
+  per-repo symbol graph on the tenant PVC plus the agent tool that
+  queries it.)
 - **Landed:** BOOP-306 → 316 (`4ffe6ff`, squashed from
   `feature/local-run-improvements`; authored there as per-ticket
   commits — 312 `e1ad74d`, 313 `333c35e`, 314 `8d18b2a`,
@@ -338,6 +341,14 @@ implementation-plan chain):
 BOOP-306–316★ runner: OpenRouter + audit-hardening wave (`4ffe6ff`)
 ```
 
+Out-of-stack and landable as its own chain — the CodeGraph
+capability wave (see "Future work" for the design note):
+
+```
+BOOP-336→340 runner: CodeGraph index + briefing + tool (chain; 336 gates 337, 337 gates 338/339/340)
+BOOP-341     runner: history context via a deeper clone (independent)
+```
+
 ## Future work
 
 Not in the current stack. Listed so the design stays visible.
@@ -371,7 +382,65 @@ BOOP-331  runner: route non-issue findings out of the posted stream
 BOOP-332  runner: post what the 8-inline cap hides (Also flagged section)
 BOOP-333  runner: pre-post summary lint (empty spans, orphan ids, husked prose)
 BOOP-334  receiver: live delivery smoke for mode=github
+BOOP-336  runners: pin + bake the CodeGraph binary (sha256, telemetry off, WAL capped)
+BOOP-337  runners: index the base ref at tenant-repo onboarding
+BOOP-338  runner: graph briefing block in expert + narrator prompts (flag-gated)
+BOOP-339  runner: `code_graph` agent tool (CLI wrapper, not MCP)
+BOOP-340  runner: graph-derived affected tests feed `<available-tests>`
+BOOP-341  runner: history context via a deeper clone + `git_log` tool
 ```
+
+The 336 → 340 wave gives Boop a persistent per-repo symbol graph
+on the tenant PVC, so reviewers can answer "who calls this?" in one
+step instead of spending the run's 25-step / 400k-token budget
+guessing file paths. CodeGraph is MIT, arm64-native (matching the
+arm64-only runner image), and indexes to SQLite. The shape is
+deliberate: **index the base ref at onboarding** (337) so the
+content a PR is reviewed against is attacker-independent, then
+**sync to the PR head** in the review Job (338) so the briefing
+reflects the change under review.
+
+Cost is not the reason for that split — it was measured, not
+assumed. A full `codegraph init` on this repo (494 files, 8,202
+nodes, 24,540 edges, Go + TS + TSX) runs in **324 ms** on an
+Apple Silicon laptop; a repeat `codegraph index` is 280 ms, roughly
+0.6 ms/file. The reason to index at onboarding is structural
+instead: the review Job is single-shot under a hard 30-minute
+`activeDeadlineSeconds`, and per-repo work that is identical for
+every PR until the base moves should not compete with the LLM
+calls for that budget. The review path's new cost is a `sync`.
+
+Three constraints drove the design and are load-bearing, not
+incidental:
+
+- **No MCP.** `codegraph serve --mcp` is stdio + a background
+  daemon + a local socket + a per-project writer lock, all
+  liability in a single-shot Job — and the pod's NetworkPolicy
+  permits egress to `0.0.0.0/0:443`. The CLI emits the same
+  payload and is one `execFile`, matching `run_command` /
+  `read_file` / `git_diff` (339).
+- **Telemetry off in the image.** CodeGraph phones home by
+  default; the runner reads customer source. Baked as
+  `CODEGRAPH_TELEMETRY=0` + `DO_NOT_TRACK=1` alongside the
+  existing `RTK_TELEMETRY_DISABLED=1` (336).
+- **Graph output is PR-controlled text.** `explore` returns
+  verbatim source and docstrings — the same untrusted class as
+  the diff, but arriving as *tool output*, which models weight
+  more heavily than fenced prompt data. Labeled explicitly, and
+  `.codegraph/` joins the `read_file` denylist (339).
+
+336 must land first; 337 gates 338, 339, and 340; 338 gates 339.
+Rollout for the whole wave rides the existing `code_graph`
+feature flag, so the shadow-mode measurements land before any
+tenant sees it. 341 is deliberately separate — history is a
+clone-depth question, not a graph question, and folding it in
+would block the wave on a PVC-budget measurement.
+
+Known residual risk, documented rather than closed: a PR
+controls its own `codegraph.json` and `.gitignore`, so it can
+`exclude` files from the graph used to review itself. That is a
+review-integrity attack (smaller blast radius), not RCE. BOOP-337's
+base-ref indexing bounds it.
 
 BOOP-305 covers runner LLM-call retries — classifier
 empty-text and expert-failure fallbacks; from the 2026-09-04
@@ -641,3 +710,27 @@ Tickets form seven overlapping waves:
   JSONB).
 - BOOP-292 (experts) depends on BOOP-291.
 - Terminal ticket: BOOP-292.
+- BOOP-336 → 341 is the CodeGraph capability wave, and it is
+  **implemented and awaiting review** on
+  `feat/codegraph-context`. 336 (binary pin) gates everything; 337
+  (base-ref index at onboarding) gates 338/339/340; 338 (briefing
+  block) and 339 (agent tool) share `lib/codegraph.ts`; 340 feeds
+  `<available-tests>`; 341 (history) is independent of the wave and
+  ships under its own `code_history` flag. All of 338/339/340 sit
+  behind the `code_graph` feature flag, so the shadow-mode
+  measurements land before tenants see anything.
+
+  Two findings from implementing it, both in the tickets now:
+
+  - **337 fixed a live bug, not just a missing index.** The init
+    Job mounted the PVC with no `subPath`, so it cloned to
+    `<pvc>/repo` while every review Job read
+    `<pvc>/<tenant>/<owner>-<name>/repo`. The review path's
+    empty-PVC probe therefore failed on *every* review and
+    re-cloned, and BOOP-214's init-time clone + full LFS pull were
+    written to a tree nobody read.
+  - **The wave's original measurements were off by ~14x.** A cold
+    index is 4.6 s wall / 1.2 s indexing for 495 files (not 324
+    ms), and the bundle adds **284 MB** to the image (not 180 MB).
+    Every ticket's numbers are corrected against a real v1.6.2
+    run; the *conclusions* held, but the figures did not.

@@ -105,6 +105,32 @@ export async function writeGitconfig(
   });
 }
 
+/**
+ * BOOP-341: how much history the review-path clone keeps.
+ *
+ * The clone was `--depth 50`, which is enough to diff and not
+ * enough to answer "why is this code shaped like this". Measured
+ * across four real repos before choosing (full table in the
+ * ticket):
+ *
+ *   repo     depth 50   depth 200   depth 500
+ *   gin        10 MB       11 MB       11 MB
+ *   axios      28 MB       30 MB       30 MB
+ *   react      37 MB       47 MB       53 MB
+ *   linux   1491 MB     2229 MB     2348 MB
+ *
+ * 200 buys 10x the commits of 50 for +2 MB on an ordinary repo.
+ * 500 adds nothing on repos under a few thousand commits because
+ * the history is not that long — gin and axios are already fully
+ * cloned at 200 — so it only pays on the largest repos, which are
+ * exactly the ones least likely to fit a tenant PVC.
+ *
+ * This also matches the `git fetch --depth 200` the review path
+ * already ran for the base ref and head SHA, so a deepening here
+ * stops widening an existing gap between the clone and the fetch.
+ */
+export const REVIEW_CLONE_DEPTH = 200;
+
 type CloneRepoDeps = {
   fs: FsLike;
   execFile: ExecFileLike;
@@ -165,7 +191,9 @@ export async function cloneRepo(
     [
       "-c", "protocol.version=2",
       "clone",
-      "--depth", "50",
+      // BOOP-341: was 50. Enough to diff, not enough to explain.
+      // See REVIEW_CLONE_DEPTH for the measurements behind 200.
+      "--depth", String(REVIEW_CLONE_DEPTH),
       "--no-single-branch",
       `https://github.com/${ctx.prOwner}/${ctx.prRepo}.git`,
       paths.repoDir,

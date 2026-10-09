@@ -1,4 +1,5 @@
 import type { ProviderPreferences } from "../types.ts";
+import { parseFeatureFlags } from "./flags.ts";
 
 // Path constants, defaults, and `loadConfig` for the runner.
 //
@@ -204,6 +205,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   botLogin: string | null;
   triggeredBy: string | null;
   skipSkill: boolean;
+  // BOOP-287 D1: the receiver's resolved flag set. Parsed once
+  // here so a malformed stamp is visible at config load rather
+  // than silently varying mid-run. Empty = every flag off.
+  featureFlags: import("./flags.ts").FeatureFlags;
   debug: boolean;
   home: string;
   cwd: string;
@@ -366,6 +371,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // runs.
     triggeredBy: env.BOOP_SENDER_LOGIN || null,
     skipSkill: env.BOOP_SKIP_SKILL === "1",
+    // BOOP-287 D1: the receiver resolves the tenant's flags at
+    // submit time and stamps them here as JSON. Parsed once at
+    // config load (not per stage) so a malformed stamp cannot
+    // vary mid-run. BOOP-338's graph briefing and BOOP-341's
+    // history depth are the first consumers.
+    featureFlags: parseFeatureFlags(env.BOOP_FEATURE_FLAGS_JSON),
     debug: !!env.BOOP_DEBUG,
     home: env.HOME || "/home/runner",
     cwd: env.CWD || "/app",
