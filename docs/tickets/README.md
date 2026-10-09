@@ -375,6 +375,7 @@ BOOP-335  GitHub App: register the two static callback URLs
 BOOP-336  receiver: one static tenant callback, slug carried in a cookie
 BOOP-337  receiver: admin login over the GitHub OAuth flow
 BOOP-338  docs: retire the OIDC + platform_admins seeding story
+BOOP-339  ci: mirror the Docker Hub base images to ghcr (429 rate limit)
 ```
 
 BOOP-305 covers runner LLM-call retries — classifier
