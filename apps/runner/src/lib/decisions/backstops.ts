@@ -111,7 +111,9 @@ export async function decideNarratorConfidence(
       (CONFIDENCES as readonly string[]).includes(choice) &&
       clearsThreshold(answer, "narrator_confidence", env)
     ) {
-      deps.decideLensTelemetry?.push(decisionLensRow("narrator_confidence", response));
+      deps.decideLensTelemetry?.push(
+        decisionLensRow("narrator_confidence", response, ctx.decisionModel ?? null),
+      );
       return choice as Review["confidence"];
     }
     return review.confidence;
@@ -192,7 +194,9 @@ export async function decideSeverities(
     }
   });
   if (resolved.size === 0) return findings;
-  deps.decideLensTelemetry?.push(decisionLensRow("expert_severity", response));
+  deps.decideLensTelemetry?.push(
+    decisionLensRow("expert_severity", response, ctx.decisionModel ?? null),
+  );
   return findings.map((f) => {
     const severity = resolved.get(f.id);
     return severity ? { ...f, severity } : f;
@@ -273,7 +277,9 @@ export async function screenUnparsedFindings(
     }
   });
   if (drop.size === 0) return { findings, rejected };
-  deps.decideLensTelemetry?.push(decisionLensRow("unparsed_finding", response));
+  deps.decideLensTelemetry?.push(
+    decisionLensRow("unparsed_finding", response, ctx.decisionModel ?? null),
+  );
   for (const f of findings) {
     if (drop.has(f.id)) {
       rejected.push({
@@ -388,7 +394,9 @@ export async function reviewBorderlineDrops(
     }
   });
   if (reinstated.length > 0) {
-    deps.decideLensTelemetry?.push(decisionLensRow("kill_borderline", response));
+    deps.decideLensTelemetry?.push(
+      decisionLensRow("kill_borderline", response, ctx.decisionModel ?? null),
+    );
   }
   const ids = new Set(reinstated.map((f) => f.id));
   return { reinstated, rejected: drops.filter((d) => !ids.has(d.finding.id)).map((d) => d.finding) };

@@ -119,8 +119,15 @@ export type DecisionUsage = {
 export type DecisionsResponse = {
   answers: Record<string, DecisionAnswer>;
   id?: string;
-  /** The dated snapshot the provider actually served, e.g. `typesafe/jev-1.13-20260917`. */
-  model: string;
+  /**
+   * The dated snapshot the provider actually served, e.g.
+   * `typesafe/jev-1.13-20260917`. Optional: the provider names it,
+   * and a response that does not is still a valid set of answers.
+   * It is observability, not part of the answer contract, so
+   * `decisionLensRow` marks the row unconfirmed rather than the
+   * parse discarding answers that parsed.
+   */
+  model?: string;
   provider?: string;
   usage: DecisionUsage;
 };

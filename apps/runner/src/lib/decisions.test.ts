@@ -183,6 +183,24 @@ test("the routed client honors a per-call model and session id over the config",
   assert.equal(body.session_id, "per-call-session");
 });
 
+test("a per-call override lasts one call; the routed config still applies after it", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = await resolveDecider({}, { model: "pinned/model", sessionId: "job-9" }, fetch);
+  const req = { state: "s", questions: CHOICE_Q };
+  await call(req, { env: { OPENROUTER_API_KEY: "sk-test" }, model: "per-call/model" });
+  await call(req, { env: { OPENROUTER_API_KEY: "sk-test" } });
+
+  assert.equal(JSON.parse(calls[0]!.opts.body as string).model, "per-call/model");
+  assert.equal(
+    JSON.parse(calls[1]!.opts.body as string).model,
+    "pinned/model",
+    "the override is per call, not a mutation of the routed config",
+  );
+});
+
 test("the routed client falls back to the built-in model when neither config nor call sets one", async () => {
   const { fetch, calls } = fakeFetch([
     { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
@@ -252,27 +270,6 @@ test("a malformed answer throws rather than yielding a partial object", () => {
   for (const [label, body, questions] of cases) {
     assert.throws(() => parseDecisionsResponse(body, questions), DecisionCallError, label);
   }
-});
-
-test("a response with no model throws rather than reporting a blank one", () => {
-  // The lens row exists to make a silent model bump visible, so a
-  // blank is the one value it cannot report.
-  assert.throws(
-    () =>
-      parseDecisionsResponse(
-        { answers: { team: { type: "choice", choice: "a" } }, usage: { input_tokens: 1, output_tokens: 1 } },
-        CHOICE_Q,
-      ),
-    DecisionCallError,
-  );
-  assert.throws(
-    () =>
-      parseDecisionsResponse(
-        { answers: { team: { type: "choice", choice: "a" } }, model: "", usage: { input_tokens: 1, output_tokens: 1 } },
-        CHOICE_Q,
-      ),
-    DecisionCallError,
-  );
 });
 
 test("usage defaults to zero when the provider omits it", () => {
@@ -385,6 +382,53 @@ test("a response with no cost records 0 rather than NaN", async () => {
   ]);
   const row = decisionLensRow("pr_type", await callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch)));
   assert.equal(row.costUsd, 0);
+});
+
+test("a response that names no model still serves its answers", async () => {
+  // The model is observability. A provider that stops naming the
+  // dated snapshot must not push every call site onto its
+  // unavailable path when the answers parsed fine.
+  const { fetch } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const res = await callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch));
+  assert.deepEqual(res.answers.team, { type: "choice", choice: "a" });
+  assert.equal(res.model, undefined);
+});
+
+test("a blank model is treated as absent, not as a served id", () => {
+  const parsed = parseDecisionsResponse(
+    { answers: { team: { type: "choice", choice: "a" } }, model: "", usage: { input_tokens: 1, output_tokens: 1 } },
+    CHOICE_Q,
+  );
+  assert.equal(parsed.model, undefined);
+});
+
+test("a lens row marks the model unconfirmed instead of reporting a blank", () => {
+  const response = {
+    answers: { team: { type: "choice", choice: "a" as const } },
+    usage: { input_tokens: 1, output_tokens: 1 },
+  };
+  const row = decisionLensRow("pr_type", response, "typesafe/jev-1.13");
+  assert.match(row.model, /^typesafe\/jev-1\.13 \(unconfirmed\)$/);
+  assert.equal(
+    decisionLensRow("pr_type", response).model,
+    "unconfirmed",
+    "with no requested id either, the bare marker is still not a blank",
+  );
+});
+
+test("a served model is recorded verbatim and never marked", () => {
+  const row = decisionLensRow(
+    "pr_type",
+    {
+      answers: {},
+      model: "typesafe/jev-1.13-20260917",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+    "typesafe/jev-1.13",
+  );
+  assert.equal(row.model, "typesafe/jev-1.13-20260917");
 });
 
 // --- policy --------------------------------------------------------------

@@ -241,20 +241,15 @@ export function parseDecisionsResponse(
     output_tokens: typeof usageRaw.output_tokens === "number" ? usageRaw.output_tokens : 0,
     ...(typeof usageRaw.cost === "number" ? { cost: usageRaw.cost } : {}),
   };
-  // `model` is the dated snapshot the provider actually served.
-  // It is required, and a missing or blank one throws like a
-  // malformed answer does: `decisionLensRow` exists to make a
-  // silent model bump visible on the dashboard, and a blank model
-  // is the one value that row cannot report. Every call site has
-  // a fail-forward path, so a provider that stops naming the
-  // model degrades routing loudly rather than lying in the
-  // telemetry.
-  if (typeof raw.model !== "string" || raw.model === "") {
-    throw new DecisionCallError("decisions: response has no model");
-  }
+  // `model` is observability, not part of the answer contract. A
+  // provider that stops naming the dated snapshot still returned
+  // usable answers, so the response keeps whatever it said and
+  // `decisionLensRow` marks the row unconfirmed — failing the
+  // parse here would turn a telemetry gap into every call site's
+  // unavailable path.
   return {
     answers,
-    model: raw.model,
+    ...(typeof raw.model === "string" && raw.model !== "" ? { model: raw.model } : {}),
     ...(typeof raw.id === "string" ? { id: raw.id } : {}),
     ...(typeof raw.provider === "string" ? { provider: raw.provider } : {}),
     usage,
@@ -436,21 +431,39 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Recorded in `model` when the provider named no served snapshot. */
+const MODEL_UNCONFIRMED = "unconfirmed";
+
+/**
+ * What to record in a lens row when the provider named no model:
+ * the id this request asked for, marked so a reader can tell a
+ * confirmed dated snapshot from a request nobody confirmed. With
+ * no requested id either, the bare marker — a blank is the one
+ * value this row cannot use.
+ */
+function unconfirmedModel(requested: string | null | undefined): string {
+  return requested ? `${requested} (${MODEL_UNCONFIRMED})` : MODEL_UNCONFIRMED;
+}
+
 /**
  * Build the dashboard lens row for a served decision.
  *
- * The resolved `model` is recorded verbatim — the response names
- * the dated snapshot the provider actually served
+ * The served `model` is recorded verbatim — the response names the
+ * dated snapshot the provider actually served
  * (`typesafe/jev-1.13-20260917`), so a model bump shows up on the
- * dashboard instead of passing silently.
+ * dashboard instead of passing silently. A response that named none
+ * falls back to `requestedModel` marked unconfirmed: the answers
+ * are real, so the row still reports the cost, and the mark keeps
+ * the reader from reading a request as a served snapshot.
  */
 export function decisionLensRow(
   lens: string,
   response: DecisionsResponse,
+  requestedModel?: string | null,
 ): LensTelemetry {
   return {
     lens: `decisions:${lens}`,
-    model: response.model,
+    model: response.model ?? unconfirmedModel(requestedModel),
     provider: response.provider ?? "",
     inputTokens: response.usage.input_tokens,
     outputTokens: response.usage.output_tokens,
@@ -463,6 +476,22 @@ export function decisionLensRow(
 }
 
 /**
+ * What a call site resolved from `Ctx` once, for every request it
+ * routes. The run-wide defaults.
+ *
+ * Precedence is per field: a value in the per-call `callDeps`
+ * wins over this one, and a field absent from both falls back to
+ * the module default (`DEFAULT_DECISION_MODEL`, no session id).
+ * So a `callDeps.model` overrides the routed pin for that single
+ * call, and a routed pin still applies to every call that does not
+ * name one. Neither channel is discarded silently.
+ */
+export type DeciderConfig = {
+  model?: string | null;
+  sessionId?: string | null;
+};
+
+/**
  * Resolve the decision function for a call site: the injected test
  * seam when present, the real client otherwise. Mirrors the lazy
  * import `classify.ts` uses for `callOpenRouter`, so the client is
@@ -470,7 +499,7 @@ export function decisionLensRow(
  */
 export async function resolveDecider(
   deps: Pick<Deps, "decide">,
-  config: { model?: string | null; sessionId?: string | null },
+  config: DeciderConfig,
   fetchImpl?: FetchLike,
 ): Promise<(
   req: Omit<DecisionsRequest, "model">,
@@ -479,11 +508,13 @@ export async function resolveDecider(
   if (deps.decide) return deps.decide;
   const fetchForCall = fetchImpl ?? ((globalThis.fetch as FetchLike | undefined) ?? undefined);
   const envForCall = process.env as Record<string, string | undefined>;
-  // Every field resolves the same way: the caller's `callDeps` value
-  // first, the routed `config` (ctx.decisionModel / ctx.jobName)
-  // second, the module default last. Nothing is dropped silently —
-  // setting `model` in the wrong order discards a type-legal
-  // argument with no error and no log.
+  // Precedence is `callDeps`, then `config`, then the module
+  // default — documented on DeciderConfig. `config` is what the
+  // call site resolved from Ctx; `callDeps` is what this one call
+  // asks for, so a call that names a model overrides the routed
+  // pin for that call only. The reverse order would discard a
+  // type-legal argument with no error and no log, which is the
+  // bug this replaced.
   return (req, callDeps = {}) =>
     callDecisions(req, {
       ...callDeps,

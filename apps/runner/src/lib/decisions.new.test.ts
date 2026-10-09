@@ -5,7 +5,7 @@ import {
   decideComplexityTier,
   isBotBump,
   scanForSecrets,
-  judgePolishedDraft,
+  hasSameClaims,
   creditNotVerifiable,
   checkAttribution,
   COMPLEXITY_CEILINGS,
@@ -180,25 +180,25 @@ test("meaning drift is off by default so the polisher loop is unchanged", async 
       return noulAnswer("meaning", 0.01);
     },
   });
-  const out = await judgePolishedDraft("before", "after", ctx(), deps);
+  const out = await hasSameClaims("before", "after", ctx(), deps);
   assert.equal(called, 0);
   assert.equal(out, null);
 });
 
-test("a failing meaning check returns false so the caller keeps the prior draft", async () => {
+test("a drifting rewrite returns false so the caller keeps the prior draft", async () => {
   const deps = depsWith({
     env: { BOOP_DECISION_STE_MEANING: "1" },
     decide: async () => noulAnswer("meaning", 0.1),
   });
-  assert.equal(await judgePolishedDraft("a", "b", ctx(), deps), false);
+  assert.equal(await hasSameClaims("a", "b", ctx(), deps), false);
 });
 
-test("a passing meaning check returns true", async () => {
+test("a faithful rewrite returns true", async () => {
   const deps = depsWith({
     env: { BOOP_DECISION_STE_MEANING: "1" },
     decide: async () => noulAnswer("meaning", 0.95),
   });
-  assert.equal(await judgePolishedDraft("a", "b", ctx(), deps), true);
+  assert.equal(await hasSameClaims("a", "b", ctx(), deps), true);
 });
 
 // --- 5. prior-findings credit --------------------------------------------
@@ -351,7 +351,7 @@ test("with every switch unset, a run issues no BOOP-340 request", async () => {
   await decideComplexityTier(FINGERPRINT, ctx(), deps);
   await isBotBump(FINGERPRINT, ctx(), deps);
   await scanForSecrets([{ id: "A", expert: "e", body: "b" }], ctx(), deps);
-  await judgePolishedDraft("a", "b", ctx(), deps);
+  await hasSameClaims("a", "b", ctx(), deps);
   await creditNotVerifiable([{ id: "A", headline: "h", rationale: "r" }], ctx(), deps);
   await checkAttribution([{ id: "A", rendered: "| A | x |" }], { A: { title: "t" } }, ctx(), deps);
   assert.equal(called, 0);
@@ -371,5 +371,5 @@ test("a throwing decision degrades to today's behaviour rather than failing the 
   assert.equal(await isBotBump(FINGERPRINT, ctx(), deps), null);
   const scan = await scanForSecrets([{ id: "A", expert: "e", body: "unchanged" }], ctx(), deps);
   assert.equal(scan.findings[0]!.body, "unchanged");
-  assert.equal(await judgePolishedDraft("a", "b", ctx(), deps), null);
+  assert.equal(await hasSameClaims("a", "b", ctx(), deps), null);
 });

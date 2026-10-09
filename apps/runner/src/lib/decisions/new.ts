@@ -26,13 +26,13 @@
 // six so a reader does not have to learn it per entry:
 //
 //   - A scalar answer (`decideComplexityTier`, `isBotBump`,
-//     `judgePolishedDraft`) returns `null` when the decision did
+//     `hasSameClaims`) returns `null` when the decision did
 //     not run, failed, or returned an answer of the wrong
 //     primitive.
 //   - On a `noul`, below-threshold is NOT that: a low value is a
 //     real answer in the conservative direction ("not
 //     mechanical", "it drifted"), so `isBotBump` and
-//     `judgePolishedDraft` return `false` and `null` stays
+//     `hasSameClaims` return `false` and `null` stays
 //     reserved for "no answer". A `score` has no conservative
 //     direction to fall back to, so `decideComplexityTier` returns
 //     `null` for both.
@@ -69,7 +69,9 @@ async function ask(
       sessionId: ctx.jobName ?? null,
     }, deps.fetch);
     const response = await call(req, { env, log: deps.log });
-    deps.decideLensTelemetry?.push(decisionLensRow(name, response));
+    deps.decideLensTelemetry?.push(
+      decisionLensRow(name, response, ctx.decisionModel ?? null),
+    );
     return response;
   } catch (err) {
     deps.log?.("decisions", `${name} decision failed; using today's behaviour`, {
@@ -270,13 +272,16 @@ export async function scanForSecrets<T extends { id: string; expert: string; bod
 /**
  * Does the rewrite still say the same thing?
  *
- * `true` same claims, `false` drifted, `null` no usable answer.
- * A failing meaning check keeps the PRIOR draft — the same contract
- * the parse-failure path already uses. Meaning drift is the real
- * risk of a text-rewriting polisher: a draft can score fewer lint
- * violations and quietly stop making the claims it started with.
+ * `true` the draft kept its claims, `false` it drifted, `null` no
+ * usable answer — the same three arms `isBotBump` returns, and the
+ * polarity lives in the name so `=== false` cannot be misread as a
+ * pass. A failing meaning check keeps the PRIOR draft — the same
+ * contract the parse-failure path already uses. Meaning drift is
+ * the real risk of a text-rewriting polisher: a draft can score
+ * fewer lint violations and quietly stop making the claims it
+ * started with.
  */
-export async function judgePolishedDraft(
+export async function hasSameClaims(
   before: string,
   after: string,
   ctx: Ctx,

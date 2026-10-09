@@ -60,7 +60,7 @@ import { stripFrontmatter } from "./prompt_parts.ts";
 import { readWithRetry } from "./openrouter/read.ts";
 import { buildPolisherPrompt } from "./ste-lint-agent.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
-import { judgePolishedDraft } from "./decisions/new.ts";
+import { hasSameClaims } from "./decisions/new.ts";
 import type { Ctx, Deps, Review } from "../types.ts";
 
 export const POLISHER_NO_IMPROVEMENT_MARKER =
@@ -367,13 +367,13 @@ export async function runSteLint(
     // draft, the same contract the parse-failure path uses, and
     // the iteration still counts against the budget.
     if (next && !parseFailed) {
-      const sameClaims = await judgePolishedDraft(
+      const keptItsClaims = await hasSameClaims(
         current.summary,
         next.summary,
         ctx,
         deps,
       );
-      if (sameClaims === false) {
+      if (keptItsClaims === false) {
         parseFailed = true;
         deps.log?.("ste-polisher", "meaning drift; keeping prior draft", {
           iteration: i,
