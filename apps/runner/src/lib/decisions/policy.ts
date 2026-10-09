@@ -1,0 +1,202 @@
+// Decision policy (BOOP-341).
+//
+// Two things live here and nowhere else:
+//
+//   1. Which decisions exist and whether each is on by default.
+//   2. The probability below which an answer is treated as "no
+//      usable signal".
+//
+// Both are data. TypeSafe documents that numeric score spacing on
+// `jev-1.13` is weakly calibrated, so the honest place for a
+// threshold is a table an operator can read and later tune against
+// the recorded `decisions:<name>` lens rows — not a comparison
+// scattered through five call sites.
+//
+// There is deliberately no `fallback` field. Each call site already
+// has a different fallback shape (a Classification, a Finding
+// verdict, a severity string), and a `fallback` column here would
+// be a value no code reads.
+//
+// What a threshold MEANS depends on the primitive, and conflating
+// the two is the easy mistake:
+//
+//   noul   `noul` IS the probability of yes. Gate on it directly.
+//   choice `confidence` is how concentrated the option distribution
+//          is — it is NOT `probabilities[choice]`. Gate on it.
+//   score  `confidence`, same meaning.
+//
+// A noul answer carries no confidence field at all; `answerProbability`
+// below is what makes that difference explicit at each call site.
+
+/**
+ * Every decision point in the runner. The union is the switch
+ * namespace: `BOOP_DECISION_<NAME>` overrides the default below.
+ */
+export type DecisionName =
+  // BOOP-342 — classify. `pr_type` gates the whole request; the
+  // `skills` question rides in that same request, so it has no
+  // switch of its own.
+  | "pr_type"
+  // BOOP-343 — validator.
+  | "verdict"
+  | "evidence"
+  // BOOP-344 — decisions behind prose stages.
+  | "narrator_confidence"
+  | "expert_severity"
+  | "unparsed_finding"
+  | "kill_borderline"
+  // BOOP-345 — new decisions. All default-off.
+  | "complexity"
+  | "bot_bump"
+  | "secret_guardrail"
+  | "ste_meaning"
+  | "prior_findings_credit"
+  | "summary_attribution";
+
+export type DecisionPolicy = {
+  /** Whether the decision issues a request when nothing overrides it. */
+  enabled: boolean;
+  /**
+   * The probability below which the answer is "no usable signal"
+   * and the caller takes its fallback. Read by
+   * `answerProbability` — never compared against a raw field here.
+   */
+  minConfidence: number;
+};
+
+/**
+ * Per-decision defaults.
+ *
+ * BOOP-341 through BOOP-344 are like-for-like swaps of an existing
+ * LLM question, so they default on; BOOP-345 adds behaviour that did
+ * not exist and defaults off, matching `BOOP_VALIDATE_ENABLED` /
+ * `BOOP_STE_LINT_ENABLED`.
+ *
+ * Thresholds start conservative. Raise them on the recorded
+ * distribution, not on a hunch — a threshold that rejects most
+ * answers silently disables the decision it guards.
+ */
+export const DECISION_POLICY: Record<DecisionName, DecisionPolicy> = {
+  pr_type: { enabled: true, minConfidence: 0.5 },
+  verdict: { enabled: true, minConfidence: 0.5 },
+  evidence: { enabled: true, minConfidence: 0.6 },
+  narrator_confidence: { enabled: true, minConfidence: 0.5 },
+  expert_severity: { enabled: true, minConfidence: 0.5 },
+  unparsed_finding: { enabled: true, minConfidence: 0.5 },
+  kill_borderline: { enabled: true, minConfidence: 0.5 },
+
+  complexity: { enabled: false, minConfidence: 0.5 },
+  bot_bump: { enabled: false, minConfidence: 0.7 },
+  secret_guardrail: { enabled: false, minConfidence: 0.5 },
+  ste_meaning: { enabled: false, minConfidence: 0.7 },
+  prior_findings_credit: { enabled: false, minConfidence: 0.5 },
+  summary_attribution: { enabled: false, minConfidence: 0.6 },
+};
+
+/** `pr_type` → `BOOP_DECISION_PR_TYPE`. */
+export function decisionEnvKey(name: DecisionName): string {
+  return `BOOP_DECISION_${name.toUpperCase()}`;
+}
+
+/**
+ * Is this decision armed?
+ *
+ * `BOOP_DECISIONS_ENABLED=0` is the module-wide brake and wins over
+ * every per-decision switch. `BOOP_DECISION_<NAME>` then overrides
+ * the table default, so a new decision can be turned on for one
+ * Job without a code change.
+ *
+ * The brake means "issue no request", which is a FAILURE for the
+ * like-for-like swaps (BOOP-342/338 return their unknown /
+ * fail-forward answer) and a no-op for the backstops in BOOP-344,
+ * which already fall back to today's behaviour. Flipping it during
+ * an incident degrades routing loudly — every classification goes
+ * `unknown` — rather than silently. That is the intended posture:
+ * a loud routing fallback beats a half-migrated pipeline.
+ */
+export function isDecisionEnabled(
+  name: DecisionName,
+  env: Record<string, string | undefined>,
+): boolean {
+  if (env.BOOP_DECISIONS_ENABLED === "0") return false;
+  const override = env[decisionEnvKey(name)];
+  if (override === "1" || override === "true") return true;
+  if (override === "0" || override === "false") return false;
+  return DECISION_POLICY[name].enabled;
+}
+
+/** The configured threshold for a decision, honouring the global override. */
+export function minConfidenceFor(
+  name: DecisionName,
+  env: Record<string, string | undefined>,
+): number {
+  const raw = env.BOOP_DECISION_MIN_CONFIDENCE;
+  if (typeof raw === "string" && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) return parsed;
+  }
+  return DECISION_POLICY[name].minConfidence;
+}
+
+/**
+ * What a threshold is read from.
+ *
+ * A `DecisionAnswer` as the client parsed it, or the partial
+ * shape a call site holds before it has narrowed — `answers[id]`
+ * is `DecisionAnswer | undefined` under `noUncheckedIndexedAccess`,
+ * and `classify.ts` gates a bare `{ type, confidence }` it built
+ * itself. The discriminant is the union of the three primitives
+ * the API defines, not `string`, so a fourth arm cannot pass as a
+ * type-legal answer the client would never parse.
+ */
+export type ThresholdAnswer =
+  | {
+      type: "noul" | "choice" | "score";
+      noul?: number;
+      confidence?: number;
+      probabilities?: Record<string, number>;
+      choice?: string;
+    }
+  | null
+  | undefined;
+
+/**
+ * The single number a threshold is compared against, or null when
+ * the answer carried none.
+ *
+ * For a noul that is `noul` itself — the probability of yes, with
+ * no separate confidence to read. For choice and score it is
+ * `confidence`, falling back to the probability of the selected
+ * option so a bare `choice` answer (no distribution) is still
+ * gateable rather than silently accepted.
+ */
+export function answerProbability(
+  answer: ThresholdAnswer,
+): number | null {
+  if (!answer) return null;
+  if (answer.type === "noul") {
+    return typeof answer.noul === "number" ? answer.noul : null;
+  }
+  if (typeof answer.confidence === "number") return answer.confidence;
+  const selected = answer.probabilities?.[answer.choice ?? ""];
+  return typeof selected === "number" ? selected : null;
+}
+
+/**
+ * Did this answer clear its policy threshold?
+ *
+ * An answer with no readable probability is treated as NOT
+ * clearing it. That is the fail-forward direction every call site
+ * already implements, and the alternative — reading an absent
+ * field as 0 — would make "the provider said nothing" and "the
+ * provider said no" the same event.
+ */
+export function clearsThreshold(
+  answer: ThresholdAnswer,
+  name: DecisionName,
+  env: Record<string, string | undefined>,
+): boolean {
+  const probability = answerProbability(answer);
+  if (probability === null) return false;
+  return probability >= minConfidenceFor(name, env);
+}

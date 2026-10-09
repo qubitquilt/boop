@@ -68,8 +68,22 @@ import {
 } from "./setup.ts";
 import { stat as fsStat } from "node:fs/promises";
 import { killFilter, detectTestGapClusters } from "./kill_filter.ts";
+import {
+  findBorderlineDrops,
+  reviewBorderlineDrops,
+} from "./decisions/backstops.ts";
+import {
+  isBotBump,
+  scanForSecrets,
+  checkAttribution,
+  decideComplexityTier,
+  COMPLEXITY_CEILINGS,
+} from "./decisions/new.ts";
+import { isDecisionEnabled } from "./decisions/policy.ts";
+import { readDiffFingerprint } from "./classify.ts";
+import { reviewRange } from "./security.ts";
 import { escalateFindings } from "./rule_escalate.ts";
-import { reconcileSummary } from "./summary_reconcile.ts";
+import { reconcileSummary, extractSummaryRows } from "./summary_reconcile.ts";
 import { runNarrator as defaultRunNarrator } from "./openrouter.ts";
 import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
 import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
@@ -97,6 +111,8 @@ import {
 } from "./github.ts";
 import {
   SKILLS,
+  configureDispatchCeiling,
+  dispatchCeiling,
 } from "./experts/registry.ts";
 import {
   CORRECTNESS_SKILLS,
@@ -999,7 +1015,30 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   if (!state.review || !state.octokit) {
     throw new Error("inlinesStage: missing review or octokit (gate should have caught this)");
   }
-  const result = await postInlineComments(state.octokit, state.review.inlineComments, ctx, {
+  // BOOP-345 decision 3: nothing today stops an expert from
+  // copying a credential it read out of the diff into a posted
+  // inline comment. The review still posts — bodies are redacted,
+  // not the run failed — and the coverage gap is recorded.
+  const scan = await scanForSecrets(
+    (state.review.inlineComments || []).map((c, i) => ({
+      id: c.findingId || `inline-${i}`,
+      expert: "inline",
+      body: c.body,
+    })),
+    ctx,
+    deps,
+  );
+  const inlineComments = state.review.inlineComments.map((c, i) => {
+    const redacted = scan.findings.find((f) => f.id === (c.findingId || `inline-${i}`));
+    return redacted && redacted.body !== c.body ? { ...c, body: redacted.body } : c;
+  });
+  if (scan.redacted.length > 0) {
+    state.coverageGaps = [...(state.coverageGaps || []), scan.gap!];
+    deps.log("inlines", "redacted credential-shaped finding bodies", {
+      count: scan.redacted.length,
+    });
+  }
+  const result = await postInlineComments(state.octokit, inlineComments, ctx, {
     log: deps.log,
     errlog: deps.errlog,
   });
@@ -1257,7 +1296,43 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
       ...Object.keys(ctx.customSkillBodies!).filter((n) => !names.includes(n)),
     ];
   }
-  deps.log("dispatch", "picked experts", { names });
+  // BOOP-345 decisions 1 and 2. Both read the diff fingerprint, so
+// the read is behind the switches — a run with the decisions off
+// pays nothing.
+if (
+  isDecisionEnabled("bot_bump", deps.env ?? {}) ||
+  isDecisionEnabled("complexity", deps.env ?? {})
+) {
+  const range = reviewRange(ctx);
+  const fingerprint = range ? await readDiffFingerprint(ctx, deps, range) : null;
+  if (fingerprint) {
+    // Decision 1: complexity → ceiling. A tenant quota still wins;
+    // `dispatchCeiling` enforces that ordering, so this only sets
+    // the ceiling when nothing else has.
+    const tier = await decideComplexityTier(fingerprint, ctx, deps);
+    if (tier !== null) {
+      configureDispatchCeiling(COMPLEXITY_CEILINGS[tier]);
+      deps.log("dispatch", "complexity ceiling applied", {
+        tier,
+        ceiling: dispatchCeiling(),
+      });
+    }
+    // Decision 2: a purely mechanical change (lockfile, generated
+    // code, version bump) does not need the expert panel at all.
+    // The largest cost lever in the pipeline and the largest
+    // quality risk, so the answer must clear a high threshold.
+    if ((await isBotBump(fingerprint, ctx, deps)) === true) {
+      deps.log("dispatch", "mechanical change; walkthrough-only review", {
+        names: [],
+      });
+      state.dispatchedExperts = [];
+      state.findings = [];
+      state.lensTelemetry = [];
+      return;
+    }
+  }
+}
+deps.log("dispatch", "picked experts", { names });
   // Pin the panel on state before dispatch. The run-index row
   // (scripts/review.ts) derives expertsCompleted/expertsFailed
   // from this list — the pre-2026-09-16-fix rows all recorded
@@ -1325,8 +1400,21 @@ async function killFilterSubStage(
   state: State,
 ): Promise<void> {
   const result = killFilter(state.findings || []);
-  state.findings = result.findings;
-  state.rejectedFindings = result.rejected;
+  // BOOP-344: `killFilter` keeps its synchronous, purely-mechanical
+  // contract. The borderline pass is separate and runs after, so a
+  // drop the rules made unambiguously is never second-guessed — only
+  // the ones that missed by a word or two.
+  const borderline = await reviewBorderlineDrops(
+    findBorderlineDrops(result.rejected),
+    _ctx,
+    deps,
+  );
+  state.findings = [...result.findings, ...borderline.reinstated];
+  const keptIds = new Set(borderline.reinstated.map((f) => f.id));
+  state.rejectedFindings = [
+    ...result.rejected.filter((f) => !keptIds.has(f.id)),
+    ...borderline.rejected,
+  ];
   // Re-evaluate surviving findings against project rules
   // (SKILL.md payload rules today; future rules live in the
   // same module). The kill filter is the mechanical gate
@@ -1986,6 +2074,21 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     state.findings || [],
     review.inlineComments,
   );
+  // BOOP-345 decision 6: the reconciler patches rows against the
+  // findings ledger and so catches a row that OMITS a finding, but
+  // not one that MISATTRIBUTES a finding to the wrong id. One
+  // `noul` per rendered row closes that gap. Mismatches are
+  // logged, not patched — the inline comment is the finding's
+  // canonical home, so rewriting prose to fix a row would
+  // diverge from it.
+  for (const rowId of await checkAttribution(
+    extractSummaryRows(reconciliation.summary),
+    Object.fromEntries((state.findings || []).map((f) => [f.id, f])),
+    ctx,
+    deps,
+  )) {
+    deps.log("narrate", "summary row misattributes its finding", { id: rowId });
+  }
   if (reconciliation.summary !== review.summary) {
     state.review = { ...review, summary: reconciliation.summary };
   }

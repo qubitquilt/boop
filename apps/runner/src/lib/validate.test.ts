@@ -2,8 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  buildValidatePrompt,
-  parseVerdicts,
   defaultValidateFindings,
   applyVerdicts,
   VALIDATOR_FALLBACK_REASON,
@@ -21,72 +19,34 @@ function finding(over: Partial<Finding> = {}): Finding {
   };
 }
 
-// --- buildValidatePrompt -------------------------------------------------
+// BOOP-343: the validator no longer parses a JSON verdict array.
+// Fixtures inject `deps.decide` and answer the three questions the
+// validator asks per finding (`v_<i>` verdict, `s_<i>` severity,
+// `e_<i>` evidence).
 
-test("buildValidatePrompt lists every finding id and the verdict vocabulary", () => {
-  const prompt = buildValidatePrompt([
-    finding({ id: "A-1" }),
-    finding({ id: "B-2", severity: "blocking" }),
-  ]);
-  assert.ok(prompt.includes("A-1"));
-  assert.ok(prompt.includes("B-2"));
-  assert.match(prompt, /confirmed \| rejected \| revised/);
-  assert.match(prompt, /"verdicts"/);
-});
-
-test("buildValidatePrompt truncates oversized bodies and caps the finding count", () => {
-  const big = "x".repeat(10_000);
-  const findings = Array.from({ length: 60 }, (_, i) =>
-    finding({ id: `F-${i}`, body: big }),
-  );
-  const prompt = buildValidatePrompt(findings);
-  assert.ok(prompt.length < 500_000, "prompt should stay bounded");
-  for (let i = 40; i < 60; i++) {
-    assert.ok(!prompt.includes(`F-${i}\n`), `finding F-${i} should be capped`);
-  }
-});
-
-// --- parseVerdicts -------------------------------------------------------
-
-test("parseVerdicts accepts a well-formed verdict object", () => {
-  const verdicts = parseVerdicts(
-    JSON.stringify({
-      verdicts: [
-        { id: "F-1", verdict: "confirmed", reason: "real bug" },
-        { id: "F-2", verdict: "rejected", reason: "misread the diff" },
-        { id: "F-3", verdict: "revised", severity: "info", reason: "downgraded" },
-      ],
-    }),
-  );
-  assert.equal(verdicts.length, 3);
-  assert.equal(verdicts[0].verdict, "confirmed");
-  assert.equal(verdicts[1].verdict, "rejected");
-  assert.equal(verdicts[2].verdict, "revised");
-  assert.equal(verdicts[2].severity, "info");
-});
-
-test("parseVerdicts drops invalid verdict shapes", () => {
-  assert.deepEqual(
-    parseVerdicts(
-      JSON.stringify({
-        verdicts: [
-          null,
-          { verdict: "confirmed" }, // no id
-          { id: "X", verdict: "maybe" }, // bad verdict
-          { id: "Y", verdict: "revised" }, // revised without severity
-          { id: "Z", verdict: "rejected", reason: 42 },
-        ],
-      }),
-    ).map((v) => v.id),
-    ["Z"],
-  );
-});
-
-test("parseVerdicts returns [] on garbage input", () => {
-  assert.deepEqual(parseVerdicts("not json at all"), []);
-  assert.deepEqual(parseVerdicts(""), []);
-  assert.deepEqual(parseVerdicts('{"verdicts": "nope"}'), []);
-});
+/** A served response answering every question the request carried. */
+function answered(
+  perFinding: Array<{ verdict?: string; severity?: string; evidence?: number }>,
+  usage = { input_tokens: 100, output_tokens: 10, cost: 0.0001 },
+) {
+  const answers: Record<string, unknown> = {};
+  perFinding.forEach((spec, i) => {
+    answers[`v_${i}`] = {
+      type: "choice",
+      choice: spec.verdict ?? "confirmed",
+      confidence: 0.9,
+      probabilities: { confirmed: 0.82, rejected: 0.14, revised: 0.04 },
+    };
+    answers[`s_${i}`] = { type: "choice", choice: spec.severity ?? "follow-up", confidence: 0.8 };
+    answers[`e_${i}`] = { type: "noul", noul: spec.evidence ?? 0.9 };
+  });
+  return {
+    answers,
+    model: "typesafe/jev-1.13-20260917",
+    provider: "TypeSafe",
+    usage,
+  };
+}
 
 // --- applyVerdicts -------------------------------------------------------
 
@@ -189,12 +149,12 @@ function baseCtx() {
   };
 }
 
-test("defaultValidateFindings confirms everything when the LLM call fails (fail-forward)", async () => {
+test("defaultValidateFindings confirms everything when the decision call fails (fail-forward)", async () => {
   const findings = [finding({ id: "A" }), finding({ id: "B" })];
   const deps = {
     log: () => {},
     errlog: () => {},
-    callOpenRouter: async () => {
+    decide: async () => {
       throw new Error("503 upstream");
     },
   };
@@ -206,21 +166,41 @@ test("defaultValidateFindings confirms everything when the LLM call fails (fail-
   }
 });
 
-test("defaultValidateFindings confirms everything on an empty or unparseable reply", async () => {
+test("defaultValidateFindings confirms everything when a finding has no verdict answer", async () => {
+  // A response that omits `v_0` must not drop the finding: the
+  // fail-forward contract is per finding, not per request.
   const findings = [finding({ id: "A" })];
   const deps = {
     log: () => {},
     errlog: () => {},
-    callOpenRouter: async () => ({ text: "  " }),
+    decide: async () => ({
+      answers: {
+        s_0: { type: "choice", choice: "blocking" },
+        e_0: { type: "noul", noul: 0.9 },
+      },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
   };
-  let verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts.length, 1);
   assert.equal(verdicts[0].verdict, "confirmed");
+  assert.equal(verdicts[0].reason, VALIDATOR_FALLBACK_REASON);
+});
 
-  deps.callOpenRouter = async () => ({ text: "I refuse to answer in JSON" });
-  verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
-  assert.equal(verdicts.length, 1);
+test("the decisions module brake makes the validator a no-op pass (fail-forward)", async () => {
+  const findings = [finding({ id: "A" })];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    env: { BOOP_DECISIONS_ENABLED: "0" },
+    decide: async () => {
+      throw new Error("must not be called");
+    },
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
   assert.equal(verdicts[0].verdict, "confirmed");
+  assert.equal(verdicts[0].reason, VALIDATOR_FALLBACK_REASON);
 });
 
 test("defaultValidateFindings rejects findings whose path is not in the diff without an LLM call", async () => {
@@ -228,7 +208,7 @@ test("defaultValidateFindings rejects findings whose path is not in the diff wit
     finding({ id: "A", path: "src/in-diff.ts" }),
     finding({ id: "B", path: "src/not-in-diff.ts" }),
   ];
-  let llmCalled = 0;
+  let requests = 0;
   const deps = {
     log: () => {},
     errlog: () => {},
@@ -239,37 +219,112 @@ test("defaultValidateFindings rejects findings whose path is not in the diff wit
       }
       return { stdout: "src/in-diff.ts\nsrc/other.ts\n" };
     },
-    callOpenRouter: async () => {
-      llmCalled += 1;
-      return {
-        text: JSON.stringify({ verdicts: [{ id: "A", verdict: "confirmed", reason: "ok" }] }),
-      };
+    decide: async () => {
+      requests += 1;
+      return answered([{}]);
     },
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
-  assert.equal(llmCalled, 1, "only the surviving finding goes to the LLM");
+  assert.equal(requests, 1, "only the surviving finding is asked about");
   const b = verdicts.find((v) => v.id === "B");
   assert.equal(b?.verdict, "rejected");
   assert.match(b?.reason ?? "", /path not in diff/);
   const a = verdicts.find((v) => v.id === "A");
   assert.equal(a?.verdict, "confirmed");
+  // The path-not-in-diff finding is rejected before the request,
+  // so it never occupies a question id.
+  assert.equal(verdicts.length, 2);
 });
 
-test("defaultValidateFindings defaults skipped ids to confirmed", async () => {
-  const findings = [finding({ id: "A" }), finding({ id: "B" })];
+test("defaultValidateFindings maps each verdict answer onto its finding, one to one", async () => {
+  const findings = [
+    finding({ id: "A" }),
+    finding({ id: "B", severity: "blocking" }),
+    finding({ id: "C" }),
+  ];
   const deps = {
     log: () => {},
     errlog: () => {},
-    callOpenRouter: async () => ({
-      text: JSON.stringify({
-        verdicts: [{ id: "A", verdict: "rejected", reason: "hallucination" }],
-      }),
-    }),
+    decide: async () =>
+      answered([
+        { verdict: "rejected" },
+        { verdict: "revised", severity: "blocking" },
+        { verdict: "confirmed" },
+      ]),
   };
   const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
-  const b = verdicts.find((v) => v.id === "B");
-  assert.equal(b?.verdict, "confirmed");
-  assert.equal(b?.reason, VALIDATOR_FALLBACK_REASON);
+  assert.equal(verdicts.length, 3);
+  const byId = new Map(verdicts.map((v) => [v.id, v]));
+  assert.equal(byId.get("A")?.verdict, "rejected");
+  assert.equal(byId.get("B")?.verdict, "revised");
+  assert.equal(byId.get("B")?.severity, "blocking");
+  assert.equal(byId.get("C")?.verdict, "confirmed");
+  // No finding carries a severity the decision did not return:
+  // only the `revised` one.
+  assert.equal(byId.get("A")?.severity, undefined);
+  assert.equal(byId.get("C")?.severity, undefined);
+  // The prose reason became numeric calibration.
+  for (const id of ["A", "B", "C"]) {
+    const reason = byId.get(id)?.reason ?? "";
+    assert.ok(reason.length > 0, `${id} must carry a reason`);
+    assert.match(reason, /p\(alternative\)=/);
+    assert.match(reason, /conf=/);
+  }
+});
+
+test("a finding whose evidence noul is under threshold stays confirmed", async () => {
+  // "No signal" is not evidence the finding is bad. The finding
+  // is kept (fail-forward) but the low probability is logged, so
+  // the distribution stays measurable — this is what the
+  // 2026-09-09 rubber-stamp run could not report.
+  const logs: string[] = [];
+  const findings = [finding({ id: "A" })];
+  const deps = {
+    log: (_stage: string, msg: string) => logs.push(msg),
+    errlog: () => {},
+    decide: async () => answered([{ verdict: "rejected", evidence: 0.2 }]),
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  assert.equal(verdicts[0].verdict, "confirmed");
+  assert.equal(verdicts[0].reason, VALIDATOR_FALLBACK_REASON);
+  assert.ok(logs.some((m) => m.includes("not grounded")));
+});
+
+test("the 40-finding cap truncates; the 41st finding never gets a question", async () => {
+  let asked = 0;
+  const findings = Array.from({ length: 45 }, (_, i) =>
+    finding({ id: `F-${i}` }),
+  );
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decide: async (req: { questions: Record<string, unknown> }) => {
+      asked = Object.keys(req.questions).length;
+      return answered(Array.from({ length: 40 }, () => ({})));
+    },
+  };
+  const verdicts = await defaultValidateFindings(findings, baseCtx(), deps);
+  // 40 findings × 3 questions.
+  assert.equal(asked, 120);
+  assert.equal(verdicts.length, 45, "every finding still gets a verdict");
+  for (const v of verdicts.slice(40)) {
+    assert.equal(v.verdict, "confirmed");
+    assert.equal(v.reason, VALIDATOR_FALLBACK_REASON);
+  }
+});
+
+test("a served validator pass records one decisions:verdict lens row", async () => {
+  const rows: import("../types.ts").LensTelemetry[] = [];
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    decideLensTelemetry: rows,
+    decide: async () => answered([{}], { input_tokens: 900, output_tokens: 20, cost: 0.0004 }),
+  };
+  await defaultValidateFindings([finding()], baseCtx(), deps);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.lens, "decisions:verdict");
+  assert.equal(rows[0]!.costUsd, 0.0004);
 });
 
 test("defaultValidateFindings returns [] for an empty findings list", async () => {
@@ -279,16 +334,29 @@ test("defaultValidateFindings returns [] for an empty findings list", async () =
 
 // --- BOOP-316: validator evidence feed + rationale recording -------------
 
-test("buildValidatePrompt appends expert stream digests when evidence is given", () => {
-  const prompt = buildValidatePrompt([finding()], {
-    "error-handling": "# error-handling — stream summary\n\n### `go test` — 401ms",
-  });
-  assert.match(prompt, /Expert verification evidence/);
-  assert.match(prompt, /### error-handling/);
-  assert.match(prompt, /`go test` — 401ms/);
-  // No evidence → the section is omitted entirely (pre-BOOP-316 shape).
-  const bare = buildValidatePrompt([finding()]);
-  assert.equal(bare.includes("Expert verification evidence"), false);
+test("expert stream digests ride the decision state as structured evidence", async () => {
+  // BOOP-316's evidence feed, now a field on the state object
+  // rather than a markdown section. The `e_<i>` question is what
+  // reads it.
+  let state: { evidence?: Record<string, string>; findings?: unknown[] } = {};
+  const deps = {
+    log: () => {},
+    errlog: () => {},
+    streamsDir: "/streams",
+    runId: "run-1",
+    fs: {
+      readFile: async (p: string) => {
+        assert.match(String(p), /error-handling\.summary\.md$/);
+        return "# error-handling — stream summary\n\n### `go test` — 401ms";
+      },
+    },
+    decide: async (req: { state: unknown }) => {
+      state = req.state as typeof state;
+      return answered([{}]);
+    },
+  };
+  await defaultValidateFindings([finding()], baseCtx(), deps);
+  assert.ok(state.evidence?.["error-handling"]?.includes("`go test` — 401ms"));
 });
 
 test("applyVerdicts records validatorReason on confirmed findings, never the fallback", () => {
@@ -315,17 +383,16 @@ test("applyVerdicts stamps validatorReason on revised findings alongside the bod
   assert.match(out.kept[0]?.body || "", /severity revised by challenge pass/);
 });
 
-test("defaultValidateFindings includes expert digests from deps.streamsDir in the challenge prompt", async () => {
+test("expert digests reach the decision state from deps.streamsDir", async () => {
   // Wire the streams dep the same way the runtime does (BOOP-315)
-  // and capture the prompt the fake callModel receives.
-  const prompts: string[] = [];
+  // and capture the structured state the request carries.
+  let state: { evidence?: Record<string, string> } = {};
   const deps = {
-    env: { OPENROUTER_API_KEY: "k" } as { OPENROUTER_API_KEY: string },
     log: () => {},
     errlog: () => {},
-    callOpenRouter: async (prompt: string) => {
-      prompts.push(prompt);
-      return { text: JSON.stringify({ verdicts: [] }), usage: {}, model: "m", durationMs: 1, stepCount: 1 };
+    decide: async (req: { state: unknown }) => {
+      state = req.state as typeof state;
+      return answered([{}]);
     },
     streamsDir: "/tmp/boop-streams-test",
     runId: "run-1",
@@ -338,27 +405,24 @@ test("defaultValidateFindings includes expert digests from deps.streamsDir in th
       },
     },
   };
-  await defaultValidateFindings([finding()], { openrouterModel: "m" } as never, deps as never);
-  assert.equal(prompts.length, 1);
-  assert.match(prompts[0], /Expert verification evidence/);
-  assert.match(prompts[0], /go test \.\/\.\.\./);
+  await defaultValidateFindings([finding()], baseCtx(), deps);
+  assert.match(state.evidence?.["error-handling"] ?? "", /go test \.\/\.\.\./);
 });
 
-test("defaultValidateFindings skips the evidence section silently when digests are missing", async () => {
-  const prompts: string[] = [];
+test("missing digests leave the evidence map empty without failing", async () => {
+  let state: { evidence?: Record<string, string> } = {};
   const deps = {
-    env: { OPENROUTER_API_KEY: "k" } as { OPENROUTER_API_KEY: string },
     log: () => {},
     errlog: () => {},
-    callOpenRouter: async (prompt: string) => {
-      prompts.push(prompt);
-      return { text: JSON.stringify({ verdicts: [] }), usage: {}, model: "m", durationMs: 1, stepCount: 1 };
+    decide: async (req: { state: unknown }) => {
+      state = req.state as typeof state;
+      return answered([{}]);
     },
     streamsDir: "/tmp/boop-streams-test",
     runId: "run-1",
     fs: { readFile: async () => { throw new Error("ENOENT"); } },
   };
-  await defaultValidateFindings([finding()], { openrouterModel: "m" } as never, deps as never);
-  assert.equal(prompts.length, 1);
-  assert.equal(prompts[0].includes("Expert verification evidence"), false);
+  const verdicts = await defaultValidateFindings([finding()], baseCtx(), deps);
+  assert.deepEqual(state.evidence, {});
+  assert.equal(verdicts[0].verdict, "confirmed");
 });

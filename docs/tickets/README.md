@@ -277,6 +277,16 @@ later tickets depend on earlier ones.
   narrator reconcile-don't-re-run guidance, validator evidence
   feed + per-verdict `validatorReason`, small-drift polisher
   budget (316).
+- **Landed:** BOOP-341..340. Decisions API (Jev) wave: a typed
+  decision client (`lib/decisions/`) replacing
+  prompt-and-parse at the classifier and the validator, plus four
+  backstops for decisions already smuggled through prose and six
+  new decisions that ship dark. No new secret and no manifest
+  change — same OpenRouter account and key, and `openrouter.ai`
+  was already in the runner egress allowlist. See
+  [runner.md](../runner.md#decisions-api-jev) for the wire shapes,
+  the two `noul`-has-no-confidence gotchas, the breaker, and the
+  threshold table.
 
 ## Stack order
 
@@ -376,6 +386,11 @@ BOOP-336  receiver: one static tenant callback, slug carried in a cookie
 BOOP-337  receiver: admin login over the GitHub OAuth flow
 BOOP-338  docs: retire the OIDC + platform_admins seeding story
 BOOP-339  ci: mirror the Docker Hub base images to ghcr (429 rate limit)
+BOOP-341  runner: Decisions API (Jev) client — typed choice/noul/score, breaker, policy table, per-decision lens telemetry. Lands inert.
+BOOP-342  runner: classify via the Decisions API — drops parseClassifyReply + both fuzzy matchers
+BOOP-343  runner: validator verdicts via the Decisions API — one typed question per finding, prose reasons become probabilities
+BOOP-344  runner: typed decisions behind prose stages — narrator confidence, severity backstop, unparsed-finding catch, kill-filter borderline
+BOOP-345  runner: six new decisions (complexity→tier, bot-bump gate, secret guardrail, STE meaning drift, prior-findings credit, summary attribution), all default-off
 ```
 
 BOOP-305 covers runner LLM-call retries — classifier
