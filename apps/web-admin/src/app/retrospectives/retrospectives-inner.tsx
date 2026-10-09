@@ -15,7 +15,7 @@
 import { useMemo, useState } from "react";
 import type { components } from "@boop/api-client";
 import { DataTable, Surface, SurfaceHeaderTitle } from "@boop/ui";
-import { useAdminApi } from "../../lib/admin-api-client";
+import { AdminApiProvider, useAdminApi } from "../../lib/admin-api-client";
 import { useApiData } from "../../lib/use-api-data";
 
 type RetroListResponse = components["schemas"]["AdminRetrospectivesResponse"];
@@ -363,5 +363,14 @@ function chipStyle(active: boolean): React.CSSProperties {
 }
 
 export function RetrospectivesPage() {
-  return <RetroInner />;
+  // BOOP-354: AdminApiProvider must be mounted by the page component.
+  // RetroInner calls useAdminApi(), which throws by design when it is not
+  // inside the provider — the same wiring settings/feature-flags uses. Next
+  // prerenders /retrospectives at build time, so a missing provider fails
+  // the static export rather than rendering.
+  return (
+    <AdminApiProvider>
+      <RetroInner />
+    </AdminApiProvider>
+  );
 }
