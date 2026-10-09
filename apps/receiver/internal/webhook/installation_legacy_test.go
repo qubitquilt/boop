@@ -421,17 +421,28 @@ func TestComposition_InstallWebhookToTenantLogin(t *testing.T) {
 	if q.Get("client_id") != "Iv23li-platform-client" {
 		t.Errorf("authorize client_id = %q, want the stamped platform value", q.Get("client_id"))
 	}
-	if got := q.Get("redirect_uri"); got != "http://boop.local/auth/tenant/acme/callback" {
+	// BOOP-336: the callback path is the static /auth/callback;
+	// the slug rides a cookie instead.
+	if got := q.Get("redirect_uri"); got != "http://boop.local/auth/callback" {
 		t.Errorf("redirect_uri = %q, want the request-host derivation", got)
 	}
-	var statePresent bool
+	var statePresent, tenantPresent bool
 	for _, c := range login.Result().Cookies() {
-		if c.Name == "boop_oauth_state" && c.Value != "" {
+		if c.Value == "" {
+			continue
+		}
+		switch c.Name {
+		case "boop_oauth_state":
 			statePresent = true
+		case "boop_oauth_tenant":
+			tenantPresent = c.Value == "acme"
 		}
 	}
 	if !statePresent {
 		t.Error("boop_oauth_state cookie missing on the composed login")
+	}
+	if !tenantPresent {
+		t.Error("boop_oauth_tenant cookie missing or wrong on the composed login")
 	}
 }
 

@@ -30,9 +30,19 @@ import (
 // write claims into a context.
 type claimsContextKey struct{}
 
-// withClaims attaches verified claims to ctx.
-func withClaims(ctx context.Context, claims SessionClaims) context.Context {
-	return context.WithValue(ctx, claimsContextKey{}, claims)
+// surfaceContextKey is the unexported context key recording
+// WHICH cookie the verified claims came from. Separate from
+// the claims themselves because the claims cannot carry it:
+// both surfaces mint a GitHub user id as the subject
+// (BOOP-337), so the subject's shape says nothing about the
+// surface. Audit attribution needs the real answer.
+type surfaceContextKey struct{}
+
+// withClaims attaches verified claims to ctx, along with the
+// surface the session was verified on.
+func withClaims(ctx context.Context, claims SessionClaims, adminSurface bool) context.Context {
+	ctx = context.WithValue(ctx, claimsContextKey{}, claims)
+	return context.WithValue(ctx, surfaceContextKey{}, adminSurface)
 }
 
 // ClaimsFromContext returns the verified session claims a
@@ -43,6 +53,18 @@ func withClaims(ctx context.Context, claims SessionClaims) context.Context {
 func ClaimsFromContext(ctx context.Context) (SessionClaims, bool) {
 	claims, ok := ctx.Value(claimsContextKey{}).(SessionClaims)
 	return claims, ok
+}
+
+// AdminSurfaceFromContext reports whether the verified claims
+// on ctx came from the boop_admin_session cookie rather than
+// the tenant boop_session cookie. The two surfaces share the
+// subject shape (the GitHub user id) but authorize
+// independently, and the audit log keeps them apart by
+// actor prefix. Absent context value (a handler wired without
+// RequireSession) reads as the tenant surface.
+func AdminSurfaceFromContext(ctx context.Context) bool {
+	admin, _ := ctx.Value(surfaceContextKey{}).(bool)
+	return admin
 }
 
 // RequireSession wraps next with the session check. On
@@ -86,7 +108,7 @@ func (h *Handler) RequireSession(next http.HandlerFunc) http.HandlerFunc {
 				h.cfg.Sessions.SetCookie(w, tok)
 			}
 		}
-		next(w, r.WithContext(withClaims(r.Context(), claims)))
+		next(w, r.WithContext(withClaims(r.Context(), claims, viaAdmin)))
 	}
 }
 

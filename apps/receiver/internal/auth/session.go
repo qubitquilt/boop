@@ -3,8 +3,9 @@
 //
 //   - the GitHub OAuth user flow (oauth.go): a tenant member
 //     signs in via the per-tenant App's client_id and lands
-//     back on /auth/tenant/<slug>/callback with an access
-//     token the receiver exchanges for a user profile;
+//     back on the static /auth/callback with an access token
+//     the receiver exchanges for a user profile (the same
+//     flow also backs platform-admin sign-in, admin.go);
 //   - the session JWT (session.go): a 24-hour HS256 token
 //     signed with BOOP_SESSION_JWT_SECRET, minted by this
 //     package and by the BOOP-241 install handler (the

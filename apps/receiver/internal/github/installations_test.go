@@ -11,12 +11,12 @@ import (
 	"time"
 )
 
-// withInstallationsServer swaps the package-level
-// installationsListURL to point at a httptest.Server that
-// returns the given bodies, paginated via the Link header. The
-// URL swap is restored on test cleanup so the test cannot leak
-// state into another test.
-func withInstallationsServer(t *testing.T, pages []string, links []string) string {
+// withInstallationsServer returns Endpoints for a httptest.Server
+// that serves the given bodies, paginated via the Link header.
+// The endpoint is handed to the Manager at construction rather
+// than swapped into a package-level URL, so nothing leaks between
+// tests.
+func withInstallationsServer(t *testing.T, pages []string, links []string) Endpoints {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The first query param `page` selects which fixture to
@@ -36,7 +36,7 @@ func withInstallationsServer(t *testing.T, pages []string, links []string) strin
 		_, _ = w.Write([]byte(pages[idx-1]))
 	}))
 	t.Cleanup(srv.Close)
-	return srv.URL + "/app/installations"
+	return endpointsFor(t, srv.URL)
 }
 
 func TestListInstallations_SinglePage(t *testing.T) {
@@ -44,12 +44,7 @@ func TestListInstallations_SinglePage(t *testing.T) {
 		{"id": 1, "account": {"login": "alice", "type": "User"}, "repository_selection": "all", "created_at": "2026-01-15T00:00:00Z"},
 		{"id": 2, "account": {"login": "org-b", "type": "Organization"}, "repository_selection": "selected", "created_at": "2026-02-20T00:00:00Z"}
 	]`
-	url := withInstallationsServer(t, []string{page}, nil)
-	old := installationsListURL
-	installationsListURL = url
-	t.Cleanup(func() { installationsListURL = old })
-
-	m := newTestManager(t)
+	m := newTestManagerAt(t, withInstallationsServer(t, []string{page}, nil))
 	got, err := m.ListInstallations(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -75,15 +70,10 @@ func TestListInstallations_Pagination(t *testing.T) {
 	page1 := `[{"id": 1, "account": {"login": "a", "type": "User"}, "repository_selection": "all"}]`
 	page2 := `[{"id": 2, "account": {"login": "b", "type": "User"}, "repository_selection": "all"}]`
 	// Page 1 has a `next` link; page 2 has no Link header (end).
-	url := withInstallationsServer(t,
+	m := newTestManagerAt(t, withInstallationsServer(t,
 		[]string{page1, page2},
 		[]string{`<https://example.com/?page=2>; rel="next"`},
-	)
-	old := installationsListURL
-	installationsListURL = url
-	t.Cleanup(func() { installationsListURL = old })
-
-	m := newTestManager(t)
+	))
 	got, err := m.ListInstallations(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -102,12 +92,7 @@ func TestListInstallations_Cache(t *testing.T) {
 		_, _ = w.Write([]byte(page))
 	}))
 	t.Cleanup(srv.Close)
-	url := srv.URL + "/app/installations"
-	old := installationsListURL
-	installationsListURL = url
-	t.Cleanup(func() { installationsListURL = old })
-
-	m := newTestManager(t)
+	m := newTestManagerAt(t, endpointsFor(t, srv.URL))
 	if _, err := m.ListInstallations(context.Background()); err != nil {
 		t.Fatalf("first: %v", err)
 	}
@@ -124,12 +109,7 @@ func TestListInstallations_APIError(t *testing.T) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	t.Cleanup(srv.Close)
-	url := srv.URL + "/app/installations"
-	old := installationsListURL
-	installationsListURL = url
-	t.Cleanup(func() { installationsListURL = old })
-
-	m := newTestManager(t)
+	m := newTestManagerAt(t, endpointsFor(t, srv.URL))
 	_, err := m.ListInstallations(context.Background())
 	if err == nil {
 		t.Fatal("expected error on 500")
