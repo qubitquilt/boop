@@ -1,4 +1,4 @@
-"use client";
+"use client"; // exists because DataTable is a client component (RSC cannot pass render/value/rowKey functions)
 
 import {
   DataTable,
