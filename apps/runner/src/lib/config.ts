@@ -119,6 +119,13 @@ export const REVIEW_SKILLS_DIR = "review" as const;
 // context.
 export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
 
+// BOOP-340: the retrospective rubric. Loaded the same way — read from the
+// runner-config ConfigMap mount (BOOP-349 wires the mount) — and used as the
+// system prompt for all three retro passes. Not a review skill and not
+// dispatchable, exactly like the polisher: it must not reach
+// skill_index.gen.ts or the 28-skill catalog.
+export const RETRO_RUBRIC_FILE = "agents/retro.md" as const;
+
 // Defaults for the STE polish loop. The runner exposes both knobs as
 // env vars so an operator can tighten or relax the polisher without a
 // code change. Tests override via the Ctx fields on Deps / loadConfig.
