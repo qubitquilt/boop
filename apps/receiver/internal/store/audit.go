@@ -139,12 +139,14 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 // page renders this directly.
 //
 // The scoping predicate is "actor matches a tenant
-// member." Every audit row stamped through the
-// RequireSession middleware carries `github:<user_id>`
-// as its actor (tenant_config.go:sessionActor), and the
-// IN-list over the tenant's member user ids is the
-// canonical filter. A tenant with no members returns an
-// empty page (the 1=0 conds short-circuits the query).
+// member." Every tenant-surface audit row stamped through the
+// RequireSession middleware carries `github:<user_id>` as its
+// actor (tenant_config.go:sessionActor), and the IN-list over
+// the tenant's member user ids is the canonical filter. Admin
+// rows carry `admin:<user_id>` and are deliberately NOT in the
+// list — they surface through ListAuditEventsForTenantAdmin
+// instead. A tenant with no members returns an empty page (the
+// 1=0 conds short-circuits the query).
 //
 // The target-side scoping (target_id is a row the tenant
 // owns) is intentionally out of scope: a single-table
@@ -166,7 +168,7 @@ func (s *Store) ListAuditEventsForTenant(ctx context.Context, tenantID string, f
 // ListAuditEventsForTenantAdmin is the BOOP-286 admin-mirror
 // read: the same query, widened to also include events
 // TARGETING the tenant regardless of actor — the admin
-// surface's config overrides (actor oidc:…) and pause /
+// surface's config overrides (actor admin:…) and pause /
 // offboard rows are about the tenant but not BY a member, and
 // the tenant-detail audit tab must see them.
 func (s *Store) ListAuditEventsForTenantAdmin(ctx context.Context, tenantID string, f ListAuditEventsFilter, cursor string, limit int) ([]AuditEvent, string, error) {

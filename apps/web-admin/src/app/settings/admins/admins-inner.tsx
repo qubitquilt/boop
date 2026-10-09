@@ -12,6 +12,13 @@ type AdminAdminsResponse = components["schemas"]["AdminAdminsResponse"];
 // platform_admins table's managed surface (D2). The env
 // list (BOOP_PLATFORM_ADMIN_IDS) stays the tenant-claim
 // bootstrap; precedence is documented in docs/secrets.md.
+//
+// BOOP-337 moved sign-in to GitHub, where ownership of the
+// qubitquilt org is the admission rule. This table is no
+// longer read at login: a row here is a managed list entry,
+// and granting admin means making someone an org owner on
+// GitHub. Whether the table is kept or dropped is tracked
+// separately — see docs/secrets.md.
 
 type PlatformAdmin = {
   oidc_sub: string;
@@ -44,7 +51,10 @@ function AdminsInner() {
       setSub("");
       setEmail("");
       setName("");
-      setToast("Admin granted.");
+      // "Granted" would overstate it: a row here is a list
+      // entry, not an access grant (BOOP-337). Sign-in access
+      // comes from GitHub org ownership.
+      setToast("List entry added. Sign-in access still needs org ownership on GitHub.");
       admins.reload();
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : String(ex));
@@ -57,7 +67,7 @@ function AdminsInner() {
     setErr(null);
     try {
       await api.del(`/api/admin/settings/admins/${encodeURIComponent(target)}`);
-      setToast("Admin revoked.");
+      setToast("List entry removed. Revoke real access by removing org ownership on GitHub.");
       admins.reload();
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : String(ex));
@@ -69,8 +79,8 @@ function AdminsInner() {
       <Surface
         header={
           <SurfaceHeaderTitle
-            title="Current admins"
-            subtitle="The platform_admins table"
+            title="Admin list"
+            subtitle="Not used for sign-in — GitHub org ownership decides access"
           />
         }
       >
@@ -86,7 +96,7 @@ function AdminsInner() {
                     color: "var(--boop-fg-soft)",
                   }}
                 >
-                  {a.oidc_sub || "(email seed — adopts on first login)"}
+                  {a.oidc_sub || "(keyed on email)"}
                 </code>
               ),
             },
@@ -114,15 +124,15 @@ function AdminsInner() {
           ]}
           rows={admins.data?.admins ?? []}
           rowKey={(a) => a.oidc_sub}
-          emptyLabel="No platform admins — seed the first row or grant one below."
+          emptyLabel="No rows. Sign-in access comes from GitHub org ownership, so this list can stay empty."
           csvFilename="platform-admins.csv"
         />
       </Surface>
       <Surface
         header={
           <SurfaceHeaderTitle
-            title="Grant admin"
-            subtitle="Add a row to the platform_admins table"
+            title="Add a list entry"
+            subtitle="Does not grant sign-in access — make them an org owner on GitHub for that"
           />
         }
       >
@@ -148,12 +158,12 @@ function AdminsInner() {
                 letterSpacing: "0.06em",
               }}
             >
-              Subject (optional — seeds by email when empty)
+              Subject (optional — keyed on email when empty)
             </span>
             <Input
               value={sub}
               onChange={(e) => setSub(e.target.value)}
-              placeholder="oidc subject claim"
+              placeholder="GitHub user id"
             />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>

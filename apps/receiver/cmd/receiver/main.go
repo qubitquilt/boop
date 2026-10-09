@@ -261,17 +261,18 @@ func main() {
 	}
 	cfg.Sessions = sessions
 
-	// BOOP-279a: the platform-admin SSO layer. The admin
-	// session secret is its own HS256 key (BOOP_ADMIN_SESSION_JWT_SECRET)
-	// so a tenant-session rotation never touches admin
-	// sessions and vice versa. The session manager exists
-	// whenever the secret is set — the RequireSession fallback
-	// (the admin UI's data path) needs only the signer — while
-	// the OIDC login route additionally needs the issuer.
-	// An issuer without a signing secret is a boot error; the
-	// reverse (secret without issuer) disables just the login
-	// route, which 503s.
-	adminOIDCIssuer := os.Getenv("BOOP_ADMIN_OIDC_ISSUER")
+	// BOOP-337: the platform-admin sign-in layer. The admin
+	// session secret is its own HS256 key
+	// (BOOP_ADMIN_SESSION_JWT_SECRET) so a tenant-session
+	// rotation never touches admin sessions and vice versa.
+	// The session manager exists whenever the secret is set —
+	// the RequireSession fallback (the admin UI's data path)
+	// needs only the signer — while the LOGIN route also needs
+	// the BoopPr App's GitHub OAuth credentials, which the
+	// free-signup install flow already reads
+	// (BOOP_PLATFORM_OAUTH_CLIENT_ID / _SECRET). Missing
+	// credentials disable just the login route, which 503s;
+	// the rest of the receiver boots.
 	var adminSessions *auth.SessionManager
 	if adminSecret := os.Getenv("BOOP_ADMIN_SESSION_JWT_SECRET"); adminSecret != "" {
 		adminSessions, err = auth.NewSessionManager(adminSecret)
@@ -279,16 +280,13 @@ func main() {
 			logger.Error("init admin session manager", "err", err)
 			os.Exit(1)
 		}
-		if adminOIDCIssuer != "" {
-			logger.Info("admin SSO enabled", "issuer", adminOIDCIssuer, "client_id_set", os.Getenv("BOOP_ADMIN_OIDC_CLIENT_ID") != "")
+		if cfg.PlatformOAuthClientID != "" && cfg.PlatformOAuthClientSecret != "" {
+			logger.Info("admin login enabled", "org", "qubitquilt", "client_id_set", true)
 		} else {
-			logger.Info("admin session gate enabled; admin SSO login disabled (BOOP_ADMIN_OIDC_ISSUER unset, BOOP-279a)")
+			logger.Info("admin session gate enabled; admin login disabled (BOOP_PLATFORM_OAUTH_CLIENT_ID/_SECRET unset, BOOP-337)")
 		}
-	} else if adminOIDCIssuer != "" {
-		logger.Error("BOOP_ADMIN_SESSION_JWT_SECRET is required when BOOP_ADMIN_OIDC_ISSUER is set (BOOP-279a)")
-		os.Exit(1)
 	} else {
-		logger.Info("admin SSO disabled (BOOP_ADMIN_SESSION_JWT_SECRET unset, BOOP-279a)")
+		logger.Info("admin SSO disabled (BOOP_ADMIN_SESSION_JWT_SECRET unset, BOOP-337)")
 	}
 
 	// BOOP-212: KMS provider. The webhook handler refuses
@@ -308,9 +306,26 @@ func main() {
 		logger.Info("legacy webhook secret fallback disabled (BOOP_KEEP_LEGACY_WEBHOOK_SECRET!=1); webhooks for unknown tenants will be rejected")
 	}
 
+	// Where GitHub traffic goes. Resolved once, here, and threaded
+	// through both collaborators below — the App client and the
+	// OAuth flow. Unset means real GitHub, so production behavior
+	// is unchanged; the variable exists so a local dev loop or a
+	// future fake host can be pointed at without a rebuild.
+	githubEndpoints, err := boopgithub.FromBase(os.Getenv("BOOP_GITHUB_BASE_URL"))
+	if err != nil {
+		// Not a boot failure: webhooks must keep flowing on the
+		// real GitHub even when an operator mistyped the var.
+		logger.Warn("BOOP_GITHUB_BASE_URL is invalid; falling back to real GitHub", "err", err)
+		githubEndpoints = boopgithub.RealGitHub()
+	}
+	if base := githubEndpoints.Base; base != boopgithub.RealGitHub().Base {
+		logger.Warn("github base overridden", "base", base)
+	}
+
 	mgr := boopgithub.NewManager(boopgithub.AppConfig{
 		AppID:      appID,
 		PrivateKey: privKey,
+		Endpoints:  githubEndpoints,
 	})
 
 	h, err := webhook.NewHandler(cfg, mgr, logger)
@@ -432,32 +447,37 @@ func main() {
 	// the tenant + admin API surfaces (BOOP-251+) wrap
 	// their handlers in.
 	authHandler, err := auth.NewHandler(auth.Config{
-		Sessions:      sessions,
-		Store:         h.Store(),
-		KMS:           kmsProvider,
-		PublicBaseURL: os.Getenv("PUBLIC_API_URL"),
-		// BOOP-279a: the platform-admin SSO flow + its
-		// session manager. All four values may be empty —
-		// the admin surface then 503s instead of booting
-		// hot.
-		AdminSessions:         adminSessions,
-		AdminOIDCIssuer:       adminOIDCIssuer,
-		AdminOIDCClientID:     os.Getenv("BOOP_ADMIN_OIDC_CLIENT_ID"),
-		AdminOIDCClientSecret: os.Getenv("BOOP_ADMIN_OIDC_CLIENT_SECRET"),
-		AdminUIURL:            os.Getenv("BOOP_ADMIN_UI_URL"),
+		Sessions:        sessions,
+		Store:           h.Store(),
+		KMS:             kmsProvider,
+		PublicBaseURL:   os.Getenv("PUBLIC_API_URL"),
+		GitHubEndpoints: githubEndpoints,
+		// BOOP-337: the admin flow runs on the same GitHub
+		// App OAuth surface the tenant flow uses, so the
+		// credentials are the platform pair already read
+		// above. All three values may be empty — the admin
+		// login routes then 503 instead of booting hot.
+		AdminSessions:           adminSessions,
+		AdminGitHubClientID:     cfg.PlatformOAuthClientID,
+		AdminGitHubClientSecret: cfg.PlatformOAuthClientSecret,
+		AdminUIURL:              os.Getenv("BOOP_ADMIN_UI_URL"),
 	}, logger)
 	if err != nil {
 		logger.Error("init auth handler", "err", err)
 		os.Exit(1)
 	}
 	mux.HandleFunc("GET /auth/tenant/{slug}/login", authHandler.Login)
-	mux.HandleFunc("GET /auth/tenant/{slug}/callback", authHandler.Callback)
+	// BOOP-336: one static callback for every tenant. The
+	// slug rides the boop_oauth_tenant cookie Login seeded,
+	// so a tenant onboarded later signs in with no new GitHub
+	// App callback registration.
+	mux.HandleFunc("GET /auth/callback", authHandler.Callback)
 	mux.HandleFunc("POST /auth/tenant/{slug}/cli-callback", authHandler.CLICallback)
 	mux.HandleFunc("POST /auth/tenant/{slug}/refresh", authHandler.RequireSession(authHandler.Refresh))
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
-	// BOOP-279a: the admin SSO flow. The login + callback
+	// BOOP-337: the admin sign-in flow. The login + callback
 	// paths are the ones the admin UI's /login button and
-	// the IdP both hit (through the web app's same-origin
+	// GitHub both hit (through the web app's same-origin
 	// proxy); the logout is the admin nav's POST target.
 	mux.HandleFunc("GET /auth/admin/login", authHandler.AdminLogin)
 	mux.HandleFunc("GET /auth/admin/callback", authHandler.AdminCallback)

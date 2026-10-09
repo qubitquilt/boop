@@ -95,7 +95,7 @@ type Config struct {
 	// block then carries no run link at all).
 	PublicBaseURL string
 	// BOOP-241 / BOOP-250: the HS256 session-JWT
-	// signer shared with /auth/tenant/<slug>/callback.
+	// signer shared with /auth/callback.
 	// main.go builds one auth.SessionManager from
 	// BOOP_SESSION_JWT_SECRET and injects it here and
 	// into the auth routes; the receiver refuses to

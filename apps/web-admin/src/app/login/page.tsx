@@ -1,12 +1,17 @@
 import Link from "next/link";
 import { Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
 
-// BOOP-279: the admin SSO entry page. The receiver owns the
-// OIDC flow (D6 — no Next auth callback here): this button
-// hits /auth/admin/login through the same-origin proxy,
-// which seeds the state + nonce cookies and redirects to the
-// IdP. The ?return= path the middleware attached rides
+// BOOP-337: the admin sign-in entry page. The receiver owns
+// the GitHub OAuth flow (no Next auth callback here): this
+// button hits /auth/admin/login through the same-origin
+// proxy, which seeds the state cookie and redirects to
+// GitHub. The ?return= path the middleware attached rides
 // through so the admin lands where they started.
+//
+// Admission is GitHub org ownership, checked in the receiver's
+// callback — an account without the platform-admin role is
+// rejected by the sign-in flow itself, before this app renders
+// anything.
 
 export default async function LoginPage(
   props: {
@@ -87,7 +92,7 @@ export default async function LoginPage(
           header={
             <SurfaceHeaderTitle
               title="Sign in"
-              subtitle="SSO via your platform identity"
+              subtitle="GitHub org owners only"
             />
           }
           padding="var(--boop-spacing-xl)"
@@ -100,8 +105,9 @@ export default async function LoginPage(
               margin: 0,
             }}
           >
-            Use your platform identity to sign in. Accounts without the
-            platform-admin role are rejected by the sign-in flow itself.
+            Use your GitHub account to sign in. You need to own the
+            BoopPr organisation; anyone else is turned away by the
+            sign-in flow itself.
           </p>
           <div
             style={{
@@ -111,7 +117,7 @@ export default async function LoginPage(
             }}
           >
             <Link href={target} style={{ textDecoration: "none" }}>
-              <Button variant="primary">Sign in with SSO</Button>
+              <Button variant="primary">Sign in with GitHub</Button>
             </Link>
           </div>
         </Surface>
