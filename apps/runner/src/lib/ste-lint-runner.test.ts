@@ -588,6 +588,98 @@ test("runSteLint publishes the input review unchanged on full-budget abort, even
   assert.ok(result.review);
   assert.equal(result.review.summary, DIRTY_REVIEW.summary);
 });
+// --- BOOP-340 meaning drift at the call site -----------------------------
+//
+// `hasSameClaims` is unit-tested in decisions.new.test.ts. What
+// only this file can pin is what runSteLint DOES with each arm,
+// because the guard that consumes the verdict is here and nowhere
+// else. A negation restored at this guard — `if (!meaning)` — would
+// make every case below fail, which is the point.
+
+/** A polisher reply that fixes DIRTY_REVIEW's contraction. */
+const IMPROVING_REPLY =
+  "=== SUMMARY ===\n" +
+  "## Summary\n\n" +
+  "It is a small fix for the runner. The check passes and the " +
+  "test runner cleans up after itself when the run finishes.\n\n" +
+  "## Findings\n\n| ID | Tier | File | Summary |\n|----|------|------|---------|\n| B1 | Blocking | src/foo.ts:1 | off by one |\n" +
+  "=== INLINE COMMENTS ===\n" +
+  "src/foo.ts:1: Do not do this.\n" +
+  "=== CONFIDENCE ===\n" +
+  "high\n" +
+  "=== END ===";
+
+function meaningDeps(noul: number) {
+  return fakeDeps({
+    env: { OPENROUTER_API_KEY: "fake", BOOP_DECISION_STE_MEANING: "1" },
+    callOpenRouter: callOpenRouterReturning([IMPROVING_REPLY]),
+    decide: async () => ({
+      answers: { meaning: { type: "noul" as const, noul } },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+}
+
+test("runSteLint keeps the prior draft when the meaning check reports drift", async () => {
+  // The "drifted" arm must reach the guard. A rewrite that would
+  // otherwise reach the threshold is discarded because the model
+  // said it dropped a claim.
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, meaningDeps(0.1));
+  assert.equal(
+    result.review.summary,
+    DIRTY_REVIEW.summary,
+    "a drifting rewrite must not replace the prior draft",
+  );
+  assert.ok(result.finalDrift > 0, "the discarded rewrite must not lower the drift");
+});
+
+test("runSteLint accepts an improving rewrite when the meaning check confirms it", async () => {
+  // Counterpart: the same reply the drift case rejects, so a
+  // guard that always discarded would fail here.
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, meaningDeps(0.95));
+  assert.equal(result.finalDrift, 0);
+  assert.ok(result.review.summary.includes("It is a small fix"));
+});
+
+test("runSteLint accepts an improving rewrite when the meaning decision is off", async () => {
+  // The "unknown" arm. hasSameClaims returns it, and the guard
+  // compares against "drifted", so a decision that never ran
+  // cannot discard a draft the model said nothing about. Under
+  // `boolean | null` with `if (!verdict)` this case discarded.
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
+  const deps = fakeDeps({
+    // No BOOP_DECISION_STE_MEANING: the switch is off, so the
+    // decision issues no request and no verdict exists.
+    env: { OPENROUTER_API_KEY: "fake" },
+    callOpenRouter: callOpenRouterReturning([IMPROVING_REPLY]),
+    decide: async () => {
+      throw new Error("the meaning decision must not run when its switch is off");
+    },
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  assert.equal(result.finalDrift, 0);
+  assert.ok(result.review.summary.includes("It is a small fix"));
+});
+
+test("runSteLint accepts an improving rewrite when the meaning decision throws", async () => {
+  // The third no-answer path: an open breaker or a transport
+  // failure. Same contract as a disabled switch.
+  const ctx = fakeCtx({ steMaxDrift: 0, steMaxIterations: 3 });
+  const deps = fakeDeps({
+    env: { OPENROUTER_API_KEY: "fake", BOOP_DECISION_STE_MEANING: "1" },
+    callOpenRouter: callOpenRouterReturning([IMPROVING_REPLY]),
+    decide: async () => {
+      throw new Error("decisions: breaker open");
+    },
+  });
+  const result = await runSteLint(DIRTY_REVIEW, ctx, deps);
+  assert.equal(result.finalDrift, 0);
+  assert.ok(result.review.summary.includes("It is a small fix"));
+});
+
 test("runSteLint caps small-drift drafts at 2 iterations (BOOP-316)", async () => {
   // The 2026-09-09 higharc/canon#1 run: drift 2, 4 polisher calls
   // (one a 60s timeout), loop ended where it started. A draft

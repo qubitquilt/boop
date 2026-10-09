@@ -172,7 +172,7 @@ test("the unredacted text is logged but never forwarded to the dashboard", async
 
 // --- 4. STE meaning drift -------------------------------------------------
 
-test("meaning drift is off by default so the polisher loop is unchanged", async () => {
+test("meaning drift is off by default and issues no request", async () => {
   let called = 0;
   const deps = depsWith({
     decide: async () => {
@@ -185,7 +185,9 @@ test("meaning drift is off by default so the polisher loop is unchanged", async 
   assert.equal(out, "unknown");
 });
 
-test("a drifting rewrite returns 'drifted' so the caller keeps the prior draft", async () => {
+test("a below-threshold meaning check returns 'drifted'", async () => {
+  // What the caller does with this arm is pinned in
+  // ste-lint-runner.test.ts, which owns the guard.
   const deps = depsWith({
     env: { BOOP_DECISION_STE_MEANING: "1" },
     decide: async () => noulAnswer("meaning", 0.1),
@@ -193,7 +195,7 @@ test("a drifting rewrite returns 'drifted' so the caller keeps the prior draft",
   assert.equal(await hasSameClaims("a", "b", ctx(), deps), "drifted");
 });
 
-test("a faithful rewrite returns 'same'", async () => {
+test("a cleared meaning check returns 'same'", async () => {
   const deps = depsWith({
     env: { BOOP_DECISION_STE_MEANING: "1" },
     decide: async () => noulAnswer("meaning", 0.95),
@@ -201,16 +203,74 @@ test("a faithful rewrite returns 'same'", async () => {
   assert.equal(await hasSameClaims("a", "b", ctx(), deps), "same");
 });
 
-test("every arm is truthy, so `!verdict` cannot read 'unknown' as drift", async () => {
-  // The trap the union closes: with boolean | null, the natural
-  // `if (!verdict)` treats a disabled or failed decision as drift
-  // and discards a draft the model never said was wrong.
-  const deps = depsWith({
-    decide: async () => noulAnswer("meaning", 0.01),
-  });
-  const unknown = await hasSameClaims("a", "b", ctx(), deps);
-  assert.ok(unknown, `"${unknown}" must be truthy`);
-  assert.notEqual(unknown, "drifted");
+test("the disabled, throwing, and below-threshold paths all return 'unknown'", async () => {
+  // Three routes to the no-answer arm, asserted by value rather
+  // than by truthiness: `assert.ok("same")` also passes, so a
+  // truthy check pins nothing. The guard that consumes this arm
+  // is pinned in ste-lint-runner.test.ts, which is where the
+  // discard would actually happen.
+  const disabled = await hasSameClaims("a", "b", ctx(), depsWith({}));
+  assert.equal(disabled, "unknown", "switch off");
+
+  const throwing = await hasSameClaims(
+    "a",
+    "b",
+    ctx(),
+    depsWith({
+      env: { BOOP_DECISION_STE_MEANING: "1" },
+      decide: async () => {
+        throw new Error("decisions: breaker open");
+      },
+    }),
+  );
+  assert.equal(throwing, "unknown", "the call threw");
+
+  const wrongShape = await hasSameClaims(
+    "a",
+    "b",
+    ctx(),
+    depsWith({
+      env: { BOOP_DECISION_STE_MEANING: "1" },
+      decide: async () => ({
+        answers: { meaning: { type: "choice" as const, choice: "same" } },
+        model: "m",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    }),
+  );
+  assert.equal(wrongShape, "unknown", "an answer of the wrong primitive");
+});
+
+test("no arm of MeaningVerdict is falsy, so `!verdict` cannot read 'unknown' as drift", async () => {
+  // The property the union buys, asserted over all three arms and
+  // not just the one this setup reaches. A truthy check on a
+  // non-empty string cannot fail for "same" or "drifted", so the
+  // loop is the only way the name is true.
+  const arms = [
+    await hasSameClaims("a", "b", ctx(), depsWith({})),
+    await hasSameClaims(
+      "a",
+      "b",
+      ctx(),
+      depsWith({
+        env: { BOOP_DECISION_STE_MEANING: "1" },
+        decide: async () => noulAnswer("meaning", 0.95),
+      }),
+    ),
+    await hasSameClaims(
+      "a",
+      "b",
+      ctx(),
+      depsWith({
+        env: { BOOP_DECISION_STE_MEANING: "1" },
+        decide: async () => noulAnswer("meaning", 0.1),
+      }),
+    ),
+  ] as const;
+  assert.deepEqual(arms, ["unknown", "same", "drifted"]);
+  for (const arm of arms) {
+    assert.ok(arm, `"${arm}" must be truthy`);
+  }
 });
 
 // --- 5. prior-findings credit --------------------------------------------
@@ -370,6 +430,8 @@ test("with every switch unset, a run issues no BOOP-340 request", async () => {
 });
 
 test("a throwing decision degrades to today's behaviour rather than failing the run", async () => {
+  // Every BOOP-340 entry returns its pre-decision value on a throw:
+  // null, the input unchanged, or the "unknown" verdict.
   const deps = depsWith({
     env: {
       BOOP_DECISION_BOT_BUMP: "1",
