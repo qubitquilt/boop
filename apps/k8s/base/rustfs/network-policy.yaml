@@ -83,6 +83,23 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+    # The `artifacts.booppr.com` public read host (BOOP-220).
+    # The cloudflare-tunnel-ingress-controller proxies that host
+    # to the `rustfs-public` headless Service shim in dev-tools,
+    # but a headless Service backed by a manual EndpointSlice
+    # routes straight to the replica pods — the Service adds no
+    # hop. So RustFS sees the *tunnel controller's* source IP,
+    # not a dev-tools one, and the dev-tools rule above does not
+    # match. Without this the browser's presigned GET is REJECTed
+    # at the edge ("connection refused"), which reads like a
+    # broken presign rather than a missing netpol rule.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflare-tunnel-ingress-controller
+      ports:
+        - protocol: TCP
+          port: 9000
   egress:
     # Namespace-local only, on the S3 port: sibling replicas
     # hand off shards to each other, and the bootstrap Job /
