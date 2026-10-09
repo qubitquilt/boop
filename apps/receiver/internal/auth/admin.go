@@ -87,6 +87,19 @@ const adminOrg = "qubitquilt"
 // UI.
 const adminOrgRoleAdmin = "admin"
 
+// The admin flow's own paths. main.go registers these on the
+// mux, and adminRedirectURI builds the OAuth redirect_uri from
+// AdminCallbackPath — so the registration and the redirect_uri
+// read the same value and cannot drift. A literal in main.go
+// that disagreed with this constant would send GitHub to a path
+// the mux does not serve, and every admin sign-in would fail on
+// its last step; that is the bug AdminCallbackPath prevents.
+const (
+	AdminLoginPath    = "/auth/admin/login"
+	AdminCallbackPath = "/auth/admin/callback"
+	AdminLogoutPath   = "/auth/admin/logout"
+)
+
 // AdminLogin is GET /auth/admin/login. It seeds the state
 // cookie and redirects to GitHub's authorize endpoint with the
 // BoopPr App's client_id. An optional ?return=<path> rides
@@ -260,16 +273,30 @@ func (h *Handler) adminGitHubConfigured() bool {
 }
 
 // adminRedirectURI computes the OAuth redirect_uri for the
-// admin callback. It is derived from the ADMIN origin
-// (BOOP_ADMIN_UI_URL), never from PublicBaseURL: the admin
-// console runs on admin.booppr.com while PUBLIC_API_URL is
-// the tenant origin app.booppr.com, and the admin UI proxies
-// /auth/* to the receiver same-origin. Pointing the flow at
-// PublicBaseURL would send GitHub's callback to the wrong
-// host. The registered callback URL is
-// https://admin.booppr.com/auth/callback (BOOP-335).
+// admin callback. Two independent choices are baked in here,
+// and both are load-bearing.
+//
+// The ORIGIN comes from BOOP_ADMIN_UI_URL, never from
+// PublicBaseURL: the admin console runs on admin.booppr.com
+// while PUBLIC_API_URL is the tenant origin app.booppr.com.
+// The admin console proxies /auth/* to this receiver
+// same-origin, so the UI origin IS the host GitHub calls
+// back on.
+//
+// The PATH is /auth/admin/callback — the route main.go
+// registers for AdminCallback. It must not be the tenant
+// flow's /auth/callback: GitHub returns to the exact
+// redirect_uri it was given, so naming the tenant path would
+// deliver the admin callback to Callback, which reads
+// boop_oauth_state — a cookie this flow never sets — and
+// answers 400 "invalid state". Every admin sign-in would
+// fail on its last step. The two flows share a receiver and a
+// GitHub App, so they share nothing else.
+//
+// The registered callback URL is therefore
+// https://admin.booppr.com/auth/admin/callback (BOOP-335).
 func (h *Handler) adminRedirectURI(r *http.Request) string {
-	return requestOrigin(r, h.cfg.AdminUIURL) + "/auth/callback"
+	return requestOrigin(r, h.cfg.AdminUIURL) + AdminCallbackPath
 }
 
 // adminLandingPath resolves where a successful login lands.

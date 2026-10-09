@@ -83,7 +83,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Personas (BOOP-291) | POST | `/api/admin/personas/{id}/preview` | One model-produced finding under the proposed persona + addendum (BOOP-287f's preview pane). 10 calls/hour/admin; the platform key pays. |
 | Auth (BOOP-289) | POST | `/auth/tenant/{slug}/refresh` | Session-gated refresh for the CLI; answers the fresh JWT in the body. The path slug must match the session's tenant claim. |
 | Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
-| Auth (BOOP-337) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin sign-in over the same GitHub OAuth flow the tenant surface uses, with the platform App's credentials. The `redirect_uri` comes from `BOOP_ADMIN_UI_URL` (`admin.booppr.com/auth/callback`), **not** `PUBLIC_API_URL` — the admin console proxies `/auth/*` same-origin. The callback requires ownership of the `qubitquilt` org on the fresh access token, then issues the `boop_admin_session` cookie. No IdP, no `platform_admins` lookup; a signed-in non-owner gets a receiver-rendered 403 page and a GitHub lookup failure is a 502 (fails closed). |
+| Auth (BOOP-337) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin sign-in over the same GitHub OAuth flow the tenant surface uses, with the platform App's credentials. The `redirect_uri` comes from `BOOP_ADMIN_UI_URL` (`admin.booppr.com/auth/admin/callback`), **not** `PUBLIC_API_URL` — the admin console proxies `/auth/*` same-origin. The callback requires ownership of the `qubitquilt` org on the fresh access token, then issues the `boop_admin_session` cookie. No IdP, no `platform_admins` lookup; a signed-in non-owner gets a receiver-rendered 403 page and a GitHub lookup failure is a 502 (fails closed). |
 | Auth (BOOP-279) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
 | Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims (`/api/me`); live store memberships behind a 60s cache on `/api/me/tenants` (BOOP-328 landed — `RequireTenantRole` additionally re-resolves per route). |
 | Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
@@ -644,7 +644,7 @@ receiver-side 403 page, and a GitHub failure is a 502 rather than a
 pass, because an unknown answer must not open the console.
 
 The `redirect_uri` is derived from `BOOP_ADMIN_UI_URL`
-(`https://admin.booppr.com/auth/callback`), never `PUBLIC_API_URL` —
+(`https://admin.booppr.com/auth/admin/callback`), never `PUBLIC_API_URL` —
 that is the tenant origin (`app.booppr.com`) and would send GitHub's
 callback to the wrong host. The admin UI proxies `/auth/*` to the
 receiver same-origin, so the UI origin is the registered callback

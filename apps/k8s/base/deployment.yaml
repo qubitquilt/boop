@@ -251,14 +251,19 @@ spec:
                   optional: true
             # BOOP-337: the admin UI origin. Two things derive from
             # it — the post-login landing (<base>/tenants) and the
-            # admin OAuth redirect_uri (<base>/auth/callback). The
-            # admin console proxies /auth/* to the receiver
+            # admin OAuth redirect_uri (<base>/auth/admin/callback).
+            # The admin console proxies /auth/* to the receiver
             # same-origin, so the UI origin IS the callback origin
             # GitHub has registered. Must NOT be PUBLIC_API_URL
             # (that is the tenant origin, app.booppr.com): pointing
             # the admin flow there sends GitHub's callback to the
-            # wrong host. Empty falls back to the request's own host,
-            # which is correct behind the same-origin proxy.
+            # wrong host. The path is /auth/admin/callback, NOT the
+            # tenant flow's /auth/callback — both console origins
+            # reach this same receiver, so the path is what selects
+            # the admin handler, and the tenant one answers 400 to
+            # the admin flow's state cookie. Empty falls back to
+            # the request's own host, which is correct behind the
+            # same-origin proxy.
             - name: BOOP_ADMIN_UI_URL
               value: "https://admin.booppr.com"
             # BOOP-210→212: seed the homelab tenant row at boot so

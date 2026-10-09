@@ -169,7 +169,7 @@ There is no IdP to run. The login flow uses GitHub OAuth, so
 without them the route 503s. Admission is ownership of the
 `qubitquilt` org, so the account you sign in with must own it —
 that is a real GitHub round trip and the registered callback is
-`https://admin.booppr.com/auth/callback`, which will not resolve
+`https://admin.booppr.com/auth/admin/callback`, which will not resolve
 to your `localhost` receiver. To exercise the admin UI locally
 without the GitHub hop, mint a cookie directly
 (`MintAdminSession`) and set `boop_admin_session`; the API gate

@@ -3,9 +3,9 @@
 ## Goal
 
 Register `https://app.booppr.com/auth/callback` and
-`https://admin.booppr.com/auth/callback` on the BoopPr GitHub
-App, with wildcard matching **off**, and drop the per-tenant
-`/auth/tenant/<slug>/callback` registration.
+`https://admin.booppr.com/auth/admin/callback` on the BoopPr
+GitHub App, with wildcard matching **off**, and drop the
+per-tenant `/auth/tenant/<slug>/callback` registration.
 
 No code ships in this ticket. It is the operator action that
 unblocks BOOP-336 and BOOP-337, both of which depend on these
@@ -45,11 +45,35 @@ varies per tenant and cannot be registered for tenants that do
 not exist yet. Collapsing it to one static URL per surface
 (BOOP-336) is what makes two registrations enough.
 
+## Why the admin URL is the longer path
+
+The two static callbacks are **not** the same path on
+different hosts. The admin one keeps `/auth/admin/`:
+
+```
+tenant: https://app.booppr.com/auth/callback        → Callback
+admin:  https://admin.booppr.com/auth/admin/callback → AdminCallback
+```
+
+Both console origins proxy `/auth/*` to the SAME receiver
+(`apps/web-tenant/next.config.mjs`, `apps/web-admin/next.config.mjs`),
+so the host alone does not pick the handler — the path does.
+An earlier draft of this ticket recorded the admin URL as
+`https://admin.booppr.com/auth/callback`, which GitHub would
+have delivered to the tenant `Callback` handler. That handler
+reads `boop_oauth_state`, a cookie the admin flow never sets,
+so the answer is 400 "invalid state" and no admin can sign in.
+Register the longer path. `adminRedirectURI` builds it from the
+`auth.AdminCallbackPath` constant that `main.go` also
+registers on the mux, and `admin_route_test.go` drives the
+round trip from the advertised value, so the two cannot
+diverge again.
+
 ## Scope
 
 1. BoopPr GitHub App → Settings → General → Callback URLs:
    - add `https://app.booppr.com/auth/callback`
-   - add `https://admin.booppr.com/auth/callback`
+   - add `https://admin.booppr.com/auth/admin/callback`
    - remove `https://app.booppr.com/auth/tenant/<slug>/callback`
 2. Confirm wildcard matching is **disabled** on both entries.
 3. Report the existing wildcard setting for the pre-existing

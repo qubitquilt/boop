@@ -169,13 +169,16 @@ type Config struct {
 	//   - A successful admin login 302s to <AdminUIURL>/tenants.
 	//     Empty keeps the redirect same-origin (/tenants).
 	//   - The admin callback's redirect_uri is
-	//     <AdminUIURL>/auth/callback (BOOP-337). The admin
-	//     UI proxies /auth/* to the receiver same-origin, so
-	//     the admin UI origin IS the callback origin GitHub
-	//     registers. PublicBaseURL is the TENANT origin and
-	//     would point the admin flow at app.booppr.com —
-	//     wrong host. Empty falls back to the request's own
-	//     host.
+	//     <AdminUIURL> + AdminCallbackPath (BOOP-337). The
+	//     admin UI proxies /auth/* to the receiver
+	//     same-origin, so the admin UI origin IS the callback
+	//     origin GitHub registers. PublicBaseURL is the TENANT
+	//     origin and would point the admin flow at
+	//     app.booppr.com — wrong host. The path is the admin
+	//     one, not the tenant flow's /auth/callback: both
+	//     console origins reach this receiver, so the path is
+	//     what selects the handler. Empty falls back to the
+	//     request's own host.
 	AdminUIURL string
 }
 

@@ -111,7 +111,7 @@ single-use credential the callback trades for an access token.
 | Surface | Callback URL |
 |---|---|
 | Tenant console (`app.booppr.com`) | `https://app.booppr.com/auth/callback` |
-| Admin console (`admin.booppr.com`) | `https://admin.booppr.com/auth/callback` |
+| Admin console (`admin.booppr.com`) | `https://admin.booppr.com/auth/admin/callback` |
 
 The tenant callback is **static** (BOOP-336): the slug rides the
 `boop_oauth_tenant` cookie instead of the path, so a tenant onboarded
@@ -205,7 +205,7 @@ If you are creating a new App (or rotating the existing one's key):
    on both:
 
    - `https://app.booppr.com/auth/callback` (tenant console)
-   - `https://admin.booppr.com/auth/callback` (admin console)
+   - `https://admin.booppr.com/auth/admin/callback` (admin console)
 
    No others. Do not register a per-tenant callback: the tenant
    callback is static (BOOP-336) — the slug travels in a cookie — so

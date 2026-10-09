@@ -479,9 +479,16 @@ func main() {
 	// paths are the ones the admin UI's /login button and
 	// GitHub both hit (through the web app's same-origin
 	// proxy); the logout is the admin nav's POST target.
-	mux.HandleFunc("GET /auth/admin/login", authHandler.AdminLogin)
-	mux.HandleFunc("GET /auth/admin/callback", authHandler.AdminCallback)
-	mux.HandleFunc("POST /auth/admin/logout", authHandler.AdminLogout)
+	//
+	// The paths come from the auth package's exported constants
+	// because adminRedirectURI builds the OAuth redirect_uri from
+	// the same values. A literal here that drifted from that
+	// constant would send GitHub to a path this mux does not
+	// serve, and every admin sign-in would 400 — which is the
+	// bug these constants exist to make impossible.
+	mux.HandleFunc("GET "+auth.AdminLoginPath, authHandler.AdminLogin)
+	mux.HandleFunc("GET "+auth.AdminCallbackPath, authHandler.AdminCallback)
+	mux.HandleFunc("POST "+auth.AdminLogoutPath, authHandler.AdminLogout)
 	mux.HandleFunc("GET /api/me", enforceJSONAccept(authHandler.RequireSession(authHandler.Me)))
 	mux.HandleFunc("GET /api/me/tenants", enforceJSONAccept(authHandler.RequireSession(authHandler.MeTenants)))
 	// Free-signup PoC: the unauthenticated post-install

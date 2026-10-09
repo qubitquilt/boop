@@ -174,12 +174,17 @@ func TestAdminLogin_RedirectsToGitHub(t *testing.T) {
 	if got := target.Query().Get("client_id"); got != "Iv1.adminclient" {
 		t.Errorf("client_id = %q, want the App's OAuth client id", got)
 	}
-	// BOOP-337: the redirect_uri comes from the ADMIN origin.
-	// Pointing it at PublicBaseURL (the tenant origin) is the
-	// bug the ticket calls out — GitHub would call the admin
-	// console back on app.booppr.com.
-	if got := target.Query().Get("redirect_uri"); got != "https://admin.booppr.com/auth/callback" {
-		t.Fatalf("redirect_uri = %q, want the admin-origin callback", got)
+	// BOOP-337: the redirect_uri comes from the ADMIN origin on
+	// the ADMIN path. Pointing it at PublicBaseURL (the tenant
+	// origin) is the bug the ticket calls out — GitHub would call
+	// the admin console back on app.booppr.com. Pointing it at
+	// the tenant path /auth/callback is the same class of bug on
+	// the same host: GitHub would deliver the admin callback to
+	// the tenant Callback handler, which answers 400. See
+	// admin_route_test.go, which drives the round trip off the
+	// wire rather than hardcoding the path.
+	if got := target.Query().Get("redirect_uri"); got != "https://admin.booppr.com"+AdminCallbackPath {
+		t.Fatalf("redirect_uri = %q, want the admin-origin admin callback", got)
 	}
 	// No nonce: GitHub OAuth has no ID token to check one
 	// against, so a nonce cookie would be unread.
@@ -206,7 +211,7 @@ func TestAdminLogin_RedirectURIFallsBackToRequestHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse location: %v", err)
 	}
-	if got := target.Query().Get("redirect_uri"); got != "https://boop.local/auth/callback" {
+	if got := target.Query().Get("redirect_uri"); got != "https://boop.local"+AdminCallbackPath {
 		t.Errorf("redirect_uri = %q, want the request-host fallback", got)
 	}
 }

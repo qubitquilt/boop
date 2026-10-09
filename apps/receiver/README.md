@@ -53,10 +53,15 @@ the slug rides the `boop_oauth_tenant` cookie, not the path
 
 The platform-admin sign-in flow (BOOP-337) is a separate pair of
 routes on the admin origin. Its `redirect_uri` comes from
-`BOOP_ADMIN_UI_URL` (`<base>/auth/callback`), never from
+`BOOP_ADMIN_UI_URL` (`<base>/auth/admin/callback`), never from
 `PUBLIC_API_URL` — the admin console runs on
 `admin.booppr.com` and proxies `/auth/*` to this receiver
 same-origin, so the UI origin is the registered callback. The
+admin callback path stays `/auth/admin/callback`: both console
+origins reach this same receiver, so the path is what selects
+`AdminCallback` over the tenant `Callback` on `/auth/callback`.
+The registered value is `auth.AdminCallbackPath`, the same
+constant `main.go` registers on the mux. The
 flow uses the same platform GitHub OAuth credentials the signup
 install path reads (`BOOP_PLATFORM_OAUTH_CLIENT_ID` /
 `_SECRET`), and admission is ownership of the `qubitquilt` org
