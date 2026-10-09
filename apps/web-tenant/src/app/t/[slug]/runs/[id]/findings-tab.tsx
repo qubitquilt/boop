@@ -1,3 +1,5 @@
+"use client";
+
 import { DataTable, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
 
