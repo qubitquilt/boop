@@ -26,6 +26,7 @@ import { execFile as defaultExecFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import type { Ctx, Deps, Finding, PriorFindingStatus } from "../types.ts";
+import { creditNotVerifiable } from "./decisions/new.ts";
 
 const execFileAsync = promisify(defaultExecFile);
 
@@ -315,6 +316,28 @@ export async function classifyPriorFindings(
     if (status === "fixed") summary.fixed += 1;
     else if (status === "still-open") summary.stillOpen += 1;
     else summary.notVerifiable += 1;
+  }
+
+  // BOOP-340 decision 5: the `not-verifiable` bucket is the honest
+  // answer to "I cannot tell from git alone" — which is also the
+  // answer to "this fix does not address the finding it claims to
+  // fix". Only those rows are re-asked; `fixed` and `still-open`
+  // stay mechanical because git CAN answer those. Off by default.
+  const credit = await creditNotVerifiable(
+    findings
+      .filter((f) => f.status === "not-verifiable")
+      .map((f) => ({ id: f.id, headline: f.title, rationale: f.rationale })),
+    ctx,
+    deps,
+  );
+  for (const f of findings) {
+    const verdict = credit[f.id];
+    if (!verdict) continue;
+    f.status = verdict;
+    f.rationale = `re-read against the diff: ${verdict}`;
+    if (verdict === "fixed") summary.fixed += 1;
+    else summary.stillOpen += 1;
+    summary.notVerifiable -= 1;
   }
 
   // Stable order: fixed first, then not-verifiable, then

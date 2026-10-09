@@ -6,26 +6,31 @@
 // sub-workflow. It runs before the LLM-powered dispatch /
 // gather / narrate pipeline.
 //
-// The classifier is a small OpenRouter SDK chat completion
-// with a 1-shot prompt: PR title + changed file list + a
-// `git diff --shortstat` summary → one PR-type word. The
-// model's reply is normalized to a known bucket
-// (`normalizeClassification`) so the dispatcher's mapping
-// never sees a surprise. On any failure (LLM error, empty
-// reply, time-out, normalization miss) the classifier falls
-// back to `{ type: "unknown", confidence: "low" }` so the
-// dispatcher picks the default expert pool. The fallback
-// must not block the run — classification is a routing
-// decision, not a correctness gate.
+// BOOP-337: the classifier asks the Decisions API (Jev) two
+// typed questions in one request — `pr_type` over the seven
+// PR_TYPES, and `skills` over the 28 registry names — and takes
+// the top three by the returned probabilities.
 //
-// The classifier uses `ctx.openrouterModel` directly (the
-// cheap flash model that drives walkthroughs and mechanical
-// experts). It does NOT use the agents.yaml expert routing
-// because the classifier is the meta-stage that picks the
-// experts — it should not be routed through a per-expert
-// override. A future QUB ticket can add a
-// `BOOP_AGENT_CLASSIFIER_MODEL` env var if operators want
-// to route this call elsewhere.
+// What that replaced: a chat completion asking for "ONE LINE OF
+// JSON with two keys", whose reply went through four fuzzy
+// layers (`parseClassifyReply` → `normalizeClassification` →
+// `normalizeRanked` → `snapExpertName`). Each of those was a
+// silent-routing-failure surface: a skill name that snapped to
+// the wrong entry dispatched the wrong expert and posted a
+// review that never looked at the right lens. Confidence was a
+// guess about how literally the model had matched the prompt
+// (`verbatim ? "high" : "medium"`).
+//
+// A choice answer is a key we defined, so `snapExpertName` is
+// unnecessary by construction — an unrecognised answer cannot
+// reach `pickExperts`.
+//
+// The downstream contract is unchanged: `{ type, confidence,
+// ranked, degraded }`, and any failure still yields
+// `{ type: "unknown", confidence: "low", degraded: true }` so
+// the dispatcher picks the default pool. Classification is a
+// routing decision, not a correctness gate; the fallback must
+// not block the run.
 //
 // Pre-2026-08-28 the classifier was a stub that returned
 // `{ type: "unknown", confidence: "low" }` for every PR.
@@ -39,12 +44,23 @@
 
 import type { Ctx, Deps, Classification } from "../types.ts";
 import { reviewRange, assertSafeRef, assertSafeSha } from "./security.ts";
-import { stripOpenRouterPrefix } from "./openrouter.ts";
 import {
   SKILLS,
   SKILL_NAMES,
   MAX_DISPATCH_SKILLS,
 } from "./experts/registry.ts";
+import { decisionLensRow, resolveDecider } from "./decisions/client.ts";
+import {
+  clearsThreshold,
+  answerProbability,
+  isDecisionEnabled,
+  type DecisionName,
+} from "./decisions/policy.ts";
+import type {
+  ChoiceAnswer,
+  DecisionQuestion,
+  DecisionsResponse,
+} from "./decisions/types.ts";
 
 // The PR type vocabulary. The dispatch sub-stage (QUB-95)
 // maps a type to a set of experts. Adding a new type means
@@ -61,10 +77,12 @@ export const PR_TYPES = [
 
 export type PrType = (typeof PR_TYPES)[number];
 
-// Known skill names the ranked list may reference. The
-// vocabulary is the registry (single source of truth for the
-// skill catalog).
-const KNOWN_EXPERTS: readonly string[] = SKILL_NAMES;
+// The single unknown fallback every failure path shares. Kept as
+// one value so "what happens when classify cannot answer" has one
+// answer, not five slightly different ones.
+function unknownClassification(): Classification {
+  return { type: "unknown", confidence: "low", degraded: true };
+}
 
 // defaultRankedForType derives the skill priority list from the
 // PR-type default rankings. The classifier's ranked list wins
@@ -106,170 +124,197 @@ export const PR_TYPE_DEFAULT_POOLS: Record<string, string[]> = {
   "unknown": ["mixed-responsibilities", "silent-fallbacks", "naming-clarity"],
 };
 
-// normalizeRanked coerces the classifier's ranked expert list
-// into a safe shape:
-//   - entries snap to known expert names (fuzzy matches like
-//     "regression hunter" or "errorhandling" map to the
-//     registry name; unknown entries are dropped)
-//   - duplicates are removed (first occurrence = highest
-//     priority), order preserved
-// Returns null when the raw value is not a usable array.
-export function normalizeRanked(raw: unknown): string[] | null {
-  if (!Array.isArray(raw)) return null;
-  const out: string[] = [];
-  for (const entry of raw) {
-    if (typeof entry !== "string") continue;
-    const name = snapExpertName(entry);
-    if (!name || out.includes(name)) continue;
-    out.push(name);
-    if (out.length >= KNOWN_EXPERTS.length) break;
-  }
-  return out.length > 0 ? out : null;
+// PR_TYPE_CRITERIA: the seven buckets described in the prose the
+// classifier prompt used to carry, lifted verbatim. The vocabulary
+// now lives here rather than in a prompt string, so it cannot drift
+// out of sync with PR_TYPES — the keys ARE the types.
+const PR_TYPE_CRITERIA: Record<PrType, string> = {
+  feature: "a new capability (new endpoint, new env var, new export, new UI surface)",
+  "bug-fix": "a fix to broken or unsafe existing behaviour",
+  refactor: "a non-functional restructuring of existing code",
+  docs: "documentation or comment-only changes",
+  "test-only": "adds or changes tests only; no production code",
+  infra: "build / CI / deploy / dependency changes",
+  unknown: "none of the above; you are not confident",
+};
+
+// SKILL_CRITERIA: name → description, straight from the registry.
+// These are the same strings the old prompt rendered as its menu,
+// so the skill catalog stays the single source of truth.
+const SKILL_CRITERIA: Record<string, string> = Object.fromEntries(
+  SKILL_NAMES.map((name) => [name, SKILLS[name]?.description ?? name]),
+);
+
+// The two questions, in one request. Question ids are ours; the
+// model never sees them, so each `instructions` is self-contained
+// and addresses the state by its field name.
+function buildClassifyQuestions(): Record<string, DecisionQuestion> {
+  return {
+    pr_type: {
+      type: "choice",
+      instructions: `Classify this pull request into exactly one category, using \`title\`, \`files\` and \`shortstat\`.`,
+      criteria: PR_TYPE_CRITERIA,
+    },
+    skills: {
+      type: "choice",
+      instructions: `Which review skills should run on this pull request? Pick the single most important one. The dispatcher picks up to ${MAX_DISPATCH_SKILLS} of the most important skills, so prefer the checklist this PR cannot be reviewed without over a broader or safer-sounding one.`,
+      criteria: SKILL_CRITERIA,
+    },
+  };
 }
 
-function snapExpertName(key: string): string | null {
-  const v = key.trim().toLowerCase().replace(/[\s_-]+/g, "-");
-  if ((KNOWN_EXPERTS as readonly string[]).includes(v)) return v;
-  // Fuzzy pass: compare with all separators stripped so LLM
-  // spellings like "errorhandling" or "regressionhunter"
-  // still map to the registry name.
-  const flat = v.replace(/-/g, "");
-  for (const name of KNOWN_EXPERTS) {
-    if (v.includes(name) || name.includes(v)) return name;
-    if (name.replace(/-/g, "") === flat) return name;
-  }
-  return null;
+/**
+ * Read a `pr_type` answer back into a PrType.
+ *
+ * The criteria keys are PR_TYPES, so a `choice` is one by
+ * construction. The set membership check is defence in depth
+ * against a provider that echoes a key we did not send — it
+ * yields the unknown fallback rather than a type the dispatcher's
+ * mapping has no pool for.
+ */
+export function readPrType(answer: ChoiceAnswer | undefined): PrType | null {
+  const choice = answer?.choice;
+  if (!choice) return null;
+  return (PR_TYPES as readonly string[]).includes(choice)
+    ? (choice as PrType)
+    : null;
 }
 
-// parseClassifyReply extracts `{ type, experts }` from the
-// model's reply. The reply is asked to be a one-line JSON
-// object, but a bare PR-type word (the pre-budget format)
-// is still accepted so a model that ignored the JSON
-// instruction degrades to the old behavior instead of
-// falling to "unknown".
-export function parseClassifyReply(
-  text: string,
-): { type: PrType; ranked: string[] | null } {
-  const trimmed = (text || "").trim();
-  const jsonMatch = trimmed.match(/\{[\s\S]*\}/);
-  if (jsonMatch) {
-    try {
-      const parsed = JSON.parse(jsonMatch[0]) as {
-        type?: unknown;
-        experts?: unknown;
-      };
-      const type = normalizeClassification(
-        typeof parsed.type === "string" ? parsed.type : "",
-      );
-      const ranked = normalizeRanked(parsed.experts);
-      if (type !== "unknown" || ranked) {
-        return { type, ranked };
-      }
-    } catch {
-      // fall through to the bare-word path
-    }
-  }
-  return { type: normalizeClassification(trimmed), ranked: null };
+/**
+ * Top-N skills by the probability the answer returned.
+ *
+ * Returns null when no distribution came back — the caller then
+ * falls back to `defaultRankedForType` rather than guessing an
+ * order. Only keys we offered are considered, so a probability
+ * the provider invented cannot enter the dispatch list.
+ */
+export function rankSkillsByProbability(
+  probabilities: Record<string, number> | undefined,
+  limit: number,
+): string[] | null {
+  if (!probabilities) return null;
+  const ranked = Object.entries(probabilities)
+    .filter(([name, p]) => SKILL_NAMES.includes(name) && typeof p === "number")
+    .sort((a, b) => b[1] - a[1]);
+  if (ranked.length === 0) return null;
+  return ranked.slice(0, limit).map(([name]) => name);
 }
 
-// Classifier-specific knobs. The classifier is a single
-// chat completion; 30s is enough for a 1-shot prompt + a
-// 200-byte reply. The classifier MUST stay fast — it is
-// the first sub-stage of every multi-expert review and any
-// time spent here adds directly to the wall clock.
-const CLASSIFY_TIMEOUT_MS = 30_000;
+/**
+ * Map a decision's confidence onto the existing high|medium|low
+ * field. Thresholds live in policy.ts so they can be tuned against
+ * the recorded distribution instead of being scattered here.
+ */
+export function confidenceFromProbability(
+  probability: number | null,
+  env: Record<string, string | undefined>,
+  name: DecisionName,
+): Classification["confidence"] {
+  if (probability === null) return "low";
+  if (clearsThreshold({ type: "choice", confidence: probability }, name, env)) {
+    // A cleared threshold is the "high" band. `medium` is reserved
+    // for an answer that landed above the unknown fallback but
+    // below the policy line, so the three bands stay distinct.
+    return probability >= 0.85 ? "high" : "medium";
+  }
+  return "low";
+}
+
+// Classifier-specific knobs.
 const CLASSIFY_MAX_FILE_NAMES = 200;
-const CLASSIFY_MAX_DIFF_LINES = 60;
 
 // defaultClassify is the production implementation.
 //
 // Steps:
 //   1. Compute the diff range from ctx (reuse the review's
 //      own range — same base/head + previous-head logic).
-//   2. Read the changed-file list + a shortstat via
-//      `git diff` (no tools, just execFile). The model needs
-//      names + counts; the full diff is not necessary.
-//   3. Build the prompt: title + filenames + diff summary →
-//      one PR-type word.
-//   4. Call the model. Normalize the reply. Stamp
-//      confidence: "high" for verbatim type, "low" for the
-//      "unknown" fallback or any normalized-from-fuzzy
-//      mapping.
+//   2. Read the changed-file list + a shortstat via `git diff`
+//      (no tools, just execFile). The decision needs names +
+//      counts; the full diff is not necessary.
+//   3. Send one Decisions request carrying both questions.
+//   4. Read the typed answers: pr_type → the type, skills' top
+//      probabilities → the ranked list, the pr_type confidence →
+//      the high|medium|low field.
 //
-// Failure modes that fall through to `{ type: "unknown",
-// confidence: "low" }`:
+// Failure modes that fall through to the unknown fallback:
 //   - git diff fails (clone repo missing, range invalid)
-//   - LLM call throws (network, OpenRouter 5xx, abort)
-//   - LLM reply is empty
-//   - Reply does not normalize to a known bucket
+//   - the decisions module is disabled
+//   - the decision call throws (network, OpenRouter 5xx, abort,
+//     open breaker)
+//   - pr_type clears no threshold, or names a type we did not ask
+//     for
 export async function defaultClassify(
   ctx: Ctx,
   deps: Deps,
 ): Promise<Classification> {
-  // The classifier is the meta-stage that picks the
-  // experts. It must not be routed through the agents.yaml
-  // expert config. ctx.openrouterModel is the cheap
-  // narrative default; that's the right choice here.
-  const model = stripOpenRouterPrefix(ctx.openrouterModel || "");
-  if (!model) {
-    return { type: "unknown", confidence: "low", degraded: true };
-  }
   const range = reviewRange(ctx);
   if (!range) {
-    return { type: "unknown", confidence: "low", degraded: true };
+    return unknownClassification();
   }
   const fingerprint = await readDiffFingerprint(ctx, deps, range);
   if (!fingerprint) {
-    return { type: "unknown", confidence: "low", degraded: true };
+    return unknownClassification();
   }
-  const prompt = buildClassifyPrompt(fingerprint);
-  const callOpenRouterFn = deps.callOpenRouter || ((await import("./openrouter.ts")).callOpenRouter);
-  let text = "";
+  const env = deps.env ?? {};
+  if (!isDecisionEnabled("pr_type", env)) {
+    deps.log?.("classify", "decisions disabled; defaulting to unknown");
+    return unknownClassification();
+  }
+
+  const decide = await resolveDecider(deps, {
+    model: ctx.decisionModel ?? null,
+    sessionId: ctx.jobName ?? null,
+  }, deps.fetch);
+
+  let response: DecisionsResponse;
   try {
-    const callResult = await callOpenRouterFn(prompt, {
-      ...deps,
-      model,
-      stage: "classify",
-      timeoutMs: CLASSIFY_TIMEOUT_MS,
-      // Routing decision, not deep analysis. A reasoning model
-      // left at default effort burns the entire 30s budget on
-      // thinking tokens for a 500-token prompt (the 2026-09-08
-      // local run: classify aborted at 30s → unknown fallback →
-      // the whole review collapsed to the light expert panel).
-      // Low effort + excluded reasoning keeps the call inside
-      // the timeout; the classifier must stay fast.
-      reasoning: { effort: "low", exclude: true },
-    });
-    text = (callResult?.text || "").trim();
+    response = await decide(
+      { state: fingerprint, questions: buildClassifyQuestions() },
+      { env, log: deps.log },
+    );
   } catch (err) {
-    deps.log?.("classify", "llm call failed; defaulting to unknown", {
+    deps.log?.("classify", "decision call failed; defaulting to unknown", {
       err: String(err instanceof Error ? err.message : err),
     });
-    return { type: "unknown", confidence: "low", degraded: true };
+    return unknownClassification();
   }
-  if (!text) {
-    deps.log?.("classify", "empty response; defaulting to unknown");
-    return { type: "unknown", confidence: "low", degraded: true };
+
+  const prTypeAnswer = response.answers.pr_type;
+  const type = readPrType(
+    prTypeAnswer?.type === "choice" ? prTypeAnswer : undefined,
+  );
+  if (!type) {
+    deps.log?.("classify", "no usable pr_type answer; defaulting to unknown", {
+      answer: prTypeAnswer ? String((prTypeAnswer as { choice?: unknown }).choice) : "absent",
+    });
+    return unknownClassification();
   }
-  const { type, ranked } = parseClassifyReply(text);
-  // Confidence heuristic:
-  //   - verbatim from PR_TYPES (LLM returned the exact word
-  //     we asked for): high
-  //   - normalized from a fuzzy keyword match: medium
-  //     ("the LLM got it right but used different wording")
-  //   - "unknown" (no signal): low
-  const verbatim = (PR_TYPES as readonly string[]).includes(text.trim().toLowerCase());
-  const confidence = type === "unknown" ? "low" : (verbatim ? "high" : "medium");
-  // Any low-confidence classification means the dispatch ran
-  // the light fallback panel — mark the classification
-  // degraded so the narrate stage can say so and cap
-  // confidence.
-  const degraded = confidence === "low";
-  const effectiveRanked =
-    ranked ||
-    (type !== "unknown" ? defaultRankedForType(type) : null) ||
+  const probability = answerProbability(prTypeAnswer);
+  if (probability === null || !clearsThreshold(prTypeAnswer, "pr_type", env)) {
+    // A low-confidence answer is a real answer, not an error, so
+    // it is logged as such — an operator tuning the threshold
+    // needs to tell the two apart.
+    deps.log?.("classify", "pr_type answer below threshold; defaulting to unknown", {
+      type,
+      probability,
+    });
+    return unknownClassification();
+  }
+
+  const confidence = confidenceFromProbability(probability, env, "pr_type");
+  // An `unknown` verdict at high confidence still marks the run
+  // degraded: the dispatch ran the conservative pool.
+  const degraded = confidence === "low" || type === "unknown";
+  const skillsAnswer = response.answers.skills;
+  const ranked =
+    rankSkillsByProbability(
+      skillsAnswer?.type === "choice" ? skillsAnswer.probabilities : undefined,
+      MAX_DISPATCH_SKILLS,
+    ) ??
+    (type !== "unknown" ? defaultRankedForType(type) : null) ??
     defaultRankedForType("unknown");
-  return { type, confidence, ranked: effectiveRanked, degraded };
+  deps.decideLensTelemetry?.push(decisionLensRow("pr_type", response));
+  return { type, confidence, ranked, degraded };
 }
 
 // DiffFingerprint is the cheap summary of the diff the
@@ -277,7 +322,7 @@ export async function defaultClassify(
 // + a shortstat (files changed / insertions / deletions)
 // is enough; the full diff text would balloon the prompt
 // and the model does not need it.
-type DiffFingerprint = {
+export type DiffFingerprint = {
   title: string;
   files: string[];
   shortstat: string;
@@ -381,7 +426,7 @@ async function ensureMergeBase(
   }
 }
 
-async function readDiffFingerprint(
+export async function readDiffFingerprint(
   ctx: Ctx,
   deps: Deps,
   range: string,
@@ -450,92 +495,3 @@ async function readDiffFingerprint(
   return { title, files: files.slice(0, CLASSIFY_MAX_FILE_NAMES), shortstat };
 }
 
-export function buildClassifyPrompt(fp: DiffFingerprint): string {
-  const fileList = fp.files.length > 0 ? fp.files.join("\n") : "(no files)";
-  // Cap the diff summary at a few lines so a noisy diff
-  // does not blow up the prompt. The classifier only needs
-  // the filenames + a count summary to make a routing
-  // decision; full diff content is the experts' job.
-  // The skill menu is one line per skill from the registry:
-  // `name (effort) — description`. Dozens of skills at ~15
-  // tokens each is ~500 tokens — cheap, and it lets the model
-  // rank the 3 most relevant narrow skills instead of choosing
-  // among a few broad ones.
-  const menu = SKILL_NAMES.map((name) => {
-    const s = SKILLS[name]!;
-    return `- ${name} (${s.effort}) — ${s.description}`;
-  }).join("\n");
-  return [
-    "# Task",
-    "",
-    "You are routing a pull-request review. Read the title,",
-    "the changed files, and the shortstat summary, then",
-    "respond with ONE LINE OF JSON with two keys:",
-    "",
-    "  type    one PR-type word:",
-    "",
-    '            "feature"    a new capability (new endpoint,',
-    "                         new env var, new export, new UI",
-    "                         surface)",
-    '            "bug-fix"    a fix to broken or unsafe existing',
-    "                         behaviour",
-    '            "refactor"   a non-functional restructuring of',
-    "                         existing code",
-    '            "docs"       documentation or comment-only changes',
-    '            "test-only"  adds or changes tests only; no',
-    "                         production code",
-    '            "infra"      build / CI / deploy / dependency changes',
-    '            "unknown"    none of the above; you are not confident',
-    "",
-    `  experts ranked skill names, MOST IMPORTANT FIRST, up to`,
-    `          ${MAX_DISPATCH_SKILLS}. The dispatcher runs the top`,
-    `          ${MAX_DISPATCH_SKILLS} skills from your list. Each skill is a`,
-    "          narrow checklist; pick the skills this PR cannot",
-    "          be reviewed without. Effort (in parens) is the",
-    "          skill's depth: spend high-effort slots on the",
-    "          concerns that matter most for THIS PR.",
-    "",
-    "          The menu:",
-    "",
-    menu,
-    "",
-    'Reply with exactly one JSON object like',
-    '  {"type": "bug-fix", "experts": ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"]}',
-    "No prose, no markdown fences.",
-    "",
-    "# PR title",
-    "",
-    fp.title || "(no title)",
-    "",
-    "# Changed files",
-    "",
-    fileList,
-    "",
-    "# Diff summary",
-    "",
-    fp.shortstat || "(no diff stats)",
-  ].join("\n");
-}
-
-// normalizeClassification coerces an arbitrary string to a
-// known PR type. The real-LLM classifier path uses this so
-// a model that returns "feature work" or "Bug fix" still
-// maps to a known bucket. The check order matters: the more
-// specific buckets run first so a fuzzy string like "add
-// tests" lands in "test-only" rather than "feature" (the
-// keyword "add" appears in both, but "test" is the
-// disambiguator).
-export function normalizeClassification(value: unknown): PrType {
-  if (typeof value !== "string") return "unknown";
-  const v = value.trim().toLowerCase();
-  if ((PR_TYPES as readonly string[]).includes(v)) return v as PrType;
-  if (v.includes("test")) return "test-only";
-  if (v.includes("bug") || v.includes("fix")) return "bug-fix";
-  if (v.includes("doc") || v.includes("readme")) return "docs";
-  if (v.includes("infra") || v.includes("ci") || v.includes("build"))
-    return "infra";
-  if (v.includes("refactor") || v.includes("clean")) return "refactor";
-  if (v.includes("feature") || v.includes("add") || v.includes("new"))
-    return "feature";
-  return "unknown";
-}

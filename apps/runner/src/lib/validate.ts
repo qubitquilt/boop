@@ -11,20 +11,36 @@
 //   revised    the finding is real but the severity is off;
 //              the validator's severity replaces the expert's
 //
-// Fail-forward contract: on ANY validator failure (LLM error,
-// empty reply, parse miss, timeout) every finding is returned
-// as `confirmed` with reason "validator unavailable". The run
-// posts a review rather than nothing — a possibly-imperfect
-// review beats no review.
+// Fail-forward contract: on ANY validator failure (request
+// error, missing answer, timeout, open breaker) every finding is
+// returned as `confirmed` with reason "validator unavailable".
+// The run posts a review rather than nothing — a possibly-
+// imperfect review beats no review.
+//
+// BOOP-338: the challenge is now one Decisions request carrying
+// three questions per surviving finding — `v_<id>` (the verdict),
+// `s_<id>` (the severity, applied only when the verdict is
+// `revised`), and `e_<id>` (is there enough evidence to judge it
+// at all?). Every question in a request is evaluated
+// independently against the same state, which is what makes N
+// findings cost one round trip.
+//
+// The third question is the point. The old prompt had no way to
+// say "I have no useful signal", so a rubber-stamping model had
+// to fake a `confirmed` to express it; the 2026-09-09
+// higharc/canon#1 run spent 378 events confirming 10/10 findings
+// with zero rejections. A `noul` gives "no evidence" a
+// first-class answer, and a finding that fails it stays confirmed
+// (fail-forward) while the low probability is recorded — so the
+// distribution is visible even though no finding is dropped for
+// lack of signal.
 //
 // Two passes:
-//   1. Mechanical pre-pass (no LLM): a finding whose path is
+//   1. Mechanical pre-pass (no request): a finding whose path is
 //      not in the diff's changed-file list is rejected
 //      outright — the expert cited a file the PR never
 //      touched.
-//   2. LLM pass: one cheap chat completion over the surviving
-//      findings' titles/bodies/locations, returning a JSON
-//      verdict array.
+//   2. Decision pass: one request over the surviving findings.
 
 import type {
   Ctx,
@@ -33,10 +49,24 @@ import type {
   FindingVerdict,
 } from "../types.ts";
 import { reviewRange } from "./security.ts";
-import { stripOpenRouterPrefix } from "./openrouter.ts";
-import { safeJsonParse } from "./json_shape.ts";
+import { decisionLensRow, resolveDecider } from "./decisions/client.ts";
+import { clearsThreshold, isDecisionEnabled } from "./decisions/policy.ts";
+import type {
+  ChoiceAnswer,
+  DecisionAnswer,
+  DecisionQuestion,
+  DecisionsResponse,
+  NoulAnswer,
+} from "./decisions/types.ts";
 
-const VALIDATE_TIMEOUT_MS = 120_000;
+// The revision note applyVerdicts appends to a revised finding's
+// body. Stripped before re-appending so a finding that passes
+// through two meta-review passes does not accumulate notes.
+const REVISION_ANNOTATION = /\n*\(severity revised by challenge pass:[^\n]*\)\s*$/;
+function stripRevisionAnnotation(body: string): string {
+  return body.replace(REVISION_ANNOTATION, "");
+}
+
 const VALIDATE_MAX_FINDINGS = 40;
 const VALIDATE_MAX_BODY_CHARS = 500;
 
@@ -152,8 +182,114 @@ async function loadExpertEvidence(
   return out;
 }
 
-// llmPass challenges the surviving findings in one chat
-// completion. Any failure → all confirmed (fail forward).
+// The verdict vocabulary, as the choice criteria the provider
+// reads. The wording is the old prompt's rubric, so the bar for a
+// rejection does not move with the transport.
+const VERDICT_CRITERIA: Record<string, string> = {
+  confirmed:
+    "It stands as reported. It would survive an honest 'I disagree' from the PR author.",
+  rejected:
+    "It is wrong or not actionable: it restates what the code obviously does on purpose, misreads the diff, or cites code that does not exist.",
+  revised:
+    "It is real but the reported severity is wrong; pair it with the correct severity.",
+};
+
+// The four severities, as an ordered-ish choice. Applied only
+// when the verdict is `revised`, matching the existing contract.
+const SEVERITY_CRITERIA: Record<string, string> = {
+  blocking: "would survive an honest 'I disagree' and must be fixed before merge",
+  "follow-up": "real, fix soon",
+  optional: "nice to have",
+  info: "context, no action required",
+};
+
+const VERDICTS = ["confirmed", "rejected", "revised"] as const;
+const SEVERITIES = ["blocking", "follow-up", "optional", "info"] as const;
+
+type Verdict = (typeof VERDICTS)[number];
+
+function readVerdict(answer: ChoiceAnswer | undefined): Verdict | null {
+  const choice = answer?.choice;
+  return choice && (VERDICTS as readonly string[]).includes(choice)
+    ? (choice as Verdict)
+    : null;
+}
+
+function readSeverity(answer: ChoiceAnswer | undefined): Finding["severity"] | null {
+  const choice = answer?.choice;
+  return choice && (SEVERITIES as readonly string[]).includes(choice)
+    ? (choice as Finding["severity"])
+    : null;
+}
+
+// The structured state. Same content buildValidatePrompt rendered,
+// structured rather than flattened, so each question can address
+// its own finding by backticked path.
+type ValidateState = {
+  findings: Array<{
+    id: string;
+    expert: string;
+    severity: string;
+    location: string;
+    title: string;
+    body: string;
+  }>;
+  evidence: Record<string, string>;
+};
+
+function buildValidateState(
+  findings: Finding[],
+  evidence: Record<string, string>,
+): ValidateState {
+  return {
+    findings: findings.slice(0, VALIDATE_MAX_FINDINGS).map((f) => ({
+      id: f.id,
+      expert: f.expert,
+      severity: f.severity,
+      location: f.path
+        ? `${f.path}${Number.isInteger(f.line) ? `:${f.line}` : ""}`
+        : "(no location)",
+      title: f.title,
+      body: (f.body || "").slice(0, VALIDATE_MAX_BODY_CHARS),
+    })),
+    evidence,
+  };
+}
+
+/**
+ * Three questions per finding, in one request.
+ *
+ * The ids are ours; the model never sees them, so each question
+ * carries its full meaning and addresses its finding by index in
+ * `state.findings`. A finding with no verdict answer at all falls
+ * back to confirmed, so a partial response cannot drop findings.
+ */
+function buildValidateQuestions(
+  state: ValidateState,
+): Record<string, DecisionQuestion> {
+  const questions: Record<string, DecisionQuestion> = {};
+  state.findings.forEach((finding, index) => {
+    const ref = `\`findings[${index}]\``;
+    questions[`v_${index}`] = {
+      type: "choice",
+      instructions: `For the finding at ${ref}, decide whether it is real and actionable. Challenge it — do not rubber-stamp it.`,
+      criteria: VERDICT_CRITERIA,
+    };
+    questions[`s_${index}`] = {
+      type: "choice",
+      instructions: `For the finding at ${ref}, what severity should it carry? Only meaningful when the verdict is "revised"; otherwise pick the severity it already has.`,
+      criteria: SEVERITY_CRITERIA,
+    };
+    questions[`e_${index}`] = {
+      type: "noul",
+      instructions: `Is there enough evidence in \`evidence\` to judge the finding at ${ref}, as opposed to judging it from the finding text alone?`,
+    };
+  });
+  return questions;
+}
+
+// llmPass challenges the surviving findings in one decision
+// request. Any failure → all confirmed (fail forward).
 async function llmPass(
   findings: Finding[],
   ctx: Ctx,
@@ -164,198 +300,131 @@ async function llmPass(
     verdict: "confirmed" as const,
     reason: VALIDATOR_FALLBACK_REASON,
   }));
-  const model = stripOpenRouterPrefix(ctx.openrouterModel || "");
-  if (!model) return confirmed;
-  const callOpenRouterFn =
-    deps.callOpenRouter ||
-    (await import("./openrouter.ts")).callOpenRouter;
+  const env = deps.env ?? {};
+  if (!isDecisionEnabled("verdict", env)) return confirmed;
   // BOOP-316: ground the challenge in the experts' own tool
   // results when their stream digests are on disk.
   const experts = [...new Set(findings.map((f) => f.expert).filter(Boolean))];
   const evidence = await loadExpertEvidence(experts, deps);
-  const prompt = buildValidatePrompt(findings, evidence);
-  let text = "";
+  const state = buildValidateState(findings, evidence);
+  if (state.findings.length === 0) return [];
+
+  const decide = await resolveDecider(deps, {
+    model: ctx.decisionModel ?? null,
+    sessionId: ctx.jobName ?? null,
+  }, deps.fetch);
+
+  let response: DecisionsResponse;
   try {
-    const callResult = await callOpenRouterFn(prompt, {
-      ...deps,
-      model,
-      stage: "findings-validator",
-      timeoutMs: VALIDATE_TIMEOUT_MS,
-      // Same contract as the classifier: a bounded challenge
-      // pass, not deep analysis. Low reasoning effort keeps a
-      // thinking model inside the 120s budget (the classifier
-      // aborted at 30s on default effort with deepseek-v4-flash).
-      reasoning: { effort: "low", exclude: true },
-    });
-    text = (callResult?.text || "").trim();
+    response = await decide(
+      { state, questions: buildValidateQuestions(state) },
+      { env, log: deps.log },
+    );
   } catch (err) {
-    deps.log?.("validate", "validator llm call failed; fail-forward confirm", {
+    deps.log?.("validate", "decision call failed; fail-forward confirm", {
       err: String(err instanceof Error ? err.message : err),
     });
     return confirmed;
   }
-  if (!text) {
-    deps.log?.("validate", "validator empty reply; fail-forward confirm");
-    return confirmed;
-  }
-  const parsed = parseVerdicts(text);
-  if (parsed.length === 0) {
-    deps.log?.("validate", "validator reply unparseable; fail-forward confirm", {
-      bytes: text.length,
-    });
-    return confirmed;
-  }
-  // Verdicts for findings the validator skipped default to
-  // confirmed so the fail-forward contract holds per finding.
-  const seen = new Set(parsed.map((v) => v.id));
-  const defaults = findings
-    .filter((f) => !seen.has(f.id))
-    .map((f) => ({
-      id: f.id,
-      verdict: "confirmed" as const,
-      reason: VALIDATOR_FALLBACK_REASON,
-    }));
-  return [...parsed, ...defaults];
-}
 
-export function buildValidatePrompt(
-  findings: Finding[],
-  evidence: Record<string, string> = {},
-): string {
-  const rows = findings
-    .slice(0, VALIDATE_MAX_FINDINGS)
-    .map((f, i) => {
-      const loc = f.path
-        ? `${f.path}${Number.isInteger(f.line) ? `:${f.line}` : ""}`
-        : "(no location)";
-      const body = (f.body || "").slice(0, VALIDATE_MAX_BODY_CHARS);
-      return [
-        `## ${i + 1}. id: ${f.id}`,
-        `expert: ${f.expert}`,
-        `severity: ${f.severity}`,
-        `location: ${loc}`,
-        `title: ${f.title}`,
-        `body: ${body}`,
-      ].join("\n");
-    })
-    .join("\n\n");
-  // BOOP-316: the dispatched experts' stream digests. Each shows
-  // what the expert actually did (tool calls, results, reasoning)
-  // — use it to judge whether a finding's claim is grounded, not
-  // just well-written.
-  const evidenceBlocks = Object.entries(evidence)
-    .map(([expert, digest]) => `### ${expert}\n\n${digest}`)
-    .join("\n\n");
-  return [
-    "# Task",
-    "",
-    "You are the challenge pass of a multi-expert PR review.",
-    "For each finding below, decide:",
-    "",
-    "  - Is it REAL? Would it survive an honest 'I disagree'",
-    "    from the PR author? A finding that restates what the",
-    "    code obviously does on purpose, misreads the diff, or",
-    "    cites code that does not exist is REJECTED.",
-    "  - Is the SEVERITY right? blocking = would survive an",
-    "    honest 'I disagree' and must be fixed before merge;",
-    "    follow-up = real, fix soon; optional = nice to have;",
-    "    info = context, no action required. If the reported",
-    "    severity is inflated or deflated, REVISE it.",
-    "",
-    "# Output spec",
-    "",
-    "Return a single JSON object:",
-    "",
-    "```json",
-    "{",
-    '  "verdicts": [',
-    "    {",
-    '      "id": "the finding id",',
-    '      "verdict": "confirmed | rejected | revised",',
-    '      "severity": "blocking | follow-up | optional | info",  // revised only',
-    '      "reason": "one sentence"',
-    "    }",
-    "  ]",
-    "}",
-    "```",
-    "",
-    "Rules:",
-    "- One verdict per finding id. Do not invent ids.",
-    "- Use \"revised\" only when the finding is real but the",
-    "  severity changes; include the new severity.",
-    "- Always give a reason: it is recorded on the finding",
-    "  (BOOP-316), so an operator can audit WHY the challenge",
-    "  pass confirmed it. Challenge, do not rubber-stamp.",
-    "- Be skeptical but fair: an empty verdict list is worse",
-    "  than a wrong one — challenge, do not rubber-stamp.",
-    "- The JSON object is the entire response. No preamble.",
-    "",
-    "# Findings",
-    "",
-    rows,
-    ...(evidenceBlocks
-      ? ["", "# Expert verification evidence (BOOP-315 stream digests)", "", evidenceBlocks]
-      : []),
-  ].join("\n");
-}
-
-export function parseVerdicts(text: string): FindingVerdict[] {
-  const parsed = safeJsonParse<{ verdicts?: unknown } | null>(
-    text || "",
-    null,
-  );
-  if (!parsed || typeof parsed !== "object") return [];
-  const verdicts = Array.isArray(parsed.verdicts) ? parsed.verdicts : [];
-  const out: FindingVerdict[] = [];
-  for (const v of verdicts) {
-    if (!v || typeof v !== "object") continue;
-    const rec = v as Record<string, unknown>;
-    if (typeof rec.id !== "string" || !rec.id) continue;
-    if (
-      rec.verdict !== "confirmed" &&
-      rec.verdict !== "rejected" &&
-      rec.verdict !== "revised"
-    ) {
-      continue;
+  // Findings past the cap never had a question asked, so they
+  // keep the fail-forward shape.
+  const asked = state.findings;
+  const verdicts: FindingVerdict[] = [];
+  const seen = new Set<string>();
+  asked.forEach((finding, index) => {
+    const verdictAnswer = response.answers[`v_${index}`];
+    const choiceAnswer =
+      verdictAnswer?.type === "choice" ? verdictAnswer : undefined;
+    const verdict = readVerdict(choiceAnswer);
+    if (!verdict) {
+      verdicts.push({ id: finding.id, verdict: "confirmed", reason: VALIDATOR_FALLBACK_REASON });
+      return;
     }
-    const severity = normalizeVerdictSeverity(rec.severity);
-    if (rec.verdict === "revised" && !severity) continue;
-    out.push({
-      id: rec.id,
-      verdict: rec.verdict,
-      ...(severity ? { severity } : {}),
-      ...(typeof rec.reason === "string" ? { reason: rec.reason.slice(0, 300) } : {}),
-    });
+    // A finding the model could not ground is not evidence of a
+    // bad finding — it stays confirmed (fail-forward), but the low
+    // evidence probability is recorded so the distribution is
+    // measurable. A rejected verdict on an ungrounded finding is
+    // treated the same way: we do not drop content on a
+    // "no signal" answer.
+    const evidenceAnswer = response.answers[`e_${index}`];
+    const grounded = clearsThreshold(
+      evidenceAnswer?.type === "noul" ? evidenceAnswer : undefined,
+      "evidence",
+      env,
+    );
+    if (!grounded) {
+      deps.log?.("validate", "finding not grounded in expert evidence; fail-forward confirm", {
+        id: finding.id,
+        verdict,
+      });
+      verdicts.push({
+        id: finding.id,
+        verdict: "confirmed",
+        reason: VALIDATOR_FALLBACK_REASON,
+      });
+      return;
+    }
+    seen.add(finding.id);
+    // The reason is now numeric: the probability of the alternative
+    // verdict plus the confidence. The audit trail survives and
+    // becomes something a threshold can be tuned against.
+    const reason = verdictReason(choiceAnswer, verdict, evidenceAnswer);
+    if (verdict === "revised") {
+      const severityAnswer = response.answers[`s_${index}`];
+      const severity = readSeverity(
+        severityAnswer?.type === "choice" ? severityAnswer : undefined,
+      );
+      verdicts.push({
+        id: finding.id,
+        verdict,
+        ...(severity ? { severity } : {}),
+        reason,
+      });
+      return;
+    }
+    verdicts.push({ id: finding.id, verdict, reason });
+  });
+  // Findings the validator skipped default to confirmed so the
+  // fail-forward contract holds per finding.
+  for (const f of findings) {
+    if (!seen.has(f.id) && !verdicts.some((v) => v.id === f.id)) {
+      verdicts.push({
+        id: f.id,
+        verdict: "confirmed",
+        reason: VALIDATOR_FALLBACK_REASON,
+      });
+    }
   }
-  return out;
+  deps.decideLensTelemetry?.push(decisionLensRow("verdict", response));
+  return verdicts;
 }
 
-function normalizeVerdictSeverity(
-  s: unknown,
-): Finding["severity"] | null {
-  switch (s) {
-    case "blocking":
-    case "follow-up":
-    case "optional":
-    case "info":
-      return s;
-    default:
-      return null;
+// The calibration written to `validatorReason`. `p(alternative)`
+// is the probability the answer assigned to every option other
+// than the one it chose — the higher that is, the closer the
+// call was.
+function verdictReason(
+  verdictAnswer: ChoiceAnswer | undefined,
+  verdict: Verdict,
+  evidenceAnswer: DecisionAnswer | undefined,
+): string {
+  const probabilities = verdictAnswer?.probabilities;
+  const alternative =
+    probabilities && verdictAnswer
+      ? Object.entries(probabilities)
+          .filter(([name]) => name !== verdict)
+          .reduce((sum, [, p]) => sum + p, 0)
+      : null;
+  const evidence =
+    evidenceAnswer?.type === "noul" ? (evidenceAnswer as NoulAnswer).noul : null;
+  const parts = [`${verdict}`];
+  if (alternative !== null) parts.push(`p(alternative)=${alternative.toFixed(2)}`);
+  if (verdictAnswer?.confidence !== undefined) {
+    parts.push(`conf=${verdictAnswer.confidence.toFixed(2)}`);
   }
-}
-
-// BOOP-320: the revision annotation is replace, not append.
-// The canon#5 run's validator revised the same finding the same
-// way in consecutive passes and the body accumulated a second
-// "(severity revised by challenge pass: …)" block — new text
-// that the loop's no-change check read as progress. Stripping
-// any previous annotation first makes a re-revision observable
-// as no-change.
-const REVISION_ANNOTATION_RE =
-  /\s*\(severity revised by challenge pass: [^)]*\)/g;
-
-function stripRevisionAnnotation(body: string): string {
-  return (body || "").replace(REVISION_ANNOTATION_RE, "").trimEnd();
+  if (evidence !== null) parts.push(`evidence=${evidence.toFixed(2)}`);
+  return parts.join(" ");
 }
 
 // applyVerdicts folds the validator's verdicts into the

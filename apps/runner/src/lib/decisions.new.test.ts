@@ -1,0 +1,375 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  decideComplexityTier,
+  isBotBump,
+  scanForSecrets,
+  judgePolishedDraft,
+  creditNotVerifiable,
+  checkAttribution,
+  COMPLEXITY_CEILINGS,
+} from "./decisions/new.ts";
+import {
+  configureDispatchCeiling,
+  configureResolvedSkills,
+  dispatchCeiling,
+  MAX_DISPATCH_SKILLS,
+} from "./experts/registry.ts";
+import { DECISION_POLICY } from "./decisions/policy.ts";
+import { extractSummaryRows } from "./summary_reconcile.ts";
+import type { Ctx, Deps, Finding } from "../types.ts";
+
+function ctx(): Ctx {
+  return { jobName: "boop-test", decisionModel: null } as unknown as Ctx;
+}
+
+function noulAnswer(id: string, value: number) {
+  return { answers: { [id]: { type: "noul", noul: value } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } };
+}
+
+function scoreAnswer(id: string, score: number, confidence = 0.9) {
+  return { answers: { [id]: { type: "score", score, confidence } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } };
+}
+
+function choiceAnswer(id: string, choice: string, confidence = 0.9) {
+  return {
+    answers: { [id]: { type: "choice", choice, confidence, probabilities: { [choice]: confidence } } },
+    model: "m",
+    usage: { input_tokens: 1, output_tokens: 1 },
+  };
+}
+
+function depsWith(over: Record<string, unknown>): Deps {
+  return {
+    log: () => {},
+    errlog: () => {},
+    env: {},
+    ...over,
+  } as unknown as Deps;
+}
+
+const FINGERPRINT = { title: "chore: bump deps", files: ["package-lock.json"], shortstat: "1 file changed" };
+
+// --- 1. complexity → tier -------------------------------------------------
+
+test("complexity is off by default and issues no request", async () => {
+  let called = 0;
+  const deps = depsWith({
+    decide: async () => {
+      called += 1;
+      return scoreAnswer("complexity", 4);
+    },
+  });
+  assert.equal(await decideComplexityTier(FINGERPRINT, ctx(), deps), null);
+  assert.equal(called, 0);
+});
+
+test("a complexity score under threshold yields no tier", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_COMPLEXITY: "1" },
+    decide: async () => scoreAnswer("complexity", 3, 0.1),
+  });
+  assert.equal(await decideComplexityTier(FINGERPRINT, ctx(), deps), null);
+});
+
+test("a cleared complexity score is clamped to 0-4", async () => {
+  for (const [score, expected] of [[0, 0], [2.4, 2], [9, 4], [-3, 0]] as const) {
+    const deps = depsWith({
+      env: { BOOP_DECISION_COMPLEXITY: "1" },
+      decide: async () => scoreAnswer("complexity", score, 0.9),
+    });
+    assert.equal(await decideComplexityTier(FINGERPRINT, ctx(), deps), expected);
+  }
+});
+
+// --- 2. bot-bump gate -----------------------------------------------------
+
+test("the mechanical-change gate is off by default", async () => {
+  let called = 0;
+  const deps = depsWith({
+    decide: async () => {
+      called += 1;
+      return noulAnswer("bot_bump", 0.99);
+    },
+  });
+  assert.equal(await isBotBump(FINGERPRINT, ctx(), deps), null);
+  assert.equal(called, 0);
+});
+
+test("a high noul marks the change mechanical", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_BOT_BUMP: "1" },
+    decide: async () => noulAnswer("bot_bump", 0.95),
+  });
+  assert.equal(await isBotBump(FINGERPRINT, ctx(), deps), true);
+});
+
+test("a low noul leaves dispatch untouched", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_BOT_BUMP: "1" },
+    decide: async () => noulAnswer("bot_bump", 0.2),
+  });
+  assert.equal(await isBotBump(FINGERPRINT, ctx(), deps), false);
+});
+
+// --- 3. secret guardrail --------------------------------------------------
+
+test("the secret guardrail is off by default and leaves bodies untouched", async () => {
+  let called = 0;
+  const deps = depsWith({
+    decide: async () => {
+      called += 1;
+      return noulAnswer("secret_0", 0.99);
+    },
+  });
+  const findings = [{ id: "A", expert: "e", body: "key = sk-live-abc123" }];
+  const out = await scanForSecrets(findings, ctx(), deps);
+  assert.equal(called, 0);
+  assert.equal(out.findings[0]!.body, "key = sk-live-abc123");
+  assert.equal(out.redacted.length, 0);
+});
+
+test("a credential-shaped body is redacted and the review still posts", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_SECRET_GUARDRAIL: "1" },
+    decide: async () => noulAnswer("secret_0", 0.95),
+  });
+  const out = await scanForSecrets([{ id: "A", expert: "e", body: "key = sk-live-abc123" }], ctx(), deps);
+  assert.equal(out.redacted.length, 1);
+  assert.equal(out.findings[0]!.id, "A", "the finding survives; only its body changes");
+  assert.ok(!out.findings[0]!.body.includes("sk-live-abc123"));
+  assert.match(out.gap ?? "", /redacted/);
+});
+
+test("a placeholder body is not redacted", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_SECRET_GUARDRAIL: "1" },
+    decide: async () => noulAnswer("secret_0", 0.05),
+  });
+  const body = "pass the string 'YOUR_API_KEY_HERE'";
+  const out = await scanForSecrets([{ id: "A", expert: "e", body }], ctx(), deps);
+  assert.equal(out.findings[0]!.body, body);
+  assert.equal(out.redacted.length, 0);
+});
+
+test("the unredacted text is logged but never forwarded to the dashboard", async () => {
+  const rows: import("../types.ts").LensTelemetry[] = [];
+  const deps = depsWith({
+    env: { BOOP_DECISION_SECRET_GUARDRAIL: "1" },
+    decideLensTelemetry: rows,
+    decide: async () => ({
+      ...noulAnswer("secret_0", 0.95),
+      model: "m",
+      usage: { input_tokens: 10, output_tokens: 1, cost: 0.000001 },
+    }),
+  });
+  const out = await scanForSecrets([{ id: "A", expert: "e", body: "sk-live-abc123" }], ctx(), deps);
+  assert.equal(rows.length, 1);
+  assert.equal(JSON.stringify(rows).includes("sk-live-abc123"), false);
+  assert.equal(JSON.stringify(out.redacted).includes("sk-live-abc123"), false);
+});
+
+// --- 4. STE meaning drift -------------------------------------------------
+
+test("meaning drift is off by default so the polisher loop is unchanged", async () => {
+  let called = 0;
+  const deps = depsWith({
+    decide: async () => {
+      called += 1;
+      return noulAnswer("meaning", 0.01);
+    },
+  });
+  const out = await judgePolishedDraft("before", "after", ctx(), deps);
+  assert.equal(called, 0);
+  assert.equal(out.sameClaims, null);
+});
+
+test("a failing meaning check returns sameClaims=false so the caller keeps the prior draft", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_STE_MEANING: "1" },
+    decide: async () => noulAnswer("meaning", 0.1),
+  });
+  assert.equal((await judgePolishedDraft("a", "b", ctx(), deps)).sameClaims, false);
+});
+
+test("a passing meaning check returns true", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_STE_MEANING: "1" },
+    decide: async () => noulAnswer("meaning", 0.95),
+  });
+  assert.equal((await judgePolishedDraft("a", "b", ctx(), deps)).sameClaims, true);
+});
+
+// --- 5. prior-findings credit --------------------------------------------
+
+test("prior-findings credit is off by default", async () => {
+  let called = 0;
+  const deps = depsWith({
+    decide: async () => {
+      called += 1;
+      return choiceAnswer("fixed_0", "fixed");
+    },
+  });
+  assert.deepEqual(await creditNotVerifiable([{ id: "A", headline: "h", rationale: "r" }], ctx(), deps), {});
+  assert.equal(called, 0);
+});
+
+test("a cleared answer upgrades a not-verifiable finding", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_PRIOR_FINDINGS_CREDIT: "1" },
+    decide: async () => choiceAnswer("fixed_0", "fixed"),
+  });
+  const out = await creditNotVerifiable([{ id: "A", headline: "h", rationale: "r" }], ctx(), deps);
+  assert.equal(out.A, "fixed");
+});
+
+test("a below-threshold answer leaves the row mechanical", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_PRIOR_FINDINGS_CREDIT: "1" },
+    decide: async () => choiceAnswer("fixed_0", "fixed", 0.1),
+  });
+  assert.deepEqual(await creditNotVerifiable([{ id: "A", headline: "h", rationale: "r" }], ctx(), deps), {});
+});
+
+// --- 6. summary attribution ----------------------------------------------
+
+test("summary attribution is off by default", async () => {
+  let called = 0;
+  const deps = depsWith({
+    decide: async () => {
+      called += 1;
+      return noulAnswer("attrib_0", 0.99);
+    },
+  });
+  const out = await checkAttribution([{ id: "A", rendered: "| A | info | x |" }], { A: { title: "t" } }, ctx(), deps);
+  assert.equal(out.size, 0);
+  assert.equal(called, 0);
+});
+
+test("a misattributed row is reported", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_SUMMARY_ATTRIBUTION: "1" },
+    decide: async () => noulAnswer("attrib_0", 0.9),
+  });
+  const out = await checkAttribution([{ id: "A", rendered: "| A | info | x |" }], { A: { title: "t" } }, ctx(), deps);
+  assert.deepEqual([...out], ["A"]);
+});
+
+test("a correctly attributed row is not reported", async () => {
+  const deps = depsWith({
+    env: { BOOP_DECISION_SUMMARY_ATTRIBUTION: "1" },
+    decide: async () => noulAnswer("attrib_0", 0.05),
+  });
+  const out = await checkAttribution([{ id: "A", rendered: "| A | info | x |" }], { A: { title: "t" } }, ctx(), deps);
+  assert.equal(out.size, 0);
+});
+
+test("a row whose finding does not exist is skipped without a request", async () => {
+  let called = 0;
+  const deps = depsWith({
+    env: { BOOP_DECISION_SUMMARY_ATTRIBUTION: "1" },
+    decide: async () => {
+      called += 1;
+      return noulAnswer("attrib_0", 0.9);
+    },
+  });
+  const out = await checkAttribution([{ id: "GHOST", rendered: "| GHOST | info | x |" }], {}, ctx(), deps);
+  assert.equal(out.size, 0);
+  assert.equal(called, 0);
+});
+
+test("extractSummaryRows reads the id cell and the row text", () => {
+  const rows = extractSummaryRows(
+    ["| ID | Tier | File |", "| --- | --- | --- |", "| F-1 | Blocking | `a.ts:3` | real problem |", "| F-2 | Info | `b.ts` | ok |"].join("\n"),
+  );
+  assert.deepEqual(rows.map((r) => r.id), ["F-1", "F-2"]);
+  assert.match(rows[0]!.rendered, /real problem/);
+});
+
+// --- the ceiling the complexity tier sets -------------------------------
+
+test("a complexity tier sets the dispatch ceiling when no tenant quota is bound", async () => {
+  configureResolvedSkills(null);
+  configureDispatchCeiling(null);
+  const deps = depsWith({
+    env: { BOOP_DECISION_COMPLEXITY: "1" },
+    decide: async () => scoreAnswer("complexity", 4, 0.9),
+  });
+  const tier = await decideComplexityTier(FINGERPRINT, ctx(), deps);
+  assert.equal(tier, 4);
+  configureDispatchCeiling(COMPLEXITY_CEILINGS[tier]);
+  assert.equal(dispatchCeiling(), COMPLEXITY_CEILINGS[4]);
+  configureDispatchCeiling(null);
+});
+
+test("a tenant quota still wins over the complexity ceiling", async () => {
+  // The contract BOOP-340 promises: the complexity score never
+  // overrides BOOP_SKILLS_JSON.
+  configureResolvedSkills(JSON.stringify({ quota: 2, skills: [{ name: "naming-clarity" }] }));
+  configureDispatchCeiling(COMPLEXITY_CEILINGS[4]);
+  assert.equal(dispatchCeiling(), 2, "the tenant quota wins");
+  configureDispatchCeiling(null);
+  configureResolvedSkills(null);
+});
+
+test("the mid-range complexity tiers reproduce today's static ceiling", async () => {
+  // MAX_DISPATCH_SKILLS is 3; a mid-range change must not change
+  // the panel size relative to the pre-BOOP-340 default.
+  assert.equal(COMPLEXITY_CEILINGS[2], MAX_DISPATCH_SKILLS);
+});
+
+test("a null ceiling restores the static default", async () => {
+  configureResolvedSkills(null);
+  configureDispatchCeiling(5);
+  configureDispatchCeiling(null);
+  assert.equal(dispatchCeiling(), MAX_DISPATCH_SKILLS);
+});
+
+// --- the switch contract -------------------------------------------------
+
+test("every BOOP-340 decision defaults off in the policy table", () => {
+  for (const name of [
+    "complexity",    "bot_bump",
+    "secret_guardrail",
+    "ste_meaning",
+    "prior_findings_credit",
+    "summary_attribution",
+  ] as const) {
+    assert.equal(DECISION_POLICY[name].enabled, false, `${name} must ship dark`);
+  }
+});
+
+test("with every switch unset, a run issues no BOOP-340 request", async () => {
+  let called = 0;
+  const deps = depsWith({
+    decide: async () => {
+      called += 1;
+      return noulAnswer("x", 0.99);
+    },
+  });
+  await decideComplexityTier(FINGERPRINT, ctx(), deps);
+  await isBotBump(FINGERPRINT, ctx(), deps);
+  await scanForSecrets([{ id: "A", expert: "e", body: "b" }], ctx(), deps);
+  await judgePolishedDraft("a", "b", ctx(), deps);
+  await creditNotVerifiable([{ id: "A", headline: "h", rationale: "r" }], ctx(), deps);
+  await checkAttribution([{ id: "A", rendered: "| A | x |" }], { A: { title: "t" } }, ctx(), deps);
+  assert.equal(called, 0);
+});
+
+test("a throwing decision degrades to today's behaviour rather than failing the run", async () => {
+  const deps = depsWith({
+    env: {
+      BOOP_DECISION_BOT_BUMP: "1",
+      BOOP_DECISION_SECRET_GUARDRAIL: "1",
+      BOOP_DECISION_STE_MEANING: "1",
+    },
+    decide: async () => {
+      throw new Error("decisions: breaker open");
+    },
+  });
+  assert.equal(await isBotBump(FINGERPRINT, ctx(), deps), null);
+  const scan = await scanForSecrets([{ id: "A", expert: "e", body: "unchanged" }], ctx(), deps);
+  assert.equal(scan.findings[0]!.body, "unchanged");
+  assert.equal((await judgePolishedDraft("a", "b", ctx(), deps)).sameClaims, null);
+});

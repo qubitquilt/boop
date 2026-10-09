@@ -57,6 +57,7 @@ import {
 } from "./experts/registry.ts";
 import { defaultRankedForType } from "./classify.ts";
 import { DEFAULT_EXPERT_TIMEOUT_MS } from "./config.ts";
+import { decideSeverities, screenUnparsedFindings } from "./decisions/backstops.ts";
 import type {
   Ctx,
   Classification,
@@ -175,6 +176,20 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
     for (const f of parsed.findings) {
       if (f && !f.expert) f.expert = name;
     }
+    // BOOP-339: the severity backstop fires only for findings
+    // whose severity normalizeSeverity demoted, so the normal
+    // path costs zero decision calls.
+    let findings = await decideSeverities(
+      parsed.findings,
+      parsed.demotedSeverity,
+      ctx,
+      deps,
+    );
+    // BOOP-339: a synthesized `(unparsed response)` finding whose
+    // body is raw model text gets screened before it flows into
+    // the validator and the narrator as if it were real content.
+    const screened = await screenUnparsedFindings(findings, ctx, deps);
+    findings = screened.findings;
     const u = callResult?.usage || {};
     const telemetry: LensTelemetry | null = callResult
       ? {
@@ -193,7 +208,7 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
               : 1,
         }
       : null;
-    return { findings: parsed.findings, telemetry };
+    return { findings, telemetry };
   };
 }
 
@@ -444,6 +459,15 @@ async function defaultExpert(
   for (const f of parsed.findings) {
     if (f && !f.expert) f.expert = name;
   }
+  // BOOP-339: same two backstops as the streaming path above.
+  let findings = await decideSeverities(
+    parsed.findings,
+    parsed.demotedSeverity,
+    ctx,
+    deps,
+  );
+  const screened = await screenUnparsedFindings(findings, ctx, deps);
+  findings = screened.findings;
   const u = callResult?.usage || {};
   const telemetry: LensTelemetry | null = callResult
     ? {
@@ -462,7 +486,7 @@ async function defaultExpert(
             : 1,
       }
     : null;
-  return { findings: parsed.findings, telemetry };
+  return { findings, telemetry };
 }
 
 async function readSkillBody(skillPath: string, fs: Deps["fs"], deps: Deps): Promise<string> {
@@ -483,11 +507,21 @@ async function readSkillBody(skillPath: string, fs: Deps["fs"], deps: Deps): Pro
   return stripFrontmatter(body || "");
 }
 
-type ParsedExpert = { findings: Finding[] };
+// `demotedSeverity` records, per finding id, the raw severity the
+// model returned when normalizeSeverity mapped it to "info". One
+// silent demotion corrupts the kill filter's rejection accounting,
+// the rule escalator's Blocking promotions, the narrator's
+// re-tiering, and the summary table's tier column — so BOOP-339
+// needs to know which ones were demoted in order to ask about
+// exactly those.
+type ParsedExpert = {
+  findings: Finding[];
+  demotedSeverity: Map<string, unknown>;
+};
 
 function parseExpertResponse(text: string | null | undefined, name: string): ParsedExpert {
   if (!text || !text.trim()) {
-    return { findings: [] };
+    return { findings: [], demotedSeverity: new Map() };
   }
   const parsed = safeJsonParse<{ findings?: unknown } | null>(text, null);
   if (!parsed || typeof parsed !== "object") {
@@ -501,25 +535,31 @@ function parseExpertResponse(text: string | null | undefined, name: string): Par
           body: (text || "").trim().slice(0, 2000),
         },
       ],
+      demotedSeverity: new Map(),
     };
   }
   const findings = Array.isArray(parsed.findings) ? parsed.findings : [];
   const out: Finding[] = [];
+  const demotedSeverity = new Map<string, unknown>();
   for (let i = 0; i < findings.length; i++) {
     const f = findings[i] as Partial<Finding> | null;
     if (!f) continue;
     const f_id = typeof f.id === "string" && f.id ? f.id : `${name}-${i}`;
+    const severity = normalizeSeverity(f.severity);
+    if (severity === "info" && !isSeverity(f.severity)) {
+      demotedSeverity.set(f_id, f.severity);
+    }
     out.push({
       id: f_id,
       expert: name,
-      severity: normalizeSeverity(f.severity),
+      severity,
       title: typeof f.title === "string" ? f.title : "(no title)",
       body: typeof f.body === "string" ? f.body : "",
       ...(typeof f.path === "string" ? { path: f.path } : {}),
       ...(Number.isInteger(f.line) ? { line: f.line as number } : {}),
     });
   }
-  return { findings: out };
+  return { findings: out, demotedSeverity };
 }
 
 function normalizeSeverity(s: unknown): Finding["severity"] {
@@ -532,6 +572,13 @@ function normalizeSeverity(s: unknown): Finding["severity"] {
     default:
       return "info";
   }
+}
+
+function isSeverity(s: unknown): s is Finding["severity"] {
+  return (
+    typeof s === "string" &&
+    ["blocking", "follow-up", "optional", "info"].includes(s)
+  );
 }
 
 export type RunExpertsResult = {

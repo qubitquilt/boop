@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import {
   PR_TYPES,
   defaultClassify,
-  normalizeClassification,
-  buildClassifyPrompt,
-  parseClassifyReply,
   defaultRankedForType,
+  rankSkillsByProbability,
+  confidenceFromProbability,
+  readPrType,
   PR_TYPE_DEFAULT_POOLS,
 } from "./classify.ts";
 import {
@@ -15,8 +15,37 @@ import {
 } from "./experts.ts";
 import {
   SKILLS,
+  SKILL_NAMES,
   MAX_DISPATCH_SKILLS,
 } from "./experts/registry.ts";
+
+// BOOP-337: the classifier no longer calls a chat model, so the
+// fixtures inject `deps.decide` (the typed-answer seam) rather
+// than a `callOpenRouter` reply to be parsed.
+function makeCtx(over: Record<string, unknown> = {}) {
+  return {
+    prBaseRef: "main",
+    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
+    previousHeadSha: null,
+    reviewNumber: 1,
+    prTitle: "fix(runner): something",
+    ...over,
+  };
+}
+
+function makeDeps(over: Record<string, unknown> = {}) {
+  return {
+    paths: { repoDir: "/work/repo" },
+    env: { OPENROUTER_API_KEY: "sk-test" },
+    execFile: (async (_bin: string, args: string[]) => {
+      if (args.includes("--name-only")) return { stdout: "a.ts\nb.ts\n", stderr: "" };
+      if (args.includes("--shortstat")) return { stdout: "2 files changed, 47 insertions(+)", stderr: "" };
+      throw new Error(`unexpected git call: ${args.join(" ")}`);
+    }) as never,
+    log: () => {},
+    ...over,
+  };
+}
 
 test("PR_TYPES is a closed vocabulary the dispatcher keys on", () => {
   // Pinned by QUB-94. The dispatch sub-stage (QUB-95) maps
@@ -59,156 +88,199 @@ test("defaultClassify returns 'unknown/low' when deps lacks repoDir/execFile (pr
   assert.equal(result.confidence, "low");
 });
 
-test("defaultClassify returns 'unknown/low' when ctx.openrouterModel is unset", async () => {
-  // Without a model the classifier cannot make the LLM call.
-  // Falling back to the dispatcher's default expert pool is
-  // safer than picking a routing the operator never configured.
-  const ctx = {
-    openrouterModel: null,
-    prBaseRef: "main",
-    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
-    previousHeadSha: null,
-    reviewNumber: 1,
-  };
-  const deps = {
-    paths: { repoDir: "/work/repo" },
-    execFile: async () => ({ stdout: "a.ts\nb.ts\n", stderr: "" }),
-    log: () => {},
-  };
-  const result = await defaultClassify(ctx, deps);
+test("defaultClassify returns 'unknown/low' when the decisions module is off", async () => {
+  // BOOP_DECISIONS_ENABLED=0 is the module brake. The
+  // classifier takes today's unknown fallback rather than
+  // falling back to a chat completion the pipeline no longer
+  // carries.
+  const ctx = makeCtx();
+  const deps = makeDeps({ env: { BOOP_DECISIONS_ENABLED: "0" } });
+  const result = await defaultClassify(ctx as never, deps as never);
   assert.equal(result.type, "unknown");
   assert.equal(result.confidence, "low");
 });
 
-test("defaultClassify routes a bug-fix PR to bug-fix (LLM reply verbatim)", async () => {
+test("defaultClassify routes a bug-fix PR to bug-fix from a typed choice answer", async () => {
   // PR #214's pre-fix shape: a bug-fix PR routed to the wrong
-  // expert pool (design-pattern + readability) because the
-  // classifier returned `unknown`. The post-fix classifier
-  // reads `git diff --name-only` for the changed files and
-  // asks the model for a one-word type. A model that returns
-  // the exact word `bug-fix` lands in the `bug-fix` bucket
-  // with `high` confidence (the verbatim-from-PR_TYPES path).
-  const ctx = {
-    openrouterModel: "minimax/minimax-m3",
-    prBaseRef: "main",
-    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
-    previousHeadSha: null,
-    reviewNumber: 1,
-    prTitle: "fix(runner): write credential helper store file in git-credential URL format",
-  };
-  const deps = {
-    paths: { repoDir: "/work/repo" },
-    execFile: async (bin, args) => {
-      if (args.includes("--name-only")) {
-        return { stdout: "apps/runner/src/lib/git.ts\napps/runner/src/lib/git.test.ts\n", stderr: "" };
-      }
-      if (args.includes("--shortstat")) {
-        return { stdout: "2 files changed, 47 insertions(+), 12 deletions(-)", stderr: "" };
-      }
-      throw new Error(`unexpected git call: ${args.join(" ")}`);
-    },
-    callOpenRouter: async () => ({
-      text: "bug-fix",
-      model: "minimax/minimax-m3",
-      usage: { prompt_tokens: 100, completion_tokens: 5, cost: 0.0001 },
+  // expert pool because the classifier returned `unknown`.
+  const ctx = makeCtx({ prTitle: "fix(runner): write credential helper store file" });
+  const deps = makeDeps({
+    decide: async () => ({
+      answers: {
+        pr_type: { type: "choice", choice: "bug-fix", confidence: 0.82, probabilities: { "bug-fix": 0.82 } },
+        skills: { type: "choice", choice: "silent-fallbacks", probabilities: { "silent-fallbacks": 0.5, "scenario-walk": 0.3, "test-gap-taxonomy": 0.2 } },
+      },
+      model: "typesafe/jev-1.13-20260917",
+      provider: "TypeSafe",
+      usage: { input_tokens: 476, output_tokens: 70, cost: 0.00002 },
     }),
-    log: () => {},
-  };
-  const result = await defaultClassify(ctx, deps);
+  });
+  const result = await defaultClassify(ctx as never, deps as never);
   assert.equal(result.type, "bug-fix");
-  assert.equal(result.confidence, "high");
-});
-
-test("defaultClassify normalizes a fuzzy reply and stamps confidence=medium", async () => {
-  // A model that says "add a new endpoint" should land in the
-  // `feature` bucket (the keyword `add` triggers the feature
-  // fallback in normalizeClassification). The confidence is
-  // `medium`, not `high`, because the reply was not verbatim
-  // from PR_TYPES — the operator may want to know the LLM had
-  // to do fuzzy matching.
-  const ctx = {
-    openrouterModel: "minimax/minimax-m3",
-    prBaseRef: "main",
-    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
-    previousHeadSha: null,
-    reviewNumber: 1,
-    prTitle: "Add a new endpoint for /api/reviews",
-  };
-  const deps = {
-    paths: { repoDir: "/work/repo" },
-    execFile: async (bin, args) => {
-      if (args.includes("--name-only")) {
-        return { stdout: "apps/receiver/internal/webhook/handler.go\n", stderr: "" };
-      }
-      if (args.includes("--shortstat")) {
-        return { stdout: "1 file changed, 30 insertions(+)", stderr: "" };
-      }
-      throw new Error(`unexpected git call: ${args.join(" ")}`);
-    },
-    callOpenRouter: async () => ({
-      text: "feature work — adds a new endpoint",
-      model: "minimax/minimax-m3",
-      usage: {},
-    }),
-    log: () => {},
-  };
-  const result = await defaultClassify(ctx, deps);
-  assert.equal(result.type, "feature");
+  // 0.82 clears the policy threshold but is not near-certain, so it
+  // reads as `medium` rather than `high`. The old `high` band meant
+  // "the model echoed the exact word we asked for", which has no
+  // equivalent here — a decision answer is always a key we sent.
   assert.equal(result.confidence, "medium");
+  assert.deepEqual(result.ranked, ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"]);
+  assert.equal(result.degraded, false);
 });
 
-test("defaultClassify falls back to unknown/low when the LLM call throws", async () => {
+test("defaultClassify falls back to defaultRankedForType when no probabilities come back", async () => {
+  // A choice answer with no distribution carries no ranking. The
+  // mechanical pool for the type is the honest fallback — never
+  // a partial or guessed list.
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decide: async () => ({
+      answers: {
+        pr_type: { type: "choice", choice: "refactor", confidence: 0.9 },
+        skills: { type: "choice", choice: "naming-clarity" },
+      },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const result = await defaultClassify(ctx as never, deps as never);
+  assert.equal(result.type, "refactor");
+  assert.deepEqual(result.ranked, defaultRankedForType("refactor"));
+});
+
+test("defaultClassify falls back to unknown/low when the decision call throws", async () => {
   // The classifier must not block the run. An OpenRouter 5xx,
-  // network blip, or aborted request falls through to the
-  // default expert pool — same as the stub.
-  const ctx = {
-    openrouterModel: "minimax/minimax-m3",
-    prBaseRef: "main",
-    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
-    previousHeadSha: null,
-    reviewNumber: 1,
-    prTitle: "fix(runner): ...something",
-  };
-  const deps = {
-    paths: { repoDir: "/work/repo" },
-    execFile: async (bin, args) => {
-      if (args.includes("--name-only")) {
-        return { stdout: "apps/runner/src/lib/git.ts\n", stderr: "" };
-      }
-      if (args.includes("--shortstat")) {
-        return { stdout: "1 file changed, 5 insertions(+), 2 deletions(-)", stderr: "" };
-      }
-      throw new Error("unexpected");
+  // network blip, or an open breaker falls through to the
+  // default expert pool — same shape as every other failure.
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decide: async () => {
+      throw new Error("decisions: HTTP 500");
     },
-    callOpenRouter: async () => {
-      throw new Error("OpenRouter 502");
-    },
-    log: () => {},
-  };
-  const result = await defaultClassify(ctx, deps);
+  });
+  const result = await defaultClassify(ctx as never, deps as never);
   assert.equal(result.type, "unknown");
   assert.equal(result.confidence, "low");
 });
 
-test("defaultClassify falls back to unknown/low on empty LLM reply", async () => {
-  const ctx = {
-    openrouterModel: "minimax/minimax-m3",
-    prBaseRef: "main",
-    prHeadSha: "0123456789abcdef0123456789abcdef01234567",
-    previousHeadSha: null,
-    reviewNumber: 1,
-  };
-  const deps = {
-    paths: { repoDir: "/work/repo" },
-    execFile: async (bin, args) => {
-      if (args.includes("--name-only")) return { stdout: "a.ts\n", stderr: "" };
-      if (args.includes("--shortstat")) return { stdout: "1 file changed", stderr: "" };
-      throw new Error("unexpected");
+test("defaultClassify falls back to unknown/low when the answer is below threshold", async () => {
+  // A low-confidence answer is a real answer, not an error: the
+  // log says so, so an operator tuning the threshold can tell the
+  // two apart in the run log.
+  const ctx = makeCtx();
+  const logs: string[] = [];
+  const deps = makeDeps({
+    decide: async () => ({
+      answers: {
+        pr_type: { type: "choice", choice: "bug-fix", confidence: 0.2 },
+        skills: { type: "choice", choice: "naming-clarity" },
+      },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+    log: (stage: string, msg: string) => logs.push(`${stage}:${msg}`),
+  });
+  const result = await defaultClassify(ctx as never, deps as never);
+  assert.equal(result.type, "unknown");
+  assert.equal(result.confidence, "low");
+  assert.ok(
+    logs.some((l) => l.includes("below threshold")),
+    `expected a low-confidence log line, got ${JSON.stringify(logs)}`,
+  );
+});
+
+test("an 'unknown' verdict at high confidence is still degraded", async () => {
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decide: async () => ({
+      answers: {
+        pr_type: { type: "choice", choice: "unknown", confidence: 0.95 },
+        skills: { type: "choice", choice: "naming-clarity" },
+      },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const result = await defaultClassify(ctx as never, deps as never);
+  assert.equal(result.type, "unknown");
+  assert.equal(result.degraded, true);
+  assert.deepEqual(result.ranked, defaultRankedForType("unknown"));
+});
+
+test("defaultClassify falls back to unknown/low when pr_type names an unoffered type", async () => {
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decide: async () => ({
+      answers: {
+        pr_type: { type: "choice", choice: "add-new-endpoint", confidence: 0.99 },
+        skills: { type: "choice", choice: "api-surface" },
+      },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const result = await defaultClassify(ctx as never, deps as never);
+  assert.equal(result.type, "unknown");
+});
+
+test("a served classification records one decisions:pr_type lens row", async () => {
+  const rows: import("../types.ts").LensTelemetry[] = [];
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decideLensTelemetry: rows,
+    decide: async () => ({
+      answers: {
+        pr_type: { type: "choice", choice: "bug-fix", confidence: 0.9 },
+        skills: { type: "choice", choice: "silent-fallbacks", probabilities: { "silent-fallbacks": 0.9 } },
+      },
+      model: "typesafe/jev-1.13-20260917",
+      provider: "TypeSafe",
+      usage: { input_tokens: 476, output_tokens: 70, cost: 0.000019992 },
+    }),
+  });
+  await defaultClassify(ctx as never, deps as never);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.lens, "decisions:pr_type");
+  assert.equal(rows[0]!.costUsd, 0.000019992);
+});
+
+test("the 200-file cap still truncates the state", async () => {
+  let state: { files?: string[] } = {};
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decide: async (req) => {
+      state = req.state as { files?: string[] };
+      return {
+        answers: {
+          pr_type: { type: "choice", choice: "feature", confidence: 0.9 },
+          skills: { type: "choice", choice: "api-surface" },
+        },
+        model: "m",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
     },
-    callOpenRouter: async () => ({ text: "", model: "x", usage: {} }),
-    log: () => {},
-  };
-  const result = await defaultClassify(ctx, deps);
+  });
+  const many = Array.from({ length: 500 }, (_, i) => `file${i}.ts`).join("\n");
+  deps.execFile = (async (_bin: string, args: string[]) => {
+    if (args.includes("--name-only")) return { stdout: many, stderr: "" };
+    if (args.includes("--shortstat")) return { stdout: "500 files changed", stderr: "" };
+    throw new Error("unexpected");
+  }) as never;
+  await defaultClassify(ctx as never, deps as never);
+  assert.equal(state.files?.length, 200);
+});
+
+test("defaultClassify falls back to unknown/low when the answer carries no type", async () => {
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decide: async () => ({
+      answers: {
+        pr_type: { type: "choice", choice: "" },
+        skills: { type: "choice", choice: "naming-clarity" },
+      },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  });
+  const result = await defaultClassify(ctx as never, deps as never);
   assert.equal(result.type, "unknown");
   assert.equal(result.confidence, "low");
 });
@@ -282,10 +354,17 @@ test("defaultClassify recovers from shallow-clone 'no merge base' by deepening b
       }
       throw new Error(`unexpected git call: ${args.join(" ")}`);
     },
-    callOpenRouter: async () => ({ text: "bug-fix", model: "x", usage: {} }),
+    decide: async () => ({
+      answers: {
+        pr_type: { type: "choice", choice: "bug-fix", confidence: 0.95 },
+        skills: { type: "choice", choice: "silent-fallbacks", probabilities: { "silent-fallbacks": 0.9 } },
+      },
+      model: "m",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
     log: () => {},
   };
-  const result = await defaultClassify(ctx, deps);
+  const result = await defaultClassify(ctx as never, deps as never);
   assert.equal(result.type, "bug-fix");
   // Recovery must run before the retry: one `git fetch --depth`
   // call between the failing diff and the succeeding retry.
@@ -361,23 +440,6 @@ test("defaultClassify falls back to unknown/low when the recovery fetch itself f
   assert.equal(result.confidence, "low");
 });
 
-test("buildClassifyPrompt lists the seven PR-type words verbatim", () => {
-  // The model is asked to pick one of seven types. The prompt
-  // must list every type verbatim (PR_TYPES is the closed
-  // vocabulary; the dispatcher keys on these exact strings).
-  const prompt = buildClassifyPrompt({
-    title: "fix(runner): some bug",
-    files: ["a.ts"],
-    shortstat: "1 file changed, 5 insertions(+), 2 deletions(-)",
-  });
-  for (const t of PR_TYPES) {
-    assert.ok(prompt.includes(t), `prompt missing type: ${t}`);
-  }
-  assert.match(prompt, /ONE LINE OF JSON/);
-  assert.match(prompt, /"experts"/);
-  assert.match(prompt, /effort/);
-  assert.match(prompt, /No prose, no markdown fences/);
-});
 
 test("every default ranking resolves to registry skills, capped at 3", () => {
   // Selection model: the classifier ranks from the long menu;
@@ -401,66 +463,58 @@ test("every default ranking resolves to registry skills, capped at 3", () => {
 });
 
 test("parseClassifyReply extracts type + ranked skills from a JSON reply", () => {
-  const parsed = parseClassifyReply(
-    '{"type": "bug-fix", "experts": ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"]}',
+  // BOOP-337 replaced the JSON-reply path with typed choice
+  // answers. The shape this test pinned — a ranked list of
+  // registry names — now arrives as a probability map, and
+  // ranking is a pure sort.
+  const ranked = rankSkillsByProbability(
+    { "silent-fallbacks": 0.42, "scenario-walk": 0.31, "test-gap-taxonomy": 0.27 },
+    3,
   );
-  assert.equal(parsed.type, "bug-fix");
-  assert.deepEqual(parsed.ranked, [
-    "silent-fallbacks",
-    "scenario-walk",
-    "test-gap-taxonomy",
-  ]);
+  assert.deepEqual(ranked, ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"]);
 });
 
-test("parseClassifyReply snaps fuzzy skill names and drops unknown ones", () => {
-  const parsed = parseClassifyReply(
-    '{"type": "feature", "experts": ["Silent Fallbacks", "unhandledfailures", "made-up-lens", "naming-clarity"]}',
+test("skill ranking takes the top N by probability, descending", () => {
+  const ranked = rankSkillsByProbability(
+    { "scenario-walk": 0.9, "naming-clarity": 0.1, "api-surface": 0.5 },
+    2,
   );
-  assert.equal(parsed.type, "feature");
-  assert.deepEqual(parsed.ranked, [
-    "silent-fallbacks",
-    "unhandled-failures",
-    "naming-clarity",
-  ]);
+  assert.deepEqual(ranked, ["scenario-walk", "api-surface"]);
 });
 
-test("parseClassifyReply falls back to a bare type word (pre-ranked format)", () => {
-  const parsed = parseClassifyReply("refactor");
-  assert.equal(parsed.type, "refactor");
-  assert.equal(parsed.ranked, null);
+test("skill ranking returns null when no distribution came back", () => {
+  // Null means "no signal" and sends the caller to
+  // defaultRankedForType. Guessing an order here would dispatch
+  // an arbitrary panel.
+  assert.equal(rankSkillsByProbability(undefined, 3), null);
+  assert.equal(rankSkillsByProbability({}, 3), null);
 });
 
-test("normalizeClassification maps known types verbatim", () => {
-  // The real classifier can return any string the LLM emits.
-  // The normalizer coerces it to a known bucket so the
-  // dispatcher's mapping never sees a surprise.
-  for (const t of PR_TYPES) {
-    assert.equal(normalizeClassification(t), t);
-  }
-  assert.equal(normalizeClassification("FEATURE"), "feature");
-  assert.equal(normalizeClassification("  feature  "), "feature");
+test("skill ranking ignores probabilities for skills we never offered", () => {
+  // A key outside SKILL_NAMES cannot reach the dispatcher, so it
+  // must not displace a real skill in the ranking.
+  const ranked = rankSkillsByProbability(
+    { "regressionhunter": 0.99, "naming-clarity": 0.4 },
+    3,
+  );
+  assert.deepEqual(ranked, ["naming-clarity"]);
 });
 
-test("normalizeClassification maps fuzzy types to the right bucket", () => {
-  assert.equal(normalizeClassification("bug fix"), "bug-fix");
-  assert.equal(normalizeClassification("Bug Fix"), "bug-fix");
-  assert.equal(normalizeClassification("feature work"), "feature");
-  assert.equal(normalizeClassification("add new endpoint"), "feature");
-  assert.equal(normalizeClassification("refactor this"), "refactor");
-  assert.equal(normalizeClassification("clean up"), "refactor");
-  assert.equal(normalizeClassification("update docs"), "docs");
-  assert.equal(normalizeClassification("readme"), "docs");
-  assert.equal(normalizeClassification("add tests"), "test-only");
-  assert.equal(normalizeClassification("ci config"), "infra");
-  assert.equal(normalizeClassification("build script"), "infra");
+test("a choice answer can never name a type we did not ask for", () => {
+  // The old fuzzy matcher mapped "Bug fix" / "add new endpoint"
+  // onto buckets by keyword. A choice answer is a key we sent, so
+  // an unrecognised one falls to the unknown path instead of
+  // silently routing on a guess.
+  const type = readPrType({ type: "choice", choice: "add new endpoint" });
+  assert.equal(type, null);
+  assert.equal(readPrType({ type: "choice", choice: "bug-fix" }), "bug-fix");
 });
 
-test("normalizeClassification falls back to 'unknown' on garbage", () => {
-  assert.equal(normalizeClassification(""), "unknown");
-  assert.equal(normalizeClassification("nonsense"), "unknown");
-  assert.equal(normalizeClassification(null), "unknown");
-  assert.equal(normalizeClassification(undefined), "unknown");
-  assert.equal(normalizeClassification(42), "unknown");
+test("confidence bands come from the policy threshold, not a verbatim heuristic", () => {
+  assert.equal(confidenceFromProbability(0.95, {}, "pr_type"), "high");
+  assert.equal(confidenceFromProbability(0.6, {}, "pr_type"), "medium");
+  assert.equal(confidenceFromProbability(0.2, {}, "pr_type"), "low");
+  assert.equal(confidenceFromProbability(null, {}, "pr_type"), "low");
 });
 
 test("defaultClassify marks the classification degraded on every fallback path", async () => {
@@ -502,7 +556,7 @@ test("defaultClassify marks the classification degraded on every fallback path",
       log: () => {},
       paths: { repoDir: "/work/repo" },
       execFile: async () => ({ stdout: "a.ts\n" }),
-      callOpenRouter: async () => {
+      decide: async () => {
         throw new Error("aborted");
       },
     },
@@ -510,32 +564,72 @@ test("defaultClassify marks the classification degraded on every fallback path",
   assert.equal(llmFail.degraded, true);
 });
 
-test("defaultClassify passes low reasoning effort on the classify call", async () => {
-  // The classifier must not let a reasoning model burn its
-  // 30s budget on thinking tokens. Capture the deps the
-  // wrapper receives and assert the reasoning control.
-  let captured = null;
-  const result = await defaultClassify(
-    {
-      openrouterModel: "minimax/minimax-m3",
-      prBaseRef: "main",
-      prHeadSha: "0123456789abcdef0123456789abcdef01234567",
-      previousHeadSha: null,
-      reviewNumber: 1,
-      prTitle: "fix(runner): write credential helper store file",
+test("defaultClassify sends one request carrying both questions and the structured state", async () => {
+  // The point of the swap: the state is structured (not a
+  // flattened prompt string) and both questions ride in one
+  // request, evaluated against that same state.
+  let captured: { state?: unknown; questions?: Record<string, { type: string }> } = {};
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decide: async (req: { state: unknown; questions: Record<string, { type: string }> }) => {
+      captured = { state: req.state, questions: req.questions };
+      return {
+        answers: {
+          pr_type: { type: "choice", choice: "bug-fix", confidence: 0.95 },
+          skills: { type: "choice", choice: "silent-fallbacks", probabilities: { "silent-fallbacks": 0.9 } },
+        },
+        model: "m",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
     },
-    {
-      log: () => {},
-      paths: { repoDir: "/work/repo" },
-      execFile: async () => ({ stdout: "a.ts\n" }),
-      callOpenRouter: async (_prompt, callDeps) => {
-        captured = callDeps;
-        return { text: "bug-fix" };
-      },
+  });
+  await defaultClassify(ctx as never, deps as never);
+  assert.deepEqual(Object.keys(captured.questions ?? {}).sort(), ["pr_type", "skills"]);
+  const state = captured.state as { title: string; files: string[]; shortstat: string };
+  assert.equal(typeof state.title, "string");
+  assert.ok(Array.isArray(state.files));
+  assert.equal(typeof state.shortstat, "string");
+});
+
+test("the pr_type criteria are exactly the seven PR_TYPES", async () => {
+  let criteria: Record<string, string> | null = null;
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decide: async (req: { questions: Record<string, { criteria?: unknown }> }) => {
+      criteria = req.questions.pr_type?.criteria as Record<string, string>;
+      return {
+        answers: {
+          pr_type: { type: "choice", choice: "bug-fix", confidence: 0.95 },
+          skills: { type: "choice", choice: "naming-clarity" },
+        },
+        model: "m",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
     },
-  );
-  assert.deepEqual(captured?.reasoning, { effort: "low", exclude: true });
-  assert.equal(captured?.timeoutMs, 30_000);
-  assert.equal(result.type, "bug-fix");
-  assert.equal(result.degraded, false);
+  });
+  await defaultClassify(ctx as never, deps as never);
+  assert.deepEqual(Object.keys(criteria ?? {}).sort(), [...PR_TYPES].sort());
+});
+
+test("the skills criteria are exactly the registry catalog", async () => {
+  // The skill catalog stays the single source of truth: the
+  // menu the old prompt rendered is now the criteria map, built
+  // from the same registry names.
+  let criteria: Record<string, string> | null = null;
+  const ctx = makeCtx();
+  const deps = makeDeps({
+    decide: async (req: { questions: Record<string, { criteria?: unknown }> }) => {
+      criteria = req.questions.skills?.criteria as Record<string, string>;
+      return {
+        answers: {
+          pr_type: { type: "choice", choice: "bug-fix", confidence: 0.95 },
+          skills: { type: "choice", choice: "naming-clarity" },
+        },
+        model: "m",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      };
+    },
+  });
+  await defaultClassify(ctx as never, deps as never);
+  assert.deepEqual(Object.keys(criteria ?? {}).sort(), [...SKILL_NAMES].sort());
 });

@@ -60,6 +60,7 @@ import { stripFrontmatter } from "./prompt_parts.ts";
 import { readWithRetry } from "./openrouter/read.ts";
 import { buildPolisherPrompt } from "./ste-lint-agent.ts";
 import { pickModel, pickTemperature } from "./agents_config.ts";
+import { judgePolishedDraft } from "./decisions/new.ts";
 import type { Ctx, Deps, Review } from "../types.ts";
 
 export const POLISHER_NO_IMPROVEMENT_MARKER =
@@ -357,6 +358,28 @@ export async function runSteLint(
         iteration: i,
         err: String(err instanceof Error ? err.message : err),
       });
+    }
+
+    // BOOP-340 decision 4: meaning drift. A draft can score fewer lint
+    // violations and quietly stop making the claims it started
+    // with — the real risk of a text-rewriting polisher, and
+    // nothing checked it. A failing meaning check keeps the PRIOR
+    // draft, the same contract the parse-failure path uses, and
+    // the iteration still counts against the budget.
+    if (next && !parseFailed) {
+      const judged = await judgePolishedDraft(
+        current.summary,
+        next.summary,
+        ctx,
+        deps,
+      );
+      if (judged.sameClaims === false) {
+        parseFailed = true;
+        deps.log?.("ste-polisher", "meaning drift; keeping prior draft", {
+          iteration: i,
+        });
+        next = null;
+      }
     }
 
     const after = next ? countDrift(next) : before;

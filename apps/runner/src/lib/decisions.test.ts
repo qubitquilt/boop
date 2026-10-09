@@ -1,0 +1,380 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  callDecisions,
+  parseDecisionsResponse,
+  decisionLensRow,
+  resetDecisionBreaker,
+  DecisionCallError,
+  DEFAULT_DECISION_MODEL,
+  DECISIONS_URL,
+  type CallDecisionsDeps,
+} from "./decisions/client.ts";
+import {
+  DECISION_POLICY,
+  answerProbability,
+  clearsThreshold,
+  isDecisionEnabled,
+  decisionEnvKey,
+  minConfidenceFor,
+  type DecisionName,
+} from "./decisions/policy.ts";
+import type { DecisionQuestion } from "./decisions/types.ts";
+
+type Captured = { url: string; opts: Record<string, unknown> };
+
+/** A fake fetch that records the request and replays queued responses. */
+function fakeFetch(
+  responses: Array<{ status: number; body: unknown } | { throws: string }>,
+): { fetch: CallDecisionsDeps["fetch"]; calls: Captured[] } {
+  const calls: Captured[] = [];
+  let i = 0;
+  const fn = (async (url: string, opts: Record<string, unknown>) => {
+    calls.push({ url, opts });
+    const next = responses[Math.min(i, responses.length - 1)];
+    i += 1;
+    if (!next) throw new Error("no queued response");
+    if ("throws" in next) throw new Error(next.throws);
+    const body = JSON.stringify(next.body);
+    return {
+      ok: next.status >= 200 && next.status < 300,
+      status: next.status,
+      text: async () => body,
+      json: async () => JSON.parse(body),
+    };
+  }) as NonNullable<CallDecisionsDeps["fetch"]>;
+  return { fetch: fn, calls };
+}
+
+const CHOICE_Q: Record<string, DecisionQuestion> = {
+  team: { type: "choice", instructions: "Which team owns this?", criteria: { a: "Team A", b: "Team B" } },
+};
+
+const NOUL_Q: Record<string, DecisionQuestion> = {
+  is_bug: { type: "noul", instructions: "Is this a bug?" },
+};
+
+const SCORE_Q: Record<string, DecisionQuestion> = {
+  urgency: { type: "score", instructions: "How urgent?", criteria: ["low", "high"] },
+};
+
+function deps(fetchImpl: CallDecisionsDeps["fetch"], over: Partial<CallDecisionsDeps> = {}): CallDecisionsDeps {
+  return {
+    fetch: fetchImpl,
+    env: { OPENROUTER_API_KEY: "sk-test" },
+    retryBudgetMs: 0,
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  resetDecisionBreaker();
+});
+
+// --- request shape -------------------------------------------------------
+
+test("the request round-trips method, path, auth, model, state and questions", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "typesafe/jev-1.13-20260917", usage: { input_tokens: 10, output_tokens: 2, cost: 0.0001 } } },
+  ]);
+  const state = { title: "fix thing", files: ["a.ts"], shortstat: "1 file changed" };
+  const questions = CHOICE_Q;
+
+  await callDecisions({ state, questions }, deps(fetch, { model: "typesafe/jev-1.13", sessionId: "job-1" }));
+
+  assert.equal(calls.length, 1);
+  const call = calls[0]!;
+  assert.equal(call.url, DECISIONS_URL);
+  assert.equal(call.opts.method, "POST");
+  const headers = call.opts.headers as Record<string, string>;
+  assert.equal(headers.Authorization, "Bearer sk-test");
+  assert.equal(headers["Content-Type"], "application/json");
+  const body = JSON.parse(call.opts.body as string);
+  assert.equal(body.model, "typesafe/jev-1.13");
+  assert.equal(body.session_id, "job-1");
+  assert.deepEqual(body.state, state);
+  assert.deepEqual(body.questions, questions);
+});
+
+test("the app identity headers ride along and empty values are dropped", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fetch, {
+      env: {
+        OPENROUTER_API_KEY: "sk-test",
+        OPENROUTER_HTTP_REFERER: "https://qubitquilt.dev/boop",
+        OPENROUTER_APP_TITLE: "BoopPr",
+        // Unset: must not produce a blank header.
+        OPENROUTER_APP_CATEGORIES: "",
+      },
+    }),
+  );
+  const headers = calls[0]!.opts.headers as Record<string, string>;
+  assert.equal(headers["HTTP-Referer"], "https://qubitquilt.dev/boop");
+  assert.equal(headers["X-OpenRouter-Title"], "BoopPr");
+  assert.equal(headers["X-OpenRouter-Categories"], undefined);
+});
+
+test("the default model is used when the caller pins none", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  await callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch));
+  assert.equal(
+    JSON.parse(calls[0]!.opts.body as string).model,
+    DEFAULT_DECISION_MODEL,
+  );
+});
+
+test("a long session id is truncated to the API's 256-char limit", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  await callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { sessionId: "x".repeat(400) }));
+  assert.equal((JSON.parse(calls[0]!.opts.body as string).session_id as string).length, 256);
+});
+
+// --- auth ----------------------------------------------------------------
+
+test("a missing API key throws the sdk.ts message shape and sends nothing", async () => {
+  const { fetch, calls } = fakeFetch([]);
+  await assert.rejects(
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { env: {} })),
+    /OPENROUTER_API_KEY is not set/,
+  );
+  assert.equal(calls.length, 0, "no unauthenticated request may be sent");
+});
+
+// --- response parsing ----------------------------------------------------
+
+test("each primitive parses into its typed arm", async () => {
+  const { fetch } = fakeFetch([
+    {
+      status: 200,
+      body: {
+        answers: {
+          team: { type: "choice", choice: "b", probabilities: { a: 0.16, b: 0.84 }, confidence: 0.75 },
+          is_bug: { type: "noul", noul: 0.96 },
+          urgency: { type: "score", score: 1.99, probabilities: { "0": 0, "1": 0.99 }, legend: { "0": "low", "1": "high" }, confidence: 0.99 },
+        },
+        model: "typesafe/jev-1.13-20260917",
+        provider: "TypeSafe",
+        usage: { input_tokens: 476, output_tokens: 70, cost: 0.000019992 },
+      },
+    },
+  ]);
+  const res = await callDecisions(
+    { state: "s", questions: { ...CHOICE_Q, ...NOUL_Q, ...SCORE_Q } },
+    deps(fetch),
+  );
+  assert.deepEqual(res.answers.team, { type: "choice", choice: "b", probabilities: { a: 0.16, b: 0.84 }, confidence: 0.75 });
+  assert.deepEqual(res.answers.is_bug, { type: "noul", noul: 0.96 });
+  assert.equal(res.answers.urgency?.type, "score");
+  assert.equal(res.usage.cost, 0.000019992);
+  assert.equal(res.provider, "TypeSafe");
+});
+
+test("a choice answer with no probabilities/confidence still parses", () => {
+  const parsed = parseDecisionsResponse(
+    { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } },
+    CHOICE_Q,
+  );
+  assert.deepEqual(parsed.answers.team, { type: "choice", choice: "a" });
+});
+
+test("a noul answer is only the scalar — no confidence is invented", () => {
+  const parsed = parseDecisionsResponse(
+    { answers: { is_bug: { type: "noul", noul: 0.4 } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } },
+    NOUL_Q,
+  );
+  assert.deepEqual(parsed.answers.is_bug, { type: "noul", noul: 0.4 });
+});
+
+test("a malformed answer throws rather than yielding a partial object", () => {
+  const cases: Array<[string, unknown, Record<string, DecisionQuestion>]> = [
+    ["missing answer", { answers: {}, model: "m", usage: { input_tokens: 1, output_tokens: 1 } }, CHOICE_Q],
+    ["wrong discriminant", { answers: { team: { type: "noul", noul: 0.5 } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } }, CHOICE_Q],
+    ["missing choice", { answers: { team: { type: "choice" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } }, CHOICE_Q],
+    ["non-numeric noul", { answers: { is_bug: { type: "noul", noul: "yes" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } }, NOUL_Q],
+    ["no answers envelope", { model: "m", usage: { input_tokens: 1, output_tokens: 1 } }, CHOICE_Q],
+    ["not an object", "nope", CHOICE_Q],
+  ];
+  for (const [label, body, questions] of cases) {
+    assert.throws(() => parseDecisionsResponse(body, questions), DecisionCallError, label);
+  }
+});
+
+test("usage defaults to zero when the provider omits it", () => {
+  const parsed = parseDecisionsResponse(
+    { answers: { team: { type: "choice", choice: "a" } }, model: "m" },
+    CHOICE_Q,
+  );
+  assert.deepEqual(parsed.usage, { input_tokens: 0, output_tokens: 0 });
+});
+
+// --- retry ---------------------------------------------------------------
+
+test("429 then 200 serves one response and surfaces no error", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 429, body: { error: { code: 429, message: "Rate limit exceeded" } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1, cost: 0.5 } } },
+  ]);
+  const res = await callDecisions(
+    { state: "s", questions: CHOICE_Q },
+    deps(fetch, { retryBudgetMs: 10_000 }),
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(res.answers.team?.type, "choice");
+  assert.equal(res.usage.cost, 0.5);
+});
+
+test("a 401 is not retried — a caller error cannot be fixed by trying again", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 401, body: { error: { code: 401, message: "Missing Authentication header" } } },
+  ]);
+  await assert.rejects(
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 10_000 })),
+    /Missing Authentication header/,
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("a malformed body is not retried even when the budget allows it", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 200, body: { answers: {}, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  await assert.rejects(
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 10_000 })),
+    DecisionCallError,
+  );
+  assert.equal(calls.length, 1, "the provider answered; a retry would answer identically");
+});
+
+test("retries are bounded by one wall-clock budget, not per attempt", async () => {
+  const { fetch, calls } = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  await assert.rejects(
+    callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0 })),
+    DecisionCallError,
+  );
+  assert.equal(calls.length, 1, "a zero budget permits exactly one attempt");
+});
+
+// --- breaker -------------------------------------------------------------
+
+test("three consecutive 500s open the breaker; the fourth call issues no request", async () => {
+  const { fetch, calls } = fakeFetch([{ status: 500, body: { error: { code: 500 } } }]);
+  const call = () => callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0 }));
+
+  await assert.rejects(call(), DecisionCallError);
+  await assert.rejects(call(), DecisionCallError);
+  await assert.rejects(call(), DecisionCallError);
+  assert.equal(calls.length, 3);
+
+  // Fourth call: the breaker is open, so nothing is sent.
+  await assert.rejects(call(), /breaker open/);
+  assert.equal(calls.length, 3, "an open breaker must issue no request");
+});
+
+test("a success resets the breaker", async () => {
+  const { fetch, calls } = fakeFetch([
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 500, body: { error: { code: 500 } } },
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const call = () => callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch, { retryBudgetMs: 0 }));
+  await assert.rejects(call());
+  await call();
+  await assert.rejects(call());
+  await assert.rejects(call());
+  // Failure count is 2 after the reset, so the next call still goes out.
+  await call();
+  assert.equal(calls.length, 5);
+});
+
+// --- telemetry -----------------------------------------------------------
+
+test("a served decision posts one decisions:<name> row with the response's cost", async () => {
+  const { fetch } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "typesafe/jev-1.13-20260917", provider: "TypeSafe", usage: { input_tokens: 476, output_tokens: 70, cost: 0.000019992 } } },
+  ]);
+  const res = await callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch));
+  const row = decisionLensRow("pr_type", res);
+  assert.equal(row.lens, "decisions:pr_type");
+  assert.equal(row.model, "typesafe/jev-1.13-20260917");
+  assert.equal(row.provider, "TypeSafe");
+  assert.equal(row.costUsd, 0.000019992);
+  assert.equal(row.inputTokens, 476);
+});
+
+test("a response with no cost records 0 rather than NaN", async () => {
+  const { fetch } = fakeFetch([
+    { status: 200, body: { answers: { team: { type: "choice", choice: "a" } }, model: "m", usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const row = decisionLensRow("pr_type", await callDecisions({ state: "s", questions: CHOICE_Q }, deps(fetch)));
+  assert.equal(row.costUsd, 0);
+});
+
+// --- policy --------------------------------------------------------------
+
+test("BOOP_DECISIONS_ENABLED=0 is the module brake and beats every per-decision switch", () => {
+  assert.equal(isDecisionEnabled("pr_type", { BOOP_DECISIONS_ENABLED: "0" }), false);
+  assert.equal(
+    isDecisionEnabled("pr_type", { BOOP_DECISIONS_ENABLED: "0", BOOP_DECISION_PR_TYPE: "1" }),
+    false,
+    "the module brake must win over a per-decision override",
+  );
+});
+
+test("a per-decision switch overrides the table default", () => {
+  assert.equal(isDecisionEnabled("pr_type", {}), DECISION_POLICY.pr_type.enabled);
+  assert.equal(isDecisionEnabled("complexity", {}), false);
+  assert.equal(isDecisionEnabled("complexity", { BOOP_DECISION_COMPLEXITY: "1" }), true);
+  assert.equal(isDecisionEnabled("pr_type", { BOOP_DECISION_PR_TYPE: "0" }), false);
+});
+
+test("every decision name has an env key and a policy row", () => {
+  for (const name of Object.keys(DECISION_POLICY) as DecisionName[]) {
+    assert.match(decisionEnvKey(name), /^BOOP_DECISION_[A-Z_]+$/);
+    const policy = DECISION_POLICY[name];
+    assert.equal(typeof policy.enabled, "boolean", name);
+    assert.ok(policy.minConfidence >= 0 && policy.minConfidence <= 1, name);
+  }
+});
+
+test("BOOP-340's new decisions are all default-off", () => {
+  const newOnes: DecisionName[] = [
+    "complexity", "bot_bump", "secret_guardrail", "ste_meaning", "prior_findings_credit", "summary_attribution",
+  ];
+  for (const name of newOnes) {
+    assert.equal(DECISION_POLICY[name].enabled, false, `${name} must ship dark`);
+  }
+});
+
+test("the global min-confidence override wins, and a malformed value falls back", () => {
+  assert.equal(minConfidenceFor("pr_type", { BOOP_DECISION_MIN_CONFIDENCE: "0.9" }), 0.9);
+  assert.equal(minConfidenceFor("pr_type", { BOOP_DECISION_MIN_CONFIDENCE: "banana" }), DECISION_POLICY.pr_type.minConfidence);
+  assert.equal(minConfidenceFor("pr_type", { BOOP_DECISION_MIN_CONFIDENCE: "5" }), DECISION_POLICY.pr_type.minConfidence);
+});
+
+test("a noul is gated on the noul value itself — there is no confidence field", () => {
+  assert.equal(answerProbability({ type: "noul", noul: 0.8 }), 0.8);
+  assert.equal(clearsThreshold({ type: "noul", noul: 0.8 }, "evidence", {}), true);
+  assert.equal(clearsThreshold({ type: "noul", noul: 0.2 }, "evidence", {}), false);
+});
+
+test("a choice is gated on confidence, falling back to the selected option's probability", () => {
+  assert.equal(answerProbability({ type: "choice", choice: "a", confidence: 0.75, probabilities: { a: 0.9 } }), 0.75);
+  assert.equal(answerProbability({ type: "choice", choice: "a", probabilities: { a: 0.4 } }), 0.4);
+});
+
+test("an answer with no readable probability does not clear the threshold", () => {
+  assert.equal(answerProbability(null), null);
+  assert.equal(clearsThreshold({ type: "choice", choice: "a" }, "pr_type", {}), false);
+  assert.equal(clearsThreshold(null, "pr_type", {}), false);
+});

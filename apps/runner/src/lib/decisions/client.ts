@@ -1,0 +1,475 @@
+// Decisions API client (BOOP-336).
+//
+// One POST to `https://openrouter.ai/api/alpha/decisions` through
+// `deps.fetch`. Same account, same key, same host as the chat
+// path, so this adds no secret and no manifest entry —
+// `openrouter.ai` is already in the runner's egress allowlist
+// (apps/k8s/base/network-policy.yaml).
+//
+// Three properties distinguish this from `callOpenRouter`:
+//
+//   - No agent loop, no tools, no thinking tokens to burn. A
+//     decision is one HTTP round trip, so the ceiling is 5s, not
+//     the 30-120s the chat call sites carry.
+//   - A circuit breaker. The endpoint is `/api/alpha`; one bad
+//     ten minutes must not add forty failed calls to a single run.
+//     Three consecutive failures open the breaker for the rest of
+//     the Job and every later call short-circuits.
+//   - Retry on the same code list as sdk.ts:355-375 (402, 429,
+//     5xx, 524, 529), bounded by one wall-clock budget rather than
+//     per-attempt.
+
+import type { Deps, FetchLike, LensTelemetry } from "../../types.ts";
+import { buildAppIdentity } from "../openrouter/sdk.ts";
+import type {
+  DecisionAnswer,
+  DecisionCriteria,
+  DecisionQuestion,
+  DecisionsErrorBody,
+  DecisionsRequest,
+  DecisionsResponse,
+} from "./types.ts";
+
+/** The endpoint is alpha; the model id is pinned, not latest-tracking. */
+export const DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions";
+export const DEFAULT_DECISION_MODEL = "typesafe/jev-1.13";
+
+/**
+ * One round trip, no thinking tokens. The chat call sites need
+ * 30-120s because a model may reason for most of the budget; a
+ * decision call does not, so a generous ceiling here would only
+ * delay the fail-forward path.
+ */
+export const DECISION_TIMEOUT_MS = 5_000;
+
+/**
+ * Wall-clock budget for the whole retry loop, not per attempt. A
+ * 5xx burst burns it in one or two tries and the caller takes its
+ * fallback; a lone 429 gets its backoff.
+ */
+export const DECISION_RETRY_BUDGET_MS = 20_000;
+
+const DECISION_RETRY_INITIAL_MS = 500;
+const DECISION_RETRY_MAX_MS = 4_000;
+
+/** Consecutive failures that open the breaker for the rest of the Job. */
+export const DECISION_BREAKER_THRESHOLD = 3;
+
+/**
+ * Retryable status codes. Mirrors the SDK's list at
+ * `openrouter/sdk.ts:355-375` — 402 is the in-flight-budget
+ * exhaustion the 2026-08-29 cascade hit. 400/401/403/404 are not
+ * retried: they are caller errors, and retrying cannot fix them.
+ */
+const RETRYABLE_STATUS = new Set([402, 429, 524, 529]);
+
+function isRetryable(status: number): boolean {
+  return RETRYABLE_STATUS.has(status) || (status >= 500 && status < 600);
+}
+
+export class DecisionCallError extends Error {
+  readonly status?: number;
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "DecisionCallError";
+    this.status = status;
+  }
+}
+
+/**
+ * Per-Job breaker state. Module-level because the Job is the
+ * process: one run, one breaker, mirroring `ArtifactState`
+ * (`artifacts.ts:268`). A fresh Job starts fresh because it is a
+ * fresh process.
+ */
+let consecutiveFailures = 0;
+let breakerOpen = false;
+
+/** Test seam: reset the breaker so one test's failures do not leak. */
+export function resetDecisionBreaker(): void {
+  consecutiveFailures = 0;
+  breakerOpen = false;
+}
+
+function breakerIsOpen(): boolean {
+  return breakerOpen;
+}
+
+function recordSuccess(): void {
+  consecutiveFailures = 0;
+  breakerOpen = false;
+}
+
+function recordFailure(): void {
+  consecutiveFailures += 1;
+  if (consecutiveFailures >= DECISION_BREAKER_THRESHOLD) {
+    breakerOpen = true;
+  }
+}
+
+function backoffDelay(attempt: number): number {
+  const base = Math.min(
+    DECISION_RETRY_INITIAL_MS * 2 ** attempt,
+    DECISION_RETRY_MAX_MS,
+  );
+  // ±1s jitter, matching the SDK's policy, so a burst of
+  // concurrent stages does not retry in lockstep.
+  const jitter = Math.random() * 2_000 - 1_000;
+  return Math.max(0, base + jitter);
+}
+
+/**
+ * Narrow an unknown JSON value to a typed answer.
+ *
+ * The per-question `type` discriminant is what makes a malformed
+ * answer detectable: the request names the primitive, so an answer
+ * whose `type` disagrees is not a usable value. Throwing here is
+ * deliberate — the caller has a fail-forward path, and returning a
+ * partially-populated answer would let an unvalidated value reach a
+ * verdict.
+ */
+function parseAnswer(id: string, expected: DecisionQuestion, raw: unknown): DecisionAnswer {
+  if (!raw || typeof raw !== "object") {
+    throw new DecisionCallError(
+      `decisions: answer "${id}" is not an object`,
+    );
+  }
+  const answer = raw as Record<string, unknown>;
+  if (answer.type !== expected.type) {
+    throw new DecisionCallError(
+      `decisions: answer "${id}" has type ${String(answer.type)}, expected ${expected.type}`,
+    );
+  }
+  if (expected.type === "noul") {
+    if (typeof answer.noul !== "number" || !Number.isFinite(answer.noul)) {
+      throw new DecisionCallError(
+        `decisions: noul answer "${id}" has no numeric noul`,
+      );
+    }
+    return { type: "noul", noul: answer.noul };
+  }
+  if (expected.type === "choice") {
+    if (typeof answer.choice !== "string") {
+      throw new DecisionCallError(
+        `decisions: choice answer "${id}" has no string choice`,
+      );
+    }
+    return {
+      type: "choice",
+      choice: answer.choice,
+      ...(isProbabilityMap(answer.probabilities)
+        ? { probabilities: answer.probabilities }
+        : {}),
+      ...(typeof answer.confidence === "number"
+        ? { confidence: answer.confidence }
+        : {}),
+    };
+  }
+  if (typeof answer.score !== "number" || !Number.isFinite(answer.score)) {
+    throw new DecisionCallError(
+      `decisions: score answer "${id}" has no numeric score`,
+    );
+  }
+  return {
+    type: "score",
+    score: answer.score,
+    ...(isProbabilityMap(answer.probabilities)
+      ? { probabilities: answer.probabilities }
+      : {}),
+    ...(isLegend(answer.legend) ? { legend: answer.legend } : {}),
+    ...(typeof answer.confidence === "number"
+      ? { confidence: answer.confidence }
+      : {}),
+  };
+}
+
+function isProbabilityMap(value: unknown): value is Record<string, number> {
+  return isRecord(value, (v) => typeof v === "number");
+}
+
+/**
+ * `legend` maps the criteria index back to the criterion text we
+ * sent, so it holds criteria — not numbers. Reusing the
+ * probability guard here would silently drop every legend.
+ */
+function isLegend(value: unknown): value is Record<string, DecisionCriteria> {
+  return isRecord(
+    value,
+    (v) => typeof v === "string" || Array.isArray(v) || isRecord(v, () => true),
+  );
+}
+
+function isRecord(value: unknown, ok: (v: unknown) => boolean): value is Record<string, never> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).every(ok);
+}
+
+/**
+ * Parse the response envelope. Every requested question must be
+ * present with the right primitive — a response missing a question
+ * is not a partial success, because the caller decides per question
+ * whether a missing answer is a fallback and it cannot make that
+ * call if the failure looks like a transport problem.
+ */
+export function parseDecisionsResponse(
+  body: unknown,
+  questions: Record<string, DecisionQuestion>,
+): DecisionsResponse {
+  if (!body || typeof body !== "object") {
+    throw new DecisionCallError("decisions: response is not an object");
+  }
+  const raw = body as Record<string, unknown>;
+  if (!raw.answers || typeof raw.answers !== "object") {
+    throw new DecisionCallError("decisions: response has no answers");
+  }
+  const rawAnswers = raw.answers as Record<string, unknown>;
+  const answers: Record<string, DecisionAnswer> = {};
+  for (const [id, question] of Object.entries(questions)) {
+    if (!(id in rawAnswers)) {
+      throw new DecisionCallError(`decisions: response is missing answer "${id}"`);
+    }
+    answers[id] = parseAnswer(id, question, rawAnswers[id]);
+  }
+  const usageRaw = (raw.usage ?? {}) as Record<string, unknown>;
+  const usage = {
+    input_tokens: typeof usageRaw.input_tokens === "number" ? usageRaw.input_tokens : 0,
+    output_tokens: typeof usageRaw.output_tokens === "number" ? usageRaw.output_tokens : 0,
+    ...(typeof usageRaw.cost === "number" ? { cost: usageRaw.cost } : {}),
+  };
+  return {
+    answers,
+    ...(typeof raw.id === "string" ? { id: raw.id } : {}),
+    model: typeof raw.model === "string" ? raw.model : "",
+    ...(typeof raw.provider === "string" ? { provider: raw.provider } : {}),
+    usage,
+  };
+}
+
+export type CallDecisionsDeps = {
+  fetch?: FetchLike;
+  env: Record<string, string | undefined>;
+  model?: string;
+  /** Groups this run's decisions in OpenRouter Broadcast. */
+  sessionId?: string | null;
+  timeoutMs?: number;
+  retryBudgetMs?: number;
+  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+};
+
+/**
+ * Ask every question in one request and return the typed answers.
+ *
+ * Throws `DecisionCallError` when the key is missing, the breaker
+ * is open, the response is malformed, or every retryable attempt
+ * failed. Call sites have a fail-forward path; this function does not
+ * invent one.
+ */
+export async function callDecisions(
+  req: Omit<DecisionsRequest, "model">,
+  deps: CallDecisionsDeps,
+): Promise<DecisionsResponse> {
+  const apiKey = deps.env?.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    throw new DecisionCallError("callDecisions: OPENROUTER_API_KEY is not set");
+  }
+  if (breakerIsOpen()) {
+    throw new DecisionCallError(
+      "callDecisions: breaker open; skipping request",
+    );
+  }
+  const fetchImpl = deps.fetch;
+  if (!fetchImpl) {
+    throw new DecisionCallError("callDecisions: `fetch` is required");
+  }
+  const model = deps.model || DEFAULT_DECISION_MODEL;
+  // session_id is capped at 256 chars by the API and is only ever a
+  // grouping label, so a truncation is harmless.
+  const sessionId = (deps.sessionId || "").slice(0, 256);
+  const body: DecisionsRequest = {
+    ...req,
+    model,
+    ...(sessionId ? { session_id: sessionId } : {}),
+  };
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+  };
+  // Same app identity the chat path sends (HTTP-Referer /
+  // X-OpenRouter-Title / X-OpenRouter-Categories). buildAppIdentity
+  // drops empty values so a half-configured cluster does not ship a
+  // blank header.
+  const identity = buildAppIdentity(deps.env);
+  if (identity.httpReferer) headers["HTTP-Referer"] = identity.httpReferer;
+  if (identity.appTitle) headers["X-OpenRouter-Title"] = identity.appTitle;
+  if (identity.appCategories) {
+    headers["X-OpenRouter-Categories"] = identity.appCategories;
+  }
+
+  const budgetMs = deps.retryBudgetMs ?? DECISION_RETRY_BUDGET_MS;
+  const timeoutMs = deps.timeoutMs ?? DECISION_TIMEOUT_MS;
+  const startedAt = Date.now();
+  let attempt = 0;
+  // Assigned on every non-success path below before it is read; the
+  // initializer only satisfies the compiler and names the message a
+  // caller sees if the loop is ever restructured.
+  let lastError = new DecisionCallError("decisions: retry budget exhausted", 500);
+
+  // The first attempt always runs: `retryBudgetMs: 0` means "one
+  // attempt, no retries", matching how BOOP_OPENROUTER_RETRY_WINDOW_MS
+  // reads elsewhere in the runner. Only retries are budget-bounded.
+  for (;;) {
+    const elapsed = Date.now() - startedAt;
+    const remaining = Math.max(budgetMs - elapsed, 0);
+
+    // One attempt. Every failure — HTTP status, transport error,
+    // malformed body — lands in `outcome` with a retry decision
+    // already made, so there is exactly one place that decides
+    // whether to try again.
+    const outcome = await attemptOnce(fetchImpl, headers, body, timeoutMs, remaining || timeoutMs);
+    if (outcome.ok) {
+      recordSuccess();
+      return outcome.response;
+    }
+
+    lastError = outcome.error;
+    const delay = attempt === 0 ? 0 : backoffDelay(attempt - 1);
+    if (!outcome.retryable || elapsed + delay >= budgetMs) {
+      recordFailure();
+      throw lastError;
+    }
+    deps.log?.("decisions", "retrying decision call", {
+      attempt: attempt + 1,
+      status: outcome.status,
+      err: lastError.message,
+    });
+    attempt += 1;
+    if (delay > 0) {
+      await sleep(Math.min(delay, Math.max(budgetMs - (Date.now() - startedAt), 0)));
+    }
+  }
+}
+
+type AttemptOutcome =
+  | { ok: true; response: DecisionsResponse }
+  | { ok: false; error: DecisionCallError; retryable: boolean; status?: number };
+
+async function attemptOnce(
+  fetchImpl: FetchLike,
+  headers: Record<string, string>,
+  body: DecisionsRequest,
+  timeoutMs: number,
+  remaining: number,
+): Promise<AttemptOutcome> {
+  try {
+    const response = await fetchImpl(DECISIONS_URL, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(Math.min(timeoutMs, remaining)),
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: await readError(response),
+        // A retryable status is worth another attempt; 400/401/403
+        // and 404 are not — retrying a caller error cannot fix it.
+        retryable: isRetryable(response.status),
+        status: response.status,
+      };
+    }
+    // A malformed body is never retried: the request went through
+    // and the provider answered, so a second identical call would
+    // answer identically.
+    return {
+      ok: true,
+      response: parseDecisionsResponse(await response.json(), body.questions),
+    };
+  } catch (err) {
+    if (err instanceof DecisionCallError) {
+      return { ok: false, error: err, retryable: false };
+    }
+    // Transport-level failure (abort, DNS, socket): retryable in
+    // the same way a 5xx is, bounded by the same budget.
+    return {
+      ok: false,
+      error: new DecisionCallError(
+        `decisions: request failed: ${String(
+          err instanceof Error ? err.message : err,
+        )}`,
+      ),
+      retryable: true,
+    };
+  }
+}
+
+async function readError(
+  response: { status: number; text: () => Promise<string> },
+): Promise<DecisionCallError> {
+  let message = `decisions: HTTP ${response.status}`;
+  try {
+    const body = JSON.parse(await response.text()) as DecisionsErrorBody;
+    if (body?.error?.message) message = `decisions: ${body.error.message}`;
+  } catch {
+    // Non-JSON error body; the status alone is the useful part.
+  }
+  return new DecisionCallError(message, response.status);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Build the dashboard lens row for a served decision.
+ *
+ * The resolved `model` is recorded verbatim — the response names
+ * the dated snapshot the provider actually served
+ * (`typesafe/jev-1.13-20260917`), so a model bump shows up on the
+ * dashboard instead of passing silently.
+ */
+export function decisionLensRow(
+  lens: string,
+  response: DecisionsResponse,
+): LensTelemetry {
+  return {
+    lens: `decisions:${lens}`,
+    model: response.model,
+    provider: response.provider ?? "",
+    inputTokens: response.usage.input_tokens,
+    outputTokens: response.usage.output_tokens,
+    reasoningTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: response.usage.cost ?? 0,
+    stepCount: 0,
+  };
+}
+
+/**
+ * Resolve the decision function for a call site: the injected test
+ * seam when present, the real client otherwise. Mirrors the lazy
+ * import `classify.ts` uses for `callOpenRouter`, so the client is
+ * not pulled into a run that never makes a decision.
+ */
+export async function resolveDecider(
+  deps: Pick<Deps, "decide">,
+  config: { model?: string | null; sessionId?: string | null },
+  fetchImpl?: FetchLike,
+): Promise<(
+  req: Omit<DecisionsRequest, "model">,
+  callDeps?: Partial<CallDecisionsDeps>,
+) => Promise<DecisionsResponse>> {
+  if (deps.decide) return deps.decide;
+  const fetchForCall = fetchImpl ?? ((globalThis.fetch as FetchLike | undefined) ?? undefined);
+  return (req, callDeps = {}) =>
+    callDecisions(req, {
+      ...callDeps,
+      fetch: callDeps.fetch ?? fetchForCall,
+      env: callDeps.env ?? (process.env as Record<string, string | undefined>),
+      model: config.model ?? DEFAULT_DECISION_MODEL,
+      sessionId: config.sessionId ?? null,
+    });
+}
+

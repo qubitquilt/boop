@@ -34,6 +34,7 @@ import { parseReviewOutput } from "./parser.ts";
 import { buildTelemetry } from "./telemetry.ts";
 import { stripOpenRouterPrefix } from "./telemetry.ts";
 import { pickModel, pickTemperature } from "../agents_config.ts";
+import { decideNarratorConfidence } from "../decisions/backstops.ts";
 import type { Ctx, Deps, Review } from "../../types.ts";
 
 export async function runNarrator(
@@ -114,7 +115,17 @@ export async function runNarrator(
     throw err;
   }
 
-  const review = parseReviewOutput(callResult.text);
+  const parsed = parseReviewOutput(callResult.text);
+  // BOOP-339: the confidence badge becomes a typed answer. The
+  // decision lives HERE, not inside parseReviewOutput, so
+  // `parser.ts` stays a pure function and the BOOP-322 polisher
+  // (which re-parses its own draft directly) is untouched. The
+  // regex read inside the parser remains the fallback: a missing
+  // or under-threshold decision keeps today's value.
+  const confidence = parsed.parseError
+    ? parsed.confidence
+    : await decideNarratorConfidence(parsed, ctx, deps);
+  const review: Review = { ...parsed, confidence };
   const telemetry = buildTelemetry(callResult);
 
   // STE lint + polish happens in the dedicated

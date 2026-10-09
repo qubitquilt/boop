@@ -626,6 +626,7 @@ the cluster does not match the GitHub App config. Compare
 | Add a new cluster overlay | [deployment.md](./deployment.md#to-add-a-new-cluster) |
 | Change a status emoji / label | Both the receiver's `STATUS` (`apps/receiver/internal/webhook/handler.go`) and the runner's `STATUS` (`apps/runner/src/lib/config.ts`). The receiver builds the initial body; the runner appends the timeline. |
 | Change a pipeline step | The runner's pipeline is in `apps/runner/src/index.ts` (orchestration) plus `apps/runner/src/lib/*.ts` (steps). New tests belong next to the module they cover (`src/lib/<module>.test.ts`); the integration test in `src/index.test.ts` exercises the wiring. |
+| Add or retune a decision | `apps/runner/src/lib/decisions/policy.ts` holds the switches and thresholds for every Decisions API (Jev) question. Adding a decision name there needs no `Ctx` field. Its wire shapes are in `decisions/types.ts`; the call sites are `classify.ts`, `validate.ts`, `decisions/backstops.ts`, and `decisions/new.ts`. See [runner.md](./runner.md#decisions-api-jev). |
 
 ## See also
 

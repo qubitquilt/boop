@@ -74,6 +74,11 @@ const execFileAsync = promisify(execFile);
 type RunOverrides = Overrides & Partial<Pick<Deps,
   "fs" | "execFile" | "fetchImpl" | "jwt" | "spawnFn"
   | "sleep" | "stageMaxAttempts" | "cloneRepo"
+  // BOOP-336: the decision test seams. `decide` injects canned
+  // answers; `decideLensTelemetry` supplies the collector when a
+  // caller (a test, the local review CLI) wants to read the rows
+  // directly instead of letting the flush post them.
+  | "decide" | "decideLensTelemetry"
 >>;
 
 function makeDeps(
@@ -260,6 +265,10 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     log: log.log,
     disabled: ctx.rtkDisabled,
   } as unknown as Parameters<typeof createRtkAdapter>[0]);
+  // BOOP-336: the per-run `decisions:<name>` lens rows. Every
+  // stage that serves a decision pushes here; the end-of-run
+  // flush in postRunnerTelemetryIfAny posts them.
+  const decisionRows: import("./types.ts").LensTelemetry[] = [];
   const deps: Deps = {
     ...makeDeps(ctx, log, cleanup),
     // BOOP-273d: tenant custom skills join the dispatch pool via
@@ -291,6 +300,12 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     ...(env.BOOP_DISPATCH_SNAPSHOT_PATH
       ? { dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH }
       : {}),
+    // BOOP-336: the shared per-run collector for `decisions:*`
+    // lens rows. One array on the deps bag every stage already
+    // shares, flushed once at end of run — the same shape the
+    // expert lens rows use, so a decision costs one dashboard
+    // row and no new endpoint.
+    decideLensTelemetry: overrides.decideLensTelemetry ?? decisionRows,
     ...(overrides as Partial<Deps>),
     // Per-call timeout / step-cap overrides threaded into
     // the SDK wrapper, walkthrough, experts, and narrator.
@@ -542,6 +557,18 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
   }
   if (state.lensTelemetry && state.lensTelemetry.length > 0) {
     await postLensTelemetry(state.lensTelemetry, ctx, {
+      log: deps.log,
+      errlog: deps.errlog,
+      fetchImpl: deps.fetchImpl,
+    });
+  }
+  // BOOP-336: `decisions:<name>` rows ride the same endpoint as
+  // the expert lens rows — one row per served decision, with the
+  // provider's `usage.cost` verbatim. This is the measurement
+  // surface for tuning the thresholds in decisions/policy.ts.
+  const decisionRows = deps.decideLensTelemetry ?? [];
+  if (decisionRows.length > 0) {
+    await postLensTelemetry(decisionRows, ctx, {
       log: deps.log,
       errlog: deps.errlog,
       fetchImpl: deps.fetchImpl,
