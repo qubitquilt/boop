@@ -848,6 +848,22 @@ func main() {
 	stopReconciler := h.StartJobReconciler(ctx, parseDurationEnv("RECONCILER_INTERVAL", 0))
 	defer stopReconciler()
 
+	// BOOP-344: the retrospective sampler. Ships DISABLED — an unset or
+	// non-positive RETRO_SAMPLER_INTERVAL returns a no-op, so the tables
+	// (BOOP-343) and the write path (BOOP-347) sit in production with no
+	// producer until an operator opts in. BOOP-350 carries the rollout
+	// order and the monthly spend ceiling.
+	//
+	// The repo allowlist is the gate, not feature_flags: flags affect runner
+	// behavior only, never receiver routing.
+	stopSampler := h.StartRetrospectiveSampler(
+		ctx,
+		parseDurationEnv("RETRO_SAMPLER_INTERVAL", 0),
+		parseListEnv("RETRO_REPO_ALLOWLIST", webhook.DefaultRetroRepoAllowlist),
+		parseIntEnv("RETRO_MAX_PER_WINDOW", webhook.DefaultRetroMaxPerWindow),
+	)
+	defer stopSampler()
+
 	// BOOP-290l: the Postgres smoke. BOOP_SMOKE=1 runs a
 	// tenant + run + feedback round-trip against the live
 	// database and exits 0 on success — the `make smoke`
@@ -1083,6 +1099,28 @@ func parseIntEnv(name string, def int) int {
 		return def
 	}
 	return n
+}
+
+// parseListEnv reads a comma-separated env var into a slice, trimming
+// blanks. def is returned when the var is unset. Used for
+// RETRO_REPO_ALLOWLIST, whose default is the dogfood repo only — widening
+// the sampler's blast radius is a config change, never a code change.
+func parseListEnv(name, def string) []string {
+	v := os.Getenv(name)
+	if v == "" {
+		v = def
+	}
+	if v == "" {
+		return nil
+	}
+	parts := strings.Split(v, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func parseInt64(s string) (int64, error) {
