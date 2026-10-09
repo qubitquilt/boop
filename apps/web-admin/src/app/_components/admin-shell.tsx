@@ -29,6 +29,7 @@ const SECTIONS: SectionDef[] = [
       { key: "feature-flags", label: "Feature flags", href: "/settings/feature-flags" },
       { key: "secret-rotation", label: "Secret rotation", href: "/settings/secret-rotation" },
       { key: "persona-preview", label: "Persona preview", href: "/settings/persona-preview" },
+      { key: "retrospectives", label: "Retrospectives", href: "/retrospectives" },
     ],
   },
 ];
@@ -39,6 +40,7 @@ function activeKeyFor(path: string): string {
   if (path.startsWith("/metrics")) return "metrics";
   if (path.startsWith("/audit")) return "audit";
   if (path.startsWith("/billing")) return "billing";
+  if (path.startsWith("/retrospectives")) return "retrospectives";
   if (path.startsWith("/settings/feature-flags")) return "feature-flags";
   if (path.startsWith("/settings/secret-rotation")) return "secret-rotation";
   if (path.startsWith("/settings/persona-preview")) return "persona-preview";
@@ -46,7 +48,7 @@ function activeKeyFor(path: string): string {
   return "tenants";
 }
 
-function NavIcon({ name }: { name: "tenants" | "metrics" | "audit" | "billing" | "settings" | "feature-flags" | "secret-rotation" | "persona-preview" }): ReactNode {
+function NavIcon({ name }: { name: "tenants" | "metrics" | "audit" | "billing" | "settings" | "feature-flags" | "secret-rotation" | "persona-preview" | "retrospectives" }): ReactNode {
   switch (name) {
     case "tenants":
       return (
@@ -84,6 +86,14 @@ function NavIcon({ name }: { name: "tenants" | "metrics" | "audit" | "billing" |
       return (
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
           <path d="M4 21V4h13l-2 4 2 4H4" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+        </svg>
+      );
+    case "retrospectives":
+      // A loop arrow: the retrospective is a background cycle over past runs.
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M3 3v5h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case "secret-rotation":
@@ -138,6 +148,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
             it.key as
               | "settings"
               | "feature-flags"
+              | "retrospectives"
               | "secret-rotation"
               | "persona-preview"
           }

@@ -64,6 +64,15 @@ func renderHuman(w io.Writer, v any) error {
 		return renderTenantPRs(w, tv)
 	case *api.ReviewFeedback:
 		return renderFeedback(w, tv)
+	// BOOP-348: the retrospective admin surface. These are the terminal
+	// cases for the three `boop retros` subcommands, so a JSON run is a
+	// byte-identical echo of what the API returned.
+	case *api.AdminRetrospectivesResponse:
+		return renderRetros(w, tv)
+	case *api.AdminRetrospectiveDetail:
+		return renderRetroDetail(w, tv)
+	case *api.AdminRetroThemesResponse:
+		return renderRetroThemes(w, tv)
 	default:
 		return fmt.Errorf("render: unsupported type %T", v)
 	}
@@ -541,4 +550,65 @@ func humanDuration(ms int) string {
 		return fmt.Sprintf("%ds", sec)
 	}
 	return fmt.Sprintf("%dm%02ds", sec/60, sec%60)
+}
+
+// BOOP-348: the three retrospective tables. cmd/boop/retro.go does its own
+// layout for the interactive path (it has to, to print the "this read does
+// not support a population claim" note); these are the bare table form that
+// renderHuman reaches when a caller uses the package directly.
+//
+// The cases exist so an unhandled type fails loud in renderHuman's default
+// branch rather than rendering nothing.
+func renderRetros(w io.Writer, v *api.AdminRetrospectivesResponse) error {
+	tab := newTable("STRATUM", "STATUS", "PR", "FINDINGS", "TP/FP/MISMATCH", "OBS", "COST", "ID")
+	for _, r := range v.Retrospectives {
+		if _, err := tab.row(
+			string(r.Stratum),
+			r.Status,
+			fmt.Sprintf("%s/%s#%d", r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPR),
+			fmt.Sprintf("%d", r.FindingsTotal),
+			fmt.Sprintf("%d/%d/%d", r.TruePositives, r.FalsePositives, r.SeverityMismatch),
+			fmt.Sprintf("%d", r.ObservationsCount),
+			fmt.Sprintf("$%.4f", r.RetroCostUSD),
+			r.ID,
+		); err != nil {
+			return err
+		}
+	}
+	return tab.flush(w)
+}
+
+func renderRetroDetail(w io.Writer, v *api.AdminRetrospectiveDetail) error {
+	r := v.Retrospective
+	if _, err := fmt.Fprintf(w, "%s  stratum=%s  status=%s\n", r.ID, r.Stratum, r.Status); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "run: %s/%s#%d @ %s\n",
+		r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPR, r.ReviewedSHA); err != nil {
+		return err
+	}
+	tab := newTable("SEVERITY", "SUBSYSTEM", "SIGNATURE", "CLAIM")
+	for _, o := range v.Observations {
+		if _, err := tab.row(o.Severity, o.Subsystem, o.Signature, o.Claim); err != nil {
+			return err
+		}
+	}
+	return tab.flush(w)
+}
+
+func renderRetroThemes(w io.Writer, v *api.AdminRetroThemesResponse) error {
+	tab := newTable("OCCURRENCES", "RUNS", "H/M/L", "SUBSYSTEM", "SIGNATURE", "SAMPLE CLAIM")
+	for _, t := range v.Themes {
+		if _, err := tab.row(
+			fmt.Sprintf("%d", t.Occurrences),
+			fmt.Sprintf("%d", t.DistinctRuns),
+			fmt.Sprintf("%d/%d/%d", t.RunsHigh, t.RunsMedium, t.RunsLow),
+			t.Subsystem,
+			t.Signature,
+			t.SampleClaim,
+		); err != nil {
+			return err
+		}
+	}
+	return tab.flush(w)
 }

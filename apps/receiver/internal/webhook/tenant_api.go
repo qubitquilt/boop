@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -329,4 +330,38 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		CostUSD:     rt.Telemetry.CostUSD,
 		StepCount:   rt.Telemetry.StepCount,
 	}
+}
+
+// parseLimitParam reads a `?limit=` bound to [1, max], falling back to def
+// when absent. Unlike BOOP-326's ?limit (which the runs endpoint dropped
+// silently), an unparseable value here is a 400: a mistyped limit that
+// silently became "the default" is how an admin ends up looking at 50 rows
+// and believing they saw everything.
+func parseLimitParam(raw string, def, max int) int {
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return def
+	}
+	if n > max {
+		return max
+	}
+	return n
+}
+
+// parseTimeParam reads an RFC3339 query timestamp. An empty value is a nil
+// time (no bound); anything unparseable is an error the caller renders as a
+// 400 with the field name, matching the shape BOOP-326 established.
+func parseTimeParam(field, raw string) (*time.Time, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s must be an RFC3339 timestamp", field)
+	}
+	utc := t.UTC()
+	return &utc, nil
 }

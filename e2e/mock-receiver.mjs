@@ -163,6 +163,88 @@ const ROUTES = new Map([
   ["/api/admin/settings/admins", { admins: [] }],
   ["/api/admin/settings/secret-rotation", { secrets: [] }],
   ["/api/admin/personas", { personas: [] }],
+  // BOOP-348: the retrospective admin surface. The list response carries the
+  // two guard fields for real (sampled_runs_by_stratum and
+  // population_claim_supported) so the page renders the same way it does
+  // against a live receiver — a mock that omitted them would let a page that
+  // hides population figures pass Playwright against a shape the API never
+  // produces.
+  [
+    "/api/admin/retrospectives",
+    {
+      retrospectives: [
+        {
+          id: "retro-run-1",
+          run_id: "run-1",
+          tenant_id: "tenant-1",
+          stratum: "baseline",
+          window_seed: "2026-10-09T14",
+          status: "succeeded",
+          reviewed_owner: "qubitquilt",
+          reviewed_repo: "boop",
+          reviewed_pr: 233,
+          reviewed_sha: "abcdef1234567890",
+          findings_total: 17,
+          true_positives: 11,
+          false_positives: 3,
+          severity_mismatch: 2,
+          observations_count: 2,
+          retro_cost_usd: 0.041,
+          retro_input_tokens: 84210,
+          retro_output_tokens: 6120,
+          retro_duration_ms: 91234,
+          model: "z-ai/glm-5.3-flash",
+          started_at: "2026-10-09T14:00:00Z",
+        },
+        {
+          id: "retro-run-2",
+          run_id: "run-2",
+          tenant_id: "tenant-1",
+          stratum: "run_failed",
+          window_seed: "2026-10-09T14",
+          status: "failed",
+          error: "node budget exhausted",
+          reviewed_owner: "higharc",
+          reviewed_repo: "product",
+          reviewed_pr: 23929,
+          reviewed_sha: "10ffe7f411",
+          findings_total: 0,
+          true_positives: 0,
+          false_positives: 0,
+          severity_mismatch: 0,
+          observations_count: 0,
+          retro_cost_usd: 0,
+          retro_input_tokens: 0,
+          retro_output_tokens: 0,
+          started_at: "2026-10-09T14:05:00Z",
+        },
+      ],
+      sampled_runs_by_stratum: { baseline: 12, run_failed: 1 },
+      population_claim_supported: false,
+      window_seed: "2026-10-09T14",
+    },
+  ],
+  [
+    "/api/admin/retro-themes",
+    {
+      themes: [
+        {
+          signature: "kill-filter.over-reject.no-anchor",
+          subsystem: "kill_filter",
+          first_seen_at: "2026-10-09T14:00:00Z",
+          last_seen_at: "2026-10-09T14:00:00Z",
+          occurrences: 12,
+          distinct_runs: 9,
+          runs_high: 3,
+          runs_medium: 5,
+          runs_low: 4,
+          sample_claim: "9 of 34 rejected findings had no path:line anchor",
+        },
+      ],
+      population_claim_supported: false,
+      sampled_runs_by_stratum: { baseline: 12, run_failed: 1 },
+    },
+  ],
 ]);
 
 const server = createServer((req, res) => {

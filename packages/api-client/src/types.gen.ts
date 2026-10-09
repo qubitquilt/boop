@@ -1015,6 +1015,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/retrospectives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One page of retrospectives, newest first. `stratum` is a filter, not decoration: it is the leftmost column of the console page for exactly this reason. Every response carries `sampled_runs_by_stratum` so the reader can see what the current quota actually produced — without it, a quota change silently reinterprets every prior number. */
+        get: operations["listAdminRetrospectives"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/retrospectives/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One retrospective and its observations. */
+        get: operations["getAdminRetrospective"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/retro-themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The theme rollup, most frequent first. A request with NEITHER `subsystem` NOR `min_occurrences` returns 400 rather than everything: forcing a filter at the API is what makes the unweighted read impossible to do by accident. */
+        get: operations["listAdminRetroThemes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/settings/flags": {
         parameters: {
             query?: never;
@@ -1767,6 +1818,118 @@ export interface components {
         };
         AdminFlagsResponse: {
             flags: components["schemas"]["FeatureFlag"][];
+        };
+        AdminRetrospective: {
+            id: string;
+            run_id: string;
+            tenant_id: string;
+            /** @description The sampling stratum that picked this run. One of: baseline, negative_reaction, low_feedback, prior_still_open, run_failed. ONLY `baseline` supports a population claim. */
+            stratum: string;
+            /** @description The deterministic sampler seed. Not a random UUID — the sampler derives it from the window, so a sampled set is reproducible forever. */
+            window_seed: string;
+            /** @description One of: pending, running, succeeded, failed, skipped. */
+            status: string;
+            error?: string;
+            reviewed_owner: string;
+            reviewed_repo: string;
+            /** Format: int64 */
+            reviewed_pr: number;
+            reviewed_sha: string;
+            /** Format: int64 */
+            findings_total: number;
+            /** Format: int64 */
+            true_positives: number;
+            /** Format: int64 */
+            false_positives: number;
+            /** Format: int64 */
+            severity_mismatch: number;
+            /** Format: int64 */
+            observations_count: number;
+            /**
+             * Format: double
+             * @description The RETROSPECTIVE's own cost, never the reviewed run's.
+             */
+            retro_cost_usd: number;
+            /** Format: int64 */
+            retro_input_tokens: number;
+            /** Format: int64 */
+            retro_output_tokens: number;
+            /** Format: int64 */
+            retro_duration_ms?: number;
+            model?: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+        };
+        RetroObservation: {
+            /** Format: int64 */
+            id?: number;
+            retrospective_id?: string;
+            run_id?: string;
+            /** @description One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling. */
+            subsystem: string;
+            /** @description The aggregation key. Free-form by design; BOOP-340's exit criterion is that ≤15 distinct signatures appear across a corpus, which is a rubric-tuning signal rather than a schema constraint. */
+            signature: string;
+            /** @description One of: low, medium, high. */
+            severity: string;
+            claim: string;
+            /** @description Concrete pointers — an artifact filename, a findings row id, or a telemetry field with its value. Never empty: the analyzer drops an observation with no citation at the boundary rather than trusting the model. */
+            evidence: string[];
+            /** @description Phrased as a change to Boop. Never a change to the reviewed repo — that is the one class of output this feature excludes. */
+            suggested_change: string;
+            finding_id?: string;
+            /** Format: date-time */
+            created_at?: string;
+        };
+        RetroTheme: {
+            signature: string;
+            subsystem: string;
+            /** Format: date-time */
+            first_seen_at?: string;
+            /** Format: date-time */
+            last_seen_at?: string;
+            /**
+             * Format: int64
+             * @description Observation count. Differs from distinct_runs when one run flags the same signature more than once.
+             */
+            occurrences: number;
+            /** Format: int64 */
+            distinct_runs: number;
+            /** Format: int64 */
+            runs_high: number;
+            /** Format: int64 */
+            runs_medium: number;
+            /** Format: int64 */
+            runs_low: number;
+            sample_change_low?: string;
+            sample_change_high?: string;
+            sample_claim?: string;
+            sample_run_id?: string;
+        };
+        AdminRetrospectivesResponse: {
+            retrospectives: components["schemas"]["AdminRetrospective"][];
+            /** @description The per-stratum denominator for the window. Without it the reader has to guess what the current quota produced, and a quota change silently reinterprets every prior number. */
+            sampled_runs_by_stratum: {
+                [key: string]: number;
+            };
+            /** @description TRUE only for the `baseline` stratum. The other four are over-sampled relative to their population, so a reader must not make a platform-wide claim from them. This boolean is the guard, and the console page renders population numbers only when it is true. */
+            population_claim_supported: boolean;
+            /** @description The current sampler window, so a page is attributable to a sample. */
+            window_seed?: string;
+        };
+        AdminRetrospectiveDetail: {
+            retrospective: components["schemas"]["AdminRetrospective"];
+            observations: components["schemas"]["RetroObservation"][];
+            population_claim_supported: boolean;
+        };
+        AdminRetroThemesResponse: {
+            themes: components["schemas"]["RetroTheme"][];
+            /** @description FALSE unless the read was scoped to the `baseline` stratum. A theme rollup spans strata by construction, so an unscoped read never supports a population claim. */
+            population_claim_supported: boolean;
+            sampled_runs_by_stratum?: {
+                [key: string]: number;
+            };
         };
         AdminFlagUpsertRequest: {
             enabled: boolean;
@@ -3779,6 +3942,94 @@ export interface operations {
                     "application/json": components["schemas"]["TenantKpi"];
                 };
             };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminRetrospectives: {
+        parameters: {
+            query?: {
+                /** @description Filter by sampling stratum. One of: baseline, negative_reaction, low_feedback, prior_still_open, run_failed. */
+                stratum?: string;
+                /** @description Filter by lifecycle status. One of: pending, running, succeeded, failed, skipped. */
+                status?: string;
+                tenant_id?: string;
+                from?: string;
+                to?: string;
+                /** @description Keyset cursor — the `started_at` of the last row seen. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page, plus the per-stratum denominator. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRetrospectivesResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminRetrospective: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The retrospective plus its observations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRetrospectiveDetail"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminRetroThemes: {
+        parameters: {
+            query?: {
+                /** @description Filter by pipeline area. One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling. */
+                subsystem?: string;
+                since?: string;
+                min_occurrences?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rollup. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRetroThemesResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
             403: components["responses"]["Forbidden"];
             503: components["responses"]["DataLayerDisabled"];
         };

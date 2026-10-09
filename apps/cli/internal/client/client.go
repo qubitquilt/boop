@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -399,6 +400,107 @@ func (c *Client) Rerun(ctx context.Context, runID, reason string) (*api.RerunRes
 	}
 	var out api.RerunResponse
 	if err := c.decodeJSON(ctx, http.MethodPost, "/api/runs/"+url.PathEscape(runID)+"/rerun", bytes.NewReader(body), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// --- BOOP-348: the retrospective admin surface -------------------------
+//
+// Read-only. The runner-path Job is the only producer, and a `high`
+// observation is an invitation a person acts on — the CLI therefore has no
+// mutating `retros` subcommand.
+
+// ListAdminRetrospectivesOpts mirrors the list endpoint's query params.
+type ListAdminRetrospectivesOpts struct {
+	Stratum  string
+	Status   string
+	TenantID string
+	From     string
+	To       string
+	Cursor   string
+	Limit    int
+}
+
+// ListAdminRetrospectives does GET /api/admin/retrospectives.
+func (c *Client) ListAdminRetrospectives(ctx context.Context, o ListAdminRetrospectivesOpts) (*api.AdminRetrospectivesResponse, error) {
+	q := url.Values{}
+	if o.Stratum != "" {
+		q.Set("stratum", o.Stratum)
+	}
+	if o.Status != "" {
+		q.Set("status", o.Status)
+	}
+	if o.TenantID != "" {
+		q.Set("tenant_id", o.TenantID)
+	}
+	if o.From != "" {
+		q.Set("from", o.From)
+	}
+	if o.To != "" {
+		q.Set("to", o.To)
+	}
+	if o.Cursor != "" {
+		q.Set("cursor", o.Cursor)
+	}
+	if o.Limit > 0 {
+		q.Set("limit", strconv.Itoa(o.Limit))
+	}
+	path := "/api/admin/retrospectives"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out api.AdminRetrospectivesResponse
+	if err := c.decodeJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetAdminRetrospective does GET /api/admin/retrospectives/{id}.
+func (c *Client) GetAdminRetrospective(ctx context.Context, id string) (*api.AdminRetrospectiveDetail, error) {
+	var out api.AdminRetrospectiveDetail
+	if err := c.decodeJSON(ctx, http.MethodGet,
+		"/api/admin/retrospectives/"+url.PathEscape(id), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListAdminRetroThemesOpts mirrors the rollup endpoint's query params.
+//
+// At least one of Subsystem / MinOccurrences must be set: the endpoint
+// returns 400 for an unfiltered read, because an unweighted rollup across
+// strata is not a supported answer.
+type ListAdminRetroThemesOpts struct {
+	Subsystem      string
+	Since          string
+	MinOccurrences int
+	Limit          int
+}
+
+// ListAdminRetroThemes does GET /api/admin/retro-themes.
+func (c *Client) ListAdminRetroThemes(ctx context.Context, o ListAdminRetroThemesOpts) (*api.AdminRetroThemesResponse, error) {
+	if o.Subsystem == "" && o.MinOccurrences <= 0 {
+		return nil, fmt.Errorf("boop: retro themes requires --subsystem or --min-occurrences " +
+			"(an unweighted rollup across all strata is not a supported read)")
+	}
+	q := url.Values{}
+	if o.Subsystem != "" {
+		q.Set("subsystem", o.Subsystem)
+	}
+	if o.Since != "" {
+		q.Set("since", o.Since)
+	}
+	if o.MinOccurrences > 0 {
+		q.Set("min_occurrences", strconv.Itoa(o.MinOccurrences))
+	}
+	if o.Limit > 0 {
+		q.Set("limit", strconv.Itoa(o.Limit))
+	}
+	var out api.AdminRetroThemesResponse
+	if err := c.decodeJSON(ctx, http.MethodGet,
+		"/api/admin/retro-themes?"+q.Encode(), nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -689,6 +689,16 @@ func main() {
 	// flags, admin management, secret-rotation status) and
 	// the model-mix aggregation, all platform-admin gated
 	// off the same two middlewares.
+	// BOOP-348: the retrospective read surface. Read-only by
+	// construction — the runner-path Job is the only producer, and
+	// a high observation is an invitation someone must act on by
+	// hand, not a conclusion the loop reaches.
+	mux.HandleFunc("GET /api/admin/retrospectives", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRetrospectivesList))))
+	mux.HandleFunc("GET /api/admin/retrospectives/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRetrospectiveGet))))
+	mux.HandleFunc("GET /api/admin/retro-themes", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRetroThemesList))))
 	mux.HandleFunc("GET /api/admin/settings/flags", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminFlagsList))))
 	mux.HandleFunc("PUT /api/admin/settings/flags/{tenantId}/{flagKey}", enforceJSONAccept(
