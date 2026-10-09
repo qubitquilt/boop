@@ -189,6 +189,13 @@ export async function postFindings(
       // sending it means the column is right even if a reason string ever
       // gains a new prefix.
       reject_stage: f.reject_stage,
+      // BOOP-342: the validator's rationale and its verdict. Without these,
+      // "the validator confirmed this" and "the validator was unavailable,
+      // so everything was confirmed" are the same row in production.
+      // Undefined is omitted rather than sent as null — an absent field
+      // reads as "the runner did not say", which is what it means.
+      validator_reason: f.validatorReason,
+      validator_verdict: f.validatorVerdict,
     })),
   });
   await postWithRetry(url, body, ctx.dashboardToken, deps);

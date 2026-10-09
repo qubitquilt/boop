@@ -26,24 +26,86 @@ import (
 // The natural (run_id, id) UNIQUE key is what the runner
 // uses for replace-at-end-of-run semantics.
 type Finding struct {
-	PK              int64     `json:"pk"`
-	ID              string    `json:"id"`
-	RunID           string    `json:"run_id"`
-	Lens            string    `json:"lens"`
-	Severity        string    `json:"severity"`
-	Path            *string   `json:"path,omitempty"`
-	Line            *int      `json:"line,omitempty"`
-	Headline        string    `json:"headline"`
-	Rationale       string    `json:"rationale"`
-	Posted          bool      `json:"posted"`
-	PostedCommentID *int64    `json:"posted_comment_id,omitempty"`
-	RejectedReason  *string   `json:"rejected_reason,omitempty"`
+	PK              int64   `json:"pk"`
+	ID              string  `json:"id"`
+	RunID           string  `json:"run_id"`
+	Lens            string  `json:"lens"`
+	Severity        string  `json:"severity"`
+	Path            *string `json:"path,omitempty"`
+	Line            *int    `json:"line,omitempty"`
+	Headline        string  `json:"headline"`
+	Rationale       string  `json:"rationale"`
+	Posted          bool    `json:"posted"`
+	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
+	RejectedReason  *string `json:"rejected_reason,omitempty"`
 	// BOOP-341. The machine-readable death stage. Set by the runner when it
 	// knows, and derived from the rejected_reason prefix when it does not —
 	// see RejectStageFromReason. Empty means the reason was unrecognised,
 	// which is reported as NULL rather than guessed.
-	RejectStage    *string   `json:"reject_stage,omitempty"`
-	RecordedAt     time.Time `json:"recorded_at"`
+	RejectStage *string `json:"reject_stage,omitempty"`
+	// BOOP-342. The validator's free-text rationale, quoted verbatim by a
+	// retrospective. Empty when the validator supplied none of its own (the
+	// runner deliberately does not record the fallback sentinel — it
+	// describes the validator, not the finding).
+	ValidatorReason *string `json:"validator_reason,omitempty"`
+	// BOOP-342. confirmed | rejected | revised | unavailable. The enum a
+	// retrospective filters on, so it need not parse prose to find the
+	// fail-forward cases. Empty when a runner predating the field sent
+	// neither column.
+	ValidatorVerdict string    `json:"validator_verdict,omitempty"`
+	RecordedAt       time.Time `json:"recorded_at"`
+}
+
+// The four validator verdicts (BOOP-342). "unavailable" is the one the
+// store synthesises: the validator fails forward, so a run whose validator
+// threw reports `confirmed` on every finding while having confirmed none of
+// them.
+const (
+	ValidatorVerdictConfirmed   = "confirmed"
+	ValidatorVerdictRejected    = "rejected"
+	ValidatorVerdictRevised     = "revised"
+	ValidatorVerdictUnavailable = "unavailable"
+)
+
+// ValidatorFallbackReason must stay byte-identical to
+// VALIDATOR_FALLBACK_REASON in apps/runner/src/lib/validate.ts.
+//
+// These two declarations are a cross-language pair. A change to one is a
+// change to both, and BOOP-342 owns that edit — nothing else may move
+// either string without re-checking the other, because the store compares
+// the reason to decide whether a confirmation was earned.
+const ValidatorFallbackReason = "validator unavailable"
+
+// ValidValidatorVerdict reports whether s is one of the four. An
+// unrecognized value is dropped at the store boundary rather than coerced:
+// a retrospective must never read a verdict the validator never returned.
+func ValidValidatorVerdict(s string) bool {
+	switch s {
+	// "" is valid and means "the runner did not say". It is distinct from
+	// an unrecognized string, which is dropped — an empty verdict records
+	// the absence of an answer, not a wrong one.
+	case "", ValidatorVerdictConfirmed, ValidatorVerdictRejected,
+		ValidatorVerdictRevised, ValidatorVerdictUnavailable:
+		return true
+	}
+	return false
+}
+
+// NormalizeValidatorVerdict applies the two rules the store owns, in order:
+// an unknown string is dropped (empty), and the fallback reason is rewritten
+// to "unavailable" regardless of what the runner claimed.
+//
+// This is the last place that can distinguish an earned confirmation from a
+// fail-forward one, and a retrospective reading the column should not have
+// to know the fallback sentinel.
+func NormalizeValidatorVerdict(verdict, reason string) string {
+	if verdict != "" && !ValidValidatorVerdict(verdict) {
+		verdict = ""
+	}
+	if reason == ValidatorFallbackReason {
+		return ValidatorVerdictUnavailable
+	}
+	return verdict
 }
 
 // ReplaceFindings atomically replaces the per-run rows in
@@ -73,8 +135,9 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 		INSERT INTO findings (
 			id, run_id, lens, severity,
 			path, line, headline, rationale,
-			posted, posted_comment_id, rejected_reason, reject_stage, recorded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			posted, posted_comment_id, rejected_reason, reject_stage,
+			validator_reason, validator_verdict, recorded_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT(run_id, id) DO UPDATE SET
 			lens = excluded.lens,
 			severity = excluded.severity,
@@ -86,6 +149,8 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 			posted_comment_id = excluded.posted_comment_id,
 			rejected_reason = excluded.rejected_reason,
 			reject_stage = excluded.reject_stage,
+			validator_reason = excluded.validator_reason,
+			validator_verdict = excluded.validator_verdict,
 			recorded_at = excluded.recorded_at
 	`)
 	if err != nil {
@@ -107,12 +172,21 @@ func (s *Store) ReplaceFindings(ctx context.Context, runID string, rows []Findin
 				rejectStage = &derivedStage
 			}
 		}
+		// BOOP-342: the store is the last place that can tell an earned
+		// confirmation from a fail-forward one, so the verdict is normalized
+		// here rather than trusted from the wire.
+		reasonText := ""
+		if r.ValidatorReason != nil {
+			reasonText = *r.ValidatorReason
+		}
+		verdict := NormalizeValidatorVerdict(r.ValidatorVerdict, reasonText)
 		if _, err := stmt.ExecContext(ctx,
 			r.ID, runID, nullString(r.Lens), nullString(r.Severity),
 			nullStringPtr(r.Path), nullIntPtr(r.Line),
 			nullString(r.Headline), nullString(r.Rationale),
 			boolToInt(r.Posted), nullInt64Ptr(r.PostedCommentID),
-			nullStringPtr(r.RejectedReason), nullStringPtr(rejectStage), now,
+			nullStringPtr(r.RejectedReason), nullStringPtr(rejectStage),
+			nullStringPtr(r.ValidatorReason), nullString(verdict), now,
 		); err != nil {
 			return fmt.Errorf("store: insert finding %s/%s: %w", runID, r.ID, err)
 		}
@@ -131,7 +205,8 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT pk, id, run_id, lens, severity,
 			path, line, headline, rationale,
-			posted, posted_comment_id, rejected_reason, reject_stage, recorded_at
+			posted, posted_comment_id, rejected_reason, reject_stage,
+			validator_reason, COALESCE(validator_verdict, ''), recorded_at
 		FROM findings
 		WHERE run_id = $1
 		ORDER BY posted DESC,
@@ -151,23 +226,28 @@ func (s *Store) ListFindings(ctx context.Context, runID string) ([]Finding, erro
 	var out []Finding
 	for rows.Next() {
 		var (
-			f      Finding
-			path   sql.NullString
-			line   sql.NullInt64
-			posted int
-			cmtID  sql.NullInt64
-			reason sql.NullString
-			stage  sql.NullString
-			recAt  string
+			f        Finding
+			path     sql.NullString
+			line     sql.NullInt64
+			posted   int
+			cmtID    sql.NullInt64
+			reason   sql.NullString
+			stage    sql.NullString
+			vReason  sql.NullString
+			vVerdict string
+			recAt    string
 		)
 		if err := rows.Scan(
 			&f.PK, &f.ID, &f.RunID, &f.Lens, &f.Severity,
 			&path, &line, &f.Headline, &f.Rationale,
-			&posted, &cmtID, &reason, &stage, &recAt,
+			&posted, &cmtID, &reason, &stage,
+			&vReason, &vVerdict, &recAt,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan finding: %w", err)
 		}
 		f.RejectStage = nullStringFrom(stage)
+		f.ValidatorReason = nullStringFrom(vReason)
+		f.ValidatorVerdict = vVerdict
 		if path.Valid {
 			f.Path = &path.String
 		}
@@ -212,7 +292,8 @@ func (s *Store) PriorFindingsForPR(
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT f.pk, f.id, f.run_id, f.lens, f.severity,
 			f.path, f.line, f.headline, f.rationale,
-			f.posted, f.posted_comment_id, f.rejected_reason, f.reject_stage, f.recorded_at
+			f.posted, f.posted_comment_id, f.rejected_reason, f.reject_stage,
+			f.validator_reason, COALESCE(f.validator_verdict, ''), f.recorded_at
 		FROM findings f
 		JOIN runs r ON r.id = f.run_id
 		WHERE r.owner = $1 AND r.repo = $2 AND r.pr_number = $3
@@ -227,23 +308,28 @@ func (s *Store) PriorFindingsForPR(
 	var out []Finding
 	for rows.Next() {
 		var (
-			f      Finding
-			path   sql.NullString
-			line   sql.NullInt64
-			posted int
-			cmtID  sql.NullInt64
-			reason sql.NullString
-			stage  sql.NullString
-			recAt  string
+			f        Finding
+			path     sql.NullString
+			line     sql.NullInt64
+			posted   int
+			cmtID    sql.NullInt64
+			reason   sql.NullString
+			stage    sql.NullString
+			vReason  sql.NullString
+			vVerdict string
+			recAt    string
 		)
 		if err := rows.Scan(
 			&f.PK, &f.ID, &f.RunID, &f.Lens, &f.Severity,
 			&path, &line, &f.Headline, &f.Rationale,
-			&posted, &cmtID, &reason, &stage, &recAt,
+			&posted, &cmtID, &reason, &stage,
+			&vReason, &vVerdict, &recAt,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan prior finding: %w", err)
 		}
 		f.RejectStage = nullStringFrom(stage)
+		f.ValidatorReason = nullStringFrom(vReason)
+		f.ValidatorVerdict = vVerdict
 		if path.Valid {
 			f.Path = &path.String
 		}

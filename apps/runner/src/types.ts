@@ -722,7 +722,19 @@ export type Finding = {
   // validator was unavailable (the fallback reason is not
   // recorded — it describes the validator, not the finding).
   validatorReason?: string;
+  // BOOP-342: the validator's verdict on the same four-value vocabulary.
+  // Absent when the validator never judged this finding. Distinct from
+  // validatorReason: the reason is prose the validator wrote, the verdict
+  // is the enum a retrospective filters on so it need not parse prose to
+  // find the fail-forward cases.
+  validatorVerdict?: RetroValidatorVerdict;
 };
+
+export type RetroValidatorVerdict =
+  | "confirmed"
+  | "rejected"
+  | "revised"
+  | "unavailable";
 
 export type Review = {
   summary: string;

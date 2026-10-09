@@ -216,6 +216,11 @@ export async function writeArtifact(
   recorder: ArtifactRecorder,
   walkthrough: string,
   walkthroughCoverageGaps: string[],
+  // BOOP-342: reject_stage and validator_reason travel with each finding.
+  // Both were dropped by the projection this signature used to declare, so
+  // findings.json could not tell a validator-confirmed finding from one the
+  // validator was unavailable to check — which is exactly the distinction
+  // BOOP-340's pass-1 evidence needs to read offline.
   findingsPosted: Array<{
     id: string;
     expert: string;
@@ -224,6 +229,8 @@ export async function writeArtifact(
     body: string;
     path?: string;
     line?: number;
+    validator_reason?: string;
+    reject_stage?: string;
   }>,
   findingsRejected: Array<{
     id: string;
@@ -234,6 +241,8 @@ export async function writeArtifact(
     path?: string;
     line?: number;
     rejected_reason: string;
+    validator_reason?: string;
+    reject_stage?: string;
   }>,
   priorFindingsSummary:
     | {

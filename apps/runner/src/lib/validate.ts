@@ -456,11 +456,20 @@ export function applyVerdicts(
       // confirmed findings so findings.json shows WHY each one
       // survived. The fallback reason describes the validator
       // (unavailable), not the finding — never record it.
-      kept.push(
-        v?.reason && v.reason !== VALIDATOR_FALLBACK_REASON
-          ? { ...f, validatorReason: v.reason }
-          : f,
-      );
+      //
+      // BOOP-342: the verdict is the part that survives that rule. A
+      // fallback confirmation is real evidence — "unavailable" — and
+      // without it the finding looks exactly like an earned
+      // confirmation, which is the conflation this column exists to
+      // remove. A finding the validator never judged at all (`!v`)
+      // carries no verdict: "not judged" and "judged unavailable" are
+      // different facts.
+      const unavailable = v?.reason === VALIDATOR_FALLBACK_REASON;
+      kept.push({
+        ...f,
+        validatorVerdict: v ? (unavailable ? "unavailable" : "confirmed") : undefined,
+        ...(v?.reason && !unavailable ? { validatorReason: v.reason } : {}),
+      });
       continue;
     }
     if (v.verdict === "rejected") {
@@ -477,24 +486,29 @@ export function applyVerdicts(
           ? "path not in diff"
           : `validator: ${v.reason || "rejected by challenge pass"}`,
         reject_stage: mechanical ? "validator.not_in_diff" : "validator.rejected",
+        validatorVerdict: "rejected",
       });
       continue;
     }
     // revised
+    const revisedUnavailable = v.reason === VALIDATOR_FALLBACK_REASON;
     if (v.severity && v.severity !== f.severity) {
       revised += 1;
       kept.push({
         ...f,
         severity: v.severity,
         body: `${stripRevisionAnnotation(f.body)}\n\n(severity revised by challenge pass: ${f.severity} → ${v.severity}${v.reason ? ` — ${v.reason}` : ""})`,
-        ...(v.reason ? { validatorReason: v.reason } : {}),
+        // Same BOOP-342 rule as the confirmed branch: a fallback revision
+        // did not happen, so the verdict says unavailable.
+        validatorVerdict: revisedUnavailable ? "unavailable" : "revised",
+        ...(v.reason && !revisedUnavailable ? { validatorReason: v.reason } : {}),
       });
     } else {
-      kept.push(
-        v.reason && v.reason !== VALIDATOR_FALLBACK_REASON
-          ? { ...f, validatorReason: v.reason }
-          : f,
-      );
+      kept.push({
+        ...f,
+        validatorVerdict: revisedUnavailable ? "unavailable" : "revised",
+        ...(v.reason && !revisedUnavailable ? { validatorReason: v.reason } : {}),
+      });
     }
   }
   return { kept, rejected, revised };

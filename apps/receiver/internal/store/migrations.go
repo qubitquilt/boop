@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 23
+const currentSchemaVersion = 24
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -775,6 +775,23 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 23: %w", err)
 		}
 		v = 23
+	}
+	// v24 (BOOP-342): the validator's per-finding verdict and reason.
+	//
+	// Without these, "the validator confirmed this finding, and here is
+	// why" and "the validator was unavailable, so everything was confirmed
+	// by default" are the same row. The second case is MORE common than it
+	// looks: any validator failure returns every finding confirmed with the
+	// fallback reason (validate.ts:162), and nothing in the data recorded
+	// that the confirmation was earned.
+	//
+	// validator_verdict is the enum a retrospective filters on, so it does
+	// not have to parse prose to find the fail-forward cases.
+	if v < 24 {
+		if err := applyBlock(ctx, db, 24, "migrateV24", migrateV24); err != nil {
+			return fmt.Errorf("migration 24: %w", err)
+		}
+		v = 24
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1881,5 +1898,20 @@ func migrateV23(ctx context.Context, tx *sql.Tx) error {
 	// Nullable, no CHECK: a runner predating this ticket sends only
 	// rejected_reason, and the store derives the tag from its prefix.
 	m.addColumn("findings", "reject_stage", "TEXT")
+	return m.migrationError()
+}
+
+// migrateV24 (BOOP-342) adds the validator's verdict + reason to findings.
+// The CHECK on validator_verdict mirrors review_feedback.category: the store
+// drops an unknown string rather than coercing it, and the DB is the last
+// line of defence against a bad value reaching the rollup.
+//
+// The CHECK permits NULL and '' so a runner predating the field writes
+// nothing rather than a placeholder.
+func migrateV24(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v24")
+	m.addColumn("findings", "validator_reason", "TEXT")
+	m.addColumn("findings", "validator_verdict",
+		`TEXT CHECK (validator_verdict IS NULL OR validator_verdict = '' OR validator_verdict IN ('confirmed','rejected','revised','unavailable'))`)
 	return m.migrationError()
 }
