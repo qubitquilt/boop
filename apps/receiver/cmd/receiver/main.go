@@ -771,6 +771,11 @@ func main() {
 	// to the other.
 	mux.HandleFunc("POST /api/runs/{id}/prior_findings", h.PriorFindingsPost)
 	mux.HandleFunc("GET /api/runs/{id}/prior_findings", enforceJSONAccept(h.PriorFindingsGet))
+	// BOOP-347: the retro Job's result. The Job is the ONLY writer of these
+	// rows — it has no `runs` row and BOOP-345 excludes it from
+	// reconciliation — so nothing else drives this lifecycle.
+	mux.HandleFunc("POST /api/runs/{id}/retrospective", h.RetroResultPost)
+	mux.HandleFunc("GET /api/runs/{id}/retrospective", enforceJSONAccept(h.RetroResultGet))
 	mux.HandleFunc("POST /api/runs/{id}/reactions", h.RecordReaction)
 	mux.HandleFunc("GET /api/runs/{id}/reactions", enforceJSONAccept(h.ReactionsForRun))
 	mux.HandleFunc("POST /api/runs/{id}/bot_findings", h.RecordBotFinding)

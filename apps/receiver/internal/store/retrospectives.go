@@ -30,6 +30,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -915,4 +916,155 @@ func scanTheme(sc rowScanner) (RetroTheme, error) {
 	t.SampleClaim = nullStringFrom(claim)
 	t.SampleRunID = nullStringFrom(runID)
 	return t, nil
+}
+
+// ErrUnknownRetrospective is the sentinel for a run that has no dispatched
+// retrospective. Distinct from ErrUnknownRun: the run exists, but nothing
+// ever sampled it, so there is no row to update.
+var ErrUnknownRetrospective = errors.New("store: unknown retrospective")
+
+// WriteRetroResult persists one retrospective's analysis in a single
+// transaction:
+//
+//  1. FinishRetrospective — counters, cost, model, ended_at, status.
+//  2. ReplaceObservations — DELETE + INSERT, so a re-analysis REPLACES
+//     rather than appends and a corrected run never leaves two contradictory
+//     observation sets.
+//  3. RecomputeRetroThemes — for the affected (signature, subsystem) rows.
+//
+// Any error rolls the whole thing back. A half-written retrospective that
+// reports `succeeded` with three of its six observations is worse than a
+// failed one: the rollup would count it as complete.
+//
+// An unknown run returns ErrUnknownRun so the handler answers 202 and the
+// runner retries. An unknown retrospective (the run exists but nothing
+// sampled it) returns ErrUnknownRetrospective and the handler answers 404 —
+// a retry would never succeed, because no row will appear on its own.
+func (s *Store) WriteRetroResult(ctx context.Context, runID string, obs []RetroObservation, counters RetroCounters) error {
+	row, err := s.GetRetrospectiveForRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrUnknownRun) {
+			return fmt.Errorf("store: write retro result for run %q: %w", runID, ErrUnknownRun)
+		}
+		return err
+	}
+	if row.Status == RetroStatusSkipped {
+		return fmt.Errorf("store: retrospective %q is skipped and cannot accept a result: %w",
+			row.ID, ErrUnknownRetrospective)
+	}
+
+	// The theme scope must cover BOTH the signatures about to be written AND
+	// any this run previously carried. Scoping only to the new set would
+	// leave a signature that a re-analysis no longer emits counted in the
+	// rollup forever: the observation is gone from the observations table,
+	// but nothing ever recomputed the theme row it fed. This has to be read
+	// BEFORE the delete, which is why it is not a helper call at the end.
+	priorScope, err := ObservationsScopeForRun(ctx, s, runID)
+	if err != nil {
+		return err
+	}
+	scopeSignatures := make([]string, 0, len(obs)+4)
+	if priorScope != nil {
+		scopeSignatures = append(scopeSignatures, priorScope.Signatures...)
+	}
+	for _, o := range obs {
+		scopeSignatures = append(scopeSignatures, o.Signature)
+	}
+	scopeSignatures = dedupeStrings(scopeSignatures)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin retro result tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	ended := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := tx.ExecContext(ctx, `
+		UPDATE retrospectives SET
+			status = 'succeeded',
+			findings_total = $1, true_positives = $2, false_positives = $3,
+			severity_mismatch = $4, observations_count = $5,
+			retro_cost_usd = $6, retro_input_tokens = $7, retro_output_tokens = $8,
+			model = $9, ended_at = $10
+		WHERE id = $11
+	`,
+		counters.FindingsTotal, counters.TruePositives, counters.FalsePositives,
+		counters.SeverityMismatch, int64(len(obs)), counters.CostUSD,
+		counters.InputTokens, counters.OutputTokens,
+		nullString(counters.Model), ended, row.ID,
+	)
+	if err != nil {
+		return fmt.Errorf("store: update retro result: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("store: retrospective %q vanished: %w", row.ID, ErrUnknownRetrospective)
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM retrospective_observations WHERE retrospective_id = $1`, row.ID); err != nil {
+		return fmt.Errorf("store: clear retro observations: %w", err)
+	}
+	ins, err := tx.PrepareContext(ctx, `
+		INSERT INTO retrospective_observations (
+			retrospective_id, run_id, subsystem, signature, severity,
+			claim, evidence, suggested_change, finding_id
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+	`)
+	if err != nil {
+		return fmt.Errorf("store: prepare retro observations: %w", err)
+	}
+	defer ins.Close()
+	for _, o := range obs {
+		if !ValidRetroSubsystem(o.Subsystem) {
+			return fmt.Errorf("store: invalid subsystem %q", o.Subsystem)
+		}
+		if !ValidRetroSeverity(o.Severity) {
+			return fmt.Errorf("store: invalid severity %q", o.Severity)
+		}
+		evidence := o.Evidence
+		if evidence == nil {
+			evidence = []string{}
+		}
+		raw, err := json.Marshal(evidence)
+		if err != nil {
+			return fmt.Errorf("store: marshal evidence: %w", err)
+		}
+		if _, err := ins.ExecContext(ctx,
+			row.ID, runID, string(o.Subsystem), o.Signature, string(o.Severity),
+			o.Claim, string(raw), o.SuggestedChange, nullStringPtr(o.FindingID),
+		); err != nil {
+			return fmt.Errorf("store: insert retro observation: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit retro result: %w", err)
+	}
+
+	// The theme recompute is its own transaction on purpose: it reads across
+	// all successful retrospectives, so holding the write tx open for a
+	// table-wide GROUP BY would widen the lock for no benefit. A recompute
+	// that fails leaves the rollup one recompute behind, which
+	// RecomputeRetroThemes is exposed to repair.
+	scope := &RetroThemeScope{Signatures: scopeSignatures}
+	if err := s.RecomputeRetroThemes(ctx, scope); err != nil {
+		return fmt.Errorf("store: recompute themes after result: %w", err)
+	}
+	return nil
+}
+
+// dedupeStrings preserves first-seen order. The scope is a set; the order
+// only affects which row a same-prefix truncation would keep, and
+// RecomputeRetroThemes rebuilds every named signature anyway.
+func dedupeStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
 }

@@ -167,6 +167,16 @@ func (h *Handler) sampleRetrospectivesOnceDeps(
 	if err != nil {
 		return 0, err
 	}
+
+	// The stuck-row sweep. The retro Job is the only writer of a
+	// retrospective row and is excluded from reconciliation (BOOP-345), so
+	// a Job that is OOM-killed or evicted leaves its row at `running`
+	// forever. Sweeping it here reuses the sampler's existing tick rather
+	// than adding a seventh goroutine, and its deadline is the Job's own
+	// (600s) plus the drain window the token already allows.
+	if err := h.sweepStuckRetrospectives(ctx); err != nil {
+		h.logger.Warn("retro sweep failed", "err", err)
+	}
 	candidates, err := h.store.SelectRetrospectiveCandidates(ctx, store.RetroSampleRequest{
 		WindowSeed:    windowSeed,
 		RepoAllowlist: repoAllowlist,
@@ -307,4 +317,31 @@ func (h *Handler) retroTemplateVars() templateVars {
 		JobTokenSecret:  h.cfg.JobTokenSecret,
 		OpenRouterModel: h.cfg.OpenRouterModel,
 	}
+}
+
+// StuckRetroDeadline is how long a retrospective may sit at `running`
+// before it is presumed dead. It is the Job's own 600s ActiveDeadlineSeconds
+// plus a drain window, so a Job that is merely slow is never swept out from
+// under itself — K8s kills the Job at 600s regardless, and a Job that
+// outlives its deadline has already failed.
+const StuckRetroDeadline = 15 * time.Minute
+
+// sweepStuckRetrospectives marks retro rows stuck at `running` as failed.
+// Without it those rows are stuck forever, because nothing else transitions
+// them (BOOP-347: the Job is the only writer).
+func (h *Handler) sweepStuckRetrospectives(ctx context.Context) error {
+	stuck, err := h.store.ListStuckRetrospectives(ctx, StuckRetroDeadline, 50)
+	if err != nil {
+		return err
+	}
+	for _, r := range stuck {
+		if _, err := h.store.UpdateRetrospectiveStatus(ctx, r.ID,
+			store.RetroStatusFailed, "retro job did not report within the deadline"); err != nil {
+			h.logger.Warn("retro sweep: mark failed", "retro", r.ID, "err", err)
+			continue
+		}
+		h.logger.Warn("retro job killed mid-run; row marked failed",
+			"retro", r.ID, "run_id", r.RunID, "stratum", r.Stratum)
+	}
+	return nil
 }
