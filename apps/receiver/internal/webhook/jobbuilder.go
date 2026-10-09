@@ -376,11 +376,25 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 								ConfigMap: &corev1.ConfigMapVolumeSource{
 									LocalObjectReference: corev1.LocalObjectReference{Name: boopRunnerConfigConfigMap},
 									Items: append([]corev1.KeyToPath{
+										// HAND-WRITTEN PREFIX. Entries here are
+										// NOT generated: gen-skill-index.ts
+										// appends boopReviewSkillItems AFTER
+										// this slice and rewrites only its own
+										// block, so it will never recreate —
+										// nor clobber — these. If you add one
+										// here, nothing regenerates it, which is
+										// exactly why they are commented as such.
+										//
 										// The runner reads its model name from OPENROUTER_MODEL
 										// (a Job env var) and calls the OpenRouter SDK
 										// in-process.
 										{Key: "skill-boop", Path: "skills/boop/SKILL.md"},
 										{Key: "skill-boop-agent-ste-polisher", Path: "skills/boop/agents/ste-polisher.md"},
+										// BOOP-349: the retrospective rubric, read
+										// by BOOP-346's retro mode. Not a dispatchable
+										// skill, so it is absent from
+										// GET /api/skills by construction.
+										{Key: "skill-boop-agent-retro", Path: "skills/boop/agents/retro.md"},
 										{Key: "skill-boop-resource-persona", Path: "skills/boop/resources/persona.md"},
 										// Review-skill catalog: generated
 										// by apps/runner/scripts/gen-skill-

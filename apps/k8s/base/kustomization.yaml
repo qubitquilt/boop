@@ -31,6 +31,15 @@ configMapGenerator:
     files:
       - skill-boop=runner-config/skills/boop/SKILL.md
       - skill-boop-agent-ste-polisher=runner-config/skills/boop/agents/ste-polisher.md
+      # BOOP-349: the retrospective rubric. This line is HAND-WRITTEN and
+      # must stay OUTSIDE the generated block below.
+      #
+      # The generator rewrites everything between the BEGIN/END markers
+      # wholesale and anchors on the `skill-boop-agent-ste-polisher=` line;
+      # an entry inside that block is silently deleted on the next
+      # gen-skill-index.ts run. The retro is not a review/ skill, so the
+      # generator will never recreate this one.
+      - skill-boop-agent-retro=runner-config/skills/boop/agents/retro.md
       # BEGIN review-skills (generated)
       - skill-boop-review-contract=runner-config/skills/boop/review/_contract.md
       - skill-boop-review-api-surface=runner-config/skills/boop/review/api-surface.md
