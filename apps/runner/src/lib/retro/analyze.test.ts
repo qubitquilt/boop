@@ -4,7 +4,8 @@
 // mocks the one seam it has — `callOpenRouter` — and asserts on the shape of
 // what comes back. No network, no fs, no database.
 
-import { describe, expect, test } from "bun:test";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 
 import {
   analyzeRun as analyze,
@@ -95,10 +96,10 @@ describe("analyzeRun — parse tolerance", () => {
         '```json\n{"observations":[{"subsystem":"kill_filter","signature":"kill-filter.no-anchor","severity":"high","claim":"9 of 34 unanchored","evidence":["findings:rejected_reason=no path:line"],"suggested_change":"Front-run the anchor gate"}]}\n```',
     });
     const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(out.verdicts).toHaveLength(1);
-    expect(out.verdicts[0]?.id).toBe("B-1");
-    expect(out.notes.narrate).toBe("fell back");
-    expect(out.observations).toHaveLength(1);
+    assert.strictEqual(out.verdicts.length, 1);
+    assert.strictEqual(out.verdicts[0]?.id, "B-1");
+    assert.strictEqual(out.notes.narrate, "fell back");
+    assert.strictEqual(out.observations.length, 1);
   });
 
   test("safeJsonParse on a prose-prefixed reply", async () => {
@@ -109,7 +110,7 @@ describe("analyzeRun — parse tolerance", () => {
       "retro:synthesis": 'Here is what I found:\n{"observations":[]}',
     });
     const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(out.verdicts[0]?.verdict).toBe("false_positive");
+    assert.strictEqual(out.verdicts[0]?.verdict, "false_positive");
   });
 
   test("a truncated reply degrades the pass, not the run", async () => {
@@ -119,10 +120,10 @@ describe("analyzeRun — parse tolerance", () => {
       "retro:synthesis": '{"observations":[{"subsystem":"kill_filter",',
     });
     const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(out.verdicts).toEqual([]);
-    expect(out.observations).toEqual([]);
+    assert.deepStrictEqual(out.verdicts, []);
+    assert.deepStrictEqual(out.observations, []);
     // The deterministic autopsy still lands even when both passes were junk.
-    expect(out.notes.kill_filter_deaths).toContain("kill_filter.no_anchor=1");
+    assert.ok(out.notes.kill_filter_deaths.includes("kill_filter.no_anchor=1"));
   });
 
   test("a throwing pass is skipped and the rest still run", async () => {
@@ -139,8 +140,8 @@ describe("analyzeRun — parse tolerance", () => {
       };
     };
     const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(stages).toEqual(["retro:verdict", "retro:autopsy", "retro:synthesis"]);
-    expect(out.verdicts).toEqual([]);
+    assert.deepStrictEqual(stages, ["retro:verdict", "retro:autopsy", "retro:synthesis"]);
+    assert.deepStrictEqual(out.verdicts, []);
   });
 });
 
@@ -154,11 +155,11 @@ describe("analyzeRun — pass structure", () => {
       evidence({ findings: [] }),
       { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
     );
-    expect(stages).toEqual(["retro:verdict", "retro:autopsy"]);
-    expect(out.observations).toEqual([]);
+    assert.deepStrictEqual(stages, ["retro:verdict", "retro:autopsy"]);
+    assert.deepStrictEqual(out.observations, []);
     // A clean review still gets its autopsy — that is where silent
     // degradation lives.
-    expect(out.notes.narrate).toBe("ok");
+    assert.strictEqual(out.notes.narrate, "ok");
   });
 
   test("pass 3 runs when at least one finding was emitted", async () => {
@@ -168,7 +169,7 @@ describe("analyzeRun — pass structure", () => {
       "retro:synthesis": '{"observations":[]}',
     });
     await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(stages).toContain("retro:synthesis");
+    assert.ok(stages.includes("retro:synthesis"));
   });
 
   test("cost accumulates across passes", async () => {
@@ -178,9 +179,9 @@ describe("analyzeRun — pass structure", () => {
       "retro:synthesis": '{"observations":[]}',
     });
     const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(out.cost.calls).toBe(3);
-    expect(out.cost.inputTokens).toBe(3000);
-    expect(out.cost.costUsd).toBeCloseTo(0.036, 6);
+    assert.strictEqual(out.cost.calls, 3);
+    assert.strictEqual(out.cost.inputTokens, 3000);
+    assert.ok(Math.abs(out.cost.costUsd - 0.036) < Math.pow(10, -6) / 2);
   });
 
   test("no repo tools are requested — the calls carry only a system prompt", async () => {
@@ -190,11 +191,11 @@ describe("analyzeRun — pass structure", () => {
       return { text: "{}", usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } };
     };
     await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(seen.length).toBeGreaterThan(0);
+    assert.ok(seen.length > 0);
     for (const deps of seen) {
-      expect(deps.tools).toBeUndefined();
-      expect(deps.system).toBe(RUBRIC);
-      expect(deps.reasoning).toEqual({ effort: "low", exclude: true });
+      assert.strictEqual(deps.tools, undefined);
+      assert.strictEqual(deps.system, RUBRIC);
+      assert.deepStrictEqual(deps.reasoning, { effort: "low", exclude: true });
     }
   });
 });
@@ -226,8 +227,8 @@ describe("analyzeRun — observation validation", () => {
       }),
     });
     const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(out.observations).toHaveLength(1);
-    expect(out.observations[0]?.signature).toBe("kill-filter.cited");
+    assert.strictEqual(out.observations.length, 1);
+    assert.strictEqual(out.observations[0]?.signature, "kill-filter.cited");
   });
 
   test("an unknown subsystem, severity, or non-slug signature is rejected", async () => {
@@ -244,7 +245,7 @@ describe("analyzeRun — observation validation", () => {
       }),
     });
     const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(out.observations.map((o) => o.signature)).toEqual(["narrate.framing"]);
+    assert.deepStrictEqual(out.observations.map((o) => o.signature), ["narrate.framing"]);
   });
 
   test("verdicts for unknown finding ids are dropped", async () => {
@@ -260,7 +261,7 @@ describe("analyzeRun — observation validation", () => {
       "retro:synthesis": '{"observations":[]}',
     });
     const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(out.verdicts.map((v) => v.id)).toEqual(["B-1"]);
+    assert.deepStrictEqual(out.verdicts.map((v) => v.id), ["B-1"]);
   });
 });
 
@@ -281,8 +282,8 @@ describe("analyzeRun — deterministic autopsy", () => {
       }),
       { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
     );
-    expect(out.notes.kill_filter_deaths).toBe("kill_filter.no_anchor=2, validator.rejected=1");
-    expect(out.notes.unanchored_rejections).toContain("2 of 3");
+    assert.strictEqual(out.notes.kill_filter_deaths, "kill_filter.no_anchor=2, validator.rejected=1");
+    assert.ok(out.notes.unanchored_rejections.includes("2 of 3"));
   });
 
   test("the validator-unavailable share is computed, not asked for", async () => {
@@ -300,7 +301,7 @@ describe("analyzeRun — deterministic autopsy", () => {
       }),
       { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
     );
-    expect(out.notes.validator_unavailable_share).toBe("1/2");
+    assert.strictEqual(out.notes.validator_unavailable_share, "1/2");
   });
 
   test("a model's note cannot overwrite a computed fact", async () => {
@@ -310,8 +311,8 @@ describe("analyzeRun — deterministic autopsy", () => {
       "retro:synthesis": '{"observations":[]}',
     });
     const out = await analyze(evidence(), { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC });
-    expect(out.notes.kill_filter_deaths).toBe("none at all");
-    expect(out.notes.validator_unavailable_share).toBe("2/2");
+    assert.strictEqual(out.notes.kill_filter_deaths, "none at all");
+    assert.strictEqual(out.notes.validator_unavailable_share, "2/2");
   });
 
   test("artifact upload gaps are reported from missingStages", async () => {
@@ -328,7 +329,7 @@ describe("analyzeRun — deterministic autopsy", () => {
       }),
       { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
     );
-    expect(out.notes.artifact_upload_gaps).toBe("no prompt artifact for stages: narrate, experts");
+    assert.strictEqual(out.notes.artifact_upload_gaps, "no prompt artifact for stages: narrate, experts");
   });
 
   test("fetch failures are visible to the analyzer", async () => {
@@ -341,7 +342,7 @@ describe("analyzeRun — deterministic autopsy", () => {
       evidence({ fetchFailures: { "reactions": "404" } }),
       { callOpenRouter: call, model: "m", env: ENV, rubric: RUBRIC },
     );
-    expect(out.notes.fetch_failures).toContain("reactions");
+    assert.ok(out.notes.fetch_failures.includes("reactions"));
   });
 });
 
@@ -384,14 +385,14 @@ describe("buildRetroEvidenceFromBundle", () => {
       },
     );
 
-    expect(ev.run.owner).toBe("acme");
-    expect(ev.findings.map((f) => f.id)).toEqual(["B-1", "B-2"]);
-    expect(ev.findings[1]?.rejected_reason).toBe("no path:line");
-    expect(ev.telemetry?.costUsd).toBe(0.5);
-    expect(ev.lensTelemetry).toHaveLength(1);
-    expect(ev.stages).toHaveLength(2);
-    expect(ev.priorFindings).toEqual([{ finding_id: "OLD-1", status: "fixed", rationale: "file removed at HEAD" }]);
-    expect(ev.artifacts.map((a) => a.name).sort()).toEqual(["diff/a.diff", "prompt/claude.json"]);
+    assert.strictEqual(ev.run.owner, "acme");
+    assert.deepStrictEqual(ev.findings.map((f) => f.id), ["B-1", "B-2"]);
+    assert.strictEqual(ev.findings[1]?.rejected_reason, "no path:line");
+    assert.strictEqual(ev.telemetry?.costUsd, 0.5);
+    assert.strictEqual(ev.lensTelemetry.length, 1);
+    assert.strictEqual(ev.stages.length, 2);
+    assert.deepStrictEqual(ev.priorFindings, [{ finding_id: "OLD-1", status: "fixed", rationale: "file removed at HEAD" }]);
+    assert.deepStrictEqual(ev.artifacts.map((a) => a.name).sort(), ["diff/a.diff", "prompt/claude.json"]);
   });
 
   test("a missing file is recorded, not thrown", async () => {
@@ -402,8 +403,8 @@ describe("buildRetroEvidenceFromBundle", () => {
         throw new Error("ENOENT");
       },
     );
-    expect(ev.findings).toEqual([]);
-    expect(Object.keys(ev.fetchFailures).length).toBeGreaterThan(0);
+    assert.deepStrictEqual(ev.findings, []);
+    assert.ok(Object.keys(ev.fetchFailures).length > 0);
   });
 
   test("an unreadable file does not lose the whole packet", async () => {
@@ -419,8 +420,8 @@ describe("buildRetroEvidenceFromBundle", () => {
         return files[name] as string;
       },
     );
-    expect(ev.findings).toHaveLength(1);
-    expect(ev.fetchFailures["telemetry.json"]).toContain("ENOENT");
+    assert.strictEqual(ev.findings.length, 1);
+    assert.ok(ev.fetchFailures["telemetry.json"].includes("ENOENT"));
   });
 
   test("missingStages names stages the run recorded but never captured", async () => {
@@ -442,7 +443,7 @@ describe("buildRetroEvidenceFromBundle", () => {
     );
     // clone and summary_post have no prompt artifact: a failed upload, not a
     // stage that did not run. The analyzer must be able to tell the two.
-    expect(ev.artifacts[0]?.missingStages.sort()).toEqual(["clone", "summary_post"]);
+    assert.deepStrictEqual(ev.artifacts[0]?.missingStages.sort(), ["clone", "summary_post"]);
   });
 
   test("artifact bodies are capped and flagged", async () => {
@@ -460,9 +461,9 @@ describe("buildRetroEvidenceFromBundle", () => {
         return files[name] as string;
       },
     );
-    expect(ev.artifacts[0]?.truncated).toBe(true);
-    expect(ev.artifacts[0]?.bytes).toBe(20_000);
-    expect(ev.artifacts[0]?.body.length).toBe(8_000);
+    assert.strictEqual(ev.artifacts[0]?.truncated, true);
+    assert.strictEqual(ev.artifacts[0]?.bytes, 20_000);
+    assert.strictEqual(ev.artifacts[0]?.body.length, 8_000);
   });
 
   test("validator columns survive when present (BOOP-347/342)", async () => {
@@ -490,9 +491,9 @@ describe("buildRetroEvidenceFromBundle", () => {
         return files[name] as string;
       },
     );
-    expect(ev.findings[0]?.validator_reason).toBe("confirmed by the caller");
-    expect(ev.findings[0]?.validator_verdict).toBe("confirmed");
-    expect(ev.findings[0]?.reject_stage).toBe("validator.not_in_diff");
+    assert.strictEqual(ev.findings[0]?.validator_reason, "confirmed by the caller");
+    assert.strictEqual(ev.findings[0]?.validator_verdict, "confirmed");
+    assert.strictEqual(ev.findings[0]?.reject_stage, "validator.not_in_diff");
   });
 
   test("an unknown severity degrades to info rather than dropping the finding", async () => {
@@ -508,7 +509,7 @@ describe("buildRetroEvidenceFromBundle", () => {
         return files[name] as string;
       },
     );
-    expect(ev.findings).toHaveLength(1);
-    expect(ev.findings[0]?.severity).toBe("info");
+    assert.strictEqual(ev.findings.length, 1);
+    assert.strictEqual(ev.findings[0]?.severity, "info");
   });
 });

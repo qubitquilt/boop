@@ -6,10 +6,11 @@
 // silent — it just leaves the column empty for exactly the runs a
 // retrospective most wants to read.
 
-import { describe, expect, test } from "bun:test";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 
 import { killFilter } from "./kill_filter.ts";
-import { applyVerdicts, validateFindings } from "./validate.ts";
+import { applyVerdicts } from "./validate.ts";
 import type { Finding } from "../types.ts";
 
 function finding(over: Partial<Finding> = {}): Finding {
@@ -28,21 +29,21 @@ function finding(over: Partial<Finding> = {}): Finding {
 describe("killFilter stamps reject_stage", () => {
   test("a missing anchor is kill_filter.no_anchor", () => {
     const out = killFilter([finding({ path: undefined, line: undefined })]);
-    expect(out.rejected).toHaveLength(1);
-    expect(out.rejected[0]?.rejected_reason).toBe("no path:line");
-    expect(out.rejected[0]?.reject_stage).toBe("kill_filter.no_anchor");
+    assert.strictEqual(out.rejected.length, 1);
+    assert.strictEqual(out.rejected[0]?.rejected_reason, "no path:line");
+    assert.strictEqual(out.rejected[0]?.reject_stage, "kill_filter.no_anchor");
   });
 
   test("a short body is kill_filter.too_short", () => {
     const out = killFilter([finding({ body: "too short" })]);
-    expect(out.rejected[0]?.rejected_reason).toMatch(/^body under \d+ words$/);
-    expect(out.rejected[0]?.reject_stage).toBe("kill_filter.too_short");
+    assert.match(out.rejected[0]?.rejected_reason, /^body under \d+ words$/);
+    assert.strictEqual(out.rejected[0]?.reject_stage, "kill_filter.too_short");
   });
 
   test("a surviving finding carries no stage", () => {
     const out = killFilter([finding()]);
-    expect(out.findings).toHaveLength(1);
-    expect(out.findings[0]?.reject_stage).toBeUndefined();
+    assert.strictEqual(out.findings.length, 1);
+    assert.strictEqual(out.findings[0]?.reject_stage, undefined);
   });
 
   test("both deaths stay distinguishable from each other", () => {
@@ -50,9 +51,7 @@ describe("killFilter stamps reject_stage", () => {
       finding({ id: "B-1", path: undefined, line: undefined }),
       finding({ id: "B-2", body: "short" }),
     ]);
-    expect(new Set(out.rejected.map((f) => f.reject_stage))).toEqual(
-      new Set(["kill_filter.no_anchor", "kill_filter.too_short"]),
-    );
+    assert.deepStrictEqual(new Set(out.rejected.map((f) => f.reject_stage)), new Set(["kill_filter.no_anchor", "kill_filter.too_short"]));
   });
 });
 
@@ -65,9 +64,9 @@ describe("validator stamps reject_stage", () => {
       [finding()],
       [{ id: "B-1", verdict: "rejected", reason: "path not in diff" }],
     );
-    expect(out.rejected).toHaveLength(1);
-    expect(out.rejected[0]?.reject_stage).toBe("validator.not_in_diff");
-    expect(out.rejected[0]?.rejected_reason).toBe("path not in diff");
+    assert.strictEqual(out.rejected.length, 1);
+    assert.strictEqual(out.rejected[0]?.reject_stage, "validator.not_in_diff");
+    assert.strictEqual(out.rejected[0]?.rejected_reason, "path not in diff");
   });
 
   test("an LLM rejection is validator.rejected and keeps the prefix", () => {
@@ -75,8 +74,8 @@ describe("validator stamps reject_stage", () => {
       [finding()],
       [{ id: "B-1", verdict: "rejected", reason: "the guard is two frames up" }],
     );
-    expect(out.rejected[0]?.reject_stage).toBe("validator.rejected");
-    expect(out.rejected[0]?.rejected_reason).toMatch(/^validator: /);
+    assert.strictEqual(out.rejected[0]?.reject_stage, "validator.rejected");
+    assert.match(out.rejected[0]?.rejected_reason, /^validator: /);
   });
 
   test("the two rejections are tellable apart by reason alone", () => {
@@ -90,8 +89,8 @@ describe("validator stamps reject_stage", () => {
       [finding()],
       [{ id: "B-1", verdict: "rejected", reason: "weak" }],
     ).rejected[0];
-    expect(mechanical?.rejected_reason).not.toBe(llm?.rejected_reason);
-    expect(mechanical?.reject_stage).not.toBe(llm?.reject_stage);
+    assert.notStrictEqual(mechanical?.rejected_reason, llm?.rejected_reason);
+    assert.notStrictEqual(mechanical?.reject_stage, llm?.reject_stage);
   });
 
   test("a confirmed finding carries a reason but no stage", () => {
@@ -99,9 +98,9 @@ describe("validator stamps reject_stage", () => {
       [finding()],
       [{ id: "B-1", verdict: "confirmed", reason: "guard is genuinely absent" }],
     );
-    expect(out.kept).toHaveLength(1);
-    expect(out.kept[0]?.validatorReason).toBe("guard is genuinely absent");
-    expect(out.kept[0]?.reject_stage).toBeUndefined();
+    assert.strictEqual(out.kept.length, 1);
+    assert.strictEqual(out.kept[0]?.validatorReason, "guard is genuinely absent");
+    assert.strictEqual(out.kept[0]?.reject_stage, undefined);
   });
 });
 
@@ -120,7 +119,7 @@ describe("cross-language agreement", () => {
     ];
     // Keep in step with the receiver's constants block in
     // internal/store/prior_findings.go.
-    expect(new Set(STAGES).size).toBe(5);
-    for (const s of STAGES) expect(s).toMatch(/^[a-z_]+\.[a-z_]+$/);
+    assert.strictEqual(new Set(STAGES).size, 5);
+    for (const s of STAGES) assert.match(s, /^[a-z_]+\.[a-z_]+$/);
   });
 });

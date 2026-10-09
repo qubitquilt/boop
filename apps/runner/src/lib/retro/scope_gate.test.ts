@@ -7,7 +7,8 @@
 // smarter than its documentation claims, which is fine, but then the
 // documentation needs updating too.
 
-import { describe, expect, test } from "bun:test";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 
 import { enforceScope } from "./run.ts";
 import type { RetroAnalysis, RetroObservation } from "./analyze.ts";
@@ -76,11 +77,11 @@ describe("enforceScope — path-scoped violations", () => {
       ]),
       ev,
     );
-    expect(result.dropped).toBe(1);
-    expect(result.analysis.observations.map((o) => o.signature)).toEqual([
+    assert.strictEqual(result.dropped, 1);
+    assert.deepStrictEqual(result.analysis.observations.map((o) => o.signature), [
       "kill-filter.over-reject.no-anchor",
     ]);
-    expect(result.violations[0]).toContain("EntitySelectorManip.tsx");
+    assert.ok(result.violations[0].includes("EntitySelectorManip.tsx"));
   });
 
   test("a suggestion naming a BOOP path is kept", () => {
@@ -95,8 +96,8 @@ describe("enforceScope — path-scoped violations", () => {
       ]),
       ev,
     );
-    expect(result.dropped).toBe(0);
-    expect(result.analysis.observations).toHaveLength(1);
+    assert.strictEqual(result.dropped, 0);
+    assert.strictEqual(result.analysis.observations.length, 1);
   });
 
   test("a path that is NOT in the reviewed diff is not a violation", () => {
@@ -108,21 +109,21 @@ describe("enforceScope — path-scoped violations", () => {
       analysis([obs({ suggested_change: "Refactor the parser in lib/b/unrelated.ts" })]),
       ev,
     );
-    expect(result.dropped).toBe(0);
+    assert.strictEqual(result.dropped, 0);
   });
 
   test("an observation with empty evidence is dropped at the boundary", () => {
     const ev = evidenceWithDiff(["lib/a.ts"]);
     const result = enforceScope(analysis([obs({ evidence: [] })]), ev);
-    expect(result.dropped).toBe(1);
-    expect(result.uncited).toBe(1);
-    expect(result.analysis.observations).toHaveLength(0);
+    assert.strictEqual(result.dropped, 1);
+    assert.strictEqual(result.uncited, 1);
+    assert.strictEqual(result.analysis.observations.length, 0);
   });
 
   test("whitespace-only evidence counts as uncited", () => {
     const ev = evidenceWithDiff(["lib/a.ts"]);
     const result = enforceScope(analysis([obs({ evidence: ["   ", ""] })]), ev);
-    expect(result.uncited).toBe(1);
+    assert.strictEqual(result.uncited, 1);
   });
 
   test("a run with no diff artifact gates only on citations", () => {
@@ -139,8 +140,8 @@ describe("enforceScope — path-scoped violations", () => {
     );
     // Without a diff there is nothing to compare against, so nothing is
     // dropped for scope — the citation check still applies.
-    expect(result.dropped).toBe(0);
-    expect(result.violations).toEqual([]);
+    assert.strictEqual(result.dropped, 0);
+    assert.deepStrictEqual(result.violations, []);
   });
 
   test("the drop count lands in notes.scope_violations", () => {
@@ -153,18 +154,18 @@ describe("enforceScope — path-scoped violations", () => {
       ]),
       ev,
     );
-    expect(result.dropped).toBe(2);
+    assert.strictEqual(result.dropped, 2);
     // A guard that never fires is indistinguishable from a guard that is
     // broken, so the count is surfaced rather than swallowed.
-    expect(result.analysis.notes.scope_violations).toContain("2 observation(s) dropped");
-    expect(result.analysis.notes.scope_violations).toContain("1 scope");
-    expect(result.analysis.notes.scope_violations).toContain("1 uncited");
+    assert.ok(result.analysis.notes.scope_violations.includes("2 observation(s) dropped"));
+    assert.ok(result.analysis.notes.scope_violations.includes("1 scope"));
+    assert.ok(result.analysis.notes.scope_violations.includes("1 uncited"));
   });
 
   test("a clean analysis gains no scope_violations note", () => {
     const ev = evidenceWithDiff(["lib/a.ts"]);
     const result = enforceScope(analysis([obs()]), ev);
-    expect(result.analysis.notes.scope_violations).toBeUndefined();
+    assert.strictEqual(result.analysis.notes.scope_violations, undefined);
   });
 });
 
@@ -183,8 +184,8 @@ describe("BOOP-356's honesty clause", () => {
         "The summary framing should describe the change rather than the diff; make the narrator read the findings ledger for the TL;DR",
     });
     const result = enforceScope(analysis([prose]), ev);
-    expect(result.violations).toEqual([]);
-    expect(result.dropped).toBe(0);
+    assert.deepStrictEqual(result.violations, []);
+    assert.strictEqual(result.dropped, 0);
     // It is about the reviewed repo, and no mechanical check can tell.
     // This is exactly why the rubric text — not this file — is the mechanism.
   });
@@ -197,6 +198,6 @@ describe("BOOP-356's honesty clause", () => {
       analysis([obs({ claim: "the defect at lib/a.ts:216 went unflagged" })]),
       ev,
     );
-    expect(result.dropped).toBe(0);
+    assert.strictEqual(result.dropped, 0);
   });
 });

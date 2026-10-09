@@ -4,7 +4,8 @@
 // confirmation was earned, and never record the fallback sentinel as a
 // rationale (it describes the validator, not the finding — BOOP-316).
 
-import { describe, expect, test } from "bun:test";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 
 import { applyVerdicts, VALIDATOR_FALLBACK_REASON } from "./validate.ts";
 import type { Finding, FindingVerdict } from "../types.ts";
@@ -30,8 +31,8 @@ describe("applyVerdicts stamps validatorVerdict", () => {
       [finding()],
       [{ id: "B-1", verdict: "confirmed", reason: "the guard is genuinely absent" }],
     );
-    expect(out.kept[0]?.validatorVerdict).toBe("confirmed");
-    expect(out.kept[0]?.validatorReason).toBe("the guard is genuinely absent");
+    assert.strictEqual(out.kept[0]?.validatorVerdict, "confirmed");
+    assert.strictEqual(out.kept[0]?.validatorReason, "the guard is genuinely absent");
   });
 
   // The fail-forward case: the validator threw, everything came back
@@ -41,7 +42,7 @@ describe("applyVerdicts stamps validatorVerdict", () => {
       [finding()],
       [{ id: "B-1", verdict: "confirmed", reason: FALLBACK }],
     );
-    expect(out.kept[0]?.validatorVerdict).toBe("unavailable");
+    assert.strictEqual(out.kept[0]?.validatorVerdict, "unavailable");
   });
 
   // BOOP-316's rule still holds: the fallback reason is never recorded as a
@@ -51,14 +52,14 @@ describe("applyVerdicts stamps validatorVerdict", () => {
       [finding()],
       [{ id: "B-1", verdict: "confirmed", reason: FALLBACK }],
     );
-    expect(out.kept[0]?.validatorReason).toBeUndefined();
+    assert.strictEqual(out.kept[0]?.validatorReason, undefined);
   });
 
   // "never judged" and "judged unavailable" are different facts, and only
   // one of them is the validator's fault.
   test("a finding the validator never judged carries no verdict", () => {
     const out = applyVerdicts([finding()], [] as FindingVerdict[]);
-    expect(out.kept[0]?.validatorVerdict).toBeUndefined();
+    assert.strictEqual(out.kept[0]?.validatorVerdict, undefined);
   });
 
   test("a rejection carries rejected", () => {
@@ -66,8 +67,8 @@ describe("applyVerdicts stamps validatorVerdict", () => {
       [finding()],
       [{ id: "B-1", verdict: "rejected", reason: "the guard is two frames up" }],
     );
-    expect(out.rejected[0]?.validatorVerdict).toBe("rejected");
-    expect(out.rejected[0]?.validatorReason).toBeUndefined();
+    assert.strictEqual(out.rejected[0]?.validatorVerdict, "rejected");
+    assert.strictEqual(out.rejected[0]?.validatorReason, undefined);
   });
 
   test("a revision carries revised", () => {
@@ -75,8 +76,8 @@ describe("applyVerdicts stamps validatorVerdict", () => {
       [finding()],
       [{ id: "B-1", verdict: "revised", severity: "optional", reason: "real, but minor" }],
     );
-    expect(out.kept[0]?.validatorVerdict).toBe("revised");
-    expect(out.kept[0]?.validatorReason).toBe("real, but minor");
+    assert.strictEqual(out.kept[0]?.validatorVerdict, "revised");
+    assert.strictEqual(out.kept[0]?.validatorReason, "real, but minor");
   });
 
   // A revision can only happen if the validator read the finding, so the
@@ -87,8 +88,8 @@ describe("applyVerdicts stamps validatorVerdict", () => {
       [finding()],
       [{ id: "B-1", verdict: "revised", severity: "optional", reason: FALLBACK }],
     );
-    expect(out.kept[0]?.validatorVerdict).toBe("unavailable");
-    expect(out.kept[0]?.validatorReason).toBeUndefined();
+    assert.strictEqual(out.kept[0]?.validatorVerdict, "unavailable");
+    assert.strictEqual(out.kept[0]?.validatorReason, undefined);
   });
 
   test("the verdict vocabulary is closed", () => {
@@ -104,7 +105,7 @@ describe("applyVerdicts stamps validatorVerdict", () => {
       const stamped = [...out.kept, ...out.rejected][0];
       if (stamped?.validatorVerdict) seen.add(stamped.validatorVerdict);
     }
-    expect([...seen].sort()).toEqual(["confirmed", "rejected", "revised", "unavailable"]);
+    assert.deepStrictEqual([...seen].sort(), ["confirmed", "rejected", "revised", "unavailable"]);
   });
 });
 
@@ -114,7 +115,7 @@ describe("cross-language sentinel", () => {
   // normalization silently stops firing and every unearned confirmation
   // reads as earned.
   test("the fallback sentinel is the string the store compares", () => {
-    expect(VALIDATOR_FALLBACK_REASON).toBe("validator unavailable");
-    expect(FALLBACK).toBe(VALIDATOR_FALLBACK_REASON);
+    assert.strictEqual(VALIDATOR_FALLBACK_REASON, "validator unavailable");
+    assert.strictEqual(FALLBACK, VALIDATOR_FALLBACK_REASON);
   });
 });

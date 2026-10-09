@@ -5,7 +5,8 @@
 // and an asymmetry is exactly the kind of thing that quietly collapses into
 // "everything fails" or "nothing fails" unless it is asserted directly.
 
-import { describe, expect, test } from "bun:test";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 
 import { runRetroMode } from "./run.ts";
 import { buildRetroEvidenceOnline } from "./fetch.ts";
@@ -123,15 +124,15 @@ describe("buildRetroEvidenceOnline", () => {
       dashboardUrl: DASH,
       dashboardToken: TOKEN,
     });
-    expect(ev.findings).toHaveLength(1);
-    expect(ev.run.owner).toBe("acme");
-    expect(ev.run.prNumber).toBe(42);
+    assert.strictEqual(ev.findings.length, 1);
+    assert.strictEqual(ev.run.owner, "acme");
+    assert.strictEqual(ev.run.prNumber, 42);
     // The autopsy pass reads these by name; a half-mapped row would read as
     // zero and be reported as a pipeline fact.
-    expect(ev.telemetry?.costUsd).toBe(0.044);
-    expect(ev.telemetry?.inputTokens).toBe(51000);
-    expect(ev.lensTelemetry[0]?.lens).toBe("correctness");
-    expect(ev.lensTelemetry[0]?.costUsd).toBe(0.02);
+    assert.strictEqual(ev.telemetry?.costUsd, 0.044);
+    assert.strictEqual(ev.telemetry?.inputTokens, 51000);
+    assert.strictEqual(ev.lensTelemetry[0]?.lens, "correctness");
+    assert.strictEqual(ev.lensTelemetry[0]?.costUsd, 0.02);
   });
 
   // A gap in the packet must be REPORTED, not silently short: "the analyzer
@@ -146,8 +147,8 @@ describe("buildRetroEvidenceOnline", () => {
       dashboardUrl: DASH,
       dashboardToken: TOKEN,
     });
-    expect(ev.findings).toHaveLength(1);
-    expect(ev.fetchFailures.reactions).toContain("500");
+    assert.strictEqual(ev.findings.length, 1);
+    assert.ok(ev.fetchFailures.reactions.includes("500"));
   });
 
   // 404s on optional endpoints are NORMAL for a healthy run. Counting them
@@ -168,8 +169,8 @@ test("404s on optional endpoints do not trip the breaker", async () => {
     });
     // reactions / feedback / telemetry / lens / prior all 404'd, yet the
     // artifacts were still read.
-    expect(ev.fetchFailures.reactions).toContain("404");
-    expect(ev.artifacts).toHaveLength(1);
+    assert.ok(ev.fetchFailures.reactions.includes("404"));
+    assert.strictEqual(ev.artifacts.length, 1);
   });
 
 test("three consecutive real failures trip the breaker and skip the rest", async () => {
@@ -183,7 +184,7 @@ test("three consecutive real failures trip the breaker and skip the rest", async
       dashboardUrl: DASH,
       dashboardToken: TOKEN,
     });
-    expect(ev.fetchFailures.feedback).toContain("circuit breaker");
+    assert.ok(ev.fetchFailures.feedback.includes("circuit breaker"));
   });
 
   // Per the artifact contract a failed upload REMOVES the index entry, so a
@@ -203,25 +204,23 @@ test("three consecutive real failures trip the breaker and skip the rest", async
       dashboardUrl: DASH,
       dashboardToken: TOKEN,
     });
-    expect(ev.artifacts).toHaveLength(1);
-    expect(ev.artifacts[0]?.missingStages).toEqual(["clone"]);
+    assert.strictEqual(ev.artifacts.length, 1);
+    assert.deepStrictEqual(ev.artifacts[0]?.missingStages, ["clone"]);
   });
 
   test("an empty run id produces a packet, not a throw", async () => {
     const ev = await buildRetroEvidenceOnline("", {
       fetchImpl: stubFetch([], []), dashboardUrl: DASH, dashboardToken: TOKEN,
     });
-    expect(ev.findings).toEqual([]);
-    expect(ev.fetchFailures.run).toContain("empty run id");
+    assert.deepStrictEqual(ev.findings, []);
+    assert.ok(ev.fetchFailures.run.includes("empty run id"));
   });
 });
 
 describe("runRetroMode", () => {
   test("requires BOOP_RETRO_RUN_ID", async () => {
     const d = deps();
-    await expect(runRetroMode({ ...d.deps, env: {} as NodeJS.ProcessEnv })).rejects.toThrow(
-      /BOOP_RETRO_RUN_ID/,
-    );
+    await await await assert.rejects(runRetroMode({ ...d.deps, env: {} as NodeJS.ProcessEnv }), /BOOP_RETRO_RUN_ID/);
   });
 
   test("a run with no signal reports skipped and exits cleanly", async () => {
@@ -235,7 +234,7 @@ describe("runRetroMode", () => {
     const statuses = posts
       .filter((p) => p.url.endsWith("/status"))
       .map((p) => (p.body as { status: string }).status);
-    expect(statuses).toEqual(["running", "skipped"]);
+    assert.deepStrictEqual(statuses, ["running", "skipped"]);
   });
 
   // A pruned target run must not turn the Job red.
@@ -248,8 +247,8 @@ describe("runRetroMode", () => {
     const statuses = posts
       .filter((p) => p.url.endsWith("/status"))
       .map((p) => (p.body as { status: string }).status);
-    expect(statuses).toEqual(["running", "skipped"]);
-    expect(posts.some((p) => p.url.endsWith("/retrospective"))).toBe(false);
+    assert.deepStrictEqual(statuses, ["running", "skipped"]);
+    assert.strictEqual(posts.some((p) => p.url.endsWith("/retrospective")), false);
   });
 
   test("a full run POSTs a result and reports succeeded", async () => {
@@ -274,19 +273,19 @@ describe("runRetroMode", () => {
     await runRetroMode(d.deps);
 
     const result = posts.find((p) => p.url.endsWith("/retrospective"));
-    expect(result).toBeDefined();
+    assert.notStrictEqual(result, undefined);
     const body = result!.body as {
       observations: unknown[];
       counters: Record<string, number>;
     };
-    expect(body.observations).toHaveLength(1);
-    expect(body.counters.observations_count).toBe(1);
-    expect(body.counters.true_positives).toBe(1);
+    assert.strictEqual(body.observations.length, 1);
+    assert.strictEqual(body.counters.observations_count, 1);
+    assert.strictEqual(body.counters.true_positives, 1);
 
     const statuses = posts
       .filter((p) => p.url.endsWith("/status"))
       .map((p) => (p.body as { status: string }).status);
-    expect(statuses).toEqual(["running", "succeeded"]);
+    assert.deepStrictEqual(statuses, ["running", "succeeded"]);
   });
 
   // The asymmetry: a failed ANALYSIS is a real defect and must fail.
@@ -313,9 +312,9 @@ describe("runRetroMode", () => {
     for (const p of posts) {
       if (p.url.endsWith("/status")) statuses.push((p.body as { status: string }).status);
     }
-    expect(statuses).toEqual(["running", "succeeded"]);
+    assert.deepStrictEqual(statuses, ["running", "succeeded"]);
     // The result was still posted: an empty analysis is a fact.
-    expect(posts.some((p) => p.url.endsWith("/retrospective"))).toBe(true);
+    assert.strictEqual(posts.some((p) => p.url.endsWith("/retrospective")), true);
   });
 
   // Losing a finished analysis to a 400 would be the worse outcome.
@@ -339,7 +338,7 @@ describe("runRetroMode", () => {
     const statuses = posts
       .filter((p) => p.url.endsWith("/status"))
       .map((p) => (p.body as { status: string }).status);
-    expect(statuses).toEqual(["running", "succeeded"]);
+    assert.deepStrictEqual(statuses, ["running", "succeeded"]);
   });
 
   // The ticket's own assertion: no repo tool may be reachable from here.
@@ -358,6 +357,6 @@ describe("runRetroMode", () => {
     });
     await runRetroMode(d.deps);
     // Only the three retro stages; no review stage, ever.
-    for (const stage of seen) expect(stage.startsWith("retro:")).toBe(true);
+    for (const stage of seen) assert.strictEqual(stage.startsWith("retro:"), true);
   });
 });
