@@ -198,9 +198,32 @@ If you are creating a new App (or rotating the existing one's key):
    `webhook-secret` in OpenBao — the OpenBao key backs the legacy
    path only.
 3. **Permissions:** as listed in [deployment.md](./deployment.md#github-app-setup).
+   **Member permissions (OAuth scopes): leave all unchecked.**
+   The admin sign-in flow (BOOP-337) requests nothing — GitHub Apps
+   take no `scope` param, and the `qubitquilt` org-ownership check
+   reads `GET /orgs/{org}/memberships/{user}` with the caller's own
+   user token, which needs no extra grant. `Metadata: read-only` is
+   always granted and is the only one the OAuth leg relies on.
 4. **Subscribe to events:** `Pull request`, `Issue comment`,
    `Installation`, `Installation repositories`.
-5. **Callback URLs** (BOOP-335). Under Settings → General → Callback
+5. **Setup URL** (post-install redirect). Under Settings → General →
+   Setup URL, set:
+
+   ```
+   https://app.booppr.com/signup/done
+   ```
+
+   GitHub appends `?installation_id=<n>&setup_action=install` and
+   redirects there after the install completes; the page polls
+   `GET /api/signup/status` until the tenant row lands, then offers
+   `/auth/tenant/<slug>/login`. The path is `/signup/done` — the
+   design doc's `/signup/provisioning` was never built.
+
+   Safe to leave blank while signup is gated closed
+   (`BOOP_SIGNUP_MODE=closed`, the default): no installer is
+   provisioned, so there is no landing to miss. Set it when the
+   gate opens.
+6. **Callback URLs** (BOOP-335). Under Settings → General → Callback
    URLs, register exactly these two, with wildcard matching **off**
    on both:
 
@@ -212,7 +235,7 @@ If you are creating a new App (or rotating the existing one's key):
    one URL serves every tenant. If the App predates 2026-08-03, its
    old single callback may still have wildcard matching enabled;
    turn it off.
-6. **Generate a client secret.** This is the `client_secret` for the
+7. **Generate a client secret.** This is the `client_secret` for the
    OAuth flow. Store it on the OpenBao path as
    `PLATFORM_OAUTH_CLIENT_SECRET`, which the ExternalSecret maps to
    the `boop-secrets` key the receiver Deployment reads as
@@ -221,13 +244,13 @@ If you are creating a new App (or rotating the existing one's key):
    the signup install path and, since BOOP-337, the admin sign-in
    flow. Rotating this secret invalidates in-flight OAuth codes
    (they live 10 minutes) but no session cookie.
-7. **Create.** Capture the App ID — it becomes `app-id` (and the
+8. **Create.** Capture the App ID — it becomes `app-id` (and the
    tenant row's `github_app_id`).
-8. **Generate a private key.** Download the `.pem`. That is the
+9. **Generate a private key.** Download the `.pem`. That is the
    `private-key` value in OpenBao.
-9. **Install the App** on the tenant's org. The install event
-   onboards the tenant (BOOP-241); the `installation-id` OpenBao key
-   is legacy and nothing consumes it from the Secret today.
+10. **Install the App** on the tenant's org. The install event
+    onboards the tenant (BOOP-241); the `installation-id` OpenBao key
+    is legacy and nothing consumes it from the Secret today.
 
 After installation, the App is ready to receive webhooks. Test by
 opening a PR in any `qubitquilt` repo.

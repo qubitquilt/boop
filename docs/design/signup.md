@@ -22,7 +22,7 @@ landing [Get Boop]
 4. GitHub ──────────── install the tenant's BoopPr app, pick repos
    │
    ▼
-5. /signup/provisioning ── we build the tenant (app, webhook, storage)
+5. /signup/done ───────── we build the tenant (app, webhook, storage)
    │
    ▼
 6. /t/<slug>/home ──── landing checklist: "open a PR"
@@ -112,7 +112,12 @@ redirects to GitHub's install flow:
 - The user picks the org (pre-selected from step 2) and repos
   (`All repositories` or a subset). Both are fine; the app handles
   repo additions later from **settings → repos**.
-- GitHub redirects back to `/signup/provisioning?installation_id=…`.
+- GitHub redirects back to `/signup/done?installation_id=…` — the
+  App's **setup URL**. See
+  [secrets.md](../secrets.md#github-app-setup-walkthrough) for the
+  value to register. The page polls
+  `GET /api/signup/status?installation_id=…` until the tenant row
+  lands, then hands off to `/auth/tenant/<slug>/login`.
 - **Edge — user abandons on GitHub:** the tenant row stays in
   `awaiting_install`. The next login lands on a resume screen
   ("Finish installing Boop") instead of the funnel start. The resume
@@ -121,7 +126,18 @@ redirects to GitHub's install flow:
   completes and the home checklist leads with "Add a repo" instead of
   "Open a PR."
 
-## Step 5 — `/signup/provisioning`
+## Step 5 — `/signup/done`
+
+> **Design intent, not shipped.** The route is real and the
+> App's setup URL points at it, but the page shipped as a
+> flat polling card (`apps/web-tenant/src/app/signup/done/page.tsx`),
+> not the vertical timeline below. What exists today: it polls
+> `GET /api/signup/status?installation_id=…` every 2.5s for up to
+> 5 minutes, shows elapsed seconds while waiting, and on
+> `ready:true` renders a "Continue with GitHub" button into
+> `/auth/tenant/<slug>/login`. There is no per-step timeline, no
+> retry, and no auto-advance — the user clicks through. Close the
+> gap with a ticket before treating the sketch below as a spec.
 
 ```
 ┌────────────────────────────────────────────┐

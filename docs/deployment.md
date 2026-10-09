@@ -493,6 +493,20 @@ configuration per App:
   - `Metadata`: read (default).
 - **Events:** `Pull request`, `Issue comment`, `Installation`,
   `Installation repositories`.
+- **Setup URL** (the platform App's post-install redirect):
+  `https://app.booppr.com/signup/done`. GitHub appends
+  `?installation_id=<n>&setup_action=install`; the page polls
+  `GET /api/signup/status` until the tenant row lands. Optional
+  while `BOOP_SIGNUP_MODE=closed` — set it when the gate opens.
+- **Callback URLs** (the platform App; BOOP-335): exactly
+  `https://app.booppr.com/auth/callback` and
+  `https://admin.booppr.com/auth/admin/callback`, wildcard
+  matching off on both. The admin one keeps `/auth/admin/` — both
+  console origins reach the same receiver, so the path selects the
+  handler.
+- **Member permissions (OAuth scopes):** none checked. The admin
+  sign-in flow requests nothing; org ownership is read with the
+  caller's own token.
 - **Installation:** per tenant org/repo. `GITHUB_APP_INSTALLATION_ID`
   is no longer read by the receiver itself — `jobbuilder.go` only
   forwards it to the review Job; the per-tenant App's credentials
