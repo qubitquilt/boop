@@ -482,7 +482,7 @@ test("every decision name has an env key and a policy row", () => {
   }
 });
 
-test("BOOP-340's new decisions are all default-off", () => {
+test("BOOP-345's new decisions are all default-off", () => {
   const newOnes: DecisionName[] = [
     "complexity", "bot_bump", "secret_guardrail", "ste_meaning", "prior_findings_credit", "summary_attribution",
   ];

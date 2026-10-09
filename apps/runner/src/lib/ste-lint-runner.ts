@@ -360,7 +360,7 @@ export async function runSteLint(
       });
     }
 
-    // BOOP-340 decision 4: meaning drift. A draft can score fewer lint
+    // BOOP-345 decision 4: meaning drift. A draft can score fewer lint
     // violations and quietly stop making the claims it started
     // with — the real risk of a text-rewriting polisher, and
     // nothing checked it. A failing meaning check keeps the PRIOR

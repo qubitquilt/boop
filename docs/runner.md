@@ -126,12 +126,12 @@ apps/runner/
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
 │       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + skill ranking via the Decisions API
-│       ├── decisions/              # BOOP-336 Decisions API (Jev) client
+│       ├── decisions/              # BOOP-341 Decisions API (Jev) client
 │       │   ├── types.ts            #   request/response shapes discriminated on the question `type`
 │       │   ├── client.ts           #   callDecisions: fetch + retry + circuit breaker + lens row
 │       │   ├── policy.ts           #   per-decision switches and thresholds (the tunable table)
-│       │   ├── backstops.ts        # BOOP-339 decisions behind prose stages
-│       │   └── new.ts              # BOOP-340 new decisions, all default-off
+│       │   ├── backstops.ts        # BOOP-344 decisions behind prose stages
+│       │   └── new.ts              # BOOP-345 new decisions, all default-off
 │       ├── experts.ts              # expert dispatch (sequential, partial-failure tolerant) + dispatch snapshot
 │       ├── experts/
 │       │   ├── registry.ts         # SKILLS catalog registry
@@ -478,7 +478,7 @@ END ===` block or the step budget runs out.
 
 ## Decisions API (Jev)
 
-BOOP-336 through BOOP-340 replace "prompt a chat model and parse a
+BOOP-341 through BOOP-345 replace "prompt a chat model and parse a
 label out of whatever it returned" with
 `POST https://openrouter.ai/api/alpha/decisions` — Jev, a decision
 model that answers typed questions with probabilities instead of
@@ -501,15 +501,15 @@ Two shapes in the API docs are load-bearing and easy to get wrong:
   against the same `state`.** That is what lets the validator ask
   three questions per finding and pay for one round trip.
 
-**Where it is used.** `classify.ts` (BOOP-337) asks `pr_type` over
+**Where it is used.** `classify.ts` (BOOP-342) asks `pr_type` over
 the seven `PR_TYPES` and `skills` over the 28 registry names, and
 takes the top three by returned probability. `validate.ts`
-(BOOP-338) asks `v_<i>` / `s_<i>` / `e_<i>` per finding; the third
+(BOOP-343) asks `v_<i>` / `s_<i>` / `e_<i>` per finding; the third
 question — "is there enough evidence to judge this?" — is the point.
 The old prompt had no way to say "no signal", so a rubber-stamping
 model had to fake a `confirmed` to express it.
 
-**Backstops (BOOP-339).** Four decisions already existed as strings
+**Backstops (BOOP-344).** Four decisions already existed as strings
 recovered by regex or silent default: the narrator's confidence line,
 `normalizeSeverity`'s anything-outside-the-enum → `info`, the
 synthesized `(unparsed response)` finding, and borderline kill-filter
@@ -523,7 +523,7 @@ demotion that gets overridden is logged.
 `runNarrator`, not in `parseReviewOutput`, so the BOOP-322 polisher
 (which re-parses its own draft) is untouched.
 
-**New decisions (BOOP-340).** Six behaviours that did not exist,
+**New decisions (BOOP-345).** Six behaviours that did not exist,
 each behind its own `BOOP_DECISION_<NAME>` switch, all **default
 off**: complexity → dispatch tier, a mechanical-change
 walkthrough-only gate, a credential-redaction guardrail on finding

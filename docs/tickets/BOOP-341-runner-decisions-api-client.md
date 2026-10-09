@@ -1,4 +1,4 @@
-# BOOP-336: runner — Decisions API client (Jev) foundation  — **LANDED**
+# BOOP-341: runner — Decisions API client (Jev) foundation  — **LANDED**
 
 ## Goal
 
@@ -120,8 +120,8 @@ Why this fits boop specifically:
 ## Non-goals
 
 - No call site changes. This ticket lands with zero requests in
-  production; BOOP-337 onward turn it on.
-- No shadow mode. BOOP-336/337 swap directly with fail-forward.
+  production; BOOP-342 onward turn it on.
+- No shadow mode. BOOP-341/337 swap directly with fail-forward.
 - No `provider` routing preferences, no BYOK split, no new
   secret, no netpol change, no `jobbuilder.go` change.
 - No batching helper. Two call sites want one question each
@@ -149,8 +149,8 @@ Why this fits boop specifically:
 
 ## Related
 
-- BOOP-337 (classify swap), BOOP-338 (validator swap),
-  BOOP-339 (decisions behind prose), BOOP-340 (new decisions)
+- BOOP-342 (classify swap), BOOP-343 (validator swap),
+  BOOP-344 (decisions behind prose), BOOP-345 (new decisions)
   — all consume this client.
 - BOOP-306/307/312 (retry and provider routing) — the retry
   code list is copied deliberately rather than re-derived.

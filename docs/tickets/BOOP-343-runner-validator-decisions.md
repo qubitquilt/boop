@@ -1,4 +1,4 @@
-# BOOP-338: runner — validator verdicts via the Decisions API  — **LANDED**
+# BOOP-343: runner — validator verdicts via the Decisions API  — **LANDED**
 
 ## Goal
 
@@ -53,7 +53,7 @@ first-class answer instead of something the model has to fake a
 
 3. **`reason` becomes the calibration** — `p(rejected)=0.18
    conf=0.74` on `validatorReason`. The audit trail survives and
-   is now numeric, which is what lets BOOP-340 tune a threshold
+   is now numeric, which is what lets BOOP-345 tune a threshold
    against the distribution this ticket starts recording.
 
 4. **Fail-forward, per finding, unchanged** — a missing answer,
@@ -109,7 +109,7 @@ first-class answer instead of something the model has to fake a
 
 ## Related
 
-- BOOP-336 (the client this calls).
+- BOOP-341 (the client this calls).
 - BOOP-316 item 3 (the rubber-stamp run this answers) and
   BOOP-315 (the stream digests it reads).
 - BOOP-329 (the lens-side anchor gate), which reduces findings
@@ -117,7 +117,7 @@ first-class answer instead of something the model has to fake a
 
 ## Depends on
 
-- BOOP-336.
+- BOOP-341.
 
 ## Shipped as
 

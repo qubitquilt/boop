@@ -6,7 +6,7 @@
 // sub-workflow. It runs before the LLM-powered dispatch /
 // gather / narrate pipeline.
 //
-// BOOP-337: the classifier asks the Decisions API (Jev) two
+// BOOP-342: the classifier asks the Decisions API (Jev) two
 // typed questions in one request — `pr_type` over the seven
 // PR_TYPES, and `skills` over the 28 registry names — and takes
 // the top three by the returned probabilities.

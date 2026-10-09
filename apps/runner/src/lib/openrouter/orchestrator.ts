@@ -116,7 +116,7 @@ export async function runNarrator(
   }
 
   const parsed = parseReviewOutput(callResult.text);
-  // BOOP-339: the confidence badge becomes a typed answer. The
+  // BOOP-344: the confidence badge becomes a typed answer. The
   // decision lives HERE, not inside parseReviewOutput, so
   // `parser.ts` stays a pure function and the BOOP-322 polisher
   // (which re-parses its own draft directly) is untouched. The

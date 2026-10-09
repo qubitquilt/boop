@@ -176,7 +176,7 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
     for (const f of parsed.findings) {
       if (f && !f.expert) f.expert = name;
     }
-    // BOOP-339: the severity backstop fires only for findings
+    // BOOP-344: the severity backstop fires only for findings
     // whose severity normalizeSeverity demoted, so the normal
     // path costs zero decision calls.
     let findings = await decideSeverities(
@@ -185,7 +185,7 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
       ctx,
       deps,
     );
-    // BOOP-339: a synthesized `(unparsed response)` finding whose
+    // BOOP-344: a synthesized `(unparsed response)` finding whose
     // body is raw model text gets screened before it flows into
     // the validator and the narrator as if it were real content.
     const screened = await screenUnparsedFindings(findings, ctx, deps);
@@ -459,7 +459,7 @@ async function defaultExpert(
   for (const f of parsed.findings) {
     if (f && !f.expert) f.expert = name;
   }
-  // BOOP-339: same two backstops as the streaming path above.
+  // BOOP-344: same two backstops as the streaming path above.
   let findings = await decideSeverities(
     parsed.findings,
     parsed.demotedSeverity,
@@ -511,7 +511,7 @@ async function readSkillBody(skillPath: string, fs: Deps["fs"], deps: Deps): Pro
 // model returned when normalizeSeverity mapped it to "info". One
 // silent demotion corrupts the kill filter's rejection accounting,
 // the rule escalator's Blocking promotions, the narrator's
-// re-tiering, and the summary table's tier column — so BOOP-339
+// re-tiering, and the summary table's tier column — so BOOP-344
 // needs to know which ones were demoted in order to ask about
 // exactly those.
 type ParsedExpert = {

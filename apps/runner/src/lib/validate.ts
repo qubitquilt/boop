@@ -17,7 +17,7 @@
 // The run posts a review rather than nothing — a possibly-
 // imperfect review beats no review.
 //
-// BOOP-338: the challenge is now one Decisions request carrying
+// BOOP-343: the challenge is now one Decisions request carrying
 // three questions per surviving finding — `v_<id>` (the verdict),
 // `s_<id>` (the severity, applied only when the verdict is
 // `revised`), and `e_<id>` (is there enough evidence to judge it

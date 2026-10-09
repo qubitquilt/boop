@@ -588,7 +588,7 @@ test("runSteLint publishes the input review unchanged on full-budget abort, even
   assert.ok(result.review);
   assert.equal(result.review.summary, DIRTY_REVIEW.summary);
 });
-// --- BOOP-340 meaning drift at the call site -----------------------------
+// --- BOOP-345 meaning drift at the call site -----------------------------
 //
 // `hasSameClaims` is unit-tested in decisions.new.test.ts. What
 // only this file can pin is what runSteLint DOES with each arm,

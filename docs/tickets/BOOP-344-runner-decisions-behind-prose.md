@@ -1,4 +1,4 @@
-# BOOP-339: runner — typed decisions behind prose stages  — **LANDED**
+# BOOP-344: runner — typed decisions behind prose stages  — **LANDED**
 
 ## Goal
 
@@ -99,13 +99,13 @@ and nothing records that it happened.
 
 ## Related
 
-- BOOP-336 (the client these call).
+- BOOP-341 (the client these call).
 - BOOP-303 (the fallback review when narration fails), BOOP-322
   (the polisher's small-drift budget).
 
 ## Depends on
 
-- BOOP-336.
+- BOOP-341.
 
 ## Shipped as
 

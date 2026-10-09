@@ -122,7 +122,7 @@ export type Ctx = {
   // run continues with whatever findings survived.
   metaReviewPasses?: number;
   validateEnabled?: boolean;
-  // BOOP-336: the Decisions API (Jev) module. `decisionModel`
+  // BOOP-341: the Decisions API (Jev) module. `decisionModel`
   // pins the model id; unset means the built-in default.
   //
   // There is deliberately no `decisionsEnabled` field here. The
@@ -388,7 +388,7 @@ export type Deps = {
   // Test seam — callOpenRouter override for the SDK call
   callOpenRouter?: (prompt: string, deps: CallDeps) => Promise<CallResult>;
 
-  // BOOP-336: test seam for the Decisions API call. Production
+  // BOOP-341: test seam for the Decisions API call. Production
   // leaves this unset and the call sites resolve the real client
   // (lib/decisions/client.ts); tests inject canned answers so no
   // test asserts on a shape the provider invented.
@@ -399,7 +399,7 @@ export type Deps = {
     >,
     deps?: Partial<import("./lib/decisions/client.ts").CallDecisionsDeps>,
   ) => Promise<import("./lib/decisions/types.ts").DecisionsResponse>;
-  // BOOP-336: the per-run collector for `decisions:<name>` lens
+  // BOOP-341: the per-run collector for `decisions:<name>` lens
   // rows. A stage pushes a row when it serves a decision; the
   // workflow flushes the array with the expert lens telemetry at
   // end of run. Optional so a stage that runs without the

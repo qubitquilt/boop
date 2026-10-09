@@ -1,4 +1,4 @@
-# BOOP-340: runner — new decisions (default-off)  — **LANDED**
+# BOOP-345: runner — new decisions (default-off)  — **LANDED**
 
 ## Goal
 
@@ -8,7 +8,7 @@ switch; enabling one is a Job env var, not a code change.
 
 ## Background
 
-BOOP-336 through BOOP-339 replace parsing. They are
+BOOP-341 through BOOP-344 replace parsing. They are
 like-for-like: the same questions, asked through a cheaper and
 more reliable transport. This ticket is different. Each decision
 below is new behaviour with a new failure mode, and the honest
@@ -89,14 +89,14 @@ Two of the six have a measured justification:
   decision 2 or 3 needs its own measurement on real PRs first.
 - No tenant-level override of the switches.
 - No new dashboard panel. The per-decision lens rows from
-  BOOP-336 are the measurement surface.
+  BOOP-341 are the measurement surface.
 - No change to `PR_TYPES`, the dispatch mapping, or the
   validator's fail-forward contract.
 
 ## Acceptance
 
 - With every `BOOP_DECISION_*` unset, a full run issues zero
-  decision requests beyond BOOP-337/338's and every stage's
+  decision requests beyond BOOP-342/338's and every stage's
   output is identical to today.
 - Each of the six, with its switch on, issues exactly one
   request per decision point and its lens row appears on the
@@ -115,7 +115,7 @@ Two of the six have a measured justification:
 
 ## Related
 
-- BOOP-336 (the client these call).
+- BOOP-341 (the client these call).
 - BOOP-292 (tier quota, which decision 1 must not override),
   BOOP-317 (prior-findings fix credit, which decision 5 makes
   measurable), BOOP-322 (polisher budget), BOOP-303 (narrator
@@ -123,7 +123,7 @@ Two of the six have a measured justification:
 
 ## Depends on
 
-- BOOP-336.
+- BOOP-341.
 
 ## Shipped as
 

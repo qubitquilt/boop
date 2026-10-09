@@ -318,7 +318,7 @@ export async function classifyPriorFindings(
     else summary.notVerifiable += 1;
   }
 
-  // BOOP-340 decision 5: the `not-verifiable` bucket is the honest
+  // BOOP-345 decision 5: the `not-verifiable` bucket is the honest
   // answer to "I cannot tell from git alone" — which is also the
   // answer to "this fix does not address the finding it claims to
   // fix". Only those rows are re-asked; `fixed` and `still-open`

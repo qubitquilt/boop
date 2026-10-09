@@ -19,7 +19,7 @@ function finding(over: Partial<Finding> = {}): Finding {
   };
 }
 
-// BOOP-338: the validator no longer parses a JSON verdict array.
+// BOOP-343: the validator no longer parses a JSON verdict array.
 // Fixtures inject `deps.decide` and answer the three questions the
 // validator asks per finding (`v_<i>` verdict, `s_<i>` severity,
 // `e_<i>` evidence).

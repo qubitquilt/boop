@@ -225,7 +225,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // caps the challenge→refine iterations (default 2).
   validateEnabled: boolean;
   metaReviewPasses: number;
-  // BOOP-336: the Decisions API (Jev) model pin. The module brake
+  // BOOP-341: the Decisions API (Jev) model pin. The module brake
   // and the per-decision switches live in policy.ts, which reads
   // `Deps.env` at the gate rather than a field here.
   decisionModel: string | null;
@@ -455,7 +455,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
         DEFAULT_META_REVIEW_PASSES,
       ),
     ),
-    // BOOP-336: the Decisions API (Jev) model pin. The module-wide
+    // BOOP-341: the Decisions API (Jev) model pin. The module-wide
     // brake (BOOP_DECISIONS_ENABLED) and the per-decision switches
     // and thresholds are NOT parsed here: policy.ts reads
     // `Deps.env` at the gate, so the env map stays the single

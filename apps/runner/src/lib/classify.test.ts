@@ -19,7 +19,7 @@ import {
   MAX_DISPATCH_SKILLS,
 } from "./experts/registry.ts";
 
-// BOOP-337: the classifier no longer calls a chat model, so the
+// BOOP-342: the classifier no longer calls a chat model, so the
 // fixtures inject `deps.decide` (the typed-answer seam) rather
 // than a `callOpenRouter` reply to be parsed.
 function makeCtx(over: Record<string, unknown> = {}) {
@@ -463,7 +463,7 @@ test("every default ranking resolves to registry skills, capped at 3", () => {
 });
 
 test("parseClassifyReply extracts type + ranked skills from a JSON reply", () => {
-  // BOOP-337 replaced the JSON-reply path with typed choice
+  // BOOP-342 replaced the JSON-reply path with typed choice
   // answers. The shape this test pinned — a ranked list of
   // registry names — now arrives as a probability map, and
   // ranking is a pure sort.

@@ -1015,7 +1015,7 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   if (!state.review || !state.octokit) {
     throw new Error("inlinesStage: missing review or octokit (gate should have caught this)");
   }
-  // BOOP-340 decision 3: nothing today stops an expert from
+  // BOOP-345 decision 3: nothing today stops an expert from
   // copying a credential it read out of the diff into a posted
   // inline comment. The review still posts — bodies are redacted,
   // not the run failed — and the coverage gap is recorded.
@@ -1296,7 +1296,7 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
       ...Object.keys(ctx.customSkillBodies!).filter((n) => !names.includes(n)),
     ];
   }
-  // BOOP-340 decisions 1 and 2. Both read the diff fingerprint, so
+  // BOOP-345 decisions 1 and 2. Both read the diff fingerprint, so
 // the read is behind the switches — a run with the decisions off
 // pays nothing.
 if (
@@ -1400,7 +1400,7 @@ async function killFilterSubStage(
   state: State,
 ): Promise<void> {
   const result = killFilter(state.findings || []);
-  // BOOP-339: `killFilter` keeps its synchronous, purely-mechanical
+  // BOOP-344: `killFilter` keeps its synchronous, purely-mechanical
   // contract. The borderline pass is separate and runs after, so a
   // drop the rules made unambiguously is never second-guessed — only
   // the ones that missed by a word or two.
@@ -2074,7 +2074,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     state.findings || [],
     review.inlineComments,
   );
-  // BOOP-340 decision 6: the reconciler patches rows against the
+  // BOOP-345 decision 6: the reconciler patches rows against the
   // findings ledger and so catches a row that OMITS a finding, but
   // not one that MISATTRIBUTES a finding to the wrong id. One
   // `noul` per rendered row closes that gap. Mismatches are

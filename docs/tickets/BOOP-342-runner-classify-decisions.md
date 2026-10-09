@@ -1,4 +1,4 @@
-# BOOP-337: runner — classify via the Decisions API  — **LANDED**
+# BOOP-342: runner — classify via the Decisions API  — **LANDED**
 
 ## Goal
 
@@ -127,13 +127,13 @@ spend and no string to fail to parse.
 
 ## Related
 
-- BOOP-336 (the client this calls).
+- BOOP-341 (the client this calls).
 - BOOP-292 (tier quota — `dispatchCeiling` still wins over the
   classifier's pick).
 
 ## Depends on
 
-- BOOP-336.
+- BOOP-341.
 
 ## Shipped as
 

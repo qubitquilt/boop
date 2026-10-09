@@ -1,4 +1,4 @@
-// Typed decisions behind prose stages (BOOP-339).
+// Typed decisions behind prose stages (BOOP-344).
 //
 // Four decisions the pipeline already makes, currently carried as
 // strings and recovered with regexes or silent defaults:
