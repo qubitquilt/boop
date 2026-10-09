@@ -169,8 +169,10 @@ test.describe("run detail tabs (RSC serialization guard)", () => {
   test("findings and telemetry tabs load without error boundary", async ({ page, tenant }) => {
     await tenant.open({ path: "/runs/run-99?tab=findings" });
     await expect(page.locator("[role='alert']")).toHaveCount(0);
+    await expect(page.getByText("clarity-patterns")).toBeVisible();
 
     await tenant.open({ path: "/runs/run-99?tab=telemetry" });
     await expect(page.locator("[role='alert']")).toHaveCount(0);
+    await expect(page.getByText("claude-3-opus")).toBeVisible();
   });
 });
