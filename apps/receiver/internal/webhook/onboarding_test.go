@@ -282,7 +282,7 @@ func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
 	t.Error("BOOP_DASHBOARD_TOKEN not in env")
 }
 
-// BOOP-347: the init Job must mount the tenant PVC at the
+// BOOP-358: the init Job must mount the tenant PVC at the
 // same subPath the review Job mounts, so both see one
 // working tree.
 //

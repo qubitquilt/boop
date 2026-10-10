@@ -378,7 +378,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // BOOP-287 D1: the receiver resolves the tenant's flags at
     // submit time and stamps them here as JSON. Parsed once at
     // config load (not per stage) so a malformed stamp cannot
-    // vary mid-run. BOOP-348's graph briefing and BOOP-351's
+    // vary mid-run. BOOP-359's graph briefing and BOOP-362's
     // history depth are the first consumers.
     featureFlags: parseFeatureFlags(env.BOOP_FEATURE_FLAGS_JSON),
     debug: !!env.BOOP_DEBUG,

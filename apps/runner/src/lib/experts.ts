@@ -302,7 +302,7 @@ export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: str
           "",
         ]
       : []),
-    // BOOP-348: structural context for the changed symbols.
+    // BOOP-359: structural context for the changed symbols.
     // Counts and paths only — no source — because this block is
     // prepended to EVERY expert prompt. Use read_file (or the
     // code_graph tool) to read anything named here.

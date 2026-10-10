@@ -159,7 +159,7 @@ export type Ctx = {
   // base so every re-review starts from the same analysis
   // instead of re-deriving intent from scratch.
   prNarrativeBlock?: string;
-  // BOOP-348: pre-rendered code-graph briefing (counts and
+  // BOOP-359: pre-rendered code-graph briefing (counts and
   // paths for the changed symbols' callers / callees / blast
   // radius). Set by the code-graph sub-stage when the tenant
   // has the flag on AND the repo has an index. Read by the
@@ -269,10 +269,10 @@ export type Deps = {
   execFile: ExecFileLike;
   spawnFn?: SpawnFn;
 
-  // BOOP-349: whether this repo has a code-graph index AND the
+  // BOOP-360: whether this repo has a code-graph index AND the
   // tenant is in the rollout. Resolved once in the fetch stage
   // (right after checkout — only the runner knows if this repo
-  // was onboarded after BOOP-347) and read by buildAgentTools to
+  // was onboarded after BOOP-358) and read by buildAgentTools to
   // decide whether to register the `code_graph` tool.
   //
   // A plain boolean rather than a probe because buildAgentTools is
@@ -280,7 +280,7 @@ export type Deps = {
   // every caller that has not gone through the fetch stage.
   codeGraphAvailable?: boolean;
 
-  // BOOP-351: the tenant's resolved feature flags, mirrored onto
+  // BOOP-362: the tenant's resolved feature flags, mirrored onto
   // deps so the prompt builder can describe `git_log` under its
   // own `code_history` flag. Same source as ctx.featureFlags
   // (BOOP_FEATURE_FLAGS_JSON); deps is the surface the tool and
@@ -479,9 +479,9 @@ export type State = {
     classification?: Classification;
   };
 
-  // BOOP-348: the code-graph briefing before it is rendered
+  // BOOP-359: the code-graph briefing before it is rendered
   // into a prompt block. Present only when the run had a usable
-  // index; absent for every repo onboarded before BOOP-347,
+  // index; absent for every repo onboarded before BOOP-358,
   // which is the common case and must stay silent.
   codeGraphBriefing?: {
     /** Rendered, size-capped prompt block (counts + paths). */
@@ -492,7 +492,7 @@ export type State = {
     unresolved: number;
   };
 
-  // BOOP-350: test files the code graph says this PR reaches,
+  // BOOP-361: test files the code graph says this PR reaches,
   // computed from the diff's own file list. Populated by the
   // code-graph sub-stage, consumed by the narrate stage when
   // rendering `<available-tests>`. Absent when there is no index.

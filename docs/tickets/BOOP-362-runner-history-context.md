@@ -1,4 +1,4 @@
-# BOOP-351: runner — history context via a deeper clone
+# BOOP-362: runner — history context via a deeper clone
 
 ## Goal
 
@@ -11,7 +11,7 @@ The original ask behind this wave was "longer history and
 knowledge of code rather than just the context of the single PR
 diff." CodeGraph delivers the second half. This ticket is the
 first half, deliberately split out so it does not block on — or
-get blocked by — the graph work (BOOP-346 → 340).
+get blocked by — the graph work (BOOP-357 → 340).
 
 CodeGraph is a *structural* index: symbols, call edges, blast
 radius. It has no notion of when a line was written, who wrote
@@ -30,7 +30,7 @@ Deeper history is a clone-shape change, not a graph change.
    clock + bytes. The PVC budget is real — Solo tenants get 1 GiB
    (`storageQuotaGi`, `onboarding.go:72`) and that volume already
    holds the working tree, the LFS cache, `.boop-cache/`, and
-   (BOOP-347) the code graph. Report the numbers before picking a
+   (BOOP-358) the code graph. Report the numbers before picking a
    depth.
 2. **Deepen the review-path fetch** in `git.ts` to the depth the
    measurements support, keeping the shallow clone for the
@@ -51,7 +51,7 @@ Deeper history is a clone-shape change, not a graph change.
 
 ## Non-goals
 
-- Any graph work. BOOP-346 → 340 are independent of this ticket.
+- Any graph work. BOOP-357 → 340 are independent of this ticket.
 - Blame annotations rendered into the posted review.
 - Commit-message sentiment or authorship scoring.
 
@@ -125,6 +125,6 @@ independently. Both flags on → both tools, tested.
 ## Related
 
 - BOOP-215 (tenant PVC checkout) — the clone this deepens.
-- BOOP-349 (graph tool) — the sibling tool, same guard shape.
-- BOOP-347 — the other PVC consumer whose size must be counted in
+- BOOP-360 (graph tool) — the sibling tool, same guard shape.
+- BOOP-358 — the other PVC consumer whose size must be counted in
   step 1.

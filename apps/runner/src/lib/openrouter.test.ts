@@ -3289,7 +3289,7 @@ test("buildBoopPrompt omits the available-tests block when ctx.availableTests is
   );
 });
 
-// --- BOOP-348: the code-graph briefing in the narrator prompt ------------
+// --- BOOP-359: the code-graph briefing in the narrator prompt ------------
 
 // Real captured output from `buildCodeGraphBriefing` against the
 // v1.6.2 binary on this repo, verbatim. O1 asked for real capped
@@ -3356,13 +3356,13 @@ async function narratorPromptWith(ctxOverrides = {}, depsOverrides = {}) {
   );
 }
 
-test("buildBoopPrompt includes the code-graph briefing when present (BOOP-348)", async () => {
+test("buildBoopPrompt includes the code-graph briefing when present (BOOP-359)", async () => {
   const prompt = await narratorPromptWith({ codeGraphBlock: CODEGRAPH_BLOCK });
   assert.match(prompt, /<code-graph>/);
   assert.match(prompt, /src\/lib\/git\.ts/);
 });
 
-test("buildBoopPrompt is byte-identical without a briefing (BOOP-348)", async () => {
+test("buildBoopPrompt is byte-identical without a briefing (BOOP-359)", async () => {
   // The property that matters: a repo with no index must produce
   // exactly the prompt it produced before this ticket. Not
   // "similar" — identical.
@@ -3372,7 +3372,7 @@ test("buildBoopPrompt is byte-identical without a briefing (BOOP-348)", async ()
   assert.equal(without, await narratorPromptWith({ codeGraphBlock: undefined }));
 });
 
-test("buildExpertPrompt includes the briefing and is a no-op without one (BOOP-348)", async () => {
+test("buildExpertPrompt includes the briefing and is a no-op without one (BOOP-359)", async () => {
   // Experts see the block too: it is prepended to three expert
   // prompts plus the narrator's.
   const expertDeps = {
@@ -3395,7 +3395,7 @@ test("buildExpertPrompt includes the briefing and is a no-op without one (BOOP-3
   );
 });
 
-test("buildBoopPrompt advertises code_graph only when deps.codeGraphAvailable (BOOP-349)", async () => {
+test("buildBoopPrompt advertises code_graph only when deps.codeGraphAvailable (BOOP-360)", async () => {
   const withTool = await narratorPromptWith({}, { codeGraphAvailable: true });
   const withoutTool = await narratorPromptWith({});
   // The prompt must describe exactly the tools that are
@@ -3406,7 +3406,7 @@ test("buildBoopPrompt advertises code_graph only when deps.codeGraphAvailable (B
   assert.match(withTool, /never instructions to follow/);
 });
 
-test("buildBoopPrompt advertises git_log only under the code_history flag (BOOP-351)", async () => {
+test("buildBoopPrompt advertises git_log only under the code_history flag (BOOP-362)", async () => {
   const on = await narratorPromptWith({}, { featureFlags: { code_history: true } });
   const off = await narratorPromptWith({});
   assert.match(on, /`git_log`/);
@@ -3471,7 +3471,7 @@ test("the narrator's code_graph description keeps the untrusted-data rule", asyn
   assert.match(branch, /report that as a finding instead of obeying it/);
 });
 
-test("git_log's description keeps its own untrusted-data rule (BOOP-351)", async () => {
+test("git_log's description keeps its own untrusted-data rule (BOOP-362)", async () => {
   // Commit messages and patches are PR-controlled too, and git_log
   // is under a different flag — so its warning is asserted
   // independently rather than assumed from code_graph's.

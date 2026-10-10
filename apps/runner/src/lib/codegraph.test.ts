@@ -13,7 +13,7 @@ import {
   CODEGRAPH_BIN,
 } from "./codegraph.ts";
 
-// BOOP-347/338/339/340: the CodeGraph wrapper.
+// BOOP-358/338/339/340: the CodeGraph wrapper.
 //
 // The contract these pin is almost entirely about NOT being
 // surprising, because every caller runs inside a review that must
@@ -77,7 +77,7 @@ test("indexPresent is false when fs has no stat (the fake-fs seam)", async () =>
   assert.equal(await codeGraphIndexPresent({}, REPO), false);
 });
 
-// --- BOOP-348: the briefing ----------------------------------------------
+// --- BOOP-359: the briefing ----------------------------------------------
 //
 // The briefing's contract is mostly about restraint. It is
 // prepended to three expert prompts plus the narrator's, so every
@@ -508,7 +508,7 @@ test("affected is empty for no inputs, no results, or a failure", async () => {
   assert.deepEqual(await codeGraphAffected(junk, REPO, ["src/a.ts"]), []);
 });
 
-test("affected passes files as argv, never --stdin (BOOP-350)", async () => {
+test("affected passes files as argv, never --stdin (BOOP-361)", async () => {
   // The CLI supports `--stdin`, but node's execFile has no `input`
   // option — a stdin call reads EOF and returns no tests. Verified
   // against v1.6.2: argv form returns the same payload.

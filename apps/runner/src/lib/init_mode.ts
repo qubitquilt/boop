@@ -219,7 +219,7 @@ export async function runInitMode(opts: InitModeOpts): Promise<void> {
     });
   }
 
-  // BOOP-347: build the CodeGraph index against the checked-out
+  // BOOP-358: build the CodeGraph index against the checked-out
   // default branch, so every later review of this repo finds a
   // graph instead of building one.
   //
@@ -242,7 +242,7 @@ export async function runInitMode(opts: InitModeOpts): Promise<void> {
   //
   // The logged stats are the first real measurement of index
   // size and build cost on a tenant PVC — both were unknown, and
-  // BOOP-346's WAL valve and BOOP-351's depth choice are sized
+  // BOOP-357's WAL valve and BOOP-362's depth choice are sized
   // against them.
   const graph = await buildCodeGraphIndex(execFile, paths.repoDir);
   if (!graph.built) {

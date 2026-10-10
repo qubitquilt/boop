@@ -355,8 +355,8 @@ Out-of-stack and landable as its own chain — the CodeGraph
 capability wave (see "Future work" for the design note):
 
 ```
-BOOP-346→350 runner: CodeGraph index + briefing + tool (chain; 346 gates 347, 347 gates 348/349/350)
-BOOP-351      runner: history context via a deeper clone (independent)
+BOOP-357→361 runner: CodeGraph index + briefing + tool (chain; 357 gates 358, 358 gates 359/360/361)
+BOOP-362      runner: history context via a deeper clone (independent)
 ```
 
 ## Future work
@@ -402,12 +402,12 @@ BOOP-342  runner: classify via the Decisions API — drops parseClassifyReply + 
 BOOP-343  runner: validator verdicts via the Decisions API — one typed question per finding, prose reasons become probabilities
 BOOP-344  runner: typed decisions behind prose stages — narrator confidence, severity backstop, unparsed-finding catch, kill-filter borderline
 BOOP-345  runner: six new decisions (complexity→tier, bot-bump gate, secret guardrail, STE meaning drift, prior-findings credit, summary attribution), all default-off
-BOOP-346  runners: pin + bake the CodeGraph binary (sha256, telemetry off, WAL capped)
-BOOP-347  runners: index the base ref at tenant-repo onboarding
-BOOP-348  runner: graph briefing block in expert + narrator prompts (flag-gated)
-BOOP-349  runner: `code_graph` agent tool (CLI wrapper, not MCP)
-BOOP-350  runner: graph-derived affected tests feed `<available-tests>`
-BOOP-351  runner: history context via a deeper clone + `git_log` tool
+BOOP-357  runners: pin + bake the CodeGraph binary (sha256, telemetry off, WAL capped)
+BOOP-358  runners: index the base ref at tenant-repo onboarding
+BOOP-359  runner: graph briefing block in expert + narrator prompts (flag-gated)
+BOOP-360  runner: `code_graph` agent tool (CLI wrapper, not MCP)
+BOOP-361  runner: graph-derived affected tests feed `<available-tests>`
+BOOP-362  runner: history context via a deeper clone + `git_log` tool
 ```
 
 The 336 → 340 wave gives Boop a persistent per-repo symbol graph
@@ -453,17 +453,17 @@ incidental:
   more heavily than fenced prompt data. Labeled explicitly, and
   `.codegraph/` joins the `read_file` denylist (349).
 
-346 must land first; 347 gates 348, 349, and 350; 348 gates 349.
+357 must land first; 358 gates 359, 360, and 361; 359 gates 360.
 Rollout for the whole wave rides the existing `code_graph`
 feature flag, so the shadow-mode measurements land before any
-tenant sees it. 351 is deliberately separate — history is a
+tenant sees it. 362 is deliberately separate — history is a
 clone-depth question, not a graph question, and folding it in
 would block the wave on a PVC-budget measurement.
 
 Known residual risk, documented rather than closed: a PR
 controls its own `codegraph.json` and `.gitignore`, so it can
 `exclude` files from the graph used to review itself. That is a
-review-integrity attack (smaller blast radius), not RCE. BOOP-347's
+review-integrity attack (smaller blast radius), not RCE. BOOP-358's
 base-ref indexing bounds it.
 
 BOOP-305 covers runner LLM-call retries — classifier
@@ -734,7 +734,7 @@ Tickets form seven overlapping waves:
   JSONB).
 - BOOP-292 (experts) depends on BOOP-291.
 - Terminal ticket: BOOP-292.
-- BOOP-346 → 351 is the CodeGraph capability wave, and it is
+- BOOP-357 → 351 is the CodeGraph capability wave, and it is
   **implemented and awaiting review** on
   `feat/codegraph-context`. 346 (binary pin) gates everything; 347
   (base-ref index at onboarding) gates 348/349/350; 348 (briefing
@@ -744,15 +744,18 @@ Tickets form seven overlapping waves:
   behind the `code_graph` feature flag, so the shadow-mode
   measurements land before tenants see anything.
 
-  Renumbered from 336..341 at merge time: `main` had already
+  Renumbered twice at merge time. 336..341 → 346..351 when main
   allocated 335..339 (receiver admin-SSO) and 341..345 (Decisions
-  API) from other branches. Same situation as `eda9332`, so this
-  open branch is the one that moved — main's numbering is landed
-  and cited from the receiver and openapi.yaml.
+  API); then 346..351 → 357..362 when PR #366 landed the
+  retrospective wave into 346..356, cited from ~30 landed files
+  including a migration. Same situation and the same call both
+  times (see `eda9332`): main's numbering is landed, so this open
+  branch is the one that moves. 357..362 is the last free block
+  above it.
 
   Two findings from implementing it, both in the tickets now:
 
-  - **347 fixed a live bug, not just a missing index.** The init
+  - **358 fixed a live bug, not just a missing index.** The init
     Job mounted the PVC with no `subPath`, so it cloned to
     `<pvc>/repo` while every review Job read
     `<pvc>/<tenant>/<owner>-<name>/repo`. The review path's

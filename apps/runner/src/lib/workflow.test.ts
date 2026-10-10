@@ -81,7 +81,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //   - walkthrough: independent LLM call that produces
   //     a human-readable summary of the PR; every expert
   //     consumes it as shared context.
-  //   - code-graph (BOOP-348): render structural context
+  //   - code-graph (BOOP-359): render structural context
   //     (callers / callees / blast radius) for the changed
   //     symbols from the CodeGraph index. Flag-gated and a
   //     silent no-op when the repo has no index, so the
@@ -123,7 +123,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   );
 });
 
-// --- BOOP-348: code-graph sub-stage --------------------------------------
+// --- BOOP-359: code-graph sub-stage --------------------------------------
 //
 // The stage is optional by construction, which makes its
 // failure modes the interesting part: flag off, no index, and no
@@ -362,7 +362,7 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
   assert.deepEqual(state.affectedTests, ["src/index.test.ts"]);
 });
 
-test("the code-graph stage populates affectedTests from the diff (BOOP-350)", async () => {
+test("the code-graph stage populates affectedTests from the diff (BOOP-361)", async () => {
   const symbols = {
     ...GIT_SYMBOLS,
     affected: {
@@ -469,7 +469,7 @@ test("the graph is synced before either query runs (O1)", async () => {
 });
 
 test("no index means no graph subprocesses at all (F2)", async () => {
-  // The stage promises a repo onboarded before BOOP-347 never gets
+  // The stage promises a repo onboarded before BOOP-358 never gets
   // an index built mid-review. Verified against v1.6.2 that
   // `codegraph sync` refuses on an uninitialized repo and does not
   // create `.codegraph/` — so the promise holds today. This pins
@@ -2277,7 +2277,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-  // QUB-96 + STE polish + BOOP-PR-META + BOOP-348: the
+  // QUB-96 + STE polish + BOOP-PR-META + BOOP-359: the
   // sub-workflow now has twelve sub-stages (pr-narrative,
   // walkthrough, code-graph, classify, dispatch, gather,
   // kill-filter, prior-findings, meta-review, narrate,

@@ -30,9 +30,9 @@
 # unpack into /opt, symlink from /opt/toolchains/bin so PATH
 # resolution is symmetric across languages).
 
-# BOOP-346: codegraph stage. CodeGraph (colbymchenry/codegraph, MIT)
+# BOOP-357: codegraph stage. CodeGraph (colbymchenry/codegraph, MIT)
 # pre-indexes a repo into a SQLite graph of symbols, call edges and
-# dependencies. BOOP-347/338/339/340 all assume `codegraph` is on
+# dependencies. BOOP-358/338/339/340 all assume `codegraph` is on
 # PATH; this stage is the only thing that puts it there. Same
 # download-and-verify pattern as the rtk stage: per-arch asset,
 # per-arch sha256 ARG, a case selector that exits 1 on an unknown
@@ -142,7 +142,7 @@ RUN set -eux; \
     /out/rtk --version; \
     rm -f /tmp/rtk.tar.gz
 
-# Stage 1b: BOOP-346. Download + verify the CodeGraph bundle.
+# Stage 1b: BOOP-357. Download + verify the CodeGraph bundle.
 # The unpack keeps the bundle's internal shape intact (bin/,
 # node, lib/ as siblings) because the launcher resolves its own
 # directory at runtime — see the header comment above for why it
@@ -493,7 +493,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node  /opt/node /opt/node
 COPY --from=rtk   /out/rtk  /usr/local/bin/rtk
-# BOOP-346: the CodeGraph bundle keeps its internal shape at a
+# BOOP-357: the CodeGraph bundle keeps its internal shape at a
 # fixed prefix; the symlink below is what puts `codegraph` on
 # PATH. The launcher resolves symlinks before computing its own
 # directory, so it still finds /opt/codegraph/node through the
@@ -514,7 +514,7 @@ COPY --from=toolchains /opt/toolchains /opt/toolchains
 RUN mkdir -p /home/runner/.config/runner /work/rtk-tee /work \
  && chown -R ubuntu:ubuntu /home/runner /work /opt/toolchains /opt/codegraph \
  && chmod 0755 /home/runner /home/runner/.config /home/runner/.config/runner
-# BOOP-346: `codegraph` on PATH. A symlink rather than a copy
+# BOOP-357: `codegraph` on PATH. A symlink rather than a copy
 # because the launcher recomputes its bundle root from its own
 # location — copying the file alone would break it.
 RUN ln -sf /opt/codegraph/bin/codegraph /usr/local/bin/codegraph
@@ -554,7 +554,7 @@ ENV HOME=/home/runner \
     # stays in the same namespace the pod owns.
     RTK_TELEMETRY_DISABLED=1 \
     RTK_TEE_DIR=/work/rtk-tee \
-    # BOOP-346: CodeGraph telemetry is ON BY DEFAULT (verified:
+    # BOOP-357: CodeGraph telemetry is ON BY DEFAULT (verified:
     # `codegraph telemetry` reports "enabled (default)"). It
     # aggregates tool/command/language counts and never code,
     # paths or symbol names — but the runner's egress policy is
@@ -564,7 +564,7 @@ ENV HOME=/home/runner \
     # env var alone nor a future config edit can re-enable it.
     CODEGRAPH_TELEMETRY=0 \
     DO_NOT_TRACK=1 \
-    # BOOP-346: WAL valve. CodeGraph folds its write-ahead log
+    # BOOP-357: WAL valve. CodeGraph folds its write-ahead log
     # back into the main db only when the -wal file exceeds a soft
     # threshold, which by DEFAULT scales to the larger of 256 MB
     # and a quarter of the index size (capped at 2 GB). A Solo
@@ -576,7 +576,7 @@ ENV HOME=/home/runner \
     # indexing, 64 MB at rest (which is also the resting default).
     # Measured: a 495-file repo indexes to a 31.5 MiB db, where
     # the default valve would still open at 256 MB. Revisit once
-    # BOOP-347 reports real index sizes on a tenant PVC.
+    # BOOP-358 reports real index sizes on a tenant PVC.
     CODEGRAPH_WAL_VALVE_MB=64 \
     CODEGRAPH_WAL_HEAL_MB=64
 
@@ -597,7 +597,7 @@ RUN /opt/toolchains/bin/python3 --version \
  && /opt/toolchains/bin/java --version \
  && /opt/toolchains/bin/cargo --version \
  && /opt/toolchains/bin/rustc --version
-# BOOP-346: the same check for codegraph. Run as `ubuntu` (the
+# BOOP-357: the same check for codegraph. Run as `ubuntu` (the
 # runtime user) so it exercises the real PATH resolution — a
 # bundle whose node is missing, unreadable or not executable by
 # the runtime user fails here, not on a tenant's first review.

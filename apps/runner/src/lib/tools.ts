@@ -63,14 +63,14 @@ export const RUN_COMMAND_OUTPUT_CAP_BYTES = 20_000;
 export const READ_FILE_CAP_BYTES = 20_000;
 export const GIT_DIFF_TIMEOUT_MS = 30_000;
 export const GIT_DIFF_OUTPUT_CAP_BYTES = 50_000;
-// BOOP-349: the graph tool's budget. A warmed `callers --json`
+// BOOP-360: the graph tool's budget. A warmed `callers --json`
 // is ~150 ms, so the timeout is a ceiling against a hung binary
 // rather than a performance target. The output cap is the one
 // that matters: the payload is dense, and one uncapped call can
 // evict everything the run had built up.
 export const CODEGRAPH_TOOL_TIMEOUT_MS = 20_000;
 export const CODEGRAPH_TOOL_OUTPUT_CAP_BYTES = 30_000;
-// git_log caps (BOOP-351). The timeout is generous because
+// git_log caps (BOOP-362). The timeout is generous because
 // `git log --follow` walks a rename chain; the output cap is the
 // knob that matters, since `-p` emits full patches.
 export const GIT_LOG_TIMEOUT_MS = 30_000;
@@ -367,11 +367,11 @@ async function runGitDiff(
 type RunCommandCaps = { timeoutMs: number; outputCapBytes: number };
 type ReadFileCaps = { capBytes: number };
 type GitDiffCaps = { timeoutMs: number; outputCapBytes: number };
-// BOOP-349: the graph tool's caps. A graph query returns a dense
+// BOOP-360: the graph tool's caps. A graph query returns a dense
 // payload, so outputCapBytes is the knob that keeps one call from
 // evicting the run's working context.
 type CodeGraphCaps = { timeoutMs: number; outputCapBytes: number };
-// BOOP-351: git_log's caps.
+// BOOP-362: git_log's caps.
 type GitLogCaps = { timeoutMs: number; outputCapBytes: number };
 
 function capsForDeps(deps: { caps?: { runCommand?: Partial<RunCommandCaps>; readFile?: Partial<ReadFileCaps>; gitDiff?: Partial<GitDiffCaps>; codeGraph?: Partial<CodeGraphCaps>; gitLog?: Partial<GitLogCaps> } } | null | undefined): {
@@ -404,7 +404,7 @@ gitLog: {
   };
 }
 
-// BOOP-349: the `code_graph` tool.
+// BOOP-360: the `code_graph` tool.
 //
 // Deliberately a native SDK tool rather than a `run_command`
 // escape hatch. The shell denylist blocks network primitives and
@@ -503,7 +503,7 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
   const fs = deps.fs!;
   const range = ctx?.diffRange ?? deps.diffRange ?? reviewRange(ctx as Partial<Ctx>);
   const caps = capsForDeps(deps as { caps?: { runCommand?: Partial<RunCommandCaps>; readFile?: Partial<ReadFileCaps>; gitDiff?: Partial<GitDiffCaps>; codeGraph?: Partial<CodeGraphCaps> } });
-  // BOOP-349: the graph tool is registered only when the repo
+  // BOOP-360: the graph tool is registered only when the repo
   // actually has an index. `buildAgentTools` is sync and the
   // index probe is a stat, so the check rides on the fs seam's
   // synchronous-ish surface via an already-resolved flag the
@@ -623,7 +623,7 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
         return out;
       },
     }),
-    // BOOP-349: the code graph, on demand. BOOP-348 gives every
+    // BOOP-360: the code graph, on demand. BOOP-359 gives every
     // expert the same pre-rendered briefing, but a reviewer that
     // spots something interesting still has to follow it: "this
     // new helper shadows an existing one — which?" or "where is
@@ -631,9 +631,9 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
     // the agent pulling its own.
     //
     // Registered ONLY when an index exists, so a repo onboarded
-    // before BOOP-347 sees exactly the same three tools as today.
+    // before BOOP-358 sees exactly the same three tools as today.
     ...(codeGraphReady ? [codeGraphTool(execFile, repoDir, caps.codeGraph, deps)] : []),
-    // BOOP-351: git history for a path. Registered only under its
+    // BOOP-362: git history for a path. Registered only under its
     // own `code_history` flag, independent of `code_graph`: clone
     // depth is a storage cost decision and the two should be
     // tunable separately (a tenant can want one without the
@@ -645,7 +645,7 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
 }
 
 /**
- * BOOP-351: the `git_log` tool.
+ * BOOP-362: the `git_log` tool.
  *
  * A path-scoped history query, not blame. Blame answers "who wrote
  * this line", which a code review rarely needs; this answers "why

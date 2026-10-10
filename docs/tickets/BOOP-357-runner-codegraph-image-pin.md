@@ -1,4 +1,4 @@
-# BOOP-346: runners — pin + bake the CodeGraph binary
+# BOOP-357: runners — pin + bake the CodeGraph binary
 
 ## Goal
 
@@ -61,7 +61,7 @@ constraints land on this ticket:
    working tree, the LFS cache, and `.boop-cache/`. Pinning the
    valve makes the transient write amplification a known constant
    instead of a function of repo size. Revisit the value once
-   BOOP-347 reports real index sizes on a tenant PVC.
+   BOOP-358 reports real index sizes on a tenant PVC.
 5. Record the pins in the Dockerfile header comment the way
    BOOP-203 documents its toolchain pins, including where the
    sha256 came from.
@@ -138,4 +138,4 @@ nobody re-derives it.
 
 - BOOP-203 (toolchain image) — the sha256-pin convention this
   follows.
-- BOOP-347 (index the base at onboarding) — the first consumer.
+- BOOP-358 (index the base at onboarding) — the first consumer.
