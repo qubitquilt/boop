@@ -536,10 +536,14 @@ export async function buildCodeGraphBriefing(
   fs: FsLike,
   repoDir: string,
   range: string,
+  opts: { changedFiles?: string[] } = {},
 ): Promise<CodeGraphBriefing | null> {
   if (!(await codeGraphIndexPresent(fs, repoDir))) return null;
 
-  const files = await changedFilesInRange(execFile, repoDir, range);
+  // The caller may already have resolved the diff (BOOP-340 needs
+  // the same list for `affected`, and re-running `git diff` per
+  // consumer is a wasted subprocess on the hot path).
+  const files = opts.changedFiles ?? (await changedFilesInRange(execFile, repoDir, range));
   if (files.length === 0) return null;
 
   // Move the index base -> head first, so callers reflect this

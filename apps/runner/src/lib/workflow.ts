@@ -1206,13 +1206,42 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   if (!repoDir || !ctx.diffRange) {
     return;
   }
+  // Resolve the diff ONCE. Both consumers below need it, and
+  // `git diff --name-only` is a subprocess — running it once per
+  // consumer is waste on the hot path.
+  const changed = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
+
+  // BOOP-340 first, and deliberately not gated on the briefing.
+  // `affected` answers "which tests does this change reach", which
+  // depends only on the changed-file list — not on whether the
+  // graph could resolve a *symbol* for those files. A PR touching
+  // only a barrel file or a package manifest has a perfectly good
+  // affected-test answer and no briefing at all; coupling the two
+  // meant such a PR silently got no `<affected-tests>` block.
+  //
+  // Provenance differs from the briefing's, and that is correct:
+  // the tests to run ARE determined by what the PR touched. It does
+  // mean a hostile PR influences which tests are suggested. The
+  // blast radius is bounded — the narrator can still run anything
+  // in the declared list, which is kept in the prompt — so this is
+  // noted rather than defended against.
+  state.affectedTests = await codeGraphAffected(deps.execFile, repoDir, changed);
+  if (state.affectedTests.length > 0) {
+    deps.log("code-graph", "affected tests resolved", {
+      count: state.affectedTests.length,
+    });
+  }
+
   // Mechanical, zero-LLM work: a handful of bounded CLI calls
-  // against a graph the init Job already built.
+  // against a graph the init Job already built. Independent of the
+  // affected-test result above — a null briefing must not
+  // suppress it.
   const briefing = await buildCodeGraphBriefing(
     deps.execFile,
     deps.fs,
     repoDir,
     ctx.diffRange,
+    { changedFiles: changed },
   );
   if (!briefing) {
     // Silent by design. This is the common case (no index).
@@ -1228,25 +1257,6 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
     unresolved: briefing.unresolved,
     bytes: briefing.text.length,
   });
-
-  // BOOP-340: which tests does this change reach? Computed here
-  // rather than in the narrate stage because this is the one
-  // place the diff's file list is already resolved.
-  //
-  // Note the provenance differs from the briefing's: `affected`
-  // is computed from the PR's own changed files, which is correct
-  // (the tests to run ARE determined by what the PR touched) and
-  // does mean a hostile PR influences which tests are suggested.
-  // The blast radius is bounded — the narrator can still run
-  // anything in the declared list, which is kept in the prompt —
-  // so this is worth noting rather than defending against.
-  const changed = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
-  state.affectedTests = await codeGraphAffected(deps.execFile, repoDir, changed);
-  if (state.affectedTests.length > 0) {
-    deps.log("code-graph", "affected tests resolved", {
-      count: state.affectedTests.length,
-    });
-  }
 }
 
 async function classifyGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {

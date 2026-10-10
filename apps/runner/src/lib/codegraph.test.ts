@@ -201,6 +201,24 @@ test("briefing stays under the cap even with many resolved symbols", async () =>
   assert.match(b.text, /<\/code-graph>$/);
 });
 
+/** Real capped output, for tests that need an actual briefing. */
+export const REAL_BRIEFING = `<code-graph>
+Structural context for the changed files (base-ref index, 8497 files). Counts and paths only — no source. Use read_file or the code_graph tool to read anything shown here.
+Changed files in this PR: 12.
+  - cloneRepo (src/lib/git.ts:117) — 4 callers: src/lib/workflow.ts, src/index.ts, src/lib/init_mode.ts (+2 more); 6 callees
+  - runInitMode (src/lib/init_mode.ts:94) — 1 caller: src/lib/workflow.ts; 11 callees
+  - tenantPVCFetchAndCheckout (src/lib/git.ts:257) — 2 callers: src/lib/git.ts, src/lib/workflow.ts; 9 callees
+  - writeCredentialFile (src/lib/git.ts:63) — 3 callers: src/lib/git.ts, src/lib/init_mode.ts, src/lib/workflow.ts; 2 callees
+  - writeGitconfig (src/lib/git.ts:82) — 3 callers: src/lib/git.ts, src/lib/init_mode.ts, src/lib/workflow.ts; 1 callee
+  - buildLfsPaths (src/lib/lfs.ts:120) — 2 callers: src/lib/git.ts, src/lib/workflow.ts; 4 callees
+  - lfsPathsFromDiff (src/lib/lfs.ts:88) — 2 callers: src/lib/git.ts; 5 callees
+  - pullLfsAll (src/lib/lfs.ts:201) — 1 caller: src/lib/init_mode.ts; 3 callees
+  - pullLfsPaths (src/lib/lfs.ts:150) — 2 callers: src/lib/git.ts, src/lib/workflow.ts; 4 callees
+  - isSafeLfsRef (src/lib/lfs.ts:40) — 4 callers: src/lib/lfs.ts, src/lib/git.ts (+2 more); 0 callees
+  - cleanupLfsTemp (src/lib/lfs.ts:230) — 1 caller: src/lib/git.ts; 2 callees
+  - assertSafeSha (src/lib/security.ts:62) — 7 callers: src/lib/git.ts, src/lib/init_mode.ts (+5 more); 1 callee
+</code-graph>`;
+
 test("briefing that fits is not marked truncated", async () => {
   const { fn } = briefingExec(GIT_REL);
   const b = await buildCodeGraphBriefing(fn, PRESENT_FS, REPO, "main...HEAD");

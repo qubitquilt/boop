@@ -14,6 +14,7 @@ import {
   DEFAULT_BACKOFF_MAX_MS,
 } from "./workflow.ts";
 import { affectedTestsMessage } from "./setup.ts";
+import { buildAgentTools } from "./tools.ts";
 import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
 import { SKILL_NAMES } from "./experts/registry.ts";
@@ -130,6 +131,34 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
 // prompt byte-identical to today. A gate returning ok:false here
 // would NOT skip — onGateFailure marks the whole run parseFailed.
 
+/** Reads a tool's name out of the SDK's {type,function} wrapper. */
+function toolName(t: { function?: { name?: string } }) {
+  return t.function?.name ?? "?";
+}
+
+/** Does the narrator prompt name this tool? Used to compare the
+ *  advertised list against the registered one. */
+async function promptAdvertises(toolName: string, deps: Record<string, unknown>) {
+  const { buildBoopPrompt } = await import("./openrouter.ts");
+  const prompt = await buildBoopPrompt(
+    {
+      ...fakeCtx,
+      availableTests: "",
+      toolsEnabled: true,
+      findings: [],
+    },
+    {
+      fs: { readFile: async () => "skill body\n" },
+      execFile: async () => ({ stdout: "" }),
+      paths: { configSrc: "/cfg", repoDir: "/work/repo" },
+      log: () => {},
+      retries: { skill: 1, lens: 1 },
+      ...deps,
+    },
+  );
+  return prompt.includes("`" + toolName + "`");
+}
+
 /** Deps whose execFile/fs answer the briefing's calls. */
 function codeGraphDeps({ present = true, symbols = {} } = {}) {
   const deps = recordingDeps();
@@ -234,6 +263,51 @@ test("code-graph no-ops when there is no diff range", async () => {
   assert.equal(ctx.codeGraphBlock, undefined);
 });
 
+test("the fetch stage pins one flag source that the tool registry and prompt agree on", async () => {
+  // The last review comment: `deps.featureFlags` is set in exactly
+  // one place (the fetch stage), but the tool registry reads
+  // `ctx.featureFlags` for `git_log` while the prompt builder reads
+  // `deps.featureFlags`. Same object today, so nothing is broken —
+  // but the agreement is convention, not structure.
+  //
+  // This drives the REAL fetch stage and then asserts the
+  // consequence that matters: the tool list the registry builds and
+  // the tool list the prompt advertises are the same set. That is
+  // the drift a reader has to catch manually otherwise.
+  const deps = recordingDeps();
+  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
+  deps.execFile = async () => ({ stdout: "", exitCode: 0 });
+  deps.setupManifestLoader = undefined;
+  const fetchStage = STAGES.find((s) => s.id === "fetch");
+
+  // Flag on + index present.
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true, code_history: true },
+  };
+  await fetchStage.run(ctx, deps, {}, { passed: [], sub: {}, installationToken: "ghs_x" });
+
+  // The single source is populated...
+  assert.deepEqual(deps.featureFlags, { code_graph: true, code_history: true });
+  assert.equal(deps.codeGraphAvailable, true);
+
+  // ...and the registered tool set matches what the prompt claims.
+  const registered = buildAgentTools(ctx, deps).map(toolName).sort();
+  assert.deepEqual(registered, ["code_graph", "git_diff", "git_log", "read_file", "run_command"]);
+  assert.ok(await promptAdvertises("code_graph", deps), "prompt must advertise code_graph");
+  assert.ok(await promptAdvertises("git_log", deps), "prompt must advertise git_log");
+
+  // Flag off -> neither is registered, and the prompt says neither.
+  const offDeps = { ...deps, featureFlags: { code_graph: false }, codeGraphAvailable: false };
+  const offCtx = { ...ctx, featureFlags: { code_graph: false } };
+  const offRegistered = buildAgentTools(offCtx, offDeps).map(toolName).sort();
+  assert.deepEqual(offRegistered, ["git_diff", "read_file", "run_command"]);
+  assert.equal(await promptAdvertises("git_log", offDeps), false);
+  assert.equal(await promptAdvertises("code_graph", offDeps), false);
+});
+
 test("checklistUpdatesForStage reports the graph row, and {} without a briefing", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   // No briefing: the common case, and it must stay invisible
@@ -246,6 +320,46 @@ test("checklistUpdatesForStage reports the graph row, and {} without a briefing"
   assert.equal(updates.gather?.state, "done");
   assert.match(String(updates.gather?.detail), /3 symbols/);
   assert.match(String(updates.gather?.detail), /1 unresolved/);
+});
+
+test("affectedTests is computed even when the briefing cannot resolve (F1)", async () => {
+  // The two features are independent. A PR touching only a barrel
+  // file or a manifest has no resolvable SYMBOL but a perfectly
+  // good affected-test answer; putting the affected call below the
+  // briefing's early return silently dropped it.
+  const symbols = {
+    affected: { changedFiles: ["src/index.ts"], affectedTests: ["src/index.test.ts"] },
+    // No `callers:*` / `callees:*` entries -> briefing is null.
+  };
+  const deps = recordingDeps();
+  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
+  deps.execFile = async (cmd, args) => {
+    if (cmd === "git") return { stdout: "src/index.ts\n", exitCode: 0 };
+    const rest = args[0] === "-p" ? args.slice(2) : args;
+    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
+    if (rest[0] === "status") {
+      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
+    }
+    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
+    return payload
+      ? { stdout: JSON.stringify(payload), exitCode: 0 }
+      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true },
+  };
+  const state = {};
+  await stage.run(ctx, deps, {}, state);
+
+  // No briefing...
+  assert.equal(state.codeGraphBriefing, undefined);
+  assert.equal(ctx.codeGraphBlock, undefined);
+  // ...but the affected tests are still there.
+  assert.deepEqual(state.affectedTests, ["src/index.test.ts"]);
 });
 
 test("the code-graph stage populates affectedTests from the diff (BOOP-340)", async () => {
@@ -293,6 +407,86 @@ test("the code-graph stage populates affectedTests from the diff (BOOP-340)", as
   assert.ok(affectedCall);
   assert.equal(affectedCall.args.includes("--stdin"), false, "--stdin is unusable through execFile");
   assert.ok(affectedCall.args.includes("src/lib/git.ts"), "the changed file must be passed as an arg");
+});
+
+test("the narrate stage renders the graph's affected tests (F2)", async () => {
+  // F2: the code-graph stage and the narrate stage are one chain
+  // and nothing drove them together. Each was pinned with
+  // hand-fed state, so a stage-order or flag-source drift would
+  // render the section empty while every unit test stayed green.
+  //
+  // This drives the real sub-stage, feeds the state it produced
+  // into the real narrate stage, and asserts on what the narrator
+  // actually receives.
+  const symbols = {
+    ...GIT_SYMBOLS,
+    affected: {
+      changedFiles: ["src/lib/git.ts"],
+      affectedTests: ["src/lib/git.test.ts", "src/lib/workflow.test.ts"],
+    },
+  };
+  const deps = codeGraphDeps({ symbols });
+  deps.execFile = async (cmd, args) => {
+    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
+    const rest = args[0] === "-p" ? args.slice(2) : args;
+    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
+    if (rest[0] === "status") {
+      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
+    }
+    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
+    return payload
+      ? { stdout: JSON.stringify(payload), exitCode: 0 }
+      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+  };
+
+  // Stage 1: the real code-graph sub-stage.
+  const graphStage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true },
+  };
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    // A manifest that declares one test, so the block must carry
+    // BOTH sections after the graph stage runs.
+    setupManifest: {
+      test: [{ name: "unit", run: "bun test", timeoutMs: 60000 }],
+      setup: [],
+      cacheKeyFiles: [],
+    },
+  };
+  await graphStage.run(ctx, deps, {}, state);
+  assert.deepEqual(state.affectedTests, ["src/lib/git.test.ts", "src/lib/workflow.test.ts"]);
+
+  // Stage 2: the real narrate stage, with a narrator override that
+  // captures the ctx it is handed.
+  let narrateCtx = null;
+  const narrateStage = REVIEW_SUB_STAGES.find((s) => s.id === "narrate");
+  deps.codeGraphAvailable = true;
+  deps.expertResults = [];
+  await narrateStage.run(
+    ctx,
+    deps,
+    // Signature is (findings, ctx, deps) — ctx is the second arg.
+    { narrate: async (_findings, narrateCtxArg) => {
+        narrateCtx = narrateCtxArg;
+        return fakeReview();
+      } },
+    state,
+  );
+
+  assert.ok(narrateCtx, "expected the narrator override to receive a ctx");
+  assert.match(narrateCtx.availableTests, /<available-tests>/, "manifest section kept");
+  assert.match(narrateCtx.availableTests, /bun test/);
+  assert.match(narrateCtx.availableTests, /<affected-tests>/, "graph section present");
+  assert.match(narrateCtx.availableTests, /src\/lib\/git\.test\.ts/);
+  // The briefing rides along in the same spread.
+  assert.ok(narrateCtx.codeGraphBlock, "briefing reaches the narrator ctx");
 });
 
 test("affectedTestsMessage keeps both sections distinct and caps the list", () => {
