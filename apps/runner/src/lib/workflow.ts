@@ -64,6 +64,7 @@ import {
   buildCodeGraphBriefing,
   changedFilesInRange,
   codeGraphAffected,
+  codeGraphSync,
   codeGraphIndexPresent,
 } from "./codegraph.ts";
 import { isEnabled } from "./flags.ts";
@@ -1250,6 +1251,26 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   // consumer is waste on the hot path.
   const changed = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
 
+  // SYNC BEFORE ANY QUERY, and this ordering is deliberate.
+  //
+  // The index is built from the base ref at onboarding
+  // (BOOP-347), so before this call the graph describes the repo
+  // as it was BEFORE the PR. A file the PR adds is not in it at
+  // all, and `affected` on such a file returns nothing —
+  // measured against v1.6.2: a newly added `src/added.ts` with
+  // `affected` given only that file yields `[]` pre-sync and
+  // `["src/added.test.ts"]` post-sync.
+  //
+  // How much this matters in practice is smaller than that first
+  // measurement suggests, because `affected` also echoes any input
+  // file that is itself a test file. When a PR adds a module AND
+  // its sibling test — the common shape — both are in the diff and
+  // the pre-sync answer is already right. The sync is what makes
+  // the query correct in general rather than right by coincidence,
+  // and it costs one `codegraph sync` the briefing needed anyway.
+  // `synced: true` below keeps that to a single call.
+  await codeGraphSync(deps.execFile, repoDir);
+
   // BOOP-350 first, and deliberately not gated on the briefing.
   // `affected` answers "which tests does this change reach", which
   // depends only on the changed-file list — not on whether the
@@ -1272,7 +1293,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   }
 
   // Mechanical, zero-LLM work: a handful of bounded CLI calls
-  // against a graph the init Job already built. Independent of the
+  // against the now-synced graph. Independent of the
   // affected-test result above — a null briefing must not
   // suppress it.
   const briefing = await buildCodeGraphBriefing(
@@ -1280,7 +1301,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
     deps.fs,
     repoDir,
     ctx.diffRange,
-    { changedFiles: changed },
+    { changedFiles: changed, synced: true },
   );
   if (!briefing) {
     // Silent by design. This is the common case (no index).

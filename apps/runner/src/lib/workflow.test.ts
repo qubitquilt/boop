@@ -409,6 +409,65 @@ test("the code-graph stage populates affectedTests from the diff (BOOP-350)", as
   assert.ok(affectedCall.args.includes("src/lib/git.ts"), "the changed file must be passed as an arg");
 });
 
+test("the graph is synced before either query runs (O1)", async () => {
+  // The index is built from the BASE ref at onboarding, so before
+  // the sync anything the PR adds is not in the graph. Measured
+  // against v1.6.2: `affected` on a newly added `src/added.ts`
+  // returns `[]` pre-sync and `["src/added.test.ts"]` post-sync.
+  //
+  // Honest scope note: `affected` also echoes any input file that
+  // is itself a test file, so when a PR adds a module AND its
+  // sibling test the pre-sync answer is already right. The sync
+  // makes the query correct in general rather than by coincidence.
+  // What this test pins is the ordering itself, so the decision
+  // cannot silently invert.
+  const execCalls = [];
+  const deps = recordingDeps();
+  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
+  deps.execFile = async (cmd, args) => {
+    execCalls.push({ cmd, args });
+    if (cmd === "git") return { stdout: "src/added.ts\n", exitCode: 0 };
+    const rest = args[0] === "-p" ? args.slice(2) : args;
+    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
+    if (rest[0] === "status") {
+      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
+    }
+    if (rest[0] === "affected") {
+      return {
+        stdout: JSON.stringify({ affectedTests: ["src/added.test.ts"] }),
+        exitCode: 0,
+      };
+    }
+    return { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+  };
+
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  await stage.run(
+    {
+      ...fakeCtx,
+      paths: { repoDir: "/work/repo" },
+      diffRange: "main...abc",
+      featureFlags: { code_graph: true },
+    },
+    deps,
+    {},
+    {},
+  );
+
+  const syncIdx = execCalls.findIndex((c) => c.args.includes("sync"));
+  const affectedIdx = execCalls.findIndex((c) => c.args.includes("affected"));
+  const callersIdx = execCalls.findIndex((c) => c.args.includes("callers"));
+  assert.ok(syncIdx >= 0, "expected a sync call");
+  assert.ok(affectedIdx > syncIdx, "affected must run AFTER the sync");
+  assert.ok(
+    callersIdx === -1 || callersIdx > syncIdx,
+    "briefing queries must run after the sync too",
+  );
+  // Exactly one sync: the briefing is told the graph is already
+  // current rather than paying for a second one.
+  assert.equal(execCalls.filter((c) => c.args.includes("sync")).length, 1);
+});
+
 test("the narrate stage renders the graph's affected tests (F2)", async () => {
   // F2: the code-graph stage and the narrate stage are one chain
   // and nothing drove them together. Each was pinned with
@@ -439,8 +498,6 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
       : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
   };
 
-  // Stage 1: the real code-graph sub-stage.
-  const graphStage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   const ctx = {
     ...fakeCtx,
     paths: { repoDir: "/work/repo" },
@@ -460,18 +517,36 @@ test("the narrate stage renders the graph's affected tests (F2)", async () => {
       cacheKeyFiles: [],
     },
   };
-  await graphStage.run(ctx, deps, {}, state);
+
+  // Stage 1: the real fetch stage — which is what actually sets
+  // `deps.codeGraphAvailable` from the flag and the index probe.
+  // Hand-feeding it (as this test's first cut did) left the drift
+  // the test exists to catch still able to pass green, because the
+  // fetch stage was never exercised on this path.
+  const fetchDeps = recordingDeps();
+  fetchDeps.fs = deps.fs;
+  fetchDeps.execFile = deps.execFile;
+  await STAGES.find((s) => s.id === "fetch").run(
+    ctx,
+    fetchDeps,
+    {},
+    { passed: [], sub: {}, installationToken: "ghs_x" },
+  );
+  assert.equal(fetchDeps.codeGraphAvailable, true, "fetch stage must resolve the flag + index probe");
+
+  // Stage 2: the real code-graph sub-stage, on the same deps.
+  const graphStage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  await graphStage.run(ctx, fetchDeps, {}, state);
   assert.deepEqual(state.affectedTests, ["src/lib/git.test.ts", "src/lib/workflow.test.ts"]);
 
-  // Stage 2: the real narrate stage, with a narrator override that
+  // Stage 3: the real narrate stage, with a narrator override that
   // captures the ctx it is handed.
   let narrateCtx = null;
   const narrateStage = REVIEW_SUB_STAGES.find((s) => s.id === "narrate");
-  deps.codeGraphAvailable = true;
-  deps.expertResults = [];
+  fetchDeps.expertResults = [];
   await narrateStage.run(
     ctx,
-    deps,
+    fetchDeps,
     // Signature is (findings, ctx, deps) — ctx is the second arg.
     { narrate: async (_findings, narrateCtxArg) => {
         narrateCtx = narrateCtxArg;

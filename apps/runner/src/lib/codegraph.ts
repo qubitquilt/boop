@@ -536,7 +536,7 @@ export async function buildCodeGraphBriefing(
   fs: FsLike,
   repoDir: string,
   range: string,
-  opts: { changedFiles?: string[] } = {},
+  opts: { changedFiles?: string[]; synced?: boolean } = {},
 ): Promise<CodeGraphBriefing | null> {
   if (!(await codeGraphIndexPresent(fs, repoDir))) return null;
 
@@ -550,7 +550,14 @@ export async function buildCodeGraphBriefing(
   // PR. A failure here is not fatal: the base graph still
   // describes everything the PR did not change, which is the
   // larger share of any diff.
-  await codeGraphSync(execFile, repoDir);
+  //
+  // `synced: true` skips this when the caller already synced —
+  // which is the sub-stage's shape, because BOOP-350's
+  // `affected` query must ALSO run post-sync (see the ordering
+  // note there). Sync is idempotent but costs a subprocess.
+  if (!opts.synced) {
+    await codeGraphSync(execFile, repoDir);
+  }
 
   return buildBriefingFromFiles(execFile, repoDir, files);
 }
