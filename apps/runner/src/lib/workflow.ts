@@ -1251,6 +1251,29 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   // consumer is waste on the hot path.
   const changed = await changedFilesInRange(deps.execFile, repoDir, ctx.diffRange);
 
+  // NO INDEX -> NO WORK, checked before any subprocess.
+  //
+  // The comment above promises a repo onboarded before BOOP-347
+  // never gets an index built mid-review. Verified against v1.6.2:
+  // `codegraph sync` on an uninitialized repo refuses ("CodeGraph
+  // not initialized") and does NOT create `.codegraph/`, so the
+  // promise holds today without this check. It is here to make the
+  // invariant STRUCTURAL rather than a property of the CLI's
+  // current behavior — a future version that auto-initializes on
+  // sync would otherwise quietly break it.
+  //
+  // It also saves work: without it, every repo without an index
+  // still pays a failing `sync` and a failing `affected` before
+  // the briefing's own presence check rejects the run. That is the
+  // common case for a while after this ships.
+  const hasIndex = await codeGraphIndexPresent(deps.fs, repoDir);
+  if (!hasIndex) {
+    // Silent by design, logged once. The normal case for anything
+    // not re-onboarded since BOOP-347.
+    deps.log("code-graph", "no index; skipping graph queries", { dir: repoDir });
+    return;
+  }
+
   // SYNC BEFORE ANY QUERY, and this ordering is deliberate.
   //
   // The index is built from the base ref at onboarding
@@ -1266,10 +1289,20 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   // file that is itself a test file. When a PR adds a module AND
   // its sibling test — the common shape — both are in the diff and
   // the pre-sync answer is already right. The sync is what makes
-  // the query correct in general rather than right by coincidence,
-  // and it costs one `codegraph sync` the briefing needed anyway.
-  // `synced: true` below keeps that to a single call.
-  await codeGraphSync(deps.execFile, repoDir);
+  // the query correct in general rather than right by coincidence.
+  //
+  // The RESULT is threaded into `synced` below rather than assumed.
+  // A failed sync leaves the base graph in place, and both queries
+  // would read it silently — the exact staleness this stage exists
+  // to prevent. Passing the real boolean keeps the ordering
+  // guarantee honest on the failure path instead of asserting a
+  // fact the stage never checked.
+  const synced = await codeGraphSync(deps.execFile, repoDir);
+  if (!synced) {
+    deps.log("code-graph", "codegraph sync failed; queries will read the base graph", {
+      dir: repoDir,
+    });
+  }
 
   // BOOP-350 first, and deliberately not gated on the briefing.
   // `affected` answers "which tests does this change reach", which
@@ -1293,15 +1326,18 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   }
 
   // Mechanical, zero-LLM work: a handful of bounded CLI calls
-  // against the now-synced graph. Independent of the
-  // affected-test result above — a null briefing must not
-  // suppress it.
+  // against the graph. Independent of the affected-test result
+  // above — a null briefing must not suppress it.
+  //
+  // `synced` is the real result, not a constant. On a failed sync
+  // this hands over `false`, so the briefing performs its own sync
+  // rather than reading the base graph believing it is current.
   const briefing = await buildCodeGraphBriefing(
     deps.execFile,
     deps.fs,
     repoDir,
     ctx.diffRange,
-    { changedFiles: changed, synced: true },
+    { changedFiles: changed, synced },
   );
   if (!briefing) {
     // Silent by design. This is the common case (no index).

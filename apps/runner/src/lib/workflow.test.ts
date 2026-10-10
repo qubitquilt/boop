@@ -468,6 +468,186 @@ test("the graph is synced before either query runs (O1)", async () => {
   assert.equal(execCalls.filter((c) => c.args.includes("sync")).length, 1);
 });
 
+test("no index means no graph subprocesses at all (F2)", async () => {
+  // The stage promises a repo onboarded before BOOP-347 never gets
+  // an index built mid-review. Verified against v1.6.2 that
+  // `codegraph sync` refuses on an uninitialized repo and does not
+  // create `.codegraph/` — so the promise holds today. This pins
+  // it structurally, so a CLI that starts auto-initializing cannot
+  // quietly break the invariant.
+  //
+  // It also pins the cost claim: an index-less repo should not pay
+  // for a failing sync and a failing affected query.
+  const calls = [];
+  const deps = recordingDeps();
+  deps.fs = { readFile: async () => "fake", stat: async () => { throw new Error("ENOENT"); } };
+  deps.execFile = async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
+    return { stdout: "", exitCode: 0 };
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true },
+  };
+  const state = {};
+  await stage.run(ctx, deps, {}, state);
+
+  const graphCalls = calls.filter((c) => c.cmd === "codegraph");
+  assert.equal(graphCalls.length, 0, `expected zero codegraph calls, got ${JSON.stringify(graphCalls)}`);
+  assert.equal(state.affectedTests, undefined);
+  assert.equal(state.codeGraphBriefing, undefined);
+});
+
+test("a failed sync is not reported as synced (F1)", async () => {
+  // F1: `synced: true` was passed unconditionally, so a failed sync
+  // left both queries reading the base graph with no signal — the
+  // exact staleness this stage exists to prevent. The result is
+  // now threaded through.
+  const calls = [];
+  const deps = recordingDeps();
+  deps.fs = { readFile: async () => "fake", stat: async () => ({ size: 4096, mtimeMs: 0 }) };
+  deps.execFile = async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
+    const rest = args[0] === "-p" ? args.slice(2) : args;
+    // First sync fails (e.g. lock held), the briefing's retry works.
+    if (rest[0] === "sync") {
+      return calls.filter((c) => c.args.includes("sync")).length === 1
+        ? { stdout: "", exitCode: 1 }
+        : { stdout: "", exitCode: 0 };
+    }
+    if (rest[0] === "status") {
+      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
+    }
+    if (rest[0] === "affected") {
+      return { stdout: JSON.stringify({ affectedTests: ["a.test.ts"] }), exitCode: 0 };
+    }
+    return { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true },
+  };
+  await stage.run(ctx, deps, {}, {});
+
+  // The stage's sync failed, so it must not claim success — the
+  // briefing then performs its own rather than trusting the flag.
+  assert.equal(
+    calls.filter((c) => c.args.includes("sync")).length,
+    2,
+    "a failed sync must be retried by the briefing, not swallowed",
+  );
+  // And the failure is visible in the log rather than silent.
+  assert.ok(
+    deps.calls.log.some((l) => /sync failed/.test(l.msg)),
+    "a failed sync must be logged",
+  );
+});
+
+test("the graph block survives dispatch into the expert prompts (O1)", async () => {
+  // The chain test pins both ends — the stage writes
+  // ctx.codeGraphBlock, the narrate stage reads it — but nothing
+  // drove the leg between them. A change that rebuilds ctx inside
+  // dispatch would drop the block from every expert prompt while
+  // both ends stayed green.
+  //
+  // This runs the real code-graph stage, then the real dispatch
+  // stage with an expert override that captures the ctx each
+  // expert is handed, and asserts the block survives the trip.
+  const symbols = {
+    ...GIT_SYMBOLS,
+    affected: { changedFiles: ["src/lib/git.ts"], affectedTests: ["src/lib/git.test.ts"] },
+  };
+  const deps = codeGraphDeps({ symbols });
+  deps.execFile = async (cmd, args) => {
+    if (cmd === "git") return { stdout: "src/lib/git.ts\n", exitCode: 0 };
+    const rest = args[0] === "-p" ? args.slice(2) : args;
+    if (rest[0] === "sync") return { stdout: "", exitCode: 0 };
+    if (rest[0] === "status") {
+      return { stdout: JSON.stringify({ initialized: true, fileCount: 495 }), exitCode: 0 };
+    }
+    const payload = rest[0] === "affected" ? symbols.affected : symbols[rest[0] + ":" + rest[1]];
+    return payload
+      ? { stdout: JSON.stringify(payload), exitCode: 0 }
+      : { stdout: JSON.stringify({ targets: [] }), exitCode: 0 };
+  };
+
+  const ctx = {
+    ...fakeCtx,
+    paths: { repoDir: "/work/repo" },
+    diffRange: "main...abc",
+    featureFlags: { code_graph: true },
+  };
+  const state = { passed: [], sub: {}, _subWorkflowOf: "sniff", openrouterApiKey: "fake" };
+
+  await REVIEW_SUB_STAGES.find((s) => s.id === "code-graph").run(ctx, deps, {}, state);
+  assert.ok(ctx.codeGraphBlock, "precondition: the stage set the block");
+
+  // Dispatch, with an expert override that records the ctx it saw.
+  const expertCtxs = [];
+  await REVIEW_SUB_STAGES.find((s) => s.id === "dispatch").run(
+    ctx,
+    deps,
+    {
+      pickExperts: () => ["correctness"],
+      runExperts: async (_names, expertCtx) => {
+        expertCtxs.push(expertCtx);
+        return { findings: [] };
+      },
+    },
+    state,
+  );
+
+  assert.ok(expertCtxs.length > 0, "expected at least one expert to run");
+  for (const expertCtx of expertCtxs) {
+    assert.equal(
+      expertCtx.codeGraphBlock,
+      ctx.codeGraphBlock,
+      "the briefing must survive dispatch unchanged",
+    );
+  }
+});
+
+test("the fetch stage turns the graph off when the flag is off (F3)", async () => {
+  // The chain test hard-codes the flag on, so only the index-probe
+  // half of the assignment was under test. A drift that dropped
+  // `isEnabled` from the fetch stage would leave every test green
+  // while the graph tool and its affected-tests block turned on for
+  // a tenant outside the rollout.
+  const runFetch = async (featureFlags, indexPresent) => {
+    const deps = recordingDeps();
+    deps.fs = {
+      readFile: async () => "fake",
+      stat: async () => {
+        if (!indexPresent) throw new Error("ENOENT");
+        return { size: 4096, mtimeMs: 0 };
+      },
+    };
+    deps.execFile = async () => ({ stdout: "", exitCode: 0 });
+    await STAGES.find((s) => s.id === "fetch").run(
+      { ...fakeCtx, paths: { repoDir: "/work/repo" }, diffRange: "main...abc", featureFlags },
+      deps,
+      {},
+      { passed: [], sub: {}, installationToken: "ghs_x" },
+    );
+    return deps;
+  };
+
+  // Flag on + index -> on. Flag OFF + index -> off (the half that
+  // was uncovered). Flag on + no index -> off.
+  assert.equal((await runFetch({ code_graph: true }, true)).codeGraphAvailable, true);
+  assert.equal((await runFetch({ code_graph: false }, true)).codeGraphAvailable, false);
+  assert.equal((await runFetch({ code_graph: true }, false)).codeGraphAvailable, false);
+  assert.equal((await runFetch({}, true)).codeGraphAvailable, false);
+});
+
 test("the narrate stage renders the graph's affected tests (F2)", async () => {
   // F2: the code-graph stage and the narrate stage are one chain
   // and nothing drove them together. Each was pinned with
