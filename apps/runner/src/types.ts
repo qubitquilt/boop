@@ -159,6 +159,18 @@ export type Ctx = {
   // base so every re-review starts from the same analysis
   // instead of re-deriving intent from scratch.
   prNarrativeBlock?: string;
+  // BOOP-359: pre-rendered code-graph briefing (counts and
+  // paths for the changed symbols' callers / callees / blast
+  // radius). Set by the code-graph sub-stage when the tenant
+  // has the flag on AND the repo has an index. Read by the
+  // experts and the narrator.
+  //
+  // Capped hard and deliberately rendered as counts and paths
+  // rather than source: this block is prepended to three expert
+  // prompts plus the narrator's, so its token cost is multiplied
+  // by the dispatch width. The graph says *where to look*;
+  // read_file and the `code_graph` tool fetch the code.
+  codeGraphBlock?: string;
   // Coverage gaps the walkthrough surfaced (rtk disabled,
   // file too large, language unknown). The prompt
   // builder passes them to the narrator so the TL;DR
@@ -211,6 +223,12 @@ export type Ctx = {
   // onboarded).
   tenantRepo?: string | null;
   repoMountPath?: string | null;
+  // BOOP-287 D1: feature flags the receiver resolved for this
+  // tenant at Job-submit time (BOOP_FEATURE_FLAGS_JSON, parsed
+  // once in loadConfig). Absent in tests and in the local flow —
+  // every flag then reads as disabled, which is the safe
+  // default for optional behavior.
+  featureFlags?: import("./lib/flags.ts").FeatureFlags;
   // BOOP-273d: per-tenant config docs delivered by the
   // receiver as inline Job env vars (BOOP_PERSONA_JSON,
   // BOOP_MODELS_JSON, BOOP_DEFAULT_SKILL_SET_JSON,
@@ -250,6 +268,24 @@ export type Deps = {
   fs: FsLike;
   execFile: ExecFileLike;
   spawnFn?: SpawnFn;
+
+  // BOOP-360: whether this repo has a code-graph index AND the
+  // tenant is in the rollout. Resolved once in the fetch stage
+  // (right after checkout — only the runner knows if this repo
+  // was onboarded after BOOP-358) and read by buildAgentTools to
+  // decide whether to register the `code_graph` tool.
+  //
+  // A plain boolean rather than a probe because buildAgentTools is
+  // sync. Undefined means off, which is the safe default for
+  // every caller that has not gone through the fetch stage.
+  codeGraphAvailable?: boolean;
+
+  // BOOP-362: the tenant's resolved feature flags, mirrored onto
+  // deps so the prompt builder can describe `git_log` under its
+  // own `code_history` flag. Same source as ctx.featureFlags
+  // (BOOP_FEATURE_FLAGS_JSON); deps is the surface the tool and
+  // prompt layers already read.
+  featureFlags?: import("./lib/flags.ts").FeatureFlags;
 
   // GitHub / Octokit
   jwt: JwtLike;
@@ -442,6 +478,25 @@ export type State = {
     authoredAgainstSha: string;
     classification?: Classification;
   };
+
+  // BOOP-359: the code-graph briefing before it is rendered
+  // into a prompt block. Present only when the run had a usable
+  // index; absent for every repo onboarded before BOOP-358,
+  // which is the common case and must stay silent.
+  codeGraphBriefing?: {
+    /** Rendered, size-capped prompt block (counts + paths). */
+    text: string;
+    /** Symbols the briefing resolved, for the artifact log. */
+    symbolCount: number;
+    /** Files the briefing could not resolve. Diagnostic only. */
+    unresolved: number;
+  };
+
+  // BOOP-361: test files the code graph says this PR reaches,
+  // computed from the diff's own file list. Populated by the
+  // code-graph sub-stage, consumed by the narrate stage when
+  // rendering `<available-tests>`. Absent when there is no index.
+  affectedTests?: string[];
 
   // Classification
   classification?: Classification;

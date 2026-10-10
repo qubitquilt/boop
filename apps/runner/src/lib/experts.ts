@@ -284,7 +284,7 @@ export const EXPERT_POOL: Record<string, ExpertFn> = Object.fromEntries(
   SKILL_NAMES.map((name) => [name, ((ctx: Ctx, deps: Deps, shared?: ExpertShared) => defaultExpert(name, ctx, deps, shared)) as ExpertFn]),
 );
 
-function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: string): string {
+export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: string): string {
   const toolsOn = toolsAvailable(ctx, deps);
   return [
     "# Task",
@@ -301,6 +301,13 @@ function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: string): s
           ctx.prNarrativeBlock,
           "",
         ]
+      : []),
+    // BOOP-359: structural context for the changed symbols.
+    // Counts and paths only — no source — because this block is
+    // prepended to EVERY expert prompt. Use read_file (or the
+    // code_graph tool) to read anything named here.
+    ...(ctx.codeGraphBlock
+      ? [ctx.codeGraphBlock, ""]
       : []),
     "# Brief (facet handoff)",
     "",

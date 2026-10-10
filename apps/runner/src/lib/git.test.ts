@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import { createCleanupRegistry, cloneRepo } from "./git.ts";
+import { createCleanupRegistry, cloneRepo, REVIEW_CLONE_DEPTH } from "./git.ts";
 
 const PATHS = {
   repoDir: "/work/repo",
@@ -247,6 +247,33 @@ test("cloneRepo registers netrc + gitconfig + repoDir cleanup hooks", async () =
   // called explicitly at the top, not via the cleanup registry.
   assert.equal(unlinkCalls.length, 2);
   assert.deepEqual(unlinkCalls.map((c) => c[0]).sort(), [PATHS.gitconfig, PATHS.netrc]);
+});
+
+test("cloneRepo clones at REVIEW_CLONE_DEPTH and matches the fetch depth (BOOP-362)", async () => {
+  // The depth was 50, which is enough to diff but not enough to
+  // answer "why is this here". REVIEW_CLONE_DEPTH carries the
+  // measurements behind the value.
+  assert.equal(REVIEW_CLONE_DEPTH, 200);
+
+  const deps = makeDeps();
+  const ctx = makeCtx();
+  await cloneRepo(ctx.installationToken, ctx, deps);
+  const cloneArgs = deps.execFile.calls[0][1];
+  const depthIdx = cloneArgs.indexOf("--depth");
+  assert.ok(depthIdx > 0, "clone must pass --depth");
+  assert.equal(cloneArgs[depthIdx + 1], String(REVIEW_CLONE_DEPTH));
+
+  // The follow-up fetch must not be shallower than the clone, or
+  // the two would fight and `git log` would still hit the window
+  // edge. Both are 200 today; this asserts they agree.
+  const fetchArgs = deps.execFile.calls[2][1];
+  const fetchDepthIdx = fetchArgs.indexOf("--depth");
+  assert.ok(fetchDepthIdx > 0, "fetch must pass --depth");
+  assert.equal(
+    Number(fetchArgs[fetchDepthIdx + 1]),
+    REVIEW_CLONE_DEPTH,
+    "fetch depth must match the clone depth",
+  );
 });
 
 test("cloneRepo rejects unsafe refnames in ctx (defense in depth)", async () => {

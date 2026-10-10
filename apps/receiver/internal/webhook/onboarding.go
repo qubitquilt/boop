@@ -170,6 +170,14 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 // The volumeMount mounts the PVC at /work — the same path
 // the review Job uses, so the runner's working-tree code
 // paths do not branch between init and review modes.
+//
+// BOOP-358: "same path" now also means the same thing on the
+// PVC. The mount carries SubPath tenantRepoSubPath(...), so
+// /work in this pod and /work in a review pod resolve to the
+// same directory (<pvc>/<tenant>/<owner>-<name>). Without the
+// SubPath the init Job wrote its clone to <pvc>/repo — a path
+// no review Job mounts — and every review silently re-cloned.
+// See the comment on the mount below.
 func buildInitJobForTenantRepo(
 	names tenantRepoResourceNames,
 	tenantID, owner, name, defaultBranch, dashboardURL, dashboardToken, image string,
@@ -293,8 +301,34 @@ func buildInitJobForTenantRepo(
 							},
 							VolumeMounts: []corev1.VolumeMount{
 								{
-									Name:      "tenant-repo",
-									MountPath: "/work",
+									Name:      tenantRepoVolume,
+									MountPath: workMountPath,
+									// BOOP-358: scope the mount to the
+									// same on-PVC subdirectory the review
+									// Job mounts (tenantRepoSubPath).
+									//
+									// This mount used to cover the whole PVC
+									// with no SubPath, so the init Job's
+									// clone landed at <pvc>/repo while every
+									// review Job read
+									// <pvc>/<tenant>/<owner>-<name>/repo.
+									// The two never met: the review path's
+									// `git rev-parse --git-dir` empty-PVC
+									// probe therefore failed on EVERY
+									// review and fell back to a full clone,
+									// so the init Job's clone and its full
+									// LFS pull were written to a tree no
+									// review ever read.
+									//
+									// The comment above this function
+									// claimed /work was "the same path the
+									// review Job uses" — true of the mount
+									// path, false of what it resolves to on
+									// the PVC. The fix is one SubPath, and
+									// it is also what makes the BOOP-358
+									// code graph (written to .codegraph/
+									// inside the repo) visible to reviews.
+									SubPath: tenantRepoSubPath(tenantID, owner, name),
 								},
 								{Name: tmpVolume, MountPath: tmpMountPath},
 							},
@@ -302,7 +336,7 @@ func buildInitJobForTenantRepo(
 					},
 					Volumes: []corev1.Volume{
 						{
-							Name: "tenant-repo",
+							Name: tenantRepoVolume,
 							VolumeSource: corev1.VolumeSource{
 								PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
 									ClaimName: names.PVCName,

@@ -30,10 +30,54 @@
 # unpack into /opt, symlink from /opt/toolchains/bin so PATH
 # resolution is symmetric across languages).
 
+# BOOP-357: codegraph stage. CodeGraph (colbymchenry/codegraph, MIT)
+# pre-indexes a repo into a SQLite graph of symbols, call edges and
+# dependencies. BOOP-358/338/339/340 all assume `codegraph` is on
+# PATH; this stage is the only thing that puts it there. Same
+# download-and-verify pattern as the rtk stage: per-arch asset,
+# per-arch sha256 ARG, a case selector that exits 1 on an unknown
+# arch, `sha256sum -c`, unpack, `--version` smoke. Both arches are
+# wired (unlike the BOOP-203 toolchains, which are arm64-only)
+# because the release publishes both and adding amd64 is then one
+# ARG rather than a stage rewrite.
+#
+# Two things about the tarball drive the layout below:
+#
+#   1. It is NOT a single binary. Each asset unpacks to a bundle
+#      of `bin/codegraph` (a short /bin/sh launcher), `node` (a
+#      full Node v24 runtime, 121 MB) and `lib/` (168 MB). The
+#      launcher resolves `$(dirname $0)/..` and execs
+#      `$DIR/node $DIR/lib/dist/bin/codegraph.js`, so all three
+#      must land as siblings at a fixed prefix. Copying just the
+#      launcher to /usr/local/bin would look for /usr/local/node
+#      and fail at the first call. Hence /opt/codegraph plus a
+#      symlink on PATH, not a copy.
+#   2. We keep the bundled Node v24 rather than pointing the
+#      launcher at the runtime image's own Node 22. The bundle
+#      reaches for `node:sqlite`, which is unflagged on 24 and
+#      still behind --experimental-sqlite on 22; swapping it would
+#      be a one-line change that breaks every query. Trimming the
+#      bundle (the .map/.d.ts are ~9 MB, the viewer ~2.5 MB) is a
+#      possible follow-up, but the win is small against 283 MB
+#      and the risk of dropping a file the CLI lazily requires is
+#      not. Ship it intact; revisit if the size becomes a problem.
+#
+# sha256 pins below are the release-published digests for v1.6.2
+# (2026-10-03), taken from the GitHub release asset digests and
+# cross-checked against the SHA256SUMS asset. Both bundles carry
+# signed SLSA v1.0 L2 build attestations, so the pin is
+# independently checkable:
+#
+#   gh attestation verify codegraph-linux-arm64.tar.gz \
+#     -R colbymchenry/codegraph
+
 ARG TARGETARCH=arm64
 ARG RTK_VERSION=0.44.2
 ARG RTK_SHA256_ARM64=5cd3f7fa2697faf9e5b77a10ce4e699006e02d4752d792f06550697eb4b8e8a9
 ARG RTK_SHA256_AMD64=d94cc2a3e57fa534892b5235a726e7eeb7523f205a5f8f48f853bfcae7be7e33
+ARG CODEGRAPH_VERSION=1.6.2
+ARG CODEGRAPH_SHA256_ARM64=c8c6be292be21d00dea26bad8b28d434731cf612fb8cc475dc10f5b3038b5b64
+ARG CODEGRAPH_SHA256_AMD64=ef0af416092128fb1ccc723786000b7edf4a6971fe604acd08bf966e4f37b828
 ARG BUN_VERSION=1.3.14
 # BOOP-203: toolchain versions + sha256 pins. Same shape as the
 # RTK_VERSION pins above: per-arch digest, pinned URL, sha256 -c
@@ -97,6 +141,40 @@ RUN set -eux; \
     chmod 0755 /out/rtk; \
     /out/rtk --version; \
     rm -f /tmp/rtk.tar.gz
+
+# Stage 1b: BOOP-357. Download + verify the CodeGraph bundle.
+# The unpack keeps the bundle's internal shape intact (bin/,
+# node, lib/ as siblings) because the launcher resolves its own
+# directory at runtime — see the header comment above for why it
+# must not be flattened.
+FROM ubuntu:24.04 AS codegraph
+ARG TARGETARCH
+ARG CODEGRAPH_VERSION
+ARG CODEGRAPH_SHA256_ARM64
+ARG CODEGRAPH_SHA256_AMD64
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+        curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    case "${TARGETARCH:-arm64}" in \
+      arm64) CG_ASSET="codegraph-linux-arm64.tar.gz" \
+             CG_SHA="$CODEGRAPH_SHA256_ARM64" ;; \
+      amd64) CG_ASSET="codegraph-linux-x64.tar.gz" \
+             CG_SHA="$CODEGRAPH_SHA256_AMD64" ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/colbymchenry/codegraph/releases/download/v${CODEGRAPH_VERSION}/${CG_ASSET}" \
+         -o /tmp/codegraph.tar.gz; \
+    echo "${CG_SHA}  /tmp/codegraph.tar.gz" | sha256sum -c -; \
+    mkdir -p /out; \
+    tar -xzf /tmp/codegraph.tar.gz -C /out --strip-components=1; \
+    chmod 0755 /out/bin/codegraph /out/node; \
+    # Smoke check: a truncated archive that still hashes wrong, or
+    # a bundle whose launcher cannot find its own node, fails the
+    # build here rather than on the first tenant review.
+    /out/bin/codegraph --version; \
+    rm -f /tmp/codegraph.tar.gz
 
 # Stage 2: install Node 22 from the official nodejs.org tarball.
 # Replaces the NodeSource curl-pipe-bash + gnupg path. The tarball
@@ -415,6 +493,12 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node  /opt/node /opt/node
 COPY --from=rtk   /out/rtk  /usr/local/bin/rtk
+# BOOP-357: the CodeGraph bundle keeps its internal shape at a
+# fixed prefix; the symlink below is what puts `codegraph` on
+# PATH. The launcher resolves symlinks before computing its own
+# directory, so it still finds /opt/codegraph/node through the
+# link.
+COPY --from=codegraph /out /opt/codegraph
 COPY --from=build /app      /app
 COPY --from=build --chown=ubuntu:ubuntu /home/runner/.config/rtk /home/runner/.config/rtk
 COPY --from=build --chown=ubuntu:ubuntu /home/runner/.local/share/rtk /home/runner/.local/share/rtk
@@ -428,8 +512,12 @@ COPY --from=toolchains /opt/toolchains /opt/toolchains
 # the rtk tee target). The trust store + rtk config dirs are
 # already chowned via the COPY --chown above.
 RUN mkdir -p /home/runner/.config/runner /work/rtk-tee /work \
- && chown -R ubuntu:ubuntu /home/runner /work /opt/toolchains \
+ && chown -R ubuntu:ubuntu /home/runner /work /opt/toolchains /opt/codegraph \
  && chmod 0755 /home/runner /home/runner/.config /home/runner/.config/runner
+# BOOP-357: `codegraph` on PATH. A symlink rather than a copy
+# because the launcher recomputes its bundle root from its own
+# location — copying the file alone would break it.
+RUN ln -sf /opt/codegraph/bin/codegraph /usr/local/bin/codegraph
 
 ENV HOME=/home/runner \
     NODE_ENV=production \
@@ -465,7 +553,32 @@ ENV HOME=/home/runner \
     # inside the workdir so a failed rtk call's recovery hint
     # stays in the same namespace the pod owns.
     RTK_TELEMETRY_DISABLED=1 \
-    RTK_TEE_DIR=/work/rtk-tee
+    RTK_TEE_DIR=/work/rtk-tee \
+    # BOOP-357: CodeGraph telemetry is ON BY DEFAULT (verified:
+    # `codegraph telemetry` reports "enabled (default)"). It
+    # aggregates tool/command/language counts and never code,
+    # paths or symbol names — but the runner's egress policy is
+    # 0.0.0.0/0:443 minus link-local, so an on-by-default
+    # phone-home is reachable from a pod holding customer source.
+    # Both documented off-switches are set here so neither the
+    # env var alone nor a future config edit can re-enable it.
+    CODEGRAPH_TELEMETRY=0 \
+    DO_NOT_TRACK=1 \
+    # BOOP-357: WAL valve. CodeGraph folds its write-ahead log
+    # back into the main db only when the -wal file exceeds a soft
+    # threshold, which by DEFAULT scales to the larger of 256 MB
+    # and a quarter of the index size (capped at 2 GB). A Solo
+    # tenant's PVC is 1 GiB (storageQuotaGi, onboarding.go), shared
+    # with the working tree, the LFS cache and .boop-cache/ — so
+    # an unbounded transient is not ours to risk. Pinning both
+    # knobs makes the peak write amplification a known constant
+    # instead of a function of repo size: 64 MB valve during
+    # indexing, 64 MB at rest (which is also the resting default).
+    # Measured: a 495-file repo indexes to a 31.5 MiB db, where
+    # the default valve would still open at 256 MB. Revisit once
+    # BOOP-358 reports real index sizes on a tenant PVC.
+    CODEGRAPH_WAL_VALVE_MB=64 \
+    CODEGRAPH_WAL_HEAL_MB=64
 
 # Run as the ubuntu default user (uid 1000) so /work and the
 # home directory are writable for the runner.
@@ -484,5 +597,14 @@ RUN /opt/toolchains/bin/python3 --version \
  && /opt/toolchains/bin/java --version \
  && /opt/toolchains/bin/cargo --version \
  && /opt/toolchains/bin/rustc --version
+# BOOP-357: the same check for codegraph. Run as `ubuntu` (the
+# runtime user) so it exercises the real PATH resolution — a
+# bundle whose node is missing, unreadable or not executable by
+# the runtime user fails here, not on a tenant's first review.
+RUN codegraph --version \
+ && test "$(echo ${CODEGRAPH_TELEMETRY})" = "0" \
+ && test "${DO_NOT_TRACK}" = "1" \
+ && test "${CODEGRAPH_WAL_VALVE_MB}" = "64" \
+ && test "${CODEGRAPH_WAL_HEAL_MB}" = "64"
 
 CMD ["node", "dist/index.js"]  
