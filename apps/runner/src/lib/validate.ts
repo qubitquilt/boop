@@ -456,35 +456,59 @@ export function applyVerdicts(
       // confirmed findings so findings.json shows WHY each one
       // survived. The fallback reason describes the validator
       // (unavailable), not the finding — never record it.
-      kept.push(
-        v?.reason && v.reason !== VALIDATOR_FALLBACK_REASON
-          ? { ...f, validatorReason: v.reason }
-          : f,
-      );
+      //
+      // BOOP-348: the verdict is the part that survives that rule. A
+      // fallback confirmation is real evidence — "unavailable" — and
+      // without it the finding looks exactly like an earned
+      // confirmation, which is the conflation this column exists to
+      // remove. A finding the validator never judged at all (`!v`)
+      // carries no verdict: "not judged" and "judged unavailable" are
+      // different facts.
+      const unavailable = v?.reason === VALIDATOR_FALLBACK_REASON;
+      kept.push({
+        ...f,
+        validatorVerdict: v ? (unavailable ? "unavailable" : "confirmed") : undefined,
+        ...(v?.reason && !unavailable ? { validatorReason: v.reason } : {}),
+      });
       continue;
     }
     if (v.verdict === "rejected") {
+      // BOOP-347: the mechanical pass and the LLM challenge pass both
+      // reject, and a retrospective needs to tell them apart — a path
+      // outside the diff is a different defect from a weak finding.
+      const mechanical = v.reason === "path not in diff";
       rejected.push({
         ...f,
-        rejected_reason: `validator: ${v.reason || "rejected by challenge pass"}`,
+        // The mechanical pass's own reason string is kept unprefixed; only
+        // an LLM rejection gets the "validator: " prefix, so the store's
+        // prefix map can tell the two apart.
+        rejected_reason: mechanical
+          ? "path not in diff"
+          : `validator: ${v.reason || "rejected by challenge pass"}`,
+        reject_stage: mechanical ? "validator.not_in_diff" : "validator.rejected",
+        validatorVerdict: "rejected",
       });
       continue;
     }
     // revised
+    const revisedUnavailable = v.reason === VALIDATOR_FALLBACK_REASON;
     if (v.severity && v.severity !== f.severity) {
       revised += 1;
       kept.push({
         ...f,
         severity: v.severity,
         body: `${stripRevisionAnnotation(f.body)}\n\n(severity revised by challenge pass: ${f.severity} → ${v.severity}${v.reason ? ` — ${v.reason}` : ""})`,
-        ...(v.reason ? { validatorReason: v.reason } : {}),
+        // Same BOOP-348 rule as the confirmed branch: a fallback revision
+        // did not happen, so the verdict says unavailable.
+        validatorVerdict: revisedUnavailable ? "unavailable" : "revised",
+        ...(v.reason && !revisedUnavailable ? { validatorReason: v.reason } : {}),
       });
     } else {
-      kept.push(
-        v.reason && v.reason !== VALIDATOR_FALLBACK_REASON
-          ? { ...f, validatorReason: v.reason }
-          : f,
-      );
+      kept.push({
+        ...f,
+        validatorVerdict: revisedUnavailable ? "unavailable" : "revised",
+        ...(v.reason && !revisedUnavailable ? { validatorReason: v.reason } : {}),
+      });
     }
   }
   return { kept, rejected, revised };

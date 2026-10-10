@@ -60,8 +60,10 @@ import {
   postLensTelemetry,
   postOrchestratorLensRows,
   postFindings,
+  postPriorFindings,
   startHeartbeat,
 } from "./lib/dashboard.ts";
+import { runRetroMode } from "./lib/retro/run.ts";
 import { createRtkAdapter } from "./lib/rtk.ts";
 import {
   createArtifactsRuntime,
@@ -215,6 +217,36 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     // Jobs. A throw on failure is the load-bearing
     // contract (K8s surfaces the failed init Job in
     // `kubectl get jobs`).
+    return {} as State;
+  }
+
+  // BOOP-352: the retrospective mode. The receiver's sampler
+  // (BOOP-350) submits a Job with BOOP_RETRO_MODE=1 that
+  // deep-dives one COMPLETED review run's artifacts for how
+  // effective the review was, and POSTs the result (BOOP-353).
+  //
+  // It shares this image for the same reason the init mode
+  // does: a toolchain bump (BOOP-203) rolls the retro path
+  // along with the review path, with no new image and no new
+  // digest to track through ArgoCD.
+  //
+  // Placed after the init branch and BEFORE the review
+  // branch's loadConfig, so an unset BOOP_RETRO_MODE leaves
+  // the review path byte-identical.
+  if (env.BOOP_RETRO_MODE === "1") {
+    const retroCtx = loadConfig(env);
+    const retroLog = makeLogger(retroLoggerCtx(env));
+    const retroCleanup = createCleanupRegistry({ errlog: retroLog.errlog });
+    // A throw on failure is load-bearing, exactly as init mode does: K8s
+    // surfaces the failed Job, and there is no runs row to update.
+    await runRetroMode({
+      ctx: retroCtx,
+      env,
+      log: retroLog.log,
+      errlog: retroLog.errlog,
+      cleanup: retroCleanup,
+      fetchImpl: overrides.fetchImpl as never,
+    });
     return {} as State;
   }
 
@@ -603,6 +635,21 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
       fetchImpl: deps.fetchImpl,
     });
   }
+  // BOOP-347: the prior-findings classification. Posted here, beside the
+  // findings batch, because it is the other half of the same question —
+  // not here because of where the sub-stage ran, which is three stages
+  // earlier and would have to be duplicated across its three exit paths.
+  //
+  // Fire-and-forget: postPriorFindings never throws, so an unreachable
+  // receiver cannot fail a review that has already been posted.
+  const priorFindings = state.priorFindings || [];
+  if (priorFindings.length > 0) {
+    await postPriorFindings(priorFindings, state.priorFindingsSummary ?? null, ctx, {
+      log: deps.log,
+      errlog: deps.errlog,
+      fetchImpl: deps.fetchImpl,
+    });
+  }
 }
 
 function buildOrchestratorLensRow(state: State): import("./types.ts").LensTelemetry | null {
@@ -660,4 +707,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.exit(1);
     }
   });
+}
+
+/**
+ * retroLoggerCtx (BOOP-352) builds a Ctx-shaped object from the reviewed
+ * run's coordinates so makeLogger can stamp `pr` and `sha` on every line.
+ *
+ * Supplying the REVIEWED PR's coordinates is not a fudge: it makes every
+ * retro log line greppable alongside the original review's lines, which is
+ * the first thing anyone will want when a retrospective surprises them.
+ * makeLogger requires all four fields (log.ts:22).
+ */
+export function retroLoggerCtx(env: NodeJS.ProcessEnv) {
+  return {
+    prOwner: env.BOOP_RETRO_OWNER || "unknown",
+    prRepo: env.BOOP_RETRO_REPO || "unknown",
+    prNumber: Number(env.BOOP_RETRO_PR || 0),
+    prHeadSha: env.BOOP_RETRO_SHA || "",
+  };
 }

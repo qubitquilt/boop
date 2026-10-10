@@ -342,6 +342,69 @@ type AdminOverrideRequest struct {
 	OverrideReason string `json:"override_reason"`
 }
 
+// AdminRetroThemesResponse defines model for AdminRetroThemesResponse.
+type AdminRetroThemesResponse struct {
+	// PopulationClaimSupported FALSE unless the read was scoped to the `baseline` stratum. A theme rollup spans strata by construction, so an unscoped read never supports a population claim.
+	PopulationClaimSupported bool            `json:"population_claim_supported"`
+	SampledRunsByStratum     *map[string]int `json:"sampled_runs_by_stratum,omitempty"`
+	Themes                   []RetroTheme    `json:"themes"`
+}
+
+// AdminRetrospective defines model for AdminRetrospective.
+type AdminRetrospective struct {
+	EndedAt           *time.Time `json:"ended_at,omitempty"`
+	Error             *string    `json:"error,omitempty"`
+	FalsePositives    int64      `json:"false_positives"`
+	FindingsTotal     int64      `json:"findings_total"`
+	Id                string     `json:"id"`
+	Model             *string    `json:"model,omitempty"`
+	ObservationsCount int64      `json:"observations_count"`
+
+	// RetroCostUsd The RETROSPECTIVE's own cost, never the reviewed run's.
+	RetroCostUsd      float64   `json:"retro_cost_usd"`
+	RetroDurationMs   *int64    `json:"retro_duration_ms,omitempty"`
+	RetroInputTokens  int64     `json:"retro_input_tokens"`
+	RetroOutputTokens int64     `json:"retro_output_tokens"`
+	ReviewedOwner     string    `json:"reviewed_owner"`
+	ReviewedPr        int64     `json:"reviewed_pr"`
+	ReviewedRepo      string    `json:"reviewed_repo"`
+	ReviewedSha       string    `json:"reviewed_sha"`
+	RunId             string    `json:"run_id"`
+	SeverityMismatch  int64     `json:"severity_mismatch"`
+	StartedAt         time.Time `json:"started_at"`
+
+	// Status One of: pending, running, succeeded, failed, skipped.
+	Status string `json:"status"`
+
+	// Stratum The sampling stratum that picked this run. One of: baseline, negative_reaction, low_feedback, prior_still_open, run_failed. ONLY `baseline` supports a population claim.
+	Stratum       string `json:"stratum"`
+	TenantId      string `json:"tenant_id"`
+	TruePositives int64  `json:"true_positives"`
+
+	// WindowSeed The deterministic sampler seed. Not a random UUID — the sampler derives it from the window, so a sampled set is reproducible forever.
+	WindowSeed string `json:"window_seed"`
+}
+
+// AdminRetrospectiveDetail defines model for AdminRetrospectiveDetail.
+type AdminRetrospectiveDetail struct {
+	Observations             []RetroObservation `json:"observations"`
+	PopulationClaimSupported bool               `json:"population_claim_supported"`
+	Retrospective            AdminRetrospective `json:"retrospective"`
+}
+
+// AdminRetrospectivesResponse defines model for AdminRetrospectivesResponse.
+type AdminRetrospectivesResponse struct {
+	// PopulationClaimSupported TRUE only for the `baseline` stratum. The other four are over-sampled relative to their population, so a reader must not make a platform-wide claim from them. This boolean is the guard, and the console page renders population numbers only when it is true.
+	PopulationClaimSupported bool                 `json:"population_claim_supported"`
+	Retrospectives           []AdminRetrospective `json:"retrospectives"`
+
+	// SampledRunsByStratum The per-stratum denominator for the window. Without it the reader has to guess what the current quota produced, and a quota change silently reinterprets every prior number.
+	SampledRunsByStratum map[string]int `json:"sampled_runs_by_stratum"`
+
+	// WindowSeed The current sampler window, so a page is attributable to a sample.
+	WindowSeed *string `json:"window_seed,omitempty"`
+}
+
 // AdminSecretRotationResponse defines model for AdminSecretRotationResponse.
 type AdminSecretRotationResponse struct {
 	Secrets []struct {
@@ -750,6 +813,50 @@ type ReportByUser struct {
 	To   *time.Time `json:"to,omitempty"`
 }
 
+// RetroObservation defines model for RetroObservation.
+type RetroObservation struct {
+	Claim     string     `json:"claim"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+
+	// Evidence Concrete pointers — an artifact filename, a findings row id, or a telemetry field with its value. Never empty: the analyzer drops an observation with no citation at the boundary rather than trusting the model.
+	Evidence        []string `json:"evidence"`
+	FindingId       *string  `json:"finding_id,omitempty"`
+	Id              *int64   `json:"id,omitempty"`
+	RetrospectiveId *string  `json:"retrospective_id,omitempty"`
+	RunId           *string  `json:"run_id,omitempty"`
+
+	// Severity One of: low, medium, high.
+	Severity string `json:"severity"`
+
+	// Signature The aggregation key. Free-form by design; BOOP-346's exit criterion is that ≤15 distinct signatures appear across a corpus, which is a rubric-tuning signal rather than a schema constraint.
+	Signature string `json:"signature"`
+
+	// Subsystem One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling.
+	Subsystem string `json:"subsystem"`
+
+	// SuggestedChange Phrased as a change to Boop. Never a change to the reviewed repo — that is the one class of output this feature excludes.
+	SuggestedChange string `json:"suggested_change"`
+}
+
+// RetroTheme defines model for RetroTheme.
+type RetroTheme struct {
+	DistinctRuns int64      `json:"distinct_runs"`
+	FirstSeenAt  *time.Time `json:"first_seen_at,omitempty"`
+	LastSeenAt   *time.Time `json:"last_seen_at,omitempty"`
+
+	// Occurrences Observation count. Differs from distinct_runs when one run flags the same signature more than once.
+	Occurrences      int64   `json:"occurrences"`
+	RunsHigh         int64   `json:"runs_high"`
+	RunsLow          int64   `json:"runs_low"`
+	RunsMedium       int64   `json:"runs_medium"`
+	SampleChangeHigh *string `json:"sample_change_high,omitempty"`
+	SampleChangeLow  *string `json:"sample_change_low,omitempty"`
+	SampleClaim      *string `json:"sample_claim,omitempty"`
+	SampleRunId      *string `json:"sample_run_id,omitempty"`
+	Signature        string  `json:"signature"`
+	Subsystem        string  `json:"subsystem"`
+}
+
 // ReviewFeedback defines model for ReviewFeedback.
 type ReviewFeedback struct {
 	Category          ReviewFeedbackCategory `json:"category"`
@@ -1150,6 +1257,31 @@ type PreviewPersonaJSONBody struct {
 	Addendum    *map[string]interface{} `json:"addendum,omitempty"`
 	DiffSummary string                  `json:"diff_summary"`
 	Walkthrough string                  `json:"walkthrough"`
+}
+
+// ListAdminRetroThemesParams defines parameters for ListAdminRetroThemes.
+type ListAdminRetroThemesParams struct {
+	// Subsystem Filter by pipeline area. One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling.
+	Subsystem      *string    `form:"subsystem,omitempty" json:"subsystem,omitempty"`
+	Since          *time.Time `form:"since,omitempty" json:"since,omitempty"`
+	MinOccurrences *int       `form:"min_occurrences,omitempty" json:"min_occurrences,omitempty"`
+	Limit          *int       `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAdminRetrospectivesParams defines parameters for ListAdminRetrospectives.
+type ListAdminRetrospectivesParams struct {
+	// Stratum Filter by sampling stratum. One of: baseline, negative_reaction, low_feedback, prior_still_open, run_failed.
+	Stratum *string `form:"stratum,omitempty" json:"stratum,omitempty"`
+
+	// Status Filter by lifecycle status. One of: pending, running, succeeded, failed, skipped.
+	Status   *string    `form:"status,omitempty" json:"status,omitempty"`
+	TenantId *string    `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+	From     *time.Time `form:"from,omitempty" json:"from,omitempty"`
+	To       *time.Time `form:"to,omitempty" json:"to,omitempty"`
+
+	// Cursor Keyset cursor — the `started_at` of the last row seen.
+	Cursor *time.Time `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *int       `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListAdminSkillsParams defines parameters for ListAdminSkills.

@@ -689,6 +689,16 @@ func main() {
 	// flags, admin management, secret-rotation status) and
 	// the model-mix aggregation, all platform-admin gated
 	// off the same two middlewares.
+	// BOOP-354: the retrospective read surface. Read-only by
+	// construction — the runner-path Job is the only producer, and
+	// a high observation is an invitation someone must act on by
+	// hand, not a conclusion the loop reaches.
+	mux.HandleFunc("GET /api/admin/retrospectives", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRetrospectivesList))))
+	mux.HandleFunc("GET /api/admin/retrospectives/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRetrospectiveGet))))
+	mux.HandleFunc("GET /api/admin/retro-themes", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRetroThemesList))))
 	mux.HandleFunc("GET /api/admin/settings/flags", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminFlagsList))))
 	mux.HandleFunc("PUT /api/admin/settings/flags/{tenantId}/{flagKey}", enforceJSONAccept(
@@ -751,6 +761,31 @@ func main() {
 	mux.HandleFunc("POST /api/runs/{id}/findings", h.RecordFindings)
 	mux.HandleFunc("GET /api/runs/{id}/findings", enforceJSONAccept(h.ListFindings))
 	mux.HandleFunc("GET /api/runs/{id}/prior-findings", enforceJSONAccept(h.PriorFindings))
+	// BOOP-347: the CLASSIFICATION of that prior set (fixed /
+	// still-open / not-verifiable), which the runner computes
+	// mechanically and previously discarded.
+	//
+	// READ THE UNDERSCORE. The two paths are one character apart and
+	// mean opposite halves of the feature:
+	//
+	//   /prior-findings   (hyphen)   READ  — the prior run's findings,
+	//                                  for the runner to classify. The
+	//                                  runner's prior_findings.ts fetches
+	//                                  exactly this.
+	//   /prior_findings   (underscore) WRITE — the classification the
+	//                                  runner computed, plus the read side
+	//                                  for retrospectives.
+	//
+	// Go's ServeMux treats them as distinct patterns, so this is a
+	// readability trap rather than a routing bug: do not "normalise" one
+	// to the other.
+	mux.HandleFunc("POST /api/runs/{id}/prior_findings", h.PriorFindingsPost)
+	mux.HandleFunc("GET /api/runs/{id}/prior_findings", enforceJSONAccept(h.PriorFindingsGet))
+	// BOOP-353: the retro Job's result. The Job is the ONLY writer of these
+	// rows — it has no `runs` row and BOOP-351 excludes it from
+	// reconciliation — so nothing else drives this lifecycle.
+	mux.HandleFunc("POST /api/runs/{id}/retrospective", h.RetroResultPost)
+	mux.HandleFunc("GET /api/runs/{id}/retrospective", enforceJSONAccept(h.RetroResultGet))
 	mux.HandleFunc("POST /api/runs/{id}/reactions", h.RecordReaction)
 	mux.HandleFunc("GET /api/runs/{id}/reactions", enforceJSONAccept(h.ReactionsForRun))
 	mux.HandleFunc("POST /api/runs/{id}/bot_findings", h.RecordBotFinding)
@@ -827,6 +862,23 @@ func main() {
 	// tighter poll without rebuilding the image.
 	stopReconciler := h.StartJobReconciler(ctx, parseDurationEnv("RECONCILER_INTERVAL", 0))
 	defer stopReconciler()
+
+	// BOOP-350: the retrospective sampler. Ships DISABLED — an unset or
+	// non-positive RETRO_SAMPLER_INTERVAL returns a no-op, so the tables
+	// (BOOP-349) and the write path (BOOP-353) sit in production with no
+	// producer until an operator opts in. BOOP-356 carries the rollout
+	// order and the monthly spend ceiling.
+	//
+	// The repo allowlist is the gate, not feature_flags: flags affect runner
+	// behavior only, never receiver routing.
+	stopSampler := h.StartRetrospectiveSampler(
+		ctx,
+		parseDurationEnv("RETRO_SAMPLER_INTERVAL", 0),
+		parseListEnv("RETRO_REPO_ALLOWLIST", webhook.DefaultRetroRepoAllowlist),
+		parseIntEnv("RETRO_MAX_PER_WINDOW", webhook.DefaultRetroMaxPerWindow),
+		parseFloatEnv("RETRO_MONTHLY_BUDGET_USD", webhook.DefaultRetroMonthlyBudgetUSD),
+	)
+	defer stopSampler()
 
 	// BOOP-290l: the Postgres smoke. BOOP_SMOKE=1 runs a
 	// tenant + run + feedback round-trip against the live
@@ -1063,6 +1115,46 @@ func parseIntEnv(name string, def int) int {
 		return def
 	}
 	return n
+}
+
+// parseFloatEnv reads a float env var. A parse error falls back to the
+// default rather than to 0: for a MONEY knob, "unset" and "zero" are very
+// different, and silently disabling the ceiling on a typo is the one failure
+// this feature cannot afford.
+func parseFloatEnv(name string, def float64) float64 {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		slog.Warn("invalid float env, using default",
+			"name", name, "value", v, "default", def, "err", err)
+		return def
+	}
+	return f
+}
+
+// parseListEnv reads a comma-separated env var into a slice, trimming
+// blanks. def is returned when the var is unset. Used for
+// RETRO_REPO_ALLOWLIST, whose default is the dogfood repo only — widening
+// the sampler's blast radius is a config change, never a code change.
+func parseListEnv(name, def string) []string {
+	v := os.Getenv(name)
+	if v == "" {
+		v = def
+	}
+	if v == "" {
+		return nil
+	}
+	parts := strings.Split(v, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func parseInt64(s string) (int64, error) {

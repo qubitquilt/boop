@@ -246,6 +246,14 @@ later tickets depend on earlier ones.
   the rename), PRs feed with per-row on-demand "Review now"
   (429/409 ack surfaces as status text + run link), and
   billing pages (285).
+- **Landed (unverified rubric):** BOOP-346 → 356 (`f426c63` …), the
+  self-improving retrospective wave. All eleven tickets are implemented,
+  typechecked and tested. **The rubric itself is unvalidated**: BOOP-346's
+  exit criterion requires measuring evidence-citation rate, scope
+  violations and per-retro cost against a real corpus, and that was not
+  run (no `OPENROUTER_API_KEY`, no `~/.boop/reviews/` bundles in the
+  implementing environment). The sampler also ships **disabled** —
+  `RETRO_SAMPLER_INTERVAL` unset. See the retrospective section below.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
   305, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327,
   328, 329, 330, 331, 332, 333, 334, 336, 337, 338, 339, 340,
@@ -402,6 +410,18 @@ BOOP-342  runner: classify via the Decisions API — drops parseClassifyReply + 
 BOOP-343  runner: validator verdicts via the Decisions API — one typed question per finding, prose reasons become probabilities
 BOOP-344  runner: typed decisions behind prose stages — narrator confidence, severity backstop, unparsed-finding catch, kill-filter borderline
 BOOP-345  runner: six new decisions (complexity→tier, bot-bump gate, secret guardrail, STE meaning drift, prior-findings credit, summary attribution), all default-off
+
+BOOP-346  runner: offline harness + rubric for the retrospective analyzer
+BOOP-347  runner+store: persist the prior-findings classification
+BOOP-348  store+runner: persist the validator's per-finding reason
+BOOP-349  store: retrospective schema (retrospectives, observations, themes)
+BOOP-350  receiver: deterministic stratified retrospective sampler
+BOOP-351  receiver: retrospective K8s Job builder
+BOOP-352  runner: BOOP_RETRO_MODE=1 entry point
+BOOP-353  store+receiver: accept retrospective results
+BOOP-354  api+receiver+web-admin+cli: retrospective admin surface
+BOOP-355  k8s: mount the retrospective rubric into the Job
+BOOP-356  receiver: retrospective rollout, spend caps, ops runbook
 BOOP-357  runners: pin + bake the CodeGraph binary (sha256, telemetry off, WAL capped)
 BOOP-358  runners: index the base ref at tenant-repo onboarding
 BOOP-359  runner: graph briefing block in expert + narrator prompts (flag-gated)
@@ -410,14 +430,88 @@ BOOP-361  runner: graph-derived affected tests feed `<available-tests>`
 BOOP-362  runner: history context via a deeper clone + `git_log` tool
 ```
 
-The 336 → 340 wave gives Boop a persistent per-repo symbol graph
+### Self-improving retrospective wave (BOOP-346 → BOOP-356)
+
+Turns the manual process behind `docs/retros/` into a
+background loop: a deterministic stratified sampler picks
+completed review runs, a Job deep-dives each one's artifacts
+for how effective the review was, and the result lands in
+Postgres. Every observation is about **the Boop platform**,
+never the reviewed repo — the retro gets no repo tools
+(`tools.ts:381`), which is the mechanism behind that rule
+rather than a prompt line.
+
+Ordering is deliberate in three places:
+
+- **346 lands first and alone.** It is the rubric, and the
+  rubric is the product. Its exit criterion — ≥80% of
+  observations carrying a concrete evidence pointer, zero
+  proposing a change to the reviewed repo, cost measured
+  and recorded — is the gate for whether the rest is worth
+  building. No migration, no Job, no sampler.
+- **347 + 348 before 349.** The prior-findings classification
+  and `validatorReason` are the two effectiveness signals
+  that exist in code and die before reaching disk. A
+  retrospective without them can judge the pipeline and not
+  the review.
+- **350 lands last and disabled.** `RETRO_SAMPLER_INTERVAL=0`
+  is a no-op, so the tables and the write path can sit in
+  production with no producer. BOOP-356 carries the rollout
+  order and the spend cap.
+
+The 60/15/10/5/10 quota is the load-bearing design choice.
+Only the `baseline` stratum supports a platform-wide claim;
+`run_failed` runs are 5% of the sample and 100% failures.
+BOOP-354 makes the admin API 400 rather than serve an
+unweighted aggregate, and `population_claim_supported` is
+true only for `baseline`.
+
+**The rubric is unvalidated.** All eleven tickets are implemented and
+tested, but BOOP-346's exit criterion — ≥80% of observations carrying a
+concrete evidence pointer, zero proposing a change to the reviewed repo,
+and cost measured and recorded — was never run, because the implementing
+environment had no `OPENROUTER_API_KEY` and no `~/.boop/reviews/` corpus.
+The harness and its `--rubric-only` exit-code gate are in place to close
+it:
+
+```sh
+bun run retro:offline --repo higharc/product --out /tmp/obs.json
+bun run retro:offline --rubric-only --out /tmp/obs.json   # exits non-zero on failure
+```
+
+Until that runs, treat BOOP-347 → 356 as built against an unvalidated
+analyzer, and do not widen the sampler allowlist past the dogfood repo.
+Two of the gate's checks are also explicitly *not* the mechanism: the
+rubric text is, and a prose-scoped observation ("describe the change
+rather than the diff") passes every mechanical check — a fact asserted by
+a test in both BOOP-346 and BOOP-356 so nobody mistakes the gate for it.
+
+**BOOP-317 should land before 347 ships.** Fix-credit
+under-counts — a line-anchored in-place fix falls outside the
+classifier's ±5 window (the b96692f run credited 0 fixed
+while the commit fixed eight). 347 starts persisting that
+signal; without 317, every retrospective over-reports "the
+author ignored Boop."
+
+The three gates this wave is built to make measurable, all
+currently invisible in the data:
+
+| Invisible today | Column after | Ticket |
+|---|---|---|
+| prior-findings fixed / still-open (local bundle only) | `prior_findings.status` | BOOP-347 |
+| "validator confirmed this" vs "validator unavailable → confirmed" | `findings.validator_verdict` | BOOP-348 |
+| kill-filter vs validator vs re-gate deaths, one free-text prefix | `findings.reject_stage` | BOOP-347 |
+
+### CodeGraph capability wave (BOOP-357 → BOOP-362)
+
+Gives Boop a persistent per-repo symbol graph
 on the tenant PVC, so reviewers can answer "who calls this?" in one
 step instead of spending the run's 25-step / 400k-token budget
 guessing file paths. CodeGraph is MIT, arm64-native (matching the
 arm64-only runner image), and indexes to SQLite. The shape is
-deliberate: **index the base ref at onboarding** (347) so the
+deliberate: **index the base ref at onboarding** (358) so the
 content a PR is reviewed against is attacker-independent, then
-**sync to the PR head** in the review Job (348) so the briefing
+**sync to the PR head** in the review Job (359) so the briefing
 reflects the change under review.
 
 Cost is not the reason for that split — it was measured, not
@@ -428,8 +522,8 @@ nodes, 22,869 edges, Go + TS + TSX) runs in **4.6 s** wall clock
 worker-pool startup) on an Apple Silicon laptop; a repeat index is
 575 ms. The graph db is 31.5 MiB. The original ticket figures —
 324 ms, 0.6 ms/file — were off by roughly 14x. The reason to
-index at onboarding is structural
-instead: the review Job is single-shot under a hard 30-minute
+index at onboarding is structural instead: the review Job is
+single-shot under a hard 30-minute
 `activeDeadlineSeconds`, and per-repo work that is identical for
 every PR until the base moves should not compete with the LLM
 calls for that budget. The review path's new cost is a `sync`.
@@ -442,16 +536,16 @@ incidental:
   liability in a single-shot Job — and the pod's NetworkPolicy
   permits egress to `0.0.0.0/0:443`. The CLI emits the same
   payload and is one `execFile`, matching `run_command` /
-  `read_file` / `git_diff` (349).
+  `read_file` / `git_diff` (360).
 - **Telemetry off in the image.** CodeGraph phones home by
   default; the runner reads customer source. Baked as
   `CODEGRAPH_TELEMETRY=0` + `DO_NOT_TRACK=1` alongside the
-  existing `RTK_TELEMETRY_DISABLED=1` (346).
+  existing `RTK_TELEMETRY_DISABLED=1` (357).
 - **Graph output is PR-controlled text.** `explore` returns
   verbatim source and docstrings — the same untrusted class as
   the diff, but arriving as *tool output*, which models weight
   more heavily than fenced prompt data. Labeled explicitly, and
-  `.codegraph/` joins the `read_file` denylist (349).
+  `.codegraph/` joins the `read_file` denylist (360).
 
 357 must land first; 358 gates 359, 360, and 361; 359 gates 360.
 Rollout for the whole wave rides the existing `code_graph`
@@ -465,6 +559,7 @@ controls its own `codegraph.json` and `.gitignore`, so it can
 `exclude` files from the graph used to review itself. That is a
 review-integrity attack (smaller blast radius), not RCE. BOOP-358's
 base-ref indexing bounds it.
+
 
 BOOP-305 covers runner LLM-call retries — classifier
 empty-text and expert-failure fallbacks; from the 2026-09-04

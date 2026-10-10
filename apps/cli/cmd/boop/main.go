@@ -169,6 +169,8 @@ func (c *cli) run(ctx context.Context) error {
 		return c.cmdStats(ctx, rest)
 	case "config":
 		return c.cmdConfig(ctx, rest)
+	case "retros":
+		return c.cmdRetros(ctx, rest)
 	case "-h", "--help", "help":
 		printUsage(c.stdout)
 		return nil
