@@ -77,6 +77,47 @@ describe("runner feature-flag keys", () => {
     "./openrouter/prompt.ts",
   ];
 
+  /**
+   * Blank out comments, preserving offsets so the walk below still
+   * sees real code at real positions.
+   *
+   * Without this, a comment that merely MENTIONS `isEnabled(` —
+   * which is likely, since the gates.ts comment block explains the
+   * pattern — becomes a fake gate and fails the bare-literal test
+   * with a message pointing at a comment. Worse, a mention with no
+   * closing paren (a prose example, a code fence) runs the paren
+   * walk off the end and silently truncates that file's scan.
+   *
+   * Strings are NOT stripped: the bare-literal check needs to see
+   * `isEnabled(flags, "code_history")`, which is the exact shape
+   * it exists to catch. A string CONTAINING `isEnabled(` would
+   * still read as a gate — no source does that today, and the
+   * count-of-four assertion in the declared-key test turns it
+   * loud rather than silent if one ever does.
+   */
+  const stripComments = (text: string): string => {
+    let out = "";
+    let i = 0;
+    const keep = (ch: string) => (ch === "\n" ? "\n" : " ");
+    while (i < text.length) {
+      const two = text.slice(i, i + 2);
+      if (two === "//") {
+        while (i < text.length && text[i] !== "\n") out += keep(text[i++]);
+        continue;
+      }
+      if (two === "/*") {
+        out += keep(text[i++]) + keep(text[i++]);
+        while (i < text.length && text.slice(i, i + 2) !== "*/") {
+          out += keep(text[i++]);
+        }
+        if (i < text.length) out += keep(text[i++]) + keep(text[i++]);
+        continue;
+      }
+      out += text[i++];
+    }
+    return out;
+  };
+
   // Every `isEnabled(` argument list in a source file, scanned
   // with a paren-aware walk rather than a character window.
   //
@@ -87,7 +128,8 @@ describe("runner feature-flag keys", () => {
   // reference, an unrelated string. That would fail CI for code
   // that has nothing to do with flags. Matching balanced parens
   // instead means a match is always genuinely inside one call.
-  const gateCalls = (text: string): string[] => {
+  const gateCalls = (raw: string): string[] => {
+    const text = stripComments(raw);
     const calls: string[] = [];
     const OPEN = "isEnabled(";
     for (let i = text.indexOf(OPEN); i !== -1; i = text.indexOf(OPEN, i + 1)) {
@@ -147,12 +189,14 @@ describe("runner feature-flag keys", () => {
     }
   });
 
-  it("the gate scanner finds the four real call sites", () => {
-    // Non-vacuity, by construction: run the scanner over a
-    // SYNTHETIC source and assert it both finds a bare gate and
-    // does not fire on a clean gate followed by an unrelated
-    // quoted flag string. A refactor that breaks the paren walk
-    // fails here rather than silently matching nothing.
+  it("the gate scanner reads synthetic call shapes correctly", () => {
+    // Non-vacuity, by construction: these are SYNTHETIC sources,
+    // not the real gate files. What they prove is that the walker
+    // behaves — that a refactor breaking it fails here rather than
+    // silently matching nothing. That the walker also reads the
+    // real sources correctly is the count-of-four assertion in the
+    // declared-key test below, which is where the real sources are
+    // scanned. Two tests, two jobs; this one is named for the body.
     const bare = 'isEnabled(flags, "code_history")';
     assert.equal(gateCalls(bare).length, 1, "scanner must find a bare gate");
     assert.equal(gateKey(gateCalls(bare)[0]!), '"code_history"');
@@ -170,6 +214,33 @@ describe("runner feature-flag keys", () => {
     // A cast with commas and parens must still yield the key.
     const cast = 'isEnabled((ctx?.featureFlags ?? {}) as Record<string, boolean>, FLAG_CODE_GRAPH)';
     assert.equal(gateKey(gateCalls(cast)[0]!), "FLAG_CODE_GRAPH");
+  });
+
+  it("the gate scanner ignores isEnabled( mentioned in a comment", () => {
+    // Comments are stripped before the walk, so prose that
+    // explains the pattern is not read as a gate. Without this a
+    // doc comment quoting `isEnabled(...)` fails the bare-literal
+    // test pointing at a comment — and a mention with no closing
+    // paren runs the walk off the end and silently truncates that
+    // file's scan.
+    const commented =
+      '// gates on isEnabled(flags, "code_history") to check the flag\n' +
+      '/* block mention: isEnabled( */\n' +
+      "isEnabled(flags, FLAG_CODE_GRAPH);\n";
+    const keys = gateCalls(commented).map(gateKey);
+    assert.equal(keys.length, 1, "only the real gate counts");
+    assert.equal(keys[0], "FLAG_CODE_GRAPH");
+  });
+
+  it("the gate scanner survives an unterminated mention without truncating", () => {
+    // A comment with `isEnabled(` and no closing paren would
+    // otherwise run the paren walk to EOF, dropping every real gate
+    // in the file after it. With comment stripping the prose is
+    // gone before the walk starts.
+    const dangling =
+      '// see isEnabled( for the pattern\n' +
+      "isEnabled(flags, FLAG_CODE_HISTORY);\n";
+    assert.equal(gateCalls(dangling).length, 1, "the real gate must survive");
   });
 
   it("every gate key in the sources is a declared constant", () => {
@@ -214,6 +285,12 @@ describe("runner feature-flag keys", () => {
         );
       }
     }
+    // The count lives HERE, not in the synthetic-snippet test above:
+    // this is the only assertion that scans the real sources, and
+    // it is what proves the walker reads them correctly. If a
+    // future cleanup reads the two as redundant and drops this,
+    // the scanner test above still passes while the walk silently
+    // stops seeing the real gates.
     assert.equal(gates, 4, "expected the four documented gate call sites");
   });
 
