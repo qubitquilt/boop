@@ -192,7 +192,23 @@ func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration
 // the integration tests can drive a single pass without
 // spawning a goroutine.
 func (h *Handler) reconcileJobsOnce(ctx context.Context) {
-	jobs, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).List(ctx, metav1.ListOptions{})
+	// BOOP-351: scope the walk to review Jobs. Every review Job already
+	// carries `app: boop` (jobbuilder.go), so this excludes the retrospective
+	// Job, which is labeled `app: boop-retrospective`.
+	//
+	// Without it, a retro Job walks four no-op writes per tick: it has no
+	// `runs` row and no boop/owner or boop/repo annotations, so
+	// SetRunFailureClass returns ErrUnknownRun, UpdateRunStatusIfRunning
+	// matches 0 rows, MarkPRReviewStatusByRun finds nothing, and
+	// releaseLeaseForJob short-circuits. All silent, all pointless, and all
+	// confusing to whoever debugs the receiver next.
+	//
+	// This is a behavior change for any OTHER non-review Job that lacks
+	// `app: boop` — but the onboarding init Job carries it, so current
+	// behavior for it is preserved.
+	jobs, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "app=boop",
+	})
 	if err != nil {
 		h.logger.Warn("reconcile list jobs", "err", err)
 		return

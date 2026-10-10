@@ -1324,6 +1324,131 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   # BOOP-287: the platform-settings surface + model mix.
+  # BOOP-354: the retrospective read surface. Read-only by construction.
+  #
+  # The rule these three ops exist to enforce: an UNWEIGHTED aggregate
+  # across all retrospectives is not a number, it is an invitation to a
+  # wrong decision. With a 60/15/10/10/5 sampling quota, `run_failed` runs
+  # are 5% of the sample and 100% failures. So `/retro-themes` refuses an
+  # unfiltered read with 400, and every list response carries
+  # `population_claim_supported`, true only for the `baseline` stratum.
+  /api/admin/retrospectives:
+    get:
+      tags: [retro, admin]
+      operationId: listAdminRetrospectives
+      summary: >-
+        One page of retrospectives, newest first. `stratum` is a filter,
+        not decoration: it is the leftmost column of the console page for
+        exactly this reason. Every response carries
+        `sampled_runs_by_stratum` so the reader can see what the current
+        quota actually produced — without it, a quota change silently
+        reinterprets every prior number.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: stratum
+          in: query
+          required: false
+          description: >-
+            Filter by sampling stratum. One of: baseline, negative_reaction,
+            low_feedback, prior_still_open, run_failed.
+          schema: { type: string }
+        - name: status
+          in: query
+          required: false
+          description: >-
+            Filter by lifecycle status. One of: pending, running, succeeded,
+            failed, skipped.
+          schema: { type: string }
+        - name: tenant_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: cursor
+          in: query
+          required: false
+          description: Keyset cursor — the `started_at` of the last row seen.
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, default: 50, maximum: 200 }
+      responses:
+        "200":
+          description: The page, plus the per-stratum denominator.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRetrospectivesResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/retrospectives/{id}:
+    get:
+      tags: [retro, admin]
+      operationId: getAdminRetrospective
+      summary: One retrospective and its observations.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The retrospective plus its observations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRetrospectiveDetail" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/retro-themes:
+    get:
+      tags: [retro, admin]
+      operationId: listAdminRetroThemes
+      summary: >-
+        The theme rollup, most frequent first. A request with NEITHER
+        `subsystem` NOR `min_occurrences` returns 400 rather than
+        everything: forcing a filter at the API is what makes the
+        unweighted read impossible to do by accident.
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: subsystem
+          in: query
+          required: false
+          description: >-
+            Filter by pipeline area. One of: kill_filter, validate, narrate,
+            experts, classify, prompts, skills, artifacts, ste_lint,
+            scheduling.
+          schema: { type: string }
+        - name: since
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: min_occurrences
+          in: query
+          required: false
+          schema: { type: integer }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, default: 50, maximum: 500 }
+      responses:
+        "200":
+          description: The rollup.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRetroThemesResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/settings/flags:
     get:
       tags: [admin]
@@ -2415,6 +2540,161 @@ components:
         flags:
           type: array
           items: { $ref: "#/components/schemas/FeatureFlag" }
+    # --- BOOP-354: retrospective read surface ---------------------------
+    AdminRetrospective:
+      type: object
+      required:
+        [id, run_id, tenant_id, stratum, window_seed, status,
+         reviewed_owner, reviewed_repo, reviewed_pr, reviewed_sha,
+         findings_total, true_positives, false_positives, severity_mismatch,
+         observations_count, retro_cost_usd, retro_input_tokens,
+         retro_output_tokens, started_at]
+      properties:
+        id: { type: string }
+        run_id: { type: string }
+        tenant_id: { type: string }
+        stratum:
+          type: string
+          description: >-
+            The sampling stratum that picked this run. One of: baseline,
+            negative_reaction, low_feedback, prior_still_open, run_failed.
+            ONLY `baseline` supports a population claim.
+        window_seed:
+          type: string
+          description: >-
+            The deterministic sampler seed. Not a random UUID — the sampler
+            derives it from the window, so a sampled set is reproducible
+            forever.
+        status:
+          type: string
+          description: "One of: pending, running, succeeded, failed, skipped."
+        error: { type: string }
+        reviewed_owner: { type: string }
+        reviewed_repo: { type: string }
+        reviewed_pr: { type: integer, format: int64 }
+        reviewed_sha: { type: string }
+        findings_total: { type: integer, format: int64 }
+        true_positives: { type: integer, format: int64 }
+        false_positives: { type: integer, format: int64 }
+        severity_mismatch: { type: integer, format: int64 }
+        observations_count: { type: integer, format: int64 }
+        retro_cost_usd:
+          type: number
+          format: double
+          description: The RETROSPECTIVE's own cost, never the reviewed run's.
+        retro_input_tokens: { type: integer, format: int64 }
+        retro_output_tokens: { type: integer, format: int64 }
+        retro_duration_ms: { type: integer, format: int64 }
+        model: { type: string }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+    RetroObservation:
+      type: object
+      required: [subsystem, signature, severity, claim, evidence, suggested_change]
+      properties:
+        id: { type: integer, format: int64 }
+        retrospective_id: { type: string }
+        run_id: { type: string }
+        subsystem:
+          type: string
+          description: >-
+            One of: kill_filter, validate, narrate, experts, classify, prompts,
+            skills, artifacts, ste_lint, scheduling.
+        signature:
+          type: string
+          description: >-
+            The aggregation key. Free-form by design; BOOP-346's exit
+            criterion is that ≤15 distinct signatures appear across a corpus,
+            which is a rubric-tuning signal rather than a schema constraint.
+        severity:
+          type: string
+          description: "One of: low, medium, high."
+        claim: { type: string }
+        evidence:
+          type: array
+          description: >-
+            Concrete pointers — an artifact filename, a findings row id, or a
+            telemetry field with its value. Never empty: the analyzer drops an
+            observation with no citation at the boundary rather than trusting
+            the model.
+          items: { type: string }
+        suggested_change:
+          type: string
+          description: >-
+            Phrased as a change to Boop. Never a change to the reviewed repo —
+            that is the one class of output this feature excludes.
+        finding_id: { type: string }
+        created_at: { type: string, format: date-time }
+    RetroTheme:
+      type: object
+      required: [signature, subsystem, occurrences, distinct_runs, runs_high, runs_medium, runs_low]
+      properties:
+        signature: { type: string }
+        subsystem: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        occurrences:
+          type: integer
+          format: int64
+          description: Observation count. Differs from distinct_runs when one run flags the same signature more than once.
+        distinct_runs: { type: integer, format: int64 }
+        runs_high: { type: integer, format: int64 }
+        runs_medium: { type: integer, format: int64 }
+        runs_low: { type: integer, format: int64 }
+        sample_change_low: { type: string }
+        sample_change_high: { type: string }
+        sample_claim: { type: string }
+        sample_run_id: { type: string }
+    AdminRetrospectivesResponse:
+      type: object
+      required: [retrospectives, sampled_runs_by_stratum, population_claim_supported]
+      properties:
+        retrospectives:
+          type: array
+          items: { $ref: "#/components/schemas/AdminRetrospective" }
+        sampled_runs_by_stratum:
+          type: object
+          description: >-
+            The per-stratum denominator for the window. Without it the reader
+            has to guess what the current quota produced, and a quota change
+            silently reinterprets every prior number.
+          additionalProperties: { type: integer }
+        population_claim_supported:
+          type: boolean
+          description: >-
+            TRUE only for the `baseline` stratum. The other four are
+            over-sampled relative to their population, so a reader must not
+            make a platform-wide claim from them. This boolean is the guard,
+            and the console page renders population numbers only when it is
+            true.
+        window_seed:
+          type: string
+          description: The current sampler window, so a page is attributable to a sample.
+    AdminRetrospectiveDetail:
+      type: object
+      required: [retrospective, observations, population_claim_supported]
+      properties:
+        retrospective: { $ref: "#/components/schemas/AdminRetrospective" }
+        observations:
+          type: array
+          items: { $ref: "#/components/schemas/RetroObservation" }
+        population_claim_supported: { type: boolean }
+    AdminRetroThemesResponse:
+      type: object
+      required: [themes, population_claim_supported]
+      properties:
+        themes:
+          type: array
+          items: { $ref: "#/components/schemas/RetroTheme" }
+        population_claim_supported:
+          type: boolean
+          description: >-
+            FALSE unless the read was scoped to the `baseline` stratum. A theme
+            rollup spans strata by construction, so an unscoped read never
+            supports a population claim.
+        sampled_runs_by_stratum:
+          type: object
+          additionalProperties: { type: integer }
     AdminFlagUpsertRequest:
       type: object
       required: [enabled]

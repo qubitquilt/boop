@@ -93,7 +93,12 @@ type TenantFinding struct {
 	Posted          bool    `json:"posted"`
 	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
 	RejectedReason  *string `json:"rejected_reason,omitempty"`
-	RecordedAt      string  `json:"recorded_at"`
+	// BOOP-348. The validator's verdict and rationale. The tab renders the
+	// verdict as a badge so a reader can see at a glance whether a finding
+	// was checked or merely passed through because the validator was down.
+	ValidatorVerdict string  `json:"validator_verdict,omitempty"`
+	ValidatorReason  *string `json:"validator_reason,omitempty"`
+	RecordedAt       string  `json:"recorded_at"`
 }
 
 // TenantFindingsResponse is the body of
@@ -134,19 +139,21 @@ func (h *Handler) TenantRunFindings(w http.ResponseWriter, r *http.Request) {
 	out := make([]TenantFinding, 0, len(rows))
 	for _, f := range rows {
 		out = append(out, TenantFinding{
-			PK:              f.PK,
-			ID:              f.ID,
-			RunID:           f.RunID,
-			Lens:            f.Lens,
-			Severity:        f.Severity,
-			Path:            f.Path,
-			Line:            f.Line,
-			Headline:        f.Headline,
-			Rationale:       f.Rationale,
-			Posted:          f.Posted,
-			PostedCommentID: f.PostedCommentID,
-			RejectedReason:  f.RejectedReason,
-			RecordedAt:      f.RecordedAt.Format(rfc3339NanoUTC),
+			PK:               f.PK,
+			ID:               f.ID,
+			RunID:            f.RunID,
+			Lens:             f.Lens,
+			Severity:         f.Severity,
+			Path:             f.Path,
+			Line:             f.Line,
+			Headline:         f.Headline,
+			Rationale:        f.Rationale,
+			Posted:           f.Posted,
+			PostedCommentID:  f.PostedCommentID,
+			RejectedReason:   f.RejectedReason,
+			ValidatorVerdict: f.ValidatorVerdict,
+			ValidatorReason:  f.ValidatorReason,
+			RecordedAt:       f.RecordedAt.Format(rfc3339NanoUTC),
 		})
 	}
 	writeJSON(w, http.StatusOK, TenantFindingsResponse{RunID: runID, Findings: out})

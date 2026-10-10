@@ -32,7 +32,7 @@
 // receiver so the dashboard's "kill filter ratio" panel
 // can compute emitted/kept per lens.
 
-import type { Finding } from "../types.ts";
+import type { Finding, RetroRejectStage } from "../types.ts";
 
 export type KillFilterResult = {
   findings: Finding[];
@@ -123,12 +123,14 @@ export function killFilter(findings: Finding[]): KillFilterResult {
       continue;
     }
     if (!f.path || !Number.isInteger(f.line)) {
-      rejected.push(tagRejected(f, "no path:line"));
+      rejected.push(tagRejected(f, "no path:line", "kill_filter.no_anchor"));
       continue;
     }
     const words = countWords(f.body || "");
     if (words < MIN_BODY_WORDS) {
-      rejected.push(tagRejected(f, `body under ${MIN_BODY_WORDS} words`));
+      rejected.push(
+        tagRejected(f, `body under ${MIN_BODY_WORDS} words`, "kill_filter.too_short"),
+      );
       continue;
     }
     accepted.push(f);
@@ -142,7 +144,15 @@ export function killFilter(findings: Finding[]): KillFilterResult {
   };
 }
 
-function tagRejected(f: Finding, reason: string): Finding {
+// tagRejected stamps both the human-readable reason and the
+// machine-readable stage (BOOP-347). The reason is what a retrospective
+// quotes; the stage is what it groups by. They are set together so the two
+// can never disagree.
+function tagRejected(
+  f: Finding,
+  reason: string,
+  stage: RetroRejectStage,
+): Finding {
   return {
     ...f,
     body: f.body || "",
@@ -151,6 +161,7 @@ function tagRejected(f: Finding, reason: string): Finding {
     // the rejected_reason column from the rejection
     // rows.
     rejected_reason: reason,
+    reject_stage: stage,
   } as Finding & { rejected_reason: string };
 }
 

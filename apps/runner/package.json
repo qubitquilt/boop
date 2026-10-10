@@ -9,6 +9,7 @@
     "dev": "bun src/index.ts",
     "local-run": "bun scripts/local-run.ts",
     "review": "bun scripts/review.ts",
+    "retro:offline": "bun scripts/retro-offline.ts",
     "gc": "bun scripts/gc.ts",
     "review-all": "bun scripts/review-all.ts",
     "typecheck": "bun x tsc --noEmit",

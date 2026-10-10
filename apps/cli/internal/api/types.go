@@ -233,3 +233,105 @@ type RerunResponse struct {
 	PriorRunID  string `json:"prior_run_id"`
 	ParentRunID string `json:"parent_run_id"`
 }
+
+// --- BOOP-354: the retrospective admin surface -------------------------
+//
+// Re-declared here rather than imported: the CLI does not import the
+// receiver module. The generated specs (internal/api/types.gen.go) carry
+// the canonical shapes; these are the hand-written mirrors the CLI renders.
+
+// RetroStratum is the sampling bucket a run was picked into. ONLY
+// "baseline" supports a population claim — the rest are over-sampled
+// relative to their population.
+type RetroStratum string
+
+const (
+	RetroStratumBaseline         RetroStratum = "baseline"
+	RetroStratumNegativeReaction RetroStratum = "negative_reaction"
+	RetroStratumLowFeedback      RetroStratum = "low_feedback"
+	RetroStratumPriorStillOpen   RetroStratum = "prior_still_open"
+	RetroStratumRunFailed        RetroStratum = "run_failed"
+)
+
+// AdminRetrospective mirrors store.Retrospective on the wire.
+type AdminRetrospective struct {
+	ID                string       `json:"id"`
+	RunID             string       `json:"run_id"`
+	TenantID          string       `json:"tenant_id"`
+	Stratum           RetroStratum `json:"stratum"`
+	WindowSeed        string       `json:"window_seed"`
+	Status            string       `json:"status"`
+	Error             string       `json:"error,omitempty"`
+	ReviewedOwner     string       `json:"reviewed_owner"`
+	ReviewedRepo      string       `json:"reviewed_repo"`
+	ReviewedPR        int64        `json:"reviewed_pr"`
+	ReviewedSHA       string       `json:"reviewed_sha"`
+	FindingsTotal     int64        `json:"findings_total"`
+	TruePositives     int64        `json:"true_positives"`
+	FalsePositives    int64        `json:"false_positives"`
+	SeverityMismatch  int64        `json:"severity_mismatch"`
+	ObservationsCount int64        `json:"observations_count"`
+	RetroCostUSD      float64      `json:"retro_cost_usd"`
+	RetroInputTokens  int64        `json:"retro_input_tokens"`
+	RetroOutputTokens int64        `json:"retro_output_tokens"`
+	RetroDurationMS   *int64       `json:"retro_duration_ms,omitempty"`
+	Model             string       `json:"model,omitempty"`
+	StartedAt         time.Time    `json:"started_at"`
+	EndedAt           *time.Time   `json:"ended_at,omitempty"`
+}
+
+// RetroObservation mirrors store.RetroObservation.
+type RetroObservation struct {
+	ID              int64    `json:"id,omitempty"`
+	RetrospectiveID string   `json:"retrospective_id,omitempty"`
+	RunID           string   `json:"run_id,omitempty"`
+	Subsystem       string   `json:"subsystem"`
+	Signature       string   `json:"signature"`
+	Severity        string   `json:"severity"`
+	Claim           string   `json:"claim"`
+	Evidence        []string `json:"evidence"`
+	SuggestedChange string   `json:"suggested_change"`
+	FindingID       string   `json:"finding_id,omitempty"`
+}
+
+// RetroTheme mirrors store.RetroTheme.
+type RetroTheme struct {
+	Signature        string    `json:"signature"`
+	Subsystem        string    `json:"subsystem"`
+	FirstSeenAt      time.Time `json:"first_seen_at"`
+	LastSeenAt       time.Time `json:"last_seen_at"`
+	Occurrences      int64     `json:"occurrences"`
+	DistinctRuns     int64     `json:"distinct_runs"`
+	RunsHigh         int64     `json:"runs_high"`
+	RunsMedium       int64     `json:"runs_medium"`
+	RunsLow          int64     `json:"runs_low"`
+	SampleChangeLow  string    `json:"sample_change_low,omitempty"`
+	SampleChangeHigh string    `json:"sample_change_high,omitempty"`
+	SampleClaim      string    `json:"sample_claim,omitempty"`
+	SampleRunID      string    `json:"sample_run_id,omitempty"`
+}
+
+// AdminRetrospectivesResponse is the body of
+// GET /api/admin/retrospectives. The two extra fields are the
+// anti-misreading guards: the denominator for the window, and
+// whether this read supports a platform-wide claim at all.
+type AdminRetrospectivesResponse struct {
+	Retrospectives           []AdminRetrospective `json:"retrospectives"`
+	SampledRunsByStratum     map[string]int       `json:"sampled_runs_by_stratum"`
+	PopulationClaimSupported bool                 `json:"population_claim_supported"`
+	WindowSeed               string               `json:"window_seed,omitempty"`
+}
+
+// AdminRetrospectiveDetail is GET /api/admin/retrospectives/{id}.
+type AdminRetrospectiveDetail struct {
+	Retrospective            AdminRetrospective `json:"retrospective"`
+	Observations             []RetroObservation `json:"observations"`
+	PopulationClaimSupported bool               `json:"population_claim_supported"`
+}
+
+// AdminRetroThemesResponse is GET /api/admin/retro-themes.
+type AdminRetroThemesResponse struct {
+	Themes                   []RetroTheme   `json:"themes"`
+	PopulationClaimSupported bool           `json:"population_claim_supported"`
+	SampledRunsByStratum     map[string]int `json:"sampled_runs_by_stratum,omitempty"`
+}

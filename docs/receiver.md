@@ -325,6 +325,10 @@ missing (main.go:202-216).
 | `BACKUP_DIR` / `BACKUP_EVERY` / `BACKUP_KEEP` | `/backups` / store default / store default | QUB-101 backup loop; empty dir disables. |
 | `RECONCILER_INTERVAL` | store default | QUB-108 Job reconciler cadence. |
 | `INGRESS_ROUTE_INTERVAL` | 30s | BOOP-240 IngressRoute controller cadence. |
+| `RETRO_SAMPLER_INTERVAL` | `0` | BOOP-350 retrospective sampler cadence. **`0`/empty/negative disables the loop entirely** — the feature's default state is off, so the tables and write path can sit in production with no producer. Floored at `1m`. |
+| `RETRO_REPO_ALLOWLIST` | `qubitquilt/boop` | BOOP-350: comma-separated `owner/name` entries the sampler may pick from. **This allowlist is the gate** — it is deliberately not a feature flag, because flags affect runner behaviour only, never receiver routing. |
+| `RETRO_MAX_PER_WINDOW` | `20` | BOOP-350: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one. |
+| `RETRO_MONTHLY_BUDGET_USD` | `5.00` | BOOP-356: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`. |
 
 ## Event handling
 

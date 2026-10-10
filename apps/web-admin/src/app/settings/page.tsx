@@ -10,6 +10,14 @@ const links = [
   { href: "/settings/feature-flags", title: "Feature flags", detail: "Per-tenant toggles; the next Job picks them up." },
   { href: "/settings/secret-rotation", title: "Secret rotation", detail: "Fingerprints + rotation status." },
   { href: "/settings/persona-preview", title: "Persona preview", detail: "A fake review under each voice (BOOP-291)." },
+  // BOOP-354. Linked from Settings for discoverability but filed under the
+  // Platform nav group: retrospectives are platform data, and the tenant
+  // console never reads them.
+  {
+    href: "/retrospectives",
+    title: "Retrospectives",
+    detail: "How effective past reviews were, by sampling stratum.",
+  },
 ];
 
 export default function SettingsPage() {

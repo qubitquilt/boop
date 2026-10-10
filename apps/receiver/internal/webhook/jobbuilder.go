@@ -215,8 +215,6 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 	ttl := int32(jobTTLSeconds)
 	backoff := int32(jobBackoffLimit)
 	deadline := int64(jobActiveDeadlineSecs)
-	trueVal := true
-	falseVal := false
 
 	// BOOP-273d: the tenant's pod-spec overrides. The image and
 	// resource docs are parsed here (not inlined as env vars) —
@@ -243,40 +241,13 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 		return nil, fmt.Errorf("mint job token: %w", err)
 	}
 
-	// Pod-level security context. runAsNonRoot + runAsUser 1000
-	// are required for the distroless-style posture: a misbehaving
-	// sub-process cannot gain uid 0 inside the pod. seccompProfile
-	// RuntimeDefault is the upstream-recommended baseline; it
-	// blocks a wide class of kernel-bound exploits without us
-	// hand-rolling a profile.
-	podSec := &corev1.PodSecurityContext{
-		RunAsUser:    ptrInt64(jobRunAsUser),
-		RunAsGroup:   ptrInt64(jobRunAsGroup),
-		RunAsNonRoot: &trueVal,
-		FSGroup:      ptrInt64(jobFSGroup),
-		SeccompProfile: &corev1.SeccompProfile{
-			Type: corev1.SeccompProfileTypeRuntimeDefault,
-		},
-	}
-
-	// Container-level security context. readOnlyRootFilesystem
-	// is the single biggest hardening knob: every writable
-	// location the runner needs becomes a mounted volume, so a
-	// code-exec bug cannot persist artefacts. capabilities.drop
-	// ["ALL"] + allowPrivilegeEscalation: false removes the
-	// entire Linux capabilities surface. The seccomp profile
-	// is repeated at the container level so policies that key
-	// off one or the other both fire.
-	contSec := &corev1.SecurityContext{
-		ReadOnlyRootFilesystem:   &trueVal,
-		AllowPrivilegeEscalation: &falseVal,
-		Capabilities: &corev1.Capabilities{
-			Drop: []corev1.Capability{"ALL"},
-		},
-		SeccompProfile: &corev1.SeccompProfile{
-			Type: corev1.SeccompProfileTypeRuntimeDefault,
-		},
-	}
+	// Pod-level and container-level security contexts are shared with the
+	// retrospective Job (BOOP-351). Extracting them means the two builders
+	// cannot drift apart on hardening — the failure mode being a retro Job
+	// that quietly runs with a weaker posture than a review Job.
+	// TestSharedSecurityContextsUnchanged pins the values.
+	podSec := podSecurityContext()
+	contSec := containerSecurityContext()
 
 	annotations := map[string]string{
 		"boop/owner":             v.Owner,
@@ -405,11 +376,25 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 								ConfigMap: &corev1.ConfigMapVolumeSource{
 									LocalObjectReference: corev1.LocalObjectReference{Name: boopRunnerConfigConfigMap},
 									Items: append([]corev1.KeyToPath{
+										// HAND-WRITTEN PREFIX. Entries here are
+										// NOT generated: gen-skill-index.ts
+										// appends boopReviewSkillItems AFTER
+										// this slice and rewrites only its own
+										// block, so it will never recreate —
+										// nor clobber — these. If you add one
+										// here, nothing regenerates it, which is
+										// exactly why they are commented as such.
+										//
 										// The runner reads its model name from OPENROUTER_MODEL
 										// (a Job env var) and calls the OpenRouter SDK
 										// in-process.
 										{Key: "skill-boop", Path: "skills/boop/SKILL.md"},
 										{Key: "skill-boop-agent-ste-polisher", Path: "skills/boop/agents/ste-polisher.md"},
+										// BOOP-355: the retrospective rubric, read
+										// by BOOP-352's retro mode. Not a dispatchable
+										// skill, so it is absent from
+										// GET /api/skills by construction.
+										{Key: "skill-boop-agent-retro", Path: "skills/boop/agents/retro.md"},
 										{Key: "skill-boop-resource-persona", Path: "skills/boop/resources/persona.md"},
 										// Review-skill catalog: generated
 										// by apps/runner/scripts/gen-skill-
@@ -977,4 +962,48 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 	// a separate API call.
 	env = append(env, tenantPVCJobEnvVarsForCap(v.DailyLimit, v.DailyUsed)...)
 	return env
+}
+
+// podSecurityContext is the pod-level security posture shared by every Job
+// the receiver builds.
+//
+// runAsNonRoot + runAsUser 1000 are required for the distroless-style
+// posture: a misbehaving sub-process cannot gain uid 0 inside the pod.
+// seccompProfile RuntimeDefault is the upstream-recommended baseline; it
+// blocks a wide class of kernel-bound exploits without us hand-rolling a
+// profile.
+func podSecurityContext() *corev1.PodSecurityContext {
+	runAsNonRoot := true
+	return &corev1.PodSecurityContext{
+		RunAsUser:    ptrInt64(jobRunAsUser),
+		RunAsGroup:   ptrInt64(jobRunAsGroup),
+		RunAsNonRoot: &runAsNonRoot,
+		FSGroup:      ptrInt64(jobFSGroup),
+		SeccompProfile: &corev1.SeccompProfile{
+			Type: corev1.SeccompProfileTypeRuntimeDefault,
+		},
+	}
+}
+
+// containerSecurityContext is the container-level posture.
+//
+// readOnlyRootFilesystem is the single biggest hardening knob: every writable
+// location the runner needs becomes a mounted volume, so a code-exec bug
+// cannot persist artefacts. capabilities.drop ["ALL"] +
+// allowPrivilegeEscalation: false removes the entire Linux capabilities
+// surface. The seccomp profile is repeated at the container level so
+// policies that key off one or the other both fire.
+func containerSecurityContext() *corev1.SecurityContext {
+	readOnly := true
+	noEscalation := false
+	return &corev1.SecurityContext{
+		ReadOnlyRootFilesystem:   &readOnly,
+		AllowPrivilegeEscalation: &noEscalation,
+		Capabilities: &corev1.Capabilities{
+			Drop: []corev1.Capability{"ALL"},
+		},
+		SeccompProfile: &corev1.SeccompProfile{
+			Type: corev1.SeccompProfileTypeRuntimeDefault,
+		},
+	}
 }

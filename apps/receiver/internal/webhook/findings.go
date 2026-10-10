@@ -44,6 +44,16 @@ type findingRequestItem struct {
 	Posted          bool    `json:"posted"`
 	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
 	RejectedReason  *string `json:"rejected_reason,omitempty"`
+	// BOOP-347. Optional on the wire: a runner predating the field sends
+	// only rejected_reason and the store derives the stage from its prefix
+	// (store.RejectStageFromReason). Absent means "the runner did not say".
+	RejectStage *string `json:"reject_stage,omitempty"`
+	// BOOP-348. Both optional: a runner predating the field sends neither,
+	// and the store then writes NULL/'' rather than a placeholder. An
+	// unrecognized validator_verdict is dropped, not coerced — see
+	// store.ValidValidatorVerdict.
+	ValidatorReason  *string `json:"validator_reason,omitempty"`
+	ValidatorVerdict string  `json:"validator_verdict,omitempty"`
 }
 
 // RecordFindings handles POST /api/runs/:id/findings.
@@ -82,17 +92,30 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "finding id is required", http.StatusBadRequest)
 			return
 		}
+		// BOOP-348: drop an unrecognized verdict here rather than letting it
+		// reach the column. A retrospective must not read a verdict the
+		// validator never returned, and one bad row should not fail the
+		// other nineteen in the batch.
+		verdict := f.ValidatorVerdict
+		if verdict != "" && !store.ValidValidatorVerdict(verdict) {
+			h.logger.Warn("record findings: dropping unknown validator_verdict",
+				"id", f.ID, "verdict", verdict)
+			verdict = ""
+		}
 		rows = append(rows, store.Finding{
-			ID:              f.ID,
-			Lens:            f.Lens,
-			Severity:        f.Severity,
-			Path:            f.Path,
-			Line:            f.Line,
-			Headline:        f.Headline,
-			Rationale:       f.Rationale,
-			Posted:          f.Posted,
-			PostedCommentID: f.PostedCommentID,
-			RejectedReason:  f.RejectedReason,
+			ID:               f.ID,
+			Lens:             f.Lens,
+			Severity:         f.Severity,
+			Path:             f.Path,
+			Line:             f.Line,
+			Headline:         f.Headline,
+			Rationale:        f.Rationale,
+			Posted:           f.Posted,
+			PostedCommentID:  f.PostedCommentID,
+			RejectedReason:   f.RejectedReason,
+			RejectStage:      f.RejectStage,
+			ValidatorReason:  f.ValidatorReason,
+			ValidatorVerdict: verdict,
 		})
 	}
 	if err := h.store.ReplaceFindings(r.Context(), id, rows); err != nil {

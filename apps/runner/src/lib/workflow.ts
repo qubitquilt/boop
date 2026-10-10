@@ -1644,9 +1644,19 @@ function mergeRePassResult(
   if (gate.rejected.length > 0) {
     const fresh = gate.rejected.filter((f) => !rejectedIds.has(f?.id));
     if (fresh.length > 0) {
+      // BOOP-347: a re-gated finding is the SAME kill filter, not a new
+      // one, so the stage keeps the kill_filter tag — but `rejected_reason`
+      // records that this death happened at the meta-review re-pass, which
+      // is what BOOP-319 fixed (the merge was re-admitting a rejected
+      // finding). The store's prefix map maps "meta-review re-gate" to
+      // repag.re_gate.
       state.rejectedFindings = [
         ...(state.rejectedFindings || []),
-        ...fresh,
+        ...fresh.map((f) => ({
+          ...f,
+          rejected_reason: `meta-review re-gate: ${f.rejected_reason || "rejected"}`,
+          reject_stage: "repag.re_gate" as const,
+        })),
       ];
     }
     deps.log("meta-review", "re-pass merge re-gated findings", {
