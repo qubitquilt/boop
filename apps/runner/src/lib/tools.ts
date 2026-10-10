@@ -55,7 +55,7 @@ import { z } from "zod";
 import { reviewRange } from "./security.ts";
 import { isSetupManifestPath } from "./setup.ts";
 import { codeGraphRelation } from "./codegraph.ts";
-import { isEnabled } from "./flags.ts";
+import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
 import type { Ctx, Deps, ExecFileLike, FsLike } from "../types.ts";
 
 export const RUN_COMMAND_TIMEOUT_MS = 60_000;
@@ -638,7 +638,7 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
     // depth is a storage cost decision and the two should be
     // tunable separately (a tenant can want one without the
     // other).
-    ...(isEnabled((ctx?.featureFlags ?? {}) as Record<string, boolean>, "code_history")
+    ...(isEnabled((ctx?.featureFlags ?? {}) as Record<string, boolean>, FLAG_CODE_HISTORY)
       ? [gitLogTool(execFile, repoDir, caps.gitLog, deps)]
       : []),
   ];

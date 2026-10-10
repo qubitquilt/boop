@@ -45,3 +45,36 @@ export function parseFeatureFlags(raw: string | undefined | null): FeatureFlags 
 export function isEnabled(flags: FeatureFlags, key: string): boolean {
   return flags[key] === true;
 }
+
+/**
+ * BOOP-359 / BOOP-360 / BOOP-362: the flag keys this runner
+ * consumes, as constants.
+ *
+ * These are a cross-app contract. The receiver resolves the
+ * tenant's `feature_flags` rows into `BOOP_FEATURE_FLAGS_JSON` at
+ * Job-submit time; an admin types the key into the settings UI;
+ * this runner compares it here. Nothing in that path shares a type
+ * — the wire is a JSON blob written by one service and read by
+ * another — so the agreement is currently four bare string
+ * literals and a ticket file.
+ *
+ * A typo in the admin UI, or drift among the literals, silently
+ * resolves the features to off: no error, no log, and every test
+ * still passes because the tests hand-feed the same literals they
+ * assert on. Exporting the keys makes the set enumerable, so
+ * `flags.test.ts` can assert the runner's spellings against one
+ * list instead of against prose.
+ *
+ * These are NOT a registry the receiver validates against — the
+ * receiver cannot import this file. The list is here so the
+ * runner's own side is pinned, and so a new flag is added in one
+ * obvious place.
+ */
+export const FLAG_CODE_GRAPH = "code_graph";
+export const FLAG_CODE_HISTORY = "code_history";
+
+/** Every key the runner reads. Add new flags here. */
+export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
+  FLAG_CODE_GRAPH,
+  FLAG_CODE_HISTORY,
+];

@@ -6,6 +6,7 @@ import {
   parseCsvList,
   parseProviderPreferences,
 } from "./config.ts";
+import { isEnabled } from "./flags.ts";
 
 const validEnv = {
   PR_OWNER: "qubitquilt",
@@ -439,6 +440,51 @@ test("loadConfig parses BOOP_OPENROUTER_MODEL_FALLBACKS into openrouterModelFall
     "minimax/minimax-m3",
     "anthropic/claude-sonnet-4.5",
   ]);
+});
+
+// BOOP-359/362: the env -> ctx.featureFlags leg.
+//
+// Everything downstream of this line is tested by hand-feeding
+// ctx.featureFlags, and `parseFeatureFlags` is tested in
+// isolation in flags.test.ts. That leaves this one link — the env
+// name, and the field it lands on — with no test at all, which is
+// the same shape as the onboarding SubPath bug: a rename here
+// resolves both flag-gated features to `{}` in production while
+// every test in the repo stays green.
+test("loadConfig parses BOOP_FEATURE_FLAGS_JSON into featureFlags", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_FEATURE_FLAGS_JSON: '{"code_graph":true,"code_history":true}',
+  });
+  assert.deepEqual(ctx.featureFlags, { code_graph: true, code_history: true });
+});
+
+test("loadConfig defaults featureFlags to an empty set when unset", () => {
+  // Absent stamp = every flag off. That is the safe default and
+  // the shape the receiver relies on for an unflagged tenant.
+  assert.deepEqual(loadConfig(validEnv).featureFlags, {});
+});
+
+test("loadConfig resolves a malformed flag stamp to an empty set, not a throw", () => {
+  // A broken stamp must never fail a review; the flag exists to
+  // gate optional behavior.
+  assert.deepEqual(
+    loadConfig({ ...validEnv, BOOP_FEATURE_FLAGS_JSON: "{not json" }).featureFlags,
+    {},
+  );
+  assert.deepEqual(
+    loadConfig({ ...validEnv, BOOP_FEATURE_FLAGS_JSON: '"a string"' }).featureFlags,
+    {},
+  );
+});
+
+test("loadConfig drops non-boolean flag values instead of coercing", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_FEATURE_FLAGS_JSON: '{"code_graph":"yes","code_history":1,"other":true}',
+  });
+  assert.deepEqual(ctx.featureFlags, { other: true });
+  assert.equal(isEnabled(ctx.featureFlags, "code_graph"), false);
 });
 
 test("loadConfig defaults openrouterProvider to null (BOOP-312)", () => {

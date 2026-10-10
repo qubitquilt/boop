@@ -67,7 +67,7 @@ import {
   codeGraphSync,
   codeGraphIndexPresent,
 } from "./codegraph.ts";
-import { isEnabled } from "./flags.ts";
+import { FLAG_CODE_GRAPH, isEnabled } from "./flags.ts";
 import {
   affectedTestsMessage,
   availableTestsMessage,
@@ -986,7 +986,7 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
   // a tenant outside the rollout even if an index exists. Absent
   // flag = absent index = the three tools from before.
   deps.codeGraphAvailable =
-    isEnabled(ctx.featureFlags ?? {}, "code_graph") &&
+    isEnabled(ctx.featureFlags ?? {}, FLAG_CODE_GRAPH) &&
     (await codeGraphIndexPresent(deps.fs, deps.paths.repoDir));
   // BOOP-362: mirror the flags onto deps so the prompt builder can
   // describe `git_log` under `code_history` without re-deriving
@@ -1239,7 +1239,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   //     index. The review proceeds without one; it must never
   //     build one (an index built mid-review races the checkout
   //     the review already did).
-  if (!isEnabled(ctx.featureFlags ?? {}, "code_graph")) {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_CODE_GRAPH)) {
     return;
   }
   const repoDir = ctx.paths?.repoDir;
