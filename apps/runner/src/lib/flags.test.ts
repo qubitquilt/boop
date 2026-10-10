@@ -77,36 +77,144 @@ describe("runner feature-flag keys", () => {
     "./openrouter/prompt.ts",
   ];
 
+  // Every `isEnabled(` argument list in a source file, scanned
+  // with a paren-aware walk rather than a character window.
+  //
+  // A window (`[\s\S]{0,160}?`) cannot express "the second
+  // argument of this call": it keeps scanning past the closing
+  // paren, so a clean gate followed by any quoted "code_graph"
+  // within 160 characters matches — a log line, a tool-name
+  // reference, an unrelated string. That would fail CI for code
+  // that has nothing to do with flags. Matching balanced parens
+  // instead means a match is always genuinely inside one call.
+  const gateCalls = (text: string): string[] => {
+    const calls: string[] = [];
+    const OPEN = "isEnabled(";
+    for (let i = text.indexOf(OPEN); i !== -1; i = text.indexOf(OPEN, i + 1)) {
+      let depth = 0;
+      let end = -1;
+      for (let j = i + OPEN.length - 1; j < text.length; j++) {
+        const ch = text[j];
+        if (ch === "(") depth++;
+        else if (ch === ")") {
+          depth--;
+          if (depth === 0) {
+            end = j;
+            break;
+          }
+        }
+      }
+      if (end === -1) break; // unbalanced from here on
+      calls.push(text.slice(i + OPEN.length, end));
+    }
+    return calls;
+  };
+
+  /** The key argument of a call: `flags, KEY` -> `KEY`. */
+  const gateKey = (args: string): string | null => {
+    // Split on top-level commas only, so a cast containing commas
+    // does not shift the argument index.
+    const parts: string[] = [];
+    let depth = 0;
+    let cur = "";
+    for (const ch of args) {
+      if (ch === "(" || ch === "[" || ch === "{") depth++;
+      else if (ch === ")" || ch === "]" || ch === "}") depth--;
+      if (ch === "," && depth === 0) {
+        parts.push(cur);
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    parts.push(cur);
+    const last = parts[parts.length - 1]?.trim() ?? "";
+    return last.length > 0 ? last : null;
+  };
+
   it("no gate compares a bare code_graph / code_history literal", () => {
     for (const path of GATE_SOURCES) {
-      const text = src(path);
-      // Anchor on `isEnabled(` and run non-greedily to the quoted
-      // key, so a type cast containing its own parentheses (as in
-      // `ctx.featureFlags as Record<string, boolean>`) does not
-      // truncate the match. `[\s\S]` crosses newlines because a
-      // call can wrap.
-      const bare = text.match(
-        /isEnabled\([\s\S]{0,160}?"(?:code_graph|code_history)"\s*\)/g,
-      );
-      assert.equal(
-        bare,
-        null,
-        `${path} gates on a bare flag literal; use FLAG_CODE_GRAPH / FLAG_CODE_HISTORY`,
-      );
+      for (const args of gateCalls(src(path))) {
+        const key = gateKey(args);
+        if (key === null) continue;
+        assert.doesNotMatch(
+          key,
+          /^["'](code_graph|code_history)["']$/,
+          `${path}: isEnabled(${args.trim()}) uses a bare flag literal; ` +
+            `use FLAG_CODE_GRAPH / FLAG_CODE_HISTORY`,
+        );
+      }
     }
   });
 
-  it("the literal scan above is not vacuous — the tool name is a real match candidate", () => {
-    // Guard against the scan silently matching nothing because the
-    // pattern is wrong rather than because the code is clean.
-    // `tools.ts` legitimately contains the STRING "code_graph" as
-    // the tool's own name; what it must not contain is that string
-    // in gate position. Assert the file still has the literal, so a
-    // future refactor that breaks the scanner is caught here.
-    assert.ok(
-      src("./tools.ts").includes('"code_graph"'),
-      "tools.ts should still name the tool; if this fails the scanner needs rechecking",
-    );
+  it("the gate scanner finds the four real call sites", () => {
+    // Non-vacuity, by construction: run the scanner over a
+    // SYNTHETIC source and assert it both finds a bare gate and
+    // does not fire on a clean gate followed by an unrelated
+    // quoted flag string. A refactor that breaks the paren walk
+    // fails here rather than silently matching nothing.
+    const bare = 'isEnabled(flags, "code_history")';
+    assert.equal(gateCalls(bare).length, 1, "scanner must find a bare gate");
+    assert.equal(gateKey(gateCalls(bare)[0]!), '"code_history"');
+
+    // The exact trap the paren-aware walk exists to avoid: a
+    // clean gate, then a quoted flag string in a LATER call.
+    const trap =
+      'isEnabled(flags, FLAG_CODE_HISTORY);\n' +
+      'deps.log("code-graph", "code_history");\n';
+    const keys = gateCalls(trap).map(gateKey);
+    assert.equal(keys.length, 1, "only the isEnabled call counts");
+    assert.equal(keys[0], "FLAG_CODE_HISTORY");
+    assert.doesNotMatch(keys[0]!, /^["']/, "must not pick up the trailing literal");
+
+    // A cast with commas and parens must still yield the key.
+    const cast = 'isEnabled((ctx?.featureFlags ?? {}) as Record<string, boolean>, FLAG_CODE_GRAPH)';
+    assert.equal(gateKey(gateCalls(cast)[0]!), "FLAG_CODE_GRAPH");
+  });
+
+  it("every gate key in the sources is a declared constant", () => {
+    // The reverse-drift check, and this one actually can fail: the
+    // keys are read out of the gate sources rather than restated
+    // here, so a gate on an undeclared key is visible. (A loop over
+    // the two constants against a list built from those same
+    // constants cannot fail, which is why the previous version of
+    // this test was dropped.)
+    // Two different namespaces meet here, and conflating them is
+    // the bug this test was rewritten to avoid:
+    //
+    //   IDENTIFIERS — what a gate site names in source:
+    //                  FLAG_CODE_GRAPH, FLAG_CODE_HISTORY
+    //   KEYS        — what those constants' VALUES are on the
+    //                  wire: "code_graph", "code_history"
+    //
+    // A gate site writes the identifier, so the source scan must
+    // compare identifiers. The `declared` check below maps each
+    // identifier to its value and confirms the value is a declared
+    // key — which is the half that actually fails on drift.
+    const IDENTIFIERS = ["FLAG_CODE_GRAPH", "FLAG_CODE_HISTORY"];
+    const IDENTIFIER_VALUE: Record<string, string> = {
+      FLAG_CODE_GRAPH: FLAG_CODE_GRAPH,
+      FLAG_CODE_HISTORY: FLAG_CODE_HISTORY,
+    };
+    const declared = new Set(RUNNER_FEATURE_FLAG_KEYS);
+    let gates = 0;
+    for (const path of GATE_SOURCES) {
+      for (const args of gateCalls(src(path))) {
+        const key = gateKey(args);
+        if (key === null) continue;
+        gates++;
+        assert.ok(
+          IDENTIFIERS.includes(key),
+          `${path}: gate on '${key}' — not FLAG_CODE_GRAPH / FLAG_CODE_HISTORY`,
+        );
+        const wireKey = IDENTIFIER_VALUE[key];
+        assert.ok(
+          declared.has(wireKey),
+          `${path}: gate on '${key}' resolves to '${wireKey}', which is not in RUNNER_FEATURE_FLAG_KEYS`,
+        );
+      }
+    }
+    assert.equal(gates, 4, "expected the four documented gate call sites");
   });
 
   it("declares both keys exactly once in the key list", () => {
@@ -121,10 +229,20 @@ describe("runner feature-flag keys", () => {
     );
   });
 
-  it("each declared key round-trips through the wire shape", () => {
-    // A key the receiver could not produce is a dead gate. This
-    // pins the JSON spellings, which is what the admin UI must
-    // type and what the receiver's rows must store.
+  it("the constants carry the wire spelling the receiver must send", () => {
+    // This is the part the round-trip test cannot reach. A key the
+    // receiver could not produce is a dead gate, and JSON.stringify
+    // / parse / isEnabled are all spelling-agnostic — they round-
+    // trip ANY string. So the round-trip test below only pins the
+    // wire SHAPE; the spellings are pinned here, against literals.
+    assert.equal(FLAG_CODE_GRAPH, "code_graph");
+    assert.equal(FLAG_CODE_HISTORY, "code_history");
+  });
+
+  it("each declared key survives the env -> flags -> isEnabled round trip", () => {
+    // Pins the wire SHAPE only: a stamp carrying this key, as the
+    // receiver emits it, resolves to an enabled gate. Spelling is
+    // the test above's job.
     for (const key of RUNNER_FEATURE_FLAG_KEYS) {
       const parsed = parseFeatureFlags(JSON.stringify({ [key]: true }));
       assert.equal(
@@ -132,15 +250,6 @@ describe("runner feature-flag keys", () => {
         true,
         `${key} does not survive the env -> flags -> isEnabled path`,
       );
-    }
-  });
-
-  it("every gate key is in the declared list", () => {
-    // Catches the reverse drift: a gate using a key nobody
-    // declared. Derived from the constants the sources import.
-    const declared = new Set(RUNNER_FEATURE_FLAG_KEYS);
-    for (const key of [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY]) {
-      assert.ok(declared.has(key), `${key} is gated on but not declared`);
     }
   });
 });
