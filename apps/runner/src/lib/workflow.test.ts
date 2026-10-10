@@ -81,7 +81,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //   - walkthrough: independent LLM call that produces
   //     a human-readable summary of the PR; every expert
   //     consumes it as shared context.
-  //   - code-graph (BOOP-338): render structural context
+  //   - code-graph (BOOP-348): render structural context
   //     (callers / callees / blast radius) for the changed
   //     symbols from the CodeGraph index. Flag-gated and a
   //     silent no-op when the repo has no index, so the
@@ -123,7 +123,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   );
 });
 
-// --- BOOP-338: code-graph sub-stage --------------------------------------
+// --- BOOP-348: code-graph sub-stage --------------------------------------
 //
 // The stage is optional by construction, which makes its
 // failure modes the interesting part: flag off, no index, and no
@@ -362,7 +362,7 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
   assert.deepEqual(state.affectedTests, ["src/index.test.ts"]);
 });
 
-test("the code-graph stage populates affectedTests from the diff (BOOP-340)", async () => {
+test("the code-graph stage populates affectedTests from the diff (BOOP-350)", async () => {
   const symbols = {
     ...GIT_SYMBOLS,
     affected: {
@@ -2022,7 +2022,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-  // QUB-96 + STE polish + BOOP-PR-META + BOOP-338: the
+  // QUB-96 + STE polish + BOOP-PR-META + BOOP-348: the
   // sub-workflow now has twelve sub-stages (pr-narrative,
   // walkthrough, code-graph, classify, dispatch, gather,
   // kill-filter, prior-findings, meta-review, narrate,

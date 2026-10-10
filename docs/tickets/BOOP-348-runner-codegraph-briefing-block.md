@@ -1,4 +1,4 @@
-# BOOP-338: runner — graph briefing block in expert + narrator prompts
+# BOOP-348: runner — graph briefing block in expert + narrator prompts
 
 ## Goal
 
@@ -24,15 +24,15 @@ them. This ticket closes that.
 
 The briefing is **mechanical**: a bounded set of CLI calls scoped
 to the changed files, no LLM call. It is the cheap half of the
-capability. The agent-driven half is BOOP-339.
+capability. The agent-driven half is BOOP-349.
 
 The cost that matters here is not indexing — measured at ~0.6
-ms/file (BOOP-337) — it is **context**. Every `explore` /
+ms/file (BOOP-347) — it is **context**. Every `explore` /
 `callers` / `callees` response is dense verbatim source, and this
 block is prepended to all three expert prompts plus the narrator's.
 That is why it is capped at ~4 KB and rendered as counts and
 paths, not source dumps: the graph's job here is to tell the model
-*where to look*, and `read_file` / BOOP-339's `code_graph` fetch
+*where to look*, and `read_file` / BOOP-349's `code_graph` fetch
 the actual code.
 
 ## Scope
@@ -47,7 +47,7 @@ the actual code.
    than inventing a second knob set.
 2. **Skip when there is no index.** No `.codegraph/` → return
    null, log once, render nothing. This is the common case for
-   every repo onboarded before BOOP-337 and must stay silent.
+   every repo onboarded before BOOP-347 and must stay silent.
 3. **New `code-graph` sub-stage**, inserted between `walkthrough`
    and `classify` in `REVIEW_SUB_STAGES`
    (`apps/runner/src/lib/workflow.ts:231-364`). Before `classify`
@@ -75,7 +75,7 @@ the actual code.
      the block is multiplied by the dispatch width (three expert
      prompts plus the narrator's), so its token cost is the
      single most important number in this ticket. The graph says
-     *where to look*; `read_file` and BOOP-339 fetch the code.
+     *where to look*; `read_file` and BOOP-349 fetch the code.
 6. **Gate on the `code_graph` feature flag** via the existing
    `isEnabled` (`lib/flags.ts:45`) against
    `BOOP_FEATURE_FLAGS_JSON`. The flag system already supports
@@ -88,8 +88,8 @@ the actual code.
 
 ## Non-goals
 
-- The `code_graph` agent tool. That is BOOP-339.
-- Feeding affected tests into `<available-tests>`. BOOP-340.
+- The `code_graph` agent tool. That is BOOP-349.
+- Feeding affected tests into `<available-tests>`. BOOP-350.
 - Any history/blame context. Separate ticket; do not fold it in.
 - Retrying or repairing a missing index from the review path.
 
@@ -173,7 +173,7 @@ wall-clock cost of the whole sub-stage is well under a second.
 
 ## Related
 
-- BOOP-336/337 (binary + index) — prerequisites.
+- BOOP-346/337 (binary + index) — prerequisites.
 - BOOP-318 (expert prior context) — the same injection pattern,
   and the same "experts re-walk settled ground" waste this
   reduces.

@@ -700,14 +700,14 @@ export function availableTestsMessage(manifest: SetupManifest): string {
 }
 
 /**
- * BOOP-340: how many affected tests the block lists. Ten is
+ * BOOP-350: how many affected tests the block lists. Ten is
  * enough to steer a test run; nobody runs fifty, and the tail is
  * increasingly marginal.
  */
 export const AFFECTED_TESTS_CAP = 10;
 
 /**
- * BOOP-340: graph-derived affected tests, appended to the
+ * BOOP-350: graph-derived affected tests, appended to the
  * manifest's `<available-tests>` block as a second, distinctly
  * labelled section.
  *
@@ -750,7 +750,7 @@ export function affectedTestsMessage(affected: string[]): string {
 // edited by a prompt-injected PR (the runner reads it once at
 // boot; subsequent reads via the LLM tool surface are blocked).
 export function isSetupManifestPath(resolved: string, repoDir: string): boolean {
-  // BOOP-339: the CodeGraph index directory is on the same
+  // BOOP-349: the CodeGraph index directory is on the same
   // denylist. `.codegraph/codegraph.db` is a SQLite file the
   // model has no business reading, and `explore`/`callers`
   // already return the useful view of it. Keeping it out of

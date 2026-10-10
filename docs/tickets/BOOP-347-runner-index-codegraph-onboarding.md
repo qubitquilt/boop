@@ -1,4 +1,4 @@
-# BOOP-337: runners — index the base ref at tenant-repo onboarding
+# BOOP-347: runners — index the base ref at tenant-repo onboarding
 
 ## Goal
 
@@ -39,7 +39,7 @@ author started from, so the graph describes the code as it
 existed before the change. That keeps the indexed content
 attacker-independent for the part of the pipeline that decides
 *what to review* — a PR cannot add a `codegraph.json` that
-excludes files from the graph its own review reads (BOOP-340
+excludes files from the graph its own review reads (BOOP-350
 covers the head-side consequences).
 
 ### The path mismatch is worse than "the index is invisible"
@@ -99,7 +99,7 @@ to this ticket.
 4. **Log index stats** (`codegraph status --json`): file count,
    symbol count, elapsed ms, and the resulting
    `.codegraph/codegraph.db` size on disk. These numbers set the
-   storage expectation for BOOP-339's rollout and are the first
+   storage expectation for BOOP-349's rollout and are the first
    real measurement of index size on a tenant PVC — currently
    unknown.
 5. **Never index on the review path.** If a review finds no
@@ -113,7 +113,7 @@ to this ticket.
 ## Non-goals
 
 - Syncing, querying, or injecting the graph into any prompt. That
-  is BOOP-338 and BOOP-339.
+  is BOOP-348 and BOOP-349.
 - Handling repos that are already `OnboardingReady`. Those keep
   working; they get a graph the next time they are re-onboarded or
   via the manual re-index path in this ticket's rollback note.
@@ -157,10 +157,10 @@ re-clones, and the init Job's full LFS pull stays unread.
 Two things follow. The db is **31.5 MiB for a 495-file repo** —
 against a 1 GiB Solo PVC that already carries the working tree,
 the LFS cache and `.boop-cache/`, so index size is a real line
-item, not a rounding error, and BOOP-336's 64 MB WAL valve is
+item, not a rounding error, and BOOP-346's 64 MB WAL valve is
 well chosen (CodeGraph's default would have opened at 256 MB for
 an index this size). And a warmed query is ~150 ms, so
-BOOP-338's multi-call briefing costs well under a second — the
+BOOP-348's multi-call briefing costs well under a second — the
 number that matters there is context, not clock.
 
 Still unknown: what this looks like on a real tenant PVC (1-4 CPU,
@@ -176,10 +176,10 @@ shared RWX) rather than fast local I/O.
 - A repo whose index step fails still reaches
   `onboarding_state = ready` and reviews successfully.
 - `codegraph status` output + db size pasted into the PR body —
-  this is the measurement BOOP-339 needs.
+  this is the measurement BOOP-349 needs.
 
 ## Related
 
-- BOOP-336 (binary pin) — prerequisite.
+- BOOP-346 (binary pin) — prerequisite.
 - BOOP-214 (tenant PVC onboarding) — the init Job this extends.
 - BOOP-215 (tenant PVC checkout) — the review-side path.

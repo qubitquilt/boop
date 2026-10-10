@@ -249,7 +249,7 @@ test("cloneRepo registers netrc + gitconfig + repoDir cleanup hooks", async () =
   assert.deepEqual(unlinkCalls.map((c) => c[0]).sort(), [PATHS.gitconfig, PATHS.netrc]);
 });
 
-test("cloneRepo clones at REVIEW_CLONE_DEPTH and matches the fetch depth (BOOP-341)", async () => {
+test("cloneRepo clones at REVIEW_CLONE_DEPTH and matches the fetch depth (BOOP-351)", async () => {
   // The depth was 50, which is enough to diff but not enough to
   // answer "why is this here". REVIEW_CLONE_DEPTH carries the
   // measurements behind the value.

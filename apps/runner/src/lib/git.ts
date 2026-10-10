@@ -106,7 +106,7 @@ export async function writeGitconfig(
 }
 
 /**
- * BOOP-341: how much history the review-path clone keeps.
+ * BOOP-351: how much history the review-path clone keeps.
  *
  * The clone was `--depth 50`, which is enough to diff and not
  * enough to answer "why is this code shaped like this". Measured
@@ -191,7 +191,7 @@ export async function cloneRepo(
     [
       "-c", "protocol.version=2",
       "clone",
-      // BOOP-341: was 50. Enough to diff, not enough to explain.
+      // BOOP-351: was 50. Enough to diff, not enough to explain.
       // See REVIEW_CLONE_DEPTH for the measurements behind 200.
       "--depth", String(REVIEW_CLONE_DEPTH),
       "--no-single-branch",

@@ -1,4 +1,4 @@
-# BOOP-339: runner — `code_graph` agent tool
+# BOOP-349: runner — `code_graph` agent tool
 
 ## Goal
 
@@ -8,7 +8,7 @@ guessing file paths and burning the step budget.
 
 ## Background
 
-BOOP-338 gives every expert the same pre-rendered briefing. That
+BOOP-348 gives every expert the same pre-rendered briefing. That
 covers the common case, but a reviewer that spots something
 interesting still needs to follow it: "this new helper shadows an
 existing one — which one?" or "where is this called from?" The
@@ -42,7 +42,7 @@ One hostile-PR surface remains and is worth naming explicitly: a
 PR controls its own `codegraph.json` and `.gitignore`, so it can
 `exclude` files from the graph used to review *itself*. That is a
 review-integrity attack, not RCE — it cannot execute anything, it
-can only shrink Boop's view of blast radius. BOOP-337's
+can only shrink Boop's view of blast radius. BOOP-347's
 index-the-base-ref choice bounds it; this ticket documents the
 residual rather than pretending it is closed.
 
@@ -51,7 +51,7 @@ residual rather than pretending it is closed.
 1. **New tool `code_graph`** in `buildAgentTools`
    (`apps/runner/src/lib/tools.ts`). zod input schema
    (`query: string`, optional `limit`), delegating to
-   `lib/codegraph.ts` from BOOP-338 — one wrapper, two callers.
+   `lib/codegraph.ts` from BOOP-348 — one wrapper, two callers.
 2. **Bound it like BOOP-311 did for the existing three.** Per-tool
    `timeoutMs` and `maxConcurrency` at the SDK layer *and* an
    execFile timeout + output cap beneath it. A graph query
@@ -67,7 +67,7 @@ residual rather than pretending it is closed.
    `deps.artifacts?.recordToolInvocation` — fire-and-forget, like
    the `run_command` hook at `tools.ts:424`.
 7. **Flag-gated** on the same `code_graph` feature flag as
-   BOOP-338. Same rollout gate, same blast radius.
+   BOOP-348. Same rollout gate, same blast radius.
 8. **Measure.** Before enabling for tenants, run the flag on a
    handful of real repos and record, against baseline: step count
    per expert, input/output tokens, and wall clock.
@@ -112,7 +112,7 @@ deps.codeGraphAvailable =
 ```
 
 Only the runner can answer this — the receiver cannot know whether
-*this* repo was onboarded after BOOP-337. `undefined` means off,
+*this* repo was onboarded after BOOP-347. `undefined` means off,
 which is the safe default for the five other `buildAgentTools`
 call sites. A repo without an index gets exactly three tools, and
 the prompt's tool list describes exactly those three, because
@@ -149,4 +149,4 @@ still read fine).
   `maxConcurrency` pattern this follows.
 - BOOP-316 (audit economy) — the same "the agent re-derives what
   it could have been told" waste class.
-- BOOP-338 — the wrapper this tool reuses.
+- BOOP-348 — the wrapper this tool reuses.

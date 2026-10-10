@@ -345,8 +345,8 @@ Out-of-stack and landable as its own chain — the CodeGraph
 capability wave (see "Future work" for the design note):
 
 ```
-BOOP-336→340 runner: CodeGraph index + briefing + tool (chain; 336 gates 337, 337 gates 338/339/340)
-BOOP-341     runner: history context via a deeper clone (independent)
+BOOP-346→350 runner: CodeGraph index + briefing + tool (chain; 346 gates 347, 347 gates 348/349/350)
+BOOP-351      runner: history context via a deeper clone (independent)
 ```
 
 ## Future work
@@ -382,12 +382,12 @@ BOOP-331  runner: route non-issue findings out of the posted stream
 BOOP-332  runner: post what the 8-inline cap hides (Also flagged section)
 BOOP-333  runner: pre-post summary lint (empty spans, orphan ids, husked prose)
 BOOP-334  receiver: live delivery smoke for mode=github
-BOOP-336  runners: pin + bake the CodeGraph binary (sha256, telemetry off, WAL capped)
-BOOP-337  runners: index the base ref at tenant-repo onboarding
-BOOP-338  runner: graph briefing block in expert + narrator prompts (flag-gated)
-BOOP-339  runner: `code_graph` agent tool (CLI wrapper, not MCP)
-BOOP-340  runner: graph-derived affected tests feed `<available-tests>`
-BOOP-341  runner: history context via a deeper clone + `git_log` tool
+BOOP-346  runners: pin + bake the CodeGraph binary (sha256, telemetry off, WAL capped)
+BOOP-347  runners: index the base ref at tenant-repo onboarding
+BOOP-348  runner: graph briefing block in expert + narrator prompts (flag-gated)
+BOOP-349  runner: `code_graph` agent tool (CLI wrapper, not MCP)
+BOOP-350  runner: graph-derived affected tests feed `<available-tests>`
+BOOP-351  runner: history context via a deeper clone + `git_log` tool
 ```
 
 The 336 → 340 wave gives Boop a persistent per-repo symbol graph
@@ -395,16 +395,20 @@ on the tenant PVC, so reviewers can answer "who calls this?" in one
 step instead of spending the run's 25-step / 400k-token budget
 guessing file paths. CodeGraph is MIT, arm64-native (matching the
 arm64-only runner image), and indexes to SQLite. The shape is
-deliberate: **index the base ref at onboarding** (337) so the
+deliberate: **index the base ref at onboarding** (347) so the
 content a PR is reviewed against is attacker-independent, then
-**sync to the PR head** in the review Job (338) so the briefing
+**sync to the PR head** in the review Job (348) so the briefing
 reflects the change under review.
 
 Cost is not the reason for that split — it was measured, not
-assumed. A full `codegraph init` on this repo (494 files, 8,202
-nodes, 24,540 edges, Go + TS + TSX) runs in **324 ms** on an
-Apple Silicon laptop; a repeat `codegraph index` is 280 ms, roughly
-0.6 ms/file. The reason to index at onboarding is structural
+assumed, and re-measured against the real v1.6.2 binary before
+merge. A full `codegraph init` on this repo (495 files, 8,497
+nodes, 22,869 edges, Go + TS + TSX) runs in **4.6 s** wall clock
+(1.2 s of that is indexing; the rest is the CLI's own Node and
+worker-pool startup) on an Apple Silicon laptop; a repeat index is
+575 ms. The graph db is 31.5 MiB. The original ticket figures —
+324 ms, 0.6 ms/file — were off by roughly 14x. The reason to
+index at onboarding is structural
 instead: the review Job is single-shot under a hard 30-minute
 `activeDeadlineSeconds`, and per-repo work that is identical for
 every PR until the base moves should not compete with the LLM
@@ -418,28 +422,28 @@ incidental:
   liability in a single-shot Job — and the pod's NetworkPolicy
   permits egress to `0.0.0.0/0:443`. The CLI emits the same
   payload and is one `execFile`, matching `run_command` /
-  `read_file` / `git_diff` (339).
+  `read_file` / `git_diff` (349).
 - **Telemetry off in the image.** CodeGraph phones home by
   default; the runner reads customer source. Baked as
   `CODEGRAPH_TELEMETRY=0` + `DO_NOT_TRACK=1` alongside the
-  existing `RTK_TELEMETRY_DISABLED=1` (336).
+  existing `RTK_TELEMETRY_DISABLED=1` (346).
 - **Graph output is PR-controlled text.** `explore` returns
   verbatim source and docstrings — the same untrusted class as
   the diff, but arriving as *tool output*, which models weight
   more heavily than fenced prompt data. Labeled explicitly, and
-  `.codegraph/` joins the `read_file` denylist (339).
+  `.codegraph/` joins the `read_file` denylist (349).
 
-336 must land first; 337 gates 338, 339, and 340; 338 gates 339.
+346 must land first; 347 gates 348, 349, and 350; 348 gates 349.
 Rollout for the whole wave rides the existing `code_graph`
 feature flag, so the shadow-mode measurements land before any
-tenant sees it. 341 is deliberately separate — history is a
+tenant sees it. 351 is deliberately separate — history is a
 clone-depth question, not a graph question, and folding it in
 would block the wave on a PVC-budget measurement.
 
 Known residual risk, documented rather than closed: a PR
 controls its own `codegraph.json` and `.gitignore`, so it can
 `exclude` files from the graph used to review itself. That is a
-review-integrity attack (smaller blast radius), not RCE. BOOP-337's
+review-integrity attack (smaller blast radius), not RCE. BOOP-347's
 base-ref indexing bounds it.
 
 BOOP-305 covers runner LLM-call retries — classifier
@@ -710,19 +714,25 @@ Tickets form seven overlapping waves:
   JSONB).
 - BOOP-292 (experts) depends on BOOP-291.
 - Terminal ticket: BOOP-292.
-- BOOP-336 → 341 is the CodeGraph capability wave, and it is
+- BOOP-346 → 351 is the CodeGraph capability wave, and it is
   **implemented and awaiting review** on
-  `feat/codegraph-context`. 336 (binary pin) gates everything; 337
-  (base-ref index at onboarding) gates 338/339/340; 338 (briefing
-  block) and 339 (agent tool) share `lib/codegraph.ts`; 340 feeds
-  `<available-tests>`; 341 (history) is independent of the wave and
-  ships under its own `code_history` flag. All of 338/339/340 sit
+  `feat/codegraph-context`. 346 (binary pin) gates everything; 347
+  (base-ref index at onboarding) gates 348/349/350; 348 (briefing
+  block) and 349 (agent tool) share `lib/codegraph.ts`; 350 feeds
+  `<available-tests>`; 351 (history) is independent of the wave and
+  ships under its own `code_history` flag. All of 348/349/350 sit
   behind the `code_graph` feature flag, so the shadow-mode
   measurements land before tenants see anything.
 
+  Renumbered from 336..341 at merge time: `main` had already
+  allocated 335..339 (receiver admin-SSO) and 341..345 (Decisions
+  API) from other branches. Same situation as `eda9332`, so this
+  open branch is the one that moved — main's numbering is landed
+  and cited from the receiver and openapi.yaml.
+
   Two findings from implementing it, both in the tickets now:
 
-  - **337 fixed a live bug, not just a missing index.** The init
+  - **347 fixed a live bug, not just a missing index.** The init
     Job mounted the PVC with no `subPath`, so it cloned to
     `<pvc>/repo` while every review Job read
     `<pvc>/<tenant>/<owner>-<name>/repo`. The review path's

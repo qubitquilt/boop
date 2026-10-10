@@ -653,7 +653,7 @@ test("git_diff rejects path-traversal escapes via resolveInsideRepo", async () =
   assert.equal(calls.length, 0);
 });
 
-// --- code_graph tool (BOOP-339) ---------------------------------------
+// --- code_graph tool (BOOP-349) ---------------------------------------
 
 /** execFile fake serving `callers` / `callees --json`. */
 function codeGraphExecFake(rel) {
@@ -685,7 +685,7 @@ const SYMBOL_REL = {
 };
 
 test("code_graph is absent unless deps.codeGraphAvailable is true", () => {
-  // A repo onboarded before BOOP-337 must see the same three tools
+  // A repo onboarded before BOOP-347 must see the same three tools
   // as before this ticket. Absent flag = off.
   const three = buildTools({ deps: { codeGraphAvailable: false } });
   assert.equal(hasTool(three, "code_graph"), false);
@@ -769,7 +769,7 @@ test("code_graph honors caps.timeoutMs and the artifact hook", async () => {
   assert.equal(findTool(tools, "code_graph").timeoutMs, 1234);
 });
 
-test("read_file denies the whole .codegraph directory (BOOP-339)", async () => {
+test("read_file denies the whole .codegraph directory (BOOP-349)", async () => {
   // The model must not read the SQLite index as text; explore /
   // callers already give it the useful view.
   for (const p of [
@@ -802,7 +802,7 @@ test("read_file still allows a path that merely starts with the same letters", a
   assert.equal(out.content, "ok");
 });
 
-// --- git_log tool (BOOP-341) -------------------------------------------
+// --- git_log tool (BOOP-351) -------------------------------------------
 
 /** Deps with the code_history flag on/off. */
 function historyTools(flags, opts = {}) {

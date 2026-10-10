@@ -1,4 +1,4 @@
-# BOOP-340: runner — graph-derived affected tests feed `<available-tests>`
+# BOOP-350: runner — graph-derived affected tests feed `<available-tests>`
 
 ## Goal
 
@@ -16,11 +16,11 @@ CodeGraph traces import dependencies transitively to answer
 "which test files does this change touch":
 `git diff --name-only | codegraph affected --stdin`. That is a
 mechanical, zero-LLM-cost query against a graph the runner
-already has from BOOP-337.
+already has from BOOP-347.
 
 This is the cheapest high-value item in the wave: the query
 already exists, and the consumer block already exists. It is
-separate from BOOP-338 because it feeds a different consumer (the
+separate from BOOP-348 because it feeds a different consumer (the
 narrator's test guidance) with a different provenance (the head
 side of the diff, so it must reflect what the PR changed, not
 what the base looked like).
@@ -49,7 +49,7 @@ rather than defending against.
 4. Fall back silently when there is no index, when `affected`
    returns nothing, or when it errors. The block must be
    byte-identical to today in every one of those cases.
-5. Reuse the BOOP-338 wrapper and the same feature flag.
+5. Reuse the BOOP-348 wrapper and the same feature flag.
 
 ## Non-goals
 
@@ -115,4 +115,4 @@ have surfaced first.
 
 - BOOP-202 (setup manifest) — the `<available-tests>` block this
   extends.
-- BOOP-337/338 — the index and the wrapper.
+- BOOP-347/338 — the index and the wrapper.
