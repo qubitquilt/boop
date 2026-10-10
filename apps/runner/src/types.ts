@@ -122,6 +122,17 @@ export type Ctx = {
   // run continues with whatever findings survived.
   metaReviewPasses?: number;
   validateEnabled?: boolean;
+  // BOOP-341: the Decisions API (Jev) module. `decisionModel`
+  // pins the model id; unset means the built-in default.
+  //
+  // There is deliberately no `decisionsEnabled` field here. The
+  // module-wide brake (BOOP_DECISIONS_ENABLED=0) and every
+  // per-decision switch are read from `Deps.env` by
+  // `isDecisionEnabled` in lib/decisions/policy.ts, at the seam
+  // where the gate fires. A second copy on Ctx would be a brake
+  // nobody pulls, and a new decision would need a field here to
+  // stay consistent with a gate that never read it.
+  decisionModel?: string | null;
   reviewId?: string;
   // Narration augmentation: the narrate sub-stage injects the
   // walkthrough + findings so the LLM prompt can consume them
@@ -412,6 +423,25 @@ export type Deps = {
 
   // Test seam — callOpenRouter override for the SDK call
   callOpenRouter?: (prompt: string, deps: CallDeps) => Promise<CallResult>;
+
+  // BOOP-341: test seam for the Decisions API call. Production
+  // leaves this unset and the call sites resolve the real client
+  // (lib/decisions/client.ts); tests inject canned answers so no
+  // test asserts on a shape the provider invented.
+  decide?: (
+    req: Omit<
+      import("./lib/decisions/types.ts").DecisionsRequest,
+      "model"
+    >,
+    deps?: Partial<import("./lib/decisions/client.ts").CallDecisionsDeps>,
+  ) => Promise<import("./lib/decisions/types.ts").DecisionsResponse>;
+  // BOOP-341: the per-run collector for `decisions:<name>` lens
+  // rows. A stage pushes a row when it serves a decision; the
+  // workflow flushes the array with the expert lens telemetry at
+  // end of run. Optional so a stage that runs without the
+  // collector (tests, a partial deps bag) skips the push rather
+  // than failing.
+  decideLensTelemetry?: LensTelemetry[];
 
   // RTK adapter (QUB-85)
   rtk?: RtkAdapter;

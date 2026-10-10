@@ -14,14 +14,14 @@
 
 ## Audience and auth
 
-Platform admins only. SSO (OIDC) via `/auth/admin/login`; the callback
-checks the `platform_admins` table and issues `boop_admin_session`
-(distinct cookie from the tenant app so the two never collide,
-BOOP-279a). Middleware gates every route except `/login`.
+Platform admins only. Sign-in is GitHub OAuth via `/auth/admin/login`;
+the callback requires ownership of the `qubitquilt` org and issues
+`boop_admin_session` (distinct cookie from the tenant app so the two
+never collide). Middleware gates every route except `/login`.
 
-- **Non-admin SSO user:** a 403 page — "Signed in as you@corp.com.
-  This account is not a platform admin." + `Sign out`. No nav, no
-  data.
+- **Non-owner GitHub user:** a 403 page rendered by the receiver —
+  "Not a platform admin." No nav, no data. The non-admin path never
+  reaches this app.
 - The app assumes a hostile reader: everything a platform admin does
   lands in the platform audit log with their identity.
 

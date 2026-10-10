@@ -249,30 +249,23 @@ spec:
                   name: boop-secrets
                   key: BOOP_ADMIN_SESSION_JWT_SECRET
                   optional: true
-            # BOOP-279a OIDC IdP coordinates. Issuer + client id are
-            # required for the SSO flow to run (the secret may be
-            # empty for public clients). All three optional: the
-            # login route 503s until they land, everything else
-            # boots. Values live in OpenBao on the same path as the
-            # rest of boop-secrets.
-            - name: BOOP_ADMIN_OIDC_ISSUER
-              valueFrom:
-                secretKeyRef:
-                  name: boop-secrets
-                  key: BOOP_ADMIN_OIDC_ISSUER
-                  optional: true
-            - name: BOOP_ADMIN_OIDC_CLIENT_ID
-              valueFrom:
-                secretKeyRef:
-                  name: boop-secrets
-                  key: BOOP_ADMIN_OIDC_CLIENT_ID
-                  optional: true
-            - name: BOOP_ADMIN_OIDC_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: boop-secrets
-                  key: BOOP_ADMIN_OIDC_CLIENT_SECRET
-                  optional: true
+            # BOOP-337: the admin UI origin. Two things derive from
+            # it — the post-login landing (<base>/tenants) and the
+            # admin OAuth redirect_uri (<base>/auth/admin/callback).
+            # The admin console proxies /auth/* to the receiver
+            # same-origin, so the UI origin IS the callback origin
+            # GitHub has registered. Must NOT be PUBLIC_API_URL
+            # (that is the tenant origin, app.booppr.com): pointing
+            # the admin flow there sends GitHub's callback to the
+            # wrong host. The path is /auth/admin/callback, NOT the
+            # tenant flow's /auth/callback — both console origins
+            # reach this same receiver, so the path is what selects
+            # the admin handler, and the tenant one answers 400 to
+            # the admin flow's state cookie. Empty falls back to
+            # the request's own host, which is correct behind the
+            # same-origin proxy.
+            - name: BOOP_ADMIN_UI_URL
+              value: "https://admin.booppr.com"
             # BOOP-210→212: seed the homelab tenant row at boot so
             # the legacy /webhook path (the GitHub App's current
             # webhook URL) resolves a tenant by installation id
@@ -334,15 +327,20 @@ spec:
             # walk (2026-10-05 session) pinned the fix.
             - name: PUBLIC_API_URL
               value: "https://app.booppr.com"
-            # Free-signup PoC (BOOP-241 legacy onboarding): the
-            # platform App's OAuth surface stamped onto every
-            # tenant onboarded through /webhook/legacy. The
-            # client_id is not secret; the client secret is a
-            # boop-secrets key sourced from OpenBao
+            # The platform App's OAuth surface. Two consumers:
+            # the free-signup onboarding flow (BOOP-241 legacy,
+            # stamps this pair onto every tenant onboarded
+            # through /webhook/legacy) and the platform-admin
+            # sign-in flow (BOOP-337), which uses the same
+            # credentials — there is no IdP and no per-tenant
+            # admin App. The client_id is not secret; the client
+            # secret is a boop-secrets key sourced from OpenBao
             # (secret/dev-tools/boop/PLATFORM_OAUTH_*).
             # Both optional: an install event without them acks
             # 503 "platform OAuth not configured" so GitHub
-            # retries once the secret lands (self-healing).
+            # retries once the secret lands (self-healing), and
+            # /auth/admin/login 503s while the admin flow is
+            # unconfigured.
             - name: BOOP_PLATFORM_OAUTH_CLIENT_ID
               valueFrom:
                 secretKeyRef:

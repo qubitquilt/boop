@@ -441,6 +441,36 @@ function synthesizeRowsFromInlines(
   return { rows, canonicalIds, keptRows };
 }
 
+// A rendered summary row, as the attribution check sees it: the
+// finding id the row claims to describe plus the row's own text.
+// Purely mechanical — the id is the row's first cell, the text is
+// the whole row — so the decision judges what the author actually
+// reads rather than a re-derivation of it.
+export type RenderedRow = { id: string; rendered: string };
+
+// The id cell is any word-ish token, so `F-1` and `a_2.b` both
+// match. A cell that is nothing but `-` and spaces is a markdown
+// separator and is excluded by the lookahead.
+const SUMMARY_ROW_RE = /^\|\s*(?!-+(?:\s*\|))([A-Za-z0-9][A-Za-z0-9._-]*)\s*\|(.*)$/;
+
+// extractSummaryRows pulls the triage table's body rows out of a
+// rendered summary. The header row and the `---` separator are
+// skipped — neither names a finding — as is any row with no id
+// cell: there is nothing to attribute it to.
+export function extractSummaryRows(summary: string): RenderedRow[] {
+  const out: RenderedRow[] = [];
+  for (const line of (summary || "").split("\n")) {
+    const m = SUMMARY_ROW_RE.exec(line.trim());
+    if (!m?.[1]) continue;
+    out.push({ id: m[1], rendered: line.trim() });
+  }
+  // The first match is the header when a table is present; drop it
+  // only when a body row follows, so a summary with no table still
+  // yields nothing rather than silently losing a real row.
+  if (out.length > 1) out.shift();
+  return out;
+}
+
 export function reconcileSummary(
   summary: string,
   findings: Finding[],

@@ -16,6 +16,31 @@ package webhook
 // limit on the public api host (rate-limit-api, QUB-134) is
 // the hammer on scraping attempts; no enumeration-by-id
 // calendar exists below ~10^9 ids.
+//
+// GitHub's setup-URL docs warn that installation_id is NOT
+// proof of identity — "bad actors can hit this URL with a
+// spoofed installation_id", and recommend minting a user
+// access token for the installer and checking the
+// installation belongs to them. That check is deliberately
+// NOT done here, and this endpoint must never grow into one
+// that grants access on the strength of the query param
+// alone.
+//
+// The reason is that this endpoint grants nothing. It is a
+// read-only name resolution used to prefill the next screen:
+// the caller still has to complete the tenant OAuth flow
+// (Callback), which verifies the user against
+// tenant_memberships before any session exists. A spoofed id
+// therefore buys a slug that is already public and a login
+// link that rejects them — it is an information leak bounded
+// by the rate limit, not an authentication bypass. The
+// webhook path shows the correct pattern for anything that
+// must trust an installation id: take it from the
+// HMAC-verified X-GitHub-Installation-ID header, never from
+// a query string.
+//
+// If this endpoint ever needs to do more than name a tenant,
+// the identity check GitHub describes has to come first.
 
 import (
 	"encoding/json"

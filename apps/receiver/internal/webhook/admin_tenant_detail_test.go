@@ -280,7 +280,7 @@ func TestAdminTenantOffboard_InFlightRunsRefused(t *testing.T) {
 func TestOffboardedTenant_WebhookAcked(t *testing.T) {
 	f := newDetailFixture(t)
 	ctx := context.Background()
-	if err := f.store.OffboardTenant(ctx, "acme", "oidc:smoke"); err != nil {
+	if err := f.store.OffboardTenant(ctx, "acme", "admin:smoke"); err != nil {
 		t.Fatalf("offboard: %v", err)
 	}
 	body := []byte(`{"action":"opened","installation":{"id":1},"repository":{"name":"r","owner":{"login":"o"}},

@@ -39,9 +39,10 @@ func seedCLITenant(t *testing.T, st *store.Store, slug string, withCLI bool) {
 }
 
 // runCLILogin drives GET /auth/tenant/<slug>/login with the
-// cli=1 query set and returns the recorder plus both
-// cookies (OAuth state + CLI flow).
-func runCLILogin(t *testing.T, f *fixture, slug, clientID, cliState string, port int) (*httptest.ResponseRecorder, *http.Cookie, *http.Cookie) {
+// cli=1 query set and returns the recorder plus the three
+// cookies Login seeds: the OAuth state, the BOOP-336 tenant
+// slug, and the CLI flow context.
+func runCLILogin(t *testing.T, f *fixture, slug, clientID, cliState string, port int) (*httptest.ResponseRecorder, *http.Cookie, *http.Cookie, *http.Cookie) {
 	t.Helper()
 	q := url.Values{
 		"cli":       {"1"},
@@ -51,20 +52,19 @@ func runCLILogin(t *testing.T, f *fixture, slug, clientID, cliState string, port
 	}
 	w := httptest.NewRecorder()
 	f.mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/tenant/"+slug+"/login?"+q.Encode(), nil))
-	return w, cookieByName(w, oauthStateCookieName), cookieByName(w, cliFlowCookieName)
+	return w, cookieByName(w, oauthStateCookieName), cookieByName(w, oauthTenantCookieName), cookieByName(w, cliFlowCookieName)
 }
 
-// runCLICallback drives the OAuth callback carrying both
-// cookies, as the browser would after the GitHub hop.
-func runCLICallback(t *testing.T, f *fixture, slug string, state, cliFlow *http.Cookie) *httptest.ResponseRecorder {
+// runCLICallback drives the static OAuth callback carrying
+// every cookie Login set, as the browser would after the
+// GitHub hop. BOOP-336 moved the callback off the tenant
+// path, so the slug travels in the tenant cookie — the CLI
+// leg rides this same route and must keep working through it.
+func runCLICallback(t *testing.T, f *fixture, state, tenant, cliFlow *http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet,
-		"/auth/tenant/"+slug+"/callback?code=the-code&state="+url.QueryEscape(state.Value), nil)
-	req.AddCookie(state)
-	req.AddCookie(cliFlow)
-	w := httptest.NewRecorder()
-	f.mux().ServeHTTP(w, req)
-	return w
+	resp := httptest.NewRecorder()
+	f.mux().ServeHTTP(resp, callbackRequest(t, "code=the-code&state="+url.QueryEscape(state.Value), state, tenant, cliFlow))
+	return resp
 }
 
 func itoa(i int) string {
@@ -76,20 +76,29 @@ func itoa(i int) string {
 // 302s to 127.0.0.1:<port>/callback with a one-time code →
 // cli-callback trades {code, state} for a JWT. No session
 // cookie is ever set on the browser leg.
+//
+// BOOP-336 moved the OAuth callback to the static
+// /auth/callback and the slug into a cookie. The CLI leg
+// rides that same route, so this test is the regression
+// cover for the collapse: the tenant resolves from the
+// cookie, not a path segment.
 func TestCLILoopbackFlow_HappyPath(t *testing.T) {
 	f := newFixture(t)
 	seedCLITenant(t, f.store, "qubitquilt", true)
 	seedMembership(t, f.store, "qubitquilt", 4242, store.RoleAdmin)
 
-	w, state, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
-	if state == nil || cliFlow == nil {
-		t.Fatalf("login cookies missing: state=%v cliFlow=%v", state != nil, cliFlow != nil)
+	w, state, tenant, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
+	if state == nil || tenant == nil || cliFlow == nil {
+		t.Fatalf("login cookies missing: state=%v tenant=%v cliFlow=%v", state != nil, tenant != nil, cliFlow != nil)
+	}
+	if tenant.Value != "qubitquilt" {
+		t.Fatalf("tenant cookie = %q, want qubitquilt", tenant.Value)
 	}
 	if w.Code != http.StatusFound {
 		t.Fatalf("login status = %d", w.Code)
 	}
 
-	resp := runCLICallback(t, f, "qubitquilt", state, cliFlow)
+	resp := runCLICallback(t, f, state, tenant, cliFlow)
 	if resp.Code != http.StatusFound {
 		t.Fatalf("callback status = %d; body=%s", resp.Code, resp.Body.String())
 	}
@@ -149,8 +158,8 @@ func TestCLICallback_CodeSingleUse(t *testing.T) {
 	seedCLITenant(t, f.store, "qubitquilt", true)
 	seedMembership(t, f.store, "qubitquilt", 4242, store.RoleAdmin)
 
-	_, state, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
-	resp := runCLICallback(t, f, "qubitquilt", state, cliFlow)
+	_, state, tenant, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
+	resp := runCLICallback(t, f, state, tenant, cliFlow)
 	u, err := url.Parse(resp.Header().Get("Location"))
 	if err != nil {
 		t.Fatalf("parse Location: %v", err)
@@ -180,8 +189,8 @@ func TestCLICallback_StateMismatch(t *testing.T) {
 	seedCLITenant(t, f.store, "qubitquilt", true)
 	seedMembership(t, f.store, "qubitquilt", 4242, store.RoleAdmin)
 
-	_, state, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
-	resp := runCLICallback(t, f, "qubitquilt", state, cliFlow)
+	_, state, tenant, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
+	resp := runCLICallback(t, f, state, tenant, cliFlow)
 	u, _ := url.Parse(resp.Header().Get("Location"))
 	code := u.Query().Get("code")
 
@@ -202,12 +211,17 @@ func TestCLILogin_ClientNotAllowed(t *testing.T) {
 	seedCLITenant(t, f.store, "qubitquilt", false)
 	seedMembership(t, f.store, "qubitquilt", 4242, store.RoleAdmin)
 
-	w, _, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
+	w, state, tenant, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", w.Code)
 	}
 	if cliFlow != nil {
 		t.Error("no cli flow cookie should be set on a rejected client")
+	}
+	// The tenant cookie is part of the same rejection: a
+	// refused client leaves no callback context behind.
+	if state != nil || tenant != nil {
+		t.Errorf("flow cookies set on a rejected client: state=%v tenant=%v", state != nil, tenant != nil)
 	}
 }
 
@@ -218,18 +232,18 @@ func TestCLICallback_ClientRevokedMidFlow(t *testing.T) {
 	seedCLITenant(t, f.store, "qubitquilt", true)
 	seedMembership(t, f.store, "qubitquilt", 4242, store.RoleAdmin)
 
-	_, state, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
-	resp := runCLICallback(t, f, "qubitquilt", state, cliFlow)
+	_, state, tenant, cliFlow := runCLILogin(t, f, "qubitquilt", store.WellKnownCLIClientID, "cli-csrf-state", 49152)
+	resp := runCLICallback(t, f, state, tenant, cliFlow)
 	u, _ := url.Parse(resp.Header().Get("Location"))
 	code := u.Query().Get("code")
 
 	// Revoke: the tenant row's allow-list drops the CLI.
-	tenant, err := f.store.GetTenant(t.Context(), "qubitquilt")
+	row, err := f.store.GetTenant(t.Context(), "qubitquilt")
 	if err != nil {
 		t.Fatalf("get tenant: %v", err)
 	}
-	tenant.AllowedCLIClientIDs = nil
-	if _, err := f.store.UpsertTenant(t.Context(), tenant); err != nil {
+	row.AllowedCLIClientIDs = nil
+	if _, err := f.store.UpsertTenant(t.Context(), row); err != nil {
 		t.Fatalf("upsert tenant: %v", err)
 	}
 

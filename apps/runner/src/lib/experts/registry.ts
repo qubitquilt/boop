@@ -44,6 +44,9 @@ export const MAX_DISPATCH_SKILLS = 3;
 
 let resolvedCeiling: number | null = null;
 let resolvedNames: Set<string> | null = null;
+// BOOP-345: the complexity decision's ceiling. Only consulted when
+// no tenant quota is bound.
+let complexityCeiling: number | null = null;
 
 export type ResolvedSkillsDoc = {
   plan?: string;
@@ -91,7 +94,23 @@ export function configureResolvedSkills(
 // tier quota when the receiver resolved one, else the static
 // 3.
 export function dispatchCeiling(): number {
-  return resolvedCeiling ?? MAX_DISPATCH_SKILLS;
+  // A tenant quota always wins. Only when none is bound does the
+  // BOOP-345 complexity score get a say — that ordering is the
+  // contract the ticket promises.
+  return resolvedCeiling ?? complexityCeiling ?? MAX_DISPATCH_SKILLS;
+}
+
+/**
+ * configureDispatchCeiling overrides the dispatch ceiling for one
+ * run without touching the tenant-resolved quota. BOOP-345's
+ * complexity decision uses it to widen or narrow the panel on the
+ * static catalog; a null argument restores the static default.
+ */
+export function configureDispatchCeiling(ceiling: number | null): void {
+  complexityCeiling =
+    typeof ceiling === "number" && Number.isFinite(ceiling) && ceiling >= 1
+      ? Math.floor(ceiling)
+      : null;
 }
 
 // isDispatchable: name → is the skill in the resolved menu?

@@ -137,7 +137,7 @@ All three apps carry the dark + lavender surface from
 primitive at the root; `packages/ui/src/app-shell/` owns the 234px
 sidebar and the 59px topbar.
 
-#### Admin SSO local dev (BOOP-279)
+#### Admin sign-in local dev (BOOP-337)
 
 The admin UI's data path is a same-origin proxy: both apps
 rewrite `/api/*` and `/auth/*` to the receiver
@@ -147,6 +147,8 @@ rewrite `/api/*` and `/auth/*` to the receiver
 ```sh
 # terminal 1 — the receiver
 BOOP_ADMIN_SESSION_JWT_SECRET=$(openssl rand -hex 32) \
+BOOP_PLATFORM_OAUTH_CLIENT_ID=<the App's client id> \
+BOOP_PLATFORM_OAUTH_CLIENT_SECRET=<the App's client secret> \
 BOOP_HOMELAB_TENANT_ID=homelab ... make -C apps/receiver run
 
 # terminal 2 — the admin UI
@@ -159,13 +161,21 @@ The web app's middleware verifies the same
 `boop_admin_session` JWT the receiver mints, so both sides
 need the identical secret value. Cookies are
 `Secure`-flagged; browsers exempt `localhost`, so the
-http://localhost:3001 loop works without TLS. The SSO login
-round trip needs a real OIDC issuer
-(`BOOP_ADMIN_OIDC_ISSUER`/`_CLIENT_ID`/`_CLIENT_SECRET`) —
-any local IdP that serves OIDC discovery works
-(e.g. `dex` or `ory/hydra`); without an issuer the `/login`
-button 503s but the API gate still accepts a minted admin
-cookie, which is enough to exercise `/tenants`.
+http://localhost:3001 loop works without TLS.
+
+There is no IdP to run. The login flow uses GitHub OAuth, so
+`/login` needs the platform App's `client_id` +
+`client_secret` (the same pair the signup install path uses);
+without them the route 503s. Admission is ownership of the
+`qubitquilt` org, so the account you sign in with must own it —
+that is a real GitHub round trip and the registered callback is
+`https://admin.booppr.com/auth/admin/callback`, which will not resolve
+to your `localhost` receiver. To exercise the admin UI locally
+without the GitHub hop, mint a cookie directly
+(`MintAdminSession`) and set `boop_admin_session`; the API gate
+accepts a minted admin cookie, which is enough to work on
+`/tenants`. For the full round trip, add a temporary callback URL
+on the App pointing at a tunnel that forwards to :8080.
 #### Tenant UI local dev (BOOP-280+)
 
 The tenant UI is a real surface now, not just shells. It proxies
@@ -188,9 +198,15 @@ pnpm --filter @boop/web-tenant dev   # :3002
 
 3. Sign in with GitHub at `/login?slug=<tenant>&return=/t/<tenant>/home`
    — the button hits the receiver's
-   `/auth/tenant/<slug>/login`; the callback redirects to
+   `/auth/tenant/<slug>/login`; GitHub calls back on the static
+   `/auth/callback` (BOOP-336), which resolves the tenant from the
+   `boop_oauth_tenant` cookie and redirects to
    `/t/<slug>/home` authenticated. A user with no memberships sees the
    "no tenants" message on that page.
+
+   Like the admin flow, the callback URL is registered on the App as
+   the public origin, so the local loop needs a tunnel (or a
+   temporary callback URL on the App) for the GitHub hop.
 4. `/api/*` and `/auth/*` rewrite to the receiver; both apps need the
    `Accept: application/json` discipline the route wrappers enforce.
 
@@ -626,6 +642,7 @@ the cluster does not match the GitHub App config. Compare
 | Add a new cluster overlay | [deployment.md](./deployment.md#to-add-a-new-cluster) |
 | Change a status emoji / label | Both the receiver's `STATUS` (`apps/receiver/internal/webhook/handler.go`) and the runner's `STATUS` (`apps/runner/src/lib/config.ts`). The receiver builds the initial body; the runner appends the timeline. |
 | Change a pipeline step | The runner's pipeline is in `apps/runner/src/index.ts` (orchestration) plus `apps/runner/src/lib/*.ts` (steps). New tests belong next to the module they cover (`src/lib/<module>.test.ts`); the integration test in `src/index.test.ts` exercises the wiring. |
+| Add or retune a decision | `apps/runner/src/lib/decisions/policy.ts` holds the switches and thresholds for every Decisions API (Jev) question. Adding a decision name there needs no `Ctx` field. Its wire shapes are in `decisions/types.ts`; the call sites are `classify.ts`, `validate.ts`, `decisions/backstops.ts`, and `decisions/new.ts`. See [runner.md](./runner.md#decisions-api-jev). |
 
 ## See also
 

@@ -61,7 +61,8 @@ Traefik IngressRoute CR the receiver's controller manages.
   head SHA + delivery ID, not by receiver instance).
 - **Endpoints:** `POST /webhook/{slug}` + `POST /webhook/legacy`,
   `GET /health`, `GET /metrics`, the OAuth + session surface
-  (`/auth/tenant/{slug}/login|callback`, `/auth/logout`, `/api/me`),
+  (`/auth/tenant/{slug}/login`, the static `/auth/callback`,
+  `/auth/logout`, `/api/me`),
   the RBAC-gated tenant API (`/api/tenants/{id}` + config/runs/prs/
   feedback/reports/audit/kpis), `/api/admin/metrics`, the artifact
   presign trio, the runner instrumentation POSTs, and the legacy
@@ -70,7 +71,11 @@ Traefik IngressRoute CR the receiver's controller manages.
   `boop-webhook-<slug>` IngressRoute CRs; onboards per-tenant PVCs.
 - **GitHub App auth:** per-tenant App creds (KMS-encrypted on the
   tenant row) post the "reviewing…" comment and fetch PR metadata
-  for `@BoopPr review` triggers.
+  for `@BoopPr review` triggers. Every GitHub host resolves through
+  one `github.Endpoints` value (`internal/github/endpoints.go`),
+  built once at boot from `BOOP_GITHUB_BASE_URL` and threaded
+  through the App client and the OAuth flow alike — unset means
+  real GitHub.
 - **Serialization + tiering:** one Lease per (tenant, repo) serializes
   reviews (acquire on submit, release in the reconciler's terminal
   pass); the pricing ladder stamps the tenant's PriorityClass and

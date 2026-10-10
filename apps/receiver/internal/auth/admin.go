@@ -1,49 +1,47 @@
 package auth
 
-// BOOP-279a: the platform-admin SSO flow.
+// BOOP-337: the platform-admin sign-in, on the GitHub OAuth
+// flow the receiver already runs for tenants.
 //
-//	GET  /auth/admin/login     → redirect to the configured
-//	                             OIDC issuer with state +
-//	                             nonce cookies
-//	GET  /auth/admin/callback  → code exchange, ID-token
-//	                             verify (signature, exp,
-//	                             audience, nonce), lookup
-//	                             by subject or verified
-//	                             email in platform_admins,
+//	GET  /auth/admin/login     → seed the state (+ return)
+//	                             cookies, redirect to GitHub
+//	                             with the BoopPr App's
+//	                             client_id
+//	GET  /auth/admin/callback  → exchange the code, resolve
+//	                             the GitHub profile, require
+//	                             ownership of the admin org,
 //	                             mint boop_admin_session,
 //	                             302 to the admin UI
 //	POST /auth/admin/logout    → revoke jti + clear cookie
 //
-// Mirrors the BOOP-250 tenant OAuth route pattern but with
-// two deliberate differences: the IdP is a generic OIDC
-// provider (not GitHub's App-bound OAuth), and a caller who
-// verifies but has no platform_admins row gets a 403 page
-// rendered HERE — the non-admin path never reaches the
-// admin UI, so the UI has no "you are not an admin" state
-// to get wrong.
+// BOOP-279a shipped this against a configurable OIDC IdP. It was
+// never configured, and after this change the coordinates are
+// gone: GitHub is not an OIDC issuer
+// (github.com/.well-known/openid-configuration is a 404), its
+// OAuth response carries no id_token and no email_verified, and
+// "who is a platform admin" is already answered by the qubitquilt
+// org ownership table. Admission is therefore a membership check,
+// not a database row — no IdP to provision and no platform_admins
+// seed to maintain. A caller who signs in but does not own the org
+// gets a 403 page rendered HERE: the non-admin path never reaches
+// the admin UI, so the UI has no "you are not an admin" state to
+// get wrong.
 //
-// The minted cookie (boop_admin_session) is distinct from
-// the tenant boop_session so the two UIs never collide; the
+// The minted cookie (boop_admin_session) is distinct from the
+// tenant boop_session so the two UIs never collide; the
 // RequireSession middleware falls back to it for the
 // /api/admin/* surface (BOOP-279d's data path runs through
 // the same-origin proxy with this cookie).
 
 import (
-	"context"
 	"crypto/subtle"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/coreos/go-oidc/v3/oidc"
-	"golang.org/x/oauth2"
-
-	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
 // AdminSessionCookieName is the platform-admin session
@@ -52,17 +50,19 @@ import (
 // neither UI's logout touches the other's session.
 const AdminSessionCookieName = "boop_admin_session"
 
-// adminStateCookieName / adminNonceCookieName carry the
-// CSRF state and the OIDC nonce from login to callback.
-// SameSite=Lax for the same reason as the tenant flow's
-// boop_oauth_state: the callback navigation is a top-level
-// redirect from the IdP, and Strict cookies are not
+// adminStateCookieName carries the CSRF state from login to
+// callback. SameSite=Lax for the same reason as the tenant
+// flow's boop_oauth_state: the callback navigation is a
+// top-level redirect from GitHub, and Strict cookies are not
 // attached to cross-site navigations.
+//
+// There is no nonce cookie (BOOP-337): the flow moved from
+// OIDC to GitHub OAuth, and GitHub's response carries no ID
+// token to carry a nonce claim.
 const (
 	adminStateCookieName = "boop_admin_oauth_state"
-	adminNonceCookieName = "boop_admin_oauth_nonce"
 	// adminReturnCookieName carries the ?return= deep link
-	// from login to callback: the IdP only echoes code +
+	// from login to callback: GitHub only echoes code +
 	// state on its redirect, so the round trip has to ride
 	// in a cookie (validated with the same safeReturnPath
 	// rule on both ends).
@@ -73,166 +73,41 @@ const (
 // number as the tenant flow.
 const adminOAuthTTL = 10 * time.Minute
 
-// adminOIDCIdentity is the slice of the verified ID token
-// (plus UserInfo when present) the callback needs.
-type adminOIDCIdentity struct {
-	Subject       string
-	Email         string
-	EmailVerified bool
-	Name          string
-}
+// adminOrg is the GitHub org whose owners are the platform
+// admins (BOOP-337). Admission is org ownership — the same
+// answer the receiver's install flow already trusts for
+// tenant membership, and the place the platform already
+// records who runs it. GitHub is authoritative here; the
+// platform_admins table is not read by this flow.
+const adminOrg = "qubitquilt"
 
-// adminOIDCAPI is the IdP surface the admin flow needs. An
-// interface so tests swap a fake in without standing up an
-// OIDC provider (the tenant flow's githubOAuthAPI pattern).
-type adminOIDCAPI interface {
-	// AuthorizeURL builds the login redirect: the issuer's
-	// authorization endpoint with client_id, redirect_uri,
-	// state, and nonce.
-	AuthorizeURL(redirectURI, state, nonce string) (string, error)
+// adminOrgRoleAdmin is the membership role that grants
+// admission. GitHub reports "admin" for an org owner and
+// "member" for everyone else; only "admin" opens the admin
+// UI.
+const adminOrgRoleAdmin = "admin"
 
-	// ExchangeIDToken swaps the ?code= for a verified ID
-	// token. The returned identity carries the token's
-	// subject and (when the provider exposes them) the
-	// verified email + display name. nonce must match the
-	// ID token's nonce claim.
-	ExchangeIDToken(ctx context.Context, code, redirectURI, nonce string) (adminOIDCIdentity, error)
-}
+// The admin flow's own paths. main.go registers these on the
+// mux, and adminRedirectURI builds the OAuth redirect_uri from
+// AdminCallbackPath — so the registration and the redirect_uri
+// read the same value and cannot drift. A literal in main.go
+// that disagreed with this constant would send GitHub to a path
+// the mux does not serve, and every admin sign-in would fail on
+// its last step; that is the bug AdminCallbackPath prevents.
+const (
+	AdminLoginPath    = "/auth/admin/login"
+	AdminCallbackPath = "/auth/admin/callback"
+	AdminLogoutPath   = "/auth/admin/logout"
+)
 
-// adminOIDCClient is the production adminOIDCAPI backed by
-// go-oidc. Discovery runs lazily on first use and the
-// provider is cached for the process lifetime — discovery
-// at boot would make the receiver's startup depend on the
-// IdP being up.
-type adminOIDCClient struct {
-	issuer       string
-	clientID     string
-	clientSecret string
-
-	mu       sync.Mutex
-	provider *oidc.Provider
-	oauth2   *oauth2.Config
-	verifier *oidc.IDTokenVerifier
-}
-
-func newAdminOIDCClient(issuer, clientID, clientSecret string) *adminOIDCClient {
-	return &adminOIDCClient{issuer: issuer, clientID: clientID, clientSecret: clientSecret}
-}
-
-// adminProvider discovers the issuer's endpoints and caches
-// them. A discovery failure is returned (not cached) so a
-// transient IdP outage at first login retries on the next
-// request instead of poisoning the process.
-func (c *adminOIDCClient) adminProvider(ctx context.Context) (*oidc.Provider, *oauth2.Config, *oidc.IDTokenVerifier, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.provider != nil {
-		return c.provider, c.oauth2, c.verifier, nil
-	}
-	provider, err := oidc.NewProvider(ctx, c.issuer)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("auth: admin oidc: discover issuer %q: %w", c.issuer, err)
-	}
-	oauth2Cfg := &oauth2.Config{
-		ClientID:     c.clientID,
-		ClientSecret: c.clientSecret,
-		Endpoint:     provider.Endpoint(),
-	}
-	verifier := provider.Verifier(&oidc.Config{ClientID: c.clientID})
-	c.provider, c.oauth2, c.verifier = provider, oauth2Cfg, verifier
-	return provider, oauth2Cfg, verifier, nil
-}
-
-// AuthorizeURL builds the login redirect. The nonce rides
-// as the standard `nonce` auth-request parameter; the
-// callback verifies it against the ID token's nonce claim
-// (go-oidc deliberately leaves that check to the caller).
-func (c *adminOIDCClient) AuthorizeURL(redirectURI, state, nonce string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_, cfg, _, err := c.adminProvider(ctx)
-	if err != nil {
-		return "", err
-	}
-	return cfg.AuthCodeURL(state, oauth2.SetAuthURLParam("nonce", nonce)) +
-		"&redirect_uri=" + url.QueryEscape(redirectURI), nil
-}
-
-// ExchangeIDToken swaps the authorization code for a
-// verified ID token and projects the claims the callback
-// consumes. The email is taken from the ID token's email
-// claim when present and verified; otherwise the UserInfo
-// endpoint is consulted (some issuers only put email in
-// userinfo). An unverified email is reported as
-// EmailVerified=false so the callback's store lookup
-// receives "" for it — an unverified address must never
-// match a platform_admins row.
-func (c *adminOIDCClient) ExchangeIDToken(ctx context.Context, code, redirectURI, nonce string) (adminOIDCIdentity, error) {
-	provider, cfg, verifier, err := c.adminProvider(ctx)
-	if err != nil {
-		return adminOIDCIdentity{}, err
-	}
-	cfg.RedirectURL = redirectURI
-	tok, err := cfg.Exchange(ctx, code)
-	if err != nil {
-		return adminOIDCIdentity{}, fmt.Errorf("auth: admin oidc: exchange code: %w", err)
-	}
-	rawIDToken, ok := tok.Extra("id_token").(string)
-	if !ok || rawIDToken == "" {
-		return adminOIDCIdentity{}, errors.New("auth: admin oidc: token response carried no id_token")
-	}
-	idToken, err := verifier.Verify(ctx, rawIDToken)
-	if err != nil {
-		return adminOIDCIdentity{}, fmt.Errorf("auth: admin oidc: verify id_token: %w", err)
-	}
-	if idToken.Nonce == "" || subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonce)) != 1 {
-		return adminOIDCIdentity{}, errors.New("auth: admin oidc: id_token nonce mismatch")
-	}
-	var claims struct {
-		Email         string `json:"email"`
-		EmailVerified bool   `json:"email_verified"`
-		Name          string `json:"name"`
-	}
-	if err := idToken.Claims(&claims); err != nil {
-		return adminOIDCIdentity{}, fmt.Errorf("auth: admin oidc: decode id_token claims: %w", err)
-	}
-	identity := adminOIDCIdentity{
-		Subject:       idToken.Subject,
-		Email:         claims.Email,
-		EmailVerified: claims.EmailVerified,
-		Name:          claims.Name,
-	}
-	if !identity.EmailVerified {
-		if info, ierr := provider.UserInfo(ctx, oauth2.StaticTokenSource(tok)); ierr == nil {
-			var ui struct {
-				Email         string `json:"email"`
-				EmailVerified bool   `json:"email_verified"`
-			}
-			if uerr := info.Claims(&ui); uerr == nil && ui.EmailVerified {
-				identity.Email = ui.Email
-				identity.EmailVerified = true
-			}
-		}
-	}
-	if !identity.EmailVerified {
-		identity.Email = ""
-	}
-	return identity, nil
-}
-
-// AdminLogin is GET /auth/admin/login. It seeds the state +
-// nonce cookies and redirects to the IdP's authorization
-// endpoint. An optional ?return=<path> rides through to the
-// callback so the middleware's redirect round trip
-// (BOOP-279d) lands the admin where they started.
+// AdminLogin is GET /auth/admin/login. It seeds the state
+// cookie and redirects to GitHub's authorize endpoint with the
+// BoopPr App's client_id. An optional ?return=<path> rides
+// through to the callback so the middleware's redirect round
+// trip (BOOP-279d) lands the admin where they started.
 func (h *Handler) AdminLogin(w http.ResponseWriter, r *http.Request) {
-	oidcAPI, err := h.adminOIDC()
-	if err != nil {
-		h.logger.Warn("admin login: not configured", "err", err)
-		http.Error(w, "admin SSO not configured", http.StatusServiceUnavailable)
-		return
-	}
-	if h.cfg.AdminSessions == nil {
+	if !h.adminGitHubConfigured() {
+		h.logger.Warn("admin login: not configured", "err", errAdminSSOUnconfigured)
 		http.Error(w, "admin SSO not configured", http.StatusServiceUnavailable)
 		return
 	}
@@ -256,40 +131,27 @@ func (h *Handler) AdminLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	nonce, err := randomHex(32)
-	if err != nil {
-		h.logger.Error("admin login: mint nonce", "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
+	// No nonce cookie: GitHub's OAuth response carries no ID
+	// token, so there is no nonce claim to check it against.
+	// The state cookie is the whole CSRF story (same shape as
+	// the tenant flow's boop_oauth_state).
 	setAdminFlowCookie(w, adminStateCookieName, state)
-	setAdminFlowCookie(w, adminNonceCookieName, nonce)
 	if returnPath != "" {
 		setAdminFlowCookie(w, adminReturnCookieName, returnPath)
 	}
-	target, err := oidcAPI.AuthorizeURL(h.adminRedirectURI(r), state, nonce)
-	if err != nil {
-		h.logger.Error("admin login: authorize url", "err", err)
-		http.Error(w, "oidc discovery failed", http.StatusBadGateway)
-		return
-	}
+	target := h.gh.AuthorizeURL(h.cfg.AdminGitHubClientID, h.adminRedirectURI(r), state)
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
-// AdminCallback is GET /auth/admin/callback. The IdP
+// AdminCallback is GET /auth/admin/callback. GitHub
 // redirects here with ?code=&state=. On success the browser
-// carries a boop_admin_session cookie and lands on the
-// admin UI (BOOP_ADMIN_UI_URL + /tenants, or the ?return=
-// path); a verified caller without a platform_admins row
-// gets the 403 page.
+// carries a boop_admin_session cookie and lands on the admin
+// UI (BOOP_ADMIN_UI_URL + /tenants, or the ?return= path); a
+// signed-in caller who does not own the admin org gets the
+// 403 page.
 func (h *Handler) AdminCallback(w http.ResponseWriter, r *http.Request) {
-	oidcAPI, err := h.adminOIDC()
-	if err != nil {
-		h.logger.Warn("admin callback: not configured", "err", err)
-		http.Error(w, "admin SSO not configured", http.StatusServiceUnavailable)
-		return
-	}
-	if h.cfg.AdminSessions == nil || h.cfg.Store == nil {
+	if !h.adminGitHubConfigured() {
+		h.logger.Warn("admin callback: not configured", "err", errAdminSSOUnconfigured)
 		http.Error(w, "admin SSO not configured", http.StatusServiceUnavailable)
 		return
 	}
@@ -297,70 +159,53 @@ func (h *Handler) AdminCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid state", http.StatusBadRequest)
 		return
 	}
-	nonce := adminFlowCookieValue(r, adminNonceCookieName)
-	if nonce == "" {
-		http.Error(w, "missing nonce", http.StatusBadRequest)
-		return
-	}
 	code := r.URL.Query().Get("code")
 	if code == "" {
 		http.Error(w, "missing code", http.StatusBadRequest)
 		return
 	}
-	identity, err := oidcAPI.ExchangeIDToken(r.Context(), code, h.adminRedirectURI(r), nonce)
+	redirectURI := h.adminRedirectURI(r)
+	accessToken, err := h.gh.ExchangeCode(r.Context(), h.cfg.AdminGitHubClientID, h.cfg.AdminGitHubClientSecret, code, redirectURI)
 	if err != nil {
-		h.logger.Error("admin callback: exchange id_token", "err", err)
-		http.Error(w, "oidc token exchange failed", http.StatusBadGateway)
+		h.logger.Error("admin callback: exchange code", "err", err)
+		http.Error(w, "github token exchange failed", http.StatusBadGateway)
 		return
 	}
-	if identity.Subject == "" {
-		h.logger.Error("admin callback: id_token subject missing")
-		http.Error(w, "oidc token exchange failed", http.StatusBadGateway)
-		return
-	}
-	// The email only participates in the store lookup when
-	// the IdP verified it — an unverified address must never
-	// match a platform_admins row. The production
-	// adminOIDCClient already blanks unverified emails; the
-	// handler re-checks so the contract holds regardless of
-	// the client implementation.
-	lookupEmail := ""
-	if identity.EmailVerified {
-		lookupEmail = identity.Email
-	}
-	admin, err := h.cfg.Store.GetPlatformAdminBySubOrEmail(r.Context(), identity.Subject, lookupEmail)
+	user, err := h.gh.FetchUser(r.Context(), accessToken)
 	if err != nil {
-		if errors.Is(err, store.ErrUnknownPlatformAdmin) {
-			// The 403 page the ticket names. Rendered
-			// receiver-side: the non-admin path never
-			// touches the admin UI.
-			h.logger.Warn("admin callback: not a platform admin", "subject", identity.Subject, "email", identity.Email)
-			writeNotPlatformAdminPage(w)
-			return
-		}
-		h.logger.Error("admin callback: platform admin lookup", "subject", identity.Subject, "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		h.logger.Error("admin callback: fetch user", "err", err)
+		http.Error(w, "github user fetch failed", http.StatusBadGateway)
 		return
 	}
-	// Refresh the identity fields the IdP just showed us so
-	// the settings page (BOOP-287e) renders current values.
-	// added_at / added_by are preserved by the store upsert —
-	// a login never re-stamps the grant. The email only
-	// refreshes when verified. Best-effort: a failed refresh
-	// logs and proceeds on the stored row.
-	freshEmail := admin.Email
-	if identity.EmailVerified {
-		freshEmail = identity.Email
+	if user.ID == 0 {
+		h.logger.Error("admin callback: github user id missing")
+		http.Error(w, "github user fetch failed", http.StatusBadGateway)
+		return
 	}
-	if admin.Email != freshEmail || admin.DisplayName != identity.Name {
-		upd := admin
-		upd.Email = freshEmail
-		upd.DisplayName = identity.Name
-		if _, err := h.cfg.Store.UpsertPlatformAdmin(r.Context(), upd); err != nil {
-			h.logger.Warn("admin callback: refresh identity", "subject", identity.Subject, "err", err)
-		}
+	// BOOP-337 admission rule: the caller must own the admin
+	// org. Answered by the same fresh access token the
+	// callback already holds, so no extra permission grant is
+	// needed and no database row is consulted. A GitHub
+	// error here is a 502 — the caller cannot be admitted or
+	// denied from an unknown answer, and failing open would
+	// hand the admin console to anyone GitHub would not
+	// confirm.
+	role, err := h.gh.OrgMembership(r.Context(), accessToken, adminOrg, user.Login)
+	if err != nil {
+		h.logger.Error("admin callback: org membership", "org", adminOrg, "github_user", user.Login, "err", err)
+		http.Error(w, "github org lookup failed", http.StatusBadGateway)
+		return
 	}
-	token, err := h.cfg.AdminSessions.MintAdminSession(identity.Subject)
+	if role != adminOrgRoleAdmin {
+		// The 403 page. Rendered receiver-side: the
+		// non-admin path never touches the admin UI.
+		h.logger.Warn("admin callback: not a platform admin", "org", adminOrg, "github_user", user.Login, "github_user_id", user.ID, "org_role", role)
+		writeNotPlatformAdminPage(w)
+		return
+	}
+	// The sub is the GitHub user id — the same identity
+	// SessionClaims.Subject carries on the tenant side.
+	token, err := h.cfg.AdminSessions.MintAdminSession(strconv.FormatInt(user.ID, 10))
 	if err != nil {
 		h.logger.Error("admin callback: mint admin session", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -369,14 +214,13 @@ func (h *Handler) AdminCallback(w http.ResponseWriter, r *http.Request) {
 	setAdminSessionCookie(w, token)
 	// The flow cookies are single-use; drop them so a
 	// replayed callback URL cannot pass the checks twice.
-	// The return cookie (set by AdminLogin — the IdP never
+	// The return cookie (set by AdminLogin — GitHub never
 	// echoes the param) is consumed here for the landing
 	// target and cleared with the rest.
 	returnPath := safeReturnPath(adminFlowCookieValue(r, adminReturnCookieName))
 	clearAdminFlowCookie(w, adminStateCookieName)
-	clearAdminFlowCookie(w, adminNonceCookieName)
 	clearAdminFlowCookie(w, adminReturnCookieName)
-	h.logger.Info("admin sso login", "subject", identity.Subject, "email", identity.Email)
+	h.logger.Info("admin login", "github_user", user.Login, "github_user_id", user.ID, "org", adminOrg)
 	http.Redirect(w, r, h.adminLandingPath(r, returnPath), http.StatusFound)
 }
 
@@ -409,40 +253,50 @@ func (h *Handler) AdminLogout(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("logged out"))
 }
 
-// adminOIDC returns the IdP client: the test-injected one
-// when set, else the production client built from the
-// config. A missing issuer / client id is a 503 at request
-// time, not a boot failure — the receiver must ship
-// (webhooks keep flowing) while the admin SSO is still
-// unconfigured.
-func (h *Handler) adminOIDC() (adminOIDCAPI, error) {
-	if h.cfg.AdminOIDCClient != nil {
-		return h.cfg.AdminOIDCClient, nil
-	}
-	if h.cfg.AdminOIDCIssuer == "" || h.cfg.AdminOIDCClientID == "" {
-		return nil, errors.New("auth: BOOP_ADMIN_OIDC_ISSUER / BOOP_ADMIN_OIDC_CLIENT_ID are unset")
-	}
-	return newAdminOIDCClient(h.cfg.AdminOIDCIssuer, h.cfg.AdminOIDCClientID, h.cfg.AdminOIDCClientSecret), nil
+// errAdminSSOUnconfigured is the one reason the admin login
+// routes 503. The admin flow runs on the BoopPr GitHub App's
+// OAuth surface (BOOP-337), so "configured" means the App's
+// client id and secret are present alongside the admin
+// session signer. Unset is a request-time 503, not a boot
+// failure — the receiver must ship (webhooks keep flowing)
+// while the admin surface is still unconfigured.
+var errAdminSSOUnconfigured = errors.New("auth: BOOP_ADMIN_SESSION_JWT_SECRET / BOOP_PLATFORM_OAUTH_CLIENT_ID / BOOP_PLATFORM_OAUTH_CLIENT_SECRET are unset")
+
+// adminGitHubConfigured reports whether the admin flow can
+// run. The session signer is required (it mints the
+// cookie); the GitHub client id + secret are required (they
+// are what BOOP-337 replaced the OIDC coordinates with).
+func (h *Handler) adminGitHubConfigured() bool {
+	return h.cfg.AdminSessions != nil &&
+		h.cfg.AdminGitHubClientID != "" &&
+		h.cfg.AdminGitHubClientSecret != ""
 }
 
 // adminRedirectURI computes the OAuth redirect_uri for the
-// admin callback. PUBLIC_API_URL wins when set (the
-// registered callback URL must match); the admin UI URL is
-// not used here — the callback lives on the receiver origin
-// and the same-origin proxy forwards /auth/admin/* to it.
+// admin callback. Two independent choices are baked in here,
+// and both are load-bearing.
+//
+// The ORIGIN comes from BOOP_ADMIN_UI_URL, never from
+// PublicBaseURL: the admin console runs on admin.booppr.com
+// while PUBLIC_API_URL is the tenant origin app.booppr.com.
+// The admin console proxies /auth/* to this receiver
+// same-origin, so the UI origin IS the host GitHub calls
+// back on.
+//
+// The PATH is /auth/admin/callback — the route main.go
+// registers for AdminCallback. It must not be the tenant
+// flow's /auth/callback: GitHub returns to the exact
+// redirect_uri it was given, so naming the tenant path would
+// deliver the admin callback to Callback, which reads
+// boop_oauth_state — a cookie this flow never sets — and
+// answers 400 "invalid state". Every admin sign-in would
+// fail on its last step. The two flows share a receiver and a
+// GitHub App, so they share nothing else.
+//
+// The registered callback URL is therefore
+// https://admin.booppr.com/auth/admin/callback (BOOP-335).
 func (h *Handler) adminRedirectURI(r *http.Request) string {
-	if h.cfg.PublicBaseURL != "" {
-		return strings.TrimSuffix(h.cfg.PublicBaseURL, "/") + "/auth/admin/callback"
-	}
-	scheme := "https"
-	if r.TLS == nil {
-		if p := r.Header.Get("X-Forwarded-Proto"); p != "" {
-			scheme = p
-		} else {
-			scheme = "http"
-		}
-	}
-	return scheme + "://" + r.Host + "/auth/admin/callback"
+	return requestOrigin(r, h.cfg.AdminUIURL) + AdminCallbackPath
 }
 
 // adminLandingPath resolves where a successful login lands.
@@ -503,8 +357,8 @@ func (h *Handler) adminStateMatches(w http.ResponseWriter, r *http.Request) bool
 
 // adminFlowCookieValue reads one of the short-lived flow
 // cookies. No clear here — each reader clears only the
-// cookie it consumed, and the nonce reader leaves the
-// clearing to the success/failure paths.
+// cookie it consumed, and the caller leaves the clearing to
+// the success/failure paths.
 func adminFlowCookieValue(r *http.Request, name string) string {
 	cookie, err := r.Cookie(name)
 	if err != nil {

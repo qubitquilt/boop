@@ -125,7 +125,13 @@ apps/runner/
 │       ├── init_mode.ts            # BOOP-214 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
-│       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + attention budget
+│       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + skill ranking via the Decisions API
+│       ├── decisions/              # BOOP-341 Decisions API (Jev) client
+│       │   ├── types.ts            #   request/response shapes discriminated on the question `type`
+│       │   ├── client.ts           #   callDecisions: fetch + retry + circuit breaker + lens row
+│       │   ├── policy.ts           #   per-decision switches and thresholds (the tunable table)
+│       │   ├── backstops.ts        # BOOP-344 decisions behind prose stages
+│       │   └── new.ts              # BOOP-345 new decisions, all default-off
 │       ├── experts.ts              # expert dispatch (sequential, partial-failure tolerant) + dispatch snapshot
 │       ├── experts/
 │       │   ├── registry.ts         # SKILLS catalog registry
@@ -246,6 +252,10 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_RTK_DISABLED` | Job template | `1` to bypass the [rtk adapter](#rtk-adapter-qub-85) — the runner's file reads go straight to `fs.readFile`, the pre-QUB-85 behavior. Use to reproduce a regression or to debug a poisoned rtk install without rebuilding the image. |
 | `BOOP_NO_STATUS_COMMENT` | Job template | `1` to skip the status comment surface and use reactions on the trigger comment instead (QUB-114). The receiver sets this on issue_comment triggers; the runner does NOT post or PATCH a status comment, and adds a single terminal reaction (🎉 on done, 👎 on failed) on the trigger comment. |
 | `BOOP_VALIDATE_ENABLED` | Job template | `1` (default) to run the findings validator (challenge pass) before narration. `0` skips the validator LLM call; the meta-review collapses to the pre-loop single re-pass. |
+| `BOOP_DECISIONS_ENABLED` | Job template | `1` (default) to use the OpenRouter Decisions API (Jev) for the narrow, closed questions in the pipeline; `0` disables the module. With `0` the classifier returns its `unknown` fallback and the validator fail-forwards to `confirmed` — a loud routing fallback, not a silent one. The backstops in `lib/decisions/backstops.ts` keep today's exact behaviour. See [Decisions API](#decisions-api-jev). |
+| `BOOP_DECISION_MODEL` | Job template | Model id for the Decisions API. Default `typesafe/jev-1.13`; a response records the dated snapshot it actually served (`typesafe/jev-1.13-20260917`) on the `decisions:<name>` lens row. |
+| `BOOP_DECISION_MIN_CONFIDENCE` | Job template | Global threshold override (0–1) applied to every decision. Individual decisions default to their own value in `lib/decisions/policy.ts`. An answer below its threshold means "no usable signal" and the caller takes its fallback — for `noul`, the threshold is compared against the noul value itself (a noul answer carries no separate confidence field). |
+| `BOOP_DECISION_<NAME>` | Job template | Per-decision switch: `1` or `0` overrides the table default. Names are upper-cased (`BOOP_DECISION_BOT_BUMP`). The `BOOP_DECISIONS_ENABLED=0` brake wins over every one of them. |
 | `BOOP_META_REVIEW_PASSES` | Job template | Hard cap on the challenge → refine loop iterations (default `2`, floored at `1`). Fail-forward: after the cap, the run posts whatever findings survived the last challenge. |
 | `BOOP_STE_LINT_ENABLED` | Job template | `1` (default) to run the STE polisher loop; `0` to bypass the LLM-driven rewrite (the mechanical pass still records drift telemetry). |
 | `BOOP_STE_MAX_DRIFT` | Job template | Maximum drift count the STE polisher accepts. `0` (default) is strict; relax it for noisy models without code change. |
@@ -465,6 +475,87 @@ END ===` block or the step budget runs out.
   (up to 3 × 2 KB) and stamps `validatorReason` on confirmed/revised
   findings; `go` env gets a tool-guard exemption; drafts with ≤2
   drift get a 2-iteration polisher budget.
+
+## Decisions API (Jev)
+
+BOOP-341 through BOOP-345 replace "prompt a chat model and parse a
+label out of whatever it returned" with
+`POST https://openrouter.ai/api/alpha/decisions` — Jev, a decision
+model that answers typed questions with probabilities instead of
+text. Three primitives, discriminated on `type`:
+
+| Question | Answers | Returns |
+|---|---|---|
+| `choice` | Which of these options? | `choice`, `probabilities` per option, `confidence` |
+| `noul` | Does this hold? | `noul` — the probability of yes, and nothing else |
+| `score` | Where on this ordered scale? | `score`, `probabilities`, `legend`, `confidence` |
+
+Two shapes in the API docs are load-bearing and easy to get wrong:
+
+- **`noul` has no `confidence`.** It is a bare probability. A
+  threshold on a noul is a threshold on `noul` itself. `choice`
+  and `score` answers *may* omit `probabilities` and `confidence`
+  too, so every call site handles their absence rather than
+  assuming them.
+- **Every question in a request is evaluated independently
+  against the same `state`.** That is what lets the validator ask
+  three questions per finding and pay for one round trip.
+
+**Where it is used.** `classify.ts` (BOOP-342) asks `pr_type` over
+the seven `PR_TYPES` and `skills` over the 28 registry names, and
+takes the top three by returned probability. `validate.ts`
+(BOOP-343) asks `v_<i>` / `s_<i>` / `e_<i>` per finding; the third
+question — "is there enough evidence to judge this?" — is the point.
+The old prompt had no way to say "no signal", so a rubber-stamping
+model had to fake a `confirmed` to express it.
+
+**Backstops (BOOP-344).** Four decisions already existed as strings
+recovered by regex or silent default: the narrator's confidence line,
+`normalizeSeverity`'s anything-outside-the-enum → `info`, the
+synthesized `(unparsed response)` finding, and borderline kill-filter
+drops. Each is a backstop — it takes today's behaviour as its answer
+and only overrides when a decision clears its threshold. The
+severity backstop fires *only* for findings `normalizeSeverity`
+actually demoted, so the normal path costs zero calls, and a
+demotion that gets overridden is logged.
+
+`parser.ts` stays a pure function: the narrator decision lives in
+`runNarrator`, not in `parseReviewOutput`, so the BOOP-322 polisher
+(which re-parses its own draft) is untouched.
+
+**New decisions (BOOP-345).** Six behaviours that did not exist,
+each behind its own `BOOP_DECISION_<NAME>` switch, all **default
+off**: complexity → dispatch tier, a mechanical-change
+walkthrough-only gate, a credential-redaction guardrail on finding
+bodies, STE meaning-drift detection, prior-findings credit for the
+`not-verifiable` bucket, and summary attribution. With a switch off,
+no request is issued and the stage behaves exactly as it did.
+
+**Operational shape.**
+
+- **No new secret, no manifest change.** Same account and key as the
+  chat path; `openrouter.ai` is already in the runner's egress
+  allowlist (`apps/k8s/base/network-policy.yaml`).
+- **Retry** on `402`, `429`, `5xx`, `524`, `529` — the same code list
+  as the chat path — bounded by one wall-clock budget. A malformed
+  body is never retried: the provider answered, so a second identical
+  call would answer identically.
+- **Breaker.** Three consecutive failures open the circuit for the
+  rest of the Job and every later call short-circuits without issuing
+  a request. `/api/alpha` is an alpha endpoint; one bad ten minutes
+  must not add forty failed calls to a single run.
+- **Telemetry.** One `decisions:<name>` lens row per served decision,
+  posted on the same endpoint as the expert rows, with the provider's
+  `usage.cost` verbatim and the resolved model snapshot recorded. This
+  is the measurement surface for tuning the thresholds.
+- **Thresholds are data.** `lib/decisions/policy.ts` is the single
+  table; TypeSafe documents that numeric score spacing on `jev-1.13`
+  is weakly calibrated, so thresholds belong somewhere an operator can
+  read them and tune against the recorded distribution.
+
+The decision knob reaching the runner is a Job-template env var, not a
+receiver change — the same idiom as `BOOP_VALIDATE_ENABLED` and
+`BOOP_STE_LINT_ENABLED`.
 
 ## Prompt construction (`buildBoopPrompt`)
 

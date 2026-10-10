@@ -1,4 +1,7 @@
-# syntax=docker/dockerfile:1.7
+# BOOP-339: the syntax frontend comes from mirror.gcr.io too —
+# `docker/dockerfile` is itself a Docker Hub image, and BuildKit
+# fetches it before it reads anything else in this file.
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 # BOOP-290i: the base moves from distroless/static to
 # distroless/base-debian12 — the pgx driver is pure Go
 # (CGO_ENABLED=0 still), but the backup loop shells out to
@@ -6,7 +9,7 @@
 # image does not carry. The pg_dump binary and its shared
 # libraries are lifted out of the Debian postgresql-client
 # package below; image size grows ~10 MB.
-FROM golang:1.26-alpine AS build
+FROM mirror.gcr.io/library/golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -15,7 +18,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/receive
 
 # pg_dump + shared libraries from the Debian client package
 # (glibc-compatible with distroless/base-debian12).
-FROM debian:bookworm-slim AS pgclient
+FROM mirror.gcr.io/library/debian:bookworm-slim AS pgclient
 RUN apt-get update \
  && apt-get install -y --no-install-recommends postgresql-client ca-certificates \
  && rm -rf /var/lib/apt/lists/*

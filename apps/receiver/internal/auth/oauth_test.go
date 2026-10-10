@@ -30,6 +30,13 @@ type fakeGitHubOAuth struct {
 	tokenErr      error
 	user          GitHubUser
 	userErr       error
+	// orgRole is the membership role OrgMembership answers
+	// with. "" is the non-member answer (what GitHub reports
+	// for a 404 or a pending invite).
+	orgRole    string
+	orgErr     error
+	gotOrg     string
+	gotOrgUser string
 
 	gotClientID     string
 	gotClientSecret string
@@ -62,6 +69,14 @@ func (f *fakeGitHubOAuth) FetchUser(_ context.Context, accessToken string) (GitH
 	return f.user, nil
 }
 
+func (f *fakeGitHubOAuth) OrgMembership(_ context.Context, _ string, org, username string) (string, error) {
+	f.gotOrg, f.gotOrgUser = org, username
+	if f.orgErr != nil {
+		return "", f.orgErr
+	}
+	return f.orgRole, nil
+}
+
 // fixture bundles a fully wired auth.Handler over a real
 // store + noop KMS + fake GitHub.
 type fixture struct {
@@ -71,15 +86,17 @@ type fixture struct {
 	gh       *fakeGitHubOAuth
 }
 
-// mux wires the auth routes the way main.go does. The
-// Login / Callback handlers read r.PathValue("slug"), which
-// only resolves when the request passes through a
-// ServeMux pattern — so every request in these tests goes
-// through this mux, not direct method calls.
+// mux wires the auth routes the way main.go does. The Login
+// handler reads r.PathValue("slug"), which only resolves when
+// the request passes through a ServeMux pattern — so every
+// request in these tests goes through this mux, not direct
+// method calls.
+//
+// BOOP-336: the callback is the static /auth/callback.
 func (f *fixture) mux() *http.ServeMux {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /auth/tenant/{slug}/login", f.h.Login)
-	m.HandleFunc("GET /auth/tenant/{slug}/callback", f.h.Callback)
+	m.HandleFunc("GET /auth/callback", f.h.Callback)
 	m.HandleFunc("POST /auth/logout", f.h.Logout)
 	return m
 }
@@ -150,12 +167,43 @@ func cookieByName(resp *httptest.ResponseRecorder, name string) *http.Cookie {
 }
 
 // runLogin drives GET /auth/tenant/<slug>/login and returns
-// the recorder plus the state cookie it set.
+// the recorder plus the state cookie it set. The tenant
+// cookie BOOP-336 seeds rides alongside it — use loginCookies
+// to replay both.
 func runLogin(t *testing.T, f *fixture, slug string) (*httptest.ResponseRecorder, *http.Cookie) {
 	t.Helper()
 	w := httptest.NewRecorder()
 	f.mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/tenant/"+slug+"/login", nil))
 	return w, cookieByName(w, oauthStateCookieName)
+}
+
+// loginCookies is the cookie set a browser carries from
+// login to callback: the CSRF state plus the BOOP-336 tenant
+// slug. Tests that replay them need both or the callback
+// rejects the round trip by design.
+func loginCookies(t *testing.T, resp *httptest.ResponseRecorder) (state, tenant *http.Cookie) {
+	t.Helper()
+	state = cookieByName(resp, oauthStateCookieName)
+	tenant = cookieByName(resp, oauthTenantCookieName)
+	if state == nil {
+		t.Fatal("no boop_oauth_state cookie from login")
+	}
+	if tenant == nil {
+		t.Fatal("no boop_oauth_tenant cookie from login")
+	}
+	return state, tenant
+}
+
+// callbackRequest builds the callback GET the way a browser
+// would issue it: /auth/callback with the login cookies
+// attached.
+func callbackRequest(t *testing.T, query string, cookies ...*http.Cookie) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/auth/callback?"+query, nil)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	return req
 }
 
 // BOOP-250a: login redirects to GitHub's authorize endpoint
@@ -199,11 +247,44 @@ func TestLogin_RedirectsToGitHub(t *testing.T) {
 	if q.Get("client_id") != "Iv1.test123456" {
 		t.Errorf("client_id = %q", q.Get("client_id"))
 	}
-	if q.Get("redirect_uri") != "https://boop.example.com/auth/tenant/qubitquilt/callback" {
+	// BOOP-336: the redirect_uri is the one static
+	// /auth/callback — no slug segment, so one registered
+	// callback URL serves every tenant.
+	if q.Get("redirect_uri") != "https://boop.example.com/auth/callback" {
 		t.Errorf("redirect_uri = %q", q.Get("redirect_uri"))
 	}
 	if q.Get("state") != state.Value {
 		t.Errorf("state param = %q, want cookie value %q", q.Get("state"), state.Value)
+	}
+
+	// The slug moves into a host-only flow cookie so the
+	// callback can resolve the tenant without a per-tenant
+	// registered URL.
+	tenantCookie := cookieByName(w, oauthTenantCookieName)
+	if tenantCookie == nil {
+		t.Fatal("boop_oauth_tenant cookie not set")
+	}
+	if tenantCookie.Value != "qubitquilt" {
+		t.Errorf("tenant cookie = %q, want qubitquilt", tenantCookie.Value)
+	}
+	if !tenantCookie.HttpOnly || !tenantCookie.Secure {
+		t.Error("tenant cookie must be HttpOnly + Secure")
+	}
+	if tenantCookie.SameSite != http.SameSiteLaxMode {
+		t.Errorf("tenant cookie SameSite = %v, want Lax", tenantCookie.SameSite)
+	}
+	if tenantCookie.MaxAge != int(oauthStateTTL.Seconds()) {
+		t.Errorf("tenant cookie MaxAge = %d, want %d", tenantCookie.MaxAge, int(oauthStateTTL.Seconds()))
+	}
+	// Path=/auth/ is load-bearing: a narrower path would be
+	// invisible at /auth/callback.
+	if tenantCookie.Path != "/auth/" {
+		t.Errorf("tenant cookie Path = %q, want /auth/", tenantCookie.Path)
+	}
+	// Host-only: no Domain attribute, or the cookie would
+	// leak across app./admin./api. booppr.com.
+	if tenantCookie.Domain != "" {
+		t.Errorf("tenant cookie must be host-only, got Domain = %q", tenantCookie.Domain)
 	}
 }
 
@@ -225,7 +306,7 @@ func TestLogin_RedirectURIFromRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse Location: %v", err)
 	}
-	if got := loc.Query().Get("redirect_uri"); got != "https://boop.local/auth/tenant/qubitquilt/callback" {
+	if got := loc.Query().Get("redirect_uri"); got != "https://boop.local/auth/callback" {
 		t.Errorf("redirect_uri = %q", got)
 	}
 }
@@ -241,6 +322,12 @@ func TestLogin_FailureModes(t *testing.T) {
 		}
 		if state != nil {
 			t.Error("state cookie must not be set on failure")
+		}
+		// The tenant cookie must not be set either: a slug
+		// that never resolved to a tenant has no business in
+		// the callback context.
+		if c := cookieByName(w, oauthTenantCookieName); c != nil {
+			t.Errorf("tenant cookie set for an unknown tenant: %+v", c)
 		}
 	})
 	t.Run("no client_id", func(t *testing.T) {
@@ -288,18 +375,13 @@ func TestCallback_HappyPath(t *testing.T) {
 	seedTenant(t, f.store, "qubitquilt")
 	seedMembership(t, f.store, "qubitquilt", 4242, store.RoleAdmin)
 
-	w, state := runLogin(t, f, "qubitquilt")
-	if state == nil {
-		t.Fatal("no state cookie from login")
-	}
+	w, _ := runLogin(t, f, "qubitquilt")
 	if w.Code != http.StatusFound {
 		t.Errorf("login sanity: status = %d", w.Code)
 	}
-	req := httptest.NewRequest(http.MethodGet,
-		"/auth/tenant/qubitquilt/callback?code=the-code&state="+url.QueryEscape(state.Value), nil)
-	req.AddCookie(state)
+	state, tenant := loginCookies(t, w)
 	resp := httptest.NewRecorder()
-	f.mux().ServeHTTP(resp, req)
+	f.mux().ServeHTTP(resp, callbackRequest(t, "code=the-code&state="+url.QueryEscape(state.Value), state, tenant))
 
 	if resp.Code != http.StatusFound {
 		t.Fatalf("status = %d, want 302; body=%s", resp.Code, resp.Body.String())
@@ -318,7 +400,10 @@ func TestCallback_HappyPath(t *testing.T) {
 	if f.gh.gotClientID != "Iv1.test123456" {
 		t.Errorf("client_id = %q", f.gh.gotClientID)
 	}
-	if f.gh.gotRedirectURI != "https://boop.example.com/auth/tenant/qubitquilt/callback" {
+	// The exchange sent the SAME static redirect_uri the
+	// authorize step registered. A mismatch here is what
+	// makes a wrong-slug callback fail closed at GitHub.
+	if f.gh.gotRedirectURI != "https://boop.example.com/auth/callback" {
 		t.Errorf("redirect_uri = %q", f.gh.gotRedirectURI)
 	}
 	if f.gh.gotAccessToken != "gho_test-token" {
@@ -342,9 +427,11 @@ func TestCallback_HappyPath(t *testing.T) {
 	if len(claims.Tenants) != 1 || claims.Tenants[0].ID != "qubitquilt" || claims.Tenants[0].Role != "admin" {
 		t.Errorf("tenants = %+v", claims.Tenants)
 	}
-	// State cookie is single-use.
-	if got := cookieByName(resp, oauthStateCookieName); got == nil || got.MaxAge >= 0 {
-		t.Errorf("state cookie not cleared: %+v", got)
+	// Both flow cookies are single-use.
+	for _, name := range []string{oauthStateCookieName, oauthTenantCookieName} {
+		if got := cookieByName(resp, name); got == nil || got.MaxAge >= 0 {
+			t.Errorf("%s not cleared: %+v", name, got)
+		}
 	}
 	// Membership profile refresh: avatar from GitHub +
 	// last-seen stamped.
@@ -368,12 +455,10 @@ func TestCallback_NotMember(t *testing.T) {
 	seedTenant(t, f.store, "qubitquilt")
 	f.gh.user = GitHubUser{ID: 999999, Login: "mallory"}
 
-	_, state := runLogin(t, f, "qubitquilt")
-	req := httptest.NewRequest(http.MethodGet,
-		"/auth/tenant/qubitquilt/callback?code=the-code&state="+url.QueryEscape(state.Value), nil)
-	req.AddCookie(state)
+	w, _ := runLogin(t, f, "qubitquilt")
+	state, tenant := loginCookies(t, w)
 	resp := httptest.NewRecorder()
-	f.mux().ServeHTTP(resp, req)
+	f.mux().ServeHTTP(resp, callbackRequest(t, "code=the-code&state="+url.QueryEscape(state.Value), state, tenant))
 
 	if resp.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", resp.Code)
@@ -388,17 +473,16 @@ func TestCallback_NotMember(t *testing.T) {
 }
 
 // BOOP-250a: CSRF — a missing, mismatched, or replayed
-// state fails closed.
+// state fails closed. BOOP-336 adds the tenant cookie to the
+// set of things that must be present.
 func TestCallback_StateChecks(t *testing.T) {
 	t.Run("mismatch", func(t *testing.T) {
 		f := newFixture(t)
 		seedTenant(t, f.store, "qubitquilt")
-		_, state := runLogin(t, f, "qubitquilt")
-		req := httptest.NewRequest(http.MethodGet,
-			"/auth/tenant/qubitquilt/callback?code=the-code&state=attacker-nonce", nil)
-		req.AddCookie(state)
+		w, _ := runLogin(t, f, "qubitquilt")
+		state, tenant := loginCookies(t, w)
 		resp := httptest.NewRecorder()
-		f.mux().ServeHTTP(resp, req)
+		f.mux().ServeHTTP(resp, callbackRequest(t, "code=the-code&state=attacker-nonce", state, tenant))
 		if resp.Code != http.StatusBadRequest {
 			t.Errorf("status = %d, want 400", resp.Code)
 		}
@@ -407,10 +491,8 @@ func TestCallback_StateChecks(t *testing.T) {
 		f := newFixture(t)
 		seedTenant(t, f.store, "qubitquilt")
 		runLogin(t, f, "qubitquilt") // cookie exists in a browser, not on this request
-		req := httptest.NewRequest(http.MethodGet,
-			"/auth/tenant/qubitquilt/callback?code=the-code&state=whatever", nil)
 		resp := httptest.NewRecorder()
-		f.mux().ServeHTTP(resp, req)
+		f.mux().ServeHTTP(resp, callbackRequest(t, "code=the-code&state=whatever"))
 		if resp.Code != http.StatusBadRequest {
 			t.Errorf("status = %d, want 400", resp.Code)
 		}
@@ -418,17 +500,61 @@ func TestCallback_StateChecks(t *testing.T) {
 	t.Run("no code", func(t *testing.T) {
 		f := newFixture(t)
 		seedTenant(t, f.store, "qubitquilt")
-		w, state := runLogin(t, f, "qubitquilt")
-		req := httptest.NewRequest(http.MethodGet,
-			"/auth/tenant/qubitquilt/callback?state="+url.QueryEscape(state.Value), nil)
-		req.AddCookie(state)
+		w, _ := runLogin(t, f, "qubitquilt")
+		state, tenant := loginCookies(t, w)
 		resp := httptest.NewRecorder()
-		f.mux().ServeHTTP(resp, req)
+		f.mux().ServeHTTP(resp, callbackRequest(t, "state="+url.QueryEscape(state.Value), state, tenant))
 		if resp.Code != http.StatusBadRequest {
 			t.Errorf("status = %d, want 400", resp.Code)
 		}
 		if w.Code != http.StatusFound {
 			t.Errorf("login sanity: status = %d", w.Code)
+		}
+	})
+	// BOOP-336: a callback with no tenant cookie is a 400, not
+	// a fall-through to some default tenant. The slug selects
+	// which App credentials the code is exchanged against, so
+	// guessing one would be an authentication bypass, not a
+	// cosmetic gap.
+	t.Run("no tenant cookie", func(t *testing.T) {
+		f := newFixture(t)
+		seedTenant(t, f.store, "qubitquilt")
+		seedMembership(t, f.store, "qubitquilt", 4242, store.RoleAdmin)
+		w, _ := runLogin(t, f, "qubitquilt")
+		state, _ := loginCookies(t, w)
+		resp := httptest.NewRecorder()
+		// State is valid; only the tenant cookie is missing.
+		f.mux().ServeHTTP(resp, callbackRequest(t, "code=the-code&state="+url.QueryEscape(state.Value), state))
+		if resp.Code != http.StatusBadRequest {
+			t.Errorf("status = %d, want 400", resp.Code)
+		}
+		if cookieByName(resp, SessionCookieName) != nil {
+			t.Error("no session may be minted without the tenant context")
+		}
+		// Nothing was exchanged: a missing tenant must not
+		// reach GitHub at all.
+		if f.gh.gotCode != "" {
+			t.Errorf("code exchanged despite the missing tenant cookie: %q", f.gh.gotCode)
+		}
+	})
+	// The slug cannot be forged from the query string: the
+	// callback reads it only from the host-only cookie a
+	// Login on this browser wrote.
+	t.Run("tenant is not read from the query", func(t *testing.T) {
+		f := newFixture(t)
+		seedTenant(t, f.store, "qubitquilt")
+		w, _ := runLogin(t, f, "qubitquilt")
+		state, tenant := loginCookies(t, w)
+		resp := httptest.NewRecorder()
+		// A state-valid callback carrying ?slug= of another
+		// tenant in the URL changes nothing.
+		f.mux().ServeHTTP(resp, callbackRequest(t,
+			"code=the-code&state="+url.QueryEscape(state.Value)+"&slug=michaelruelas", state, tenant))
+		if resp.Code == http.StatusNotFound {
+			t.Fatal("query slug must not select the tenant")
+		}
+		if tenant.Value != "qubitquilt" {
+			t.Errorf("tenant cookie mutated: %q", tenant.Value)
 		}
 	})
 }
@@ -437,27 +563,25 @@ func TestCallback_StateChecks(t *testing.T) {
 // tenants as 404, missing credentials as 503.
 func TestCallback_FailureModes(t *testing.T) {
 	type env struct {
-		f     *fixture
-		state *http.Cookie
+		f      *fixture
+		state  *http.Cookie
+		tenant *http.Cookie
 	}
 	setup := func(t *testing.T) *env {
 		f := newFixture(t)
 		seedTenant(t, f.store, "qubitquilt")
 		seedMembership(t, f.store, "qubitquilt", 4242, store.RoleAdmin)
-		_, state := runLogin(t, f, "qubitquilt")
-		return &env{f: f, state: state}
+		w, _ := runLogin(t, f, "qubitquilt")
+		state, tenant := loginCookies(t, w)
+		return &env{f: f, state: state, tenant: tenant}
 	}
 	call := func(e *env, code string) *httptest.ResponseRecorder {
-		target := "/auth/tenant/qubitquilt/callback"
+		query := "state=" + url.QueryEscape(e.state.Value)
 		if code != "" {
-			target += "?code=" + code + "&state=" + url.QueryEscape(e.state.Value)
-		} else {
-			target += "?state=" + url.QueryEscape(e.state.Value)
+			query = "code=" + code + "&" + query
 		}
-		req := httptest.NewRequest(http.MethodGet, target, nil)
-		req.AddCookie(e.state)
 		resp := httptest.NewRecorder()
-		e.f.mux().ServeHTTP(resp, req)
+		e.f.mux().ServeHTTP(resp, callbackRequest(t, query, e.state, e.tenant))
 		return resp
 	}
 	t.Run("token exchange fails", func(t *testing.T) {
@@ -481,12 +605,18 @@ func TestCallback_FailureModes(t *testing.T) {
 			t.Errorf("status = %d, want 502", resp.Code)
 		}
 	})
-	t.Run("unknown tenant", func(t *testing.T) {
+	t.Run("unknown tenant in the cookie", func(t *testing.T) {
 		f := newFixture(t)
-		w := httptest.NewRecorder()
-		f.mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/tenant/ghost/callback?code=x", nil))
-		if w.Code != http.StatusNotFound {
-			t.Errorf("status = %d, want 404", w.Code)
+		seedTenant(t, f.store, "qubitquilt")
+		// A login for a real tenant, then the tenant cookie
+		// is swapped for one naming a tenant that is gone.
+		w, _ := runLogin(t, f, "qubitquilt")
+		state, _ := loginCookies(t, w)
+		stale := &http.Cookie{Name: oauthTenantCookieName, Value: "ghost"}
+		resp := httptest.NewRecorder()
+		f.mux().ServeHTTP(resp, callbackRequest(t, "code=the-code&state="+url.QueryEscape(state.Value), state, stale))
+		if resp.Code != http.StatusNotFound {
+			t.Errorf("status = %d, want 404", resp.Code)
 		}
 	})
 	t.Run("no encrypted secret", func(t *testing.T) {
@@ -498,12 +628,10 @@ func TestCallback_FailureModes(t *testing.T) {
 			t.Fatalf("seed: %v", err)
 		}
 		seedMembership(t, f.store, "qubitquilt", 4242, store.RoleAdmin)
-		_, state := runLogin(t, f, "qubitquilt")
-		req := httptest.NewRequest(http.MethodGet,
-			"/auth/tenant/qubitquilt/callback?code=the-code&state="+url.QueryEscape(state.Value), nil)
-		req.AddCookie(state)
+		w, _ := runLogin(t, f, "qubitquilt")
+		state, tenant := loginCookies(t, w)
 		resp := httptest.NewRecorder()
-		f.mux().ServeHTTP(resp, req)
+		f.mux().ServeHTTP(resp, callbackRequest(t, "code=the-code&state="+url.QueryEscape(state.Value), state, tenant))
 		if resp.Code != http.StatusServiceUnavailable {
 			t.Errorf("status = %d, want 503", resp.Code)
 		}
