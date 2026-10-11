@@ -199,11 +199,35 @@ If you are creating a new App (or rotating the existing one's key):
    path only.
 3. **Permissions:** as listed in [deployment.md](./deployment.md#github-app-setup).
    **Member permissions (OAuth scopes): leave all unchecked.**
-   The admin sign-in flow (BOOP-337) requests nothing — GitHub Apps
-   take no `scope` param, and the `qubitquilt` org-ownership check
-   reads `GET /orgs/{org}/memberships/{user}` with the caller's own
-   user token, which needs no extra grant. `Metadata: read-only` is
-   always granted and is the only one the OAuth leg relies on.
+   The admin sign-in flow (BOOP-337) requests no OAuth
+   scope (GitHub Apps take no `scope` param), but it does need one
+   **organization** permission, under Permissions →
+   Organization permissions:
+
+   | Organization permission | Access | Why |
+   |---|---|---|
+   | `Members` | **Read-only** | `GET /orgs/{org}/memberships/{user}` reads one user's org role, and that read is the whole admin admission check. |
+
+   `Metadata: read-only` is always granted and is the only
+   permission the OAuth *leg* relies on — `GET /user` needs
+   nothing else.
+
+   Without `Members: read` the callback gets `403 Resource not
+   accessible by integration` from GitHub and the admin
+   sign-in answers **502**. That is
+   [issue #371](https://github.com/qubitquilt/boop/issues/371):
+   an earlier revision of this guide claimed no grant was
+   needed, and that claim is why the App shipped without it.
+
+   The grant lives on the **installation**, not only on the
+   App. After adding the permission to the App you must
+   re-open its installation on `qubitquilt` and accept the new
+   permission, or the running installation keeps the old set
+   and the 502 persists.
+
+   Tenants see the `Members` prompt on their own install too.
+   That is the cost of org-ownership admission, and BOOP-337
+   takes it deliberately.
 4. **Subscribe to events:** `Pull request`, `Issue comment`,
    `Installation`, `Installation repositories`.
 5. **Setup URL** (post-install redirect). Under Settings → General →

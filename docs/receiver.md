@@ -642,7 +642,11 @@ response carries no ID token to hold a nonce claim. The callback
 exchanges the code, resolves the profile, and calls
 `GET /orgs/qubitquilt/memberships/{user}` on the *same fresh access
 token* — the caller's own token answers the membership question, so
-the check needs no extra permission grant and no database row. Only
+no database row is consulted. That read is bounded by the App's
+installation permissions: the BoopPr App must carry the organization
+`Members: read` permission, or GitHub answers 403 "Resource not
+accessible by integration" and the callback 502s
+([issue #371](https://github.com/qubitquilt/boop/issues/371)). Only
 role `admin` (an org owner) is admitted; anything else gets a
 receiver-side 403 page, and a GitHub failure is a 502 rather than a
 pass, because an unknown answer must not open the console.

@@ -123,9 +123,15 @@ type githubOAuthAPI interface {
 	// OrgMembership resolves the caller's role in an org
 	// (GET /orgs/{org}/memberships/{username}). BOOP-337
 	// admits a platform admin on the answer: role == "admin"
-	// means the user owns the org. The caller's own token
-	// answers the question, so the check needs no extra
-	// permission grant.
+	// means the user owns the org.
+	//
+	// The caller's own token answers the question, but it
+	// can only answer it if the App carries the org Members
+	// permission. A GitHub App's user-to-server token
+	// inherits the App's installation permissions, so an
+	// App that requests no organization permissions gets
+	// 403 "Resource not accessible by integration" — see
+	// docs/secrets.md#github-app-setup-walkthrough.
 	OrgMembership(ctx context.Context, accessToken, org, username string) (string, error)
 }
 
@@ -697,10 +703,19 @@ func (c *githubOAuthClient) FetchUser(ctx context.Context, accessToken string) (
 	return user, nil
 }
 
-// OrgMembership resolves the caller's role in an org. The
-// caller's own user access token answers it — a GitHub App
-// user token can read the orgs the user belongs to, so this
-// needs no extra permission grant on the App.
+// OrgMembership resolves the caller's role in an org.
+//
+// The caller's own user access token answers it — but only
+// within the App's granted permissions. A GitHub App's
+// user-to-server token inherits the App's installation
+// permissions, so reading another user's org membership
+// requires the org Members permission on the installation.
+// Without it GitHub answers 403 "Resource not accessible by
+// integration" and the admin sign-in fails closed with a
+// 502. The BoopPr App shipped with repository permissions
+// only, which is how qubitquilt/boop#371 happened; see
+// docs/secrets.md#github-app-setup-walkthrough for the
+// grant the App and its installation now need.
 //
 // 404 means "not a member" and 200 with role "" means
 // "pending/left"; both are non-admin answers, so the caller

@@ -145,7 +145,8 @@ func (e Endpoints) UserURL() string { return e.apiBase() + "user" }
 
 // OrgMembershipURL answers the platform-admin admission question
 // (BOOP-337): the caller's role in an org. The caller's own
-// access token answers it, so no extra permission grant is needed.
+// access token answers it, bounded by the App's granted
+// permissions — this endpoint needs the org Members permission.
 func (e Endpoints) OrgMembershipURL(org, username string) string {
 	return e.apiBase() + "orgs/" + url.PathEscape(org) + "/memberships/" + url.PathEscape(username)
 }

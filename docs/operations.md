@@ -227,6 +227,32 @@ grant someone admin, make them an owner of the `qubitquilt` org on
 GitHub. To revoke, demote them there. There is no `platform_admins`
 row to insert and no IdP client to configure.
 
+That call is bounded by the App's installation permissions. The
+BoopPr App must carry the organization `Members: read` permission,
+and its installation on `qubitquilt` must grant it — see
+[secrets.md](./secrets.md#github-app-setup-walkthrough). A GitHub
+App's user-to-server token inherits the App's granted permissions,
+so "the user's own token answers it" is not sufficient on its own.
+
+#### Admin sign-in returns 502
+
+The log line to grep:
+
+```
+kubectl logs deploy/boop-receiver -n dev-tools | grep "admin callback: org membership"
+```
+
+`status 403` with `Resource not accessible by integration` means
+GitHub refused the membership read, not that the user is not an
+owner. The App is missing the organization `Members` permission, or
+the installation has not accepted it since the App changed. Grant it
+and re-open the installation on `qubitquilt` to accept. The 502 is
+correct behavior — the receiver cannot admit or deny from an unknown
+answer, so it fails closed.
+
+`status 404` is different: that is a real answer meaning the user is
+not a member of `qubitquilt`. Check their role on GitHub.
+
 The receiver 503s `/auth/admin/login` until the admin session
 secret and the platform GitHub OAuth credentials are present — see
 [secrets.md](./secrets.md#admin-sso-surface-boop-279-boop-337). An
