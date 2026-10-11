@@ -446,6 +446,32 @@ func TestComposition_InstallWebhookToTenantLogin(t *testing.T) {
 	}
 }
 
+// BOOP-363: the legacy-secret fallback is opt-in now. With
+// BOOP_KEEP_LEGACY_WEBHOOK_SECRET unset the fallback is closed,
+// so a legacy-path delivery for an unknown installation fails
+// closed (401) even though WEBHOOK_SECRET is set — before the
+// wiring the flag was read by a boot log line and nothing else,
+// and the fallback verified anyway while the log claimed the
+// opposite.
+func TestHandleWebhook_LegacyFallbackClosedWithoutFlag(t *testing.T) {
+	h, st := legacyHandler(t, "Iv23li-platform-client", "platform-client-secret")
+	h.cfg.KeepLegacyWebhookSecret = false
+
+	body := []byte(stockInstallationCreatedBody)
+	req := httptest.NewRequest(http.MethodPost, "/webhook/legacy", bytes.NewReader(body))
+	req.Header.Set("X-GitHub-Delivery", "legacy-fallback-closed-001")
+	req.Header.Set("X-GitHub-Event", "installation")
+	req.Header.Set("X-Hub-Signature-256", signedPayload(h.cfg.WebhookSecret, body))
+	w := httptest.NewRecorder()
+	h.HandleWebhook(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body=%s", w.Code, w.Body.String())
+	}
+	if _, err := st.GetTenant(context.Background(), "acme"); !errors.Is(err, store.ErrUnknownTenant) {
+		t.Errorf("err = %v, want ErrUnknownTenant (nothing onboarded)", err)
+	}
+}
+
 // TestHandleWebhook_LegacyInstallationEventWithoutSecretRejected
 // pins the HMAC gate: with WEBHOOK_SECRET empty the legacy path
 // fails closed (401 "no verify secret") for a platform install

@@ -125,15 +125,24 @@ type Config struct {
 	// later commit adds openbao-transit). The store layer
 	// never sees this — it only stores ciphertext.
 	KMSProvider kms.Provider
-	// KeepLegacyWebhookSecret, when true, retains the
-	// WEBHOOK_SECRET env-var fallback for webhooks that do
-	// not match any tenant row. The legacy fallback is the
-	// migration window path so existing homelab installs
-	// keep working between BOOP-210 landing and the
-	// homelab-tenant seed catching up. main.go flips this
-	// off (BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1) on the
-	// rollout day; the receiver log line at boot names the
-	// value so an operator can spot a stale deployment.
+	// KeepLegacyWebhookSecret, when true (BOOP_KEEP_LEGACY_
+	// WEBHOOK_SECRET=1), retains the WEBHOOK_SECRET env-var
+	// fallback for legacy-path deliveries whose installation
+	// resolves to no tenant row. Unset — the default — closes
+	// the fallback and those deliveries 401 (BOOP-363 wiring;
+	// before it the flag was read by a log line and nothing
+	// else, so the fallback was live while the boot log
+	// reported it disabled).
+	//
+	// The escape hatch is load-bearing while the platform App
+	// onboards new signups through /webhook/legacy: an
+	// installation.created delivery is signed with the
+	// platform App's secret (= WEBHOOK_SECRET) and its org has
+	// no tenant row yet, so the fallback is the only thing
+	// that can verify it. The pugquilt Deployment carries =1
+	// for exactly that reason; an operator may flip it off
+	// only once installs stop arriving through the legacy
+	// path.
 	KeepLegacyWebhookSecret bool
 	// Free-signup PoC (BOOP-241 legacy onboarding): the
 	// platform App's own OAuth surface, stamped onto every
@@ -699,17 +708,18 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 			http.Error(w, "tenant secret unavailable", http.StatusServiceUnavailable)
 			return
 		case verifyUnknownTenant:
-			// No tenant match. The migration
-			// window path is the legacy
-			// cfg.WebhookSecret (the homelab
-			// App before the homelab-tenant
-			// seed has run, or future legacy
-			// installs). main.go flips this
-			// off via BOOP_KEEP_LEGACY_WEBHOOK_SECRET
-			// on the rollout day; an empty
-			// legacy secret then fails
-			// closed below.
-			if h.cfg.WebhookSecret == "" {
+			// No tenant match. The legacy
+			// cfg.WebhookSecret fallback is
+			// opt-in (BOOP-363): it verifies
+			// only when
+			// BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1
+			// — the posture a deployment sets
+			// while the platform App still
+			// onboards new signups through
+			// this path. Unset, or an empty
+			// legacy secret, fails closed
+			// with a 401.
+			if !h.cfg.KeepLegacyWebhookSecret || h.cfg.WebhookSecret == "" {
 				h.logger.Warn("no verify secret", "delivery", deliveryID, "installation", installationID)
 				http.Error(w, "no verify secret", http.StatusUnauthorized)
 				return
@@ -1538,7 +1548,7 @@ const (
 	outcomeAccepted    submitJobOutcome = iota
 	outcomeDuplicate                    // a Job already exists for this head SHA
 	outcomeRateLimited                  // tenant_paused, daily_cap, or monthly_budget
-	outcomeRefused                      // repo_not_allowed — a policy refusal, never a retry
+	outcomeRefused                      // repo_not_allowed / tenant_mismatch / no_tenant — policy refusals, never a retry
 )
 
 // submitJobResult is the structured result of
@@ -1673,7 +1683,32 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// path) keeps the pre-BOOP-231 behaviour intact:
 	// no per-tenant PriorityClass, no tenant_id on the
 	// run row, no cap to enforce.
-	tenantID, priorityClass := h.resolveTenantForJob(ctx, args.installationID)
+	tenantID, priorityClass, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
+
+	// BOOP-363: a delivery whose installation.id resolves to no
+	// tenant row is refused, not run unattributed. The old ("",
+	// "") fall-through compounded three problems — the daily
+	// cap never engaged (tenantDailyCapSnapshot returns (0, 0)
+	// for an empty tenant), the Job ran on the platform
+	// OpenRouter key, and UpsertRun wrote tenant_id = "" — all
+	// one root cause: the receiver cannot attribute the work,
+	// so it must not do the work. Same class as the
+	// tenant_mismatch refusal below.
+	//
+	// The refusal only fires when the delivery itself carries
+	// no verified tenant (the legacy path). On the per-tenant
+	// slug path the delivery verified for a real tenant and the
+	// reconciliation below attributes it there — a verified
+	// delivery is never dropped.
+	if errors.Is(resolveErr, store.ErrUnknownTenant) && args.verifiedTenantID == "" {
+		res.Outcome = outcomeRefused
+		res.ResetReason = "no_tenant"
+		res.Detail = fmt.Sprintf("installation %d resolves to no tenant row; refusing unattributed review", args.installationID)
+		h.logger.Warn("no tenant for installation",
+			"delivery", args.delivery,
+			"installation", args.installationID)
+		return res, nil
+	}
 
 	// 2026-09-17 review F1/F2: the HMAC-verified tenant is the
 	// authoritative attribution identity. The installation id
@@ -2724,28 +2759,37 @@ func (h *Handler) publicRunURL(tenantID, jobName string) string {
 
 // resolveTenantForJob returns the (tenantID, priorityClass)
 // pair the BOOP-230 + BOOP-231 paths need at submit time.
-// Returns ("", "") for legacy single-tenant installs
-// (no BOOP-210 tenant row) so the fall-through behaviour
-// is unchanged: no per-tenant PriorityClass, no
-// tenant_id on the run row.
 //
-// The lookup is best-effort — transient store errors
-// return empty and are logged at Warn. Operators can
-// spot a sustained backend failure from the receiver
-// logs and recover via the existing tenant seeding
-// runbook (see seedHomelabTenant in main.go).
-func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass string) {
+// BOOP-363 splits the old silent ("", "") fall-through into
+// its two causes:
+//
+//   - store.ErrUnknownTenant — a definitive "no tenant row for
+//     this installation" — is returned to the caller, which
+//     refuses the delivery: the receiver cannot attribute the
+//     work (no cap, no run row, the platform OpenRouter key
+//     would pay), so it does not do the work.
+//   - any other store error keeps the fail-open contract —
+//     ("", "", nil) and a Warn naming the error transient — so
+//     a KMS or Postgres blip does not 500 every delivery.
+//     Operators spot a sustained backend failure from the
+//     receiver logs and recover via the existing tenant
+//     seeding runbook (see seedHomelabTenant in main.go).
+//
+// A nil store (data layer disabled) returns ("", "", nil): the
+// legacy pre-BOOP-210 behaviour, unchanged.
+func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass string, err error) {
 	if h.store == nil {
-		return "", ""
+		return "", "", nil
 	}
 	tenant, err := h.store.LookupTenantByInstallation(ctx, installationID)
 	if err != nil {
-		if !errors.Is(err, store.ErrUnknownTenant) {
-			h.logger.Warn("tenant lookup for submit failed", "installation", installationID, "err", err)
+		if errors.Is(err, store.ErrUnknownTenant) {
+			return "", "", err
 		}
-		return "", ""
+		h.logger.Warn("tenant lookup for submit failed (transient; proceeding unattributed)", "installation", installationID, "err", err)
+		return "", "", nil
 	}
-	return tenant.ID, tenant.PriorityClass
+	return tenant.ID, tenant.PriorityClass, nil
 }
 
 // checkDailyCapWith enforces the BOOP-231 daily cap

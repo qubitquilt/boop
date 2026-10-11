@@ -1073,7 +1073,13 @@ func TestHandleWebhookBoundsSlowGitHubRequest(t *testing.T) {
 	// The slow PR fetch returns before claimJobSlot runs, so the
 	// handler does not need a kube client.
 	h := &Handler{
-		cfg:      Config{WebhookSecret: secret, BotLogin: "booppr[bot]"},
+		cfg: Config{
+			WebhookSecret: secret,
+			BotLogin:      "booppr[bot]",
+			// BOOP-363: the fallback is opt-in; this harness
+			// stands in for a deployment with it enabled.
+			KeepLegacyWebhookSecret: true,
+		},
 		logger:   slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)),
 		ghClient: mgr,
 		dedup:    newDeliveryDedup(4096),

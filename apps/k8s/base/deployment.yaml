@@ -166,6 +166,18 @@ spec:
                 secretKeyRef:
                   name: boop-secrets
                   key: WEBHOOK_SECRET
+            # BOOP-363 wires BOOP_KEEP_LEGACY_WEBHOOK_SECRET for
+            # real: unset now closes the legacy-secret fallback,
+            # so it must be explicitly =1 while the platform App
+            # onboards new signups through /webhook/legacy — an
+            # installation.created delivery is signed with the
+            # platform App's secret (= WEBHOOK_SECRET) and its
+            # org has no tenant row yet, so the fallback is the
+            # only thing that can verify it. Flip it off only
+            # when installs stop arriving through the legacy
+            # path.
+            - name: BOOP_KEEP_LEGACY_WEBHOOK_SECRET
+              value: "1"
             - name: GITHUB_APP_ID
               valueFrom:
                 secretKeyRef:
