@@ -35,6 +35,17 @@ The user's own token answers this, so no extra permission grant
 is required. GitHub Apps can authenticate on behalf of a user;
 an app does not need to be installed for a user to authorize it.
 
+> **Correction (issue #371).** The conclusion above is wrong.
+> The first sentence is true — an App can get a user token
+> without being installed — but a GitHub App's user-to-server
+> token **inherits the App's installation permissions**. The
+> BoopPr App shipped with repository permissions only, so this
+> call returned `403 Resource not accessible by integration`
+> and every admin sign-in 502'd. The BoopPr App needs the
+> organization `Members: read` permission. The rest of this
+> ticket's design stands; see
+> [secrets.md](../secrets.md#github-app-setup-walkthrough).
+
 ## Design
 
 Two routes on `admin.booppr.com`, mirroring the tenant pair:

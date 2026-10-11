@@ -491,6 +491,11 @@ configuration per App:
   - `Issues`: read & write (the status thread is an issue comment).
   - `Contents`: read (clone).
   - `Metadata`: read (default).
+  - Organization `Members`: **read & write is not needed — read
+    only**. Required by the BOOP-337 admin admission check
+    (`GET /orgs/{org}/memberships/{user}`). Without it every admin
+    sign-in fails with a 502 — see
+    [issue #371](https://github.com/qubitquilt/boop/issues/371).
 - **Events:** `Pull request`, `Issue comment`, `Installation`,
   `Installation repositories`.
 - **Setup URL** (the platform App's post-install redirect):
@@ -510,8 +515,10 @@ configuration per App:
   console origins reach the same receiver, so the path selects the
   handler.
 - **Member permissions (OAuth scopes):** none checked. The admin
-  sign-in flow requests nothing; org ownership is read with the
-  caller's own token.
+  sign-in flow requests no OAuth scope; org ownership is read with
+  the caller's own token, bounded by the App's installation
+  permissions. The organization `Members: read` permission above is
+  what makes that read succeed — a scope checkbox is not involved.
 - **Installation:** per tenant org/repo. `GITHUB_APP_INSTALLATION_ID`
   is no longer read by the receiver itself — `jobbuilder.go` only
   forwards it to the review Job; the per-tenant App's credentials

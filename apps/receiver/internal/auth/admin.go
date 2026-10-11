@@ -184,12 +184,14 @@ func (h *Handler) AdminCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	// BOOP-337 admission rule: the caller must own the admin
 	// org. Answered by the same fresh access token the
-	// callback already holds, so no extra permission grant is
-	// needed and no database row is consulted. A GitHub
-	// error here is a 502 — the caller cannot be admitted or
-	// denied from an unknown answer, and failing open would
-	// hand the admin console to anyone GitHub would not
-	// confirm.
+	// callback already holds, so no database row is consulted.
+	// The App must still carry the org Members permission —
+	// a GitHub App's user token inherits the App's
+	// installation permissions — or GitHub 403s and this is a
+	// 502. A GitHub error here is a 502 whatever its cause:
+	// the caller cannot be admitted or denied from an unknown
+	// answer, and failing open would hand the admin console to
+	// anyone GitHub would not confirm.
 	role, err := h.gh.OrgMembership(r.Context(), accessToken, adminOrg, user.Login)
 	if err != nil {
 		h.logger.Error("admin callback: org membership", "org", adminOrg, "github_user", user.Login, "err", err)
