@@ -64,7 +64,6 @@ export function ArtifactsTab({
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-md)",
-        maxWidth: 900,
       }}
     >
       {error ? (

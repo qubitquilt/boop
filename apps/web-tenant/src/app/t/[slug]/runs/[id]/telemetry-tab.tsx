@@ -34,7 +34,6 @@ export function TelemetryTab({ telemetry }: { telemetry: TenantRunTelemetry }) {
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-xl)",
-        maxWidth: 900,
       }}
     >
       {total === 0 ? (

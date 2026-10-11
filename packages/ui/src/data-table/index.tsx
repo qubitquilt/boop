@@ -9,6 +9,7 @@
 
 import { useMemo, useState } from "react";
 import { toCsvMatrix, downloadCsvFile } from "../csv";
+import { TagFilter } from "../tag";
 
 export type DataTableColumn<T> = {
   key: string;
@@ -18,6 +19,14 @@ export type DataTableColumn<T> = {
   /** Custom cell (links, badges); defaults to the value. */
   render?: (row: T) => React.ReactNode;
   align?: "left" | "right";
+  /**
+   * BOOP-379: the column is a filter dimension, not a rendered
+   * cell — no header, no cells; its distinct values drive a tag
+   * filter bar above the table. The CSV export keeps emitting
+   * the underlying value: the export is the full record, the
+   * table is the view.
+   */
+  asFilter?: boolean;
 };
 
 export type DataTableProps<T> = {
@@ -55,12 +64,31 @@ export function DataTable<T>({
   const [sortKey, setSortKey] = useState<string>(columns[0]?.key ?? "");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(0);
+  // BOOP-379: one selection set per filter dimension; a missing
+  // or empty entry means "no filter on that dimension".
+  const [filters, setFilters] = useState<Record<string, string[]>>({});
+
+  const filterColumns = columns.filter((c) => c.asFilter);
+  const tableColumns = columns.filter((c) => !c.asFilter);
+
+  const filtered = useMemo(() => {
+    const active = Object.entries(filters).filter(([, sel]) => sel.length > 0);
+    if (active.length === 0) return rows;
+    return rows.filter((row) =>
+      active.every(([key, sel]) => {
+        const col = columns.find((c) => c.key === key);
+        if (!col) return true;
+        const v = cellValue(col, row);
+        return v != null && sel.includes(String(v));
+      }),
+    );
+  }, [rows, columns, filters]);
 
   const sorted = useMemo(() => {
     const col = columns.find((c) => c.key === sortKey);
-    if (!col) return rows;
+    if (!col) return filtered;
     const dir = sortDir === "asc" ? 1 : -1;
-    return [...rows].sort((a, b) => {
+    return [...filtered].sort((a, b) => {
       const av = cellValue(col, a);
       const bv = cellValue(col, b);
       if (av == null && bv == null) return 0;
@@ -71,7 +99,7 @@ export function DataTable<T>({
       }
       return (av - bv) * dir;
     });
-  }, [rows, columns, sortKey, sortDir]);
+  }, [filtered, columns, sortKey, sortDir]);
 
   const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const current = Math.min(page, pages - 1);
@@ -98,6 +126,11 @@ export function DataTable<T>({
     downloadCsvFile(toCsvMatrix(matrix), csvFilename);
   };
 
+  const setFilter = (key: string, next: string[]) => {
+    setFilters((f) => ({ ...f, [key]: next }));
+    setPage(0);
+  };
+
   const cell: React.CSSProperties = {
     padding: "10px 14px",
     textAlign: "left",
@@ -108,6 +141,53 @@ export function DataTable<T>({
 
   return (
     <div>
+      {filterColumns.map((col) => {
+        const counts: Record<string, number> = {};
+        for (const row of rows) {
+          const v = cellValue(col, row);
+          if (v == null) continue;
+          const k = String(v);
+          counts[k] = (counts[k] || 0) + 1;
+        }
+        const values = Object.keys(counts).sort((a, b) =>
+          counts[b] - counts[a] || a.localeCompare(b),
+        );
+        if (values.length <= 1) {
+          // One distinct value carries no information as a
+          // filter — render it as static tags only when there is
+          // something to choose between.
+          return null;
+        }
+        return (
+          <div
+            key={col.key}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "var(--boop-spacing-sm)",
+              marginBottom: "var(--boop-spacing-sm)",
+              flexWrap: "wrap",
+            }}
+          >
+            <span
+              style={{
+                color: "var(--boop-fg-muted)",
+                fontSize: "var(--boop-font-size-2xs)",
+                textTransform: "uppercase",
+                letterSpacing: "0.07em",
+              }}
+            >
+              {col.header}
+            </span>
+            <TagFilter
+              values={values}
+              selected={filters[col.key] || []}
+              counts={counts}
+              onChange={(next) => setFilter(col.key, next)}
+            />
+          </div>
+        );
+      })}
       <div
         style={{
           display: "flex",
@@ -153,7 +233,7 @@ export function DataTable<T>({
         >
           <thead>
             <tr>
-              {columns.map((c) => (
+              {tableColumns.map((c) => (
                 <th
                   key={c.key}
                   onClick={() => toggleSort(c.key)}
@@ -203,7 +283,7 @@ export function DataTable<T>({
                     : undefined
                 }
               >
-                {columns.map((c) => (
+                {tableColumns.map((c) => (
                   <td
                     key={c.key}
                     style={{
@@ -219,7 +299,7 @@ export function DataTable<T>({
             {visible.length === 0 ? (
               <tr>
                 <td
-                  colSpan={columns.length}
+                  colSpan={tableColumns.length}
                   style={{
                     ...cell,
                     textAlign: "center",

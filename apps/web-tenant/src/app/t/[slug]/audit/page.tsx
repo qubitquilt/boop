@@ -12,6 +12,11 @@ import type { TenantAuditResponse } from "@boop/api-client/tenant";
 import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
+
+// BOOP-379: the grid declares its columns once; the header row
+// and every row template share the same constant.
+const AUDIT_GRID: string = "1.4fr 1.4fr 1fr 1fr";
+
 /**
  * BOOP-284c / D6: the tenant-scoped audit log. Filters:
  * actor, action, target, time range (TimeRangePicker).
@@ -107,7 +112,6 @@ export default function TenantAuditPage(props: {
     <div
       style={{
         padding: "var(--boop-gutter)",
-        maxWidth: 1280,
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-lg)",
@@ -184,7 +188,7 @@ export default function TenantAuditPage(props: {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "1.4fr 1.4fr 1fr 1fr",
+              gridTemplateColumns: AUDIT_GRID,
               gap: "var(--boop-spacing-md)",
               padding: "10px 14px",
               color: "var(--boop-fg-muted)",
@@ -207,7 +211,7 @@ export default function TenantAuditPage(props: {
               onClick={() => setSelected(ev)}
               style={{
                 display: "grid",
-                gridTemplateColumns: "1.4fr 1.4fr 1fr 1fr",
+                gridTemplateColumns: AUDIT_GRID,
                 alignItems: "center",
                 gap: "var(--boop-spacing-md)",
                 padding: "10px 14px",

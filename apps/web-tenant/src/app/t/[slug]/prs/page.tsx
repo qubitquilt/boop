@@ -15,6 +15,11 @@ import type {
 } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
+
+// BOOP-379: the grid declares its columns once; the header row
+// and every row template share the same constant.
+const PRS_GRID: string = "1.6fr 100px 110px 1fr 110px 120px";
+
 /**
  * BOOP-285b / D4: the PRs feed. Status badges via
  * <PrStatusBadge>, filters (repo, status, mine,
@@ -136,7 +141,6 @@ export default function TenantPRsPage(props: {
     <div
       style={{
         padding: "var(--boop-gutter)",
-        maxWidth: 1280,
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-lg)",
@@ -253,7 +257,7 @@ export default function TenantPRsPage(props: {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1.6fr 100px 110px 1fr 110px 120px",
+            gridTemplateColumns: PRS_GRID,
             gap: "var(--boop-spacing-md)",
             padding: "10px 14px",
             color: "var(--boop-fg-muted)",
@@ -278,7 +282,7 @@ export default function TenantPRsPage(props: {
                 key={key}
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "1.6fr 100px 110px 1fr 110px 120px",
+                  gridTemplateColumns: PRS_GRID,
                   alignItems: "center",
                   gap: "var(--boop-spacing-md)",
                   padding: "10px 14px",

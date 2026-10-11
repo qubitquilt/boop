@@ -88,7 +88,6 @@ export default async function RunDetailPage(
     <div
       style={{
         padding: "var(--boop-gutter)",
-        maxWidth: 1200,
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-lg)",

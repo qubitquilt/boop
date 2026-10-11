@@ -2,6 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { KpiCard, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
+
+// BOOP-379: the grid declares its columns once; the header row
+// and every row template share the same constant.
+const HOME_RECENT_GRID: string = "1.5fr 110px 1fr 100px 1.2fr";
+
 import type {
   TenantConfig,
   TenantKpi,
@@ -53,7 +58,6 @@ export default async function TenantHome(props: {
     <div
       style={{
         padding: "var(--boop-gutter)",
-        maxWidth: 1280,
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-xl)",
@@ -140,7 +144,7 @@ export default async function TenantHome(props: {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1.5fr 110px 1fr 100px 1.2fr",
+            gridTemplateColumns: HOME_RECENT_GRID,
             gap: "var(--boop-spacing-md)",
             padding: "10px 14px",
             color: "var(--boop-fg-muted)",
@@ -162,7 +166,7 @@ export default async function TenantHome(props: {
               key={run.id}
               style={{
                 display: "grid",
-                gridTemplateColumns: "1.5fr 110px 1fr 100px 1.2fr",
+                gridTemplateColumns: HOME_RECENT_GRID,
                 alignItems: "center",
                 gap: "var(--boop-spacing-md)",
                 padding: "10px 14px",

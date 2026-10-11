@@ -10,6 +10,7 @@ export * from "./time-range-picker";
 export * from "./role-gate";
 export * from "./feedback-form";
 export * from "./data-table";
+export * from "./tag";
 export * from "./csv";
 export * from "./charts";
 

@@ -28,6 +28,10 @@ import {
  * load-more pattern over next_cursor.
  */
 
+
+// BOOP-379: the grid declares its columns once; the header row
+// and every row template share the same constant.
+const RUNS_GRID: string = "1.4fr 1.4fr 100px 1fr 90px 90px 1.1fr";
 const STATUSES: (RunStatus | "")[] = [
   "",
   "pending",
@@ -107,7 +111,6 @@ export default function TenantRunsPage(props: {
     <div
       style={{
         padding: "var(--boop-gutter)",
-        maxWidth: 1280,
         // Left-aligned, not centered: at wide viewports the
         // sidebar already anchors the left edge, so `margin: 0 auto`
         // pushed the runs table into the middle of the content area
@@ -205,7 +208,7 @@ export default function TenantRunsPage(props: {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "1.4fr 1.4fr 100px 1fr 90px 90px 1.1fr",
+              gridTemplateColumns: RUNS_GRID,
             gap: "var(--boop-spacing-md)",
             padding: "10px 14px",
             color: "var(--boop-fg-muted)",
@@ -229,7 +232,7 @@ export default function TenantRunsPage(props: {
               key={run.id}
               style={{
                 display: "grid",
-                gridTemplateColumns: "1.4fr 1.4fr 100px 1fr 90px 90px 1.1fr",
+                gridTemplateColumns: RUNS_GRID,
                 alignItems: "center",
                 gap: "var(--boop-spacing-md)",
                 padding: "10px 14px",
