@@ -42,6 +42,7 @@ const (
 // individual statements.
 type RetentionResult struct {
 	Pruned     int64 // rows deleted by PruneRuns
+	Repaired   int64 // missing prs rows created by RepairMissingPRs
 	Analyzed   bool  // true if ANALYZE runs ran this tick
 	DurationMS int64 // wall-clock time for the whole tick
 }
@@ -75,11 +76,18 @@ func (s *Store) PruneRuns(ctx context.Context, retention time.Duration) (int64, 
 }
 
 // RunRetention is the periodic tick called by the receiver's
-// retention loop (BOOP-290g). Two steps:
+// retention loop (BOOP-290g). Three steps:
 //
 //  1. PruneRuns: delete runs older than `retention`. The
 //     ON DELETE CASCADE takes care of the child rows.
-//  2. ANALYZE runs: refresh the planner's statistics after
+//  2. RepairMissingPRs: create any prs row a run references
+//     but the table lacks (BOOP-371). The runs FK added by
+//     BOOP-372 is MATCH SIMPLE and `runs.tenant_id` is NULL
+//     for the legacy single-tenant tail, so VALIDATE would
+//     pass on exactly the rows it cannot check — this pass is
+//     what actually covers them, and it must run regardless
+//     of whether that FK has landed yet.
+//  3. ANALYZE runs: refresh the planner's statistics after
 //     the prune so the dashboard's range scans pick the
 //     right plans. Postgres' autovacuum reaps the dead
 //     tuples on its own schedule — the manual WAL
@@ -111,7 +119,16 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 	}
 	res.Pruned = pruned
 
-	// 2. Post-prune statistics. ANALYZE is cheap relative to
+	// 2. Repair the legacy tail: every run's PR deserves a prs
+	// row. Best-effort — a failure here is logged by the caller
+	// and retried next tick.
+	repaired, err := s.RepairMissingPRs(ctx)
+	if err != nil {
+		return res, fmt.Errorf("store: repair missing prs: %w", err)
+	}
+	res.Repaired = repaired
+
+	// 3. Post-prune statistics. ANALYZE is cheap relative to
 	// the prune and keeps the planner honest on the freshly
 	// narrowed index ranges.
 	if _, err := s.db.ExecContext(ctx, `ANALYZE runs`); err != nil {
@@ -122,8 +139,52 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 	res.DurationMS = time.Since(start).Milliseconds()
 	slog.Info("store: retention tick",
 		"pruned", res.Pruned,
+		"repaired_prs", res.Repaired,
 		"analyzed", res.Analyzed,
 		"duration_ms", res.DurationMS,
 	)
 	return res, nil
+}
+
+// RepairMissingPRs creates a minimal `prs` row (state 'open',
+// no GitHub facts) for every (tenant_id, owner, repo,
+// pr_number) present in `runs` but absent from `prs`. This is
+// the legacy-tail coverage the unvalidated runs→prs FK cannot
+// provide: MATCH SIMPLE exempts rows with a NULL key column,
+// and `runs.tenant_id` is NULL for legacy single-tenant
+// installs, so validation would pass on exactly the rows it
+// cannot check.
+//
+// Runs whose tenant_id is NULL (pre-BOOP-231 shape) or whose
+// tenant row no longer exists are skipped — a prs row cannot
+// exist without its tenant (the tenants FK cascades), so there
+// is nothing to repair them onto. Returns the rows created; a
+// consistent database reports 0.
+func (s *Store) RepairMissingPRs(ctx context.Context) (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, fmt.Errorf("store: nil")
+	}
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO prs (tenant_id, owner, repo, pr_number, state, last_seen_at)
+		SELECT r.tenant_id, r.owner, r.repo, r.pr_number, 'open', now()
+		FROM (
+			SELECT DISTINCT tenant_id, owner, repo, pr_number
+			FROM runs
+			WHERE tenant_id IS NOT NULL AND tenant_id <> ''
+		) r
+		JOIN tenants t ON t.id = r.tenant_id
+		WHERE NOT EXISTS (
+			SELECT 1 FROM prs p
+			WHERE p.tenant_id = r.tenant_id AND p.owner = r.owner
+			  AND p.repo = r.repo AND p.pr_number = r.pr_number
+		)
+	`)
+	if err != nil {
+		return 0, fmt.Errorf("store: repair missing prs: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("store: repair missing prs rows: %w", err)
+	}
+	return n, nil
 }

@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 28
+const currentSchemaVersion = 29
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -854,6 +854,40 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 28: %w", err)
 		}
 		v = 28
+	}
+	// v29 (BOOP-371) creates the two PR-scoped tables that are
+	// NOT cascaded from `runs`: pr_findings and pr_summaries.
+	// `findings` is per-run with ON DELETE CASCADE, so the whole
+	// history of a long-lived PR evaporates at the 365-day
+	// sweep; these two tables carry the PR's finding lifecycle
+	// and its run summaries past that sweep instead.
+	//
+	//   pr_findings — one row per (PR, fingerprint). The
+	//       fingerprint is the candidate match key; BOOP-374's
+	//       classifier verdict is what moves `state`. Columns:
+	//       the finding facts as last reported, the state
+	//       machine (open | resolved | not-verifiable), the
+	//       first/last-seen and resolution anchors (run ids,
+	//       deliberately NOT FKs — retention prunes runs, and
+	//       an FK would turn that into a write failure, the
+	//       same reason prior_findings.finding_id has none),
+	//       and the GitHub thread-resolution bookkeeping
+	//       consumed by BOOP-376.
+	//   pr_summaries — one row per run that produced a
+	//       structured summary, PK run_id. Content columns are
+	//       the artifact's parsed shape; s3_key points at the
+	//       full artifact. run_id is deliberately not a FK for
+	//       the same retention reason.
+	//
+	// Both composite-FK to `prs` with ON DELETE CASCADE: a PR
+	// row only disappears when its tenant is offboarded, and
+	// offboarding must take the PR-scoped rows with it rather
+	// than be blocked by them.
+	if v < 29 {
+		if err := applyBlock(ctx, db, 29, "migrateV29", migrateV29); err != nil {
+			return fmt.Errorf("migration 29: %w", err)
+		}
+		v = 29
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2154,6 +2188,71 @@ func migrateV28(ctx context.Context, tx *sql.Tx) error {
 	m.addColumn("prs", "closed_at", "TIMESTAMPTZ")
 	m.addColumn("prs", "github_updated_at", "TIMESTAMPTZ")
 	m.addColumn("prs", "first_reviewed_at", "TIMESTAMPTZ")
+	return m.migrationError()
+}
+
+// migrateV29 (BOOP-371) creates pr_findings + pr_summaries,
+// the PR-scoped tables that outlive run retention. See the v29
+// block in applyMigrations for the column rationale.
+//
+// pr_findings carries NO FK on any *_run_id column: retention
+// prunes runs, and an FK would turn a routine prune into a
+// write failure — the same reason prior_findings.finding_id
+// has none. The run anchors are provenance, not integrity.
+func migrateV29(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v29")
+	m.createTable(`CREATE TABLE IF NOT EXISTS pr_findings (
+			tenant_id            TEXT NOT NULL,
+			owner                TEXT NOT NULL,
+			repo                 TEXT NOT NULL,
+			pr_number            BIGINT NOT NULL,
+			fingerprint          TEXT NOT NULL,
+			lens                 TEXT NOT NULL DEFAULT '',
+			severity             TEXT NOT NULL DEFAULT 'info',
+			path                 TEXT,
+			line                 BIGINT,
+			headline             TEXT NOT NULL DEFAULT '',
+			rationale            TEXT NOT NULL DEFAULT '',
+			state                TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'resolved', 'not-verifiable')),
+			first_seen_run_id    TEXT,
+			first_seen_at        TIMESTAMPTZ,
+			last_seen_run_id     TEXT,
+			last_seen_at         TIMESTAMPTZ,
+			resolved_run_id      TEXT,
+			resolved_at          TIMESTAMPTZ,
+			github_thread_node_id TEXT,
+			github_resolved_at   TIMESTAMPTZ,
+			resolve_attempts     BIGINT NOT NULL DEFAULT 0,
+			posted_comment_id    BIGINT,
+			PRIMARY KEY (tenant_id, owner, repo, pr_number, fingerprint),
+			FOREIGN KEY (tenant_id, owner, repo, pr_number) REFERENCES prs (tenant_id, owner, repo, pr_number) ON DELETE CASCADE
+		)`)
+	// The detail view reads a PR's findings by state; the
+	// partial index keeps the open set (the one the re-review
+	// flow and the thread resolver walk) on its own B-tree.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_state ON pr_findings(tenant_id, owner, repo, pr_number, state)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_open ON pr_findings(tenant_id, owner, repo, pr_number) WHERE state = 'open'`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS pr_summaries (
+			run_id                 TEXT PRIMARY KEY,
+			tenant_id              TEXT NOT NULL,
+			owner                  TEXT NOT NULL,
+			repo                   TEXT NOT NULL,
+			pr_number              BIGINT NOT NULL,
+			head_sha               TEXT,
+			verdict                TEXT,
+			classification         TEXT,
+			narrative              TEXT,
+			lenses                 JSONB,
+			findings_by_severity   JSONB,
+			files_touched          JSONB,
+			coverage_gaps          JSONB,
+			failed_experts         JSONB,
+			s3_key                 TEXT,
+			created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+			FOREIGN KEY (tenant_id, owner, repo, pr_number) REFERENCES prs (tenant_id, owner, repo, pr_number) ON DELETE CASCADE
+		)`)
+	// LatestPRSummary is a newest-per-PR read.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_summaries_pr ON pr_summaries(tenant_id, owner, repo, pr_number, created_at DESC)`)
 	return m.migrationError()
 }
 

@@ -900,6 +900,28 @@ func main() {
 		os.Exit(0)
 	}
 
+	// BOOP-371: the pr_findings backfill. BOOP_BACKFILL_PR_FINDINGS=1
+	// seeds pr_findings from the per-run findings table and
+	// exits 0 on success. An operational subcommand rather than
+	// a migration step: each migration block runs in its own
+	// transaction under pg_advisory_xact_lock, and a bulk write
+	// over a runs table of unknown size would hold row locks on
+	// the hot table for the duration and block every other
+	// migration. Same command shape as BOOP_SMOKE; idempotent
+	// (a second run conflicts on every fingerprint and creates
+	// nothing).
+	if os.Getenv("BOOP_BACKFILL_PR_FINDINGS") == "1" {
+		n, err := h.Store().BackfillPRFindings(ctx)
+		if err != nil {
+			logger.Error("pr_findings backfill failed", "err", err)
+			stop()
+			os.Exit(1)
+		}
+		logger.Info("pr_findings backfill ok", "findings", n)
+		stop()
+		os.Exit(0)
+	}
+
 	// BOOP-240: Traefik IngressRoute controller. Polls the
 	// tenants table on a 30s cadence (default; tunable via
 	// INGRESS_ROUTE_INTERVAL for tests and clusters that
