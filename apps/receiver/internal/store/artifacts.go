@@ -43,6 +43,44 @@ type Artifact struct {
 // first-write time) so the dashboard's "when was this
 // artifact first captured" view is consistent across
 // retries.
+// ErrUnknownArtifact is the sentinel GetArtifact returns when no
+// row matches the id.
+var ErrUnknownArtifact = errors.New("store: unknown artifact")
+
+// GetArtifact returns one artifact row by its id (BOOP-378: the
+// id-keyed download route resolves exactly the row the caller
+// named, instead of the first row matching a kind).
+func (s *Store) GetArtifact(ctx context.Context, id int64) (Artifact, error) {
+	if id <= 0 {
+		return Artifact{}, ErrUnknownArtifact
+	}
+	var (
+		a          Artifact
+		uploadedAt sql.NullString
+		createdAt  string
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, run_id, kind, s3_key, size_bytes, sha256, uploaded_at, created_at
+		FROM artifacts
+		WHERE id = $1
+	`, id).Scan(&a.ID, &a.RunID, &a.Kind, &a.S3Key, &a.SizeBytes, &a.SHA256, &uploadedAt, &createdAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Artifact{}, ErrUnknownArtifact
+		}
+		return Artifact{}, fmt.Errorf("store: get artifact: %w", err)
+	}
+	// uploaded is derived, matching ListArtifacts: the schema
+	// stores uploaded_at, and "uploaded" means that stamp exists.
+	a.Uploaded = uploadedAt.Valid
+	if t, err := time.Parse(time.RFC3339Nano, createdAt); err == nil {
+		a.CreatedAt = t
+	} else {
+		return Artifact{}, fmt.Errorf("store: get artifact: parse created_at: %w", err)
+	}
+	return a, nil
+}
+
 func (s *Store) RecordArtifact(ctx context.Context, a Artifact) error {
 	if a.RunID == "" {
 		return errors.New("store: RecordArtifact: empty run_id")

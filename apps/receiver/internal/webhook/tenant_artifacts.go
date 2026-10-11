@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
@@ -93,26 +94,89 @@ func (h *Handler) TenantArtifacts(w http.ResponseWriter, r *http.Request) {
 }
 
 // TenantArtifactsDownload serves
-// GET /api/tenants/<id>/runs/<runID>/artifacts/<kind>/download
-// (BOOP-274d). RBAC: tenant member. The handler resolves
-// the run + kind, confirms the run is in the tenant,
-// mints a presigned GET URL on the first matching
-// artifact, and returns the URL with a 5-minute TTL.
-//
-// A request for a kind with no uploaded artifact lands
-// 404 — the dashboard's "download" button is hidden on
-// empty kinds. The kind validate-and-mint path reuses
-// the same shape as the existing PresignGet handler
-// (the kind whitelist + safeObjectKey check) so a
-// crafted kind name cannot escape the artifact table.
+// GET /api/tenants/<id>/runs/<runID>/artifacts/{ref}/download.
+// RBAC: tenant member. One mux pattern serves two resolvers
+// (BOOP-378): a numeric {ref} is an artifact id — the id-keyed
+// download that lets two artifacts of the same kind download
+// different bytes — and anything else is a kind, the original
+// BOOP-274d route the summary tab still uses (marked deprecated
+// in openapi.yaml). The dispatch is unambiguous because no
+// whitelisted kind is numeric and ids are positive integers; a
+// numeric ref that names no artifact in this run 404s exactly
+// like an unknown kind.
 func (h *Handler) TenantArtifactsDownload(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	if id, err := strconv.ParseInt(ref, 10, 64); err == nil && id > 0 {
+		h.tenantArtifactDownloadByID(w, r, id)
+		return
+	}
+	h.tenantArtifactDownloadByKind(w, r, ref)
+}
+
+// tenantArtifactDownloadByID resolves one artifact row by id,
+// re-asserts tenancy twice — the path run belongs to the path
+// tenant (assertRunInTenant), and the artifact belongs to the
+// path run — then presigns that artifact's own s3_key. A
+// fabricated artifact id pointing at another tenant's run reads
+// as unknown, never 403, matching the surface's cross-tenant
+// shape.
+func (h *Handler) tenantArtifactDownloadByID(w http.ResponseWriter, r *http.Request, artifactID int64) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
 	}
 	tenantID := r.PathValue("id")
 	runID := r.PathValue("runID")
-	kind := r.PathValue("kind")
+	if tenantID == "" || runID == "" {
+		http.Error(w, "missing path params", http.StatusBadRequest)
+		return
+	}
+	if !h.artifactsClient.Configured() {
+		http.Error(w, "artifacts not configured", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+	if err := h.assertRunInTenant(ctx, runID, tenantID); err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			http.Error(w, "run not found", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("tenant artifact download run check", "tenant", tenantID, "run", runID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	art, err := h.store.GetArtifact(ctx, artifactID)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownArtifact) {
+			http.Error(w, "artifact not found", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("tenant artifact download lookup", "tenant", tenantID, "run", runID, "artifact", artifactID, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if art.RunID != runID {
+		// The artifact exists but belongs to a different run —
+		// indistinguishable from absent to the caller, which is
+		// the point.
+		http.Error(w, "artifact not found", http.StatusNotFound)
+		return
+	}
+	h.presignArtifactDownload(w, r, tenantID, runID, art.S3Key, "artifact", artifactID)
+}
+
+// tenantArtifactDownloadByKind is the original BOOP-274d route's
+// body: the FIRST artifact matching the kind is presigned. Kept
+// for the summary tab's kind lookup; the multi-artifact-per-kind
+// limitation it carries is why the id-keyed resolver exists.
+func (h *Handler) tenantArtifactDownloadByKind(w http.ResponseWriter, r *http.Request, kind string) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	runID := r.PathValue("runID")
 	if tenantID == "" || runID == "" || kind == "" {
 		http.Error(w, "missing path params", http.StatusBadRequest)
 		return
@@ -153,13 +217,20 @@ func (h *Handler) TenantArtifactsDownload(w http.ResponseWriter, r *http.Request
 		http.Error(w, fmt.Sprintf("no artifact of kind %q for run %s", kind, runID), http.StatusNotFound)
 		return
 	}
+	h.presignArtifactDownload(w, r, tenantID, runID, s3Key, "kind", kind)
+}
+
+// presignArtifactDownload is the shared tail of both resolvers:
+// mint the presigned GET (5-minute TTL default) and render the
+// wire shape both routes answer with.
+func (h *Handler) presignArtifactDownload(w http.ResponseWriter, r *http.Request, tenantID, runID, s3Key, refKind string, ref any) {
 	ttl := time.Duration(h.cfg.RustFSGetTTLSeconds) * time.Second
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
 	url, err := h.artifactsClient.PresignGetDownload(r.Context(), s3Key, ttl)
 	if err != nil {
-		h.logger.Warn("tenant artifacts presign", "tenant", tenantID, "run", runID, "kind", kind, "err", err)
+		h.logger.Warn("tenant artifacts presign", "tenant", tenantID, "run", runID, refKind, ref, "err", err)
 		http.Error(w, "presign failed: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

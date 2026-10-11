@@ -568,7 +568,14 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantOnDemandReview)))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifacts))))
-	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts/{kind}/download",
+	// The artifact download. One mux pattern serves two resolvers
+	// (BOOP-378): a numeric segment is an artifact id (the
+	// id-keyed download — two artifacts of the same kind download
+	// different bytes), anything else is a kind (the original
+	// route, kept for the summary tab). The dispatch is
+	// unambiguous because no whitelisted kind is numeric and ids
+	// are positive integers.
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts/{ref}/download",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifactsDownload)))
 	mux.HandleFunc("POST /api/tenants/{id}/runs/{runID}/feedback",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedback)))

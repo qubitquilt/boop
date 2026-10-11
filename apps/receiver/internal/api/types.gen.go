@@ -688,7 +688,9 @@ type ModelTestResponse struct {
 
 // OnDemandReviewResponse defines model for OnDemandReviewResponse.
 type OnDemandReviewResponse struct {
-	RunId  *string `json:"run_id,omitempty"`
+	RunId *string `json:"run_id,omitempty"`
+
+	// Status queued (first review accepted), rerun (BOOP-377: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429.
 	Status *string `json:"status,omitempty"`
 }
 

@@ -585,6 +585,12 @@ paths:
       tags: [tenant]
       operationId: presignTenantArtifactDownload
       summary: Mint a presigned GET URL (5-min TTL; BOOP-274d).
+      deprecated: true
+      description: >-
+        Keyed by kind and resolves the FIRST artifact matching it —
+        the runner emits many artifacts per kind, so the id-keyed
+        route below is the precise one. Kept for the summary tab's
+        kind lookup (BOOP-378).
       security: [{ boopSession: [] }]
       parameters:
         - { $ref: "#/components/parameters/TenantID" }
@@ -593,6 +599,24 @@ paths:
       responses:
         "200":
           description: Presigned URL + expiry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArtifactDownload" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/runs/{runID}/artifacts/{artifactID}/download:
+    get:
+      tags: [tenant]
+      operationId: presignTenantArtifactDownloadByID
+      summary: Mint a presigned GET URL for one artifact by id (BOOP-378).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { $ref: "#/components/parameters/RunID" }
+        - { name: artifactID, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Presigned URL + expiry for that artifact's own s3_key.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ArtifactDownload" }
@@ -2284,7 +2308,13 @@ components:
       type: object
       properties:
         run_id: { type: string }
-        status: { type: string }
+        status:
+          type: string
+          description: >-
+            queued (first review accepted), rerun (BOOP-377: a completed
+            SHA deliberately re-reviewed as a lineage re-run), duplicate
+            (409 body: the SHA already has a run), or the reset reason
+            on 429.
     ArtifactMeta:
       type: object
       required: [id, run_id, kind, s3_key, size_bytes, sha256, uploaded, created_at]
