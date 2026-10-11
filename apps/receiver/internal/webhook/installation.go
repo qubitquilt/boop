@@ -334,7 +334,7 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 // tenants row, run OnboardTenantRepo for each repo,
 // upsert the admin tenant_memberships row.
 //
-// deactivate (BOOP-365) provisions a NEW tenant deactivated:
+// newTenantOnly (BOOP-365) provisions a NEW tenant deactivated:
 // the caller passes true only when the delivery revealed an
 // account with no prior row (the legacy signup path), and the
 // tenant lands paused right after the upsert — visible in the
@@ -342,7 +342,10 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 // Existing rows pass false: an install webhook never touches
 // the paused state of a tenant that already exists (BOOP-364
 // made the upsert respect that; this parameter must not
-// undo it).
+// undo it). The name is the precondition, not the effect
+// (review of #377 F1): true is safe only for an account with
+// no prior row, and renaming it keeps a future caller from
+// reading "deactivate" as a general-purpose action.
 //
 // The repo loop is gated on the tenant's own paused state, not
 // on the action: a paused tenant — fresh signup or
@@ -373,7 +376,7 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 // those three fields after the call and expect the wire
 // payload. Re-run parseInstallation where the wire shape
 // matters.
-func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta installationMeta, cred onboardingCredentials, deactivate bool) error {
+func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta installationMeta, cred onboardingCredentials, newTenantOnly bool) error {
 	if h.store == nil {
 		return errors.New("onboard: data layer disabled")
 	}
@@ -457,9 +460,9 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	// Info line names the tenant and the installer so the queue
 	// is greppable. PauseTenant — not the upsert's paused column
 	// — is the writer (BOOP-364).
-	if deactivate {
+	if newTenantOnly {
 		if err := h.store.PauseTenant(ctx, meta.AccountLogin, true); err != nil {
-			return fmt.Errorf("onboard: deactivate tenant: %w", err)
+			return fmt.Errorf("onboard: pause new tenant: %w", err)
 		}
 		row.Paused = true
 		h.logger.Info("signup provisioned deactivated; waiting on operator resume",
