@@ -228,6 +228,12 @@ export async function postPriorFindings(
       finding_id: f.id,
       status: f.status,
       rationale: f.rationale,
+      // BOOP-374: the pr_findings fingerprint, when the row came
+      // from the open set. The receiver applies the state
+      // transition in the same transaction as the row, gated on
+      // the row being new — a retried POST re-transitions
+      // nothing.
+      ...(f.fingerprint ? { fingerprint: f.fingerprint } : {}),
     })),
     ...(summary
       ? {

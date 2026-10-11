@@ -75,8 +75,47 @@ type PriorFindingsSummary struct {
 // DELETE-first would be wrong here — unlike findings, a partial re-post
 // should not erase a classification that already landed.
 func (s *Store) ReplacePriorFindings(ctx context.Context, runID string, rows []PriorFinding) error {
+	return s.RecordPriorFindingsWithTransitions(ctx, runID, rows, nil)
+}
+
+// PriorFindingTransition is one classification-driven state
+// change (BOOP-374): the runner's verdict for a prior finding it
+// could match to a pr_findings fingerprint. Rows without a
+// fingerprint make no transition — the safe direction to be
+// wrong in, per the ticket's no-auto-resolve-on-fingerprint-match
+// rule inverted: a match is a candidate, the verdict is the act.
+type PriorFindingTransition struct {
+	FindingID   string
+	Fingerprint string
+	Status      string
+}
+
+// RecordPriorFindingsWithTransitions persists the runner's
+// classification (BOOP-347's prior_findings rows, ON CONFLICT DO
+// NOTHING) and, in the same transaction, applies BOOP-374's
+// pr_findings state transitions for the rows that are NEW in
+// this batch.
+//
+// The new-rows-only gate is the idempotency mechanism: a retried
+// POST re-inserts nothing, so it re-transitions nothing — and a
+// batch that fails mid-way rolls both halves back, so the
+// runner's retry re-applies the whole thing. Out-of-order
+// deliveries cannot re-open a finding a newer run resolved,
+// because the stale batch's rows already exist by then.
+//
+// The transition keeps a stricter bar than the retrospective
+// signal: only a `fixed` verdict resolves (stamping
+// resolved_run_id + resolved_at) and `still-open` re-opens
+// (clearing the resolution anchors — a stale "resolved by run X"
+// on an open row would lie); `not-verifiable` leaves state
+// untouched and bumps nothing, because an unknown verdict is not
+// a resolution and a classifier bug must not close a customer's
+// finding. resolve_attempts bumps once per applied transition so
+// BOOP-376's retry machinery and an operator can see a thread
+// that will not resolve.
+func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID string, rows []PriorFinding, transitions []PriorFindingTransition) error {
 	if runID == "" {
-		return fmt.Errorf("store: ReplacePriorFindings: empty run_id")
+		return fmt.Errorf("store: RecordPriorFindings: empty run_id")
 	}
 	if len(rows) == 0 {
 		return nil
@@ -98,6 +137,86 @@ func (s *Store) ReplacePriorFindings(ctx context.Context, runID string, rows []P
 		return fmt.Errorf("store: begin prior_findings tx: %w", err)
 	}
 	defer tx.Rollback()
+
+	// Idempotency probe: which of this batch's rows already
+	// landed? Only the newcomers drive state transitions.
+	existing := make(map[string]bool, len(rows))
+	if len(transitions) > 0 {
+		cb := newCondBuilder()
+		cb.add("run_id = ?", runID)
+		phs := make([]string, 0, len(rows))
+		for _, r := range rows {
+			phs = append(phs, cb.nextPlaceholder())
+			cb.arg(r.FindingID)
+		}
+		probe, err := tx.QueryContext(ctx,
+			`SELECT finding_id FROM prior_findings WHERE `+cb.where()+` AND finding_id IN (`+strings.Join(phs, ",")+`)`,
+			cb.argsSnapshot()...)
+		if err != nil {
+			return fmt.Errorf("store: prior findings idempotency probe: %w", err)
+		}
+		for probe.Next() {
+			var fid string
+			if err := probe.Scan(&fid); err != nil {
+				_ = probe.Close()
+				return fmt.Errorf("store: prior findings idempotency scan: %w", err)
+			}
+			existing[fid] = true
+		}
+		if err := probe.Err(); err != nil {
+			_ = probe.Close()
+			return fmt.Errorf("store: prior findings idempotency rows: %w", err)
+		}
+		_ = probe.Close()
+	}
+
+	// The transitions' tenant scope comes from the run row: the
+	// pr_findings key is (tenant_id, owner, repo, pr_number).
+	if len(transitions) > 0 {
+		var tenantID, owner, repo string
+		var prNumber int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
+			runID,
+		).Scan(&tenantID, &owner, &repo, &prNumber); err != nil {
+			return fmt.Errorf("store: prior findings run scope: %w", err)
+		}
+		for _, tr := range transitions {
+			if existing[tr.FindingID] || tr.Fingerprint == "" {
+				continue
+			}
+			switch tr.Status {
+			case PriorStatusFixed:
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE pr_findings SET
+						state = 'resolved', resolved_run_id = $5, resolved_at = $6,
+						resolve_attempts = resolve_attempts + 1
+					WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
+					  AND fingerprint = $7
+					  AND NOT (state = 'resolved' AND resolved_run_id = $5)
+				`, tenantID, owner, repo, prNumber,
+					runID, time.Now().UTC().Format(time.RFC3339Nano), tr.Fingerprint,
+				); err != nil {
+					return fmt.Errorf("store: pr_finding resolve %s: %w", tr.FindingID, err)
+				}
+			case PriorStatusStillOpen:
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE pr_findings SET
+						state = 'open', resolved_run_id = NULL, resolved_at = NULL,
+						resolve_attempts = resolve_attempts + 1
+					WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
+					  AND fingerprint = $5
+					  AND state <> 'open'
+				`, tenantID, owner, repo, prNumber, tr.Fingerprint,
+				); err != nil {
+					return fmt.Errorf("store: pr_finding reopen %s: %w", tr.FindingID, err)
+				}
+			default:
+				// not-verifiable: no transition, no bump. An
+				// unknown verdict is not a resolution.
+			}
+		}
+	}
 
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO prior_findings (run_id, finding_id, status, rationale)

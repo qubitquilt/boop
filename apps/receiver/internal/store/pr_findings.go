@@ -510,6 +510,46 @@ func scanPRSummary(row rowScanner) (PRSummary, error) {
 	return su, nil
 }
 
+// OpenPRFindingsForRun returns the open pr_findings rows for the
+// given run's PR (BOOP-374: the classification input is the open
+// set, so it shrinks as findings resolve instead of re-walking
+// the whole history every run). The second return says whether
+// the PR has pr_findings rows at all: false means the PR was
+// never seeded (a fresh database after the upgrade, or no
+// backfill run yet), and the caller falls back to the legacy
+// per-run history read.
+func (s *Store) OpenPRFindingsForRun(ctx context.Context, runID string) ([]PRFinding, bool, error) {
+	if runID == "" {
+		return nil, false, fmt.Errorf("store: OpenPRFindingsForRun: empty run id")
+	}
+	var tenantID, owner, repo string
+	var prNumber int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
+		runID,
+	).Scan(&tenantID, &owner, &repo, &prNumber); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, fmt.Errorf("store: prior findings for run %q: %w", runID, ErrUnknownRun)
+		}
+		return nil, false, fmt.Errorf("store: open pr findings run lookup: %w", err)
+	}
+	var seeded int
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM pr_findings
+		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
+	`, tenantID, owner, repo, prNumber).Scan(&seeded); err != nil {
+		return nil, false, fmt.Errorf("store: open pr findings count: %w", err)
+	}
+	if seeded == 0 {
+		return nil, false, nil
+	}
+	rows, err := s.ListOpenPRFindings(ctx, tenantID, owner, repo, int(prNumber), 200)
+	if err != nil {
+		return nil, true, err
+	}
+	return rows, true, nil
+}
+
 // BackfillPRFindings seeds pr_findings from the per-run
 // findings table (BOOP-371's operational backfill; the
 // cmd/receiver BOOP_BACKFILL_PR_FINDINGS=1 subcommand calls

@@ -84,7 +84,19 @@ Three pieces shape the multi-expert dispatch:
   `fixed | still-open | not-verifiable` against the new HEAD and
   the narrator opens with the triage. In production the data
   comes from the receiver's `/api/runs/{job}/prior-findings`
-  endpoint. Local reviews (`bun run review`) have no dashboard
+  endpoint, which since BOOP-374 serves the PR's **open**
+  `pr_findings` set — the input shrinks as findings resolve, so
+  classification gets cheaper over a PR's life. Each row carries
+  its `fingerprint`; the runner echoes it on the
+  `/api/runs/{job}/prior_findings` POST, and the receiver drives
+  the finding's lifecycle with it in the same transaction as the
+  classification row: a `fixed` verdict resolves the finding
+  (stamping the resolving run), `still-open` re-opens it, and
+  `not-verifiable` changes nothing — an unknown verdict is never
+  a resolution. A retried POST is a no-op, and a PR whose
+  `pr_findings` were never seeded falls back to the legacy
+  whole-history read, whose rows carry no fingerprint and make
+  no transition. Local reviews (`bun run review`) have no dashboard
   and pin `BOOP_REVIEW_NUMBER=1`, which used to skip the stage
   every time — the 2026-09-16 retro watched four local reviews
   of one PR re-derive the same findings three times. The stage

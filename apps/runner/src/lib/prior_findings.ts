@@ -41,6 +41,12 @@ const STATUS_PRIORITY: Record<PriorFindingStatus, number> = {
 export type PriorFinding = Finding & {
   status: PriorFindingStatus;
   rationale: string;
+  // BOOP-374: the pr_findings fingerprint the row was matched
+  // against, when the classification input came from the open
+  // set. Present on the wire of the prior_findings POST so the
+  // receiver can drive pr_findings.state; absent on legacy
+  // whole-history rows, which make no transition.
+  fingerprint?: string;
 };
 
 export type PriorFindingsSummary = {
@@ -62,6 +68,10 @@ export type PriorFindingInput = {
   rationale: string;
   severity: string;
   lens: string;
+  // BOOP-374: present when the input row came from the receiver's
+  // open pr_findings set; the classification POST echoes it so
+  // the receiver can address pr_findings.state by fingerprint.
+  fingerprint?: string;
   postedCommentId?: number;
 };
 
@@ -314,6 +324,9 @@ export async function classifyPriorFindings(
       line: p.line,
       status,
       rationale,
+      // BOOP-374: thread the pr_findings fingerprint through so
+      // the classification POST can address the state machine.
+      ...(p.fingerprint ? { fingerprint: p.fingerprint } : {}),
     });
     if (status === "fixed") summary.fixed += 1;
     else if (status === "still-open") summary.stillOpen += 1;

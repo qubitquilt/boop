@@ -202,15 +202,88 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	// BOOP-374: the classification input is the OPEN pr_findings
+	// set for the PR — it shrinks as findings resolve, so
+	// classification gets cheaper over a PR's life rather than
+	// re-walking the whole history. Each row carries its
+	// fingerprint so the classification POST can drive the state
+	// machine. A PR with no pr_findings rows at all (never
+	// seeded — a fresh database after the upgrade) falls back to
+	// the legacy whole-history read, whose rows carry no
+	// fingerprint and therefore make no transitions.
+	open, seeded, err := h.store.OpenPRFindingsForRun(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			http.Error(w, "run not found", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("prior findings: open set", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	out := make([]priorFindingsWire, 0, len(open))
+	if seeded {
+		for _, f := range open {
+			out = append(out, priorFindingsWire{
+				ID:          f.Fingerprint, // the fingerprint IS the stable identity of the open set row
+				Path:        f.Path,
+				Line:        int(f.Line),
+				Headline:    f.Headline,
+				Rationale:   f.Rationale,
+				Severity:    f.Severity,
+				Lens:        f.Lens,
+				Fingerprint: f.Fingerprint,
+			})
+		}
+		writeJSON(w, http.StatusOK, struct {
+			Findings []priorFindingsWire `json:"findings"`
+		}{Findings: out})
+		return
+	}
 	prior, err := h.store.PriorFindingsForPR(r.Context(), run.Owner, run.Repo, run.PRNumber, id)
 	if err != nil {
 		h.logger.Warn("prior findings: list", "run", id, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
+	for _, f := range prior {
+		p := ""
+		if f.Path != nil {
+			p = *f.Path
+		}
+		line := 0
+		if f.Line != nil {
+			line = *f.Line
+		}
+		out = append(out, priorFindingsWire{
+			ID:        f.ID,
+			Path:      p,
+			Line:      line,
+			Headline:  f.Headline,
+			Rationale: f.Rationale,
+			Severity:  f.Severity,
+			Lens:      f.Lens,
+		})
+	}
 	writeJSON(w, http.StatusOK, struct {
-		Findings []store.Finding `json:"findings"`
-	}{Findings: prior})
+		Findings []priorFindingsWire `json:"findings"`
+	}{Findings: out})
+}
+
+// priorFindingsWire is one row of the prior-findings read. The
+// field names match store.Finding's JSON so the runner decodes
+// both shapes with one type; fingerprint (BOOP-374) is present
+// only on pr_findings-sourced rows and is what lets the
+// classification POST drive pr_findings.state.
+type priorFindingsWire struct {
+	ID          string `json:"id"`
+	Path        string `json:"path,omitempty"`
+	Line        int    `json:"line,omitempty"`
+	Headline    string `json:"headline"`
+	Rationale   string `json:"rationale"`
+	Severity    string `json:"severity"`
+	Lens        string `json:"lens"`
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // reactionRequest is the body of POST /api/runs/:id/reactions.
