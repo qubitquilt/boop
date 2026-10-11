@@ -7,10 +7,11 @@
  * install screen (https://github.com/apps/booppr/installations/new),
  * where they pick the org and repos. The webhook-driven
  * onboarding (BOOP-241 legacy branch) provisions the tenant row
- * while they are looking at the GitHub screen; the setup_url
- * redirect lands them on /signup/done, which resolves the
- * tenant slug from the installation_id GitHub attaches and
- * starts the per-tenant OAuth leg automatically.
+ * while they are looking at the GitHub screen — deactivated,
+ * queued for operator review (BOOP-365); the setup_url redirect
+ * lands them on /signup/done, which resolves the tenant slug
+ * from the installation_id GitHub attaches and starts the
+ * per-tenant OAuth leg automatically.
  *
  * "Free while in beta" is the plan story until Stripe lands —
  * the receiver stamps every new tenant on the Solo rung of the
@@ -75,36 +76,31 @@ const steps: React.CSSProperties = {
 };
 
 export default function SignupPage() {
-  // BOOP-BETA-1 (2026-10-07): signup is closed while the product
-  // is in a closed beta. The receiver holds the enforcement — a
-  // non-invited install is acked "ignored: signup closed" and
-  // never provisions a tenant. The page communicates the closed
-  // state; the Install link stays for invited people (the
-  // receiver is the check, not this page). Invites are added by
-  // appending a GitHub user id to BOOP_SIGNUP_ALLOWLIST in the
-  // receiver Deployment (a PR = the audit trail).
-  const closed = process.env.BOOP_SIGNUP_MODE === "closed";
+  // BOOP-365: installing IS the contact. The webhook provisions the
+  // tenant row immediately — deactivated — and an operator reviews
+  // the queue; the email on activation is the beta's stated policy
+  // (the sender itself is not wired yet). No env switch, no invite
+  // list: the copy states the flow the receiver now runs.
   return (
     <div style={page}>
       <div style={card}>
         <strong style={{ fontSize: "1.4rem" }}>boop</strong>
-        {closed ? (
-          <div style={banner}>
-            Boop is in a <strong>closed beta</strong> right now — signup is
-            invite only. Have an invite? Install below and your tenant goes
-            live. If not, ping us at hello@booppr.com.
-          </div>
-        ) : (
-          <div style={banner}>Free while in beta — no card today. Every tier is available; billing activates later.</div>
-        )}
+        <div style={banner}>
+          Install the App and you&apos;re in the queue: your tenant is created
+          right away, we review new installs by hand, and we email you when
+          yours is live.
+        </div>
         <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Install BoopPr.</h1>
         <ol style={steps}>
           <li>Install the BoopPr GitHub App and pick your org&apos;s repos.</li>
-          <li>GitHub tells us the install landed; your tenant goes live (about a minute).</li>
-          <li>You land on your tenant dashboard, signed in with GitHub.</li>
+          <li>
+            GitHub confirms the install; your tenant is created and queued for
+            review. Nothing runs before it is approved.
+          </li>
+          <li>You can sign in right away; we email you when your tenant goes live.</li>
         </ol>
         <a href="https://github.com/apps/booppr/installations/new" target="_blank" rel="noopener noreferrer" style={button}>
-          {closed ? "Install with an invite" : "Install BoopPr on GitHub"}
+          Install BoopPr on GitHub
         </a>
         <a href="/signup/done" style={ghostLink}>
           Already installed? Finish setup →
