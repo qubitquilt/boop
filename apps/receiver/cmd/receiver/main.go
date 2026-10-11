@@ -181,11 +181,6 @@ func main() {
 		// cannot anchor on a jobName because it
 		// creates one) but is otherwise inert.
 		JobTokenSecret: os.Getenv("BOOP_JOB_TOKEN_SECRET"),
-		// Beta gate (2026-10-07): closed by default in the
-		// Deployment; the allowlist is the invite list (GitHub
-		// user ids). See webhook.Config for the contract.
-		SignupMode:     getenv("BOOP_SIGNUP_MODE", "open"),
-		SignupAllowIDs: parseInt64List(os.Getenv("BOOP_SIGNUP_ALLOWLIST")),
 		// BOOP-241 / BOOP-250: HS256 session-JWT signer.
 		// Built below from BOOP_SESSION_JWT_SECRET and
 		// injected into the webhook handler AND the auth

@@ -15,6 +15,8 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/kms"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 // Free-signup PoC: stock GitHub never delivers client_id /
@@ -53,81 +55,248 @@ const stockInstallationCreatedBody = `{
 // handleLegacyInstallation tests.
 func legacyHandler(t *testing.T, platformClientID, platformSecret string) (*Handler, *store.Store) {
 	t.Helper()
-	h, _ := newOnboardingHandler(t)
+	h, _ := legacyHandlerWithKube(t, platformClientID, platformSecret)
+	return h, h.store
+}
+
+// legacyHandlerWithKube is legacyHandler plus the fake kube
+// clientset, so tests can assert what the onboarding loop did
+// (or, for a paused tenant, did not) provision.
+func legacyHandlerWithKube(t *testing.T, platformClientID, platformSecret string) (*Handler, *fake.Clientset) {
+	t.Helper()
+	h, kube := newOnboardingHandler(t)
 	h.kmsProvider = kms.NewNoop()
 	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
 	h.cfg.WebhookSecret = "legacy-webhook-secret"
 	h.cfg.KeepLegacyWebhookSecret = true
 	h.cfg.PlatformOAuthClientID = platformClientID
 	h.cfg.PlatformOAuthClientSecret = platformSecret
-	return h, h.store
+	return h, kube
 }
 
-// Beta gate (2026-10-07): with BOOP_SIGNUP_MODE=closed, a NEW
-// installation from a sender NOT on the allowlist is acked
-// "ignored: signup closed" (2xx — no GitHub retry storm), no
-// tenant row is created. An allowlisted sender passes.
-func TestHandleLegacyInstallation_SignupClosedGate(t *testing.T) {
+// BOOP-365: an install from an unknown sender provisions a full
+// tenant row — tenant, membership, one tenant_repos row per repo —
+// but deactivated: paused = true and NO PVC, Lease, or init Job.
+// The admin tenant list is the signup queue; provisioning happens
+// at activation.
+func TestHandleLegacyInstallation_ProvisionsDeactivatedTenant(t *testing.T) {
 	ctx := context.Background()
-	h, st := legacyHandler(t, "Iv23li-platform-client", "platform-client-secret")
-	h.cfg.SignupMode = "closed"
-	h.cfg.SignupAllowIDs = []int64{195849}
+	h, kube := legacyHandlerWithKube(t, "Iv23li-platform-client", "platform-client-secret")
+	st := h.store
 
-	// 1. Non-invited sender → ignored ack, no tenant row.
 	w := httptest.NewRecorder()
-	h.handleLegacyInstallation(ctx, w, "closed-001", []byte(stockInstallationCreatedBody))
+	h.handleLegacyInstallation(ctx, w, "deactivated-001", []byte(stockInstallationCreatedBody))
 	if w.Code < 200 || w.Code >= 300 {
-		t.Fatalf("status = %d, want 2xx (no retry)", w.Code)
-	}
-	if !strings.Contains(w.Body.String(), "signup closed") {
-		t.Fatalf("body = %q, want the closed-beta ack", w.Body.String())
-	}
-	if _, err := st.GetTenant(ctx, "acme"); !errors.Is(err, store.ErrUnknownTenant) {
-		t.Errorf("err = %v, want ErrUnknownTenant (no row)", err)
+		t.Fatalf("status = %d, want 2xx; body=%s", w.Code, w.Body.String())
 	}
 
-	// 2. Invited sender → the normal provisioning path.
-	invited := strings.Replace(stockInstallationCreatedBody,
-		`"sender": {
-		"id": 4242,
-		"login": "alice"
-	}`, `"sender": {
-		"id": 195849,
-		"login": "michaelruelas"
-	}`, 1)
+	tenant, err := st.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get tenant: %v", err)
+	}
+	if !tenant.Paused {
+		t.Errorf("paused = false, want the signup land deactivated")
+	}
+
+	mem, err := st.GetMembership(ctx, "acme", 4242)
+	if err != nil {
+		t.Fatalf("get membership: %v", err)
+	}
+	if mem.Role != store.RoleAdmin {
+		t.Errorf("role = %q, want admin", mem.Role)
+	}
+
+	repos, err := st.ListTenantRepos(ctx, "acme")
+	if err != nil {
+		t.Fatalf("list tenant_repos: %v", err)
+	}
+	if len(repos) != 1 || repos[0].Name != "boop" {
+		t.Fatalf("repos = %+v, want one 'boop' row", repos)
+	}
+	if repos[0].OnboardingState != store.OnboardingPending {
+		t.Errorf("onboarding_state = %q, want pending (nothing provisioned)", repos[0].OnboardingState)
+	}
+
+	// Nothing provisioned: no PVC, no Lease, no init Job.
+	assertNoK8sObjects(t, kube)
+}
+
+// BOOP-365: an installation.updated against a deactivated tenant
+// leaves it deactivated and does not reprovision — the new repo
+// lands as a tenant_repos row only, and the paused flag survives
+// (BOOP-364 keeps the upsert off the column; the webhook path
+// never calls PauseTenant for an existing row).
+func TestHandleLegacyInstallation_UpdatedKeepsDeactivated(t *testing.T) {
+	ctx := context.Background()
+	h, kube := legacyHandlerWithKube(t, "Iv23li-platform-client", "platform-client-secret")
+	st := h.store
+
+	w := httptest.NewRecorder()
+	h.handleLegacyInstallation(ctx, w, "deactivated-002", []byte(stockInstallationCreatedBody))
+	if w.Code < 200 || w.Code >= 300 {
+		t.Fatalf("install: status = %d; body=%s", w.Code, w.Body.String())
+	}
+
+	updated := strings.Replace(stockInstallationCreatedBody, `"action": "created"`, `"action": "updated"`, 1)
+	updated = strings.Replace(updated,
+		`{"name": "boop", "owner": {"login": "acme"}, "default_branch": "main"}`,
+		`{"name": "boop", "owner": {"login": "acme"}, "default_branch": "main"},
+		{"name": "alpha", "owner": {"login": "acme"}, "default_branch": "main"}`, 1)
 	w = httptest.NewRecorder()
-	h.handleLegacyInstallation(ctx, w, "closed-002", []byte(invited))
+	h.handleLegacyInstallation(ctx, w, "deactivated-003", []byte(updated))
 	if w.Code < 200 || w.Code >= 300 {
-		t.Fatalf("invited sender status = %d, want 2xx; body=%s", w.Code, w.Body.String())
+		t.Fatalf("update: status = %d; body=%s", w.Code, w.Body.String())
 	}
-	if _, err := st.GetTenant(ctx, "acme"); err != nil {
-		t.Errorf("invited sender tenant: %v", err)
+
+	tenant, err := st.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get tenant: %v", err)
+	}
+	if !tenant.Paused {
+		t.Errorf("paused = false after installation.updated, want still deactivated")
+	}
+	repos, err := st.ListTenantRepos(ctx, "acme")
+	if err != nil {
+		t.Fatalf("list tenant_repos: %v", err)
+	}
+	if len(repos) != 2 {
+		t.Fatalf("repos = %d, want 2 (the added repo is recorded, not provisioned)", len(repos))
+	}
+	assertNoK8sObjects(t, kube)
+}
+
+// assertNoK8sObjects fails when the fake cluster holds any PVC,
+// Lease, or Job — the deactivated tenant's signature is that
+// provisioning never ran.
+func assertNoK8sObjects(t *testing.T, kube *fake.Clientset) {
+	t.Helper()
+	ctx := context.Background()
+	pvcs, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list pvcs: %v", err)
+	}
+	if len(pvcs.Items) != 0 {
+		t.Errorf("pvcs = %d, want 0 (paused tenant must not provision)", len(pvcs.Items))
+	}
+	leases, err := kube.CoordinationV1().Leases("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list leases: %v", err)
+	}
+	if len(leases.Items) != 0 {
+		t.Errorf("leases = %d, want 0", len(leases.Items))
+	}
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("jobs = %d, want 0", len(jobs.Items))
 	}
 }
 
-// The gate never re-gates an EXISTING tenant: with signup closed,
-// a `created` (re-install) for an already-onboarded account still
-// upserts normally, so the beta cutover cannot lock an invited
-// tenant mid-funnel.
-func TestHandleLegacyInstallation_ClosedGateDoesNotLockExisting(t *testing.T) {
+// BOOP-365: activation provisions. Resuming a deactivated tenant
+// runs OnboardTenantRepo for every not-ready repo and clears the
+// flag; a second resume is a no-op; pausing the now-live tenant
+// leaves its repos alone (pause never deprovisions).
+func TestAdminResumeProvisionsDeactivatedTenant(t *testing.T) {
 	ctx := context.Background()
-	h, st := legacyHandler(t, "Iv23li-platform-client", "platform-client-secret")
-	// Pre-seed the acme row (as an invited install would have).
-	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
-	}); err != nil {
-		t.Fatalf("seed tenant: %v", err)
-	}
-	h.cfg.SignupMode = "closed"
-	h.cfg.SignupAllowIDs = nil // nobody invited, acme still updates fine
+	h, kube := legacyHandlerWithKube(t, "Iv23li-platform-client", "platform-client-secret")
+	st := h.store
 
 	w := httptest.NewRecorder()
-	h.handleLegacyInstallation(ctx, w, "closed-003", []byte(stockInstallationCreatedBody))
+	h.handleLegacyInstallation(ctx, w, "activation-001", []byte(stockInstallationCreatedBody))
 	if w.Code < 200 || w.Code >= 300 {
-		t.Fatalf("status = %d, want 2xx for existing-tenant update; body=%s", w.Code, w.Body.String())
+		t.Fatalf("install: status = %d; body=%s", w.Code, w.Body.String())
 	}
-	if _, err := st.GetTenant(ctx, "acme"); err != nil {
-		t.Errorf("existing tenant after gated update: %v", err)
+
+	// pauseTenant reads r.PathValue("id") — mux-populated, the
+	// same registration main.go wires.
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/admin/tenants/{id}/resume", h.AdminTenantResume)
+	mux.HandleFunc("POST /api/admin/tenants/{id}/pause", h.AdminTenantPause)
+
+	resume := func(delivery string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/admin/tenants/acme/resume", nil))
+		return rec
+	}
+
+	res1 := resume("first")
+	if res1.Code != http.StatusOK {
+		t.Fatalf("first resume: status = %d; body=%s", res1.Code, res1.Body.String())
+	}
+
+	// Every repo provisioned: PVC + Lease + init Job exist, the
+	// row moved to provisioning (the init Job's completion flips
+	// it to ready), and the tenant is live.
+	repos, err := st.ListTenantRepos(ctx, "acme")
+	if err != nil {
+		t.Fatalf("list repos: %v", err)
+	}
+	if len(repos) != 1 || repos[0].OnboardingState != store.OnboardingProvisioning || repos[0].PVCName == "" {
+		t.Fatalf("repos after resume = %+v, want one provisioning row with a PVC", repos)
+	}
+	pvcs, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list pvcs: %v", err)
+	}
+	if len(pvcs.Items) != 1 {
+		t.Errorf("pvcs = %d, want 1", len(pvcs.Items))
+	}
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 1 {
+		t.Errorf("jobs = %d, want 1 (the init Job)", len(jobs.Items))
+	}
+	tenant, err := st.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get tenant: %v", err)
+	}
+	if tenant.Paused {
+		t.Errorf("paused = true after resume, want live")
+	}
+
+	// A second resume is a no-op: the same object count, the
+	// tenant stays live.
+	pvcsBefore, jobsBefore := len(pvcs.Items), len(jobs.Items)
+	res2 := resume("second")
+	if res2.Code != http.StatusOK {
+		t.Fatalf("second resume: status = %d; body=%s", res2.Code, res2.Body.String())
+	}
+	pvcs, err = kube.CoreV1().PersistentVolumeClaims("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("relist pvcs: %v", err)
+	}
+	jobs, err = kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("relist jobs: %v", err)
+	}
+	if len(pvcs.Items) != pvcsBefore || len(jobs.Items) != jobsBefore {
+		t.Errorf("second resume provisioned anew: pvcs %d->%d, jobs %d->%d",
+			pvcsBefore, len(pvcs.Items), jobsBefore, len(jobs.Items))
+	}
+
+	// Pausing the live tenant leaves its repos alone.
+	pauseRec := httptest.NewRecorder()
+	mux.ServeHTTP(pauseRec, httptest.NewRequest(http.MethodPost, "/api/admin/tenants/acme/pause", nil))
+	if pauseRec.Code != http.StatusOK {
+		t.Fatalf("pause: status = %d; body=%s", pauseRec.Code, pauseRec.Body.String())
+	}
+	pvcs, err = kube.CoreV1().PersistentVolumeClaims("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("post-pause pvcs: %v", err)
+	}
+	if len(pvcs.Items) != pvcsBefore {
+		t.Errorf("pvcs after pause = %d, want %d (pause does not deprovision)", len(pvcs.Items), pvcsBefore)
+	}
+	tenant, err = st.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get tenant: %v", err)
+	}
+	if !tenant.Paused {
+		t.Errorf("paused = false after pause, want paused")
 	}
 }
 
@@ -469,6 +638,57 @@ func TestHandleWebhook_LegacyFallbackClosedWithoutFlag(t *testing.T) {
 	}
 	if _, err := st.GetTenant(context.Background(), "acme"); !errors.Is(err, store.ErrUnknownTenant) {
 		t.Errorf("err = %v, want ErrUnknownTenant (nothing onboarded)", err)
+	}
+}
+
+// BOOP-365: a pull_request delivery for a deactivated tenant acks
+// the pause class (rate_limited) and creates no Job — the queued
+// tenant is inert until an operator resumes it. The delivery
+// verifies (the row carries its stamped webhook secret), so this
+// is the pausedReason short-circuit, not the verify gate.
+func TestHandlePullRequest_DeactivatedTenantAcksRateLimited(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	if _, err := st.UpsertTenant(ctx, store.Tenant{
+		ID: "acme", DisplayName: "acme", Plan: store.PlanSolo, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	if err := st.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+
+	kube := fake.NewSimpleClientset()
+	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: "acme", prRepo: "boop", prNumber: 7,
+		prHeadSHA: "aaaaaaa", prBaseRef: "main",
+	})
+	h := newHandlerWithKubeAndGH(t, kube, mgr)
+	h.store = st
+
+	body := pullRequestBody(t, "acme", "boop", 7, "aaaaaaa", "main", "opened", nil)
+	w := httptest.NewRecorder()
+	h.handlePullRequest(ctx, w, "deactivated-pr-1", 12345, "acme", []byte(body))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%s", w.Code, w.Body.String())
+	}
+	var ack struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode ack: %v", err)
+	}
+	if ack.Status != "tenant_paused" || !strings.Contains(ack.Detail, "rate_limited") {
+		t.Fatalf("ack = %+v, want tenant_paused + rate_limited detail", ack)
+	}
+
+	jobs, err := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("jobs = %d, want 0 (no review for a deactivated tenant)", len(jobs.Items))
 	}
 }
 

@@ -460,6 +460,59 @@ func TestHandleInstallation_RepositoriesAdded(t *testing.T) {
 	}
 }
 
+// BOOP-365: a paused tenant's `installation_repositories` added
+// event records the repo without provisioning it — no PVC, Lease,
+// or init Job until an operator's resume runs the pass.
+func TestHandleInstallation_RepositoriesAddedToPausedTenant(t *testing.T) {
+	ctx := context.Background()
+	h, kube := newOnboardingHandler(t)
+	h.kmsProvider = kms.NewNoop()
+	h.sessions = mustSessionManager(t, "test-session-jwt-secret")
+	h.cfg.JobImage = "ghcr.io/qubitquilt/boop-runner:dev"
+
+	// Onboard the tenant, then pause it (the signup-queue state).
+	w0 := httptest.NewRecorder()
+	h.handleInstallation(ctx, w0, "delivery-paused-add-000", "qubitquilt", "qubitquilt", []byte(sampleInstallationSingleRepoBody))
+	if w0.Code >= 300 {
+		t.Fatalf("initial onboard: status %d body=%s", w0.Code, w0.Body.String())
+	}
+	if err := h.store.PauseTenant(ctx, "qubitquilt", true); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+
+	addBody := `{
+		"action": "added",
+		"installation": {"id": 1234567, "account": {"login": "qubitquilt"}},
+		"sender": {"id": 4242, "login": "alice"},
+		"repositories_added": [
+			{"name": "runner", "owner": {"login": "qubitquilt"}, "default_branch": "main"}
+		],
+		"repositories_removed": []
+	}`
+	w := httptest.NewRecorder()
+	h.handleInstallation(ctx, w, "delivery-paused-add-001", "qubitquilt", "qubitquilt", []byte(addBody))
+	if w.Code >= 300 {
+		t.Fatalf("add: status %d", w.Code)
+	}
+
+	repos, err := h.store.ListTenantRepos(ctx, "qubitquilt")
+	if err != nil {
+		t.Fatalf("list repos: %v", err)
+	}
+	if len(repos) != 2 {
+		t.Fatalf("after add: repos = %d, want 2: %+v", len(repos), repos)
+	}
+	// The added repo is recorded, not provisioned.
+	runner := repos[1]
+	if runner.Name != "runner" || runner.OnboardingState != store.OnboardingPending || runner.PVCName != "" {
+		t.Errorf("runner row = %+v, want a pending row with no PVC", runner)
+	}
+	// And no K8s object appeared for it.
+	if _, err := kube.CoreV1().PersistentVolumeClaims("dev-tools").Get(ctx, "boop-qubitquilt-qubitquilt-runner", metav1.GetOptions{}); err == nil {
+		t.Errorf("runner PVC exists, want none while the tenant is paused")
+	}
+}
+
 // BOOP-241: `installation_repositories` with
 // action=removed deletes the tenant_repo row. The
 // receiver does not delete the PVC synchronously; the

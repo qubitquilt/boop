@@ -54,11 +54,6 @@ spec:
             # middleware's live-membership check (read at runtime).
             - name: BOOP_RECEIVER_URL
               value: "http://boop-receiver:8080"
-            # Beta gate sign the /signup page renders from — the
-            # receiver is the enforcement (webhook branch),
-            # this is the copy.
-            - name: BOOP_SIGNUP_MODE
-              value: "closed"
           livenessProbe:
             httpGet:
               path: /login

@@ -501,8 +501,9 @@ configuration per App:
 - **Setup URL** (the platform App's post-install redirect):
   `https://app.booppr.com/signup/done`. GitHub appends
   `?installation_id=<n>&setup_action=install`; the page polls
-  `GET /api/signup/status` until the tenant row lands. Optional
-  while `BOOP_SIGNUP_MODE=closed` — set it when the gate opens.
+  `GET /api/signup/status` until the tenant row lands. Set it —
+  every install provisions a tenant row (BOOP-365), so the
+  landing always has somewhere to go.
   Leave **Redirect on update** off (see
   [secrets.md](./secrets.md#github-app-setup-walkthrough)). The
   `installation_id` is not trusted for identity — the endpoint

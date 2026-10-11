@@ -15,9 +15,18 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
+
+// activationTimeout bounds one resume's provisioning pass
+// (BOOP-365): ListTenantRepos + an OnboardTenantRepo call —
+// PVC + Lease + init Job + row write — per not-yet-ready repo.
+// The pass is idempotent and resumable, so a timeout or a K8s
+// blip costs a retry, not a stuck tenant: the tenant stays
+// paused until a resume completes.
+const activationTimeout = 60 * time.Second
 
 // AdminTenantListResponse is the body of
 // GET /api/admin/tenants (BOOP-275g).
@@ -101,6 +110,45 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 		return
 	}
 	cancelCheck()
+
+	if !paused {
+		// BOOP-365: activation provisions. A signup arrives
+		// with tenant_repos rows only (no PVC, Lease, or init
+		// Job); resume runs OnboardTenantRepo for every repo
+		// whose onboarding_state is not ready. For an
+		// already-live tenant every repo is ready, so the
+		// loop is a no-op and existing pause/resume behaviour
+		// is unchanged; a repeat resume on the same queued
+		// tenant skips what the first pass finished.
+		//
+		// Provisioning runs BEFORE the unpause: a failure
+		// leaves the tenant paused (the request 500s and the
+		// operator retries), never a live tenant whose repos
+		// are half-provisioned. The pass is idempotent — the
+		// K8s creates tolerate AlreadyExists.
+		provisionCtx, cancelProvision := context.WithTimeout(r.Context(), activationTimeout)
+		defer cancelProvision()
+		repos, err := h.store.ListTenantRepos(provisionCtx, tenantID)
+		if err != nil {
+			h.logger.Warn("admin tenant resume repos", "tenant", tenantID, "err", err)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+		for _, repo := range repos {
+			if repo.OnboardingState == store.OnboardingReady {
+				continue
+			}
+			if _, err := h.OnboardTenantRepo(provisionCtx, tenantID, repo.Owner, repo.Name); err != nil {
+				h.logger.Warn("admin tenant resume provision", "tenant", tenantID, "owner", repo.Owner, "name", repo.Name, "err", err)
+				http.Error(w, "provision failed; retry resume", http.StatusInternalServerError)
+				return
+			}
+		}
+		if len(repos) > 0 {
+			h.logger.Info("tenant resume provisioned repos", "tenant", tenantID, "repos", len(repos))
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
 	if err := h.store.PauseTenant(ctx, tenantID, paused); err != nil {
