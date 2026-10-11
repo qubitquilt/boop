@@ -43,9 +43,15 @@ for a loop that previously never ran outside a laptop. At
 end-of-run the runner emits the structured summary artifact
 (kind `summary`, `summary.json`) whose parsed payload the
 receiver persists into `pr_summaries` off the artifact-index
-POST — that row is the next run's prior context. A re-review of
-an unchanged SHA deliberately reposts the review comment
-(BOOP-377 records the consequence).
+POST — that row is the next run's prior context.  A re-review of
+an unchanged SHA deliberately reposts the review comment — the
+pipeline posts on every run and there is no dedupe on the
+GitHub side, so repeated re-reviews stack review comments and
+repost the same findings. That is a documented consequence of
+BOOP-377's re-review button (the maintainer chose it over a
+confirmation dialog), not a bug: the webhook's delivery dedupe
+is untouched, and the on-demand endpoint is the only path that
+can trigger it.
 
 Three pieces shape the multi-expert dispatch:
 

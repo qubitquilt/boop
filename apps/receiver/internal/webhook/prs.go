@@ -345,24 +345,43 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// checkJobSlot first: a Job whose head SHA
-	// already exists in the K8s namespace is a
-	// duplicate and we 409 without touching the
-	// run row (the webhook path's
-	// UpsertRun-then-createJob order would otherwise
-	// reset ended_at / error / status=running on
-	// every on-demand POST). checkJobSlot is the
-	// non-writing sibling of claimJobSlot — it
-	// returns the slot status so this handler
-	// renders its own 409 shape.
+	// already exists in the K8s namespace is either
+	// in flight (409, one run per SHA is the
+	// invariant that keeps the rerun lineage
+	// readable) or finished. A finished Job is what
+	// BOOP-377 exists for: the tenant deliberately
+	// re-reviews the same SHA as a lineage re-run —
+	// a -r{N} Job name at CountRerunJobsForSHA + 1,
+	// parent_run_id anchored on the prior run. The
+	// webhook path's dedupe is untouched: an
+	// incoming pull_request event for a reviewed SHA
+	// still acks duplicate via claimJobSlot; this
+	// branch is the explicit user action only.
+	// checkJobSlot is the non-writing sibling of
+	// claimJobSlot — it returns the slot status so
+	// this handler renders its own shape.
 	delivery := fmt.Sprintf("on-demand-%s-%s-%s-%d-%d", tenantID, owner, repo, number, userID)
 	jobName := store.BuildJobName(owner, repo, number, headSHA)
-	switch h.checkJobSlot(r.Context(), jobName) {
-	case jobSlotActive, jobSlotSucceeded:
+	priorRunID := ""
+	isRerun := false
+	switch slot := h.checkJobSlot(r.Context(), jobName); slot {
+	case jobSlotActive:
 		writeJSON(w, http.StatusConflict, onDemandReviewResponse{
 			RunID:  jobName,
 			Status: "duplicate",
 		})
 		return
+	case jobSlotSucceeded:
+		sha7 := store.ShortSHA(headSHA)
+		count, cerr := h.store.CountRerunJobsForSHA(r.Context(), owner, repo, number, sha7)
+		if cerr != nil {
+			h.logger.Warn("on-demand rerun count", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", cerr)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+		priorRunID = jobName
+		isRerun = true
+		jobName = store.BuildRerunJobName(owner, repo, number, headSHA, count+1)
 	case jobSlotError:
 		http.Error(w, "kube error", http.StatusInternalServerError)
 		return
@@ -402,6 +421,8 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		reviewNumber:      reviewNumber,
 		labels:            nil,
 		noStatusComment:   true,
+		jobName:           jobName,
+		parentRunID:       priorRunID,
 		// The path tenant is the session-authorized identity for
 		// this POST — the same authoritative-attribution contract
 		// the webhook path gets from the HMAC-verified slug
@@ -448,17 +469,24 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Audit row for the on-demand action. Same
-	// shape as BOOP-273 (actor + ip + payload).
+	// shape as BOOP-273 (actor + ip + payload);
+	// BOOP-377 adds the rerun flag + the prior run
+	// id when this was a deliberate re-review.
 	if h.store != nil {
+		details := map[string]any{
+			"tenant_id":  tenantID,
+			"head_sha":   headSHA,
+			"review_run": res.JobName,
+		}
+		if isRerun {
+			details["rerun"] = true
+			details["prior_run"] = priorRunID
+		}
 		if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 			Action:   "pr.review_now",
 			Actor:    "github:" + claims.Subject,
 			TargetID: fmt.Sprintf("%s/%s#%d", owner, repo, number),
-			Details: store.MarshalDetails(map[string]any{
-				"tenant_id":  tenantID,
-				"head_sha":   headSHA,
-				"review_run": res.JobName,
-			}),
+			Details:  store.MarshalDetails(details),
 		}); err != nil {
 			// 2026-09-17 review: an audit gap must be visible.
 			// Silent swallow left an undetectable hole in the
@@ -466,9 +494,13 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 			h.logger.Warn("pr.review_now audit", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
 		}
 	}
+	status := "queued"
+	if isRerun {
+		status = "rerun"
+	}
 	writeJSON(w, http.StatusAccepted, onDemandReviewResponse{
 		RunID:  res.JobName,
-		Status: "queued",
+		Status: status,
 	})
 }
 

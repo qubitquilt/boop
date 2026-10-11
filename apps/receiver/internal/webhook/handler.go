@@ -1623,6 +1623,16 @@ type submitJobArgs struct {
 	reviewNumber      int
 	labels            []string
 	noStatusComment   bool
+	// BOOP-377: the Job name to submit. Empty builds the
+	// canonical name from (owner, repo, number, headSHA); set,
+	// it is the re-review's -r{N} name so a completed SHA can be
+	// deliberately re-reviewed without colliding with the
+	// original Job.
+	jobName string
+	// BOOP-377: the prior run's id when this submit is a
+	// re-review, stamped onto the run row's parent_run_id so the
+	// lineage chain stays readable. Empty on a first review.
+	parentRunID string
 	// verifiedTenantID is the tenant whose webhook secret
 	// HMAC-verified this delivery: the slug-resolved tenant on
 	// the per-tenant /webhook/<slug> path, the
@@ -1641,7 +1651,13 @@ type submitJobArgs struct {
 // audit. It NEVER writes to ResponseWriter so two
 // callers cannot double-respond.
 func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submitJobResult, error) {
-	jobName := store.BuildJobName(args.owner, args.repo, args.number, args.headSHA)
+	// BOOP-377: a re-review supplies its own -r{N} Job name so a
+	// completed SHA can run again; everything else builds the
+	// canonical name.
+	jobName := args.jobName
+	if jobName == "" {
+		jobName = store.BuildJobName(args.owner, args.repo, args.number, args.headSHA)
+	}
 	res := submitJobResult{JobName: jobName}
 
 	// QUB-94: resolve the BOOP_USE_OPENROUTER_SDK value for this
@@ -2025,6 +2041,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 			TenantID:       tenantID,
 			Status:         store.StatusRunning,
 			StartedAt:      time.Now().UTC(),
+			ParentRunID:    args.parentRunID,
 		})
 		if err != nil {
 			h.logger.Error("upsert run", "delivery", args.delivery, "job", jobName, "err", err)
