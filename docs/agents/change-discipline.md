@@ -36,8 +36,8 @@ another through a contract.
 | `apps/receiver` | Go 1.x, Postgres | Webhooks, tenant onboarding, session auth, `/api/*`, K8s Job creation | `make -C apps/receiver test` |
 | `apps/runner` | TypeScript, bun | The per-PR review pipeline inside a Job | `pnpm --filter boop-runner test` |
 | `apps/cli` | Go, stdlib only | The `boop` CLI binary | `make -C apps/cli test` |
-| `apps/web-admin` | Next.js | Platform admin console (`admin.booppr.com`) | `pnpm --filter @boop/web-admin typecheck` + `test` |
-| `apps/web-tenant` | Next.js | Tenant console (`app.booppr.com`) | `pnpm --filter @boop/web-tenant typecheck` + `test` |
+| `apps/web-admin` | Next.js | Platform admin console (`admin.booppr.com`) | `pnpm --filter @boop/web-admin lint` + `build`. The package has **no `typecheck` script**; `next build` is what typechecks it. `test` is a stub (`echo no tests yet`). |
+| `apps/web-tenant` | Next.js | Tenant console (`app.booppr.com`) | same as `web-admin` — `lint` + `build` |
 | `apps/web-site` | Next.js | Marketing site (`booppr.com`, `www`) | `pnpm --filter @boop/web-site typecheck` |
 | `packages/api-client` | TypeScript | Generated API types + typed fetchers | regenerate + typecheck |
 | `packages/ui` | TypeScript | Shared React primitives and `tokens.css` | workspace typecheck + affected builds |
@@ -184,7 +184,7 @@ Do not hand-edit `types.gen.ts`, `types.gen.go`,
 |---|---|
 | Go receiver or CLI source | `make -C apps/receiver test` (or `apps/cli`). `make vet` before pushing. |
 | Runner TypeScript | `pnpm --filter boop-runner test`. A new pipeline step needs a test beside the module, not only in `src/index.test.ts`. |
-| Next.js app | `pnpm --filter @boop/web-<app> typecheck` + `test` + `lint`. |
+| Next.js app | `pnpm --filter @boop/web-<app> lint` + `build`. No package defines `typecheck`; `next build` runs it. |
 | `packages/ui` or `packages/api-client` | Workspace-wide `pnpm typecheck` + `pnpm lint`, plus the affected app builds. |
 | OpenAPI or generated types | `make -C apps/receiver api-drift` |
 | Skill catalog files | `bun scripts/gen-skill-index.ts` in `apps/runner`; the drift test covers the rest |
