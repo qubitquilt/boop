@@ -769,6 +769,10 @@ func main() {
 	mux.HandleFunc("POST /api/runs/{id}/findings", h.RecordFindings)
 	mux.HandleFunc("GET /api/runs/{id}/findings", enforceJSONAccept(h.ListFindings))
 	mux.HandleFunc("GET /api/runs/{id}/prior-findings", enforceJSONAccept(h.PriorFindings))
+	// BOOP-375: the PR's latest structured summary, as the narrate
+	// stage's prior context — the production replacement for the
+	// local prMetaDir narrative loop.
+	mux.HandleFunc("GET /api/runs/{id}/prior_summary", enforceJSONAccept(h.PriorSummaryGet))
 	// BOOP-347: the CLASSIFICATION of that prior set (fixed /
 	// still-open / not-verifiable), which the runner computes
 	// mechanically and previously discarded.

@@ -2299,7 +2299,7 @@ components:
         created_at: { type: string, format: date-time }
     ArtifactKind:
       type: string
-      enum: [prompt, response, diff, tool_invocation, telemetry]
+      enum: [prompt, response, diff, tool_invocation, telemetry, summary]
     TenantArtifactsResponse:
       type: object
       required: [run_id, artifacts]

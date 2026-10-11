@@ -39,6 +39,7 @@ const (
 	ArtifactKindDiff           ArtifactKind = "diff"
 	ArtifactKindPrompt         ArtifactKind = "prompt"
 	ArtifactKindResponse       ArtifactKind = "response"
+	ArtifactKindSummary        ArtifactKind = "summary"
 	ArtifactKindTelemetry      ArtifactKind = "telemetry"
 	ArtifactKindToolInvocation ArtifactKind = "tool_invocation"
 )

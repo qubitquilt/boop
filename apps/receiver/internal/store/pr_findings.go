@@ -510,6 +510,59 @@ func scanPRSummary(row rowScanner) (PRSummary, error) {
 	return su, nil
 }
 
+// LatestPRSummaryForRun returns the newest pr_summaries row for
+// the given run's PR, excluding the run itself (BOOP-375: the
+// narrate stage's prior context — the current run's own summary
+// does not exist yet at read time, but a resumed run's might).
+// ErrUnknownPRSummary when the PR has none.
+func (s *Store) LatestPRSummaryForRun(ctx context.Context, runID string) (PRSummary, error) {
+	if runID == "" {
+		return PRSummary{}, ErrUnknownPRSummary
+	}
+	var tenantID, owner, repo string
+	var prNumber int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(tenant_id, ''), owner, repo, pr_number FROM runs WHERE id = $1`,
+		runID,
+	).Scan(&tenantID, &owner, &repo, &prNumber); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return PRSummary{}, fmt.Errorf("store: prior summary for run %q: %w", runID, ErrUnknownRun)
+		}
+		return PRSummary{}, fmt.Errorf("store: prior summary run lookup: %w", err)
+	}
+	var su PRSummary
+	var created string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT run_id, tenant_id, owner, repo, pr_number,
+			COALESCE(head_sha, ''), COALESCE(verdict, ''), COALESCE(classification, ''), COALESCE(narrative, ''),
+			COALESCE(lenses::text, ''), COALESCE(findings_by_severity::text, ''),
+			COALESCE(files_touched::text, ''), COALESCE(coverage_gaps::text, ''), COALESCE(failed_experts::text, ''),
+			COALESCE(s3_key, ''), created_at
+		FROM pr_summaries
+		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4 AND run_id <> $5
+		ORDER BY created_at DESC, run_id DESC
+		LIMIT 1
+	`, tenantID, owner, repo, prNumber, runID).Scan(
+		&su.RunID, &su.TenantID, &su.Owner, &su.Repo, &su.PRNumber,
+		&su.HeadSHA, &su.Verdict, &su.Classification, &su.Narrative,
+		&su.Lenses, &su.FindingsBySeverity, &su.FilesTouched,
+		&su.CoverageGaps, &su.FailedExperts,
+		&su.S3Key, &created,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return PRSummary{}, ErrUnknownPRSummary
+		}
+		return PRSummary{}, fmt.Errorf("store: prior summary: %w", err)
+	}
+	if t, err := time.Parse(time.RFC3339Nano, created); err == nil {
+		su.CreatedAt = t
+	} else {
+		return PRSummary{}, fmt.Errorf("store: prior summary: parse created_at: %w", err)
+	}
+	return su, nil
+}
+
 // OpenPRFindingsForRun returns the open pr_findings rows for the
 // given run's PR (BOOP-374: the classification input is the open
 // set, so it shrinks as findings resolve instead of re-walking

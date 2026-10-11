@@ -249,6 +249,36 @@ export async function postPriorFindings(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
+// fetchPriorSummary (BOOP-375) reads the PR's latest structured
+// summary back from the receiver — the narrate stage's prior
+// context, and the production replacement for the local
+// prMetaDir narrative loop. Null when the PR has no summary yet
+// (first review) or the receiver is unreachable: prior context
+// is an optimization, never a gate.
+export async function fetchPriorSummary(
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<import("./summary_artifact.ts").SummaryArtifact | null> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
+  const url = `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(ctx.jobName || "")}/prior_summary`;
+  try {
+    const res = await (deps.fetchImpl as FetchLike)(url, {
+      method: "GET",
+      headers: { "X-BOOP-Runner-Token": ctx.dashboardToken },
+    });
+    if (res.status === 404 || res.status < 200 || res.status >= 300) {
+      return null;
+    }
+    const body = JSON.parse(await res.text()) as { summary?: import("./summary_artifact.ts").SummaryArtifact | null };
+    return body.summary ?? null;
+  } catch (err) {
+    deps.errlog?.("prior-summary", "fetch failed", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return null;
+  }
+}
+
 function jobNameFromCtx(ctx: Ctx): string {
   return ctx.jobName || `${ctx.prOwner}-${ctx.prRepo}-${ctx.prNumber}-${(ctx.prHeadSha || "").slice(0, 7)}`;
 }

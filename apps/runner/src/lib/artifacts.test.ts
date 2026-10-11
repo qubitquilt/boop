@@ -270,3 +270,30 @@ test("runtime recordToolInvocation truncates oversized streams at 64 KB", async 
   assert.ok(envelope.stdout.length <= 65_536 + "[truncated]".length + 1);
 });
 
+
+test("runtime recordSummary uploads summary.json with the payload inline on the index POST (BOOP-375)", async () => {
+  const { calls, deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.recordSummary({ head_sha: "abc", verdict: "high", lenses: { run: [], failed: [], skipped: [] } });
+  assert.equal(rt.indexEntries().length, 1);
+  const entry = rt.indexEntries()[0];
+  assert.equal(entry.kind, "summary");
+  assert.equal(entry.filename, "summary.json");
+  await rt.flush();
+  // summary upload: presign (0), PUT (1), /index (2) — the
+  // /index body carries the parsed payload under `summary`.
+  const upload = calls.slice(0, 3);
+  assert.equal(upload[0].url.includes("/artifacts/presign"), true);
+  assert.equal(JSON.parse(upload[0].body || "{}").kind, "summary");
+  const indexBody = JSON.parse(upload[2].body || "{}");
+  assert.equal(indexBody.kind, "summary");
+  assert.equal((indexBody.summary as Record<string, unknown>).head_sha, "abc");
+  assert.equal((indexBody.summary as Record<string, unknown>).verdict, "high");
+});
+
+test("runtime recordSummary ignores a non-object payload", () => {
+  const { deps } = mockRuntimeFetch();
+  const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
+  rt.recordSummary(undefined as unknown as Record<string, unknown>);
+  assert.equal(rt.indexEntries().length, 0);
+});

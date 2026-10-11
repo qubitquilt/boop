@@ -75,6 +75,7 @@ import {
   runSetup,
   type SetupManifest,
 } from "./setup.ts";
+import { fetchPriorSummary } from "./dashboard.ts";
 import { stat as fsStat } from "node:fs/promises";
 import { killFilter, detectTestGapClusters } from "./kill_filter.ts";
 import {
@@ -259,8 +260,8 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "pr-narrative",
     statusStage: null,
     description:
-      "Load or author the PR grounding narrative (BOOP-PR-META, local flow only). Reuses the narrative in the PR's meta dir verbatim when the head SHA is unchanged; amends it when the head moved; authors it on first review. Sets state.prNarrative + ctx.prNarrativeBlock so walkthrough, experts, and narrator all start from the same analysis base. No-op when ctx.prMetaDir is unset (production).",
-    input: "ctx.prMetaDir, ctx.prHeadSha, state.openrouterApiKey, /work/repo",
+      "Load or author the PR grounding narrative (BOOP-PR-META). Reuses the narrative verbatim when the head SHA is unchanged; amends it when the head moved; authors it on first review. Local flow reads the meta dir; production (BOOP-375) reads the PR's latest pr_summaries row back from the receiver and reuses or amends that. Sets state.prNarrative + ctx.prNarrativeBlock so walkthrough, experts, and narrator all start from the same analysis base. No-op when neither source has prior context.",
+    input: "ctx.prMetaDir | dashboardUrl, ctx.prHeadSha, state.openrouterApiKey, /work/repo",
     output: "state.prNarrative; ctx.prNarrativeBlock",
     idempotent: false,
     retryable: true,
@@ -1158,7 +1159,61 @@ async function prNarrativeGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 // null), which re-authors it.
 async function prNarrativeSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const metaDir = ctx.prMetaDir;
-  if (!metaDir) return;
+  if (!metaDir) {
+    // BOOP-375: the production replacement for the local
+    // prMetaDir loop. The PR's latest pr_summaries row is the
+    // prior context: reuse its narrative verbatim when the head
+    // SHA is unchanged, feed it to the amend path when the head
+    // moved. The stored classification carries forward on
+    // amend, same as the local flow. Nothing here is fatal — a
+    // missing summary, an unreachable receiver, or a failed
+    // amend all degrade to "proceed without narrative", which
+    // is exactly what this stage did before this ticket in
+    // production.
+    const prior = await fetchPriorSummary(ctx, deps);
+    if (!prior || !prior.narrative) return;
+    const priorNarrative = {
+      text: prior.narrative,
+      authoredAgainstSha: prior.head_sha || "",
+      classification: prior.classification
+        ? { type: prior.classification.type, confidence: prior.classification.confidence }
+        : undefined,
+    };
+    if (priorNarrative.authoredAgainstSha === ctx.prHeadSha) {
+      state.prNarrative = priorNarrative;
+      deps.log("pr-narrative", "reused prior summary narrative (head unchanged)", {
+        authoredAgainstSha: priorNarrative.authoredAgainstSha.slice(0, 12),
+        chars: priorNarrative.text.length,
+        hasClassification: !!priorNarrative.classification,
+      });
+    } else {
+      try {
+        const result = await generateNarrative(ctx, deps, priorNarrative);
+        if (!result) {
+          deps.log("pr-narrative", "amend failed (no diff context or empty reply); proceeding without narrative");
+          return;
+        }
+        if (result.mode === "amended" && priorNarrative.classification) {
+          result.narrative.classification = priorNarrative.classification;
+        }
+        result.narrative.reviewId = ctx.reviewId ?? undefined;
+        // No metaDir to write to — the summary artifact at
+        // end-of-run is this run's persistence.
+        state.prNarrative = result.narrative;
+        deps.log("pr-narrative", `narrative ${result.mode} (prior summary)`, {
+          authoredAgainstSha: result.narrative.authoredAgainstSha.slice(0, 12),
+          chars: result.narrative.text.length,
+        });
+      } catch (err) {
+        deps.log("pr-narrative", "amend threw; proceeding without narrative", {
+          err: String(err instanceof Error ? err.message : err),
+        });
+        return;
+      }
+    }
+    ctx.prNarrativeBlock = renderNarrativeBlock(state.prNarrative);
+    return;
+  }
   const prior = await readNarrative(metaDir);
   if (prior && prior.authoredAgainstSha === ctx.prHeadSha) {
     state.prNarrative = prior;

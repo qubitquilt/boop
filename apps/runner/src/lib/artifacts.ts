@@ -176,7 +176,14 @@ export type ArtifactKind =
   | "response"
   | "diff"
   | "tool_invocation"
-  | "telemetry";
+  | "telemetry"
+  // BOOP-375: the end-of-run structured summary. The
+  // receiver parses its inline payload off the /index
+  // POST and upserts pr_summaries, so the next review of
+  // the same PR reads it back as prior context — the
+  // production replacement for the local prMetaDir
+  // narrative loop.
+  | "summary";
 
 export interface ArtifactEnvelope {
   kind: ArtifactKind;
@@ -184,6 +191,14 @@ export interface ArtifactEnvelope {
   bytes: Uint8Array;
   /** Per-artifact retention override; omitted = bucket default. */
   retentionDays?: number;
+  /**
+   * BOOP-375: an optional parsed payload the receiver
+   * should persist alongside the artifact row. Only the
+   * summary kind uses it today — the receiver cannot read
+   * bytes out of object storage, so the structured
+   * summary rides inline on the /index POST.
+   */
+  indexPayload?: unknown;
 }
 
 interface PresignResponse {
@@ -243,6 +258,11 @@ export async function uploadArtifact(
       key: presign.key,
       size_bytes: envelope.bytes.byteLength,
       sha256: await sha256Hex(envelope.bytes),
+      // BOOP-375: the summary's parsed payload rides inline so
+      // the receiver can upsert pr_summaries without reading
+      // bytes out of object storage. Absent for every other
+      // kind — the JSON key is omitted, not null.
+      ...(envelope.indexPayload !== undefined ? { summary: envelope.indexPayload } : {}),
     });
     state.recordSuccess();
     return true;
@@ -571,6 +591,15 @@ export interface ArtifactsRuntime {
    * is on GitHub, not in the bundle.
    */
   recordDiff(diff: string, opts?: { truncated?: boolean }): void;
+  /**
+   * BOOP-375: capture the end-of-run structured summary. The
+   * artifact lands as `summary.json` under kind `summary`, and
+   * the /index POST carries the parsed payload inline so the
+   * receiver upserts pr_summaries. Best-effort like every
+   * upload: a RustFS outage degrades to the artifact ledger
+   * dropping the entry, never to a failed review.
+   */
+  recordSummary(payload: Record<string, unknown>): void;
   /** Tracked index entries so far. */
   indexEntries(): ArtifactIndexEntry[];
   /**
@@ -618,7 +647,7 @@ export function createArtifactsRuntime(
   // (breaker open, presign 5xx) the entry is REMOVED from
   // the ledger — the end-of-run index must only advertise
   // objects RustFS actually holds.
-  const recordArtifact = (kind: ArtifactKind, filename: string, bytes: Uint8Array): void => {
+  const recordArtifact = (kind: ArtifactKind, filename: string, bytes: Uint8Array, indexPayload?: unknown): void => {
     const entry: ArtifactIndexEntry = {
       kind,
       filename,
@@ -629,7 +658,7 @@ export function createArtifactsRuntime(
     index.push(entry);
     enqueue(
       (async () => {
-        const ok = await uploadArtifact({ kind, filename, bytes }, ctx, deps, state);
+        const ok = await uploadArtifact({ kind, filename, bytes, indexPayload }, ctx, deps, state);
         if (ok) {
           entry.sha256 = await sha256Hex(bytes);
         } else {
@@ -639,6 +668,16 @@ export function createArtifactsRuntime(
       })(),
     );
   };
+
+  // recordArtifactWithPayload is the BOOP-375 spelling the
+  // summary upload uses; a thin alias so the call sites read
+  // their intent.
+  const recordArtifactWithPayload = (
+    kind: ArtifactKind,
+    filename: string,
+    bytes: Uint8Array,
+    indexPayload: unknown,
+  ): void => recordArtifact(kind, filename, bytes, indexPayload);
 
   // artifactTimestamp makes repeated calls to the same
   // stage unique: `<jobName>/<kind>/<filename>` is the
@@ -697,6 +736,11 @@ export function createArtifactsRuntime(
         "diff.json",
         new TextEncoder().encode(JSON.stringify({ diff, truncated, recorded_at: new Date().toISOString() })),
       );
+    },
+    recordSummary(payload) {
+      if (!payload || typeof payload !== "object") return;
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      void recordArtifactWithPayload("summary", "summary.json", bytes, payload);
     },
     indexEntries: () => [...index],
     async flush() {

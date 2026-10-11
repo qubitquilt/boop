@@ -1,0 +1,93 @@
+// BOOP-375: the structured summary artifact is assembled from
+// what the run already computed, and every read failure degrades
+// rather than throws — the artifact must not fail a review that
+// already happened.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { buildSummaryArtifact } from "./summary_artifact.ts";
+
+function makeDeps(over: Record<string, unknown> = {}) {
+  return {
+    execFile: (async (_bin: string, args: string[]) => {
+      if (args.includes("--name-only")) {
+        return { stdout: "src/lib/a.ts\nsrc/lib/b.go\n", stderr: "" };
+      }
+      throw new Error(`unexpected git call: ${args.join(" ")}`);
+    }) as never,
+    paths: { repoDir: "/work/repo" },
+    log: () => {},
+    errlog: () => {},
+    ...over,
+  } as unknown as Parameters<typeof buildSummaryArtifact>[2];
+}
+
+function makeCtx(over: Record<string, unknown> = {}) {
+  return {
+    repoDir: "/work/repo",
+    diffRange: "main...abc",
+    prHeadSha: "abc1234",
+    ...over,
+  } as unknown as Parameters<typeof buildSummaryArtifact>[1];
+}
+
+test("buildSummaryArtifact assembles the run's computed facts", async () => {
+  const state = {
+    review: {
+      summary: "## Review\nThe table.",
+      confidence: "high",
+      coverageGaps: ["rtk disabled"],
+    },
+    classification: { type: "bug_fix", confidence: "high" },
+    lensTelemetry: [
+      { lens: "economy" },
+      { lens: "correctness" },
+      { lens: "decisions:narrator-confidence" }, // BOOP-341 rows are not lenses
+    ],
+    dispatchedExperts: ["economy", "correctness", "security"],
+    failedExperts: [{ name: "security", err: new Error("5xx") }],
+    findings: [
+      { severity: "high" },
+      { severity: "high" },
+      { severity: "info" },
+    ],
+    coverageGaps: ["missing fixtures"],
+  };
+  const su = await buildSummaryArtifact(state as never, makeCtx(), makeDeps());
+  assert.equal(su.head_sha, "abc1234");
+  assert.equal(su.verdict, "high");
+  assert.deepEqual(su.classification, { type: "bug_fix", confidence: "high" });
+  assert.equal(su.narrative, "## Review\nThe table.");
+  assert.deepEqual(su.lenses, { run: ["economy", "correctness"], failed: ["security"], skipped: [] });
+  assert.deepEqual(su.findings_by_severity, { high: 2, info: 1 });
+  assert.deepEqual(su.files_touched, ["src/lib/a.ts", "src/lib/b.go"]);
+  // state.review.coverageGaps (what the narrator actually saw)
+  // wins over the mirror.
+  assert.deepEqual(su.coverage_gaps, ["rtk disabled"]);
+  assert.deepEqual(su.failed_experts, [{ name: "security", err: "5xx" }]);
+});
+
+test("buildSummaryArtifact degrades when the files-touched read fails", async () => {
+  const deps = makeDeps({
+    execFile: (async () => {
+      throw new Error("git is gone");
+    }) as never,
+  });
+  const su = await buildSummaryArtifact({} as never, makeCtx(), deps);
+  assert.deepEqual(su.files_touched, []);
+  assert.equal(su.verdict, "");
+  assert.deepEqual(su.lenses, { run: [], failed: [], skipped: [] });
+});
+
+test("buildSummaryArtifact skips the git read without a diff range", async () => {
+  const calls: string[] = [];
+  const deps = makeDeps({
+    execFile: (async (_bin: string, args: string[]) => {
+      calls.push(args.join(" "));
+      return { stdout: "", stderr: "" };
+    }) as never,
+  });
+  await buildSummaryArtifact({} as never, makeCtx({ diffRange: undefined }), deps);
+  assert.equal(calls.length, 0, "no subprocess without a diff range");
+});

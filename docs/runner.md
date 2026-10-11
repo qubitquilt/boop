@@ -31,9 +31,21 @@ pr-narrative → walkthrough → classify → dispatch → gather →
 kill-filter → prior-findings → meta-review → narrate →
 ste-lint-mechanical → ste-lint-polisher.
 
-`pr-narrative` (BOOP-PR-META, PR grounding narrative) is local-mode
-only: production runs have no `BOOP_PR_META_DIR`, so the stage
-degrades to a no-op.
+`pr-narrative` (BOOP-PR-META, PR grounding narrative) reads its
+prior context from one of two sources. Local runs read the meta
+dir (`BOOP_PR_META_DIR`). Production runs (BOOP-375) read the
+PR's latest `pr_summaries` row back from the receiver's
+`GET /api/runs/{id}/prior_summary`: the narrative is reused
+verbatim when the head SHA is unchanged, amended when the head
+moved, and skipped when the PR has no summary yet. The local
+path stays for local runs; this is the production replacement
+for a loop that previously never ran outside a laptop. At
+end-of-run the runner emits the structured summary artifact
+(kind `summary`, `summary.json`) whose parsed payload the
+receiver persists into `pr_summaries` off the artifact-index
+POST — that row is the next run's prior context. A re-review of
+an unchanged SHA deliberately reposts the review comment
+(BOOP-377 records the consequence).
 
 Three pieces shape the multi-expert dispatch:
 
@@ -281,7 +293,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_TENANT_REPO` / `BOOP_REPO_MOUNT_PATH` | Job template | BOOP-215: when both are set, `cloneRepo` takes the tenant-PVC path (scoped fetch + checkout into the per-tenant PVC, `acme/alpha/boop`-style subpath). |
 | `BOOP_STREAMS_DIR` | Local run | BOOP-315 stream-sink root. Unset in production K8s — sinks disable themselves. |
 | `BOOP_REVIEW_ID` | Local run | Run id for stream dirs + dedup markers; a fresh UUID otherwise. |
-| `BOOP_PR_META_DIR` | Local run | Per-PR meta dir (grounding narrative + runs index). Unset in production → `pr-narrative` no-ops. |
+| `BOOP_PR_META_DIR` | Local run | Per-PR meta dir (grounding narrative + runs index). Unset in production → `pr-narrative` reads the PR's latest `pr_summaries` row instead (BOOP-375). |
 | `BOOP_CONFIG_SRC` | Job template | Runner-config mount root (default `/home/runner/.config/runner`). |
 | `BOOP_AGENT_*_MODEL` / `BOOP_AGENT_*_TEMPERATURE` | Job template | Per-stage overrides (`WALKTHROUGH`, `NARRATOR`, `STE_POLISHER`, `EXPERT_<NAME>`), merged over agents.yaml per (stage, field). |
 | `BOOP_SENDER_LOGIN` | Job template | GitHub login of the issue_comment triggerer; rendered as "Triggered by @user". |

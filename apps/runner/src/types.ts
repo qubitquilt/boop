@@ -58,7 +58,8 @@ export type Ctx = {
   // Local-flow only (BOOP_PR_META_DIR): the per-PR meta dir
   // above the head-SHA run dir, holding the grounding
   // narrative + runs.jsonl index. Unset in production K8s runs
-  // — the pr-narrative sub-stage degrades to a no-op.
+  // — there the pr-narrative sub-stage reads the PR's latest
+  // pr_summaries row back from the receiver instead (BOOP-375).
   prMetaDir?: string;
   previousHeadSha: string | null;
   repoDir: string;
