@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, use } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Button,
   Input,
@@ -18,6 +18,7 @@ import {
   BoopApiError,
   fmtDuration,
   fmtUSD,
+  runDurationMs,
   tenantApi,
 } from "@/lib/client-api";
 
@@ -26,12 +27,19 @@ import {
  * mirror the spec's query params (repo text, status select,
  * "mine" + "triggered by me" toggles); pagination is the
  * load-more pattern over next_cursor.
+ *
+ * BOOP-381: the PR column carries the PR's title with
+ * owner/repo#N beneath it (titles joined from the PRs feed,
+ * best-effort — an unseen PR falls back to the bare key), the
+ * dead Duration column renders from runDurationMs instead of
+ * the deliberately-unstamped duration_ms, and every row is
+ * clickable into the run detail page.
  */
 
-
 // BOOP-379: the grid declares its columns once; the header row
-// and every row template share the same constant.
-const RUNS_GRID: string = "1.4fr 1.4fr 100px 1fr 90px 90px 1.1fr";
+// and every row template share the same constant. Six columns
+// since BOOP-381 folded the Title column into the PR's.
+const RUNS_GRID: string = "1.7fr 100px 1fr 90px 90px 1.1fr";
 const STATUSES: (RunStatus | "")[] = [
   "",
   "pending",
@@ -72,6 +80,33 @@ export default function TenantRunsPage(props: {
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // BOOP-381: PR titles joined from the PRs feed, keyed
+  // owner/repo#N. Best-effort: a failed or paginated-away feed
+  // leaves the map thin and the cell falls back to the bare key.
+  const [prTitles, setPrTitles] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let alive = true;
+    tenantApi()
+      .tenantPRs(slug, "limit=200")
+      .then((body) => {
+        if (!alive) return;
+        const map: Record<string, string> = {};
+        for (const pr of body.prs) {
+          // A PR the webhook never titled still gets its row; the
+          // empty title falls back to the bare key at render.
+          if (pr.title) {
+            map[`${pr.owner}/${pr.repo}#${pr.pr_number}`] = pr.title;
+          }
+        }
+        setPrTitles(map);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [slug]);
+  const router = useRouter();
 
   const load = useCallback(
     async (nextCursor: string | null, append: boolean) => {
@@ -219,7 +254,6 @@ export default function TenantRunsPage(props: {
           }}
         >
           <span>PR</span>
-          <span>Title</span>
           <span>Status</span>
           <span>Model</span>
           <span>Cost</span>
@@ -227,9 +261,18 @@ export default function TenantRunsPage(props: {
           <span>Started</span>
         </div>
         <div style={{ display: "flex", flexDirection: "column" }}>
-          {runs.map((run) => (
+          {runs.map((run) => {
+            const key = `${run.owner}/${run.repo}#${run.pr_number}`;
+            const title = prTitles[key];
+            const ms = runDurationMs(run);
+            return (
             <div
               key={run.id}
+              onClick={() =>
+                router.push(
+                  `/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`,
+                )
+              }
               style={{
                 display: "grid",
                 gridTemplateColumns: RUNS_GRID,
@@ -239,24 +282,32 @@ export default function TenantRunsPage(props: {
                 borderBottom: "1px solid var(--boop-border-soft)",
                 fontSize: "var(--boop-font-size-sm)",
                 color: "var(--boop-fg-soft)",
+                cursor: "pointer",
               }}
             >
-              <Link
-                href={`/t/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run.id)}`}
-                style={{ color: "var(--boop-fg)", textDecoration: "none" }}
-              >
-                {run.owner}/{run.repo}#{run.pr_number}
-              </Link>
-              <span
-                style={{
-                  color: "var(--boop-fg-soft)",
-                  fontSize: "var(--boop-font-size-xs)",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {run.reason || "—"}
+              <span style={{ minWidth: 0 }}>
+                {/* BOOP-380: the title links to the PR detail view;
+                    owner/repo#N rides beneath as the subtitle. */}
+                <span
+                  style={{
+                    display: "block",
+                    color: "var(--boop-fg)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {title || key}
+                </span>
+                <span
+                  style={{
+                    display: "block",
+                    color: "var(--boop-fg-faint)",
+                    fontSize: "var(--boop-font-size-2xs)",
+                  }}
+                >
+                  {key}
+                </span>
               </span>
               <span>
                 <RunStatusBadge status={run.status} />
@@ -272,10 +323,17 @@ export default function TenantRunsPage(props: {
                 {run.model || "—"}
               </span>
               <span>{fmtUSD(run.cost_usd)}</span>
-              <span>{run.duration_ms ? fmtDuration(run.duration_ms) : "—"}</span>
+              <span>
+                {ms != null ? (
+                  fmtDuration(ms)
+                ) : (
+                  <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
+                )}
+              </span>
               <span>{new Date(run.started_at).toLocaleString()}</span>
             </div>
-          ))}
+            );
+          })}
           {runs.length === 0 && !loading ? (
             <div
               style={{
