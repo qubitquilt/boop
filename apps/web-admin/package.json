@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -p 3001",
     "lint": "next lint",
-    "test": "echo no tests yet"
+    "test": "bun test src/lib"
   },
   "dependencies": {
     "@boop/api-client": "workspace:*",
