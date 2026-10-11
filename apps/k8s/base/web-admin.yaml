@@ -39,6 +39,21 @@ spec:
               value: "3001"
             - name: HOSTNAME
               value: 0.0.0.0
+            # Receiver origin for the server-component data
+            # path. The /api/* + /auth/* browser rewrites in
+            # next.config.mjs fall back to the same address, but
+            # a server component cannot use those rewrites —
+            # src/lib/admin-api.ts builds its own client and
+            # reads this. Unset, that fallback was
+            # http://localhost:8080, which is the Next.js pod
+            # itself (PORT is 3001), so every server-rendered
+            # fetch died with `fetch failed` and the data pages
+            # rendered "Failed to load tenants" while /login
+            # still worked — the middleware verifies the JWT
+            # locally and never fetches. Mirrors web-tenant's
+            # BOOP_RECEIVER_URL.
+            - name: BOOP_API_PROXY_URL
+              value: "http://boop-receiver:8080"
             # Distinct from the tenant session secret on purpose:
             # the two apps must not share a signing key (a cookie
             # from one must never verify on the other).
