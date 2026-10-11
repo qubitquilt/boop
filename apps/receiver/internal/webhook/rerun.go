@@ -64,13 +64,51 @@ type rerunPreviewRun struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
-// RerunPreview handles GET /api/runs/{id}/rerun-preview.
+// RerunPreview handles GET /api/runs/{id}/rerun-preview — the
+// legacy alias (BOOP-395 kept it as a URL alias for callers
+// still migrating). Its not-terminal 409 keeps the plain-text
+// body callers built against; the spec'd admin shape is
+// AdminRerunPreview.
 // Returns 404 for an unknown run, 409 for a run whose
 // status is not succeeded/failed. The UI should
 // hide the re-run button in non-terminal states; the 409
 // is a defensive belt-and-braces so a stale tab still
 // surfaces a clear error.
 func (h *Handler) RerunPreview(w http.ResponseWriter, r *http.Request) {
+	h.rerunPreview(w, r, true)
+}
+
+// AdminRerunPreview handles GET /api/admin/runs/{id}/rerun-preview
+// — the spec'd preview. Its caller is the CLI's
+// preview-then-confirm flow (the boop review flagged the admin
+// route as mounted with no callers; pointing the CLI at the
+// admin URLs gives it one and puts the path in the spec).
+func (h *Handler) AdminRerunPreview(w http.ResponseWriter, r *http.Request) {
+	h.rerunPreview(w, r, false)
+}
+
+// writeRerunConflict emits the not-terminal 409 in the caller's
+// wire shape. The admin surface uses the JSON {reason, status}
+// shape the sibling cancel (BOOP-394) and log (BOOP-388) 409s
+// use, so the spec can enum the reason; the legacy aliases keep
+// the plain-text body callers built against. The split is
+// deliberate — the shapes froze with the spec, so this is a
+// documented difference, not drift.
+func (h *Handler) writeRerunConflict(w http.ResponseWriter, legacy bool, status store.RunStatus) {
+	if legacy {
+		http.Error(w, "can only re-run a terminal run", http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusConflict, map[string]string{
+		"reason": "run_not_terminal",
+		"status": string(status),
+	})
+}
+
+// rerunPreview is the shared preview body behind both URL
+// aliases. legacyConflict selects the 409 wire shape; the
+// 200 body is identical.
+func (h *Handler) rerunPreview(w http.ResponseWriter, r *http.Request, legacyConflict bool) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
@@ -91,7 +129,7 @@ func (h *Handler) RerunPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prior.Status != store.StatusSucceeded && prior.Status != store.StatusFailed {
-		http.Error(w, "can only re-run a terminal run", http.StatusConflict)
+		h.writeRerunConflict(w, legacyConflict, prior.Status)
 		return
 	}
 	telem, _ := h.store.GetTelemetry(r.Context(), id)
@@ -162,16 +200,15 @@ type rerunResponse struct {
 
 var errRerunNotTerminal = errors.New("webhook: rerun: prior run is not terminal")
 
-// rerunCore is the shared write path behind both rerun entry
-// points (BOOP-393, the BOOP-274 submitJobCore move applied to
-// rerun): the legacy RUNNER_TOKEN route and the session-gated
-// admin route. It owns the terminal check (the in_flight 409
+// rerunCore is the shared write path behind both rerun URL
+// aliases (BOOP-393, the BOOP-274 submitJobCore move applied
+// to rerun). Since BOOP-395 both aliases sit behind the same
+// session gate and the actor is the admin's session sub on
+// both. It owns the terminal check (the not-terminal 409
 // refusal), the collision-retried row mint with the
 // parent_run_id lineage, the K8s Job creation, and the audit
-// row. The gate and the body parsing stay with the callers;
-// the audit actor differs by design — the admin's session sub
-// on the admin route, the token SHA prefix on the legacy route
-// until BOOP-395 removes that route.
+// row. The gate, the body parsing, and the 409 wire shape
+// stay with the callers.
 func (h *Handler) rerunCore(ctx context.Context, prior store.Run, actor, source, reason string) (string, error) {
 	if prior.Status != store.StatusSucceeded && prior.Status != store.StatusFailed {
 		return "", errRerunNotTerminal
@@ -205,12 +242,30 @@ func (h *Handler) rerunCore(ctx context.Context, prior store.Run, actor, source,
 }
 
 // AdminRerun handles POST /api/admin/runs/{id}/rerun
-// (BOOP-393). Same body, same 400s, same in_flight 409 as the
-// legacy route — one code path, two gates. The audit row
-// records the admin's session sub as the actor, which is what
-// makes the rerun attributable to a person rather than to a
-// shared secret.
+// (BOOP-393). Same body and 400s as the legacy alias — one
+// code path, two gates. The audit row records the admin's
+// session sub as the actor, which is what makes the rerun
+// attributable to a person rather than to a shared secret.
+// The not-terminal 409 is the JSON {reason, status} shape the
+// sibling cancel/logs conflicts use; the legacy alias keeps
+// its plain-text body (writeRerunConflict).
 func (h *Handler) AdminRerun(w http.ResponseWriter, r *http.Request) {
+	h.rerunPost(w, r, false)
+}
+
+// LegacyRerun handles POST /api/runs/{id}/rerun — the legacy
+// alias (BOOP-395 kept it as a URL alias for callers still
+// migrating), with the plain-text 409 those callers built
+// against.
+func (h *Handler) LegacyRerun(w http.ResponseWriter, r *http.Request) {
+	h.rerunPost(w, r, true)
+}
+
+// rerunPost is the shared write entry behind both rerun URL
+// aliases. legacyConflict selects the 409 wire shape; the
+// write path (rerunCore), the body discipline, and the audit
+// shape are identical.
+func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConflict bool) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
@@ -246,7 +301,7 @@ func (h *Handler) AdminRerun(w http.ResponseWriter, r *http.Request) {
 	newID, err := h.rerunCore(r.Context(), prior, sessionActor(r), "admin", body.Reason)
 	if err != nil {
 		if errors.Is(err, errRerunNotTerminal) {
-			http.Error(w, "can only re-run a terminal run", http.StatusConflict)
+			h.writeRerunConflict(w, legacyConflict, prior.Status)
 			return
 		}
 		h.logger.Warn("admin rerun create", "run", id, "err", err)

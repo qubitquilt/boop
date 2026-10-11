@@ -1386,6 +1386,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/runs/{id}/rerun-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The operator-facing diff before a re-run (QUB-110/113):
+         *     the prior run as it stands and the new run the POST
+         *     would mint ({original}-r{N}). The CLI's
+         *     preview-then-confirm flow reads it. The same GET lives
+         *     at the legacy /api/runs/{id}/rerun-preview URL for
+         *     callers still migrating; only the not-terminal 409 wire
+         *     shape differs (plain text there, JSON here).
+         */
+        get: operations["adminRerunPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/runs/{id}/cancel": {
         parameters: {
             query?: never;
@@ -1450,6 +1475,32 @@ export interface paths {
          *     (BOOP-389) instead.
          */
         get: operations["getAdminRunLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/runs/{id}/logs/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The live tail (BOOP-389): an SSE relay of the running
+         *     Job's container log. Read this while the run is
+         *     pending/running; the persisted log artifact
+         *     (/api/admin/runs/{id}/logs) is the read path once it
+         *     ends. Registered without the JSON Accept gate (the
+         *     response is text/event-stream, so the gate would 406
+         *     every EventSource request) and hard-capped at the Job's
+         *     activeDeadlineSeconds.
+         */
+        get: operations["streamAdminRunLogs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2542,8 +2593,8 @@ export interface components {
         };
         AdminCancelResponse: {
             run_id: string;
-            requestedBy: string;
-            note: string;
+            /** @description The admin session sub that requested the cancel — also the audit row's actor. */
+            requested_by: string;
         };
         /** @description The confirm + reason discipline (BOOP-393). The reason is load-bearing — the audit row records it. */
         AdminRerunRequest: {
@@ -2555,6 +2606,27 @@ export interface components {
             new_run_id: string;
             prior_run_id: string;
             parent_run_id: string;
+        };
+        /** @description One side of the rerun preview — the prior run as it stands, or the run the POST would mint. */
+        RerunPreviewRun: {
+            run_id: string;
+            /** @description The K8s Job name; for a minted rerun it equals run_id. */
+            job_name: string;
+            status: components["schemas"]["RunStatus"];
+            model?: string;
+            head_sha: string;
+            /** @description RFC3339; present only on the prior run. */
+            started_at?: string;
+            /** @description RFC3339; present only on the prior run. */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
+            /** @description The prior run's reason */
+            reason?: string;
+        };
+        RerunPreviewResponse: {
+            prior: components["schemas"]["RerunPreviewRun"];
+            new: components["schemas"]["RerunPreviewRun"];
         };
         /** @description The presigned GET (5-minute TTL) for the run's persisted log artifact (BOOP-387). */
         AdminRunLogsResponse: {
@@ -2571,6 +2643,18 @@ export interface components {
         AdminRunLogsConflict: {
             /** @enum {string} */
             reason: "run_still_running";
+        };
+        /** @description The data payload of the stream's `waiting` event — emitted while the Job has no pod to follow (re-probed every 5s). */
+        AdminRunLogStreamWaiting: {
+            /** @enum {string} */
+            reason: "pod_not_yet_scheduled";
+        };
+        /** @description The data payload of the stream's terminal `end` event, read fresh from the store at close. The client hands off to the persisted-log artifact on a terminal status and reconnects on a live one (a pod retry). */
+        AdminRunLogStreamEnd: {
+            /** @description The run's fresh status (a RunStatus value), or "unknown" when the store read failed at close. */
+            status: string;
+            /** @description Present when the fresh status is a classified failure. */
+            failure_class?: string;
         };
         /** @description The /system page's data (BOOP-391). All sections computed live; nothing persisted. */
         AdminSystemHealthResponse: {
@@ -5210,13 +5294,58 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The prior run is still in flight — only terminal runs re-run. */
+            /** @description The prior run is still in flight — only terminal runs re-run. The body carries the current status so the caller can refresh instead of erroring. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/plain": string;
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "run_not_terminal";
+                        status: components["schemas"]["RunStatus"];
+                    };
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    adminRerunPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The prior/new pair. Optional fields are omitted when empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RerunPreviewResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The prior run is not terminal — nothing to re-run yet. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "run_not_terminal";
+                        status: components["schemas"]["RunStatus"];
+                    };
                 };
             };
             503: components["responses"]["DataLayerDisabled"];
@@ -5321,6 +5450,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminRunLogsConflict"];
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    streamAdminRunLogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The stream, as text/event-stream. Frames:
+             *     - default (a bare `data:` frame): one runner stdout
+             *       line, verbatim — the JSONL the runner logs
+             *       (level, stage, msg, ts).
+             *     - `event: waiting` — the Job has no pod to follow
+             *       yet; the receiver re-probes every 5s.
+             *     - `event: end` — always the final frame; the data
+             *       carries the run's status read fresh from the
+             *       store, so the client hands off to the artifact
+             *       path (or reconnects when the run is somehow
+             *       still in flight — a pod retry).
+             *     `: keepalive` comment frames every 15s keep idle
+             *     intermediaries from closing the connection.
+             */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The run is already terminal — read the persisted log artifact instead. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "run_already_terminal";
+                    };
                 };
             };
             503: components["responses"]["DataLayerDisabled"];

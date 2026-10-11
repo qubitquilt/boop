@@ -194,14 +194,16 @@ func TestRenderStats(t *testing.T) {
 }
 
 func TestRenderRerunPreview(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	ptrInt64 := func(i int64) *int64 { return &i }
 	r := &boopapi.RerunPreviewResponse{
 		Prior: boopapi.RerunPreviewRun{
-			RunID: "r1", Status: "Failed", Model: "minimax/m3",
-			HeadSHA: "a1b2c3d4e5f67890", Duration: 5000,
+			RunId: "r1", Status: "Failed", Model: strPtr("minimax/m3"),
+			HeadSha: "a1b2c3d4e5f67890", DurationMs: ptrInt64(5000),
 		},
 		New: boopapi.RerunPreviewRun{
-			RunID: "r1-r1", Status: "Pending", Model: "minimax/m3",
-			HeadSHA: "a1b2c3d4e5f67890",
+			RunId: "r1-r1", Status: "Pending", Model: strPtr("minimax/m3"),
+			HeadSha: "a1b2c3d4e5f67890",
 		},
 	}
 	out := renderHumanOut(t, r)
@@ -211,10 +213,10 @@ func TestRenderRerunPreview(t *testing.T) {
 }
 
 func TestRenderRerunResponse(t *testing.T) {
-	r := &boopapi.RerunResponse{
-		NewRunID:    "r1-r1",
-		PriorRunID:  "r1",
-		ParentRunID: "r1",
+	r := &boopapi.AdminRerunResponse{
+		NewRunId:    "r1-r1",
+		PriorRunId:  "r1",
+		ParentRunId: "r1",
 	}
 	out := renderHumanOut(t, r)
 	if !strings.Contains(out, "r1-r1") || !strings.Contains(out, "r1") {

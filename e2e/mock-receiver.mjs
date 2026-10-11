@@ -809,8 +809,7 @@ const server = createServer((req, res) => {
       res.writeHead(202, { "content-type": "application/json", "access-control-allow-origin": "*" });
       res.end(JSON.stringify({
         run_id: pathname.split("/")[4],
-        requestedBy: "admin:9090",
-        note: "cancel recorded; the reconciler transitions the run on its next tick",
+        requested_by: "admin:9090",
       }));
     });
     return;

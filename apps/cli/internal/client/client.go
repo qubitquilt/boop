@@ -367,26 +367,30 @@ func (c *Client) GetRun(ctx context.Context, runID string) (*api.RunWithTelemetr
 	return &out, nil
 }
 
-// RerunPreview does GET /api/runs/{id}/rerun-preview.
+// RerunPreview does GET /api/admin/runs/{id}/rerun-preview —
+// the spec'd admin URL (the boop review on the wave: the
+// first-party CLI should not be a caller of a legacy alias the
+// spec doesn't document).
 func (c *Client) RerunPreview(ctx context.Context, runID string) (*api.RerunPreviewResponse, error) {
 	var out api.RerunPreviewResponse
-	if err := c.decodeJSON(ctx, http.MethodGet, "/api/runs/"+url.PathEscape(runID)+"/rerun-preview", nil, &out); err != nil {
+	if err := c.decodeJSON(ctx, http.MethodGet, "/api/admin/runs/"+url.PathEscape(runID)+"/rerun-preview", nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-// Rerun does POST /api/runs/{id}/rerun. Session-authenticated
-// (BOOP-395): the receiver gates both rerun URLs on the
-// platform-admin middlewares; the legacy RUNNER_TOKEN branch
-// is gone.
-func (c *Client) Rerun(ctx context.Context, runID, reason string) (*api.RerunResponse, error) {
-	body, err := json.Marshal(api.RerunRequest{Confirm: true, Reason: reason})
+// Rerun does POST /api/admin/runs/{id}/rerun. Session-
+// authenticated (BOOP-395): the receiver gates it on
+// RequireSession(RequirePlatformAdmin); the legacy
+// RUNNER_TOKEN branch is gone, and the CLI speaks the admin
+// URL the spec documents.
+func (c *Client) Rerun(ctx context.Context, runID, reason string) (*api.AdminRerunResponse, error) {
+	body, err := json.Marshal(api.AdminRerunRequest{Confirm: true, Reason: reason})
 	if err != nil {
 		return nil, err
 	}
-	var out api.RerunResponse
-	if err := c.decodeJSON(ctx, http.MethodPost, "/api/runs/"+url.PathEscape(runID)+"/rerun", bytes.NewReader(body), &out); err != nil {
+	var out api.AdminRerunResponse
+	if err := c.decodeJSON(ctx, http.MethodPost, "/api/admin/runs/"+url.PathEscape(runID)+"/rerun", bytes.NewReader(body), &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

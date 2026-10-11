@@ -48,7 +48,7 @@ func renderHuman(w io.Writer, v any) error {
 		return renderRuns(w, tv)
 	case *api.RerunPreviewResponse:
 		return renderRerunPreview(w, tv)
-	case *api.RerunResponse:
+	case *api.AdminRerunResponse:
 		return renderRerun(w, tv)
 	case *api.StatsResponse:
 		return renderStats(w, tv)
@@ -205,25 +205,25 @@ func renderRerunPreview(w io.Writer, r *api.RerunPreviewResponse) error {
 }
 
 func renderRerunRun(w io.Writer, r *api.RerunPreviewRun, indent string) {
-	fmt.Fprintf(w, "%srun_id:  %s\n", indent, r.RunID)
+	fmt.Fprintf(w, "%srun_id:  %s\n", indent, r.RunId)
 	fmt.Fprintf(w, "%sjob:     %s\n", indent, r.JobName)
 	fmt.Fprintf(w, "%sstatus:  %s\n", indent, r.Status)
-	if r.Model != "" {
-		fmt.Fprintf(w, "%scost was: %s\n", indent, r.Model)
+	if r.Model != nil && *r.Model != "" {
+		fmt.Fprintf(w, "%scost was: %s\n", indent, *r.Model)
 	}
-	fmt.Fprintf(w, "%ssha:     %s\n", indent, shortSHA(r.HeadSHA))
-	if r.StartedAt != "" {
-		fmt.Fprintf(w, "%sstarted: %s\n", indent, r.StartedAt)
+	fmt.Fprintf(w, "%ssha:     %s\n", indent, shortSHA(r.HeadSha))
+	if r.StartedAt != nil && *r.StartedAt != "" {
+		fmt.Fprintf(w, "%sstarted: %s\n", indent, *r.StartedAt)
 	}
-	if r.Duration > 0 {
-		fmt.Fprintf(w, "%sduration: %s\n", indent, (time.Duration(r.Duration) * time.Millisecond).Round(time.Second))
+	if r.DurationMs != nil && *r.DurationMs > 0 {
+		fmt.Fprintf(w, "%sduration: %s\n", indent, (time.Duration(*r.DurationMs) * time.Millisecond).Round(time.Second))
 	}
 }
 
-func renderRerun(w io.Writer, r *api.RerunResponse) error {
+func renderRerun(w io.Writer, r *api.AdminRerunResponse) error {
 	fmt.Fprintf(w, "re-run created\n")
-	fmt.Fprintf(w, "  prior run: %s\n", r.PriorRunID)
-	fmt.Fprintf(w, "  new run:   %s\n", r.NewRunID)
+	fmt.Fprintf(w, "  prior run: %s\n", r.PriorRunId)
+	fmt.Fprintf(w, "  new run:   %s\n", r.NewRunId)
 	return nil
 }
 

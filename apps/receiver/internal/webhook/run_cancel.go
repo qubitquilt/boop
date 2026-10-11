@@ -152,9 +152,14 @@ func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 		h.logger.Warn("admin cancel audit", "run", id, "err", err)
 	}
 	h.logger.Info("run cancel requested", "run", id, "actor", actor, "reason", body.Reason)
+	// The 202 body carries only what the status code does not:
+	// the run it landed on and the actor it recorded (also in
+	// the audit row). The constant `note` field the first draft
+	// added is gone — the boop review flagged it as a value
+	// that never changes, the same shape rerun deleted from
+	// its own wire format.
 	writeJSON(w, http.StatusAccepted, map[string]string{
-		"run_id":      id,
-		"requestedBy": actor,
-		"note":        "cancel recorded; the reconciler transitions the run on its next tick",
+		"run_id":       id,
+		"requested_by": actor,
 	})
 }

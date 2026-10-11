@@ -195,37 +195,10 @@ type StatsResponse struct {
 	ByModel []ModelRollup `json:"by_model"`
 }
 
-// RerunPreviewRun is the per-run slice of the rerun preview.
-type RerunPreviewRun struct {
-	RunID     string `json:"run_id"`
-	JobName   string `json:"job_name"`
-	Status    string `json:"status"`
-	Model     string `json:"model,omitempty"`
-	HeadSHA   string `json:"head_sha"`
-	StartedAt string `json:"started_at,omitempty"`
-	EndedAt   string `json:"ended_at,omitempty"`
-	Duration  int64  `json:"duration_ms,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-}
-
-// RerunPreviewResponse is the body of GET /api/runs/{id}/rerun-preview.
-type RerunPreviewResponse struct {
-	Prior RerunPreviewRun `json:"prior"`
-	New   RerunPreviewRun `json:"new"`
-}
-
-// RerunRequest is the body of POST /api/runs/{id}/rerun.
-type RerunRequest struct {
-	Confirm bool   `json:"confirm"`
-	Reason  string `json:"reason"`
-}
-
-// RerunResponse is the body of POST /api/runs/{id}/rerun.
-type RerunResponse struct {
-	NewRunID    string `json:"new_run_id"`
-	PriorRunID  string `json:"prior_run_id"`
-	ParentRunID string `json:"parent_run_id"`
-}
+// The rerun shapes are generated-only since the review round
+// spec'd the preview (RerunPreviewRun / RerunPreviewResponse in
+// types.gen.go) and the POST body/response reuse the
+// AdminRerun* components — the spec's shape wins, per BOOP-289.
 
 // --- BOOP-354: the retrospective admin surface -------------------------
 //

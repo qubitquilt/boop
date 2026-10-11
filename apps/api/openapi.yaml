@@ -1956,10 +1956,51 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: The prior run is still in flight — only terminal runs re-run.
+          description: The prior run is still in flight — only terminal runs re-run. The body carries the current status so the caller can refresh instead of erroring.
           content:
-            text/plain:
-              schema: { type: string }
+            application/json:
+              schema:
+                type: object
+                required: [reason, status]
+                properties:
+                  reason: { type: string, enum: [run_not_terminal] }
+                  status: { $ref: "#/components/schemas/RunStatus" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}/rerun-preview:
+    get:
+      tags: [admin]
+      operationId: adminRerunPreview
+      summary: |
+        The operator-facing diff before a re-run (QUB-110/113):
+        the prior run as it stands and the new run the POST
+        would mint ({original}-r{N}). The CLI's
+        preview-then-confirm flow reads it. The same GET lives
+        at the legacy /api/runs/{id}/rerun-preview URL for
+        callers still migrating; only the not-terminal 409 wire
+        shape differs (plain text there, JSON here).
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+      responses:
+        "200":
+          description: The prior/new pair. Optional fields are omitted when empty.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RerunPreviewResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The prior run is not terminal — nothing to re-run yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reason, status]
+                properties:
+                  reason: { type: string, enum: [run_not_terminal] }
+                  status: { $ref: "#/components/schemas/RunStatus" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/runs/{id}/cancel:
     post:
@@ -2050,6 +2091,54 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminRunLogsConflict" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}/logs/stream:
+    get:
+      tags: [admin]
+      operationId: streamAdminRunLogs
+      summary: |
+        The live tail (BOOP-389): an SSE relay of the running
+        Job's container log. Read this while the run is
+        pending/running; the persisted log artifact
+        (/api/admin/runs/{id}/logs) is the read path once it
+        ends. Registered without the JSON Accept gate (the
+        response is text/event-stream, so the gate would 406
+        every EventSource request) and hard-capped at the Job's
+        activeDeadlineSeconds.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+      responses:
+        "200":
+          description: |
+            The stream, as text/event-stream. Frames:
+            - default (a bare `data:` frame): one runner stdout
+              line, verbatim — the JSONL the runner logs
+              (level, stage, msg, ts).
+            - `event: waiting` — the Job has no pod to follow
+              yet; the receiver re-probes every 5s.
+            - `event: end` — always the final frame; the data
+              carries the run's status read fresh from the
+              store, so the client hands off to the artifact
+              path (or reconnects when the run is somehow
+              still in flight — a pod retry).
+            `: keepalive` comment frames every 15s keep idle
+            intermediaries from closing the connection.
+          content:
+            text/event-stream:
+              schema: { type: string, description: The SSE byte stream. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The run is already terminal — read the persisted log artifact instead.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reason]
+                properties:
+                  reason: { type: string, enum: [run_already_terminal] }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
 components:
   securitySchemes:
@@ -3406,11 +3495,12 @@ components:
         reason: { type: string }
     AdminCancelResponse:
       type: object
-      required: [run_id, requestedBy, note]
+      required: [run_id, requested_by]
       properties:
         run_id: { type: string }
-        requestedBy: { type: string }
-        note: { type: string }
+        requested_by:
+          type: string
+          description: The admin session sub that requested the cancel — also the audit row's actor.
     AdminRerunRequest:
       type: object
       required: [confirm, reason]
@@ -3425,6 +3515,26 @@ components:
         new_run_id: { type: string }
         prior_run_id: { type: string }
         parent_run_id: { type: string }
+    RerunPreviewRun:
+      type: object
+      required: [run_id, job_name, status, head_sha]
+      description: One side of the rerun preview — the prior run as it stands, or the run the POST would mint.
+      properties:
+        run_id: { type: string }
+        job_name: { type: string, description: The K8s Job name; for a minted rerun it equals run_id. }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        model: { type: string }
+        head_sha: { type: string }
+        started_at: { type: string, description: RFC3339; present only on the prior run. }
+        ended_at: { type: string, description: RFC3339; present only on the prior run. }
+        duration_ms: { type: integer, format: int64 }
+        reason: { type: string, description: The prior run's reason, when it had one. }
+    RerunPreviewResponse:
+      type: object
+      required: [prior, new]
+      properties:
+        prior: { $ref: "#/components/schemas/RerunPreviewRun" }
+        new: { $ref: "#/components/schemas/RerunPreviewRun" }
     AdminRunLogsResponse:
       type: object
       required: [run_id, logs_url, size_bytes, sha256, recorded_at]
@@ -3441,6 +3551,21 @@ components:
       description: The 409 body — the run has not finished, so there is no persisted log yet.
       properties:
         reason: { type: string, enum: [run_still_running] }
+    AdminRunLogStreamWaiting:
+      type: object
+      required: [reason]
+      description: The data payload of the stream's `waiting` event — emitted while the Job has no pod to follow (re-probed every 5s).
+      properties:
+        reason: { type: string, enum: [pod_not_yet_scheduled] }
+    AdminRunLogStreamEnd:
+      type: object
+      required: [status]
+      description: The data payload of the stream's terminal `end` event, read fresh from the store at close. The client hands off to the persisted-log artifact on a terminal status and reconnects on a live one (a pod retry).
+      properties:
+        status:
+          type: string
+          description: The run's fresh status (a RunStatus value), or "unknown" when the store read failed at close.
+        failure_class: { type: string, description: Present when the fresh status is a classified failure. }
     AdminSystemHealthResponse:
       type: object
       required: [now, performance, analysis_conditions, fleet, stuck_runs, generated_at]

@@ -341,6 +341,40 @@ func TestRerunPreview_NonTerminalPriorReturns409(t *testing.T) {
 	if rr.Code != 409 {
 		t.Errorf("status = %d, want 409", rr.Code)
 	}
+	// The legacy alias keeps the plain-text body callers built
+	// against before the BOOP-395 cutover — the split from the
+	// admin JSON shape is deliberate (boop review on the wave).
+	if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Errorf("content-type = %q, want text/plain", ct)
+	}
+	if got := rr.Body.String(); got != "can only re-run a terminal run\n" {
+		t.Errorf("body = %q, want the legacy plain text", got)
+	}
+}
+
+// The admin preview's not-terminal 409 is the JSON shape the
+// spec enums (run_not_terminal + the current status) — the
+// same shape the sibling cancel/logs conflicts use.
+func TestAdminRerunPreview_NonTerminalReturnsJSONConflict(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	seedTestRun(t, h, store.StatusRunning)
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/admin/runs/boop-a-b-1-aaaaaaa/rerun-preview", nil)
+	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
+	h.AdminRerunPreview(rr, req)
+	if rr.Code != 409 {
+		t.Fatalf("status = %d, want 409", rr.Code)
+	}
+	var conflict struct {
+		Reason string `json:"reason"`
+		Status string `json:"status"`
+	}
+	if err := jsonDecode(rr, &conflict); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if conflict.Reason != "run_not_terminal" || conflict.Status != "running" {
+		t.Errorf("conflict = %+v, want run_not_terminal/running", conflict)
+	}
 }
 
 // jsonDecode is a tiny helper that decodes a ResponseRecorder
@@ -398,6 +432,56 @@ func TestAdminRerun_HappyPath(t *testing.T) {
 	}
 	if len(raw) != 3 {
 		t.Errorf("response keys = %d (%v), want exactly 3", len(raw), raw)
+	}
+}
+
+// The admin rerun's not-terminal 409 is the JSON {reason,
+// status} shape the sibling cancel/logs conflicts use (the
+// boop review flagged the old plain-text body as the odd one
+// out once the spec froze the siblings' shapes).
+func TestAdminRerun_NonTerminalReturnsJSONConflict(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	seedTestRun(t, h, store.StatusRunning)
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/admin/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"confirm":true,"reason":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
+	h.AdminRerun(rr, req)
+	if rr.Code != 409 {
+		t.Fatalf("status = %d, want 409", rr.Code)
+	}
+	var conflict struct {
+		Reason string `json:"reason"`
+		Status string `json:"status"`
+	}
+	if err := jsonDecode(rr, &conflict); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if conflict.Reason != "run_not_terminal" || conflict.Status != "running" {
+		t.Errorf("conflict = %+v, want run_not_terminal/running", conflict)
+	}
+}
+
+// The legacy alias keeps its plain-text 409 — the wire shape
+// callers built against before the BOOP-395 cutover.
+func TestLegacyRerun_NonTerminalKeepsPlainTextConflict(t *testing.T) {
+	h := newTestHandlerWithStoreAndKube(t)
+	seedTestRun(t, h, store.StatusRunning)
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"confirm":true,"reason":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
+	h.LegacyRerun(rr, req)
+	if rr.Code != 409 {
+		t.Fatalf("status = %d, want 409", rr.Code)
+	}
+	if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Errorf("content-type = %q, want text/plain", ct)
+	}
+	if got := rr.Body.String(); got != "can only re-run a terminal run\n" {
+		t.Errorf("body = %q, want the legacy plain text", got)
 	}
 }
 

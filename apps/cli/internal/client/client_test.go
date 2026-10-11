@@ -101,8 +101,8 @@ func TestRerunPostsBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rerun: %v", err)
 	}
-	if resp.NewRunID != "x-r1" {
-		t.Errorf("new_run_id = %q, want x-r1", resp.NewRunID)
+	if resp.NewRunId != "x-r1" {
+		t.Errorf("new_run_id = %q, want x-r1", resp.NewRunId)
 	}
 }
 
@@ -257,7 +257,7 @@ func TestIdempotentPOSTRetryOn5xx(t *testing.T) {
 		fmt.Fprint(w, "server error")
 	}))
 	defer srv.Close()
-	cli := New(srv.URL).WithIdempotentPOST("/api/runs/").WithRetries(3)
+	cli := New(srv.URL).WithIdempotentPOST("/api/admin/runs/").WithRetries(3)
 	_, err := cli.Rerun(context.Background(), "x", "r")
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -277,7 +277,7 @@ func TestIdempotentPOSTPassesOnOK(t *testing.T) {
 		fmt.Fprint(w, `{"new_run_id":"x-r1","prior_run_id":"x","parent_run_id":"x"}`)
 	}))
 	defer srv.Close()
-	cli := New(srv.URL).WithIdempotentPOST("/api/runs/")
+	cli := New(srv.URL).WithIdempotentPOST("/api/admin/runs/")
 	resp, err := cli.Rerun(context.Background(), "x", "reason")
 	if err != nil {
 		t.Fatalf("Rerun: %v", err)
@@ -285,7 +285,7 @@ func TestIdempotentPOSTPassesOnOK(t *testing.T) {
 	if calls != 1 {
 		t.Errorf("calls = %d, want 1", calls)
 	}
-	if resp.NewRunID != "x-r1" {
-		t.Errorf("new_run_id = %q, want x-r1", resp.NewRunID)
+	if resp.NewRunId != "x-r1" {
+		t.Errorf("new_run_id = %q, want x-r1", resp.NewRunId)
 	}
 }

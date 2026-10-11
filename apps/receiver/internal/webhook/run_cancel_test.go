@@ -119,6 +119,17 @@ func TestAdminCancelRun(t *testing.T) {
 	if code != http.StatusAccepted {
 		t.Fatalf("happy status = %d, want 202; body=%s", code, body)
 	}
+	// The 202 body carries exactly {run_id, requested_by} —
+	// the constant `note` the first draft added is gone (the
+	// review flagged it as a value that never changes), and
+	// requested_by is snake_case like every neighbor.
+	var accepted map[string]string
+	if err := json.Unmarshal([]byte(body), &accepted); err != nil {
+		t.Fatalf("decode 202: %v", err)
+	}
+	if len(accepted) != 2 || accepted["run_id"] != "boop-acme-live-aaaaaaa" || accepted["requested_by"] != "github:9090" {
+		t.Errorf("202 body = %s, want exactly {run_id, requested_by: github:9090}", body)
+	}
 	r, err := st.GetRun(context.Background(), "boop-acme-live-aaaaaaa")
 	if err != nil {
 		t.Fatalf("get: %v", err)

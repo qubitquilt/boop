@@ -331,8 +331,8 @@ type AdminCancelRequest struct {
 
 // AdminCancelResponse defines model for AdminCancelResponse.
 type AdminCancelResponse struct {
-	Note        string `json:"note"`
-	RequestedBy string `json:"requestedBy"`
+	// RequestedBy The admin session sub that requested the cancel — also the audit row's actor.
+	RequestedBy string `json:"requested_by"`
 	RunId       string `json:"run_id"`
 }
 
@@ -1096,6 +1096,36 @@ type ReportByUser struct {
 	} `json:"buckets,omitempty"`
 	From *time.Time `json:"from,omitempty"`
 	To   *time.Time `json:"to,omitempty"`
+}
+
+// RerunPreviewResponse defines model for RerunPreviewResponse.
+type RerunPreviewResponse struct {
+	// New One side of the rerun preview — the prior run as it stands, or the run the POST would mint.
+	New RerunPreviewRun `json:"new"`
+
+	// Prior One side of the rerun preview — the prior run as it stands, or the run the POST would mint.
+	Prior RerunPreviewRun `json:"prior"`
+}
+
+// RerunPreviewRun One side of the rerun preview — the prior run as it stands, or the run the POST would mint.
+type RerunPreviewRun struct {
+	DurationMs *int64 `json:"duration_ms,omitempty"`
+
+	// EndedAt RFC3339; present only on the prior run.
+	EndedAt *string `json:"ended_at,omitempty"`
+	HeadSha string  `json:"head_sha"`
+
+	// JobName The K8s Job name; for a minted rerun it equals run_id.
+	JobName string  `json:"job_name"`
+	Model   *string `json:"model,omitempty"`
+
+	// Reason The prior run's reason
+	Reason *string `json:"reason,omitempty"`
+	RunId  string  `json:"run_id"`
+
+	// StartedAt RFC3339; present only on the prior run.
+	StartedAt *string   `json:"started_at,omitempty"`
+	Status    RunStatus `json:"status"`
 }
 
 // RetroObservation defines model for RetroObservation.

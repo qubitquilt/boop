@@ -866,16 +866,20 @@ func main() {
 	// requeue went away with BOOP-288; the API path
 	// (CLI / curl / web UIs) is the one rerun entry
 	// point now, so the audit row has one shape.
-	// BOOP-395: the rerun cutover. Both URLs are aliases of the
-	// one session-gated handler — the legacy path survives only
-	// as a URL alias for callers still migrating, with no
-	// RUNNER_TOKEN branch left anywhere.
+	// BOOP-395: the rerun cutover. The legacy URLs survive
+	// only as aliases of the one session-gated write path,
+	// with no RUNNER_TOKEN branch left anywhere. The 409
+	// wire shape differs on purpose (boop review on the wave):
+	// the admin pair speaks the JSON {reason, status} conflict
+	// the sibling cancel/logs routes use and the spec enums,
+	// while the legacy pair keeps the plain-text body callers
+	// built against.
 	mux.HandleFunc("GET /api/runs/{id}/rerun-preview", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RerunPreview))))
 	mux.HandleFunc("GET /api/admin/runs/{id}/rerun-preview", enforceJSONAccept(
-		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RerunPreview))))
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRerunPreview))))
 	mux.HandleFunc("POST /api/runs/{id}/rerun", enforceJSONAccept(
-		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRerun))))
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.LegacyRerun))))
 	mux.HandleFunc("POST /api/admin/runs/{id}/rerun", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRerun))))
 	// BOOP-394: the deliberate cancel — Job delete + a cancel
