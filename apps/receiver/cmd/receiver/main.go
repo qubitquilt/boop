@@ -560,6 +560,10 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRuns))))
 	mux.HandleFunc("GET /api/tenants/{id}/prs", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRs))))
+	// BOOP-373: the one-fetch PR detail. Same member gate as the
+	// feed it sits beside.
+	mux.HandleFunc("GET /api/tenants/{id}/prs/{owner}/{repo}/{number}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRDetail))))
 	mux.HandleFunc("POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantOnDemandReview)))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts", enforceJSONAccept(

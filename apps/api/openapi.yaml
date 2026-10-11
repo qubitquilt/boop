@@ -514,6 +514,30 @@ paths:
         "400": { $ref: "#/components/responses/BadParam" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/prs/{owner}/{repo}/{number}:
+    get:
+      tags: [tenant]
+      operationId: getTenantPRDetail
+      summary: |
+        The whole PR view in one fetch (BOOP-373; member): header
+        facts, the PR's runs, findings + telemetry rollups, and
+        the open findings. The live GitHub fetch is best-effort —
+        github_fresh is false when the facts came from cache.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string } }
+        - { name: repo, in: path, required: true, schema: { type: string } }
+        - { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The PR detail aggregate.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantPRDetailResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/prs/{owner}/{repo}/{number}/review:
     post:
       tags: [tenant]
@@ -2157,6 +2181,105 @@ components:
           type: array
           items: { $ref: "#/components/schemas/TenantPR" }
         next_cursor: { type: string }
+    TenantPRDetailPR:
+      type: object
+      description: |
+        The detail header's projection of one prs row (BOOP-373):
+        the feed's fields plus the BOOP-370 GitHub facts. Nil
+        pointers mean "not fetched yet", not zero.
+      required: [owner, repo, pr_number, state, last_seen_at, review_status]
+      properties:
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer }
+        head_sha: { type: string }
+        author_login: { type: string }
+        author_user_id: { type: integer }
+        title: { type: string }
+        state:
+          type: string
+          enum: [open, closed, merged]
+        last_seen_at: { type: string, format: date-time }
+        last_review_run_id: { type: string }
+        review_status: { $ref: "#/components/schemas/TrackedPRReviewStatus" }
+        triggered_by_user_id: { type: integer }
+        triggered_by_login: { type: string }
+        body: { type: string }
+        draft: { type: boolean, nullable: true }
+        mergeable: { type: boolean, nullable: true }
+        mergeable_state: { type: string }
+        additions: { type: integer, nullable: true }
+        deletions: { type: integer, nullable: true }
+        changed_files: { type: integer, nullable: true }
+        commits: { type: integer, nullable: true }
+        review_comments: { type: integer, nullable: true }
+        labels: { type: array, items: { type: string } }
+        requested_reviewers: { type: array, items: { type: string } }
+        author_association: { type: string }
+        merged_at: { type: string, format: date-time, nullable: true }
+        closed_at: { type: string, format: date-time, nullable: true }
+        github_updated_at: { type: string, format: date-time, nullable: true }
+        first_reviewed_at: { type: string, format: date-time, nullable: true }
+    TenantPRFinding:
+      type: object
+      description: One open pr_findings row (BOOP-371/373) on the detail page's filterable table.
+      required: [fingerprint, lens, severity, headline, rationale, state]
+      properties:
+        fingerprint: { type: string }
+        lens: { type: string }
+        severity: { type: string }
+        path: { type: string }
+        line: { type: integer }
+        headline: { type: string }
+        rationale: { type: string }
+        state:
+          type: string
+          enum: [open, resolved, not-verifiable]
+        first_seen_at: { type: string }
+        first_seen_run_id: { type: string }
+        last_seen_at: { type: string }
+        last_seen_run_id: { type: string }
+        posted_comment_id: { type: integer }
+    TenantPRDetailResponse:
+      type: object
+      required: [pr, github_fresh, runs, findings_rollup, telemetry_rollup, open_findings]
+      properties:
+        pr: { $ref: "#/components/schemas/TenantPRDetailPR" }
+        github_fresh:
+          type: boolean
+          description: False when the facts came from the cached row (GitHub slow or down, or no installation).
+        runs:
+          type: array
+          items: { $ref: "#/components/schemas/TenantRun" }
+        findings_rollup: { $ref: "#/components/schemas/PRFindingsRollup" }
+        telemetry_rollup: { $ref: "#/components/schemas/PRTelemetryRollup" }
+        open_findings:
+          type: array
+          items: { $ref: "#/components/schemas/TenantPRFinding" }
+    PRFindingsRollup:
+      type: object
+      required: [by_state, by_severity]
+      properties:
+        by_state:
+          type: object
+          additionalProperties: { type: integer }
+          description: Counts keyed by pr_findings.state (open / resolved / not-verifiable).
+        by_severity:
+          type: object
+          additionalProperties: { type: integer }
+    PRTelemetryRollup:
+      type: object
+      required: [run_count, success_count, cost_usd, input_tokens, output_tokens, total_tokens, wall_clock_ms]
+      properties:
+        run_count: { type: integer }
+        success_count: { type: integer }
+        cost_usd: { type: number }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        total_tokens: { type: integer }
+        wall_clock_ms: { type: integer }
+        first_started_at: { type: string, format: date-time }
+        last_ended_at: { type: string, format: date-time }
     OnDemandReviewResponse:
       type: object
       properties:

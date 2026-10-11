@@ -171,9 +171,23 @@ const (
 
 // Defines values for TenantPRState.
 const (
-	Closed TenantPRState = "closed"
-	Merged TenantPRState = "merged"
-	Open   TenantPRState = "open"
+	TenantPRStateClosed TenantPRState = "closed"
+	TenantPRStateMerged TenantPRState = "merged"
+	TenantPRStateOpen   TenantPRState = "open"
+)
+
+// Defines values for TenantPRDetailPRState.
+const (
+	TenantPRDetailPRStateClosed TenantPRDetailPRState = "closed"
+	TenantPRDetailPRStateMerged TenantPRDetailPRState = "merged"
+	TenantPRDetailPRStateOpen   TenantPRDetailPRState = "open"
+)
+
+// Defines values for TenantPRFindingState.
+const (
+	NotVerifiable TenantPRFindingState = "not-verifiable"
+	Open          TenantPRFindingState = "open"
+	Resolved      TenantPRFindingState = "resolved"
 )
 
 // Defines values for TenantRepoOnboardingState.
@@ -696,6 +710,27 @@ type OnboardTenantRepoResponse struct {
 // OnboardTenantRepoResponseOnboardingState defines model for OnboardTenantRepoResponse.OnboardingState.
 type OnboardTenantRepoResponseOnboardingState string
 
+// PRFindingsRollup defines model for PRFindingsRollup.
+type PRFindingsRollup struct {
+	BySeverity map[string]int `json:"by_severity"`
+
+	// ByState Counts keyed by pr_findings.state (open / resolved / not-verifiable).
+	ByState map[string]int `json:"by_state"`
+}
+
+// PRTelemetryRollup defines model for PRTelemetryRollup.
+type PRTelemetryRollup struct {
+	CostUsd        float32    `json:"cost_usd"`
+	FirstStartedAt *time.Time `json:"first_started_at,omitempty"`
+	InputTokens    int        `json:"input_tokens"`
+	LastEndedAt    *time.Time `json:"last_ended_at,omitempty"`
+	OutputTokens   int        `json:"output_tokens"`
+	RunCount       int        `json:"run_count"`
+	SuccessCount   int        `json:"success_count"`
+	TotalTokens    int        `json:"total_tokens"`
+	WallClockMs    int        `json:"wall_clock_ms"`
+}
+
 // PRsResponse defines model for PRsResponse.
 type PRsResponse struct {
 	NextCursor *string    `json:"next_cursor,omitempty"`
@@ -1040,6 +1075,80 @@ type TenantPR struct {
 
 // TenantPRState defines model for TenantPR.State.
 type TenantPRState string
+
+// TenantPRDetailPR The detail header's projection of one prs row (BOOP-373):
+// the feed's fields plus the BOOP-370 GitHub facts. Nil
+// pointers mean "not fetched yet", not zero.
+type TenantPRDetailPR struct {
+	Additions          *int                  `json:"additions"`
+	AuthorAssociation  *string               `json:"author_association,omitempty"`
+	AuthorLogin        *string               `json:"author_login,omitempty"`
+	AuthorUserId       *int                  `json:"author_user_id,omitempty"`
+	Body               *string               `json:"body,omitempty"`
+	ChangedFiles       *int                  `json:"changed_files"`
+	ClosedAt           *time.Time            `json:"closed_at"`
+	Commits            *int                  `json:"commits"`
+	Deletions          *int                  `json:"deletions"`
+	Draft              *bool                 `json:"draft"`
+	FirstReviewedAt    *time.Time            `json:"first_reviewed_at"`
+	GithubUpdatedAt    *time.Time            `json:"github_updated_at"`
+	HeadSha            *string               `json:"head_sha,omitempty"`
+	Labels             *[]string             `json:"labels,omitempty"`
+	LastReviewRunId    *string               `json:"last_review_run_id,omitempty"`
+	LastSeenAt         time.Time             `json:"last_seen_at"`
+	Mergeable          *bool                 `json:"mergeable"`
+	MergeableState     *string               `json:"mergeable_state,omitempty"`
+	MergedAt           *time.Time            `json:"merged_at"`
+	Owner              string                `json:"owner"`
+	PrNumber           int                   `json:"pr_number"`
+	Repo               string                `json:"repo"`
+	RequestedReviewers *[]string             `json:"requested_reviewers,omitempty"`
+	ReviewComments     *int                  `json:"review_comments"`
+	ReviewStatus       TrackedPRReviewStatus `json:"review_status"`
+	State              TenantPRDetailPRState `json:"state"`
+	Title              *string               `json:"title,omitempty"`
+	TriggeredByLogin   *string               `json:"triggered_by_login,omitempty"`
+	TriggeredByUserId  *int                  `json:"triggered_by_user_id,omitempty"`
+}
+
+// TenantPRDetailPRState defines model for TenantPRDetailPR.State.
+type TenantPRDetailPRState string
+
+// TenantPRDetailResponse defines model for TenantPRDetailResponse.
+type TenantPRDetailResponse struct {
+	FindingsRollup PRFindingsRollup `json:"findings_rollup"`
+
+	// GithubFresh False when the facts came from the cached row (GitHub slow or down, or no installation).
+	GithubFresh  bool              `json:"github_fresh"`
+	OpenFindings []TenantPRFinding `json:"open_findings"`
+
+	// Pr The detail header's projection of one prs row (BOOP-373):
+	// the feed's fields plus the BOOP-370 GitHub facts. Nil
+	// pointers mean "not fetched yet", not zero.
+	Pr              TenantPRDetailPR  `json:"pr"`
+	Runs            []TenantRun       `json:"runs"`
+	TelemetryRollup PRTelemetryRollup `json:"telemetry_rollup"`
+}
+
+// TenantPRFinding One open pr_findings row (BOOP-371/373) on the detail page's filterable table.
+type TenantPRFinding struct {
+	Fingerprint     string               `json:"fingerprint"`
+	FirstSeenAt     *string              `json:"first_seen_at,omitempty"`
+	FirstSeenRunId  *string              `json:"first_seen_run_id,omitempty"`
+	Headline        string               `json:"headline"`
+	LastSeenAt      *string              `json:"last_seen_at,omitempty"`
+	LastSeenRunId   *string              `json:"last_seen_run_id,omitempty"`
+	Lens            string               `json:"lens"`
+	Line            *int                 `json:"line,omitempty"`
+	Path            *string              `json:"path,omitempty"`
+	PostedCommentId *int                 `json:"posted_comment_id,omitempty"`
+	Rationale       string               `json:"rationale"`
+	Severity        string               `json:"severity"`
+	State           TenantPRFindingState `json:"state"`
+}
+
+// TenantPRFindingState defines model for TenantPRFinding.State.
+type TenantPRFindingState string
 
 // TenantPauseAction defines model for TenantPauseAction.
 type TenantPauseAction struct {

@@ -626,6 +626,10 @@ type ListRunsFilter struct {
 	TenantID string
 	Cursor   string
 	Limit    int
+	// BOOP-373: the PR detail page's runs table. Zero means
+	// "no PR constraint"; set, the filter rides the BOOP-372
+	// idx_runs_pr index.
+	PRNumber int
 	// BOOP-274a: the "mine" + "triggered_by" filters the
 	// tenant runs list adds. Both are evaluated as joins
 	// against prs (the BOOP-272 projection of
@@ -825,6 +829,11 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	}
 	if f.TenantID != "" {
 		cb.add("tenant_id = ?", f.TenantID)
+	}
+	// BOOP-373: the PR detail page's runs table rides the
+	// BOOP-372 idx_runs_pr index — per-PR, newest-first.
+	if f.PRNumber != 0 {
+		cb.add("pr_number = ?", f.PRNumber)
 	}
 	// BOOP-274a: the "mine" + "triggered_by" filters the
 	// tenant runs list exposes. The "mine" filter joins

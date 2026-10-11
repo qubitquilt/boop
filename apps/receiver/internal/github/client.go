@@ -79,6 +79,13 @@ func (c *Client) installationClient(ctx context.Context) (*github.Client, error)
 // prs fill-in's state mapping (2026-09-17 review: the
 // fill-ins hardcoded open, which landed a stale row for a review of
 // a merged PR).
+//
+// BOOP-373 widens the struct with the facts a PR detail header
+// renders, all from the same single REST call the fill-ins already
+// made — a header that costs five round trips is a header we do
+// not render. The count fields (additions, commits, ...) are
+// populated only by the single-PR GET, which is the only call this
+// client makes.
 type PullRequest struct {
 	Number  int
 	HeadSHA string
@@ -86,6 +93,24 @@ type PullRequest struct {
 	Title   string
 	State   string // "open" | "closed" from the REST payload
 	Merged  bool
+
+	AuthorLogin       string
+	AuthorUserID      int64
+	AuthorAssociation string // "OWNER" | "MEMBER" | "CONTRIBUTOR" | "NONE" | ...
+	Body              string
+	Draft             bool
+	Mergeable         *bool  // tri-state: nil when GitHub has not computed it yet
+	MergeableState    string // "clean" | "dirty" | "unknown" | ...
+	Additions         int
+	Deletions         int
+	ChangedFiles      int
+	Commits           int
+	ReviewComments    int
+	Labels            []string
+	RequestedReviewers []string
+	MergedAt          *time.Time
+	ClosedAt          *time.Time
+	UpdatedAt         *time.Time
 }
 
 // FetchPullRequest retrieves the PR's current head SHA and base ref.
@@ -103,14 +128,46 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 	if pr.Head == nil || pr.Head.SHA == nil || pr.Base == nil || pr.Base.Ref == nil {
 		return nil, fmt.Errorf("pull request missing head/base fields")
 	}
-	return &PullRequest{
+	out := &PullRequest{
 		Number:  pr.GetNumber(),
 		HeadSHA: pr.GetHead().GetSHA(),
 		BaseRef: pr.GetBase().GetRef(),
 		Title:   pr.GetTitle(),
 		State:   pr.GetState(),
 		Merged:  pr.GetMerged(),
-	}, nil
+
+		AuthorLogin:       pr.GetUser().GetLogin(),
+		AuthorUserID:      pr.GetUser().GetID(),
+		AuthorAssociation: pr.GetAuthorAssociation(),
+		Body:              pr.GetBody(),
+		Draft:             pr.GetDraft(),
+		Mergeable:         pr.Mergeable,
+		MergeableState:    pr.GetMergeableState(),
+		Additions:         pr.GetAdditions(),
+		Deletions:         pr.GetDeletions(),
+		ChangedFiles:      pr.GetChangedFiles(),
+		Commits:           pr.GetCommits(),
+		ReviewComments:    pr.GetReviewComments(),
+	}
+	for _, l := range pr.Labels {
+		out.Labels = append(out.Labels, l.GetName())
+	}
+	for _, u := range pr.RequestedReviewers {
+		out.RequestedReviewers = append(out.RequestedReviewers, u.GetLogin())
+	}
+	if v := pr.MergedAt; v != nil {
+		t := v.Time
+		out.MergedAt = &t
+	}
+	if v := pr.ClosedAt; v != nil {
+		t := v.Time
+		out.ClosedAt = &t
+	}
+	if v := pr.UpdatedAt; v != nil {
+		t := v.Time
+		out.UpdatedAt = &t
+	}
+	return out, nil
 }
 
 // GitHubUser is the slice of a GitHub user profile the

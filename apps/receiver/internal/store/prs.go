@@ -14,6 +14,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -91,6 +92,13 @@ func ValidPRReviewStatus(s PRReviewStatus) bool {
 // on-demand review POST stamps them on every accept. The
 // "triggered_by" filter on the tenant runs list joins
 // against triggered_by_user_id.
+//
+// The BOOP-370 columns (Body through FirstReviewedAt) are
+// the GitHub facts a PR detail header reads. They are
+// populated by a live fetch (StampPRGitHubFacts), never by
+// the webhook upsert — a payload that lacks them must not
+// clobber facts a previous fetch observed. Pointer / nil
+// semantics: nil means "not fetched yet", not zero.
 type PR struct {
 	TenantID          string         `json:"tenant_id"`
 	Owner             string         `json:"owner"`
@@ -107,6 +115,23 @@ type PR struct {
 	ReviewStatus      PRReviewStatus `json:"review_status"`
 	TriggeredByUserID int64          `json:"triggered_by_user_id,omitempty"`
 	TriggeredByLogin  string         `json:"triggered_by_login,omitempty"`
+
+	Body               string     `json:"body,omitempty"`
+	Draft              *bool      `json:"draft,omitempty"`
+	Mergeable          *bool      `json:"mergeable,omitempty"`
+	MergeableState     string     `json:"mergeable_state,omitempty"`
+	Additions          *int       `json:"additions,omitempty"`
+	Deletions          *int       `json:"deletions,omitempty"`
+	ChangedFiles       *int       `json:"changed_files,omitempty"`
+	Commits            *int       `json:"commits,omitempty"`
+	ReviewComments     *int       `json:"review_comments,omitempty"`
+	Labels             []string   `json:"labels,omitempty"`
+	RequestedReviewers []string   `json:"requested_reviewers,omitempty"`
+	AuthorAssociation  string     `json:"author_association,omitempty"`
+	MergedAt           *time.Time `json:"merged_at,omitempty"`
+	ClosedAt           *time.Time `json:"closed_at,omitempty"`
+	GitHubUpdatedAt    *time.Time `json:"github_updated_at,omitempty"`
+	FirstReviewedAt    *time.Time `json:"first_reviewed_at,omitempty"`
 }
 
 // PRFilter is the ListPRs filter set. The
@@ -187,19 +212,31 @@ func zeroToNil(id int64) *int64 {
 	return &id
 }
 
-// GetPR returns the row, or ErrUnknownPR.
-func (s *Store) GetPR(ctx context.Context, tenantID, owner, repo string, prNumber int) (PR, error) {
-	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 {
-		return PR{}, ErrUnknownPR
-	}
-	row := s.db.QueryRowContext(ctx, `
+// prSelect is the shared projection for the one-row and list
+// reads. The COALESCEs turn nullable columns into the struct's
+// zero-value conventions; the BOOP-370 fact columns scan into
+// pointers so NULL stays "not fetched yet".
+const prSelect = `
 		SELECT tenant_id, owner, repo, pr_number,
 			COALESCE(head_sha, ''), COALESCE(base_sha, ''),
 			COALESCE(author_login, ''), COALESCE(author_user_id, 0),
 			COALESCE(title, ''), state, last_seen_at,
 			COALESCE(last_review_run_id, ''), review_status,
-			COALESCE(triggered_by_user_id, 0), COALESCE(triggered_by_login, '')
-		FROM prs
+			COALESCE(triggered_by_user_id, 0), COALESCE(triggered_by_login, ''),
+			COALESCE(body, ''), draft, mergeable,
+			COALESCE(mergeable_state, ''),
+			additions, deletions, changed_files, commits, review_comments,
+			COALESCE(labels::text, '[]'), COALESCE(requested_reviewers::text, '[]'),
+			COALESCE(author_association, ''),
+			merged_at, closed_at, github_updated_at, first_reviewed_at
+		FROM prs`
+
+// GetPR returns the row, or ErrUnknownPR.
+func (s *Store) GetPR(ctx context.Context, tenantID, owner, repo string, prNumber int) (PR, error) {
+	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 {
+		return PR{}, ErrUnknownPR
+	}
+	row := s.db.QueryRowContext(ctx, prSelect+`
 		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4
 	`, tenantID, owner, repo, prNumber)
 	return scanPR(row)
@@ -208,16 +245,24 @@ func (s *Store) GetPR(ctx context.Context, tenantID, owner, repo string, prNumbe
 // scanPR reads one row from a positioned scanner.
 func scanPR(row rowScanner) (PR, error) {
 	var (
-		p                PR
-		seen             string
-		lastRunRun       sql.NullString
-		triggeredByLogin sql.NullString
+		p          PR
+		seen       string
+		lastRunRun sql.NullString
+		triggered  sql.NullString
+		labels     sql.NullString
+		reviewers  sql.NullString
 	)
 	if err := row.Scan(
 		&p.TenantID, &p.Owner, &p.Repo, &p.PRNumber,
 		&p.HeadSHA, &p.BaseSHA, &p.AuthorLogin, &p.AuthorUserID,
 		&p.Title, &p.State, &seen, &lastRunRun, &p.ReviewStatus,
-		&p.TriggeredByUserID, &triggeredByLogin,
+		&p.TriggeredByUserID, &triggered,
+		&p.Body, &p.Draft, &p.Mergeable,
+		&p.MergeableState,
+		&p.Additions, &p.Deletions, &p.ChangedFiles, &p.Commits, &p.ReviewComments,
+		&labels, &reviewers,
+		&p.AuthorAssociation,
+		&p.MergedAt, &p.ClosedAt, &p.GitHubUpdatedAt, &p.FirstReviewedAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PR{}, ErrUnknownPR
@@ -230,11 +275,31 @@ func scanPR(row rowScanner) (PR, error) {
 		return PR{}, fmt.Errorf("store: parse pr last_seen_at: %w", err)
 	}
 	p.LastReviewRunID = lastRunRun.String
-	p.TriggeredByLogin = triggeredByLogin.String
+	p.TriggeredByLogin = triggered.String
+	p.Labels = decodeStringArray(labels)
+	p.RequestedReviewers = decodeStringArray(reviewers)
 	if !validPRState(p.State) {
 		return PR{}, fmt.Errorf("store: scan pr: unknown state %q", p.State)
 	}
 	return p, nil
+}
+
+// decodeStringArray reads a jsonb string-array column
+// (labels, requested_reviewers) into a nil-when-NULL slice;
+// an empty array is a non-nil empty slice — a fetched fact
+// ("no labels"), not absence.
+func decodeStringArray(raw sql.NullString) []string {
+	if !raw.Valid || raw.String == "" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw.String), &out); err != nil {
+		return nil
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out
 }
 
 // MarkPRReviewStatus transitions a PR's review state and
@@ -243,15 +308,21 @@ func scanPR(row rowScanner) (PR, error) {
 // must exist: the status pipeline never creates rows, so a
 // missing row is the ErrUnknownPR signal that the
 // webhook upsert did not run for this PR.
+//
+// The first transition to `reviewed` stamps first_reviewed_at
+// (BOOP-370) — the one-time fact the detail header renders,
+// owned by the review pipeline like review_status itself.
 func (s *Store) MarkPRReviewStatus(ctx context.Context, tenantID, owner, repo string, prNumber int, status PRReviewStatus, runID string) error {
 	if !validPRReviewStatus(status) {
 		return fmt.Errorf("store: MarkPRReviewStatus: invalid status %q", status)
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE prs
-		SET review_status = $1, last_review_run_id = $2
-		WHERE tenant_id = $3 AND owner = $4 AND repo = $5 AND pr_number = $6
-	`, string(status), nullString(runID), tenantID, owner, repo, prNumber)
+		SET review_status = $1, last_review_run_id = $2,
+			first_reviewed_at = CASE WHEN $3 = 'reviewed' AND first_reviewed_at IS NULL
+				THEN now() ELSE first_reviewed_at END
+		WHERE tenant_id = $4 AND owner = $5 AND repo = $6 AND pr_number = $7
+	`, string(status), nullString(runID), string(status), tenantID, owner, repo, prNumber)
 	if err != nil {
 		return fmt.Errorf("store: mark pr review status: %w", err)
 	}
@@ -278,7 +349,9 @@ func (s *Store) MarkPRReviewStatusByRun(ctx context.Context, runID string, statu
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE prs
-		SET review_status = $1
+		SET review_status = $1,
+			first_reviewed_at = CASE WHEN $1 = 'reviewed' AND first_reviewed_at IS NULL
+				THEN now() ELSE first_reviewed_at END
 		WHERE last_review_run_id = $2
 	`, string(status), runID)
 	if err != nil {
@@ -385,14 +458,7 @@ func (s *Store) ListPRs(ctx context.Context, tenantID string, f PRFilter, cursor
 		cb.add("(last_seen_at < ? OR (last_seen_at = ? AND pr_number < ?))", seen.UTC(), seen.UTC(), pr)
 	}
 	limitPh := cb.arg(limit + 1)
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT tenant_id, owner, repo, pr_number,
-			COALESCE(head_sha, ''), COALESCE(base_sha, ''),
-			COALESCE(author_login, ''), COALESCE(author_user_id, 0),
-			COALESCE(title, ''), state, last_seen_at,
-			COALESCE(last_review_run_id, ''), review_status,
-			COALESCE(triggered_by_user_id, 0), COALESCE(triggered_by_login, '')
-		FROM prs
+	rows, err := s.db.QueryContext(ctx, prSelect+`
 		WHERE `+cb.where()+`
 		ORDER BY last_seen_at DESC, pr_number DESC
 		LIMIT `+limitPh+`
