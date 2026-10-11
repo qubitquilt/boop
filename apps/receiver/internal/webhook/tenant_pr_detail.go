@@ -23,13 +23,17 @@ import (
 // TenantPRResponse plus the BOOP-370 fact columns the header
 // renders. Deliberately omitted: tenant_id (the path scopes it)
 // and base_sha (clone plumbing, not a header concern).
+//
+// findings carries every pr_findings row for the PR — open AND
+// resolved — so the detail view can show what closed a finding
+// and which run did it (BOOP-380); the rollup carries the counts.
 type TenantPRDetailResponse struct {
 	PR              TenantPRDetailPR          `json:"pr"`
 	GitHubFresh     bool                      `json:"github_fresh"`
 	Runs            []TenantRunResponse       `json:"runs"`
 	FindingsRollup  store.PRFindingsRollup    `json:"findings_rollup"`
 	TelemetryRollup store.PRTelemetryRollup   `json:"telemetry_rollup"`
-	OpenFindings    []TenantPRFindingResponse `json:"open_findings"`
+	Findings        []TenantPRFindingResponse `json:"findings"`
 }
 
 // TenantPRDetailPR is the detail header's projection of the prs
@@ -73,6 +77,7 @@ type TenantPRFindingResponse struct {
 	FirstSeenRunID  string `json:"first_seen_run_id,omitempty"`
 	LastSeenAt      string `json:"last_seen_at,omitempty"`
 	LastSeenRunID   string `json:"last_seen_run_id,omitempty"`
+	ResolvedRunID   string `json:"resolved_run_id,omitempty"`
 	PostedCommentID int64  `json:"posted_comment_id,omitempty"`
 }
 
@@ -187,15 +192,15 @@ func (h *Handler) TenantPRDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	open, err := h.store.ListOpenPRFindings(ctx, tenantID, owner, repo, number, 200)
+	findings, err := h.store.ListPRFindings(ctx, tenantID, owner, repo, number, "", 200)
 	if err != nil {
-		h.logger.Warn("tenant pr detail open findings", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		h.logger.Warn("tenant pr detail findings", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	openOut := make([]TenantPRFindingResponse, 0, len(open))
-	for _, f := range open {
-		openOut = append(openOut, TenantPRFindingResponse{
+	findingsOut := make([]TenantPRFindingResponse, 0, len(findings))
+	for _, f := range findings {
+		findingsOut = append(findingsOut, TenantPRFindingResponse{
 			Fingerprint:     f.Fingerprint,
 			Lens:            f.Lens,
 			Severity:        f.Severity,
@@ -208,6 +213,7 @@ func (h *Handler) TenantPRDetail(w http.ResponseWriter, r *http.Request) {
 			FirstSeenRunID:  f.FirstSeenRunID,
 			LastSeenAt:      rfc3339OrNull(f.LastSeenAt),
 			LastSeenRunID:   f.LastSeenRunID,
+			ResolvedRunID:   f.ResolvedRunID,
 			PostedCommentID: f.PostedCommentID,
 		})
 	}
@@ -218,7 +224,7 @@ func (h *Handler) TenantPRDetail(w http.ResponseWriter, r *http.Request) {
 		Runs:            runsOut,
 		FindingsRollup:  rollup,
 		TelemetryRollup: telemetry,
-		OpenFindings:    openOut,
+		Findings:        findingsOut,
 	})
 }
 

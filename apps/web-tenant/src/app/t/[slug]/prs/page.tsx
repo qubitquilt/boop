@@ -292,14 +292,15 @@ export default function TenantPRsPage(props: {
                 }}
               >
                 <span>
-                  <a
-                    href={`https://github.com/${pr.owner}/${pr.repo}/pull/${pr.pr_number}`}
-                    target="_blank"
-                    rel="noreferrer"
+                  {/* BOOP-380: the row lands on the PR detail view,
+                      not GitHub — the PR is the entity now. GitHub
+                      stays one click away from the detail header. */}
+                  <Link
+                    href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/${pr.pr_number}`}
                     style={{ color: "var(--boop-fg)" }}
                   >
                     {pr.owner}/{pr.repo}#{pr.pr_number}
-                  </a>
+                  </Link>
                   {pr.title ? (
                     <div
                       style={{

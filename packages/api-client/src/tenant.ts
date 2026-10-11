@@ -23,6 +23,11 @@ export type TenantSummary = components["schemas"]["TenantSummary"];
 export type TenantConfig = components["schemas"]["TenantConfig"];
 export type TenantRun = components["schemas"]["TenantRun"];
 export type TenantRunsResponse = components["schemas"]["TenantRunsResponse"];
+export type TenantPRDetailResponse = components["schemas"]["TenantPRDetailResponse"];
+export type TenantPRDetailPR = components["schemas"]["TenantPRDetailPR"];
+export type TenantPRFinding = components["schemas"]["TenantPRFinding"];
+export type PRFindingsRollup = components["schemas"]["PRFindingsRollup"];
+export type PRTelemetryRollup = components["schemas"]["PRTelemetryRollup"];
 export type TenantRunTelemetry = components["schemas"]["TenantRunTelemetryResponse"];
 export type TenantFinding = components["schemas"]["TenantFinding"];
 export type TenantFindingsResponse = components["schemas"]["TenantFindingsResponse"];
@@ -70,6 +75,14 @@ export class TenantApiClient extends BoopApiClient {
       "GET",
       `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`,
     )) as TenantRun;
+  }
+
+  /** GET /api/tenants/{id}/prs/{owner}/{repo}/{number} — the one-fetch PR detail (BOOP-373). */
+  async getTenantPRDetail(id: string, owner: string, repo: string, number: number): Promise<TenantPRDetailResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}`,
+    )) as TenantPRDetailResponse;
   }
 
   /** GET .../runs/{runID}/findings — the findings tab. */

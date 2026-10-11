@@ -2263,10 +2263,11 @@ components:
         first_seen_run_id: { type: string }
         last_seen_at: { type: string }
         last_seen_run_id: { type: string }
+        resolved_run_id: { type: string }
         posted_comment_id: { type: integer }
     TenantPRDetailResponse:
       type: object
-      required: [pr, github_fresh, runs, findings_rollup, telemetry_rollup, open_findings]
+      required: [pr, github_fresh, runs, findings_rollup, telemetry_rollup, findings]
       properties:
         pr: { $ref: "#/components/schemas/TenantPRDetailPR" }
         github_fresh:
@@ -2277,8 +2278,9 @@ components:
           items: { $ref: "#/components/schemas/TenantRun" }
         findings_rollup: { $ref: "#/components/schemas/PRFindingsRollup" }
         telemetry_rollup: { $ref: "#/components/schemas/PRTelemetryRollup" }
-        open_findings:
+        findings:
           type: array
+          description: Every pr_findings row for the PR, open and resolved — the resolved rows carry the run that closed them.
           items: { $ref: "#/components/schemas/TenantPRFinding" }
     PRFindingsRollup:
       type: object

@@ -1119,11 +1119,12 @@ type TenantPRDetailPRState string
 
 // TenantPRDetailResponse defines model for TenantPRDetailResponse.
 type TenantPRDetailResponse struct {
-	FindingsRollup PRFindingsRollup `json:"findings_rollup"`
+	// Findings Every pr_findings row for the PR, open and resolved — the resolved rows carry the run that closed them.
+	Findings       []TenantPRFinding `json:"findings"`
+	FindingsRollup PRFindingsRollup  `json:"findings_rollup"`
 
 	// GithubFresh False when the facts came from the cached row (GitHub slow or down, or no installation).
-	GithubFresh  bool              `json:"github_fresh"`
-	OpenFindings []TenantPRFinding `json:"open_findings"`
+	GithubFresh bool `json:"github_fresh"`
 
 	// Pr The detail header's projection of one prs row (BOOP-373):
 	// the feed's fields plus the BOOP-370 GitHub facts. Nil
@@ -1146,6 +1147,7 @@ type TenantPRFinding struct {
 	Path            *string              `json:"path,omitempty"`
 	PostedCommentId *int                 `json:"posted_comment_id,omitempty"`
 	Rationale       string               `json:"rationale"`
+	ResolvedRunId   *string              `json:"resolved_run_id,omitempty"`
 	Severity        string               `json:"severity"`
 	State           TenantPRFindingState `json:"state"`
 }

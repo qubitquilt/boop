@@ -189,10 +189,20 @@ func TestBOOP373_PRDetail(t *testing.T) {
 		t.Errorf("telemetry rollup = %+v", got.TelemetryRollup)
 	}
 
-	// Open findings carry the full rows for the filterable table,
-	// and the other PR's finding stays out.
-	if len(got.OpenFindings) != 1 || got.OpenFindings[0].Headline != "wasteful call" {
-		t.Errorf("open_findings = %+v", got.OpenFindings)
+	// Findings carry the full rows for the filterable table —
+	// open AND resolved — and the other PR's finding stays out.
+	if len(got.Findings) != 2 {
+		t.Fatalf("findings = %d, want 2 (one open, one resolved)", len(got.Findings))
+	}
+	byState := map[string]TenantPRFindingResponse{}
+	for _, f := range got.Findings {
+		byState[f.State] = f
+	}
+	if byState["open"].Headline != "wasteful call" {
+		t.Errorf("open row wrong: %+v", byState["open"])
+	}
+	if byState["resolved"].Headline != "off-by-one" || byState["resolved"].ResolvedRunID != "boop-acme-boop-7-bbbbbbb-r1" {
+		t.Errorf("resolved row wrong: %+v", byState["resolved"])
 	}
 }
 

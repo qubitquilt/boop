@@ -363,6 +363,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/prs/{owner}/{repo}/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The whole PR view in one fetch (BOOP-373; member): header
+         *     facts, the PR's runs, findings + telemetry rollups, and
+         *     the open findings. The live GitHub fetch is best-effort —
+         *     github_fresh is false when the facts came from cache.
+         */
+        get: operations["getTenantPRDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/prs/{owner}/{repo}/{number}/review": {
         parameters: {
             query?: never;
@@ -409,8 +431,29 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Mint a presigned GET URL (5-min TTL; BOOP-274d). */
+        /**
+         * Mint a presigned GET URL (5-min TTL; BOOP-274d).
+         * @deprecated
+         * @description Keyed by kind and resolves the FIRST artifact matching it — the runner emits many artifacts per kind, so the id-keyed route below is the precise one. Kept for the summary tab's kind lookup (BOOP-378).
+         */
         get: operations["presignTenantArtifactDownload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{id}/runs/{runID}/artifacts/{artifactID}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mint a presigned GET URL for one artifact by id (BOOP-378). */
+        get: operations["presignTenantArtifactDownloadByID"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1524,8 +1567,101 @@ export interface components {
             prs: components["schemas"]["TenantPR"][];
             next_cursor?: string;
         };
+        /**
+         * @description The detail header's projection of one prs row (BOOP-373):
+         *     the feed's fields plus the BOOP-370 GitHub facts. Nil
+         *     pointers mean "not fetched yet", not zero.
+         */
+        TenantPRDetailPR: {
+            owner: string;
+            repo: string;
+            pr_number: number;
+            head_sha?: string;
+            author_login?: string;
+            author_user_id?: number;
+            title?: string;
+            /** @enum {string} */
+            state: "open" | "closed" | "merged";
+            /** Format: date-time */
+            last_seen_at: string;
+            last_review_run_id?: string;
+            review_status: components["schemas"]["TrackedPRReviewStatus"];
+            triggered_by_user_id?: number;
+            triggered_by_login?: string;
+            body?: string;
+            draft?: boolean | null;
+            mergeable?: boolean | null;
+            mergeable_state?: string;
+            additions?: number | null;
+            deletions?: number | null;
+            changed_files?: number | null;
+            commits?: number | null;
+            review_comments?: number | null;
+            labels?: string[];
+            requested_reviewers?: string[];
+            author_association?: string;
+            /** Format: date-time */
+            merged_at?: string | null;
+            /** Format: date-time */
+            closed_at?: string | null;
+            /** Format: date-time */
+            github_updated_at?: string | null;
+            /** Format: date-time */
+            first_reviewed_at?: string | null;
+        };
+        /** @description One open pr_findings row (BOOP-371/373) on the detail page's filterable table. */
+        TenantPRFinding: {
+            fingerprint: string;
+            lens: string;
+            severity: string;
+            path?: string;
+            line?: number;
+            headline: string;
+            rationale: string;
+            /** @enum {string} */
+            state: "open" | "resolved" | "not-verifiable";
+            first_seen_at?: string;
+            first_seen_run_id?: string;
+            last_seen_at?: string;
+            last_seen_run_id?: string;
+            resolved_run_id?: string;
+            posted_comment_id?: number;
+        };
+        TenantPRDetailResponse: {
+            pr: components["schemas"]["TenantPRDetailPR"];
+            /** @description False when the facts came from the cached row (GitHub slow or down, or no installation). */
+            github_fresh: boolean;
+            runs: components["schemas"]["TenantRun"][];
+            findings_rollup: components["schemas"]["PRFindingsRollup"];
+            telemetry_rollup: components["schemas"]["PRTelemetryRollup"];
+            /** @description Every pr_findings row for the PR, open and resolved — the resolved rows carry the run that closed them. */
+            findings: components["schemas"]["TenantPRFinding"][];
+        };
+        PRFindingsRollup: {
+            /** @description Counts keyed by pr_findings.state (open / resolved / not-verifiable). */
+            by_state: {
+                [key: string]: number;
+            };
+            by_severity: {
+                [key: string]: number;
+            };
+        };
+        PRTelemetryRollup: {
+            run_count: number;
+            success_count: number;
+            cost_usd: number;
+            input_tokens: number;
+            output_tokens: number;
+            total_tokens: number;
+            wall_clock_ms: number;
+            /** Format: date-time */
+            first_started_at?: string;
+            /** Format: date-time */
+            last_ended_at?: string;
+        };
         OnDemandReviewResponse: {
             run_id?: string;
+            /** @description queued (first review accepted), rerun (BOOP-377: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429. */
             status?: string;
         };
         ArtifactMeta: {
@@ -1541,7 +1677,7 @@ export interface components {
             created_at: string;
         };
         /** @enum {string} */
-        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry";
+        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "summary";
         TenantArtifactsResponse: {
             run_id: string;
             artifacts: components["schemas"]["ArtifactMeta"][];
@@ -2840,6 +2976,35 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    getTenantPRDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                owner: string;
+                repo: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PR detail aggregate. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPRDetailResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     triggerOnDemandReview: {
         parameters: {
             query?: never;
@@ -2911,6 +3076,33 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Presigned URL + expiry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDownload"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    presignTenantArtifactDownloadByID: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                runID: components["parameters"]["RunID"];
+                artifactID: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Presigned URL + expiry for that artifact's own s3_key. */
             200: {
                 headers: {
                     [name: string]: unknown;

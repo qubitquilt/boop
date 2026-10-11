@@ -26,6 +26,30 @@ export function fmtDuration(ms: number): string {
   return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
 }
 
+/**
+ * runDurationMs is the one duration derivation both list pages
+ * share (BOOP-381): prefer the stamped duration_ms, fall back to
+ * ended_at - started_at. The fallback is the shape
+ * runs_post.go's comment documents and expects — the receiver
+ * deliberately refuses to stamp duration_ms (QUB-113 / EH-003),
+ * so a helper both pages call is what keeps them from drifting.
+ * Null when the run has not ended (an in-flight review renders
+ * "—", not a running clock).
+ */
+export function runDurationMs(run: {
+  duration_ms?: number | null;
+  started_at: string;
+  ended_at?: string | null;
+}): number | null {
+  if (typeof run.duration_ms === "number" && run.duration_ms > 0) {
+    return run.duration_ms;
+  }
+  if (!run.ended_at) return null;
+  const ms =
+    new Date(run.ended_at).getTime() - new Date(run.started_at).getTime();
+  return Number.isFinite(ms) && ms >= 0 ? ms : null;
+}
+
 /** fmtDateTime renders an ISO timestamp in the viewer's locale. */
 export function fmtDateTime(iso: string): string {
   const d = new Date(iso);
