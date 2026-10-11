@@ -315,6 +315,19 @@ later tickets depend on earlier ones.
   with PVCs deferred to `resume`. 366 and 367 are the two
   surfaces that describe it. See "Signup gate wave" below.
 
+- **Landed (this branch, unpushed):** BOOP-370 → 382, the PR
+  entity wave, plus its prerequisite BOOP-317 (the classifier's
+  anchor-window fix credit, which 374 required). Entry point
+  `c94244e`, one commit per ticket through `4f60dd8`. The store
+  tier (370–372) landed first as the wave requires; 373–378 are
+  the receiver + runner tier (376 rides 374; the live PR smoke
+  test 376's acceptance asks for is still outstanding); 379–382
+  are the tenant UI on top. 379's Storybook-story item did not
+  land — no Storybook exists in the workspace; the deviation is
+  recorded in that commit. e2e/30-tenant.spec.ts coverage for
+  380–382 rides the PR (needs a live receiver + browser
+  session), not this branch.
+
 ## Stack order
 
 The stack reads bottom-up. Land the bottom ticket first; the
