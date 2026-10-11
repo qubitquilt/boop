@@ -451,6 +451,8 @@ BOOP-359  runner: graph briefing block in expert + narrator prompts (flag-gated)
 BOOP-360  runner: `code_graph` agent tool (CLI wrapper, not MCP)
 BOOP-361  runner: graph-derived affected tests feed `<available-tests>`
 BOOP-362  runner: history context via a deeper clone + `git_log` tool
+BOOP-368  receiver+runner: a same-SHA re-review must not review an empty range (degraded summaries must not anchor the delta)
+BOOP-369  receiver: telemetry ingestion rejects and fails silently (empty-model 400, unlogged lens_telemetry 500)
 ```
 
 ### Self-improving retrospective wave (BOOP-346 → BOOP-356)
@@ -654,6 +656,25 @@ path end to end — every audited run was local-recorder, so the
 live posting path has not been exercised since the reconciler
 and artifacts block landed. Suggested order: 331 → 330 → 333 →
 332 → 329 → 334.
+
+BOOP-368/369 come from the 2026-10-11 recovery of the
+qubitquilt/boop#377 review run (job
+`boop-qubitquilt-boop-377-d50aaf0`, head `d50aaf0`, three runs).
+Run 1's expert dispatch died on a transient OpenRouter fetch
+failure but still posted a degraded summary carrying the head
+marker; run 2's same-SHA re-trigger then anchored on it and
+reviewed the empty range `d50aaf0...d50aaf0`, posting a
+medium-confidence "no issues flagged" over content nobody had
+reviewed — a false all-clear, which is why 368 disqualifies
+same-SHA and degraded summaries from anchoring the delta.
+Recovery required deleting the Job *and* the stale summary
+comment before re-triggering (deleting only the Job reproduces
+the empty range — worth knowing until 368 lands). The same
+recovery exposed 369: the degraded run's telemetry POST 400'd
+on the empty `model` its failed calls produced, the healthy
+run's lens_telemetry POST 500'd twice with no receiver-side
+log line at all, and all three runs left the run detail's
+telemetry/lenses tabs empty.
 
 ### Signup gate wave (BOOP-363 → BOOP-367)
 
