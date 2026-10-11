@@ -453,6 +453,7 @@ BOOP-361  runner: graph-derived affected tests feed `<available-tests>`
 BOOP-362  runner: history context via a deeper clone + `git_log` tool
 BOOP-368  receiver+runner: a same-SHA re-review must not review an empty range (degraded summaries must not anchor the delta)
 BOOP-369  receiver: telemetry ingestion rejects and fails silently (empty-model 400, unlogged lens_telemetry 500)
+BOOP-370  receiver: admin resume returns before provisioning (async pass; needs an operator-visible failure surface — review of #377 O1)
 ```
 
 ### Self-improving retrospective wave (BOOP-346 → BOOP-356)
