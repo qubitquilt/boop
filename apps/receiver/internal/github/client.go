@@ -19,9 +19,10 @@ type Client struct {
 	m              *Manager
 	installationID int64
 
-	mu      sync.Mutex
-	cached  *github.Client
-	expires time.Time
+	mu          sync.Mutex
+	cached      *github.Client
+	cachedToken string
+	expires     time.Time
 }
 
 const githubCallTimeout = 5 * time.Second
@@ -48,30 +49,11 @@ func (c *Client) newAPIClient(token string) *github.Client {
 // installationClient returns a GitHub client authenticated as this
 // installation, reusing a cached one if its token is still valid.
 func (c *Client) installationClient(ctx context.Context) (*github.Client, error) {
-	c.mu.Lock()
-	if c.cached != nil && time.Until(c.expires) > tokenTTLRefresh {
-		defer c.mu.Unlock()
-		return c.cached, nil
-	}
-	c.mu.Unlock()
-
-	jwtStr, err := c.m.appJWT(time.Now())
+	token, err := c.installationToken(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("mint app JWT: %w", err)
+		return nil, err
 	}
-	app := c.newAPIClient(jwtStr)
-	tok, _, err := app.Apps.CreateInstallationToken(ctx, c.installationID, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create installation token: %w", err)
-	}
-	inst := c.newAPIClient(tok.GetToken())
-
-	c.mu.Lock()
-	c.cached = inst
-	c.expires = tok.GetExpiresAt().Time
-	c.mu.Unlock()
-
-	return inst, nil
+	return c.newAPIClient(token), nil
 }
 
 // PullRequest fetches a pull request by owner/repo/number and returns

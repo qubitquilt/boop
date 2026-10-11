@@ -370,6 +370,32 @@ func (s *Store) SetPRFindingThreadNode(ctx context.Context, tenantID, owner, rep
 	return nil
 }
 
+// MarkPRFindingGitHubResolved stamps github_resolved_at the first
+// time the thread actually resolved on GitHub (BOOP-376). The
+// stamp is idempotent — a retry that finds the thread already
+// resolved re-stamps nothing — and it deliberately does not touch
+// resolve_attempts, which the state transition already bumped.
+// A missing row is ErrUnknownPRFinding.
+func (s *Store) MarkPRFindingGitHubResolved(ctx context.Context, tenantID, owner, repo string, prNumber int, fingerprint string) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE pr_findings
+		SET github_resolved_at = CASE WHEN github_resolved_at IS NULL
+			THEN now() ELSE github_resolved_at END
+		WHERE tenant_id = $1 AND owner = $2 AND repo = $3 AND pr_number = $4 AND fingerprint = $5
+	`, tenantID, owner, repo, prNumber, fingerprint)
+	if err != nil {
+		return fmt.Errorf("store: mark pr_finding github resolved: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: mark pr_finding github resolved rows: %w", err)
+	}
+	if n == 0 {
+		return ErrUnknownPRFinding
+	}
+	return nil
+}
+
 // PRSummary is one row of pr_summaries: the structured summary
 // a run produced, kept after the run itself is pruned. The
 // JSONB columns carry the artifact's parsed shape (what

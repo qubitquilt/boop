@@ -118,6 +118,10 @@ func (h *Handler) PriorFindingsPost(w http.ResponseWriter, r *http.Request) {
 	} else {
 		h.logger.Info("prior findings recorded", "run", id, "rows", len(rows))
 	}
+	// BOOP-376: resolve the GitHub review thread behind every
+	// finding this run resolved. Best-effort — the internal state
+	// is authoritative and already resolved.
+	h.maybeResolveThreads(r.Context(), id, transitions)
 	w.WriteHeader(http.StatusNoContent)
 }
 

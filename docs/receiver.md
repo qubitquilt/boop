@@ -43,7 +43,8 @@ apps/receiver/
 │   │   ├── tokens.go, feedback.go, reports.go, runs.go, retention.go, backup.go …
 │   ├── github/                   # App creds, per-installation Client cache, App JWT mint
 │   │   ├── manager.go            # AppConfig, installation-token cache
-│   │   └── client.go             # PR fetch, post/edit comment, react, CountPriorReviews
+│   │   ├── client.go             # PR fetch, post/edit comment, react, CountPriorReviews
+│   │   └── graphql.go            # BOOP-376: the receiver's first GraphQL caller (thread list + resolve)
 │   └── webhook/
 │       ├── handler.go            # webhook pipeline: slug resolve, HMAC, dispatch, Job submit
 │       ├── jobbuilder.go         # BOOP-231: builds the review Job in Go (no go:embed template)

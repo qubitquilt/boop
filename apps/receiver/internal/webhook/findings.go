@@ -16,12 +16,14 @@ package webhook
 // (same auth model as the rest of /api/*).
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
+	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
@@ -141,7 +143,167 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			h.CounterAccess().IncFindingRejected(f.Lens, *f.RejectedReason)
 		}
 	}
+	// BOOP-376: map the run's posted inline comments to their
+	// review-thread node ids. One paginated GraphQL query per
+	// run, matched against each posted_comment_id, cached on the
+	// pr_findings row — the mapping the resolution step needs
+	// and the join nothing else can make.
+	h.maybeMapReviewThreads(r.Context(), id, rows)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// maybeMapReviewThreads is the BOOP-376 join: one paginated
+// GraphQL query for the run's review threads, each thread's
+// comments matched against the batch's posted_comment_ids, the
+// node id cached on the matching pr_findings row. Best-effort by
+// contract — the internal state is authoritative and the GitHub
+// side is a mirror, so a failed query logs and the next run's
+// findings POST tries again. Skipped silently when there is
+// nothing to join (no posted comments), no tenant (legacy), or
+// no installation (never onboarded).
+func (h *Handler) maybeMapReviewThreads(ctx context.Context, runID string, rows []store.Finding) {
+	var posted []store.Finding
+	for _, f := range rows {
+		if f.Posted && f.PostedCommentID != nil && f.Path != nil && f.Line != nil {
+			posted = append(posted, f)
+		}
+	}
+	if len(posted) == 0 {
+		return
+	}
+	if h.ghClient == nil {
+		return
+	}
+	run, err := h.store.GetRun(ctx, runID)
+	if err != nil || run.TenantID == "" {
+		// Legacy run (no tenant): there is no installation client
+		// to query with, and a mapping failure must never fail
+		// the findings POST the runner already relied on.
+		return
+	}
+	tenant, err := h.store.GetTenant(ctx, run.TenantID)
+	if err != nil || tenant.GitHubAppID == nil {
+		return
+	}
+	client := h.ghClient.ClientFor(*tenant.GitHubAppID)
+	threads, err := client.ListReviewThreads(ctx, run.Owner, run.Repo, run.PRNumber)
+	if err != nil {
+		h.logger.Warn("review thread map", "run", runID, "err", err)
+		return
+	}
+	byComment := make(map[int64]boopgithub.ReviewThread, len(threads))
+	for _, t := range threads {
+		if t.IsResolved {
+			continue
+		}
+		for _, id := range t.CommentIDs {
+			// First thread wins for a duplicated comment id; two
+			// findings on the same file are two distinct threads
+			// with distinct comment ids, which is exactly the
+			// case the ticket pins.
+			if _, dup := byComment[id]; !dup {
+				byComment[id] = t
+			}
+		}
+	}
+	mapped := 0
+	for _, f := range posted {
+		fingerprint := store.PRFindingFingerprint(f.Lens, *f.Path, int64(*f.Line), f.Headline)
+		t, ok := byComment[*f.PostedCommentID]
+		if !ok {
+			continue
+		}
+		if err := h.store.SetPRFindingThreadNode(ctx, run.TenantID, run.Owner, run.Repo, run.PRNumber, fingerprint, t.NodeID, *f.PostedCommentID); err != nil {
+			// A missing pr_findings row (the fingerprint never
+			// seeded) is the expected shape for a PR before the
+			// upgrade; log at debug-adjacent warn and continue.
+			h.logger.Warn("review thread map stamp", "run", runID, "finding", f.ID, "err", err)
+			continue
+		}
+		mapped++
+	}
+	if mapped > 0 {
+		h.logger.Info("review thread map", "run", runID, "mapped", mapped, "threads", len(threads))
+	}
+}
+
+// maybeResolveThreads is the BOOP-376 act: for every fixed
+// verdict that resolved a pr_finding in this batch and carries a
+// cached thread node id, resolve the review thread on GitHub.
+// Two attempts with a short backoff — bounded, because this runs
+// inside the runner's prior_findings POST and the internal state
+// is already resolved either way. A permanent failure logs with
+// the finding's fingerprint and stays resolved internally; the
+// next run's fixed verdict for the same finding re-attempts.
+func (h *Handler) maybeResolveThreads(ctx context.Context, runID string, transitions []store.PriorFindingTransition) {
+	if len(transitions) == 0 || h.ghClient == nil {
+		return
+	}
+	run, err := h.store.GetRun(ctx, runID)
+	if err != nil || run.TenantID == "" {
+		return
+	}
+	tenant, err := h.store.GetTenant(ctx, run.TenantID)
+	if err != nil || tenant.GitHubAppID == nil {
+		return
+	}
+	client := h.ghClient.ClientFor(*tenant.GitHubAppID)
+	for _, tr := range transitions {
+		if tr.Fingerprint == "" || tr.Status != store.PriorStatusFixed {
+			continue
+		}
+		row, err := h.store.GetPRFinding(ctx, run.TenantID, run.Owner, run.Repo, run.PRNumber, tr.Fingerprint)
+		if err != nil {
+			continue
+		}
+		// Only the transition this run applied fires the
+		// resolution — a row another run resolved is not ours to
+		// re-resolve, and an un-resolved row (not-verifiable won)
+		// has nothing to do.
+		if row.State != store.PRFindingResolved || row.ResolvedRunID != runID {
+			continue
+		}
+		if row.GitHubThreadNodeID == "" {
+			// The mapping lands on the findings POST; a run whose
+			// findings POST predates its classification POST
+			// always has it. Absent here means the comment was
+			// never mapped — log once and leave the row
+			// internally resolved.
+			h.logger.Warn("review thread resolve: no cached node id", "run", runID, "fingerprint", tr.Fingerprint)
+			continue
+		}
+		if !row.GitHubResolvedAt.IsZero() {
+			continue // already resolved on GitHub; a stamp would be noise
+		}
+		resolved := false
+		for attempt := 0; attempt < 2 && !resolved; attempt++ {
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+				case <-time.After(250 * time.Millisecond):
+				}
+			}
+			isResolved, rerr := client.ResolveReviewThread(ctx, row.GitHubThreadNodeID)
+			if rerr != nil {
+				h.logger.Warn("review thread resolve", "run", runID, "fingerprint", tr.Fingerprint, "attempt", attempt+1, "err", rerr)
+				continue
+			}
+			resolved = isResolved
+		}
+		if !resolved {
+			// One failed expert must not erase the results around
+			// it: the row stays resolved internally, the thread
+			// stays open on GitHub, and the next fixed verdict
+			// re-attempts.
+			h.logger.Warn("review thread resolve: giving up after retries", "run", runID, "fingerprint", tr.Fingerprint, "node", row.GitHubThreadNodeID)
+			continue
+		}
+		if err := h.store.MarkPRFindingGitHubResolved(ctx, run.TenantID, run.Owner, run.Repo, run.PRNumber, tr.Fingerprint); err != nil {
+			h.logger.Warn("review thread resolve stamp", "run", runID, "fingerprint", tr.Fingerprint, "err", err)
+		} else {
+			h.logger.Info("review thread resolved", "run", runID, "fingerprint", tr.Fingerprint)
+		}
+	}
 }
 
 // ListFindings handles GET /api/runs/:id/findings. Returns
