@@ -38,7 +38,7 @@ apps/receiver/
 │   │   ├── migrations.go         # v1..v19 DDL
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
 │   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
-│   │   ├── tokens.go, feedback.go, reports.go, tracked_prs.go, retention.go, backup.go …
+│   │   ├── tokens.go, feedback.go, reports.go, prs.go, retention.go, backup.go …
 │   ├── github/                   # App creds, per-installation Client cache, App JWT mint
 │   │   ├── manager.go            # AppConfig, installation-token cache
 │   │   └── client.go             # PR fetch, post/edit comment, react, CountPriorReviews
@@ -248,7 +248,7 @@ Schema v16 (auto-migrated on open). 19 tables:
 | `artifacts` | BOOP-221 artifact index (kind, key, retention). |
 | `tenant_config` | BOOP-273 per-tenant review config (persona, models, resources). |
 | `review_feedback` | Author feedback rows (BOOP-274). |
-| `tracked_prs` | BOOP-272 PR feed; one row per tracked PR per tenant. |
+| `prs` | BOOP-272 PR feed; one row per PR per tenant. Promoted from `tracked_prs` and widened by BOOP-370 (migration v28). |
 | `tenant_secrets` | BOOP-283 per-tenant secrets (kind + KMS-encrypted blob + fingerprint + rotation stamps). `openrouter` first. |
 
 ### Endpoints
@@ -470,7 +470,7 @@ Coverage by file:
 - `internal/webhook/handler_test.go` — `buildJobName`, `shortSHA`,
   `duplicateReviewReply`, and the slug/legacy webhook pipeline
   (including the unknown-slug 404 path).
-- `internal/webhook/tracked_prs_hook_test.go` — the BOOP-272
+- `internal/webhook/prs_hook_test.go` — the BOOP-272
   tracked-PR upsert-before-gates behavior
   (`TestHandlePullRequest_TracksPREGardlessOfAction`).
 - `internal/webhook/reviews_test.go` — `collectReviews` grouping +

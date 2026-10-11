@@ -53,7 +53,8 @@ Body is read up to 1 MiB (`1<<20`); over that → 400.
 
 ### Tracked-PR upsert before gates (BOOP-272)
 
-Every `pull_request` event upserts the `tracked_prs` row **before** any
+Every `pull_request` event upserts the `prs` row (named
+`tracked_prs` until BOOP-370's v28 rename) **before** any
 review gate (handler.go:870-897) — action, `skip-review` label, and
 tenant pause do not suppress the row (the tenant PRs feed wants it).
 The upsert never touches `review_status` (that is

@@ -41,7 +41,7 @@ hold the detail. Component internals live in
 │        └── presign PUT ───────▶│  RustFS (rustfs namespace)         │         │
 │                                │  StatefulSet + PVC, artifacts      │         │
 │  ┌───────────────┐             └────────────────────────────────────┘         │
-│  │ Postgres      │  runs, tenants, config, feedback, tracked_prs, audit       │
+│  │ Postgres      │  runs, tenants, config, feedback, prs, audit              │
 │  └───────────────┘                                                            │
 └───────────────────────────────────────────────────────────────────────────────┘
                              ▲

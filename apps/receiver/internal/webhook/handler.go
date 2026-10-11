@@ -806,7 +806,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 
 	switch event {
 	case "pull_request":
-		// BOOP-272: tenantID flows in so the tracked_prs
+		// BOOP-272: tenantID flows in so the prs
 		// upsert can attribute the PR even on actions the
 		// review pipeline ignores.
 		h.handlePullRequest(ctx, w, deliveryID, installationID, tenantID, body)
@@ -882,12 +882,12 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-// trackedPRStateFromPayload maps the pull_request payload's
-// (action, state, merged) triple to the tracked_prs state
+// prStateFromPayload maps the pull_request payload's
+// (action, state, merged) triple to the prs state
 // enum. GitHub fires `closed` for both a plain close and a
 // merge; `merged` is the discriminator. Anything else
 // (opened, synchronize, reopened, edited…) is `open`.
-func trackedPRStateFromPayload(action, state string, merged bool) store.TrackedPRState {
+func prStateFromPayload(action, state string, merged bool) store.PRState {
 	switch {
 	case action == "closed" && merged:
 		return store.PRStateMerged
@@ -918,15 +918,15 @@ const (
 	verifySecretUnavailable                    // tenant row matched but the secret is missing or undecryptable
 )
 
-// trackedPRStateFromFetched maps a PR fetched via the GitHub
+// prStateFromFetched maps a PR fetched via the GitHub
 // API (the issue_comment and on-demand fill-in paths) to the
-// tracked_prs state enum. The REST payload's state is
+// prs state enum. The REST payload's state is
 // open/closed with merged as a separate boolean, so there is no
 // action string to discriminate — merged wins, then closed
 // (2026-09-17 review: both fill-ins hardcoded open, which
 // landed a stale "open" row for a `@BoopPr review` on a merged
 // PR until the next pull_request event corrected it).
-func trackedPRStateFromFetched(state string, merged bool) store.TrackedPRState {
+func prStateFromFetched(state string, merged bool) store.PRState {
 	switch {
 	case merged:
 		return store.PRStateMerged
@@ -1062,7 +1062,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// match) have no tenant to attribute and stay
 	// untracked.
 	if tenantID != "" && h.store != nil {
-		if _, err := h.store.UpsertTrackedPR(ctx, store.TrackedPR{
+		if _, err := h.store.UpsertPR(ctx, store.PR{
 			TenantID:     tenantID,
 			Owner:        pr.Owner,
 			Repo:         pr.Repo,
@@ -1072,7 +1072,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 			AuthorLogin:  pr.AuthorLogin,
 			AuthorUserID: pr.AuthorUserID,
 			Title:        pr.Title,
-			State:        trackedPRStateFromPayload(pr.Action, pr.PRState, pr.Merged),
+			State:        prStateFromPayload(pr.Action, pr.PRState, pr.Merged),
 		}); err != nil {
 			// Non-fatal: the PR feed lags, the review
 			// pipeline must not. Log and continue.
@@ -1222,18 +1222,18 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	// fill-in in prs.go); the state maps from the fetch, not the
 	// hardcoded open (2026-09-17 review).
 	if tenantID != "" && h.store != nil {
-		if _, gerr := h.store.GetTrackedPR(ctx, tenantID, ic.Owner, ic.Repo, pr.Number); gerr != nil {
-			if !errors.Is(gerr, store.ErrUnknownTrackedPR) {
-				h.logger.Warn("issue_comment tracked_pr lookup", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", ic.Owner, ic.Repo, pr.Number), "err", gerr)
+		if _, gerr := h.store.GetPR(ctx, tenantID, ic.Owner, ic.Repo, pr.Number); gerr != nil {
+			if !errors.Is(gerr, store.ErrUnknownPR) {
+				h.logger.Warn("issue_comment pr lookup", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", ic.Owner, ic.Repo, pr.Number), "err", gerr)
 			}
-			if _, uerr := h.store.UpsertTrackedPR(ctx, store.TrackedPR{
+			if _, uerr := h.store.UpsertPR(ctx, store.PR{
 				TenantID: tenantID,
 				Owner:    ic.Owner,
 				Repo:     ic.Repo,
 				PRNumber: pr.Number,
 				HeadSHA:  pr.HeadSHA,
 				Title:    pr.Title,
-				State:    trackedPRStateFromFetched(pr.State, pr.Merged),
+				State:    prStateFromFetched(pr.State, pr.Merged),
 			}); uerr != nil {
 				h.logger.Warn("issue_comment track pr", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", ic.Owner, ic.Repo, pr.Number), "err", uerr)
 			}
@@ -1715,7 +1715,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	//     row (legacy install, or a transient store error
 	//     logged inside resolveTenantForJob) while the HMAC
 	//     verified against a real tenant. Attribute to the
-	//     verified tenant so the run row, the tracked_prs
+	//     verified tenant so the run row, the prs
 	//     stamps, and the cap counters all follow the slug
 	//     the delivery arrived on.
 	//
@@ -2148,9 +2148,9 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		}
 		// BOOP-274: stamp the triggered_by_user_id so the
 		// tenant UI's "triggered_by" filter joins against
-		// a stable identity. ErrUnknownTrackedPR is the
+		// a stable identity. ErrUnknownPR is the
 		// missing-row case (a PR reviewed via issue_comment
-		// whose webhook predates the tracked_prs table); the
+		// whose webhook predates the prs table); the
 		// BOOP-274c on-demand review POST is the recovery
 		// path that fills it in. Logged at Debug, never
 		// fatal: the review is already running.
@@ -2336,7 +2336,7 @@ type prMeta struct {
 	Number  int
 	HeadSHA string
 	BaseRef string
-	// BOOP-272: the fields the tracked_prs upsert needs.
+	// BOOP-272: the fields the prs upsert needs.
 	// BaseSHA is the base branch's SHA (distinct from
 	// BaseRef, the branch name). AuthorLogin / AuthorUserID
 	// are the PR author (nullable on GitHub for ghost
@@ -2415,7 +2415,7 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	out.Number = pr.GetNumber()
 	out.HeadSHA = *pr.PullRequest.Head.SHA
 	out.BaseRef = *pr.PullRequest.Base.Ref
-	// BOOP-272: the tracked_prs projection. All optional —
+	// BOOP-272: the prs projection. All optional —
 	// a payload missing them still tracks, with the column
 	// blank until the next event supplies it.
 	if pr.PullRequest.Base.SHA != nil {
@@ -2447,7 +2447,7 @@ func parsePullRequest(body []byte) (prMeta, error) {
 // user mentions the bot.
 //
 // SenderID (BOOP-274) is the GitHub user id of the comment
-// author; it stamps the tracked_prs.triggered_by_user_id
+// author; it stamps the prs.triggered_by_user_id
 // column so the tenant UI's "triggered_by" filter joins on
 // a stable identity, not the (renameable) login.
 type issueCommentMeta struct {

@@ -1,6 +1,6 @@
 package store
 
-// BOOP-272: the tracked_prs store tests. The exit criterion:
+// BOOP-272: the prs store tests. The exit criterion:
 // the review-status lifecycle (none → in_flight →
 // reviewed/failed) lands on the right row, and the feed's
 // filters + cursor pagination return the tenant's PRs
@@ -24,8 +24,8 @@ func upsertSeedTenant(t *testing.T, s *Store, id string) {
 	}
 }
 
-func sampleTrackedPR(tenantID, owner, repo string, pr int, seenAt time.Time) TrackedPR {
-	return TrackedPR{
+func samplePR(tenantID, owner, repo string, pr int, seenAt time.Time) PR {
+	return PR{
 		TenantID:     tenantID,
 		Owner:        owner,
 		Repo:         repo,
@@ -42,13 +42,13 @@ func sampleTrackedPR(tenantID, owner, repo string, pr int, seenAt time.Time) Tra
 
 // Round trip: every column the webhook writes survives the
 // insert + read.
-func TestTrackedPR_UpsertRoundTrip(t *testing.T) {
+func TestPR_UpsertRoundTrip(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	upsertSeedTenant(t, s, "acme")
 	seen := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
-	got, err := s.UpsertTrackedPR(ctx, sampleTrackedPR("acme", "acme", "boop", 7, seen))
+	got, err := s.UpsertPR(ctx, samplePR("acme", "acme", "boop", 7, seen))
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestTrackedPR_UpsertRoundTrip(t *testing.T) {
 		t.Errorf("last_review_run_id = %q, want empty", got.LastReviewRunID)
 	}
 
-	byGet, err := s.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	byGet, err := s.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestTrackedPR_UpsertRoundTrip(t *testing.T) {
 
 // A re-seen PR updates the descriptive columns but never
 // touches the review pipeline's columns.
-func TestTrackedPR_UpsertPreservesReviewState(t *testing.T) {
+func TestPR_UpsertPreservesReviewState(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	upsertSeedTenant(t, s, "acme")
@@ -93,7 +93,7 @@ func TestTrackedPR_UpsertPreservesReviewState(t *testing.T) {
 		t.Fatalf("seed run: %v", err)
 	}
 
-	if _, err := s.UpsertTrackedPR(ctx, sampleTrackedPR("acme", "acme", "boop", 7, time.Now().UTC())); err != nil {
+	if _, err := s.UpsertPR(ctx, samplePR("acme", "acme", "boop", 7, time.Now().UTC())); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 7, PRReviewInFlight, "boop-acme-boop-7-aaaaaaa"); err != nil {
@@ -102,15 +102,15 @@ func TestTrackedPR_UpsertPreservesReviewState(t *testing.T) {
 
 	// The author pushes a new commit; the webhook re-sees
 	// the PR with a new head SHA and title.
-	updated := sampleTrackedPR("acme", "acme", "boop", 7, time.Now().UTC())
+	updated := samplePR("acme", "acme", "boop", 7, time.Now().UTC())
 	updated.HeadSHA = "ccccccccccc"
 	updated.Title = "Add the thing (v2)"
 	updated.State = PRStateOpen
-	if _, err := s.UpsertTrackedPR(ctx, updated); err != nil {
+	if _, err := s.UpsertPR(ctx, updated); err != nil {
 		t.Fatalf("re-upsert: %v", err)
 	}
 
-	got, err := s.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, err := s.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -126,25 +126,25 @@ func TestTrackedPR_UpsertPreservesReviewState(t *testing.T) {
 }
 
 // The write-path guards: keys, pr_number, state enum.
-func TestTrackedPR_UpsertValidation(t *testing.T) {
+func TestPR_UpsertValidation(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	upsertSeedTenant(t, s, "acme")
 
 	cases := []struct {
 		name string
-		p    TrackedPR
+		p    PR
 	}{
-		{"empty tenant", TrackedPR{Owner: "a", Repo: "b", PRNumber: 1, State: PRStateOpen}},
-		{"empty owner", TrackedPR{TenantID: "acme", Repo: "b", PRNumber: 1, State: PRStateOpen}},
-		{"empty repo", TrackedPR{TenantID: "acme", Owner: "a", PRNumber: 1, State: PRStateOpen}},
-		{"zero pr", TrackedPR{TenantID: "acme", Owner: "a", Repo: "b", State: PRStateOpen}},
-		{"negative pr", TrackedPR{TenantID: "acme", Owner: "a", Repo: "b", PRNumber: -1, State: PRStateOpen}},
-		{"bad state", TrackedPR{TenantID: "acme", Owner: "a", Repo: "b", PRNumber: 1, State: TrackedPRState("draft")}},
-		{"unknown tenant", TrackedPR{TenantID: "ghost", Owner: "a", Repo: "b", PRNumber: 1, State: PRStateOpen}},
+		{"empty tenant", PR{Owner: "a", Repo: "b", PRNumber: 1, State: PRStateOpen}},
+		{"empty owner", PR{TenantID: "acme", Repo: "b", PRNumber: 1, State: PRStateOpen}},
+		{"empty repo", PR{TenantID: "acme", Owner: "a", PRNumber: 1, State: PRStateOpen}},
+		{"zero pr", PR{TenantID: "acme", Owner: "a", Repo: "b", State: PRStateOpen}},
+		{"negative pr", PR{TenantID: "acme", Owner: "a", Repo: "b", PRNumber: -1, State: PRStateOpen}},
+		{"bad state", PR{TenantID: "acme", Owner: "a", Repo: "b", PRNumber: 1, State: PRState("draft")}},
+		{"unknown tenant", PR{TenantID: "ghost", Owner: "a", Repo: "b", PRNumber: 1, State: PRStateOpen}},
 	}
 	for _, tc := range cases {
-		if _, err := s.UpsertTrackedPR(ctx, tc.p); err == nil {
+		if _, err := s.UpsertPR(ctx, tc.p); err == nil {
 			t.Errorf("%s: should fail", tc.name)
 		}
 	}
@@ -152,21 +152,21 @@ func TestTrackedPR_UpsertValidation(t *testing.T) {
 
 // The review pipeline's transitions: none → in_flight (with
 // the run anchored) → reviewed; skipped; the guards.
-func TestTrackedPR_MarkReviewStatus(t *testing.T) {
+func TestPR_MarkReviewStatus(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	upsertSeedTenant(t, s, "acme")
 	if _, err := s.UpsertRun(ctx, sampleRun("boop-acme-boop-7-aaaaaaa", "acme", "boop", 7, "aaaaaaa", StatusRunning, time.Now().UTC())); err != nil {
 		t.Fatalf("seed run: %v", err)
 	}
-	if _, err := s.UpsertTrackedPR(ctx, sampleTrackedPR("acme", "acme", "boop", 7, time.Now().UTC())); err != nil {
+	if _, err := s.UpsertPR(ctx, samplePR("acme", "acme", "boop", 7, time.Now().UTC())); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 
 	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 7, PRReviewInFlight, "boop-acme-boop-7-aaaaaaa"); err != nil {
 		t.Fatalf("mark in_flight: %v", err)
 	}
-	got, _ := s.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, _ := s.GetPR(ctx, "acme", "acme", "boop", 7)
 	if got.ReviewStatus != PRReviewInFlight || got.LastReviewRunID != "boop-acme-boop-7-aaaaaaa" {
 		t.Errorf("after in_flight: %+v", got)
 	}
@@ -174,17 +174,17 @@ func TestTrackedPR_MarkReviewStatus(t *testing.T) {
 	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 7, PRReviewReviewed, "boop-acme-boop-7-aaaaaaa"); err != nil {
 		t.Fatalf("mark reviewed: %v", err)
 	}
-	got, _ = s.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, _ = s.GetPR(ctx, "acme", "acme", "boop", 7)
 	if got.ReviewStatus != PRReviewReviewed {
 		t.Errorf("review_status = %q, want reviewed", got.ReviewStatus)
 	}
 
 	// Guards: bad status, missing row, unknown run (FK).
-	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 7, TrackedPRReviewStatus("deferred"), ""); err == nil {
+	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 7, PRReviewStatus("deferred"), ""); err == nil {
 		t.Error("bad status should fail")
 	}
-	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 99, PRReviewReviewed, ""); !errIsUnknownTrackedPR(err) {
-		t.Errorf("missing row: err = %v, want ErrUnknownTrackedPR", err)
+	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 99, PRReviewReviewed, ""); !errIsUnknownPR(err) {
+		t.Errorf("missing row: err = %v, want ErrUnknownPR", err)
 	}
 	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 7, PRReviewSkipped, "boop-ghost-ghost-9-9999999"); err == nil {
 		t.Error("unknown run should fail on the FK")
@@ -194,7 +194,7 @@ func TestTrackedPR_MarkReviewStatus(t *testing.T) {
 // The reconciler's completion path: by-run lookup, zero rows
 // for runs that never anchored a PR, and the stale-completion
 // shield (a newer review re-pointed last_review_run_id).
-func TestTrackedPR_MarkByRun(t *testing.T) {
+func TestPR_MarkByRun(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	upsertSeedTenant(t, s, "acme")
@@ -204,7 +204,7 @@ func TestTrackedPR_MarkByRun(t *testing.T) {
 	if _, err := s.UpsertRun(ctx, sampleRun("boop-acme-boop-8-ccccccc", "acme", "boop", 7, "ccccccc", StatusRunning, time.Now().UTC())); err != nil {
 		t.Fatalf("seed run 2: %v", err)
 	}
-	if _, err := s.UpsertTrackedPR(ctx, sampleTrackedPR("acme", "acme", "boop", 7, time.Now().UTC())); err != nil {
+	if _, err := s.UpsertPR(ctx, samplePR("acme", "acme", "boop", 7, time.Now().UTC())); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 
@@ -216,7 +216,7 @@ func TestTrackedPR_MarkByRun(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("complete: rows=%d err=%v, want 1/nil", n, err)
 	}
-	got, _ := s.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, _ := s.GetPR(ctx, "acme", "acme", "boop", 7)
 	if got.ReviewStatus != PRReviewReviewed {
 		t.Errorf("review_status = %q, want reviewed", got.ReviewStatus)
 	}
@@ -231,7 +231,7 @@ func TestTrackedPR_MarkByRun(t *testing.T) {
 	if err != nil || n != 0 {
 		t.Fatalf("stale completion: rows=%d err=%v, want 0/nil", n, err)
 	}
-	got, _ = s.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, _ = s.GetPR(ctx, "acme", "acme", "boop", 7)
 	if got.ReviewStatus != PRReviewInFlight {
 		t.Errorf("review_status = %q, stale completion overwrote it", got.ReviewStatus)
 	}
@@ -247,14 +247,14 @@ func TestTrackedPR_MarkByRun(t *testing.T) {
 	if _, err := s.MarkPRReviewStatusByRun(ctx, "", PRReviewFailed); err == nil {
 		t.Error("empty run id should fail")
 	}
-	if _, err := s.MarkPRReviewStatusByRun(ctx, "boop-acme-boop-7-aaaaaaa", TrackedPRReviewStatus("bogus")); err == nil {
+	if _, err := s.MarkPRReviewStatusByRun(ctx, "boop-acme-boop-7-aaaaaaa", PRReviewStatus("bogus")); err == nil {
 		t.Error("bad status should fail")
 	}
 }
 
 // BOOP-272 exit criterion: the feed's filters + cursor
 // pagination, newest-first by (last_seen_at, pr_number).
-func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
+func TestPR_ListFiltersAndCursor(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	upsertSeedTenant(t, s, "acme")
@@ -264,7 +264,7 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 	}
 
 	base := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	prs := []TrackedPR{
+	prs := []PR{
 		{TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 1, State: PRStateMerged, LastSeenAt: base, Title: "oldest"},
 		{TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 2, State: PRStateOpen, LastSeenAt: base.Add(time.Minute), Title: "the reviewed one", AuthorUserID: 4242, AuthorLogin: "alice"},
 		{TenantID: "acme", Owner: "acme", Repo: "infra", PRNumber: 5, State: PRStateOpen, LastSeenAt: base.Add(2 * time.Minute), Title: "other repo", AuthorUserID: 4242, AuthorLogin: "alice"},
@@ -272,7 +272,7 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 		{TenantID: "other", Owner: "other", Repo: "repo", PRNumber: 3, State: PRStateOpen, LastSeenAt: base.Add(4 * time.Minute), Title: "other tenant"},
 	}
 	for _, p := range prs {
-		if _, err := s.UpsertTrackedPR(ctx, p); err != nil {
+		if _, err := s.UpsertPR(ctx, p); err != nil {
 			t.Fatalf("upsert %s#%d: %v", p.Repo, p.PRNumber, err)
 		}
 	}
@@ -283,7 +283,7 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 
 	// Newest first across the whole tenant; the other
 	// tenant's row is invisible.
-	rows, next, err := s.ListTrackedPRs(ctx, "acme", TrackedPRFilter{}, "", 10)
+	rows, next, err := s.ListPRs(ctx, "acme", PRFilter{}, "", 10)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -301,7 +301,7 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 	}
 
 	// "mine": author filter.
-	rows, _, err = s.ListTrackedPRs(ctx, "acme", TrackedPRFilter{AuthorUserID: 4242}, "", 10)
+	rows, _, err = s.ListPRs(ctx, "acme", PRFilter{AuthorUserID: 4242}, "", 10)
 	if err != nil {
 		t.Fatalf("list mine: %v", err)
 	}
@@ -310,7 +310,7 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 	}
 
 	// Repo filter.
-	rows, _, err = s.ListTrackedPRs(ctx, "acme", TrackedPRFilter{Repo: "boop"}, "", 10)
+	rows, _, err = s.ListPRs(ctx, "acme", PRFilter{Repo: "boop"}, "", 10)
 	if err != nil {
 		t.Fatalf("list repo: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 	}
 
 	// Review-status filter.
-	rows, _, err = s.ListTrackedPRs(ctx, "acme", TrackedPRFilter{ReviewStatus: PRReviewReviewed}, "", 10)
+	rows, _, err = s.ListPRs(ctx, "acme", PRFilter{ReviewStatus: PRReviewReviewed}, "", 10)
 	if err != nil {
 		t.Fatalf("list reviewed: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 	}
 
 	// Window filter.
-	rows, _, err = s.ListTrackedPRs(ctx, "acme", TrackedPRFilter{
+	rows, _, err = s.ListPRs(ctx, "acme", PRFilter{
 		From: base.Add(90 * time.Second), To: base.Add(150 * time.Second),
 	}, "", 10)
 	if err != nil {
@@ -343,7 +343,7 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 	var seen []int
 	cursor := ""
 	for page := 0; page < 10; page++ {
-		rows, next, err := s.ListTrackedPRs(ctx, "acme", TrackedPRFilter{}, cursor, 2)
+		rows, next, err := s.ListPRs(ctx, "acme", PRFilter{}, cursor, 2)
 		if err != nil {
 			t.Fatalf("page %d: %v", page, err)
 		}
@@ -367,16 +367,16 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 
 	// A malformed cursor errors rather than returning an
 	// empty page.
-	if _, _, err := s.ListTrackedPRs(ctx, "acme", TrackedPRFilter{}, "garbage", 10); err == nil {
+	if _, _, err := s.ListPRs(ctx, "acme", PRFilter{}, "garbage", 10); err == nil {
 		t.Error("malformed cursor should fail")
 	}
-	if _, _, err := s.ListTrackedPRs(ctx, "acme", TrackedPRFilter{}, "2026-09-01T12:00:00Z|not-a-number", 10); err == nil {
+	if _, _, err := s.ListPRs(ctx, "acme", PRFilter{}, "2026-09-01T12:00:00Z|not-a-number", 10); err == nil {
 		t.Error("non-numeric cursor tail should fail")
 	}
-	if _, _, err := s.ListTrackedPRs(ctx, "", TrackedPRFilter{}, "", 10); err == nil {
+	if _, _, err := s.ListPRs(ctx, "", PRFilter{}, "", 10); err == nil {
 		t.Error("empty tenant should fail")
 	}
-	if _, _, err := s.ListTrackedPRs(ctx, "acme", TrackedPRFilter{ReviewStatus: TrackedPRReviewStatus("bogus")}, "", 10); err == nil {
+	if _, _, err := s.ListPRs(ctx, "acme", PRFilter{ReviewStatus: PRReviewStatus("bogus")}, "", 10); err == nil {
 		t.Error("bad review_status filter should fail")
 	}
 }
@@ -384,7 +384,7 @@ func TestTrackedPR_ListFiltersAndCursor(t *testing.T) {
 // The run FK: a completed run's retention prune sets the
 // tracked PR's anchor back to NULL without touching the
 // status (the review happened; the run row is gone).
-func TestTrackedPR_RunPruneSetsAnchorNull(t *testing.T) {
+func TestPR_RunPruneSetsAnchorNull(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	upsertSeedTenant(t, s, "acme")
@@ -393,7 +393,7 @@ func TestTrackedPR_RunPruneSetsAnchorNull(t *testing.T) {
 	if _, err := s.UpsertRun(ctx, sampleRun("boop-acme-boop-7-aaaaaaa", "acme", "boop", 7, "aaaaaaa", StatusSucceeded, time.Now().UTC().Add(-48*time.Hour))); err != nil {
 		t.Fatalf("seed run: %v", err)
 	}
-	if _, err := s.UpsertTrackedPR(ctx, sampleTrackedPR("acme", "acme", "boop", 7, time.Now().UTC())); err != nil {
+	if _, err := s.UpsertPR(ctx, samplePR("acme", "acme", "boop", 7, time.Now().UTC())); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	if err := s.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 7, PRReviewReviewed, "boop-acme-boop-7-aaaaaaa"); err != nil {
@@ -402,7 +402,7 @@ func TestTrackedPR_RunPruneSetsAnchorNull(t *testing.T) {
 	if _, err := s.PruneRuns(ctx, 24*time.Hour); err != nil {
 		t.Fatalf("prune: %v", err)
 	}
-	got, err := s.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, err := s.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -414,6 +414,6 @@ func TestTrackedPR_RunPruneSetsAnchorNull(t *testing.T) {
 	}
 }
 
-func errIsUnknownTrackedPR(err error) bool {
-	return err != nil && (err == ErrUnknownTrackedPR || strings.Contains(err.Error(), "unknown tracked_pr"))
+func errIsUnknownPR(err error) bool {
+	return err != nil && (err == ErrUnknownPR || strings.Contains(err.Error(), "unknown pr"))
 }

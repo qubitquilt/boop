@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 27
+const currentSchemaVersion = 28
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -819,6 +819,41 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 27: %w", err)
 		}
 		v = 27
+	}
+	// v28 (BOOP-370) promotes `tracked_prs` to `prs` and widens
+	// it. The table was already keyed by PR, already survived
+	// PruneRuns (which deletes only from `runs`), and was
+	// referenced by nothing outside the receiver, so promoting
+	// the existing table is narrower than adding a second one
+	// beside it.
+	//
+	// The rename is catalog-only in Postgres: no table rewrite,
+	// no lock beyond the catalog, every row preserved. It is
+	// still a rename rather than a new table because the
+	// alternative duplicates an entity that already works.
+	//
+	//   body / draft / mergeable / mergeable_state /
+	//   additions / deletions / changed_files / commits /
+	//   review_comments / labels / requested_reviewers /
+	//   author_association — the GitHub facts a PR detail
+	//       header reads, which `tracked_prs` did not carry.
+	//   merged_at / closed_at — the lifecycle timestamps
+	//       `state` alone cannot order.
+	//   github_updated_at — the upstream `updated_at`, so the
+	//       tenant can tell "stale row" from "unchanged PR".
+	//   first_reviewed_at — when Boop first reviewed the PR,
+	//       stamped by the review pipeline (BOOP-374/375),
+	//       which is why it is not derived from `runs` here.
+	//
+	// Every new column is nullable with no default: they are
+	// populated by a GitHub fetch (BOOP-373), so NULL means
+	// "not fetched yet" and a default would claim a value
+	// nobody observed.
+	if v < 28 {
+		if err := applyBlock(ctx, db, 28, "migrateV28", migrateV28); err != nil {
+			return fmt.Errorf("migration 28: %w", err)
+		}
+		v = 28
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2061,4 +2096,130 @@ func migrateV27(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retro_themes_count ON retro_themes(occurrences DESC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retro_themes_subsystem ON retro_themes(subsystem, occurrences DESC)`)
 	return m.migrationError()
+}
+
+// migrateV28 (BOOP-370) renames tracked_prs to prs and adds
+// the GitHub width the PR detail view needs. See the v28
+// block in applyMigrations for the column rationale.
+//
+// The rename is not guarded by IF NOT EXISTS because Postgres
+// has no such clause for it: `ALTER TABLE ... RENAME TO` on an
+// absent table is an error, so the guard is a catalog check
+// (hasTable). The block is transactional and applyBlock records
+// the version only on commit, so a rename that fails half-way
+// leaves nothing half-renamed and the next Open retries.
+func migrateV28(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v28")
+
+	oldExists, err := hasTable(ctx, tx, "tracked_prs")
+	if err != nil {
+		return fmt.Errorf("migration v28: check tracked_prs: %w", err)
+	}
+	if oldExists {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE tracked_prs RENAME TO prs`); err != nil {
+			return fmt.Errorf("migration v28: rename tracked_prs to prs: %w", err)
+		}
+	}
+	// The two BOOP-272/274 indexes keep their old names through a
+	// table rename in Postgres, which would leave the schema
+	// describing a table that does not exist. Both renames are
+	// conditional for the same reason as the table's: a fresh
+	// database reaches v28 with the indexes already created, and
+	// a database that crashed mid-block retries.
+	for _, idx := range []struct{ old, new string }{
+		{"idx_tracked_prs_tenant_seen", "idx_prs_tenant_seen"},
+		{"idx_tracked_prs_tenant_triggered", "idx_prs_tenant_triggered"},
+	} {
+		if err := renameIndex(ctx, tx, idx.old, idx.new); err != nil {
+			return fmt.Errorf("migration v28: %w", err)
+		}
+	}
+
+	// GitHub PR facts the detail header reads. All nullable with
+	// no default: BOOP-373 populates them from a fetch, and a
+	// default would assert a value nobody observed.
+	m.addColumn("prs", "body", "TEXT")
+	m.addColumn("prs", "draft", "BOOLEAN")
+	m.addColumn("prs", "mergeable", "TEXT")
+	m.addColumn("prs", "mergeable_state", "TEXT")
+	m.addColumn("prs", "additions", "INTEGER")
+	m.addColumn("prs", "deletions", "INTEGER")
+	m.addColumn("prs", "changed_files", "INTEGER")
+	m.addColumn("prs", "commits", "INTEGER")
+	m.addColumn("prs", "review_comments", "INTEGER")
+	m.addColumn("prs", "labels", "JSONB")
+	m.addColumn("prs", "requested_reviewers", "JSONB")
+	m.addColumn("prs", "author_association", "TEXT")
+	m.addColumn("prs", "merged_at", "TIMESTAMPTZ")
+	m.addColumn("prs", "closed_at", "TIMESTAMPTZ")
+	m.addColumn("prs", "github_updated_at", "TIMESTAMPTZ")
+	m.addColumn("prs", "first_reviewed_at", "TIMESTAMPTZ")
+	return m.migrationError()
+}
+
+// hasTable reports whether the given table exists in the
+// current schema. Postgres has no portable RENAME IF EXISTS,
+// so the guard is a catalog check, the sibling of hasColumn.
+func hasTable(ctx context.Context, db execer, table string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT COUNT(*) FROM information_schema.tables
+		 WHERE table_schema = current_schema()
+		   AND table_name  = $1`, table)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return false, rows.Err()
+	}
+	var n int
+	if err := rows.Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, rows.Err()
+}
+
+// renameIndex renames an index when it is still under its old
+// name, matching the table rename's idempotency contract. A
+// no-op when the index is already renamed or never existed (the
+// v14/v15 blocks are IF NOT EXISTS, so both are possible on a
+// database that was partially upgraded).
+func renameIndex(ctx context.Context, db execer, oldName, newName string) error {
+	has, err := indexExists(ctx, db, oldName)
+	if err != nil {
+		return fmt.Errorf("check index %s: %w", oldName, err)
+	}
+	if !has {
+		return nil
+	}
+	// Both names cannot be the target: a leftover index under
+	// the new name is left alone rather than dropped, so this
+	// never destroys a definition.
+	if has, err := indexExists(ctx, db, newName); err != nil {
+		return fmt.Errorf("check index %s: %w", newName, err)
+	} else if has {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, fmt.Sprintf(`ALTER INDEX %s RENAME TO %s`, oldName, newName)); err != nil {
+		return fmt.Errorf("rename index %s to %s: %w", oldName, newName, err)
+	}
+	return nil
+}
+
+// indexExists reports whether the given index exists in the
+// current schema.
+func indexExists(ctx context.Context, db execer, name string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT COUNT(*) FROM pg_indexes
+		 WHERE schemaname = current_schema() AND indexname = $1`, name)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return false, rows.Err()
+	}
+	var n int
+	if err := rows.Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, rows.Err()
 }

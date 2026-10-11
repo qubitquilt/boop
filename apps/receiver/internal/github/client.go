@@ -76,7 +76,7 @@ func (c *Client) installationClient(ctx context.Context) (*github.Client, error)
 
 // PullRequest fetches a pull request by owner/repo/number and returns
 // the head SHA + base ref used to build a Job. State/Merged feed the
-// tracked_prs fill-in's state mapping (2026-09-17 review: the
+// prs fill-in's state mapping (2026-09-17 review: the
 // fill-ins hardcoded open, which landed a stale row for a review of
 // a merged PR).
 type PullRequest struct {

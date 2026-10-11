@@ -28,7 +28,7 @@ import (
 )
 
 // prWebhookBody builds a pull_request payload with the
-// fields the tracked_prs projection reads.
+// fields the prs projection reads.
 func prWebhookBody(action, state string, merged bool, prNumber int, headSHA, title, authorLogin string, authorID int64) []byte {
 	mergedJSON := "false"
 	if merged {
@@ -68,7 +68,7 @@ func strconvI64(v int64) string {
 
 // TestHandlePullRequest_TracksPREGardlessOfAction: an
 // `edited` action is not reviewable (the pipeline acks it as
-// ignored), but the tracked_prs row lands anyway — the feed
+// ignored), but the prs row lands anyway — the feed
 // wants PRs whether or not a review was triggered. Close
 // events map their state (merged vs closed) onto the same
 // row; the composite key dedupes.
@@ -85,7 +85,7 @@ func TestHandlePullRequest_TracksPREGardlessOfAction(t *testing.T) {
 		t.Fatalf("status = %d, want 2xx; body=%s", w.Code, w.Body.String())
 	}
 
-	got, err := st.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, err := st.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("tracked pr missing: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestHandlePullRequest_TracksPREGardlessOfAction(t *testing.T) {
 	if w.Code >= 300 {
 		t.Fatalf("close: status = %d", w.Code)
 	}
-	got, err = st.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, err = st.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("get after close: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestHandlePullRequest_TracksPREGardlessOfAction(t *testing.T) {
 	w = httptest.NewRecorder()
 	body = prWebhookBody("closed", "closed", false, 7, "aaaaaaaaaaa", "Add the thing", "alice", 4242)
 	h.handlePullRequest(ctx, w, "delivery-3", 12345, "acme", body)
-	got, err = st.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, err = st.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("get after plain close: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestHandlePullRequest_TracksPREGardlessOfAction(t *testing.T) {
 	}
 
 	// One row only — the composite key dedupes.
-	all, _, err := st.ListTrackedPRs(ctx, "acme", store.TrackedPRFilter{}, "", 10)
+	all, _, err := st.ListPRs(ctx, "acme", store.PRFilter{}, "", 10)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestHandlePullRequest_UnknownTenantSkipsTracking(t *testing.T) {
 	body := prWebhookBody("edited", "open", false, 7, "aaaaaaaaaaa", "Add the thing", "alice", 4242)
 	h.handlePullRequest(ctx, w, "delivery-1", 12345, "", body)
 
-	rows, _, err := st.ListTrackedPRs(ctx, "acme", store.TrackedPRFilter{}, "", 10)
+	rows, _, err := st.ListPRs(ctx, "acme", store.PRFilter{}, "", 10)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestHandlePullRequest_UnknownTenantSkipsTracking(t *testing.T) {
 }
 
 // BOOP-272 exit criterion, end to end: the webhook writes
-// the tracked_prs row with review_status=none, and the Job
+// the prs row with review_status=none, and the Job
 // submission flips it to in_flight anchored on the Job name.
 // The full pull_request path runs through the same fakes the
 // QUB-99 tests use.
@@ -202,7 +202,7 @@ func TestHandlePullRequest_ReviewMarksInFlight(t *testing.T) {
 	// The webhook itself tracked the PR (the payload in
 	// pullRequestBody carries no author/title — those are
 	// optional and track as blanks).
-	got, err := st.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, err := st.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("tracked pr missing: %v", err)
 	}
@@ -233,11 +233,11 @@ func TestReconciler_CompletesTrackedPR(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed run: %v", err)
 	}
-	if _, err := st.UpsertTrackedPR(ctx, store.TrackedPR{
+	if _, err := st.UpsertPR(ctx, store.PR{
 		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
 		State: store.PRStateOpen,
 	}); err != nil {
-		t.Fatalf("upsert tracked pr: %v", err)
+		t.Fatalf("upsert pr: %v", err)
 	}
 	if err := st.MarkPRReviewStatus(ctx, "acme", "acme", "boop", 7, store.PRReviewInFlight, "boop-acme-boop-7-aaaaaaa"); err != nil {
 		t.Fatalf("mark in_flight: %v", err)
@@ -255,7 +255,7 @@ func TestReconciler_CompletesTrackedPR(t *testing.T) {
 	h := newReconcileTestHandler(t, st, successJob)
 	h.reconcileJobsOnce(ctx)
 
-	got, err := st.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, err := st.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestReconciler_CompletesTrackedPR(t *testing.T) {
 	h2 := newReconcileTestHandler(t, st, failedOldJob)
 	h2.reconcileJobsOnce(ctx)
 
-	got, err = st.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, err = st.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("get after stale: %v", err)
 	}
@@ -308,7 +308,7 @@ func TestReconciler_CompletesTrackedPR(t *testing.T) {
 	h3 := newReconcileTestHandler(t, st, failedNewJob)
 	h3.reconcileJobsOnce(ctx)
 
-	got, err = st.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, err = st.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {
 		t.Fatalf("get after fail: %v", err)
 	}
@@ -605,7 +605,7 @@ func TestSubmitJobCore_VerifiedTenantWinsWhenInstallationUnresolved(t *testing.T
 
 // 2026-09-17 review F2: a comment-triggered review attributes
 // to the verified (slug) tenant even when the installation
-// lookup would resolve elsewhere — the tracked_prs row lands
+// lookup would resolve elsewhere — the prs row lands
 // for the slug tenant, MarkPRReviewStatus flips it in_flight,
 // and the run row carries the same tenant_id.
 func TestHandleIssueComment_TracksPRForVerifiedTenant(t *testing.T) {
@@ -637,7 +637,7 @@ func TestHandleIssueComment_TracksPRForVerifiedTenant(t *testing.T) {
 		t.Fatalf("status = %d, want 202; body = %s", w.Code, w.Body.String())
 	}
 
-	got, gerr := st.GetTrackedPR(ctx, "acme", "acme", "boop", 7)
+	got, gerr := st.GetPR(ctx, "acme", "acme", "boop", 7)
 	if gerr != nil {
 		t.Fatalf("tracked pr missing for slug tenant: %v", gerr)
 	}

@@ -93,7 +93,7 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 			t.Fatalf("seed run: %v", err)
 		}
 	}
-	if _, err := st.UpsertTrackedPR(ctx, store.TrackedPR{
+	if _, err := st.UpsertPR(ctx, store.PR{
 		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 1,
 		HeadSHA: "aaaaaaa", Title: "Add the thing",
 		State:             store.PRStateOpen,
@@ -103,9 +103,9 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 		TriggeredByLogin:  "alice",
 		LastSeenAt:        now.Add(-time.Hour),
 	}); err != nil {
-		t.Fatalf("seed acme tracked_pr: %v", err)
+		t.Fatalf("seed acme pr: %v", err)
 	}
-	if _, err := st.UpsertTrackedPR(ctx, store.TrackedPR{
+	if _, err := st.UpsertPR(ctx, store.PR{
 		TenantID: "other", Owner: "other", Repo: "repo", PRNumber: 1,
 		HeadSHA: "ccccccc", Title: "Other PR",
 		State:        store.PRStateOpen,
@@ -113,7 +113,7 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 		AuthorUserID: 888,
 		LastSeenAt:   now.Add(-2 * time.Hour),
 	}); err != nil {
-		t.Fatalf("seed other tracked_pr: %v", err)
+		t.Fatalf("seed other pr: %v", err)
 	}
 	if err := st.ReplaceFindings(ctx, "boop-acme-boop-1-aaaaaaa", []store.Finding{{
 		ID:        "finding-1",
