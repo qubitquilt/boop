@@ -9,7 +9,7 @@
 
 import { useMemo, useState } from "react";
 import { toCsvMatrix, downloadCsvFile } from "../csv";
-import { TagFilter } from "../tag";
+import { Tag, TagFilter } from "../tag";
 
 export type DataTableColumn<T> = {
   key: string;
@@ -153,10 +153,33 @@ export function DataTable<T>({
           counts[b] - counts[a] || a.localeCompare(b),
         );
         if (values.length <= 1) {
-          // One distinct value carries no information as a
-          // filter — render it as static tags only when there is
-          // something to choose between.
-          return null;
+          // One distinct value cannot filter anything, but the
+          // dimension's value must stay VISIBLE — a run with one
+          // lens still ran that lens, and hiding it would erase
+          // information the column used to carry.
+          return (
+            <div
+              key={col.key}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "var(--boop-spacing-sm)",
+                marginBottom: "var(--boop-spacing-sm)",
+              }}
+            >
+              <span
+                style={{
+                  color: "var(--boop-fg-muted)",
+                  fontSize: "var(--boop-font-size-2xs)",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.07em",
+                }}
+              >
+                {col.header}
+              </span>
+              <Tag value={values[0] ?? ""} count={counts[values[0]]} />
+            </div>
+          );
         }
         return (
           <div
