@@ -17,6 +17,10 @@ func seedSamplerRun(t *testing.T, s *Store, runID, owner, repo string, status st
 	t.Helper()
 	seedConfigTenant(t, s, "tenant-1")
 	now := time.Now().UTC()
+	// BOOP-372: the runs FK demands a prs row per seeded run.
+	if err := s.EnsurePR(context.Background(), "tenant-1", owner, repo, 1); err != nil {
+		t.Fatalf("ensure pr: %v", err)
+	}
 	// Every value is a bound parameter: interpolating status into the SQL
 	// text would leave Postgres unable to infer $4's type.
 	// tenant_id is required: retrospectives.tenant_id is NOT NULL with a FK,

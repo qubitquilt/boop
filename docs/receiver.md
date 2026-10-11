@@ -35,10 +35,12 @@ apps/receiver/
 │   ├── artifacts/                # BOOP-221: presign request/response helpers + artifact kinds
 │   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
 │   ├── store/                    # Postgres data layer (schema v20; pgx/v5 via database/sql)
-│   │   ├── migrations.go         # v1..v19 DDL
+│   │   ├── migrations.go         # v1..v30 DDL
+│   │   ├── prs.go                # the PR entity (BOOP-272, promoted by BOOP-370)
+│   │   ├── pr_findings.go        # PR-scoped findings + summaries (BOOP-371)
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
 │   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
-│   │   ├── tokens.go, feedback.go, reports.go, prs.go, retention.go, backup.go …
+│   │   ├── tokens.go, feedback.go, reports.go, runs.go, retention.go, backup.go …
 │   ├── github/                   # App creds, per-installation Client cache, App JWT mint
 │   │   ├── manager.go            # AppConfig, installation-token cache
 │   │   └── client.go             # PR fetch, post/edit comment, react, CountPriorReviews
@@ -248,7 +250,9 @@ Schema v16 (auto-migrated on open). 19 tables:
 | `artifacts` | BOOP-221 artifact index (kind, key, retention). |
 | `tenant_config` | BOOP-273 per-tenant review config (persona, models, resources). |
 | `review_feedback` | Author feedback rows (BOOP-274). |
-| `prs` | BOOP-272 PR feed; one row per PR per tenant. Promoted from `tracked_prs` and widened by BOOP-370 (migration v28). |
+| `prs` | BOOP-272 PR feed; one row per PR per tenant. Promoted from `tracked_prs` and widened by BOOP-370 (migration v28). BOOP-372 links every run to it (`runs_pr_fkey`, NOT VALID — the legacy NULL-tenant tail is exempt by MATCH SIMPLE and covered by the retention repair pass). |
+| `pr_findings` | BOOP-371 PR-scoped findings (one row per PR + fingerprint) that survive run retention. State open/resolved/not-verifiable; the fingerprint is the v1 candidate key, BOOP-374's classifier moves state. |
+| `pr_summaries` | BOOP-371 PR-scoped structured summaries (PK run_id) that survive run retention. |
 | `tenant_secrets` | BOOP-283 per-tenant secrets (kind + KMS-encrypted blob + fingerprint + rotation stamps). `openrouter` first. |
 
 ### Endpoints

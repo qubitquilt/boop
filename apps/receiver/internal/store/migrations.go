@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 29
+const currentSchemaVersion = 30
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -888,6 +888,35 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 29: %w", err)
 		}
 		v = 29
+	}
+	// v30 (BOOP-372) links runs to prs: the composite FK over
+	// the four key columns runs already carries, plus the index
+	// the EnsurePR lookup and the PR's run history read.
+	//
+	// The FK is added NOT VALID and never validated. A
+	// composite FK defaults to MATCH SIMPLE: if any referencing
+	// column is NULL the constraint is satisfied without
+	// checking, and runs.tenant_id is NULL for the legacy
+	// single-tenant tail — so VALIDATE would pass on exactly
+	// the rows it cannot check while holding a long migration
+	// transaction. Unvalidated still enforces every new insert
+	// and update, which is the entire requirement; the legacy
+	// tail is covered by RepairMissingPRs in the retention tick
+	// (BOOP-371), not by validation.
+	//
+	// No ON DELETE clause (NO ACTION, the default): a prs row
+	// referenced by a live run must not be deletable, and the
+	// one path that deletes prs rows — tenant offboarding,
+	// which cascades both runs and prs from tenants — was
+	// verified empirically to process the whole cascade tree
+	// before the NO ACTION checks fire, in both FK creation
+	// orders. CASCADE here would be wrong: PruneRuns deletes
+	// only runs, and a prs row must survive every prune.
+	if v < 30 {
+		if err := applyBlock(ctx, db, 30, "migrateV30", migrateV30); err != nil {
+			return fmt.Errorf("migration 30: %w", err)
+		}
+		v = 30
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2002,7 +2031,7 @@ func migrateV23(ctx context.Context, tx *sql.Tx) error {
 // drops an unknown string rather than coercing it, and the DB is the last
 // line of defence against a bad value reaching the rollup.
 //
-// The CHECK permits NULL and '' so a runner predating the field writes
+// The CHECK permits NULL and ” so a runner predating the field writes
 // nothing rather than a placeholder.
 func migrateV24(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v24")
@@ -2254,6 +2283,65 @@ func migrateV29(ctx context.Context, tx *sql.Tx) error {
 	// LatestPRSummary is a newest-per-PR read.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_summaries_pr ON pr_summaries(tenant_id, owner, repo, pr_number, created_at DESC)`)
 	return m.migrationError()
+}
+
+// migrateV30 (BOOP-372) links runs to prs. See the v30 block
+// in applyMigrations for the NOT VALID / never-validate /
+// NO ACTION reasoning.
+//
+// The ADD CONSTRAINT is guarded by a catalog check rather than
+// being unconditional: the version-rewind tests re-run later
+// migrations against a schema that already has the constraint,
+// and the framework's contract is that every block is
+// idempotent on re-run.
+func migrateV30(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v30")
+	// The PR's run history read and the EnsurePR existence
+	// probe share one index: per-PR, newest-first.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_pr ON runs(tenant_id, owner, repo, pr_number, started_at DESC)`)
+	has, err := hasConstraint(ctx, tx, "runs", "runs_pr_fkey")
+	if err != nil {
+		return fmt.Errorf("migration v30: check runs_pr_fkey: %w", err)
+	}
+	// NOT VALID: no validation scan, enforcement begins with
+	// the next write. ensurePR (called inside UpsertRun and
+	// CreateRerun's transactions) is what keeps new writes
+	// satisfiable, and RepairMissingPRs covers the rows the
+	// constraint deliberately does not check.
+	if !has {
+		if _, err := tx.ExecContext(ctx, `
+		ALTER TABLE runs ADD CONSTRAINT runs_pr_fkey FOREIGN KEY
+			(tenant_id, owner, repo, pr_number)
+			REFERENCES prs (tenant_id, owner, repo, pr_number)
+			NOT VALID
+	`); err != nil {
+			return fmt.Errorf("migration v30: add runs_pr_fkey: %w", err)
+		}
+	}
+	return m.migrationError()
+}
+
+// hasConstraint reports whether the given constraint exists on
+// the given table in the current schema — the catalog guard
+// that makes an ADD CONSTRAINT idempotent, the sibling of
+// hasColumn / hasTable.
+func hasConstraint(ctx context.Context, db execer, table, constraint string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT COUNT(*) FROM information_schema.table_constraints
+		 WHERE table_schema = current_schema()
+		   AND table_name  = $1
+		   AND constraint_name = $2`, table, constraint)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return false, rows.Err()
+	}
+	var n int
+	if err := rows.Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, rows.Err()
 }
 
 // hasTable reports whether the given table exists in the

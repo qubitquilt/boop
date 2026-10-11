@@ -346,15 +346,21 @@ func TestBackfillPRFindings_Idempotent(t *testing.T) {
 	}
 }
 
-// rawSeedRun inserts a run row the way a legacy single-tenant
-// write did — directly, with no prs row and (optionally) a NULL
-// tenant. Bypassing UpsertRun keeps the test honest when
-// BOOP-372 gives that helper an auto-Ensure: the repair pass
-// must work on rows nothing created a PR for. runs.tenant_id
-// carries an FK to tenants, so a NULL is the only "no tenant"
-// shape a run row can hold.
-func rawSeedRun(t *testing.T, s *Store, id, tenantID, owner, repo string, prNumber int64) {
+// seedGrandfatheredRun simulates the legacy tail the FK
+// deliberately does not check: a tenant-attributed run whose PR
+// has no prs row, of the shape that predates runs_pr_fkey. The
+// constraint is dropped for the insert and re-added NOT VALID —
+// exactly what "a row the migration never validated" means —
+// so the repair pass is proven against the only gap the schema
+// can actually hold. (Under the enforced FK a new run cannot
+// land without its prs row: UpsertRun auto-ensures, and a raw
+// insert fails the constraint.)
+func seedGrandfatheredRun(t *testing.T, s *Store, id, tenantID, owner, repo string, prNumber int64) {
 	t.Helper()
+	ctx := context.Background()
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE runs DROP CONSTRAINT runs_pr_fkey`); err != nil {
+		t.Fatalf("drop runs_pr_fkey: %v", err)
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	q := `INSERT INTO runs (id, owner, repo, pr_number, commit_sha, status, started_at, created_at, updated_at, tenant_id)
 		VALUES ($1, $2, $3, $4, 'abc1234', 'succeeded', $5, $5, $5, $6)`
@@ -362,8 +368,15 @@ func rawSeedRun(t *testing.T, s *Store, id, tenantID, owner, repo string, prNumb
 	if tenantID != "" {
 		tenant = tenantID
 	}
-	if _, err := s.db.ExecContext(context.Background(), q, id, owner, repo, prNumber, now, tenant); err != nil {
-		t.Fatalf("raw seed run %s: %v", id, err)
+	if _, err := s.db.ExecContext(ctx, q, id, owner, repo, prNumber, now, tenant); err != nil {
+		t.Fatalf("seed grandfathered run %s: %v", id, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		ALTER TABLE runs ADD CONSTRAINT runs_pr_fkey FOREIGN KEY
+			(tenant_id, owner, repo, pr_number)
+			REFERENCES prs (tenant_id, owner, repo, pr_number)
+			NOT VALID`); err != nil {
+		t.Fatalf("re-add runs_pr_fkey: %v", err)
 	}
 }
 
@@ -381,12 +394,12 @@ func TestRepairMissingPRs(t *testing.T) {
 		t.Errorf("repair on consistent db = %d, want 0", n)
 	}
 
-	// A run whose PR has no prs row (the legacy webhook-less
-	// shape) gets one.
-	rawSeedRun(t, s, "run-legacy", "acme", "acme", "boop", 99)
+	// The legacy tail: a run whose PR has no prs row, of the
+	// shape that predates the FK. Repair creates the row.
+	seedGrandfatheredRun(t, s, "run-legacy", "acme", "acme", "boop", 99)
 	n, err = s.RepairMissingPRs(ctx)
 	if err != nil {
-		t.Fatalf("repair after legacy run: %v", err)
+		t.Fatalf("repair after grandfathered run: %v", err)
 	}
 	if n != 1 {
 		t.Errorf("repair = %d, want 1", n)
@@ -399,12 +412,13 @@ func TestRepairMissingPRs(t *testing.T) {
 		t.Errorf("repaired pr state = %q, want open", got.State)
 	}
 
-	// The second pass is a no-op, and a run with no tenant (NULL,
-	// the pre-BOOP-231 legacy shape) is skipped — there is no prs
-	// row to create without a tenant row to FK. (A run pointing at
-	// a deleted tenant cannot exist: runs.tenant_id carries an FK
-	// with ON DELETE CASCADE, so the run row dies with it.)
-	rawSeedRun(t, s, "run-null-tenant", "", "acme", "boop", 5)
+	// The second pass is a no-op, and a run with no tenant
+	// (NULL, the pre-BOOP-231 shape) is skipped — there is no
+	// prs row to create without a tenant row to FK. (A run
+	// pointing at a deleted tenant cannot exist:
+	// runs.tenant_id carries an FK with ON DELETE CASCADE, so
+	// the run row dies with the tenant.)
+	seedGrandfatheredRun(t, s, "run-null-tenant", "", "acme", "boop", 5)
 	n, err = s.RepairMissingPRs(ctx)
 	if err != nil {
 		t.Fatalf("second repair: %v", err)
@@ -413,30 +427,25 @@ func TestRepairMissingPRs(t *testing.T) {
 		t.Errorf("second repair = %d, want 0", n)
 	}
 
-	// The tick reports the count.
+	// The tick reports the count once a gap exists.
+	seedGrandfatheredRun(t, s, "run-gap", "acme", "acme", "boop", 77)
 	res, err := s.RunRetention(ctx, 48*time.Hour, 0)
 	if err != nil {
 		t.Fatalf("retention tick: %v", err)
 	}
-	if res.Repaired != 0 {
-		t.Errorf("tick repaired = %d, want 0", res.Repaired)
+	if res.Repaired != 1 {
+		t.Errorf("tick repaired = %d, want 1", res.Repaired)
 	}
-	// And the deliberate-deletion case reports the true count:
-	// delete the repaired prs row behind the reconciler's back
-	// and let the tick recreate it.
-	if _, err := s.db.ExecContext(ctx,
-		`DELETE FROM prs WHERE tenant_id = 'acme' AND pr_number = 99`); err != nil {
-		t.Fatalf("delete prs row: %v", err)
+	if _, err := s.GetPR(ctx, "acme", "acme", "boop", 77); err != nil {
+		t.Errorf("tick did not recreate the prs row: %v", err)
 	}
+	// And the next tick is quiet again.
 	res, err = s.RunRetention(ctx, 48*time.Hour, 0)
 	if err != nil {
-		t.Fatalf("retention tick after delete: %v", err)
+		t.Fatalf("second retention tick: %v", err)
 	}
-	if res.Repaired != 1 {
-		t.Errorf("tick repaired after delete = %d, want 1", res.Repaired)
-	}
-	if _, err := s.GetPR(ctx, "acme", "acme", "boop", 99); err != nil {
-		t.Errorf("tick did not recreate the prs row: %v", err)
+	if res.Repaired != 0 {
+		t.Errorf("second tick repaired = %d, want 0", res.Repaired)
 	}
 }
 

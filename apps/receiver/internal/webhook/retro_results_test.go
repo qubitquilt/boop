@@ -38,6 +38,10 @@ func boop347Seed(t *testing.T, h *Handler, runID string) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := "2026-10-09T00:00:00Z"
+	// BOOP-372: the runs FK demands a prs row per seeded run.
+	if err := h.store.EnsurePR(ctx, "tenant-1", "acme", "widgets", 42); err != nil {
+		t.Fatalf("ensure pr: %v", err)
+	}
 	if _, err := h.store.DB().ExecContext(ctx, `
 		INSERT INTO runs (id, owner, repo, pr_number, commit_sha, status, tenant_id,
 			started_at, ended_at, duration_ms, created_at, updated_at)
