@@ -1667,8 +1667,7 @@ export interface components {
         ArtifactMeta: {
             id: number;
             run_id: string;
-            /** @enum {string} */
-            kind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry";
+            kind: components["schemas"]["ArtifactKind"];
             s3_key: string;
             size_bytes: number;
             sha256: string;

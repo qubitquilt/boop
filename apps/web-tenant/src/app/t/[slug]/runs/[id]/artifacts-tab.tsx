@@ -11,10 +11,23 @@ import type { TenantArtifactsResponse } from "@boop/api-client/tenant";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-281d / D4: the artifacts tab. Click → presign →
- * open; the presigned URL hits RustFS directly (no
- * streaming proxy) and lives for 5 minutes.
+ * BOOP-281d / D4, reshaped by BOOP-382: the artifacts tab.
+ * An uploaded artifact is the only kind shown (the state is
+ * assumed — the ledger drops entries whose upload failed), the
+ * sha256 and the s3_key directory prefix are gone in favour of
+ * the artifact's filename, kind is a BOOP-379 tag filter rather
+ * than a column, and checkbox multi-select plus Download
+ * selected / Download all ride BOOP-378's id-keyed route —
+ * N presigns from the client, each with its own 5-minute TTL.
  */
+
+type ArtifactRow = TenantArtifactsResponse["artifacts"][number];
+
+/** filenameOf reduces the s3_key to its last segment. */
+function filenameOf(s3Key: string): string {
+  const i = s3Key.lastIndexOf("/");
+  return i >= 0 ? s3Key.slice(i + 1) : s3Key;
+}
 
 export function ArtifactsTab({
   slug,
@@ -27,13 +40,40 @@ export function ArtifactsTab({
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Selection keyed by artifact id; ids are stable across sorts
+  // and filters.
+  const [selected, setSelected] = useState<Record<number, boolean>>({});
 
-  async function download(kind: string) {
-    setBusy(kind);
+  const uploaded = artifacts.artifacts.filter((a) => a.uploaded);
+
+  async function downloadOne(id: number) {
+    setBusy(`a${id}`);
     setError(null);
     try {
-      const dl = await tenantApi().presignArtifactDownload(slug, runID, kind);
+      const dl = await tenantApi().presignArtifactDownloadByID(slug, runID, id);
       window.open(dl.url, "_blank", "noopener");
+    } catch (err) {
+      setError(
+        err instanceof BoopApiError
+          ? `presign failed (${err.status})`
+          : String(err),
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function downloadMany(ids: number[], label: string) {
+    setBusy(label);
+    setError(null);
+    try {
+      // "Download all" is N presigns issued from the client, each
+      // with the existing 5-minute TTL — the receiver signs
+      // bytes, it does not stream them (BOOP-378 non-goal).
+      for (const id of ids) {
+        const dl = await tenantApi().presignArtifactDownloadByID(slug, runID, id);
+        window.open(dl.url, "_blank", "noopener");
+      }
     } catch (err) {
       setError(
         err instanceof BoopApiError
@@ -57,6 +97,10 @@ export function ArtifactsTab({
       </p>
     );
   }
+
+  const selectedIds = uploaded
+    .filter((a) => selected[a.id])
+    .map((a) => a.id);
 
   return (
     <div
@@ -85,12 +129,57 @@ export function ArtifactsTab({
           />
         }
       >
-        <DataTable<typeof artifacts.artifacts[number]>
+        <div
+          style={{
+            display: "flex",
+            gap: "var(--boop-spacing-sm)",
+            justifyContent: "flex-end",
+            marginBottom: "var(--boop-spacing-sm)",
+          }}
+        >
+          <Button
+            size="sm"
+            disabled={selectedIds.length === 0 || busy !== null}
+            onClick={() => void downloadMany(selectedIds, "selected")}
+          >
+            {busy === "selected"
+              ? "Signing…"
+              : `Download selected (${selectedIds.length})`}
+          </Button>
+          <Button
+            size="sm"
+            disabled={uploaded.length === 0 || busy !== null}
+            onClick={() => void downloadMany(uploaded.map((a) => a.id), "all")}
+          >
+            {busy === "all" ? "Signing…" : `Download all (${uploaded.length})`}
+          </Button>
+        </div>
+        <DataTable<ArtifactRow>
           columns={[
-            { key: "kind", header: "Kind" },
             {
-              key: "s3_key",
-              header: "Key",
+              key: "select",
+              header: "",
+              render: (a) =>
+                a.uploaded ? (
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${filenameOf(a.s3_key)}`}
+                    checked={selected[a.id] === true}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) =>
+                      setSelected((s) => ({ ...s, [a.id]: e.target.checked }))
+                    }
+                    style={{ cursor: "pointer" }}
+                  />
+                ) : null,
+            },
+            // Kind is a filter dimension, not a column (BOOP-379):
+            // with `response` appearing once per LLM call stage the
+            // column repeated the same value dozens of times.
+            { key: "kind", header: "Kind", asFilter: true },
+            {
+              key: "filename",
+              header: "File",
               render: (a) => (
                 <code
                   style={{
@@ -100,7 +189,7 @@ export function ArtifactsTab({
                     fontSize: "var(--boop-font-size-2xs)",
                   }}
                 >
-                  {a.s3_key}
+                  {filenameOf(a.s3_key)}
                 </code>
               ),
             },
@@ -111,36 +200,15 @@ export function ArtifactsTab({
               value: (a) => `${(a.size_bytes / 1024).toFixed(1)} KiB`,
             },
             {
-              key: "sha256",
-              header: "SHA-256",
-              render: (a) => (
-                <code
-                  style={{
-                    fontFamily:
-                      "var(--boop-font-mono, ui-monospace, monospace)",
-                    color: "var(--boop-fg-soft)",
-                    fontSize: "var(--boop-font-size-2xs)",
-                  }}
-                >
-                  {a.sha256.slice(0, 12)}…
-                </code>
-              ),
-            },
-            {
-              key: "uploaded",
-              header: "State",
-              value: (a) => (a.uploaded ? "uploaded" : "pending upload"),
-            },
-            {
               key: "actions",
               header: "",
               render: (a) => (
                 <Button
                   size="sm"
-                  disabled={!a.uploaded || busy === a.kind}
-                  onClick={() => void download(a.kind)}
+                  disabled={!a.uploaded || busy !== null}
+                  onClick={() => void downloadOne(a.id)}
                 >
-                  {busy === a.kind ? "Signing…" : "Download"}
+                  {busy === `a${a.id}` ? "Signing…" : "Download"}
                 </Button>
               ),
             },

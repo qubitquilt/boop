@@ -2323,7 +2323,7 @@ components:
       properties:
         id: { type: integer }
         run_id: { type: string }
-        kind: { type: string, enum: [prompt, response, diff, tool_invocation, telemetry] }
+        kind: { $ref: "#/components/schemas/ArtifactKind" }
         s3_key: { type: string }
         size_bytes: { type: integer }
         sha256: { type: string }

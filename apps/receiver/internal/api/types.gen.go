@@ -36,21 +36,12 @@ const (
 
 // Defines values for ArtifactKind.
 const (
-	ArtifactKindDiff           ArtifactKind = "diff"
-	ArtifactKindPrompt         ArtifactKind = "prompt"
-	ArtifactKindResponse       ArtifactKind = "response"
-	ArtifactKindSummary        ArtifactKind = "summary"
-	ArtifactKindTelemetry      ArtifactKind = "telemetry"
-	ArtifactKindToolInvocation ArtifactKind = "tool_invocation"
-)
-
-// Defines values for ArtifactMetaKind.
-const (
-	ArtifactMetaKindDiff           ArtifactMetaKind = "diff"
-	ArtifactMetaKindPrompt         ArtifactMetaKind = "prompt"
-	ArtifactMetaKindResponse       ArtifactMetaKind = "response"
-	ArtifactMetaKindTelemetry      ArtifactMetaKind = "telemetry"
-	ArtifactMetaKindToolInvocation ArtifactMetaKind = "tool_invocation"
+	Diff           ArtifactKind = "diff"
+	Prompt         ArtifactKind = "prompt"
+	Response       ArtifactKind = "response"
+	Summary        ArtifactKind = "summary"
+	Telemetry      ArtifactKind = "telemetry"
+	ToolInvocation ArtifactKind = "tool_invocation"
 )
 
 // Defines values for AuditTargetType.
@@ -499,18 +490,15 @@ type ArtifactKind string
 
 // ArtifactMeta defines model for ArtifactMeta.
 type ArtifactMeta struct {
-	CreatedAt time.Time        `json:"created_at"`
-	Id        int              `json:"id"`
-	Kind      ArtifactMetaKind `json:"kind"`
-	RunId     string           `json:"run_id"`
-	S3Key     string           `json:"s3_key"`
-	Sha256    string           `json:"sha256"`
-	SizeBytes int              `json:"size_bytes"`
-	Uploaded  bool             `json:"uploaded"`
+	CreatedAt time.Time    `json:"created_at"`
+	Id        int          `json:"id"`
+	Kind      ArtifactKind `json:"kind"`
+	RunId     string       `json:"run_id"`
+	S3Key     string       `json:"s3_key"`
+	Sha256    string       `json:"sha256"`
+	SizeBytes int          `json:"size_bytes"`
+	Uploaded  bool         `json:"uploaded"`
 }
-
-// ArtifactMetaKind defines model for ArtifactMeta.Kind.
-type ArtifactMetaKind string
 
 // AuditTargetType The action namespace — the action's first dotted segment.
 type AuditTargetType string

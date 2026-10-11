@@ -153,6 +153,8 @@ export default async function RunDetailPage(
             runID={runID}
             run={run}
             artifacts={artifacts}
+            findings={findings.findings}
+            telemetry={telemetry}
           />
         ) : null}
         {tab === "findings" ? (

@@ -114,11 +114,19 @@ export class TenantApiClient extends BoopApiClient {
     )) as ReviewFeedback;
   }
 
-  /** GET .../runs/{runID}/artifacts/{kind}/download — mint a presigned GET (5-min TTL). */
+  /** GET .../runs/{runID}/artifacts/{kind}/download — mint a presigned GET (5-min TTL). Deprecated: resolves the FIRST artifact of the kind. */
   async presignArtifactDownload(id: string, runId: string, kind: string): Promise<ArtifactDownload> {
     return (await this.dispatchJSON(
       "GET",
       `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(kind)}/download`,
+    )) as ArtifactDownload;
+  }
+
+  /** GET .../runs/{runID}/artifacts/{artifactID}/download — the id-keyed presign (BOOP-378): resolves exactly the row named. */
+  async presignArtifactDownloadByID(id: string, runId: string, artifactId: number): Promise<ArtifactDownload> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/artifacts/${artifactId}/download`,
     )) as ArtifactDownload;
   }
 

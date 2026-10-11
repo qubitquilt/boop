@@ -64,18 +64,19 @@ export function TelemetryTab({ telemetry }: { telemetry: TenantRunTelemetry }) {
             />
           }
         >
+          {/* BOOP-382: the run-totals layout. Nine cards in one
+              auto-fit grid crammed two-value stats ("in / out",
+              "prompt / completion") into card-sized boxes; the
+              headline numbers get the cards and the compound
+              values read as plain stat lines beneath. */}
           <div style={kpiGrid}>
             <KpiCard
               label="Total tokens"
               value={total.toLocaleString()}
             />
             <KpiCard
-              label="Input / output"
-              value={`${telemetry.input_tokens.toLocaleString()} / ${telemetry.output_tokens.toLocaleString()}`}
-            />
-            <KpiCard
-              label="Reasoning"
-              value={telemetry.reasoning_tokens.toLocaleString()}
+              label="Cost"
+              value={`$${telemetry.cost_usd.toFixed(4)}`}
             />
             <KpiCard
               label="Cache-hit ratio"
@@ -88,19 +89,44 @@ export function TelemetryTab({ telemetry }: { telemetry: TenantRunTelemetry }) {
                     : "default"
               }
             />
-            <KpiCard
-              label="Cost"
-              value={`$${telemetry.cost_usd.toFixed(4)}`}
-            />
-            <KpiCard
-              label="Prompt vs completion"
-              value={`$${telemetry.cost_prompt_usd.toFixed(4)} / $${telemetry.cost_completion_usd.toFixed(4)}`}
-            />
-            <KpiCard
-              label="BYOK key"
-              value={telemetry.is_byok ? "tenant key" : "platform key"}
-            />
             <KpiCard label="Steps" value={String(telemetry.step_count)} />
+          </div>
+          <div
+            style={{
+              display: "flex",
+              gap: "var(--boop-spacing-lg)",
+              flexWrap: "wrap",
+              marginTop: "var(--boop-spacing-md)",
+              color: "var(--boop-fg-muted)",
+              fontSize: "var(--boop-font-size-2xs)",
+            }}
+          >
+            <span>
+              Input / output:{" "}
+              <span style={{ color: "var(--boop-fg)" }}>
+                {telemetry.input_tokens.toLocaleString()} /{" "}
+                {telemetry.output_tokens.toLocaleString()}
+              </span>
+            </span>
+            <span>
+              Reasoning:{" "}
+              <span style={{ color: "var(--boop-fg)" }}>
+                {telemetry.reasoning_tokens.toLocaleString()}
+              </span>
+            </span>
+            <span>
+              Prompt vs completion:{" "}
+              <span style={{ color: "var(--boop-fg)" }}>
+                ${telemetry.cost_prompt_usd.toFixed(4)} / $
+                {telemetry.cost_completion_usd.toFixed(4)}
+              </span>
+            </span>
+            <span>
+              Key:{" "}
+              <span style={{ color: "var(--boop-fg)" }}>
+                {telemetry.is_byok ? "tenant" : "platform"}
+              </span>
+            </span>
           </div>
           {telemetry.cost_usd > 0 ? (
             <div style={{ marginTop: "var(--boop-spacing-md)" }}>
