@@ -298,16 +298,18 @@ later tickets depend on earlier ones.
   [runner.md](../runner.md#decisions-api-jev) for the wire shapes,
   the two `noul`-has-no-confidence gotchas, the breaker, and the
   threshold table.
-- **Open (out-of-stack):** BOOP-363 → 367. Signup gate wave,
-  from a review of the BOOP-BETA-1 allowlist. Two findings
-  come out of that review and both ship first: a rejected
+- **Implemented, awaiting review (out-of-stack):** BOOP-363 →
+  367, the signup gate wave, on `brave-toucan` (363 `e4f5d20`,
+  364 `2dd3a1b`, 365 `b1d1dcb`, 366 `3d4357b`, 367 `2ce67f5`).
+  From a review of the BOOP-BETA-1 allowlist. Two findings
+  came out of that review and both shipped first: a rejected
   install produced **no tenant row**, which silently removed
   the daily cap and ran the Job on the platform OpenRouter key
-  (363), and `KeepLegacyWebhookSecret` gates nothing — it is
+  (363), and `KeepLegacyWebhookSecret` gated nothing — it was
   read by a log line and nothing else, while the fallback it
-  documents is live in production (363). 364 makes `paused`
+  documents was live in production (363). 364 makes `paused`
   writable only through `PauseTenant`, because
-  `UpsertTenant`'s conflict clause rewrites it unguarded on
+  `UpsertTenant`'s conflict clause rewrote it unguarded on
   every `installation.updated`. 365 then drops the allowlist
   entirely: installs provision a real tenant, deactivated,
   with PVCs deferred to `resume`. 366 and 367 are the two
@@ -385,11 +387,11 @@ Out-of-stack and landable as its own chain — the signup-gate
 wave (see "Signup gate wave" below for the design note):
 
 ```
-BOOP-363      receiver: refuse reviews for an unresolved tenant (security; independent)
-BOOP-364      store: stop UpsertTenant from moving paused (363-independent; gates 365)
-BOOP-365      receiver: signup provisions a deactivated tenant (needs 363 + 364)
-BOOP-366      web-tenant: signup copy for the deactivated flow (needs 365)
-BOOP-367      web-site: trim the marketing page to a landing page (independent)
+BOOP-363★     receiver: refuse reviews for an unresolved tenant (security; independent)
+BOOP-364★     store: stop UpsertTenant from moving paused (363-independent; gates 365)
+BOOP-365★     receiver: signup provisions a deactivated tenant (needs 363 + 364)
+BOOP-366★     web-tenant: signup copy for the deactivated flow (needs 365)
+BOOP-367★     web-site: trim the marketing page to a landing page (independent)
 ```
 
 ## Future work
