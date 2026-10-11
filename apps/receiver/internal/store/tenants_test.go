@@ -135,6 +135,8 @@ func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
 	second.DisplayName = "Acme Corp"
 	second.Plan = PlanTeam
 	second.DailyReviewLimit = 200
+	// BOOP-364: even an explicit Paused: true must not move the
+	// column on conflict — PauseTenant is paused's only writer.
 	second.Paused = true
 	got, err := s.UpsertTenant(ctx, second)
 	if err != nil {
@@ -155,8 +157,8 @@ func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
 	if got.DailyReviewLimit != 200 {
 		t.Errorf("daily = %d, want 200", got.DailyReviewLimit)
 	}
-	if !got.Paused {
-		t.Errorf("paused = false, want true")
+	if got.Paused {
+		t.Errorf("paused = true after an upsert that set it, want untouched (BOOP-364: PauseTenant is the only writer)")
 	}
 	if !got.UpdatedAt.After(firstCreated.UpdatedAt) {
 		t.Errorf("updated_at did not advance: %v -> %v", firstCreated.UpdatedAt, got.UpdatedAt)
@@ -275,6 +277,66 @@ func TestPauseTenant_MissingIsNoop(t *testing.T) {
 	s := newTestStore(t)
 	if err := s.PauseTenant(context.Background(), "missing", true); err != nil {
 		t.Errorf("missing id returned err: %v", err)
+	}
+}
+
+// BOOP-364: paused is writable only through PauseTenant. An
+// installation webhook re-upserts the row on every
+// installation.updated (GitHub delivers one whenever someone
+// re-visits the App's install screen), and onboarding never
+// sets the field — an unguarded `paused = excluded.paused`
+// rewrote every operator pause to active, silently, with no
+// audit row.
+func TestUpsertTenant_DoesNotMovePaused(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	// A paused tenant stays paused when an installation
+	// webhook re-upserts the row (the onboarding literal
+	// carries Paused unset — the Go zero value).
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if err := s.PauseTenant(ctx, "acme", true); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+		t.Fatalf("installation.updated re-upsert: %v", err)
+	}
+	got, err := s.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get after updated: %v", err)
+	}
+	if !got.Paused {
+		t.Errorf("paused = false after installation.updated re-upsert, want still paused")
+	}
+
+	// ...and a genuine re-install (installation.created) does
+	// not reactivate it either.
+	if _, err := s.UpsertTenant(ctx, sampleTenant("acme", "Acme", PlanSolo)); err != nil {
+		t.Fatalf("installation.created re-upsert: %v", err)
+	}
+	got, err = s.GetTenant(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get after created: %v", err)
+	}
+	if !got.Paused {
+		t.Errorf("paused = false after installation.created re-upsert, want still paused")
+	}
+
+	// The INSERT path keeps its explicit value: a brand-new
+	// row created with Paused: true lands paused.
+	in := sampleTenant("globex", "Globex", PlanSolo)
+	in.Paused = true
+	if _, err := s.UpsertTenant(ctx, in); err != nil {
+		t.Fatalf("insert paused: %v", err)
+	}
+	got, err = s.GetTenant(ctx, "globex")
+	if err != nil {
+		t.Fatalf("get inserted: %v", err)
+	}
+	if !got.Paused {
+		t.Errorf("paused = false on insert with Paused: true, want paused")
 	}
 }
 
