@@ -17,8 +17,7 @@ export function Hero() {
             where Boop leaves off.
           </p>
           <div className="hero-ctas">
-            <Link href={signupUrl()} className="btn btn-dark">Get Boop</Link>
-            <Link href="#artifact" className="btn btn-white">Read a sample review ↓</Link>
+            <Link href={signupUrl} className="btn btn-dark">Get Boop</Link>
           </div>
         </div>
         <div className="hero-mascot">
