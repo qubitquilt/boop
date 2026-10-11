@@ -1,23 +1,30 @@
-"use client";
+import { Surface, SurfaceHeaderTitle } from "@boop/ui";
+import type { components } from "@boop/api-client/admin";
+import { adminSystemHealth } from "@boop/api-client/admin";
+import { adminApi } from "../../../lib/admin-api";
+import { AdminApiProvider } from "../../../lib/admin-api-client";
+import { SeriesExplorer } from "../series-explorer";
+import { FailureClassTable } from "../../system/failure-class-table";
 
-import { Surface, SurfaceHeaderTitle, TimeRangePicker } from "@boop/ui";
-import { useState } from "react";
+// BOOP-392: the /metrics/errors deep dive — the same series
+// endpoint with the errors overlay sliced, plus the
+// failure-class breakdown from BOOP-391. The health endpoint's
+// split is a fixed 30-day window, so the table is captioned
+// accordingly even when the chart shows a custom range.
 
-// BOOP-287b: the /metrics/errors deep dive. Same chart as
-// the series page with the errors field sliced.
+export const dynamic = "force-dynamic";
 
-export default function ErrorsPage() {
-  const [range, setRange] = useState(() => ({
-    from: new Date(Date.now() - 30 * 86400_000).toISOString(),
-    to: new Date().toISOString(),
-  }));
+export default async function ErrorsPage() {
+  let failureClasses: components["schemas"]["SystemHealthFailureClass"][] = [];
+  try {
+    const api = await adminApi();
+    const health = await adminSystemHealth(api);
+    failureClasses = health.performance.failure_classes;
+  } catch {
+    // The chart is the page's job; the table degrades to empty.
+  }
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1280,
-      }}
-    >
+    <div style={{ padding: "var(--boop-gutter)", maxWidth: 1280, display: "flex", flexDirection: "column", gap: "var(--boop-spacing-xl)" }}>
       <Surface
         header={
           <SurfaceHeaderTitle
@@ -25,20 +32,20 @@ export default function ErrorsPage() {
             subtitle="Error overlay over the runs series"
           />
         }
-        actions={
-          <TimeRangePicker value={range} onChange={setRange} />
+      >
+        <AdminApiProvider>
+          <SeriesExplorer overlayErrors />
+        </AdminApiProvider>
+      </Surface>
+      <Surface
+        header={
+          <SurfaceHeaderTitle
+            title="Failure classes (30d)"
+            subtitle="How failed runs were classified by the reconciler"
+          />
         }
       >
-        <p
-          style={{
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
-        >
-          Error overlay wires up in BOOP-287b D5. The picker is wired
-          up; the chart + data fetch follow.
-        </p>
+        <FailureClassTable rows={failureClasses} />
       </Surface>
     </div>
   );

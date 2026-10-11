@@ -30,7 +30,7 @@ func newBOOP344Handler(t *testing.T) *Handler {
 		Data:       map[string]string{"JOB_IMAGE": "img@sha256:test"},
 	}
 	return &Handler{
-		cfg:    Config{TargetNamespace: "dev-tools", RunnerToken: "t", JobTokenSecret: "s"},
+		cfg:    Config{TargetNamespace: "dev-tools", JobTokenSecret: "s"},
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		store:  s,
 		kube:   fake.NewSimpleClientset(cm),

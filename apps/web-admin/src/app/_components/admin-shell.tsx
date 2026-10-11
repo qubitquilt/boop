@@ -13,6 +13,8 @@ import type { MouseEvent, ReactNode } from "react";
 
 const PRIMARY = [
   { key: "tenants", label: "Tenants", href: "/tenants" },
+  { key: "runs", label: "Runs", href: "/runs" },
+  { key: "system", label: "System", href: "/system" },
   { key: "metrics", label: "Metrics", href: "/metrics" },
   { key: "audit", label: "Audit", href: "/audit" },
   { key: "billing", label: "Billing", href: "/billing" },
@@ -37,6 +39,8 @@ const SECTIONS: SectionDef[] = [
 function activeKeyFor(path: string): string {
   if (path === "/" || path === "") return "tenants";
   if (path.startsWith("/tenants")) return "tenants";
+  if (path.startsWith("/runs")) return "runs";
+  if (path.startsWith("/system")) return "system";
   if (path.startsWith("/metrics")) return "metrics";
   if (path.startsWith("/audit")) return "audit";
   if (path.startsWith("/billing")) return "billing";
@@ -48,12 +52,28 @@ function activeKeyFor(path: string): string {
   return "tenants";
 }
 
-function NavIcon({ name }: { name: "tenants" | "metrics" | "audit" | "billing" | "settings" | "feature-flags" | "secret-rotation" | "persona-preview" | "retrospectives" }): ReactNode {
+function NavIcon({ name }: { name: "tenants" | "runs" | "system" | "metrics" | "audit" | "billing" | "settings" | "feature-flags" | "secret-rotation" | "persona-preview" | "retrospectives" }): ReactNode {
   switch (name) {
     case "tenants":
       return (
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
           <path d="M3 7h18M3 12h18M3 17h18" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "runs":
+      // A stack of run rows — the runs list is the
+      // platform's per-run activity feed.
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M4 6h16M4 12h10M4 18h16" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "system":
+      // A heart-rate pulse: the system page is the platform's
+      // health at a glance.
+      return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M3 12h4l2-6 4 12 2-6h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case "metrics":
@@ -133,7 +153,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
     key: p.key,
     label: p.label,
     href: p.href,
-    icon: <NavIcon name={p.key as "tenants" | "metrics" | "audit" | "billing"} />,
+    icon: <NavIcon name={p.key as "tenants" | "runs" | "system" | "metrics" | "audit" | "billing"} />,
     onClick: navigate(p.href),
   }));
   const sections = SECTIONS.map((s) => ({

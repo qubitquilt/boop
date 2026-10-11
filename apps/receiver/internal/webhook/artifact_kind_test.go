@@ -7,6 +7,10 @@ package webhook
 // `telemetry` label would be indistinguishable from real
 // telemetry in the dashboard's artifact list (BOOP-281d).
 //
+// BOOP-387: the persisted run log lands as kind `logs` —
+// the whitelist covers it on the presign / index / tenant
+// download paths alike (one map, one validateArtifactKind).
+//
 // Pinned at the validation level: the whitelist covers both
 // presign and index endpoints.
 
@@ -15,6 +19,9 @@ import "testing"
 func TestArtifactKind_IndexAccepted(t *testing.T) {
 	if err := validateArtifactKind("index"); err != nil {
 		t.Fatalf("kind \"index\": %v", err)
+	}
+	if err := validateArtifactKind("logs"); err != nil {
+		t.Fatalf("kind \"logs\" (BOOP-387): %v", err)
 	}
 	for _, k := range []string{"prompt", "response", "diff", "tool_invocation", "telemetry"} {
 		if err := validateArtifactKind(k); err != nil {

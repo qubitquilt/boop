@@ -37,7 +37,6 @@ func newTestHandlerWithStoreAndKube(t *testing.T) *Handler {
 	return &Handler{
 		cfg: Config{
 			TargetNamespace:      "dev-tools",
-			RunnerToken:          "test-runner-token",
 			JobTokenSecret:       "test-job-token-secret",
 			OpenRouterSDKDefault: "1",
 			OpenRouterModel:      "test-model",
@@ -263,36 +262,28 @@ func TestRerun_RejectsEmptyConfirm(t *testing.T) {
 	seedTestRun(t, h, store.StatusFailed)
 
 	rr := httptest.NewRecorder()
-	// QUB-127: auth is checked before body validation.
-	// A request with no token gets 401, not 400. The
-	// existing test was written before the auth gate
-	// landed; the new behavior is what we want — an
-	// attacker probing the public surface sees a stable
-	// 401 regardless of payload shape, not a 400 that
-	// confirms the path is reachable.
+	// BOOP-395: the RUNNER_TOKEN gate is gone — the auth is
+	// the middleware composition in main.go, and the handler
+	// sees only authenticated requests. A malformed body is
+	// a 400 at the handler.
 	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"x"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
-	h.Rerun(rr, req)
-	if rr.Code != 401 {
-		t.Errorf("status = %d, want 401 (no token)", rr.Code)
+	h.AdminRerun(rr, req)
+	if rr.Code != 400 {
+		t.Errorf("status = %d, want 400 (confirm required)", rr.Code)
 	}
 }
 
-// QUB-127: with a valid token, the body-validation path
-// returns 400 for missing confirm. This is the original
-// CSRF defense the empty-confirm test was supposed to
-// pin; auth now gates it.
-func TestRerun_RejectsEmptyConfirm_WithToken(t *testing.T) {
+func TestAdminRerun_RejectsEmptyConfirm(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	seedTestRun(t, h, store.StatusFailed)
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"x"}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-BOOP-Runner-Token", "test-runner-token")
 	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
-	h.Rerun(rr, req)
+	h.AdminRerun(rr, req)
 	if rr.Code != 400 {
 		t.Errorf("status = %d, want 400 (confirm required)", rr.Code)
 	}
@@ -360,55 +351,26 @@ func jsonDecode(rr *httptest.ResponseRecorder, v any) error {
 	return json.Unmarshal(rr.Body.Bytes(), v)
 }
 
-// QUB-127: the rerun handler must check X-BOOP-Runner-Token
-// before any work. A POST without the token returns 401
-// without touching the K8s client or the store. The QUB-115
-// public surface would otherwise accept unauthenticated
-// requeues and mint Jobs with the runner image's secrets.
-func TestRerun_RejectsMissingToken(t *testing.T) {
-	h := newTestHandlerWithStoreAndKube(t)
-	seedTestRun(t, h, store.StatusFailed)
+// BOOP-395 removed the token gate tests: the legacy
+// X-BOOP-Runner-Token authenticates nothing anymore (the
+// env read is deleted), and the middleware composition is
+// pinned by the admin-API fixture tests. The 400 paths are
+// covered by TestRerun_RejectsEmptyConfirm above; the happy
+// path below covers the write itself.
 
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"x","confirm":true}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
-	h.Rerun(rr, req)
-	if rr.Code != 401 {
-		t.Errorf("status = %d, want 401 (no token)", rr.Code)
-	}
-}
-
-func TestRerun_RejectsWrongToken(t *testing.T) {
-	h := newTestHandlerWithStoreAndKube(t)
-	seedTestRun(t, h, store.StatusFailed)
-
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"x","confirm":true}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-BOOP-Runner-Token", "wrong")
-	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
-	h.Rerun(rr, req)
-	if rr.Code != 401 {
-		t.Errorf("status = %d, want 401 (wrong token)", rr.Code)
-	}
-}
-
-// QUB-127 happy path: with the right token + confirm + reason,
-// the rerun returns 202. Mirrors the production CLI path.
-// EH-009: pins the response shape so a future
-// refactor cannot quietly add a `note` field or rename
-// the existing keys.
-func TestRerun_HappyPath(t *testing.T) {
+// Happy path (BOOP-395 shape): confirm + reason through
+// AdminRerun returns 202. EH-009: pins the response shape so
+// a future refactor cannot quietly add a `note` field or
+// rename the existing keys.
+func TestAdminRerun_HappyPath(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	seedTestRun(t, h, store.StatusFailed)
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"exception dock requeue","confirm":true}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-BOOP-Runner-Token", "test-runner-token")
 	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
-	h.Rerun(rr, req)
+	h.AdminRerun(rr, req)
 	if rr.Code != 202 {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
@@ -439,24 +401,22 @@ func TestRerun_HappyPath(t *testing.T) {
 	}
 }
 
-// EH-006: every successful API Rerun must append an
-// audit row tagged with the runner-derived actor. The
-// dashboard's serveRerun (form path) and this handler
-// (API path) write the same action type so a
-// compliance review can see "who re-ran this?" across
-// both entry points. Without the API-side write, a
-// runner-initiated rerun is invisible in
-// audit_events.
-func TestRerun_WritesAuditEvent(t *testing.T) {
+// EH-006: every successful rerun must append an audit
+// row. BOOP-395: the actor is the session sub via
+// sessionActor (a bare test request has no claims, so
+// "github:unknown" is the honest fallback — the composed
+// middleware always carries claims in production). The
+// action type stays the same so historical audit rows
+// keep their shape.
+func TestAdminRerun_WritesAuditEvent(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	seedTestRun(t, h, store.StatusFailed)
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"api rerun","confirm":true}`))
+	req := httptest.NewRequest("POST", "/api/runs/boop-a-b-1-aaaaaaa/rerun", strings.NewReader(`{"reason":"admin rerun","confirm":true}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-BOOP-Runner-Token", "test-runner-token")
 	req.SetPathValue("id", "boop-a-b-1-aaaaaaa")
-	h.Rerun(rr, req)
+	h.AdminRerun(rr, req)
 	if rr.Code != 202 {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
@@ -470,11 +430,11 @@ func TestRerun_WritesAuditEvent(t *testing.T) {
 	if events[0].Action != "rerun.create" {
 		t.Errorf("action = %q, want rerun.create", events[0].Action)
 	}
-	if !strings.HasPrefix(events[0].Actor, "runner:") {
-		t.Errorf("actor = %q, want runner: prefix", events[0].Actor)
+	if !strings.HasPrefix(events[0].Actor, "github:") {
+		t.Errorf("actor = %q, want the github: sub shape (BOOP-395)", events[0].Actor)
 	}
-	if !strings.Contains(events[0].Details, `"source":"api"`) {
-		t.Errorf("details = %q, want to contain source=api", events[0].Details)
+	if !strings.Contains(events[0].Details, `"source":"admin"`) {
+		t.Errorf("details = %q, want to contain source=admin", events[0].Details)
 	}
 }
 

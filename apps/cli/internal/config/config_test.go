@@ -15,7 +15,6 @@ func withTempHome(t *testing.T) string {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("BOOP_API_URL", "")
-	t.Setenv("BOOP_RUNNER_TOKEN", "")
 	t.Setenv("BOOP_DASHBOARD_TOKEN", "")
 	p, _ := defaultFile()
 	return p
@@ -53,7 +52,7 @@ func TestLoadEnvOverridesFileValue(t *testing.T) {
 	path := withTempHome(t)
 	t.Setenv("BOOP_API_URL", "https://from-env.example.com")
 	// Write a file with a different URL; env should win.
-	if err := Write(FileConfig{APIURL: "https://from-file.example.com", RunnerToken: "secret"}); err != nil {
+	if err := Write(FileConfig{APIURL: "https://from-file.example.com", TenantID: "acme"}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	cfg, err := Load()
@@ -63,8 +62,8 @@ func TestLoadEnvOverridesFileValue(t *testing.T) {
 	if cfg.APIURL != "https://from-env.example.com" {
 		t.Errorf("APIURL = %q, want https://from-env.example.com (env should win)", cfg.APIURL)
 	}
-	if cfg.RunnerToken != "secret" {
-		t.Errorf("RunnerToken = %q, want secret", cfg.RunnerToken)
+	if cfg.TenantID != "acme" {
+		t.Errorf("TenantID = %q, want acme", cfg.TenantID)
 	}
 	_ = path
 }
@@ -72,7 +71,7 @@ func TestLoadEnvOverridesFileValue(t *testing.T) {
 func TestLoadIgnoresEmptyEnv(t *testing.T) {
 	path := withTempHome(t)
 	// Write a populated file.
-	if err := Write(FileConfig{APIURL: "https://from-file.example.com", RunnerToken: "secret"}); err != nil {
+	if err := Write(FileConfig{APIURL: "https://from-file.example.com", TenantID: "acme"}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 	// Now set an empty env var — it should NOT blank the file value.
@@ -84,8 +83,8 @@ func TestLoadIgnoresEmptyEnv(t *testing.T) {
 	if cfg.APIURL != "https://from-file.example.com" {
 		t.Errorf("APIURL = %q, want https://from-file.example.com (empty env should be a no-op)", cfg.APIURL)
 	}
-	if cfg.RunnerToken != "secret" {
-		t.Errorf("RunnerToken = %q, want secret", cfg.RunnerToken)
+	if cfg.TenantID != "acme" {
+		t.Errorf("TenantID = %q, want acme", cfg.TenantID)
 	}
 	_ = path
 }
@@ -107,7 +106,7 @@ func TestLoadRejectsMalformedJSON(t *testing.T) {
 
 func TestWriteRoundTrip(t *testing.T) {
 	path := withTempHome(t)
-	in := FileConfig{APIURL: "https://roundtrip.example.com", RunnerToken: "tok123"}
+	in := FileConfig{APIURL: "https://roundtrip.example.com", TenantID: "acme"}
 	if err := Write(in); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
@@ -125,8 +124,8 @@ func TestWriteRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.RunnerToken != in.RunnerToken {
-		t.Errorf("RunnerToken = %q, want %q", got.RunnerToken, in.RunnerToken)
+	if got.TenantID != in.TenantID {
+		t.Errorf("TenantID = %q, want %q", got.TenantID, in.TenantID)
 	}
 	// APIURL written empty (since the file only had what we passed);
 	// Load should fall back to the default.

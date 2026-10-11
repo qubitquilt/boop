@@ -16,7 +16,7 @@ test.describe("admin gate", () => {
   test.use({ baseURL: SURFACES.admin });
 
   test("gated routes bounce to login without a session", async ({ page }) => {
-    for (const path of ["/tenants", "/metrics", "/audit", "/billing", "/settings"]) {
+    for (const path of ["/tenants", "/runs", "/metrics", "/audit", "/billing", "/settings"]) {
       await page.goto(path, { waitUntil: "load" });
       // The middleware percent-encodes the return path, so compare
       // the decoded value rather than the raw query string.
@@ -50,6 +50,7 @@ test.describe("admin navigation", () => {
 
   const NAV = [
     { key: "tenants", label: "Tenants", path: "/tenants" },
+    { key: "runs", label: "Runs", path: "/runs" },
     { key: "metrics", label: "Metrics", path: "/metrics" },
     { key: "audit", label: "Audit", path: "/audit" },
     { key: "billing", label: "Billing", path: "/billing" },
@@ -87,7 +88,7 @@ test.describe("admin navigation", () => {
 test.describe("admin pages render with fixture data", () => {
   test.use({ baseURL: SURFACES.admin });
 
-  for (const path of ["/", "/tenants", "/metrics", "/audit", "/billing", "/settings"]) {
+  for (const path of ["/", "/tenants", "/runs", "/metrics", "/audit", "/billing", "/settings"]) {
     test(`${path} renders without a console error`, async ({
       page,
       admin,
@@ -102,6 +103,236 @@ test.describe("admin pages render with fixture data", () => {
       expect(errors, errors.join("\n")).toHaveLength(0);
     });
   }
+});
+
+test.describe("admin runs surface (BOOP-384)", () => {
+  test.use({ baseURL: SURFACES.admin });
+
+  test("the global list renders rows from two tenants plus a legacy run", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/runs");
+
+    await expect(page.getByTestId("runs-filters")).toBeVisible();
+    await expect(page.getByText("qubitquilt/boop#357")).toBeVisible();
+    await expect(page.getByText("higharc/product#23929")).toBeVisible();
+    // The legacy run (no tenant_id) renders as "legacy", not a link.
+    await expect(page.getByText("legacy")).toBeVisible();
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("the status filter narrows server-side through the URL", async ({
+    page,
+    admin,
+  }) => {
+    await admin.open("/runs?status=failed");
+    await expect(page.getByText("higharc/product#23929")).toBeVisible();
+    await expect(page.getByText("qubitquilt/boop#357")).toHaveCount(0);
+  });
+
+  test("row click opens run detail with the stage waterfall", async ({
+    page,
+    admin,
+  }) => {
+    await admin.open("/runs");
+    const row = page.getByRole("row", { name: /#357/ });
+    // Click a plain cell — the PR and tenant cells are links.
+    // Hydration race: the row's onClick is a client handler; the
+    // expect re-clicks until the navigation lands.
+    await expect(async () => {
+      await row.locator("td").nth(3).click();
+      await expect(page).toHaveURL(/\/runs\/run-staged-1$/);
+    }).toPass({ timeout: 15_000 });
+    await expect(page.getByTestId("stage-bar-clone")).toBeVisible();
+    await expect(page.getByTestId("stage-bar-deep")).toBeVisible();
+    await expect(page.getByText("Per-skill spend")).toBeVisible();
+  });
+
+  test("the legacy run detail degrades to empty sections", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/runs/run-legacy-1");
+    await expect(
+      page.getByText("No stage rows recorded for this run."),
+    ).toBeVisible();
+    await expect(
+      page.getByText("No artifacts recorded for this run."),
+    ).toBeVisible();
+    await expect(page.getByTestId("stale-heartbeat")).toHaveCount(0);
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+});
+
+test.describe("admin log viewer + live tail (BOOP-390)", () => {
+  test.use({ baseURL: SURFACES.admin });
+
+  test("a terminal run renders parsed artifact lines with filters", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/runs/run-staged-1");
+    const logBox = page.getByTestId("log-lines");
+    await expect(logBox).toBeVisible();
+    await expect(logBox).toContainText("minted installation token");
+    await expect(logBox).toContainText("expert deep failed");
+    // Non-JSON lines render verbatim in the distinct style.
+    await expect(logBox).toContainText("panic: goroutine stack overflow");
+    // The stage filter narrows to the matching rows.
+    await page.getByTestId("log-stage-filter").selectOption("auth");
+    await expect(logBox).toContainText("minted installation token");
+    await expect(logBox).not.toContainText("expert deep failed");
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("a running run streams live and flips to the artifact after end", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/runs/run-live-1");
+    // The stream's `end` event flips to the artifact path
+    // without a manual reload; the poll-fallback mode would
+    // mean the SSE path failed.
+    await expect(
+      page.getByTestId("log-lines").getByText("artifact log line after end"),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("log-fallback")).toHaveCount(0);
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("a stale heartbeat renders the stalled badge linking to /system", async ({
+    page,
+    admin,
+  }) => {
+    await admin.open("/runs/run-fallback-1");
+    await expect(page.getByTestId("stale-heartbeat")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("stale-heartbeat")).toHaveAttribute("href", "/system");
+  });
+
+  test("a broken SSE stream falls back to run-detail polling", async ({
+    page,
+    admin,
+  }) => {
+    // The 500 the mock serves on the stream endpoint surfaces
+    // as a console error (the browser logs the failed fetch);
+    // the assert is the fallback UI, not console silence.
+    await admin.open("/runs/run-fallback-1");
+    await expect(page.getByTestId("log-fallback")).toBeVisible({ timeout: 15_000 });
+  });
+});
+
+test.describe("admin operator controls (BOOP-393/394) + system page (BOOP-392)", () => {
+  test.use({ baseURL: SURFACES.admin });
+
+  test("a terminal run shows the rerun control with the confirm + reason flow", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/runs/run-staged-1");
+    // Hydration race: the SSR HTML has the button before React
+    // attaches onClick, so the first click can be a no-op. The
+    // expect() below auto-retries the click until the confirm
+    // stage renders — that IS the hydration signal.
+    await expect(async () => {
+      if (await page.getByTestId("rerun-confirm").count() === 0) {
+        await page.getByRole("button", { name: "Re-run" }).click();
+      }
+      await expect(page.getByTestId("rerun-confirm")).toBeVisible();
+    }).toPass({ timeout: 15_000 });
+    await expect(page.getByTestId("rerun-confirm")).toBeDisabled();
+    await page.locator("#run-reason-input").fill("fixture requeue");
+    await expect(page.getByTestId("rerun-confirm")).toBeEnabled();
+    await page.getByTestId("rerun-confirm").click();
+    await expect(page.getByText(/Re-run minted: run-staged-1-r\d+/)).toBeVisible();
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("a running run shows the cancel control and records the cancel", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/runs/run-fallback-1");
+    // Same hydration race as the rerun flow above.
+    await expect(async () => {
+      if (await page.getByTestId("cancel-confirm").count() === 0) {
+        await page.getByRole("button", { name: "Cancel run" }).click();
+      }
+      await expect(page.getByTestId("cancel-confirm")).toBeVisible();
+    }).toPass({ timeout: 15_000 });
+    await expect(page.getByTestId("cancel-confirm")).toBeDisabled();
+    await page.locator("#run-reason-input").fill("runaway repo");
+    await page.getByTestId("cancel-confirm").click();
+    await expect(
+      page.getByText("Cancel recorded — the run transitions on the reconciler's next tick."),
+    ).toBeVisible();
+    // The run-fallback fixture's SSE stream 500s by design (the
+    // fallback trigger), which the browser logs as a console
+    // error; the assert here is the fallback UI + the cancel
+    // write, not console silence.
+  });
+
+  test("/system renders all five sections against the fixture", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/system");
+    // The stuck panel's heading is unique via its subtitle.
+    await expect(
+      page.getByText("Running with no heartbeat past the reconciler's 1h orphan grace"),
+    ).toBeVisible();
+    // The stuck rows link through to run detail.
+    await expect(page.getByRole("link", { name: "boop-acme-stuck-1-aaaaaaa" })).toBeVisible();
+    await expect(page.getByText("Performance")).toBeVisible();
+    await expect(page.getByText("Analysis conditions (30d)")).toBeVisible();
+    await expect(page.getByText("Fleet (24h)")).toBeVisible();
+    // Percentiles render, not "insufficient data" (12 samples).
+    // The p50/p95 row reads "6.5s / 11.5s" — assert the numbers
+    // individually; Playwright's text matching over the row is
+    // whitespace-sensitive.
+    await expect(page.getByText("6.5s").first()).toBeVisible();
+    await expect(page.getByText("11.4s").first()).toBeVisible();
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("/metrics/series renders the explorer's chart", async ({ page, admin }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/metrics/series");
+    // The orphaned SeriesExplorer is finally mounted: the picker
+    // + the chart canvas render.
+    await expect(page.getByText(/buckets ·/)).toBeVisible({ timeout: 15_000 });
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("/metrics/errors renders the overlay + failure classes", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/metrics/errors");
+    await expect(page.getByText("json_parse_fail")).toBeVisible({ timeout: 15_000 });
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
+
+  test("the home page shows real numbers instead of dashes", async ({
+    page,
+    admin,
+  }) => {
+    const errors = collectPageErrors(page);
+    await admin.open("/");
+    // The runs-today card links to /runs and carries the
+    // fixture's KPI value.
+    await expect(page.getByText("Runs today")).toBeVisible();
+    await expect(page.getByText("lands in")).toHaveCount(0);
+    expect(errors, errors.join("\n")).toHaveLength(0);
+  });
 });
 
 test.describe("admin responsive", () => {

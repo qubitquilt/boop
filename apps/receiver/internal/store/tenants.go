@@ -706,6 +706,12 @@ func (s *Store) CountTenantReviewsToday(ctx context.Context, tenantID string, mi
 		SELECT COUNT(*) FROM runs
 		WHERE tenant_id = $1
 		  AND created_at >= $2
+		  -- BOOP-394 (maintainer decision): a canceled run does
+		  -- not count against the daily cap — a tenant who
+		  -- cancels a runaway should not pay for it twice.
+		  -- The row still exists (it was created at submit);
+		  -- the exclusion frees the slot at cancel time.
+		  AND status != 'canceled'
 	`, tenantID, midnightUTC.UTC().Format(time.RFC3339Nano)).Scan(&count); err != nil {
 		return 0, fmt.Errorf("store: count tenant reviews today: %w", err)
 	}

@@ -1,0 +1,128 @@
+// run-stats tests (BOOP-386): the collection execs parse real
+// command output shapes, the wire body maps the collected draft
+// field-by-field, and a codegraph-disabled run reports
+// codegraph_initialized:false with NULL graph fields — not zeros.
+// The body validates against the mirrored zod schema, which pins
+// the runner's side of the BOOP-385 struct.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  collectRepoShape,
+  collectDiffShape,
+  buildRunStatsBody,
+  runStatsWireSchema,
+  type RunStatsDraft,
+} from "./run-stats.ts";
+import type { ExecFileLike } from "../types.ts";
+
+function execScript(script: Record<string, string>): ExecFileLike {
+  return (async (cmd: string, args: string[]) => {
+    const key = `${cmd} ${args.join(" ")}`;
+    const out = script[key];
+    if (out === undefined) {
+      return { stdout: "", stderr: "not mocked", exitCode: 1 };
+    }
+    return { stdout: out, stderr: "", exitCode: 0 };
+  }) as ExecFileLike;
+}
+
+test("collectRepoShape parses ls-files line count and du -sk kilobytes", async () => {
+  const execFile = execScript({
+    "git ls-files": "src/a.ts\nsrc/b.ts\nREADME.md\n",
+    "du -sk /work/repo": "12\t/work/repo\n",
+  });
+  const draft = await collectRepoShape(execFile, "/work/repo");
+  assert.equal(draft.fileCount, 3);
+  // du -sk reports kilobytes; the wire shape is bytes.
+  assert.equal(draft.repoSizeBytes, 12 * 1024);
+});
+
+test("collectRepoShape leaves fields unset when the execs fail", async () => {
+  const execFile = execScript({});
+  const draft = await collectRepoShape(execFile, "/work/repo");
+  assert.equal(draft.fileCount, undefined);
+  assert.equal(draft.repoSizeBytes, undefined);
+});
+
+test("collectDiffShape sums numstat and skips binary rows", async () => {
+  const execFile = execScript({
+    "git diff --numstat main...HEAD": [
+      "12\t3\tsrc/a.ts",
+      "0\t0\tbinary.png",
+      "-\t-\tassets/logo.png",
+      "",
+    ].join("\n"),
+  });
+  const draft = await collectDiffShape(execFile, "/work/repo", "main...HEAD");
+  assert.equal(draft.diffFiles, 3);
+  assert.equal(draft.diffInsertions, 12);
+  assert.equal(draft.diffDeletions, 3);
+});
+
+test("collectDiffShape leaves fields unset when the range fails", async () => {
+  const execFile = execScript({});
+  const draft = await collectDiffShape(execFile, "/work/repo", "main...HEAD");
+  assert.equal(draft.diffFiles, undefined);
+});
+
+test("buildRunStatsBody maps fields and omits graph counts when disabled", () => {
+  const draft: RunStatsDraft = {
+    repoSizeBytes: 12_288,
+    fileCount: 495,
+    diffFiles: 3,
+    diffInsertions: 120,
+    diffDeletions: 7,
+  };
+  const body = buildRunStatsBody(draft, null);
+  assert.deepEqual(body, {
+    codegraph_initialized: false,
+    repo_size_bytes: 12_288,
+    file_count: 495,
+    diff_files: 3,
+    diff_insertions: 120,
+    diff_deletions: 7,
+  });
+  // The disabled-graph body must parse against the wire schema
+  // with no graph fields at all — not zero-filled ones.
+  assert.ok(runStatsWireSchema.safeParse(body).success);
+});
+
+test("buildRunStatsBody maps codegraph status field-by-field", () => {
+  const body = buildRunStatsBody(
+    { fileCount: 495, codeGraphError: "codegraph sync failed; queries read the base graph" },
+    {
+      initialized: true,
+      fileCount: 495,
+      nodeCount: 8497,
+      edgeCount: 22_869,
+      dbSizeBytes: 33_030_144,
+      walSizeBytes: 2048,
+    },
+  );
+  assert.equal(body.codegraph_initialized, true);
+  assert.equal(body.codegraph_files, 495);
+  assert.equal(body.codegraph_nodes, 8497);
+  assert.equal(body.codegraph_edges, 22_869);
+  assert.equal(body.codegraph_db_bytes, 33_030_144);
+  assert.equal(body.codegraph_error, "codegraph sync failed; queries read the base graph");
+  // No index build happens in a review run, so index_ms stays unset.
+  assert.equal(body.codegraph_index_ms, undefined);
+  assert.ok(runStatsWireSchema.safeParse(body).success);
+});
+
+test("buildRunStatsBody parses against the mirrored BOOP-385 schema", () => {
+  const body = buildRunStatsBody(
+    { repoSizeBytes: 12_288, fileCount: 495 },
+    {
+      initialized: true,
+      fileCount: 495,
+      nodeCount: 8497,
+      edgeCount: 22_869,
+      dbSizeBytes: 33_030_144,
+      walSizeBytes: 0,
+    },
+  );
+  const parsed = runStatsWireSchema.parse(body);
+  assert.equal(parsed.codegraph_initialized, true);
+});

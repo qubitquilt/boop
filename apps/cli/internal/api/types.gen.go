@@ -19,6 +19,11 @@ const (
 	Model AdminModelMixResponseBucket = "model"
 )
 
+// Defines values for AdminRunLogsConflictReason.
+const (
+	RunStillRunning AdminRunLogsConflictReason = "run_still_running"
+)
+
 // Defines values for AdminTenantMembersResponseMembersRole.
 const (
 	AdminTenantMembersResponseMembersRoleAdmin  AdminTenantMembersResponseMembersRole = "admin"
@@ -36,20 +41,14 @@ const (
 
 // Defines values for ArtifactKind.
 const (
-	ArtifactKindDiff           ArtifactKind = "diff"
-	ArtifactKindPrompt         ArtifactKind = "prompt"
-	ArtifactKindResponse       ArtifactKind = "response"
-	ArtifactKindTelemetry      ArtifactKind = "telemetry"
-	ArtifactKindToolInvocation ArtifactKind = "tool_invocation"
-)
-
-// Defines values for ArtifactMetaKind.
-const (
-	ArtifactMetaKindDiff           ArtifactMetaKind = "diff"
-	ArtifactMetaKindPrompt         ArtifactMetaKind = "prompt"
-	ArtifactMetaKindResponse       ArtifactMetaKind = "response"
-	ArtifactMetaKindTelemetry      ArtifactMetaKind = "telemetry"
-	ArtifactMetaKindToolInvocation ArtifactMetaKind = "tool_invocation"
+	Diff           ArtifactKind = "diff"
+	Index          ArtifactKind = "index"
+	Logs           ArtifactKind = "logs"
+	Prompt         ArtifactKind = "prompt"
+	Response       ArtifactKind = "response"
+	Summary        ArtifactKind = "summary"
+	Telemetry      ArtifactKind = "telemetry"
+	ToolInvocation ArtifactKind = "tool_invocation"
 )
 
 // Defines values for AuditTargetType.
@@ -118,6 +117,7 @@ const (
 
 // Defines values for RunStatus.
 const (
+	RunStatusCanceled  RunStatus = "canceled"
 	RunStatusFailed    RunStatus = "failed"
 	RunStatusPending   RunStatus = "pending"
 	RunStatusRunning   RunStatus = "running"
@@ -171,9 +171,23 @@ const (
 
 // Defines values for TenantPRState.
 const (
-	Closed TenantPRState = "closed"
-	Merged TenantPRState = "merged"
-	Open   TenantPRState = "open"
+	TenantPRStateClosed TenantPRState = "closed"
+	TenantPRStateMerged TenantPRState = "merged"
+	TenantPRStateOpen   TenantPRState = "open"
+)
+
+// Defines values for TenantPRDetailPRState.
+const (
+	TenantPRDetailPRStateClosed TenantPRDetailPRState = "closed"
+	TenantPRDetailPRStateMerged TenantPRDetailPRState = "merged"
+	TenantPRDetailPRStateOpen   TenantPRDetailPRState = "open"
+)
+
+// Defines values for TenantPRFindingState.
+const (
+	NotVerifiable TenantPRFindingState = "not-verifiable"
+	Open          TenantPRFindingState = "open"
+	Resolved      TenantPRFindingState = "resolved"
 )
 
 // Defines values for TenantRepoOnboardingState.
@@ -292,16 +306,34 @@ const (
 	StartTenantLoginParamsCliN1 StartTenantLoginParamsCli = "1"
 )
 
-// AdminAdminGrantRequest defines model for AdminAdminGrantRequest.
+// AdminAdminGrantRequest Adds a managed list entry. BOOP-337: this does not grant sign-in access.
 type AdminAdminGrantRequest struct {
 	DisplayName *string `json:"display_name,omitempty"`
 	Email       *string `json:"email,omitempty"`
-	OidcSub     *string `json:"oidc_sub,omitempty"`
+
+	// OidcSub The subject key. Now holds a GitHub user id; when empty the row is keyed on the email.
+	OidcSub *string `json:"oidc_sub,omitempty"`
 }
 
-// AdminAdminsResponse defines model for AdminAdminsResponse.
+// AdminAdminsResponse The platform_admins list. BOOP-337: NOT an admission source —
+// sign-in admits owners of the qubitquilt GitHub org, and no
+// row here grants or revokes access.
 type AdminAdminsResponse struct {
 	Admins []PlatformAdmin `json:"admins"`
+}
+
+// AdminCancelRequest The confirm + reason discipline (BOOP-394). The reason is what the audit row records.
+type AdminCancelRequest struct {
+	// Confirm Must be true.
+	Confirm bool   `json:"confirm"`
+	Reason  string `json:"reason"`
+}
+
+// AdminCancelResponse defines model for AdminCancelResponse.
+type AdminCancelResponse struct {
+	Note        string `json:"note"`
+	RequestedBy string `json:"requestedBy"`
+	RunId       string `json:"run_id"`
 }
 
 // AdminFlagUpsertRequest defines model for AdminFlagUpsertRequest.
@@ -338,6 +370,236 @@ type AdminOverrideRequest struct {
 	OverrideReason string `json:"override_reason"`
 }
 
+// AdminRerunRequest The confirm + reason discipline (BOOP-393). The reason is load-bearing — the audit row records it.
+type AdminRerunRequest struct {
+	// Confirm Must be true — defense against a CSRF or a stale tab.
+	Confirm bool   `json:"confirm"`
+	Reason  string `json:"reason"`
+}
+
+// AdminRerunResponse defines model for AdminRerunResponse.
+type AdminRerunResponse struct {
+	NewRunId    string `json:"new_run_id"`
+	ParentRunId string `json:"parent_run_id"`
+	PriorRunId  string `json:"prior_run_id"`
+}
+
+// AdminRetroThemesResponse defines model for AdminRetroThemesResponse.
+type AdminRetroThemesResponse struct {
+	// PopulationClaimSupported FALSE unless the read was scoped to the `baseline` stratum. A theme rollup spans strata by construction, so an unscoped read never supports a population claim.
+	PopulationClaimSupported bool            `json:"population_claim_supported"`
+	SampledRunsByStratum     *map[string]int `json:"sampled_runs_by_stratum,omitempty"`
+	Themes                   []RetroTheme    `json:"themes"`
+}
+
+// AdminRetrospective defines model for AdminRetrospective.
+type AdminRetrospective struct {
+	EndedAt           *time.Time `json:"ended_at,omitempty"`
+	Error             *string    `json:"error,omitempty"`
+	FalsePositives    int64      `json:"false_positives"`
+	FindingsTotal     int64      `json:"findings_total"`
+	Id                string     `json:"id"`
+	Model             *string    `json:"model,omitempty"`
+	ObservationsCount int64      `json:"observations_count"`
+
+	// RetroCostUsd The RETROSPECTIVE's own cost, never the reviewed run's.
+	RetroCostUsd      float64   `json:"retro_cost_usd"`
+	RetroDurationMs   *int64    `json:"retro_duration_ms,omitempty"`
+	RetroInputTokens  int64     `json:"retro_input_tokens"`
+	RetroOutputTokens int64     `json:"retro_output_tokens"`
+	ReviewedOwner     string    `json:"reviewed_owner"`
+	ReviewedPr        int64     `json:"reviewed_pr"`
+	ReviewedRepo      string    `json:"reviewed_repo"`
+	ReviewedSha       string    `json:"reviewed_sha"`
+	RunId             string    `json:"run_id"`
+	SeverityMismatch  int64     `json:"severity_mismatch"`
+	StartedAt         time.Time `json:"started_at"`
+
+	// Status One of: pending, running, succeeded, failed, skipped.
+	Status string `json:"status"`
+
+	// Stratum The sampling stratum that picked this run. One of: baseline, negative_reaction, low_feedback, prior_still_open, run_failed. ONLY `baseline` supports a population claim.
+	Stratum       string `json:"stratum"`
+	TenantId      string `json:"tenant_id"`
+	TruePositives int64  `json:"true_positives"`
+
+	// WindowSeed The deterministic sampler seed. Not a random UUID — the sampler derives it from the window, so a sampled set is reproducible forever.
+	WindowSeed string `json:"window_seed"`
+}
+
+// AdminRetrospectiveDetail defines model for AdminRetrospectiveDetail.
+type AdminRetrospectiveDetail struct {
+	Observations             []RetroObservation `json:"observations"`
+	PopulationClaimSupported bool               `json:"population_claim_supported"`
+	Retrospective            AdminRetrospective `json:"retrospective"`
+}
+
+// AdminRetrospectivesResponse defines model for AdminRetrospectivesResponse.
+type AdminRetrospectivesResponse struct {
+	// PopulationClaimSupported TRUE only for the `baseline` stratum. The other four are over-sampled relative to their population, so a reader must not make a platform-wide claim from them. This boolean is the guard, and the console page renders population numbers only when it is true.
+	PopulationClaimSupported bool                 `json:"population_claim_supported"`
+	Retrospectives           []AdminRetrospective `json:"retrospectives"`
+
+	// SampledRunsByStratum The per-stratum denominator for the window. Without it the reader has to guess what the current quota produced, and a quota change silently reinterprets every prior number.
+	SampledRunsByStratum map[string]int `json:"sampled_runs_by_stratum"`
+
+	// WindowSeed The current sampler window, so a page is attributable to a sample.
+	WindowSeed *string `json:"window_seed,omitempty"`
+}
+
+// AdminRun One run row (the runs store table). status is
+// pending | running | succeeded | failed | canceled —
+// the values the runs table persists. A canceled run
+// (BOOP-394) does not count against the tenant's daily
+// cap and stays out of every success-rate denominator.
+type AdminRun struct {
+	BaseRef      *string    `json:"base_ref,omitempty"`
+	CommitSha    string     `json:"commit_sha"`
+	CreatedAt    time.Time  `json:"created_at"`
+	DurationMs   *int64     `json:"duration_ms,omitempty"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	Error        *string    `json:"error,omitempty"`
+	FailureClass *string    `json:"failure_class,omitempty"`
+
+	// Id The run id — the K8s Job name.
+	Id              string     `json:"id"`
+	InstallationId  int64      `json:"installation_id"`
+	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
+	Owner           string     `json:"owner"`
+	ParentRunId     *string    `json:"parent_run_id,omitempty"`
+	PrNumber        int        `json:"pr_number"`
+	Reason          *string    `json:"reason,omitempty"`
+	Repo            string     `json:"repo"`
+	ReviewNumber    int        `json:"review_number"`
+	StartedAt       time.Time  `json:"started_at"`
+	Status          RunStatus  `json:"status"`
+	SupersededById  *string    `json:"superseded_by_id,omitempty"`
+
+	// TenantId Absent on legacy pre-BOOP-210 rows.
+	TenantId  *string   `json:"tenant_id,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AdminRunLogsConflict The 409 body — the run has not finished, so there is no persisted log yet.
+type AdminRunLogsConflict struct {
+	Reason AdminRunLogsConflictReason `json:"reason"`
+}
+
+// AdminRunLogsConflictReason defines model for AdminRunLogsConflict.Reason.
+type AdminRunLogsConflictReason string
+
+// AdminRunLogsResponse The presigned GET (5-minute TTL) for the run's persisted log artifact (BOOP-387).
+type AdminRunLogsResponse struct {
+	// LogsUrl The presigned GET URL. A presign failure is a 500, so a 200 always carries one.
+	LogsUrl    string    `json:"logs_url"`
+	RecordedAt time.Time `json:"recorded_at"`
+	RunId      string    `json:"run_id"`
+	Sha256     string    `json:"sha256"`
+	SizeBytes  int64     `json:"size_bytes"`
+}
+
+// AdminRunRow One list row — the run fields plus its telemetry object when the run has one.
+type AdminRunRow struct {
+	BaseRef      *string    `json:"base_ref,omitempty"`
+	CommitSha    string     `json:"commit_sha"`
+	CreatedAt    time.Time  `json:"created_at"`
+	DurationMs   *int64     `json:"duration_ms,omitempty"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	Error        *string    `json:"error,omitempty"`
+	FailureClass *string    `json:"failure_class,omitempty"`
+
+	// Id The run id — the K8s Job name.
+	Id              string     `json:"id"`
+	InstallationId  int64      `json:"installation_id"`
+	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
+	Owner           string     `json:"owner"`
+	ParentRunId     *string    `json:"parent_run_id,omitempty"`
+	PrNumber        int        `json:"pr_number"`
+	Reason          *string    `json:"reason,omitempty"`
+	Repo            string     `json:"repo"`
+	ReviewNumber    int        `json:"review_number"`
+	StartedAt       time.Time  `json:"started_at"`
+	Status          RunStatus  `json:"status"`
+	SupersededById  *string    `json:"superseded_by_id,omitempty"`
+
+	// Telemetry The run's aggregate telemetry row (the telemetry store table), full admin slice.
+	Telemetry *AdminTelemetry `json:"telemetry,omitempty"`
+
+	// TenantId Absent on legacy pre-BOOP-210 rows.
+	TenantId  *string   `json:"tenant_id,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AdminRunWithDiagnostics The run-detail aggregation (BOOP-383). parent_run /
+// superseded_by carry the linked run rows when the
+// lineage ids are set — one hop each, never a walk.
+type AdminRunWithDiagnostics struct {
+	// Artifacts The run's artifact rows — ids, kinds, sizes, sha256. No presigned URLs here.
+	Artifacts    []Artifact `json:"artifacts"`
+	BaseRef      *string    `json:"base_ref,omitempty"`
+	CommitSha    string     `json:"commit_sha"`
+	CreatedAt    time.Time  `json:"created_at"`
+	DurationMs   *int64     `json:"duration_ms,omitempty"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	Error        *string    `json:"error,omitempty"`
+	FailureClass *string    `json:"failure_class,omitempty"`
+
+	// Id The run id — the K8s Job name.
+	Id              string     `json:"id"`
+	InstallationId  int64      `json:"installation_id"`
+	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
+
+	// LensTelemetry One row per (run, lens); ordered cost-desc.
+	LensTelemetry []LensTelemetryRow `json:"lens_telemetry"`
+	Owner         string             `json:"owner"`
+
+	// ParentRun One run row (the runs store table). status is
+	// pending | running | succeeded | failed | canceled —
+	// the values the runs table persists. A canceled run
+	// (BOOP-394) does not count against the tenant's daily
+	// cap and stays out of every success-rate denominator.
+	ParentRun    *AdminRun `json:"parent_run,omitempty"`
+	ParentRunId  *string   `json:"parent_run_id,omitempty"`
+	PrNumber     int       `json:"pr_number"`
+	Reason       *string   `json:"reason,omitempty"`
+	Repo         string    `json:"repo"`
+	ReviewNumber int       `json:"review_number"`
+
+	// Stages Receiver-stamped stage rows, ordered by started_at. meta is an opaque JSON string.
+	Stages    []RunStage `json:"stages"`
+	StartedAt time.Time  `json:"started_at"`
+
+	// Stats One run's analysis-conditions row (BOOP-385), the
+	// `stats` member of the run-detail response. Nullable
+	// figures stay absent when the runner never reported
+	// them — absence is information, never backfilled. The
+	// runner POSTs this at end-of-run (job-token gated;
+	// not part of this session surface).
+	Stats  *RunStats `json:"stats,omitempty"`
+	Status RunStatus `json:"status"`
+
+	// SupersededBy One run row (the runs store table). status is
+	// pending | running | succeeded | failed | canceled —
+	// the values the runs table persists. A canceled run
+	// (BOOP-394) does not count against the tenant's daily
+	// cap and stays out of every success-rate denominator.
+	SupersededBy   *AdminRun `json:"superseded_by,omitempty"`
+	SupersededById *string   `json:"superseded_by_id,omitempty"`
+
+	// Telemetry The run's aggregate telemetry row (the telemetry store table), full admin slice.
+	Telemetry *AdminTelemetry `json:"telemetry,omitempty"`
+
+	// TenantId Absent on legacy pre-BOOP-210 rows.
+	TenantId  *string   `json:"tenant_id,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AdminRunsResponse defines model for AdminRunsResponse.
+type AdminRunsResponse struct {
+	NextCursor *string       `json:"next_cursor,omitempty"`
+	Runs       []AdminRunRow `json:"runs"`
+}
+
 // AdminSecretRotationResponse defines model for AdminSecretRotationResponse.
 type AdminSecretRotationResponse struct {
 	Secrets []struct {
@@ -347,6 +609,47 @@ type AdminSecretRotationResponse struct {
 		Name        string     `json:"name"`
 		Source      string     `json:"source"`
 	} `json:"secrets"`
+}
+
+// AdminSystemHealthResponse The /system page's data (BOOP-391). All sections computed live; nothing persisted.
+type AdminSystemHealthResponse struct {
+	// AnalysisConditions Analysis conditions from run_stats over 30d (BOOP-385); zero-valued when nothing has reported.
+	AnalysisConditions SystemHealthAnalysis    `json:"analysis_conditions"`
+	Fleet              []SystemHealthFleetRow  `json:"fleet"`
+	GeneratedAt        time.Time               `json:"generated_at"`
+	Now                SystemHealthNow         `json:"now"`
+	Performance        SystemHealthPerformance `json:"performance"`
+
+	// StuckRuns The stuck run rows themselves (reconciler's orphan grace).
+	StuckRuns []AdminRun `json:"stuck_runs"`
+}
+
+// AdminTelemetry The run's aggregate telemetry row (the telemetry store table), full admin slice.
+type AdminTelemetry struct {
+	CacheReadTokens          int64     `json:"cache_read_tokens"`
+	CacheWriteTokens         int64     `json:"cache_write_tokens"`
+	CostCompletionUsd        float32   `json:"cost_completion_usd"`
+	CostPromptUsd            float32   `json:"cost_prompt_usd"`
+	CostUpstreamUsd          float32   `json:"cost_upstream_usd"`
+	CostUsd                  float32   `json:"cost_usd"`
+	DurationMs               *int64    `json:"duration_ms,omitempty"`
+	Error                    *string   `json:"error,omitempty"`
+	ErrorBody                *string   `json:"error_body,omitempty"`
+	ErrorContentType         *string   `json:"error_content_type,omitempty"`
+	ErrorStatusCode          *int64    `json:"error_status_code,omitempty"`
+	InputTokens              int64     `json:"input_tokens"`
+	IsByok                   bool      `json:"is_byok"`
+	Model                    string    `json:"model"`
+	OutputTokens             int64     `json:"output_tokens"`
+	Provider                 *string   `json:"provider,omitempty"`
+	ReasoningTokens          int64     `json:"reasoning_tokens"`
+	RecordedAt               time.Time `json:"recorded_at"`
+	RequestId                *string   `json:"request_id,omitempty"`
+	RunId                    string    `json:"run_id"`
+	ServerToolCallsExecuted  int64     `json:"server_tool_calls_executed"`
+	ServerToolCallsRequested int64     `json:"server_tool_calls_requested"`
+	StepCount                int       `json:"step_count"`
+	TotalTokens              int64     `json:"total_tokens"`
 }
 
 // AdminTenantEntry defines model for AdminTenantEntry.
@@ -405,6 +708,18 @@ type AdminTenantReposResponse struct {
 // AdminTenantReposResponseReposOnboardingState defines model for AdminTenantReposResponse.Repos.OnboardingState.
 type AdminTenantReposResponseReposOnboardingState string
 
+// Artifact One artifacts row (BOOP-221). The download flow is BOOP-378's by-id shape; this lists only.
+type Artifact struct {
+	CreatedAt time.Time    `json:"created_at"`
+	Id        int64        `json:"id"`
+	Kind      ArtifactKind `json:"kind"`
+	RunId     string       `json:"run_id"`
+	S3Key     string       `json:"s3_key"`
+	Sha256    string       `json:"sha256"`
+	SizeBytes int64        `json:"size_bytes"`
+	Uploaded  bool         `json:"uploaded"`
+}
+
 // ArtifactDownload defines model for ArtifactDownload.
 type ArtifactDownload struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -417,18 +732,15 @@ type ArtifactKind string
 
 // ArtifactMeta defines model for ArtifactMeta.
 type ArtifactMeta struct {
-	CreatedAt time.Time        `json:"created_at"`
-	Id        int              `json:"id"`
-	Kind      ArtifactMetaKind `json:"kind"`
-	RunId     string           `json:"run_id"`
-	S3Key     string           `json:"s3_key"`
-	Sha256    string           `json:"sha256"`
-	SizeBytes int              `json:"size_bytes"`
-	Uploaded  bool             `json:"uploaded"`
+	CreatedAt time.Time    `json:"created_at"`
+	Id        int          `json:"id"`
+	Kind      ArtifactKind `json:"kind"`
+	RunId     string       `json:"run_id"`
+	S3Key     string       `json:"s3_key"`
+	Sha256    string       `json:"sha256"`
+	SizeBytes int          `json:"size_bytes"`
+	Uploaded  bool         `json:"uploaded"`
 }
-
-// ArtifactMetaKind defines model for ArtifactMeta.Kind.
-type ArtifactMetaKind string
 
 // AuditTargetType The action namespace — the action's first dotted segment.
 type AuditTargetType string
@@ -569,6 +881,23 @@ type LensTelemetry struct {
 	TotalTokens     int     `json:"total_tokens"`
 }
 
+// LensTelemetryRow One lens_telemetry row — one lens's contribution to the run's aggregate.
+type LensTelemetryRow struct {
+	CacheReadTokens  int64     `json:"cache_read_tokens"`
+	CacheWriteTokens int64     `json:"cache_write_tokens"`
+	CostUsd          float32   `json:"cost_usd"`
+	Id               int64     `json:"id"`
+	InputTokens      int64     `json:"input_tokens"`
+	Lens             string    `json:"lens"`
+	Model            *string   `json:"model,omitempty"`
+	OutputTokens     int64     `json:"output_tokens"`
+	Provider         *string   `json:"provider,omitempty"`
+	ReasoningTokens  int64     `json:"reasoning_tokens"`
+	RecordedAt       time.Time `json:"recorded_at"`
+	RunId            string    `json:"run_id"`
+	StepCount        int       `json:"step_count"`
+}
+
 // MeTenantsResponse defines model for MeTenantsResponse.
 type MeTenantsResponse struct {
 	// Tenants Live memberships (BOOP-328), ordered tenant_id asc.
@@ -606,7 +935,9 @@ type ModelTestResponse struct {
 
 // OnDemandReviewResponse defines model for OnDemandReviewResponse.
 type OnDemandReviewResponse struct {
-	RunId  *string `json:"run_id,omitempty"`
+	RunId *string `json:"run_id,omitempty"`
+
+	// Status queued (first review accepted), rerun (BOOP-377: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429.
 	Status *string `json:"status,omitempty"`
 }
 
@@ -628,6 +959,27 @@ type OnboardTenantRepoResponse struct {
 
 // OnboardTenantRepoResponseOnboardingState defines model for OnboardTenantRepoResponse.OnboardingState.
 type OnboardTenantRepoResponseOnboardingState string
+
+// PRFindingsRollup defines model for PRFindingsRollup.
+type PRFindingsRollup struct {
+	BySeverity map[string]int `json:"by_severity"`
+
+	// ByState Counts keyed by pr_findings.state (open / resolved / not-verifiable).
+	ByState map[string]int `json:"by_state"`
+}
+
+// PRTelemetryRollup defines model for PRTelemetryRollup.
+type PRTelemetryRollup struct {
+	CostUsd        float32    `json:"cost_usd"`
+	FirstStartedAt *time.Time `json:"first_started_at,omitempty"`
+	InputTokens    int        `json:"input_tokens"`
+	LastEndedAt    *time.Time `json:"last_ended_at,omitempty"`
+	OutputTokens   int        `json:"output_tokens"`
+	RunCount       int        `json:"run_count"`
+	SuccessCount   int        `json:"success_count"`
+	TotalTokens    int        `json:"total_tokens"`
+	WallClockMs    int        `json:"wall_clock_ms"`
+}
 
 // PRsResponse defines model for PRsResponse.
 type PRsResponse struct {
@@ -746,6 +1098,50 @@ type ReportByUser struct {
 	To   *time.Time `json:"to,omitempty"`
 }
 
+// RetroObservation defines model for RetroObservation.
+type RetroObservation struct {
+	Claim     string     `json:"claim"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+
+	// Evidence Concrete pointers — an artifact filename, a findings row id, or a telemetry field with its value. Never empty: the analyzer drops an observation with no citation at the boundary rather than trusting the model.
+	Evidence        []string `json:"evidence"`
+	FindingId       *string  `json:"finding_id,omitempty"`
+	Id              *int64   `json:"id,omitempty"`
+	RetrospectiveId *string  `json:"retrospective_id,omitempty"`
+	RunId           *string  `json:"run_id,omitempty"`
+
+	// Severity One of: low, medium, high.
+	Severity string `json:"severity"`
+
+	// Signature The aggregation key. Free-form by design; BOOP-346's exit criterion is that ≤15 distinct signatures appear across a corpus, which is a rubric-tuning signal rather than a schema constraint.
+	Signature string `json:"signature"`
+
+	// Subsystem One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling.
+	Subsystem string `json:"subsystem"`
+
+	// SuggestedChange Phrased as a change to Boop. Never a change to the reviewed repo — that is the one class of output this feature excludes.
+	SuggestedChange string `json:"suggested_change"`
+}
+
+// RetroTheme defines model for RetroTheme.
+type RetroTheme struct {
+	DistinctRuns int64      `json:"distinct_runs"`
+	FirstSeenAt  *time.Time `json:"first_seen_at,omitempty"`
+	LastSeenAt   *time.Time `json:"last_seen_at,omitempty"`
+
+	// Occurrences Observation count. Differs from distinct_runs when one run flags the same signature more than once.
+	Occurrences      int64   `json:"occurrences"`
+	RunsHigh         int64   `json:"runs_high"`
+	RunsLow          int64   `json:"runs_low"`
+	RunsMedium       int64   `json:"runs_medium"`
+	SampleChangeHigh *string `json:"sample_change_high,omitempty"`
+	SampleChangeLow  *string `json:"sample_change_low,omitempty"`
+	SampleClaim      *string `json:"sample_claim,omitempty"`
+	SampleRunId      *string `json:"sample_run_id,omitempty"`
+	Signature        string  `json:"signature"`
+	Subsystem        string  `json:"subsystem"`
+}
+
 // ReviewFeedback defines model for ReviewFeedback.
 type ReviewFeedback struct {
 	Category          ReviewFeedbackCategory `json:"category"`
@@ -761,6 +1157,42 @@ type ReviewFeedback struct {
 
 // ReviewFeedbackCategory defines model for ReviewFeedback.Category.
 type ReviewFeedbackCategory string
+
+// RunStage One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall).
+type RunStage struct {
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	Id         int64      `json:"id"`
+
+	// Meta Opaque JSON blob from the runner; passed through verbatim.
+	Meta      *string   `json:"meta,omitempty"`
+	RunId     string    `json:"run_id"`
+	Stage     string    `json:"stage"`
+	StartedAt time.Time `json:"started_at"`
+}
+
+// RunStats One run's analysis-conditions row (BOOP-385), the
+// `stats` member of the run-detail response. Nullable
+// figures stay absent when the runner never reported
+// them — absence is information, never backfilled. The
+// runner POSTs this at end-of-run (job-token gated;
+// not part of this session surface).
+type RunStats struct {
+	CodegraphDbBytes     *int64    `json:"codegraph_db_bytes,omitempty"`
+	CodegraphEdges       *int64    `json:"codegraph_edges,omitempty"`
+	CodegraphError       *string   `json:"codegraph_error,omitempty"`
+	CodegraphFiles       *int64    `json:"codegraph_files,omitempty"`
+	CodegraphIndexMs     *int64    `json:"codegraph_index_ms,omitempty"`
+	CodegraphInitialized bool      `json:"codegraph_initialized"`
+	CodegraphNodes       *int64    `json:"codegraph_nodes,omitempty"`
+	DiffDeletions        *int64    `json:"diff_deletions,omitempty"`
+	DiffFiles            *int64    `json:"diff_files,omitempty"`
+	DiffInsertions       *int64    `json:"diff_insertions,omitempty"`
+	FileCount            *int64    `json:"file_count,omitempty"`
+	RecordedAt           time.Time `json:"recorded_at"`
+	RepoSizeBytes        *int64    `json:"repo_size_bytes,omitempty"`
+	RunId                string    `json:"run_id"`
+}
 
 // RunStatus defines model for RunStatus.
 type RunStatus string
@@ -825,6 +1257,69 @@ type SkillRecordTierMin string
 // SkillsResponse defines model for SkillsResponse.
 type SkillsResponse struct {
 	Skills []Skill `json:"skills"`
+}
+
+// SystemHealthAnalysis Analysis conditions from run_stats over 30d (BOOP-385); zero-valued when nothing has reported.
+type SystemHealthAnalysis struct {
+	CodegraphInitializedRate float32  `json:"codegraph_initialized_rate"`
+	MedianCodegraphIndexMs   *float32 `json:"median_codegraph_index_ms,omitempty"`
+	MedianRepoSizeBytes      *float32 `json:"median_repo_size_bytes,omitempty"`
+	SampledRuns              int      `json:"sampled_runs"`
+}
+
+// SystemHealthFailureClass defines model for SystemHealthFailureClass.
+type SystemHealthFailureClass struct {
+	Count int `json:"count"`
+
+	// FailureClass The empty string is the reconciler's unclassified tail.
+	FailureClass string `json:"failure_class"`
+}
+
+// SystemHealthFleetRow defines model for SystemHealthFleetRow.
+type SystemHealthFleetRow struct {
+	Failures24h int `json:"failures_24h"`
+	Runs24h     int `json:"runs_24h"`
+
+	// Stuck Currently-stuck regardless of the 24h window.
+	Stuck    int    `json:"stuck"`
+	TenantId string `json:"tenant_id"`
+}
+
+// SystemHealthNow defines model for SystemHealthNow.
+type SystemHealthNow struct {
+	// OldestPendingAgeSeconds Absent when nothing is pending.
+	OldestPendingAgeSeconds *int `json:"oldest_pending_age_seconds,omitempty"`
+	PendingRuns             int  `json:"pending_runs"`
+	RunningRuns             int  `json:"running_runs"`
+	RunsLastHour            int  `json:"runs_last_hour"`
+
+	// StuckRuns Running runs whose heartbeat is older than the reconciler's orphan grace.
+	StuckRuns int `json:"stuck_runs"`
+}
+
+// SystemHealthPerformance defines model for SystemHealthPerformance.
+type SystemHealthPerformance struct {
+	// FailureClasses The 30d failed-run split by failure_class.
+	FailureClasses []SystemHealthFailureClass `json:"failure_classes"`
+
+	// Window30d One performance window over completed (succeeded|failed) runs.
+	Window30d SystemHealthWindow `json:"window_30d"`
+
+	// Window7d One performance window over completed (succeeded|failed) runs.
+	Window7d SystemHealthWindow `json:"window_7d"`
+}
+
+// SystemHealthWindow One performance window over completed (succeeded|failed) runs.
+type SystemHealthWindow struct {
+	CompletedRuns int `json:"completed_runs"`
+
+	// DurationP50Ms Absent when the window saw fewer than 10 completed runs — a percentile over three samples is a lie.
+	DurationP50Ms *float32 `json:"duration_p50_ms,omitempty"`
+
+	// DurationP95Ms Absent when the window saw fewer than 10 completed runs.
+	DurationP95Ms *float32 `json:"duration_p95_ms,omitempty"`
+	SucceededRuns int      `json:"succeeded_runs"`
+	SuccessRate   float32  `json:"success_rate"`
 }
 
 // TenantArtifactsResponse defines model for TenantArtifactsResponse.
@@ -929,6 +1424,92 @@ type TenantPR struct {
 
 // TenantPRState defines model for TenantPR.State.
 type TenantPRState string
+
+// TenantPRDetailPR The detail header's projection of one prs row (BOOP-373):
+// the feed's fields plus the BOOP-370 GitHub facts. A fact
+// the handler could not observe is OMITTED from the object
+// rather than sent as null — an absent key means "not
+// fetched yet", present means "observed".
+type TenantPRDetailPR struct {
+	Additions          *int                  `json:"additions,omitempty"`
+	AuthorAssociation  *string               `json:"author_association,omitempty"`
+	AuthorLogin        *string               `json:"author_login,omitempty"`
+	AuthorUserId       *int                  `json:"author_user_id,omitempty"`
+	Body               *string               `json:"body,omitempty"`
+	ChangedFiles       *int                  `json:"changed_files,omitempty"`
+	ClosedAt           *time.Time            `json:"closed_at,omitempty"`
+	Commits            *int                  `json:"commits,omitempty"`
+	Deletions          *int                  `json:"deletions,omitempty"`
+	Draft              *bool                 `json:"draft,omitempty"`
+	FirstReviewedAt    *time.Time            `json:"first_reviewed_at,omitempty"`
+	GithubUpdatedAt    *time.Time            `json:"github_updated_at,omitempty"`
+	HeadSha            *string               `json:"head_sha,omitempty"`
+	Labels             *[]string             `json:"labels,omitempty"`
+	LastReviewRunId    *string               `json:"last_review_run_id,omitempty"`
+	LastSeenAt         time.Time             `json:"last_seen_at"`
+	Mergeable          *bool                 `json:"mergeable,omitempty"`
+	MergeableState     *string               `json:"mergeable_state,omitempty"`
+	MergedAt           *time.Time            `json:"merged_at,omitempty"`
+	Owner              string                `json:"owner"`
+	PrNumber           int                   `json:"pr_number"`
+	Repo               string                `json:"repo"`
+	RequestedReviewers *[]string             `json:"requested_reviewers,omitempty"`
+	ReviewComments     *int                  `json:"review_comments,omitempty"`
+	ReviewStatus       TrackedPRReviewStatus `json:"review_status"`
+	State              TenantPRDetailPRState `json:"state"`
+	Title              *string               `json:"title,omitempty"`
+	TriggeredByLogin   *string               `json:"triggered_by_login,omitempty"`
+	TriggeredByUserId  *int                  `json:"triggered_by_user_id,omitempty"`
+}
+
+// TenantPRDetailPRState defines model for TenantPRDetailPR.State.
+type TenantPRDetailPRState string
+
+// TenantPRDetailResponse defines model for TenantPRDetailResponse.
+type TenantPRDetailResponse struct {
+	// Findings The PR's pr_findings rows, open and resolved — the resolved rows carry the run that closed them. Capped at the 200 newest-seen rows: when the PR has more, findings_truncated is true and findings_rollup is the whole truth.
+	Findings       []TenantPRFinding `json:"findings"`
+	FindingsRollup PRFindingsRollup  `json:"findings_rollup"`
+
+	// FindingsTotal Every pr_findings row on the PR, truncated or not — the denominator for findings_truncated, so a consumer can render "showing 200 of N" without summing the rollup.
+	FindingsTotal int `json:"findings_total"`
+
+	// FindingsTruncated True when the PR has more pr_findings rows than the 200-row cap — keyed off findings_rollup, which counts every row.
+	FindingsTruncated bool `json:"findings_truncated"`
+
+	// GithubFresh False when the facts came from the cached row (GitHub slow or down, or no installation).
+	GithubFresh bool `json:"github_fresh"`
+
+	// Pr The detail header's projection of one prs row (BOOP-373):
+	// the feed's fields plus the BOOP-370 GitHub facts. A fact
+	// the handler could not observe is OMITTED from the object
+	// rather than sent as null — an absent key means "not
+	// fetched yet", present means "observed".
+	Pr              TenantPRDetailPR  `json:"pr"`
+	Runs            []TenantRun       `json:"runs"`
+	TelemetryRollup PRTelemetryRollup `json:"telemetry_rollup"`
+}
+
+// TenantPRFinding One pr_findings row in any state - open, resolved, not-verifiable - on the detail page's filterable table; resolved rows carry the run that closed them.
+type TenantPRFinding struct {
+	Fingerprint     string               `json:"fingerprint"`
+	FirstSeenAt     *string              `json:"first_seen_at,omitempty"`
+	FirstSeenRunId  *string              `json:"first_seen_run_id,omitempty"`
+	Headline        string               `json:"headline"`
+	LastSeenAt      *string              `json:"last_seen_at,omitempty"`
+	LastSeenRunId   *string              `json:"last_seen_run_id,omitempty"`
+	Lens            string               `json:"lens"`
+	Line            *int                 `json:"line,omitempty"`
+	Path            *string              `json:"path,omitempty"`
+	PostedCommentId *int                 `json:"posted_comment_id,omitempty"`
+	Rationale       string               `json:"rationale"`
+	ResolvedRunId   *string              `json:"resolved_run_id,omitempty"`
+	Severity        string               `json:"severity"`
+	State           TenantPRFindingState `json:"state"`
+}
+
+// TenantPRFindingState defines model for TenantPRFinding.State.
+type TenantPRFindingState string
 
 // TenantPauseAction defines model for TenantPauseAction.
 type TenantPauseAction struct {
@@ -1148,6 +1729,45 @@ type PreviewPersonaJSONBody struct {
 	Walkthrough string                  `json:"walkthrough"`
 }
 
+// ListAdminRetroThemesParams defines parameters for ListAdminRetroThemes.
+type ListAdminRetroThemesParams struct {
+	// Subsystem Filter by pipeline area. One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling.
+	Subsystem      *string    `form:"subsystem,omitempty" json:"subsystem,omitempty"`
+	Since          *time.Time `form:"since,omitempty" json:"since,omitempty"`
+	MinOccurrences *int       `form:"min_occurrences,omitempty" json:"min_occurrences,omitempty"`
+	Limit          *int       `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAdminRetrospectivesParams defines parameters for ListAdminRetrospectives.
+type ListAdminRetrospectivesParams struct {
+	// Stratum Filter by sampling stratum. One of: baseline, negative_reaction, low_feedback, prior_still_open, run_failed.
+	Stratum *string `form:"stratum,omitempty" json:"stratum,omitempty"`
+
+	// Status Filter by lifecycle status. One of: pending, running, succeeded, failed, skipped.
+	Status   *string    `form:"status,omitempty" json:"status,omitempty"`
+	TenantId *string    `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+	From     *time.Time `form:"from,omitempty" json:"from,omitempty"`
+	To       *time.Time `form:"to,omitempty" json:"to,omitempty"`
+
+	// Cursor Keyset cursor — the `started_at` of the last row seen.
+	Cursor *time.Time `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *int       `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAdminRunsParams defines parameters for ListAdminRuns.
+type ListAdminRunsParams struct {
+	// Tenant Exact tenant-id match. Legacy runs (tenant_id NULL) match no tenant filter.
+	Tenant       *string    `form:"tenant,omitempty" json:"tenant,omitempty"`
+	Owner        *string    `form:"owner,omitempty" json:"owner,omitempty"`
+	Repo         *string    `form:"repo,omitempty" json:"repo,omitempty"`
+	Status       *RunStatus `form:"status,omitempty" json:"status,omitempty"`
+	Installation *int64     `form:"installation,omitempty" json:"installation,omitempty"`
+	From         *time.Time `form:"from,omitempty" json:"from,omitempty"`
+	To           *time.Time `form:"to,omitempty" json:"to,omitempty"`
+	Cursor       *string    `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit        *int       `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListAdminSkillsParams defines parameters for ListAdminSkills.
 type ListAdminSkillsParams struct {
 	TierMin *ListAdminSkillsParamsTierMin `form:"tier_min,omitempty" json:"tier_min,omitempty"`
@@ -1282,7 +1902,7 @@ type FinishAdminLoginParams struct {
 
 // StartAdminLoginParams defines parameters for StartAdminLogin.
 type StartAdminLoginParams struct {
-	// Return Optional same-origin admin path to land on after a successful login (validated server-side; falls back to /tenants).
+	// Return Optional same-origin admin path to land on after a successful login (validated server-side; falls back to the admin UI's /tenants).
 	Return *string `form:"return,omitempty" json:"return,omitempty"`
 }
 
@@ -1315,6 +1935,12 @@ type PatchPersonaJSONRequestBody PatchPersonaJSONBody
 
 // PreviewPersonaJSONRequestBody defines body for PreviewPersona for application/json ContentType.
 type PreviewPersonaJSONRequestBody PreviewPersonaJSONBody
+
+// AdminCancelRunJSONRequestBody defines body for AdminCancelRun for application/json ContentType.
+type AdminCancelRunJSONRequestBody = AdminCancelRequest
+
+// AdminRerunRunJSONRequestBody defines body for AdminRerunRun for application/json ContentType.
+type AdminRerunRunJSONRequestBody = AdminRerunRequest
 
 // GrantPlatformAdminJSONRequestBody defines body for GrantPlatformAdmin for application/json ContentType.
 type GrantPlatformAdminJSONRequestBody = AdminAdminGrantRequest

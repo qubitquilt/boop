@@ -83,7 +83,7 @@ func TestRenderRunsList(t *testing.T) {
 				StartedAt:  time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC),
 				DurationMS: &dur,
 			},
-			Telemetry: boopapi.Telemetry{Model: "minimax/m3", CostUSD: 0.05},
+			Telemetry: boopapi.RunTelemetry{Model: "minimax/m3", CostUSD: 0.05},
 		}},
 		NextCursor: "2026-08-01T12:00:00Z|r1-next",
 	}

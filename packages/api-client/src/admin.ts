@@ -106,6 +106,37 @@ export type TimeSeriesResponse = components["schemas"]["TimeSeriesResponse"];
 export type ByTenantResponse = components["schemas"]["ByTenantResponse"];
 export type PlatformAuditResponse = components["schemas"]["PlatformAuditResponse"];
 export type BillingResponse = components["schemas"]["BillingResponse"];
+export type AdminRunsResponse = components["schemas"]["AdminRunsResponse"];
+export type AdminRunWithDiagnostics = components["schemas"]["AdminRunWithDiagnostics"];
+
+// BOOP-383: the cross-tenant runs read surface.
+export async function adminRunsList(api: AdminApi, query = ""): Promise<AdminRunsResponse> {
+  return api.adminRuns(query);
+}
+
+export async function adminRunGet(api: AdminApi, id: string): Promise<AdminRunWithDiagnostics> {
+  return api.adminRun(id);
+}
+
+// BOOP-388: the persisted-run-log presign for a terminal run.
+export async function adminRunGetLogs(api: AdminApi, id: string): Promise<components["schemas"]["AdminRunLogsResponse"]> {
+  return api.adminRunLogs(id);
+}
+
+// BOOP-391: the system-health aggregation for the /system page.
+export async function adminSystemHealth(api: AdminApi): Promise<components["schemas"]["AdminSystemHealthResponse"]> {
+  return api.adminSystemHealth();
+}
+
+// BOOP-393: the session-gated rerun (confirm + reason).
+export async function adminRerunRun(api: AdminApi, id: string, reason: string): Promise<components["schemas"]["AdminRerunResponse"]> {
+  return api.adminRerunRun(id, { confirm: true, reason });
+}
+
+// BOOP-394: the deliberate cancel (confirm + reason).
+export async function adminCancelRun(api: AdminApi, id: string, reason: string): Promise<components["schemas"]["AdminCancelResponse"]> {
+  return api.adminCancelRun(id, { confirm: true, reason });
+}
 
 export async function listAdminTenants(api: AdminApi, query = ""): Promise<AdminTenantListResponse> {
   return api.adminTenants(query);

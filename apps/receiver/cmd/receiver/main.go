@@ -142,8 +142,7 @@ func main() {
 		// BOOP-290b: the data layer is Postgres. The DSN
 		// comes from BOOP_DATABASE_URL; an empty value
 		// keeps the data-layer-disabled boot mode legal.
-		DBPath:      os.Getenv("BOOP_DATABASE_URL"),
-		RunnerToken: os.Getenv("RUNNER_TOKEN"),
+		DBPath: os.Getenv("BOOP_DATABASE_URL"),
 		// BOOP-220: RustFS endpoint + credentials. The bucket
 		// itself is provisioned by the standalone bootstrap-bucket
 		// Job (apps/k8s/base/rustfs/bootstrap-bucket-job.yaml);
@@ -397,16 +396,6 @@ func main() {
 		logger.Warn("data layer disabled: BOOP_DATABASE_URL is empty or could not be opened; /api/runs, /api/stats, /api/installations, and the runner POST endpoints are 503")
 	} else {
 		logger.Info("data layer enabled", "database", cfg.DBPath)
-	}
-	// BOOP-213: legacy RUNNER_TOKEN gates only the
-	// /api/runs/{id}/rerun API surface (the only
-	// runner-side endpoint that cannot anchor on a
-	// jobName because it creates one). Empty
-	// RUNNER_TOKEN rejects those POSTs with 401;
-	// telemetry / status / findings all use the new
-	// per-Job BOOP_JOB_TOKEN_SECRET.
-	if cfg.RunnerToken == "" {
-		logger.Warn("RUNNER_TOKEN is unset: /api/runs/{id}/rerun will return 401 (BOOP-213; other runner POSTs use the per-Job BOOP_JOB_TOKEN_SECRET)")
 	}
 	// QUB-106: log the OpenRouter model the receiver is
 	// forwarding so an operator can confirm the wire-up from
@@ -748,16 +737,52 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchSkill))))
 	mux.HandleFunc("PATCH /api/admin/tiers/{tier}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchTier))))
+	// BOOP-383: the cross-tenant runs read surface — the
+	// session-gated replacement for the ungated legacy
+	// /api/runs GETs (which BOOP-395 gates last, after the
+	// callers have moved).
+	mux.HandleFunc("GET /api/admin/runs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunsList))))
+	mux.HandleFunc("GET /api/admin/runs/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunGet))))
+	mux.HandleFunc("GET /api/admin/runs/{id}/logs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunLogs))))
+	// BOOP-391: the system-health aggregation the /system page
+	// reads.
+	mux.HandleFunc("GET /api/admin/system/health", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminSystemHealth))))
+	// BOOP-389: the SSE live stream is registered WITHOUT
+	// enforceJSONAccept — its response is text/event-stream, so
+	// the JSON Accept gate would 406 every EventSource request.
+	mux.HandleFunc("GET /api/admin/runs/{id}/logs/stream",
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRunLogStream)))
 	// BOOP-292 D8: the skills page's resolved list (member).
 	mux.HandleFunc("GET /api/tenants/{id}/skills", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantListSkills))))
-	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(h.ListReviews))
-	mux.HandleFunc("GET /api/installations", enforceJSONAccept(h.ListInstallations))
-	mux.HandleFunc("GET /api/runs", enforceJSONAccept(h.ListRuns))
-	mux.HandleFunc("GET /api/runs/{id}", enforceJSONAccept(h.GetRun))
-	mux.HandleFunc("GET /api/stats", enforceJSONAccept(h.Stats))
+	// BOOP-395 (maintainer decision: gate them all): the five
+	// legacy dashboard GETs lose the "open within the cluster"
+	// auth model. web-admin's same-origin /api/* proxy forwards
+	// them straight through, so they have been readable
+	// unauthenticated from the admin origin — the data is
+	// cross-tenant platform data, and RequirePlatformAdmin is
+	// the honest gate. The BOOP-383 admin surface is the
+	// callers' replacement.
+	mux.HandleFunc("GET /api/reviews", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.ListReviews))))
+	mux.HandleFunc("GET /api/installations", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.ListInstallations))))
+	mux.HandleFunc("GET /api/runs", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.ListRuns))))
+	mux.HandleFunc("GET /api/runs/{id}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.GetRun))))
+	mux.HandleFunc("GET /api/stats", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.Stats))))
 	mux.HandleFunc("POST /api/runs/{id}/telemetry", h.RecordTelemetry)
 	mux.HandleFunc("POST /api/runs/{id}/status", h.RecordStatus)
+	// BOOP-385: the end-of-run analysis-conditions POST
+	// (repo size, diff shape, codegraph index shape) —
+	// job-token gated like the other runner POSTs.
+	mux.HandleFunc("POST /api/runs/{id}/stats", h.RecordRunStats)
 	// QUB-109: runner instrumentation. Stage POSTs (the
 	// waterfall) and 30s heartbeats (the stuck-runs panel)
 	// are receiver-stamped; the runner's clock is never the
@@ -774,12 +799,28 @@ func main() {
 	// acceptance bar (precision@k per finding, missed-by-
 	// boop rate, kill-filter ratio).
 	mux.HandleFunc("POST /api/runs/{id}/findings", h.RecordFindings)
-	mux.HandleFunc("GET /api/runs/{id}/findings", enforceJSONAccept(h.ListFindings))
+	// The runner's prior-findings read: job-token gated
+	// (checkJobToken inside), NOT the admin gate — the
+	// runner has no session (READ THE UNDERSCORE below).
 	mux.HandleFunc("GET /api/runs/{id}/prior-findings", enforceJSONAccept(h.PriorFindings))
 	// BOOP-375: the PR's latest structured summary, as the narrate
 	// stage's prior context — the production replacement for the
 	// local prMetaDir narrative loop.
 	mux.HandleFunc("GET /api/runs/{id}/prior_summary", enforceJSONAccept(h.PriorSummaryGet))
+	// BOOP-395 sweep: the per-run reads of the findings
+	// family carry cross-tenant data with no caller outside
+	// the admin surface (the runner's own read is the
+	// job-token-gated prior-findings hyphen path above) — the
+	// same "open within the cluster" model the five legacy
+	// reads had, so they get the same gate.
+	mux.HandleFunc("GET /api/runs/{id}/findings", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.ListFindings))))
+	mux.HandleFunc("GET /api/runs/{id}/prior_findings", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.PriorFindingsGet))))
+	mux.HandleFunc("GET /api/runs/{id}/retrospective", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RetroResultGet))))
+	mux.HandleFunc("GET /api/runs/{id}/reactions", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.ReactionsForRun))))
 	// BOOP-347: the CLASSIFICATION of that prior set (fixed /
 	// still-open / not-verifiable), which the runner computes
 	// mechanically and previously discarded.
@@ -798,19 +839,26 @@ func main() {
 	// Go's ServeMux treats them as distinct patterns, so this is a
 	// readability trap rather than a routing bug: do not "normalise" one
 	// to the other.
+	// (BOOP-395: the underscore READ moved to the admin gate
+	// in the sweep above; the POST stays job-token gated.)
 	mux.HandleFunc("POST /api/runs/{id}/prior_findings", h.PriorFindingsPost)
-	mux.HandleFunc("GET /api/runs/{id}/prior_findings", enforceJSONAccept(h.PriorFindingsGet))
 	// BOOP-353: the retro Job's result. The Job is the ONLY writer of these
 	// rows — it has no `runs` row and BOOP-351 excludes it from
 	// reconciliation — so nothing else drives this lifecycle.
+	// (The GET registrations moved to the admin gate in the
+	// BOOP-395 sweep above.)
 	mux.HandleFunc("POST /api/runs/{id}/retrospective", h.RetroResultPost)
-	mux.HandleFunc("GET /api/runs/{id}/retrospective", enforceJSONAccept(h.RetroResultGet))
 	mux.HandleFunc("POST /api/runs/{id}/reactions", h.RecordReaction)
-	mux.HandleFunc("GET /api/runs/{id}/reactions", enforceJSONAccept(h.ReactionsForRun))
 	mux.HandleFunc("POST /api/runs/{id}/bot_findings", h.RecordBotFinding)
-	mux.HandleFunc("GET /api/cross-bot/reconcile", enforceJSONAccept(h.CrossBotReconcile))
-	mux.HandleFunc("GET /api/stats/kill-filter", enforceJSONAccept(h.KillFilterStats))
-	mux.HandleFunc("GET /api/stats/findings", enforceJSONAccept(h.FindingsRollup))
+	// BOOP-395 sweep: the findings-analytics reads carry
+	// cross-tenant precision data with no caller outside the
+	// (future) admin surface — same gate as the legacy reads.
+	mux.HandleFunc("GET /api/cross-bot/reconcile", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.CrossBotReconcile))))
+	mux.HandleFunc("GET /api/stats/kill-filter", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.KillFilterStats))))
+	mux.HandleFunc("GET /api/stats/findings", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.FindingsRollup))))
 	// QUB-110 / QUB-113: re-run lineage. The preview
 	// endpoint is a GET (the operator-facing diff);
 	// the rerun endpoint is a POST that mints a new
@@ -818,8 +866,23 @@ func main() {
 	// requeue went away with BOOP-288; the API path
 	// (CLI / curl / web UIs) is the one rerun entry
 	// point now, so the audit row has one shape.
-	mux.HandleFunc("GET /api/runs/{id}/rerun-preview", h.RerunPreview)
-	mux.HandleFunc("POST /api/runs/{id}/rerun", h.Rerun)
+	// BOOP-395: the rerun cutover. Both URLs are aliases of the
+	// one session-gated handler — the legacy path survives only
+	// as a URL alias for callers still migrating, with no
+	// RUNNER_TOKEN branch left anywhere.
+	mux.HandleFunc("GET /api/runs/{id}/rerun-preview", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RerunPreview))))
+	mux.HandleFunc("GET /api/admin/runs/{id}/rerun-preview", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.RerunPreview))))
+	mux.HandleFunc("POST /api/runs/{id}/rerun", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRerun))))
+	mux.HandleFunc("POST /api/admin/runs/{id}/rerun", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminRerun))))
+	// BOOP-394: the deliberate cancel — Job delete + a cancel
+	// request the reconciler honors; the handler never writes
+	// status.
+	mux.HandleFunc("POST /api/admin/runs/{id}/cancel", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminCancelRun))))
 	// BOOP-214: tenant-repo onboarding. The admin
 	// route provisions the PVC + Lease + init Job for
 	// a (tenant, owner, name) triple. The internal

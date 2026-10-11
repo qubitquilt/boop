@@ -73,6 +73,8 @@ func TestJSONErrorEnvelope(t *testing.T) {
 }
 
 func TestJSONFlagInAnyPosition(t *testing.T) {
+	// BOOP-395: reviews is a platform-admin session command.
+	newSessionFixture(t, "acme", "admin")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -93,6 +95,8 @@ func TestJSONFlagInAnyPosition(t *testing.T) {
 }
 
 func TestJSONFlagBeforeCommand(t *testing.T) {
+	// BOOP-395: reviews is a platform-admin session command.
+	newSessionFixture(t, "acme", "admin")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -257,7 +261,7 @@ func TestClientGetRun(t *testing.T) {
 		fmt.Fprint(w, `{"id":"test-id","status":"succeeded","started_at":"2026-08-01T12:00:00Z","created_at":"2026-08-01T12:00:00Z","updated_at":"2026-08-01T12:03:30Z"}`)
 	}))
 	defer srv.Close()
-	cli := client.New(srv.URL, "")
+	cli := client.New(srv.URL)
 	run, err := cli.GetRun(context.Background(), "test-id")
 	if err != nil {
 		t.Fatalf("GetRun: %v", err)

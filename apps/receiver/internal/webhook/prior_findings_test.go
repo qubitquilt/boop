@@ -38,7 +38,6 @@ func newBOOP341Handler(t *testing.T) *Handler {
 	return &Handler{
 		cfg: Config{
 			TargetNamespace: "dev-tools",
-			RunnerToken:     "test-runner-token",
 			JobTokenSecret:  boop341JobSecret,
 		},
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),

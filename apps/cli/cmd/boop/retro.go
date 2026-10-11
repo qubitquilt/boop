@@ -180,8 +180,8 @@ func (c *cli) retroClient(ctx context.Context) (*client.Client, error) {
 // --- human-readable rendering -------------------------------------------
 
 func renderRetrosList(w io.Writer, out *api.AdminRetrospectivesResponse) error {
-	if out.WindowSeed != "" {
-		fmt.Fprintf(w, "sample window: %s\n", out.WindowSeed)
+	if out.WindowSeed != nil && *out.WindowSeed != "" {
+		fmt.Fprintf(w, "sample window: %s\n", *out.WindowSeed)
 	}
 	// The refusal, in the reader's face rather than in a doc they may not read.
 	if !out.PopulationClaimSupported {
@@ -201,25 +201,25 @@ func renderRetrosList(w io.Writer, out *api.AdminRetrospectivesResponse) error {
 	fmt.Fprintln(tw, "STRATUM\tSTATUS\tPR\tFINDINGS\tTP/FP/MISMATCH\tOBS\tCOST\tID")
 	for _, r := range out.Retrospectives {
 		fmt.Fprintf(tw, "%s\t%s\t%s/%s#%d\t%d\t%d/%d/%d\t%d\t$%.4f\t%s\n",
-			r.Stratum, r.Status, r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPR,
+			r.Stratum, r.Status, r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPr,
 			r.FindingsTotal, r.TruePositives, r.FalsePositives, r.SeverityMismatch,
-			r.ObservationsCount, r.RetroCostUSD, r.ID)
+			r.ObservationsCount, r.RetroCostUsd, r.Id)
 	}
 	return tw.Flush()
 }
 
 func renderRetrosDetail(w io.Writer, out *api.AdminRetrospectiveDetail) error {
 	r := out.Retrospective
-	fmt.Fprintf(w, "%s  stratum=%s  status=%s\n", r.ID, r.Stratum, r.Status)
-	if r.Error != "" {
-		fmt.Fprintf(w, "error: %s\n", r.Error)
+	fmt.Fprintf(w, "%s  stratum=%s  status=%s\n", r.Id, r.Stratum, r.Status)
+	if r.Error != nil && *r.Error != "" {
+		fmt.Fprintf(w, "error: %s\n", *r.Error)
 	}
-	fmt.Fprintf(w, "run:      %s/%s#%d @ %s\n", r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPR, r.ReviewedSHA)
+	fmt.Fprintf(w, "run:      %s/%s#%d @ %s\n", r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPr, r.ReviewedSha)
 	fmt.Fprintf(w, "window:   %s\n", r.WindowSeed)
 	fmt.Fprintf(w, "findings: %d (TP %d, FP %d, severity mismatch %d)\n",
 		r.FindingsTotal, r.TruePositives, r.FalsePositives, r.SeverityMismatch)
 	fmt.Fprintf(w, "cost:     $%.4f (%d in / %d out) model=%s\n",
-		r.RetroCostUSD, r.RetroInputTokens, r.RetroOutputTokens, orDash(r.Model))
+		r.RetroCostUsd, r.RetroInputTokens, r.RetroOutputTokens, orDash(strVal(r.Model)))
 	if !out.PopulationClaimSupported {
 		fmt.Fprintf(w, "NOTE: %s does not support a population claim.\n", r.Stratum)
 	}
@@ -245,9 +245,18 @@ func renderRetroThemes(w io.Writer, out *api.AdminRetroThemesResponse) error {
 	for _, t := range out.Themes {
 		fmt.Fprintf(tw, "%d\t%d\t%d/%d/%d\t%s\t%s\t%s\n",
 			t.Occurrences, t.DistinctRuns, t.RunsHigh, t.RunsMedium, t.RunsLow,
-			t.Subsystem, t.Signature, orDash(t.SampleClaim))
+			t.Subsystem, t.Signature, orDash(strVal(t.SampleClaim)))
 	}
 	return tw.Flush()
+}
+
+// strVal nil-derefs the generated spec's optional strings — the
+// hand-written mirrors these renderers replaced used plain strings.
+func strVal(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func orDash(s string) string {

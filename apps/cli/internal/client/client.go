@@ -51,22 +51,11 @@ func (e *ErrAPI) Error() string {
 	return fmt.Sprintf("boop: HTTP %d", e.StatusCode)
 }
 
-// ErrNoRunnerToken is returned by commands that require the runner
-// token when it is unset in config + env. Separated from ErrAPI so the
-// error message can point the user at `boop config write` instead of
-// "HTTP 401".
-type ErrNoRunnerToken struct{}
-
-func (e ErrNoRunnerToken) Error() string {
-	return "boop: runner token is required for this action (set BOOP_RUNNER_TOKEN or run `boop config write` with runner_token)"
-}
-
 // Client is the receiver API client. Each field maps to a receiver
 // endpoint; the methods return the decoded response type so the CLI
 // does not deal with raw JSON on the happy path.
 type Client struct {
 	baseURL    string
-	token      string
 	http       *http.Client
 	maxRetries int
 	// sessionJWT is the BOOP-289 session cookie value
@@ -84,13 +73,14 @@ type Client struct {
 	retryPOSTPrefixes []string
 }
 
-// New constructs a Client from a base URL and optional runner token.
-// A blank token is allowed — only the runner-only POST endpoints
-// reject it at request time via ErrNoRunnerToken.
-func New(baseURL, token string) *Client {
+// New constructs a Client from a base URL. BOOP-395 removed
+// the runner-token parameter: the legacy X-BOOP-Runner-Token
+// header authenticated nothing anymore (the receiver deleted
+// the env read), and the commands that used it are
+// session-authenticated (client_session.go).
+func New(baseURL string) *Client {
 	return &Client{
 		baseURL:    strings.TrimRight(baseURL, "/"),
-		token:      token,
 		http:       &http.Client{Timeout: DefaultTimeout},
 		maxRetries: DefaultMaxRetries,
 	}
@@ -148,9 +138,6 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader) (*
 		req, err := http.NewRequestWithContext(ctx, method, u, body)
 		if err != nil {
 			return nil, err
-		}
-		if c.token != "" {
-			req.Header.Set("X-BOOP-Runner-Token", c.token)
 		}
 		req.Header.Set("Accept", "application/json")
 		if body != nil {
@@ -389,11 +376,11 @@ func (c *Client) RerunPreview(ctx context.Context, runID string) (*api.RerunPrev
 	return &out, nil
 }
 
-// Rerun does POST /api/runs/{id}/rerun. Requires the runner token.
+// Rerun does POST /api/runs/{id}/rerun. Session-authenticated
+// (BOOP-395): the receiver gates both rerun URLs on the
+// platform-admin middlewares; the legacy RUNNER_TOKEN branch
+// is gone.
 func (c *Client) Rerun(ctx context.Context, runID, reason string) (*api.RerunResponse, error) {
-	if c.token == "" {
-		return nil, ErrNoRunnerToken{}
-	}
 	body, err := json.Marshal(api.RerunRequest{Confirm: true, Reason: reason})
 	if err != nil {
 		return nil, err

@@ -7,11 +7,14 @@ package webhook
 // /api/installations. All filters are optional; missing
 // filters mean "no constraint". The query string keys
 // match the web UIs' URL shape (from, to, owner, repo,
-// status, installation, cursor, limit). The auth model
-// for the GETs is "open within the cluster" — reach them
-// via port-forward or the admin platform views; if they
-// move behind an Ingress, the auth layer sits in front,
-// not in the receiver.
+// status, installation, cursor, limit).
+//
+// BOOP-395 removed the "open within the cluster" auth
+// model: every registration sits behind
+// RequireSession(RequirePlatformAdmin) in main.go — the
+// data is cross-tenant platform data, and web-admin's
+// same-origin /api/* proxy made these readable
+// unauthenticated from the admin origin.
 
 import (
 	"errors"

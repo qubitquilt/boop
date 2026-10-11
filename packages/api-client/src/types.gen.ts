@@ -1320,6 +1320,144 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The cross-tenant runs list (BOOP-383). Same query
+         *     grammar as the tenant runs list; every row carries
+         *     its tenant_id. Keyset cursor on (started_at, id);
+         *     status is pending|running|succeeded|failed.
+         */
+        get: operations["listAdminRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One run with its full diagnostics (BOOP-383): run +
+         *     telemetry + stage waterfall + per-skill telemetry +
+         *     artifacts + re-run lineage. What the removed Go
+         *     dashboard (BOOP-288) used to render, as JSON.
+         */
+        get: operations["getAdminRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/runs/{id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Re-run a terminal run (BOOP-393). Same body, same 400s,
+         *     same in-flight 409 as the legacy token route — one code
+         *     path, two gates. The audit row records the admin's
+         *     session sub as the actor.
+         */
+        post: operations["adminRerunRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a pending/running review (BOOP-394). Deletes the
+         *     K8s Job and records the cancel request; the reconciler
+         *     owns the status transition (the run shows `canceled`
+         *     within one tick). 409 on a terminal run — refresh
+         *     instead of erroring, the race may have resolved in the
+         *     caller's favor. The audit row records the admin sub +
+         *     the reason.
+         */
+        post: operations["adminCancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/system/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The system-health aggregation (BOOP-391): what is in
+         *     flight now, review-duration percentiles over 7d/30d,
+         *     the failure-class split, analysis conditions from
+         *     run_stats (sparse-tolerant), and the per-tenant fleet
+         *     rollup. Stuck means the reconciler's own orphan grace.
+         */
+        get: operations["getAdminSystemHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/runs/{id}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A presigned GET for the run's persisted log artifact
+         *     (BOOP-388; kind `logs`, BOOP-387). 404 when the run is
+         *     unknown or has no uploaded logs artifact; 409 with
+         *     {reason: "run_still_running"} while the run is still
+         *     pending/running — the UI switches to the live stream
+         *     (BOOP-389) instead.
+         */
+        get: operations["getAdminRunLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1442,7 +1580,7 @@ export interface components {
             override_reason: string;
         };
         /** @enum {string} */
-        RunStatus: "pending" | "running" | "succeeded" | "failed";
+        RunStatus: "pending" | "running" | "succeeded" | "failed" | "canceled";
         TenantRun: {
             id: string;
             owner: string;
@@ -1664,7 +1802,7 @@ export interface components {
             created_at: string;
         };
         /** @enum {string} */
-        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "summary";
+        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "index" | "logs" | "summary";
         TenantArtifactsResponse: {
             run_id: string;
             artifacts: components["schemas"]["ArtifactMeta"][];
@@ -2181,6 +2319,348 @@ export interface components {
         ParamError: {
             field: string;
             message: string;
+        };
+        /**
+         * @description One run row (the runs store table). status is
+         *     pending | running | succeeded | failed | canceled —
+         *     the values the runs table persists. A canceled run
+         *     (BOOP-394) does not count against the tenant's daily
+         *     cap and stays out of every success-rate denominator.
+         */
+        AdminRun: {
+            /** @description The run id — the K8s Job name. */
+            id: string;
+            owner: string;
+            repo: string;
+            pr_number: number;
+            commit_sha: string;
+            base_ref?: string;
+            review_number: number;
+            reason?: string;
+            /** Format: int64 */
+            installation_id: number;
+            /** @description Absent on legacy pre-BOOP-210 rows. */
+            tenant_id?: string;
+            status: components["schemas"]["RunStatus"];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
+            error?: string;
+            failure_class?: string;
+            /** Format: date-time */
+            last_heartbeat_at?: string;
+            parent_run_id?: string;
+            superseded_by_id?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description The run's aggregate telemetry row (the telemetry store table), full admin slice. */
+        AdminTelemetry: {
+            run_id: string;
+            model: string;
+            provider?: string;
+            /** Format: int64 */
+            input_tokens: number;
+            /** Format: int64 */
+            output_tokens: number;
+            /** Format: int64 */
+            total_tokens: number;
+            /** Format: int64 */
+            reasoning_tokens: number;
+            /** Format: int64 */
+            cache_read_tokens: number;
+            /** Format: int64 */
+            cache_write_tokens: number;
+            cost_usd: number;
+            cost_prompt_usd: number;
+            cost_completion_usd: number;
+            cost_upstream_usd: number;
+            is_byok: boolean;
+            /** Format: int64 */
+            server_tool_calls_executed: number;
+            /** Format: int64 */
+            server_tool_calls_requested: number;
+            request_id?: string;
+            /** Format: int64 */
+            duration_ms?: number;
+            step_count: number;
+            /** Format: date-time */
+            recorded_at: string;
+            error?: string;
+            /** Format: int64 */
+            error_status_code?: number;
+            error_content_type?: string;
+            error_body?: string;
+        };
+        /** @description One list row — the run fields plus its telemetry object when the run has one. */
+        AdminRunRow: {
+            /** @description The run id — the K8s Job name. */
+            id: string;
+            owner: string;
+            repo: string;
+            pr_number: number;
+            commit_sha: string;
+            base_ref?: string;
+            review_number: number;
+            reason?: string;
+            /** Format: int64 */
+            installation_id: number;
+            /** @description Absent on legacy pre-BOOP-210 rows. */
+            tenant_id?: string;
+            status: components["schemas"]["RunStatus"];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
+            error?: string;
+            failure_class?: string;
+            /** Format: date-time */
+            last_heartbeat_at?: string;
+            parent_run_id?: string;
+            superseded_by_id?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            telemetry?: components["schemas"]["AdminTelemetry"];
+        };
+        AdminRunsResponse: {
+            runs: components["schemas"]["AdminRunRow"][];
+            next_cursor?: string;
+        };
+        /**
+         * @description The run-detail aggregation (BOOP-383). parent_run /
+         *     superseded_by carry the linked run rows when the
+         *     lineage ids are set — one hop each, never a walk.
+         */
+        AdminRunWithDiagnostics: {
+            /** @description The run id — the K8s Job name. */
+            id: string;
+            owner: string;
+            repo: string;
+            pr_number: number;
+            commit_sha: string;
+            base_ref?: string;
+            review_number: number;
+            reason?: string;
+            /** Format: int64 */
+            installation_id: number;
+            /** @description Absent on legacy pre-BOOP-210 rows. */
+            tenant_id?: string;
+            status: components["schemas"]["RunStatus"];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
+            error?: string;
+            failure_class?: string;
+            /** Format: date-time */
+            last_heartbeat_at?: string;
+            parent_run_id?: string;
+            superseded_by_id?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            telemetry?: components["schemas"]["AdminTelemetry"];
+            /** @description Receiver-stamped stage rows, ordered by started_at. meta is an opaque JSON string. */
+            stages: components["schemas"]["RunStage"][];
+            /** @description One row per (run, lens); ordered cost-desc. */
+            lens_telemetry: components["schemas"]["LensTelemetryRow"][];
+            /** @description The run's artifact rows — ids, kinds, sizes, sha256. No presigned URLs here. */
+            artifacts: components["schemas"]["Artifact"][];
+            stats?: components["schemas"]["RunStats"];
+            parent_run?: components["schemas"]["AdminRun"];
+            superseded_by?: components["schemas"]["AdminRun"];
+        };
+        /** @description One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall). */
+        RunStage: {
+            /** Format: int64 */
+            id: number;
+            run_id: string;
+            stage: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /** Format: int64 */
+            duration_ms?: number;
+            /** @description Opaque JSON blob from the runner; passed through verbatim. */
+            meta?: string;
+        };
+        /** @description One lens_telemetry row — one lens's contribution to the run's aggregate. */
+        LensTelemetryRow: {
+            /** Format: int64 */
+            id: number;
+            run_id: string;
+            lens: string;
+            model?: string;
+            provider?: string;
+            /** Format: int64 */
+            input_tokens: number;
+            /** Format: int64 */
+            output_tokens: number;
+            /** Format: int64 */
+            reasoning_tokens: number;
+            /** Format: int64 */
+            cache_read_tokens: number;
+            /** Format: int64 */
+            cache_write_tokens: number;
+            cost_usd: number;
+            step_count: number;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        /** @description One artifacts row (BOOP-221). The download flow is BOOP-378's by-id shape; this lists only. */
+        Artifact: {
+            /** Format: int64 */
+            id: number;
+            run_id: string;
+            kind: components["schemas"]["ArtifactKind"];
+            s3_key: string;
+            /** Format: int64 */
+            size_bytes: number;
+            sha256: string;
+            uploaded: boolean;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description The confirm + reason discipline (BOOP-394). The reason is what the audit row records. */
+        AdminCancelRequest: {
+            /** @description Must be true. */
+            confirm: boolean;
+            reason: string;
+        };
+        AdminCancelResponse: {
+            run_id: string;
+            requestedBy: string;
+            note: string;
+        };
+        /** @description The confirm + reason discipline (BOOP-393). The reason is load-bearing — the audit row records it. */
+        AdminRerunRequest: {
+            /** @description Must be true — defense against a CSRF or a stale tab. */
+            confirm: boolean;
+            reason: string;
+        };
+        AdminRerunResponse: {
+            new_run_id: string;
+            prior_run_id: string;
+            parent_run_id: string;
+        };
+        /** @description The presigned GET (5-minute TTL) for the run's persisted log artifact (BOOP-387). */
+        AdminRunLogsResponse: {
+            run_id: string;
+            /** @description The presigned GET URL. A presign failure is a 500, so a 200 always carries one. */
+            logs_url: string;
+            /** Format: int64 */
+            size_bytes: number;
+            sha256: string;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        /** @description The 409 body — the run has not finished, so there is no persisted log yet. */
+        AdminRunLogsConflict: {
+            /** @enum {string} */
+            reason: "run_still_running";
+        };
+        /** @description The /system page's data (BOOP-391). All sections computed live; nothing persisted. */
+        AdminSystemHealthResponse: {
+            now: components["schemas"]["SystemHealthNow"];
+            performance: components["schemas"]["SystemHealthPerformance"];
+            analysis_conditions: components["schemas"]["SystemHealthAnalysis"];
+            fleet: components["schemas"]["SystemHealthFleetRow"][];
+            /** @description The stuck run rows themselves (reconciler's orphan grace). */
+            stuck_runs: components["schemas"]["AdminRun"][];
+            /** Format: date-time */
+            generated_at: string;
+        };
+        SystemHealthNow: {
+            pending_runs: number;
+            running_runs: number;
+            /** @description Absent when nothing is pending. */
+            oldest_pending_age_seconds?: number;
+            runs_last_hour: number;
+            /** @description Running runs whose heartbeat is older than the reconciler's orphan grace. */
+            stuck_runs: number;
+        };
+        SystemHealthPerformance: {
+            window_7d: components["schemas"]["SystemHealthWindow"];
+            window_30d: components["schemas"]["SystemHealthWindow"];
+            /** @description The 30d failed-run split by failure_class. */
+            failure_classes: components["schemas"]["SystemHealthFailureClass"][];
+        };
+        /** @description One performance window over completed (succeeded|failed) runs. */
+        SystemHealthWindow: {
+            completed_runs: number;
+            succeeded_runs: number;
+            success_rate: number;
+            /** @description Absent when the window saw fewer than 10 completed runs — a percentile over three samples is a lie. */
+            duration_p50_ms?: number;
+            /** @description Absent when the window saw fewer than 10 completed runs. */
+            duration_p95_ms?: number;
+        };
+        SystemHealthFailureClass: {
+            /** @description The empty string is the reconciler's unclassified tail. */
+            failure_class: string;
+            count: number;
+        };
+        SystemHealthFleetRow: {
+            tenant_id: string;
+            runs_24h: number;
+            failures_24h: number;
+            /** @description Currently-stuck regardless of the 24h window. */
+            stuck: number;
+        };
+        /** @description Analysis conditions from run_stats over 30d (BOOP-385); zero-valued when nothing has reported. */
+        SystemHealthAnalysis: {
+            sampled_runs: number;
+            codegraph_initialized_rate: number;
+            median_codegraph_index_ms?: number;
+            median_repo_size_bytes?: number;
+        };
+        /**
+         * @description One run's analysis-conditions row (BOOP-385), the
+         *     `stats` member of the run-detail response. Nullable
+         *     figures stay absent when the runner never reported
+         *     them — absence is information, never backfilled. The
+         *     runner POSTs this at end-of-run (job-token gated;
+         *     not part of this session surface).
+         */
+        RunStats: {
+            run_id: string;
+            /** Format: int64 */
+            repo_size_bytes?: number;
+            /** Format: int64 */
+            file_count?: number;
+            /** Format: int64 */
+            diff_files?: number;
+            /** Format: int64 */
+            diff_insertions?: number;
+            /** Format: int64 */
+            diff_deletions?: number;
+            codegraph_initialized: boolean;
+            /** Format: int64 */
+            codegraph_files?: number;
+            /** Format: int64 */
+            codegraph_nodes?: number;
+            /** Format: int64 */
+            codegraph_edges?: number;
+            /** Format: int64 */
+            codegraph_db_bytes?: number;
+            /** Format: int64 */
+            codegraph_index_ms?: number;
+            codegraph_error?: string;
+            /** Format: date-time */
+            recorded_at: string;
         };
     };
     responses: {
@@ -4636,6 +5116,213 @@ export interface operations {
             };
             400: components["responses"]["BadParam"];
             403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    listAdminRuns: {
+        parameters: {
+            query?: {
+                /** @description Exact tenant-id match. Legacy runs (tenant_id NULL) match no tenant filter. */
+                tenant?: string;
+                owner?: string;
+                repo?: string;
+                status?: components["schemas"]["RunStatus"];
+                installation?: number;
+                from?: string;
+                to?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page of runs, each with its telemetry row when one exists. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRunsResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run's diagnostics. Empty sections are [], never null. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRunWithDiagnostics"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    adminRerunRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRerunRequest"];
+            };
+        };
+        responses: {
+            /** @description The re-run row + Job were minted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRerunResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The prior run is still in flight — only terminal runs re-run. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    adminCancelRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description The cancel was recorded; the reconciler transitions the run. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCancelResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The run is already terminal (or went terminal during the call). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "run_already_terminal";
+                        status: components["schemas"]["RunStatus"];
+                    };
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminSystemHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The health snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSystemHealthResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    getAdminRunLogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The presigned URL plus the artifact's identity fields. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRunLogsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The run is still pending/running — no artifact yet. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRunLogsConflict"];
+                };
+            };
             503: components["responses"]["DataLayerDisabled"];
         };
     };

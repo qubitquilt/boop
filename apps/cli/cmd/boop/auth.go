@@ -66,7 +66,7 @@ func (c *cli) cmdAuthLogout(ctx context.Context, args []string) error {
 	// non-fatal: the local clear is the guarantee the user
 	// asked for.
 	if s, serr := session.Load(); serr == nil && s.JWT != "" {
-		cli := client.New(cfg.APIURL, "")
+		cli := client.New(cfg.APIURL)
 		lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_ = cli.PostLogout(lctx, s.JWT)
 		cancel()
@@ -171,7 +171,7 @@ func (c *cli) cmdAuthLogin(ctx context.Context, args []string) error {
 	}
 
 	// 4. Trade the code for a session.
-	cli := client.New(cfg.APIURL, "")
+	cli := client.New(cfg.APIURL)
 	xctx, xcancel := context.WithTimeout(ctx, c.timeout)
 	defer xcancel()
 	payload, err := cli.CLIExchange(xctx, slug, code, state)

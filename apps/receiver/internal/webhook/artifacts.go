@@ -22,8 +22,9 @@
 // the GitHub installation id — the admin platform views group
 // artifacts by tenant and a tenant's slug is stable
 // across installs. artifactKind is one of: prompt,
-// response, diff, tool_invocation, telemetry, summary (BOOP-375,
-// whose parsed payload upserts pr_summaries).
+// response, diff, tool_invocation, telemetry, index, logs,
+// summary (BOOP-375, whose parsed payload upserts
+// pr_summaries).
 
 package webhook
 
@@ -43,10 +44,10 @@ import (
 // defines (BOOP-222e added `index` for the end-of-run
 // artifact-index bundle the runner flushes; BOOP-375 added
 // `summary` for the end-of-run structured summary whose
-// parsed payload upserts pr_summaries). Anything else is
-// rejected at handler time so a future BOOP-X adding
-// another kind is a one-line edit here and a one-line edit
-// in the runner.
+// parsed payload upserts pr_summaries; BOOP-387 added `logs`
+// for the persisted run.jsonl). Anything else is rejected at
+// handler time so a future BOOP-X adding another kind is a
+// one-line edit here and a one-line edit in the runner.
 var artifactKinds = map[string]bool{
 	"prompt":          true,
 	"response":        true,
@@ -54,6 +55,7 @@ var artifactKinds = map[string]bool{
 	"tool_invocation": true,
 	"telemetry":       true,
 	"index":           true,
+	"logs":            true,
 	"summary":         true,
 }
 
@@ -308,9 +310,9 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 // severity, files touched, coverage gaps, failed experts.
 func (h *Handler) persistPRSummary(ctx context.Context, runID, s3Key string, raw json.RawMessage) error {
 	var payload struct {
-		HeadSHA            string           `json:"head_sha"`
-		Verdict            string           `json:"verdict"`
-		Classification     *struct {
+		HeadSHA        string `json:"head_sha"`
+		Verdict        string `json:"verdict"`
+		Classification *struct {
 			Type       string `json:"type"`
 			Confidence string `json:"confidence"`
 		} `json:"classification"`

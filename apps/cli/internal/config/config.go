@@ -6,14 +6,14 @@
 //  2. A JSON file at $XDG_CONFIG_HOME/boop/config.json (falls back to
 //     ~/.config/boop/config.json). The file is optional; a `boop config
 //     write` command materializes it.
-//  3. Environment variables BOOP_API_URL, BOOP_RUNNER_TOKEN, and
-//     BOOP_DASHBOARD_TOKEN. These let an AI agent or CI override
-//     per-invocation without touching the user's config file.
+//  3. Environment variables BOOP_API_URL and BOOP_TENANT_ID. These let
+//     an AI agent or CI override per-invocation without touching the
+//     user's config file.
 //
-// The runner token is the shared secret the receiver gates the
-// runner-only POST endpoints with (X-BOOP-Runner-Token). The dashboard
-// token gates /dashboard/*; the CLI doesn't currently need it, but we
-// accept it so `boop config show` can verify the full picture.
+// BOOP-395 removed the last of the shared-token machinery
+// (BOOP_RUNNER_TOKEN / runner_token): the receiver gates rerun on the
+// platform-admin session middlewares, and the CLI's runner-token
+// field had no caller left. Auth is the session model (BOOP-289).
 package config
 
 import (
@@ -28,10 +28,10 @@ import (
 // stable; the env-var names map to the exported Go fields one-to-one.
 //
 // BOOP-289a rewrote the schema: the session model replaces the
-// legacy shared tokens. RunnerToken survives as a deprecated
-// read-only field (289e's migration window) — `boop config
-// set` refuses to write it and `boop auth login` is the only
-// supported way to authenticate.
+// legacy shared tokens. BOOP-395 removed the last consumer
+// (the rerun command) and the field with it — an old config
+// file's `runner_token` key parses as an unknown key and is
+// ignored.
 type FileConfig struct {
 	// APIURL is the base URL of the boop receiver. Trailing
 	// slashes are tolerated and stripped at resolution time.
@@ -56,12 +56,6 @@ type FileConfig struct {
 	// The well-known default is `boop-cli`; an operator can
 	// override it per deployment for private allow-lists.
 	OAuthClientID string `json:"oauth_client_id,omitempty"`
-	// RunnerToken is the DEPRECATED shared secret for the
-	// legacy POST endpoints (BOOP-289e). Read from the file
-	// and BOOP_RUNNER_TOKEN through the deprecation window;
-	// the /webhook/legacy cutover (BOOP-241e) deletes it.
-	// `boop config set` no longer writes it.
-	RunnerToken string `json:"runner_token,omitempty"`
 }
 
 // WellKnownClientID is the CLI's public OAuth client id
@@ -115,12 +109,9 @@ func Load() (FileConfig, error) {
 	if v := os.Getenv("BOOP_TENANT_ID"); v != "" {
 		cfg.TenantID = v
 	}
-	if v := os.Getenv("BOOP_RUNNER_TOKEN"); v != "" {
-		// BOOP-289e: deprecated. Kept through the migration
-		// window; the warning fires where the token is used
-		// (client), not on every config load.
-		cfg.RunnerToken = v
-	}
+	// BOOP-395: BOOP_RUNNER_TOKEN is no longer read — the
+	// legacy shared-token gate it fed is gone from the
+	// receiver (rerun moved behind the admin session gate).
 	if cfg.APIURL == "" {
 		cfg.APIURL = DefaultAPIURL
 	}

@@ -176,7 +176,7 @@ func TestCLITypeRoundTrip(t *testing.T) {
 			StartedAt:  time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC),
 			DurationMS: int64Ptr(5000),
 		},
-		Telemetry: boopapi.Telemetry{
+		Telemetry: boopapi.RunTelemetry{
 			RunID:       "x",
 			Model:       "minimax/m3",
 			InputTokens: 100,

@@ -29,7 +29,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/michaelruelas/boop-cli/internal/client"
@@ -179,18 +178,6 @@ func (c *cli) run(ctx context.Context) error {
 	}
 }
 
-// warnLegacyTokenOnce prints the BOOP-289e deprecation
-// warning the first time a command uses the legacy shared
-// token path. The window ends at the /webhook/legacy
-// cutover (BOOP-241e), which deletes the endpoint.
-var warnLegacyToken sync.Once
-
-func warnLegacyTokenOnce(w io.Writer) {
-	warnLegacyToken.Do(func() {
-		fmt.Fprintln(w, "boop: warning: the legacy runner-token path is deprecated; run `boop auth login <tenant>` to use session auth (the legacy path ends at the /webhook/legacy cutover)")
-	})
-}
-
 // clientFor builds an api.Client from the resolved config. The
 // receiver token is optional — only POST endpoints require it, and
 // those check at request time.
@@ -199,7 +186,7 @@ func (c *cli) client() (*client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	cli := client.New(cfg.APIURL, cfg.RunnerToken)
+	cli := client.New(cfg.APIURL)
 	// Mark the rerun POST endpoint as idempotent so transient 5xx
 	// errors are retried automatically.
 	cli = cli.WithIdempotentPOST("/api/runs/")
@@ -231,7 +218,12 @@ func (c *cli) cmdReviews(ctx context.Context, args []string) error {
 	if len(args) != 0 {
 		return errUsage("boop reviews: takes no arguments")
 	}
-	cli, err := c.client()
+	// BOOP-395: gated on the platform-admin middlewares.
+	sc, err := c.loadSessionContext()
+	if err != nil {
+		return err
+	}
+	cli, err := sc.clientFor()
 	if err != nil {
 		return err
 	}
@@ -239,6 +231,9 @@ func (c *cli) cmdReviews(ctx context.Context, args []string) error {
 	defer cancel()
 	r, err := cli.ListReviews(ctx)
 	if err != nil {
+		if apiErr, ok := err.(*client.ErrAPI); ok && apiErr.StatusCode == 403 {
+			return fmt.Errorf("boop: platform admin required (this session cannot read reviews)")
+		}
 		return err
 	}
 	return render.Render(c.stdout, r, c.asJSON)
@@ -250,7 +245,12 @@ func (c *cli) cmdInstallations(ctx context.Context, args []string) error {
 	if len(args) != 0 {
 		return errUsage("boop installations: takes no arguments")
 	}
-	cli, err := c.client()
+	// BOOP-395: gated on the platform-admin middlewares.
+	sc, err := c.loadSessionContext()
+	if err != nil {
+		return err
+	}
+	cli, err := sc.clientFor()
 	if err != nil {
 		return err
 	}
@@ -258,6 +258,9 @@ func (c *cli) cmdInstallations(ctx context.Context, args []string) error {
 	defer cancel()
 	r, err := cli.ListInstallations(ctx)
 	if err != nil {
+		if apiErr, ok := err.(*client.ErrAPI); ok && apiErr.StatusCode == 403 {
+			return fmt.Errorf("boop: platform admin required (this session cannot read installations)")
+		}
 		return err
 	}
 	return render.Render(c.stdout, r, c.asJSON)
@@ -428,7 +431,16 @@ func (c *cli) cmdRunsRerun(ctx context.Context, args []string) error {
 		return errUsage("boop runs rerun: --reason is required")
 	}
 
-	cli, err := c.client()
+	// BOOP-395: rerun is a platform-admin session command —
+	// the receiver gates both rerun URLs on
+	// RequireSession(RequirePlatformAdmin), and the legacy
+	// RUNNER_TOKEN path is gone. A 403 says what the caller
+	// needs: platform admin required.
+	sc, err := c.loadSessionContext()
+	if err != nil {
+		return err
+	}
+	cli, err := sc.clientFor()
 	if err != nil {
 		return err
 	}
@@ -439,8 +451,13 @@ func (c *cli) cmdRunsRerun(ctx context.Context, args []string) error {
 		// Show the preview, then require explicit confirmation.
 		preview, err := cli.RerunPreview(ctx, runID)
 		if err != nil {
-			if apiErr, ok := err.(*client.ErrAPI); ok && apiErr.StatusCode == 404 {
-				return fmt.Errorf("boop: run %q not found", runID)
+			if apiErr, ok := err.(*client.ErrAPI); ok {
+				switch apiErr.StatusCode {
+				case 403:
+					return fmt.Errorf("boop: platform admin required (this session cannot re-run runs)")
+				case 404:
+					return fmt.Errorf("boop: run %q not found", runID)
+				}
 			}
 			return err
 		}
@@ -452,20 +469,14 @@ func (c *cli) cmdRunsRerun(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	// BOOP-289e: the legacy shared-token path is deprecated.
-	// The receiver still enforces RUNNER_TOKEN here (BOOP-288
-	// kept the read), but the CLI points at the session path
-	// that replaces it.
-	warnLegacyTokenOnce(c.stderr)
-
 	resp, err := cli.Rerun(ctx, runID, reason)
 	if err != nil {
 		if apiErr, ok := err.(*client.ErrAPI); ok {
 			switch apiErr.StatusCode {
+			case 403:
+				return fmt.Errorf("boop: platform admin required (this session cannot re-run runs)")
 			case 404:
 				return fmt.Errorf("boop: run %q not found", runID)
-			case 401:
-				return fmt.Errorf("boop: unauthorized — check BOOP_RUNNER_TOKEN")
 			case 409:
 				return fmt.Errorf("boop: run %q is not in a terminal state (cannot re-run an in-flight review)", runID)
 			case 400:
@@ -498,7 +509,13 @@ func (c *cli) cmdStats(ctx context.Context, args []string) error {
 	}
 	o.Bucket = bucket
 
-	cli, err := c.client()
+	// BOOP-395: stats is a platform-admin session command —
+	// the legacy ungated GET is gated now.
+	sc, err := c.loadSessionContext()
+	if err != nil {
+		return err
+	}
+	cli, err := sc.clientFor()
 	if err != nil {
 		return err
 	}
@@ -506,6 +523,9 @@ func (c *cli) cmdStats(ctx context.Context, args []string) error {
 	defer cancel()
 	r, err := cli.Stats(ctx, o)
 	if err != nil {
+		if apiErr, ok := err.(*client.ErrAPI); ok && apiErr.StatusCode == 403 {
+			return fmt.Errorf("boop: platform admin required (this session cannot read platform stats)")
+		}
 		return err
 	}
 	return render.Render(c.stdout, r, c.asJSON)
@@ -556,12 +576,8 @@ func (c *cli) cmdConfigShow(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.stdout, "tenant_id:        %s\n", orNone(cfg.TenantID))
 	fmt.Fprintf(c.stdout, "tenant_role:      %s\n", orNone(cfg.TenantRole))
 	fmt.Fprintf(c.stdout, "oauth_client_id:  %s\n", cfg.OAuthClientID)
-	// BOOP-289e: the legacy token still works through the
-	// deprecation window; shown so `config show` keeps
-	// verifying the full credential surface.
-	if cfg.RunnerToken != "" {
-		fmt.Fprintf(c.stdout, "runner token:     %s (deprecated; run `boop auth login`)\n", mask(cfg.RunnerToken))
-	}
+	// BOOP-395: the runner-token line is gone — the CLI no
+	// longer has a runner-token field to show.
 	return nil
 }
 

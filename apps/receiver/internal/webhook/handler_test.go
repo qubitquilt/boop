@@ -1751,7 +1751,6 @@ func TestRecordReaction_UsesCheckJobToken(t *testing.T) {
 		cfg: Config{
 			TargetNamespace: "dev-tools",
 			JobTokenSecret:  "test-job-token-secret",
-			RunnerToken:     "legacy-shared-token",
 		},
 		store:  st,
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),

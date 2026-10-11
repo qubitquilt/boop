@@ -157,15 +157,16 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		Cursor:   q.Get("cursor"),
 	}
 	if s := q.Get("status"); s != "" {
-		// BOOP-326: validate ?status against the four the
+		// BOOP-326: validate ?status against the values the
 		// runs table persists. An unknown value would
 		// reach the store filter and render as an empty
 		// page — a 400 names the typo instead.
+		// BOOP-394: canceled is a real status now.
 		switch rs := store.RunStatus(s); rs {
-		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed:
+		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
 			f.Status = rs
 		default:
-			writeListParamError(w, "status", "must be one of: pending, running, succeeded, failed")
+			writeListParamError(w, "status", "must be one of: pending, running, succeeded, failed, canceled")
 			return
 		}
 	}

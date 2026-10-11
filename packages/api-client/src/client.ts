@@ -289,6 +289,35 @@ export class BoopApiClient {
     return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/runs${query ? `?${query}` : ""}`)) as components["schemas"]["TenantRunsResponse"];
   }
 
+  // BOOP-383: the cross-tenant runs read surface.
+  async adminRuns(query = ""): Promise<components["schemas"]["AdminRunsResponse"]> {
+    return (await this.get(`/api/admin/runs${query ? `?${query}` : ""}`)) as components["schemas"]["AdminRunsResponse"];
+  }
+
+  async adminRun(id: string): Promise<components["schemas"]["AdminRunWithDiagnostics"]> {
+    return (await this.get(`/api/admin/runs/${encodeURIComponent(id)}`)) as components["schemas"]["AdminRunWithDiagnostics"];
+  }
+
+  // BOOP-388: the persisted-run-log presign for a terminal run.
+  async adminRunLogs(id: string): Promise<components["schemas"]["AdminRunLogsResponse"]> {
+    return (await this.get(`/api/admin/runs/${encodeURIComponent(id)}/logs`)) as components["schemas"]["AdminRunLogsResponse"];
+  }
+
+  // BOOP-391: the system-health aggregation for the /system page.
+  async adminSystemHealth(): Promise<components["schemas"]["AdminSystemHealthResponse"]> {
+    return (await this.get("/api/admin/system/health")) as components["schemas"]["AdminSystemHealthResponse"];
+  }
+
+  // BOOP-393: the session-gated rerun (confirm + reason).
+  async adminRerunRun(id: string, body: { confirm: boolean; reason: string }): Promise<components["schemas"]["AdminRerunResponse"]> {
+    return (await this.post(`/api/admin/runs/${encodeURIComponent(id)}/rerun`, body)) as components["schemas"]["AdminRerunResponse"];
+  }
+
+  // BOOP-394: the deliberate cancel (confirm + reason).
+  async adminCancelRun(id: string, body: { confirm: boolean; reason: string }): Promise<components["schemas"]["AdminCancelResponse"]> {
+    return (await this.post(`/api/admin/runs/${encodeURIComponent(id)}/cancel`, body)) as components["schemas"]["AdminCancelResponse"];
+  }
+
   async adminTenantPRs(id: string, query = ""): Promise<components["schemas"]["PRsResponse"]> {
     return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/prs${query ? `?${query}` : ""}`)) as components["schemas"]["PRsResponse"];
   }

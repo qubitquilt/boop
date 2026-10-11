@@ -67,9 +67,8 @@ type telemetryRequest struct {
 // token usage and cost. We REPLACE any existing row (a re-run
 // or re-delivery of the same run should land on the same row).
 //
-// Auth: X-BOOP-Runner-Token must match Config.RunnerToken. A
-// missing token or non-matching token returns 401. We use
-// constant-time compare to avoid timing leaks.
+// Auth: the per-Job token (checkJobToken) — the run id in the
+// URL is the Job name the token was minted for.
 func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -494,4 +493,127 @@ func isForeignKeyError(err error) bool {
 		return pgErr.Code == "23503"
 	}
 	return strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
+}
+
+// runStatsRequest is the body of POST /api/runs/:id/stats
+// (BOOP-385). Field names mirror the store's run_stats
+// columns so the runner's JSON decodes without an adapter.
+// Every figure is optional — a measurement the runner could
+// not take stays absent, never zero. Unknown fields are
+// rejected (DisallowUnknownFields) so a runner/receiver
+// schema drift surfaces as a 400 naming the field, not a
+// silently dropped column.
+type runStatsRequest struct {
+	RepoSizeBytes        *int64  `json:"repo_size_bytes,omitempty"`
+	FileCount            *int64  `json:"file_count,omitempty"`
+	DiffFiles            *int64  `json:"diff_files,omitempty"`
+	DiffInsertions       *int64  `json:"diff_insertions,omitempty"`
+	DiffDeletions        *int64  `json:"diff_deletions,omitempty"`
+	CodeGraphInitialized bool    `json:"codegraph_initialized"`
+	CodeGraphFiles       *int64  `json:"codegraph_files,omitempty"`
+	CodeGraphNodes       *int64  `json:"codegraph_nodes,omitempty"`
+	CodeGraphEdges       *int64  `json:"codegraph_edges,omitempty"`
+	CodeGraphDBBytes     *int64  `json:"codegraph_db_bytes,omitempty"`
+	CodeGraphIndexMS     *int64  `json:"codegraph_index_ms,omitempty"`
+	CodeGraphError       *string `json:"codegraph_error,omitempty"`
+}
+
+// RecordRunStats handles POST /api/runs/:id/stats (BOOP-385).
+// One best-effort POST at end-of-run, alongside the telemetry
+// flush. Unlike telemetry there is no 202 retry contract: the
+// run row exists before the Job is submitted (webhook
+// UpsertRun), so an unknown run is a 404, not a race. The
+// upsert is idempotent — a re-run of the same job name
+// re-records onto the same row.
+func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// name the runner reports back; the token was minted
+	// for that exact jobName at submitJob time. A leaked
+	// token from one Job cannot impersonate another.
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	dec.DisallowUnknownFields()
+	var body runStatsRequest
+	if err := dec.Decode(&body); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	// Non-negative integers only: a negative figure is a
+	// runner bug, and storing it would poison every median
+	// the system page computes. 400 names the field, first
+	// offender in a fixed order.
+	for _, nv := range []struct {
+		name  string
+		value *int64
+	}{
+		{"repo_size_bytes", body.RepoSizeBytes},
+		{"file_count", body.FileCount},
+		{"diff_files", body.DiffFiles},
+		{"diff_insertions", body.DiffInsertions},
+		{"diff_deletions", body.DiffDeletions},
+		{"codegraph_files", body.CodeGraphFiles},
+		{"codegraph_nodes", body.CodeGraphNodes},
+		{"codegraph_edges", body.CodeGraphEdges},
+		{"codegraph_db_bytes", body.CodeGraphDBBytes},
+		{"codegraph_index_ms", body.CodeGraphIndexMS},
+	} {
+		if nv.value != nil && *nv.value < 0 {
+			http.Error(w, nv.name+" must be non-negative", http.StatusBadRequest)
+			return
+		}
+	}
+	if _, err := h.store.GetRun(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			// Run rows pre-exist the Job, so this is not
+			// the telemetry fast-start race — an unknown
+			// run here is a bad id (or a pruned run), and
+			// 404 says so instead of inviting a retry.
+			http.Error(w, "run not found", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("record run stats pre-check", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	if _, err := h.store.UpsertRunStats(r.Context(), store.RunStats{
+		RunID:                id,
+		RepoSizeBytes:        body.RepoSizeBytes,
+		FileCount:            body.FileCount,
+		DiffFiles:            body.DiffFiles,
+		DiffInsertions:       body.DiffInsertions,
+		DiffDeletions:        body.DiffDeletions,
+		CodeGraphInitialized: body.CodeGraphInitialized,
+		CodeGraphFiles:       body.CodeGraphFiles,
+		CodeGraphNodes:       body.CodeGraphNodes,
+		CodeGraphEdges:       body.CodeGraphEdges,
+		CodeGraphDBBytes:     body.CodeGraphDBBytes,
+		CodeGraphIndexMS:     body.CodeGraphIndexMS,
+		CodeGraphError:       stringPtrValue(body.CodeGraphError),
+	}); err != nil {
+		h.logger.Warn("record run stats", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// stringPtrValue dereferences an optional string for the store
+// layer's plain-string fields (empty string = absent).
+func stringPtrValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

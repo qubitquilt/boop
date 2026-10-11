@@ -1876,6 +1876,181 @@ paths:
         "400": { $ref: "#/components/responses/BadParam" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs:
+    get:
+      tags: [admin]
+      operationId: listAdminRuns
+      summary: |
+        The cross-tenant runs list (BOOP-383). Same query
+        grammar as the tenant runs list; every row carries
+        its tenant_id. Keyset cursor on (started_at, id);
+        status is pending|running|succeeded|failed.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: tenant, in: query, schema: { type: string }, description: "Exact tenant-id match. Legacy runs (tenant_id NULL) match no tenant filter." }
+        - { name: owner, in: query, schema: { type: string } }
+        - { name: repo, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/RunStatus" } }
+        - { name: installation, in: query, schema: { type: integer, format: int64 } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: The page of runs, each with its telemetry row when one exists.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRunsResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}:
+    get:
+      tags: [admin]
+      operationId: getAdminRun
+      summary: |
+        One run with its full diagnostics (BOOP-383): run +
+        telemetry + stage waterfall + per-skill telemetry +
+        artifacts + re-run lineage. What the removed Go
+        dashboard (BOOP-288) used to render, as JSON.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+      responses:
+        "200":
+          description: The run's diagnostics. Empty sections are [], never null.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRunWithDiagnostics" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}/rerun:
+    post:
+      tags: [admin]
+      operationId: adminRerunRun
+      summary: |
+        Re-run a terminal run (BOOP-393). Same body, same 400s,
+        same in-flight 409 as the legacy token route — one code
+        path, two gates. The audit row records the admin's
+        session sub as the actor.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminRerunRequest" }
+      responses:
+        "202":
+          description: The re-run row + Job were minted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRerunResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The prior run is still in flight — only terminal runs re-run.
+          content:
+            text/plain:
+              schema: { type: string }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}/cancel:
+    post:
+      tags: [admin]
+      operationId: adminCancelRun
+      summary: |
+        Cancel a pending/running review (BOOP-394). Deletes the
+        K8s Job and records the cancel request; the reconciler
+        owns the status transition (the run shows `canceled`
+        within one tick). 409 on a terminal run — refresh
+        instead of erroring, the race may have resolved in the
+        caller's favor. The audit row records the admin sub +
+        the reason.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminCancelRequest" }
+      responses:
+        "202":
+          description: The cancel was recorded; the reconciler transitions the run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminCancelResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The run is already terminal (or went terminal during the call).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reason, status]
+                properties:
+                  reason: { type: string, enum: [run_already_terminal] }
+                  status: { $ref: "#/components/schemas/RunStatus" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/system/health:
+    get:
+      tags: [admin]
+      operationId: getAdminSystemHealth
+      summary: |
+        The system-health aggregation (BOOP-391): what is in
+        flight now, review-duration percentiles over 7d/30d,
+        the failure-class split, analysis conditions from
+        run_stats (sparse-tolerant), and the per-tenant fleet
+        rollup. Stuck means the reconciler's own orphan grace.
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The health snapshot.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSystemHealthResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/runs/{id}/logs:
+    get:
+      tags: [admin]
+      operationId: getAdminRunLogs
+      summary: |
+        A presigned GET for the run's persisted log artifact
+        (BOOP-388; kind `logs`, BOOP-387). 404 when the run is
+        unknown or has no uploaded logs artifact; 409 with
+        {reason: "run_still_running"} while the run is still
+        pending/running — the UI switches to the live stream
+        (BOOP-389) instead.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+      responses:
+        "200":
+          description: The presigned URL plus the artifact's identity fields.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRunLogsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The run is still pending/running — no artifact yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRunLogsConflict" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
 components:
   securitySchemes:
     boopSession:
@@ -2068,7 +2243,7 @@ components:
           description: Required; audited.
     RunStatus:
       type: string
-      enum: [pending, running, succeeded, failed]
+      enum: [pending, running, succeeded, failed, canceled]
     TenantRun:
       type: object
       required: [id, owner, repo, pr_number, commit_sha, review_number, status, started_at, model, input_tokens, output_tokens, total_tokens, cost_usd, step_count]
@@ -2340,7 +2515,7 @@ components:
         created_at: { type: string, format: date-time }
     ArtifactKind:
       type: string
-      enum: [prompt, response, diff, tool_invocation, telemetry, summary]
+      enum: [prompt, response, diff, tool_invocation, telemetry, index, logs, summary]
     TenantArtifactsResponse:
       type: object
       required: [run_id, artifacts]
@@ -3039,6 +3214,326 @@ components:
       properties:
         field: { type: string }
         message: { type: string }
+    AdminRun:
+      type: object
+      required: [id, owner, repo, pr_number, commit_sha, review_number, installation_id, status, started_at, created_at, updated_at]
+      description: |
+        One run row (the runs store table). status is
+        pending | running | succeeded | failed | canceled —
+        the values the runs table persists. A canceled run
+        (BOOP-394) does not count against the tenant's daily
+        cap and stays out of every success-rate denominator.
+      properties:
+        id: { type: string, description: The run id — the K8s Job name. }
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer }
+        commit_sha: { type: string }
+        base_ref: { type: string }
+        review_number: { type: integer }
+        reason: { type: string }
+        installation_id: { type: integer, format: int64 }
+        tenant_id: { type: string, description: Absent on legacy pre-BOOP-210 rows. }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
+        error: { type: string }
+        failure_class: { type: string }
+        last_heartbeat_at: { type: string, format: date-time }
+        parent_run_id: { type: string }
+        superseded_by_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AdminTelemetry:
+      type: object
+      required: [run_id, model, input_tokens, output_tokens, total_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, cost_prompt_usd, cost_completion_usd, cost_upstream_usd, is_byok, server_tool_calls_executed, server_tool_calls_requested, step_count, recorded_at]
+      description: The run's aggregate telemetry row (the telemetry store table), full admin slice.
+      properties:
+        run_id: { type: string }
+        model: { type: string }
+        provider: { type: string }
+        input_tokens: { type: integer, format: int64 }
+        output_tokens: { type: integer, format: int64 }
+        total_tokens: { type: integer, format: int64 }
+        reasoning_tokens: { type: integer, format: int64 }
+        cache_read_tokens: { type: integer, format: int64 }
+        cache_write_tokens: { type: integer, format: int64 }
+        cost_usd: { type: number }
+        cost_prompt_usd: { type: number }
+        cost_completion_usd: { type: number }
+        cost_upstream_usd: { type: number }
+        is_byok: { type: boolean }
+        server_tool_calls_executed: { type: integer, format: int64 }
+        server_tool_calls_requested: { type: integer, format: int64 }
+        request_id: { type: string }
+        duration_ms: { type: integer, format: int64 }
+        step_count: { type: integer }
+        recorded_at: { type: string, format: date-time }
+        error: { type: string }
+        error_status_code: { type: integer, format: int64 }
+        error_content_type: { type: string }
+        error_body: { type: string }
+    AdminRunRow:
+      type: object
+      required: [id, owner, repo, pr_number, commit_sha, review_number, installation_id, status, started_at, created_at, updated_at]
+      description: One list row — the run fields plus its telemetry object when the run has one.
+      properties:
+        id: { type: string, description: The run id — the K8s Job name. }
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer }
+        commit_sha: { type: string }
+        base_ref: { type: string }
+        review_number: { type: integer }
+        reason: { type: string }
+        installation_id: { type: integer, format: int64 }
+        tenant_id: { type: string, description: Absent on legacy pre-BOOP-210 rows. }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
+        error: { type: string }
+        failure_class: { type: string }
+        last_heartbeat_at: { type: string, format: date-time }
+        parent_run_id: { type: string }
+        superseded_by_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        telemetry: { $ref: "#/components/schemas/AdminTelemetry" }
+    AdminRunsResponse:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items: { $ref: "#/components/schemas/AdminRunRow" }
+        next_cursor: { type: string }
+    AdminRunWithDiagnostics:
+      type: object
+      required: [id, owner, repo, pr_number, commit_sha, review_number, installation_id, status, started_at, created_at, updated_at, stages, lens_telemetry, artifacts]
+      description: |
+        The run-detail aggregation (BOOP-383). parent_run /
+        superseded_by carry the linked run rows when the
+        lineage ids are set — one hop each, never a walk.
+      properties:
+        id: { type: string, description: The run id — the K8s Job name. }
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer }
+        commit_sha: { type: string }
+        base_ref: { type: string }
+        review_number: { type: integer }
+        reason: { type: string }
+        installation_id: { type: integer, format: int64 }
+        tenant_id: { type: string, description: Absent on legacy pre-BOOP-210 rows. }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
+        error: { type: string }
+        failure_class: { type: string }
+        last_heartbeat_at: { type: string, format: date-time }
+        parent_run_id: { type: string }
+        superseded_by_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        telemetry: { $ref: "#/components/schemas/AdminTelemetry" }
+        stages:
+          type: array
+          description: Receiver-stamped stage rows, ordered by started_at. meta is an opaque JSON string.
+          items: { $ref: "#/components/schemas/RunStage" }
+        lens_telemetry:
+          type: array
+          description: One row per (run, lens); ordered cost-desc.
+          items: { $ref: "#/components/schemas/LensTelemetryRow" }
+        artifacts:
+          type: array
+          description: The run's artifact rows — ids, kinds, sizes, sha256. No presigned URLs here.
+          items: { $ref: "#/components/schemas/Artifact" }
+        stats: { $ref: "#/components/schemas/RunStats" }
+        parent_run: { $ref: "#/components/schemas/AdminRun" }
+        superseded_by: { $ref: "#/components/schemas/AdminRun" }
+    RunStage:
+      type: object
+      required: [id, run_id, stage, started_at]
+      description: One run_stages row. Timestamps are receiver-stamped (one clock for the whole waterfall).
+      properties:
+        id: { type: integer, format: int64 }
+        run_id: { type: string }
+        stage: { type: string }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
+        meta: { type: string, description: Opaque JSON blob from the runner; passed through verbatim. }
+    LensTelemetryRow:
+      type: object
+      required: [id, run_id, lens, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd, step_count, recorded_at]
+      description: One lens_telemetry row — one lens's contribution to the run's aggregate.
+      properties:
+        id: { type: integer, format: int64 }
+        run_id: { type: string }
+        lens: { type: string }
+        model: { type: string }
+        provider: { type: string }
+        input_tokens: { type: integer, format: int64 }
+        output_tokens: { type: integer, format: int64 }
+        reasoning_tokens: { type: integer, format: int64 }
+        cache_read_tokens: { type: integer, format: int64 }
+        cache_write_tokens: { type: integer, format: int64 }
+        cost_usd: { type: number }
+        step_count: { type: integer }
+        recorded_at: { type: string, format: date-time }
+    Artifact:
+      type: object
+      required: [id, run_id, kind, s3_key, size_bytes, sha256, uploaded, created_at]
+      description: One artifacts row (BOOP-221). The download flow is BOOP-378's by-id shape; this lists only.
+      properties:
+        id: { type: integer, format: int64 }
+        run_id: { type: string }
+        kind: { $ref: "#/components/schemas/ArtifactKind" }
+        s3_key: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        sha256: { type: string }
+        uploaded: { type: boolean }
+        created_at: { type: string, format: date-time }
+    AdminCancelRequest:
+      type: object
+      required: [confirm, reason]
+      description: The confirm + reason discipline (BOOP-394). The reason is what the audit row records.
+      properties:
+        confirm: { type: boolean, description: Must be true. }
+        reason: { type: string }
+    AdminCancelResponse:
+      type: object
+      required: [run_id, requestedBy, note]
+      properties:
+        run_id: { type: string }
+        requestedBy: { type: string }
+        note: { type: string }
+    AdminRerunRequest:
+      type: object
+      required: [confirm, reason]
+      description: The confirm + reason discipline (BOOP-393). The reason is load-bearing — the audit row records it.
+      properties:
+        confirm: { type: boolean, description: Must be true — defense against a CSRF or a stale tab. }
+        reason: { type: string }
+    AdminRerunResponse:
+      type: object
+      required: [new_run_id, prior_run_id, parent_run_id]
+      properties:
+        new_run_id: { type: string }
+        prior_run_id: { type: string }
+        parent_run_id: { type: string }
+    AdminRunLogsResponse:
+      type: object
+      required: [run_id, logs_url, size_bytes, sha256, recorded_at]
+      description: The presigned GET (5-minute TTL) for the run's persisted log artifact (BOOP-387).
+      properties:
+        run_id: { type: string }
+        logs_url: { type: string, description: "The presigned GET URL. A presign failure is a 500, so a 200 always carries one." }
+        size_bytes: { type: integer, format: int64 }
+        sha256: { type: string }
+        recorded_at: { type: string, format: date-time }
+    AdminRunLogsConflict:
+      type: object
+      required: [reason]
+      description: The 409 body — the run has not finished, so there is no persisted log yet.
+      properties:
+        reason: { type: string, enum: [run_still_running] }
+    AdminSystemHealthResponse:
+      type: object
+      required: [now, performance, analysis_conditions, fleet, stuck_runs, generated_at]
+      description: The /system page's data (BOOP-391). All sections computed live; nothing persisted.
+      properties:
+        now: { $ref: "#/components/schemas/SystemHealthNow" }
+        performance: { $ref: "#/components/schemas/SystemHealthPerformance" }
+        analysis_conditions: { $ref: "#/components/schemas/SystemHealthAnalysis" }
+        fleet:
+          type: array
+          items: { $ref: "#/components/schemas/SystemHealthFleetRow" }
+        stuck_runs:
+          type: array
+          description: The stuck run rows themselves (reconciler's orphan grace).
+          items: { $ref: "#/components/schemas/AdminRun" }
+        generated_at: { type: string, format: date-time }
+    SystemHealthNow:
+      type: object
+      required: [pending_runs, running_runs, runs_last_hour, stuck_runs]
+      properties:
+        pending_runs: { type: integer }
+        running_runs: { type: integer }
+        oldest_pending_age_seconds: { type: integer, description: Absent when nothing is pending. }
+        runs_last_hour: { type: integer }
+        stuck_runs: { type: integer, description: Running runs whose heartbeat is older than the reconciler's orphan grace. }
+    SystemHealthPerformance:
+      type: object
+      required: [window_7d, window_30d, failure_classes]
+      properties:
+        window_7d: { $ref: "#/components/schemas/SystemHealthWindow" }
+        window_30d: { $ref: "#/components/schemas/SystemHealthWindow" }
+        failure_classes:
+          type: array
+          description: The 30d failed-run split by failure_class.
+          items: { $ref: "#/components/schemas/SystemHealthFailureClass" }
+    SystemHealthWindow:
+      type: object
+      required: [completed_runs, succeeded_runs, success_rate]
+      description: One performance window over completed (succeeded|failed) runs.
+      properties:
+        completed_runs: { type: integer }
+        succeeded_runs: { type: integer }
+        success_rate: { type: number }
+        duration_p50_ms: { type: number, description: "Absent when the window saw fewer than 10 completed runs — a percentile over three samples is a lie." }
+        duration_p95_ms: { type: number, description: "Absent when the window saw fewer than 10 completed runs." }
+    SystemHealthFailureClass:
+      type: object
+      required: [failure_class, count]
+      properties:
+        failure_class: { type: string, description: "The empty string is the reconciler's unclassified tail." }
+        count: { type: integer }
+    SystemHealthFleetRow:
+      type: object
+      required: [tenant_id, runs_24h, failures_24h, stuck]
+      properties:
+        tenant_id: { type: string }
+        runs_24h: { type: integer }
+        failures_24h: { type: integer }
+        stuck: { type: integer, description: Currently-stuck regardless of the 24h window. }
+    SystemHealthAnalysis:
+      type: object
+      required: [sampled_runs, codegraph_initialized_rate]
+      description: Analysis conditions from run_stats over 30d (BOOP-385); zero-valued when nothing has reported.
+      properties:
+        sampled_runs: { type: integer }
+        codegraph_initialized_rate: { type: number }
+        median_codegraph_index_ms: { type: number }
+        median_repo_size_bytes: { type: number }
+    RunStats:
+      type: object
+      required: [run_id, codegraph_initialized, recorded_at]
+      description: |
+        One run's analysis-conditions row (BOOP-385), the
+        `stats` member of the run-detail response. Nullable
+        figures stay absent when the runner never reported
+        them — absence is information, never backfilled. The
+        runner POSTs this at end-of-run (job-token gated;
+        not part of this session surface).
+      properties:
+        run_id: { type: string }
+        repo_size_bytes: { type: integer, format: int64 }
+        file_count: { type: integer, format: int64 }
+        diff_files: { type: integer, format: int64 }
+        diff_insertions: { type: integer, format: int64 }
+        diff_deletions: { type: integer, format: int64 }
+        codegraph_initialized: { type: boolean }
+        codegraph_files: { type: integer, format: int64 }
+        codegraph_nodes: { type: integer, format: int64 }
+        codegraph_edges: { type: integer, format: int64 }
+        codegraph_db_bytes: { type: integer, format: int64 }
+        codegraph_index_ms: { type: integer, format: int64 }
+        codegraph_error: { type: string }
+        recorded_at: { type: string, format: date-time }
   responses:
     Unauthorized:
       description: Missing or invalid session.

@@ -267,14 +267,18 @@ later tickets depend on earlier ones.
   336–341 are the CodeGraph capability wave — a persistent
   per-repo symbol graph on the tenant PVC plus the agent tool that
   queries it.)
-- **Planned (tickets written, not started):** BOOP-383 → 395, the
-  operations-visibility wave — a global, session-gated admin view
-  of every run and PR: cross-tenant runs list + run detail with the
-  stage waterfall, persisted run logs, live output for running
-  Jobs, codegraph + repo-size stats, a system-health page, and the
-  rerun/cancel controls. Two tickets carry pending product
-  decisions (BOOP-394 cancel semantics, BOOP-395 gating the legacy
-  GET surface). See the wave section below.
+- **Landed:** BOOP-383 → 395, the operations-visibility wave
+  (single squashed wave commit, per the 306→316 precedent).
+  The global admin read surface (383/384), run_stats
+  persistence + the runner's stats POST (385/386), the
+  persisted run log + its admin read (387/388), the SSE live
+  stream (389), the log viewer + polling hook (390), the
+  system-health endpoint + page + real home + wired metric
+  deep-dives (391/392), the session-gated rerun (393), the
+  cancel control (394 — maintainer decisions settled: new
+  `canceled` status, cap-exempt, spend left recorded,
+  platform-admin-only), and the legacy-surface gate (395 —
+  maintainer decision: gate them all; `RUNNER_TOKEN` removed).
 - **Landed:** BOOP-306 → 316 (`4ffe6ff`, squashed from
   `feature/local-run-improvements`; authored there as per-ticket
   commits — 312 `e1ad74d`, 313 `333c35e`, 314 `8d18b2a`,
@@ -407,15 +411,15 @@ Out-of-stack and landable as its own chain — the operations-visibility
 wave (see "Operations visibility wave" for the design note):
 
 ```
-BOOP-383→384  receiver+web-admin: the global runs read surface (383 gates 384)
-BOOP-385→386  store+receiver+runner: run stats — codegraph, repo size, diff shape (385 gates 386)
-BOOP-387→388  runner+receiver: persisted run logs (387 gates 388)
-BOOP-389      receiver: live output for running runs (SSE pod-log stream)
-BOOP-390      web-admin: log viewer + live tail + usePolling (needs 384, 388, 389)
-BOOP-391→392  receiver+web-admin: system health + real home + metrics deep-dives (391 gates 392)
-BOOP-393      receiver+web-admin: admin rerun control (needs 384 for the UI)
-BOOP-394      receiver+web-admin: run cancel (decision pending)
-BOOP-395      receiver: gate the legacy dashboard GET surface (decision pending; needs 383, 393)
+BOOP-383★→384★  receiver+web-admin: the global runs read surface (383 gates 384)
+BOOP-385★→386★  store+receiver+runner: run stats — codegraph, repo size, diff shape (385 gates 386)
+BOOP-387★→388★  runner+receiver: persisted run logs (387 gates 388)
+BOOP-389★      receiver: live output for running runs (SSE pod-log stream)
+BOOP-390★      web-admin: log viewer + live tail + usePolling (needs 384, 388, 389)
+BOOP-391★→392★  receiver+web-admin: system health + real home + metrics deep-dives (391 gates 392)
+BOOP-393★      receiver+web-admin: admin rerun control (needs 384 for the UI)
+BOOP-394★      receiver+web-admin: run cancel (decisions settled: new status, cap-exempt)
+BOOP-395★      receiver: gate the legacy dashboard GET surface (decision settled: gate them all; needs 383, 393)
 ```
 
 Out-of-stack and landable as its own chain — the CodeGraph

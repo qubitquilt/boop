@@ -349,6 +349,26 @@ POSTs a per-stage start/end row plus the run's telemetry, lens
 rows, and findings batch at end-of-run. Artifact uploads
 (BOOP-222) ride the same token and endpoints.
 
+**BOOP-386: the analysis-conditions POST.** One
+`POST /api/runs/{id}/stats` at end-of-run (after the telemetry
+flush, through the same `BOOP_DASHBOARD_URL` / token contract)
+reports the repo size (`du -sk` × 1024), file count
+(`git ls-files | wc -l`), diff shape (`git diff --numstat`), and
+the codegraph index status the graph sub-stage already read
+(`state.codeGraphStats`; a failed `sync` rides along as
+`codegraph_error`). Fields absent when never measured — a
+codegraph-disabled run reports `codegraph_initialized: false`
+and NO graph fields, not zeros. Best-effort: a failed POST is a
+lost measurement for one run, never a failed review.
+
+**BOOP-387: the persisted run log.** The accumulated `runLog`
+buffer uploads as one `logs`-kind artifact (`run.jsonl`) at the
+very end of the telemetry flush — last, so a failed log upload
+never delays the cost/finding payloads. Tail-truncated at
+10 MB with a first-line truncation marker (the end is where
+failures live). Rides the artifact circuit breaker; when it is
+open the log is simply lost (stdout had it).
+
 Each `postStatus(stage, detail)` PATCHes the existing status comment
 additively: a `<!-- boop-timeline -->` separator splits the receiver's
 header from the runner's timeline. Earlier entries are trimmed if the

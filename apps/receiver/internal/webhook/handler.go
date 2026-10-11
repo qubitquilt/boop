@@ -83,8 +83,14 @@ type Config struct {
 	TargetNamespace string
 	BotLogin        string // GitHub login of the bot, used to ignore self-comments
 	DBPath          string // sqlite path; empty disables the data layer (legacy mode)
-	RunnerToken     string // BOOP-213: legacy shared secret for the runner's POST endpoints. Deprecated — JobTokenSecret replaces it for per-Job tokens. Empty + JobTokenSecret empty rejects all runner posts.
-	JobTokenSecret  string // BOOP-213: HMAC secret for mintJobToken / validateJobToken. The receiver refuses to start if this is unset; main.go maps BOOP_JOB_TOKEN_SECRET into it. Rotated independently of WebhookSecret.
+	// JobTokenSecret is the BOOP-213 HMAC secret for
+	// mintJobToken / validateJobToken. The receiver refuses
+	// to start if this is unset; main.go maps
+	// BOOP_JOB_TOKEN_SECRET into it. Rotated independently of
+	// WebhookSecret. (BOOP-395 removed the legacy
+	// RUNNER_TOKEN — the per-Job token is the only runner
+	// auth.)
+	JobTokenSecret string
 	// PublicBaseURL is the operator-facing web origin (e.g.
 	// "https://app.booppr.com"). The Job builder stamps
 	// BOOP_RUN_URL = <PublicBaseURL>/t/<tenant>/runs/<job> so the
@@ -104,6 +110,12 @@ type Config struct {
 	// invalidate runner auth and vice versa.
 	Sessions            *auth.SessionManager
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
+	// RunLogStreamMax bounds the SSE pod-log relay on
+	// /api/admin/runs/{id}/logs/stream (BOOP-389). Zero falls
+	// back to the review Job's activeDeadlineSeconds (30 min)
+	// — the stream can never outlive the Job it watches.
+	// Tests shorten it; production leaves it unset.
+	RunLogStreamMax time.Duration
 	// KMSProvider is the envelope-encryption provider used
 	// to decrypt per-tenant webhook secrets stored in
 	// tenants.webhook_secret_enc. Required: the webhook

@@ -1,0 +1,186 @@
+// run-stats: BOOP-386 — collect, once, the analysis-condition
+// numbers BOOP-385 persists (repo size, file count, diff shape,
+// codegraph index shape) and POST them to the receiver at
+// end-of-run.
+//
+// No new measurements are invented: the repo shape is two cheap
+// execs in the post-clone stage, the diff shape is one numstat
+// exec over the range the run already reviews, and the codegraph
+// figures are the `codegraph status --json` read the workflow
+// already performs. Everything is best-effort: a failed exec or
+// a failed POST is a lost measurement for one run, never a
+// failed review.
+
+import { z } from "zod";
+import { codeGraphStatus, type CodeGraphStatus } from "./codegraph.ts";
+import type { ExecFileLike } from "../types.ts";
+
+/** Figures collected during the run, threaded through State. */
+export type RunStatsDraft = {
+  repoSizeBytes?: number;
+  fileCount?: number;
+  diffFiles?: number;
+  diffInsertions?: number;
+  diffDeletions?: number;
+  codeGraphError?: string;
+};
+
+/** The wire shape POST /api/runs/{id}/stats accepts (BOOP-385). */
+export type RunStatsReport = {
+  repo_size_bytes?: number;
+  file_count?: number;
+  diff_files?: number;
+  diff_insertions?: number;
+  diff_deletions?: number;
+  codegraph_initialized: boolean;
+  codegraph_files?: number;
+  codegraph_nodes?: number;
+  codegraph_edges?: number;
+  codegraph_db_bytes?: number;
+  codegraph_index_ms?: number;
+  codegraph_error?: string;
+};
+
+/**
+ * Mirrored zod schema of the receiver's runStatsRequest struct.
+ * The flags zod-mirror pattern: the receiver's struct is the
+ * contract, this schema pins the runner's side so a test can
+ * prove the body the runner builds parses against it.
+ */
+export const runStatsWireSchema = z.object({
+  repo_size_bytes: z.number().int().nonnegative().optional(),
+  file_count: z.number().int().nonnegative().optional(),
+  diff_files: z.number().int().nonnegative().optional(),
+  diff_insertions: z.number().int().nonnegative().optional(),
+  diff_deletions: z.number().int().nonnegative().optional(),
+  codegraph_initialized: z.boolean(),
+  codegraph_files: z.number().int().nonnegative().optional(),
+  codegraph_nodes: z.number().int().nonnegative().optional(),
+  codegraph_edges: z.number().int().nonnegative().optional(),
+  codegraph_db_bytes: z.number().int().nonnegative().optional(),
+  codegraph_index_ms: z.number().int().nonnegative().optional(),
+  codegraph_error: z.string().optional(),
+});
+
+type Counters = {
+  log?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+  errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
+};
+
+/**
+ * collectRepoShape runs the two cheap execs the clone stage
+ * already paid for: `git ls-files` (file count) and `du -sk`
+ * (worktree size, KB -> bytes). Any failure leaves the field
+ * unset — absence is information.
+ */
+export async function collectRepoShape(
+  execFile: ExecFileLike,
+  repoDir: string,
+  counters: Counters = {},
+): Promise<RunStatsDraft> {
+  const draft: RunStatsDraft = {};
+  try {
+    const out = await execFile("git", ["ls-files"], {
+      cwd: repoDir,
+      timeout: 20_000,
+    });
+    if (out && typeof out.exitCode === "number" && out.exitCode !== 0) {
+      counters.errlog?.("run-stats", "git ls-files failed", { exitCode: out.exitCode });
+    } else {
+      const lines = String(out?.stdout ?? "").split("\n").filter(Boolean);
+      draft.fileCount = lines.length;
+    }
+  } catch (err) {
+    counters.errlog?.("run-stats", "git ls-files failed", { err: String(err instanceof Error ? err.message : err) });
+  }
+  try {
+    const out = await execFile("du", ["-sk", repoDir], {
+      timeout: 20_000,
+    });
+    if (out && typeof out.exitCode === "number" && out.exitCode !== 0) {
+      counters.errlog?.("run-stats", "du failed", { exitCode: out.exitCode });
+    } else {
+      const kb = Number.parseInt(String(out?.stdout ?? "").split(/\s+/)[0] ?? "", 10);
+      if (Number.isFinite(kb)) draft.repoSizeBytes = kb * 1024;
+    }
+  } catch (err) {
+    counters.errlog?.("run-stats", "du failed", { err: String(err instanceof Error ? err.message : err) });
+  }
+  return draft;
+}
+
+/**
+ * collectDiffShape parses `git diff --numstat <range>`. Binary
+ * files report "-	-	<path>" and contribute a file to the count
+ * but no insertions/deletions.
+ */
+export async function collectDiffShape(
+  execFile: ExecFileLike,
+  repoDir: string,
+  range: string,
+  counters: Counters = {},
+): Promise<RunStatsDraft> {
+  const draft: RunStatsDraft = {};
+  try {
+    const out = await execFile("git", ["diff", "--numstat", range], {
+      cwd: repoDir,
+      timeout: 20_000,
+    });
+    if (out && typeof out.exitCode === "number" && out.exitCode !== 0) {
+      counters.errlog?.("run-stats", "numstat failed", { exitCode: out.exitCode });
+      return draft;
+    }
+    let files = 0;
+    let insertions = 0;
+    let deletions = 0;
+    for (const line of String(out?.stdout ?? "").split("\n")) {
+      if (!line.trim()) continue;
+      const parts = line.split("\t");
+      if (parts.length < 3) continue;
+      files += 1;
+      const adds = Number.parseInt(parts[0] ?? "", 10);
+      const dels = Number.parseInt(parts[1] ?? "", 10);
+      if (Number.isFinite(adds)) insertions += adds;
+      if (Number.isFinite(dels)) deletions += dels;
+    }
+    if (files > 0) {
+      draft.diffFiles = files;
+      draft.diffInsertions = insertions;
+      draft.diffDeletions = deletions;
+    }
+  } catch (err) {
+    counters.errlog?.("run-stats", "numstat failed", { err: String(err instanceof Error ? err.message : err) });
+  }
+  return draft;
+}
+
+/**
+ * buildRunStatsBody maps the collected draft + graph status onto
+ * the wire shape, field by field (fileCount -> codegraph_files,
+ * etc.). No `any`: the mapping is explicit and the result parses
+ * against runStatsWireSchema.
+ */
+export function buildRunStatsBody(
+  draft: RunStatsDraft | null | undefined,
+  graph: CodeGraphStatus | null | undefined,
+): RunStatsReport {
+  const initialized = graph?.initialized === true;
+  const body: RunStatsReport = { codegraph_initialized: initialized };
+  if (draft?.repoSizeBytes !== undefined) body.repo_size_bytes = draft.repoSizeBytes;
+  if (draft?.fileCount !== undefined) body.file_count = draft.fileCount;
+  if (draft?.diffFiles !== undefined) body.diff_files = draft.diffFiles;
+  if (draft?.diffInsertions !== undefined) body.diff_insertions = draft.diffInsertions;
+  if (draft?.diffDeletions !== undefined) body.diff_deletions = draft.diffDeletions;
+  if (draft?.codeGraphError !== undefined && draft.codeGraphError !== "") {
+    body.codegraph_error = draft.codeGraphError;
+  }
+  if (initialized) {
+    if (graph) {
+      body.codegraph_files = graph.fileCount;
+      body.codegraph_nodes = graph.nodeCount;
+      body.codegraph_edges = graph.edgeCount;
+      body.codegraph_db_bytes = graph.dbSizeBytes;
+    }
+  }
+  return body;
+}

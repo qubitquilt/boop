@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 30
+const currentSchemaVersion = 32
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -917,6 +917,26 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 30: %w", err)
 		}
 		v = 30
+	}
+	// v31 (BOOP-385) creates `run_stats`, the per-run
+	// analysis-conditions row the runner POSTs at end-of-run.
+	// Renumbered after the landed PR-entity migrations
+	// (BOOP-370..372); see the v31 block below.
+	if v < 31 {
+		if err := applyBlock(ctx, db, 31, "migrateV31", migrateV31); err != nil {
+			return fmt.Errorf("migration 31: %w", err)
+		}
+		v = 31
+	}
+	// v32 (BOOP-394) adds the cancel-request columns. The
+	// cancel handler records the request; the reconciler owns
+	// the status transition. Renumbered after the landed
+	// PR-entity migrations; see the v32 block below.
+	if v < 32 {
+		if err := applyBlock(ctx, db, 32, "migrateV32", migrateV32); err != nil {
+			return fmt.Errorf("migration 32: %w", err)
+		}
+		v = 32
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2409,4 +2429,47 @@ func indexExists(ctx context.Context, db execer, name string) (bool, error) {
 		return false, err
 	}
 	return n > 0, rows.Err()
+}
+
+// migrateV31 (BOOP-385) creates `run_stats`, the per-run
+// analysis-conditions row the runner POSTs at end-of-run
+// (repo size, diff shape, codegraph index shape). One row per
+// run, keyed one-to-one; NULL means the runner never reported
+// the figure (every run before BOOP-385, and any run whose
+// stats POST failed) — absence is information, so there is no
+// backfill and no zero-default beyond the codegraph flag's
+// schema default. Renumbered to v31 after the landed
+// PR-entity migrations.
+func migrateV31(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v31")
+	m.createTable(`CREATE TABLE IF NOT EXISTS run_stats (
+		run_id            TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+		repo_size_bytes   BIGINT,
+		file_count        BIGINT,
+		diff_files        BIGINT,
+		diff_insertions   BIGINT,
+		diff_deletions    BIGINT,
+		codegraph_initialized BOOLEAN NOT NULL DEFAULT FALSE,
+		codegraph_files   BIGINT,
+		codegraph_nodes   BIGINT,
+		codegraph_edges   BIGINT,
+		codegraph_db_bytes BIGINT,
+		codegraph_index_ms BIGINT,
+		codegraph_error   TEXT,
+		recorded_at       TIMESTAMPTZ NOT NULL
+	)`)
+	return m.migrationError()
+}
+
+// migrateV32 (BOOP-394) adds the cancel-request columns. The
+// cancel handler records the request (who + when); the
+// reconciler owns the status transition, so a direct
+// status write from the handler — which would race the
+// terminal classifier — never happens. Renumbered to v32
+// after the landed PR-entity migrations.
+func migrateV32(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v32")
+	m.addColumn("runs", "cancel_requested_at", "TIMESTAMPTZ")
+	m.addColumn("runs", "cancel_requested_by", "TEXT")
+	return m.migrationError()
 }

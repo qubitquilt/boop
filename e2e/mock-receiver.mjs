@@ -19,6 +19,101 @@ import { createServer } from "node:http";
 
 const PORT = Number(process.env.MOCK_RECEIVER_PORT ?? 8080);
 
+// BOOP-390: flip-once flag — the live run's stream having been
+// served is what ends the run, so the run-detail fetch that
+// follows the stream's end event returns the terminal row.
+let liveStreamServed = false;
+
+// The live run's detail rows: running before the stream ends,
+// succeeded after (heartbeat far in the past, which is the
+// stale-heartbeat badge fixture).
+function liveRunDetail(status, id = "run-live-1") {
+  return {
+    id,
+    owner: "qubitquilt",
+    repo: "boop",
+    pr_number: 400,
+    commit_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
+    base_ref: "main",
+    review_number: 1,
+    installation_id: 1,
+    tenant_id: "acme",
+    status,
+    started_at: "2026-09-01T12:00:00Z",
+    ended_at: status === "running" ? undefined : "2026-09-01T12:04:00Z",
+    duration_ms: status === "running" ? undefined : 240000,
+    last_heartbeat_at: "2026-09-01T12:00:30Z",
+    created_at: "2026-09-01T12:00:00Z",
+    updated_at: "2026-09-01T12:04:00Z",
+    stages: [],
+    lens_telemetry: [],
+    artifacts: [],
+  };
+}
+
+// The parsed run.jsonl bytes the /logs presign points at. The
+// presigned URL is absolute (the real one points at RustFS);
+// here it points at this same server, which serves the bytes
+// raw below — the browser fetches it cross-origin from the
+// app origin, which is why every mock response carries the
+// permissive CORS header.
+
+// BOOP-393/394: drain a request body to a string.
+function chunks(req) {
+  return new Promise((resolve) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", () => resolve(raw));
+  });
+}
+
+// BOOP-392: the system-health fixture — the Now row, the two
+// performance windows (12 completed runs, percentiles served),
+// a failure-class split, one fleet row, and two stuck runs.
+function systemHealthFixture() {
+  const stuck = (id, pr) => ({
+    id, owner: "qubitquilt", repo: "boop", pr_number: pr,
+    commit_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3", review_number: 1,
+    installation_id: 1, tenant_id: "acme", status: "running",
+    started_at: "2026-09-01T12:00:00Z",
+    last_heartbeat_at: "2026-09-01T12:00:30Z",
+    created_at: "2026-09-01T12:00:00Z", updated_at: "2026-09-01T12:05:00Z",
+  });
+  return {
+    now: {
+      pending_runs: 1, running_runs: 3, oldest_pending_age_seconds: 600,
+      runs_last_hour: 14, stuck_runs: 2,
+    },
+    performance: {
+      window_7d: { completed_runs: 12, succeeded_runs: 9, success_rate: 0.75, duration_p50_ms: 6500, duration_p95_ms: 11450 },
+      window_30d: { completed_runs: 12, succeeded_runs: 9, success_rate: 0.75, duration_p50_ms: 6500, duration_p95_ms: 11450 },
+      failure_classes: [{ failure_class: "json_parse_fail", count: 3 }],
+    },
+    analysis_conditions: { sampled_runs: 4, codegraph_initialized_rate: 0.75, median_codegraph_index_ms: 4600, median_repo_size_bytes: 12582912 },
+    fleet: [{ tenant_id: "acme", runs_24h: 16, failures_24h: 3, stuck: 2 }],
+    stuck_runs: [stuck("boop-acme-stuck-1-aaaaaaa", 501), stuck("boop-acme-stuck-2-bbbbbbb", 502)],
+    generated_at: "2026-09-01T12:30:00Z",
+  };
+}
+const RAW_LOGS = new Map([
+  [
+    "/mock-logs/run-staged-1.jsonl",
+    [
+      JSON.stringify({ level: "INFO", stage: "auth", msg: "minted installation token" }),
+      JSON.stringify({ level: "INFO", stage: "clone", msg: "repo cloned" }),
+      JSON.stringify({ level: "ERROR", stage: "review", msg: "expert deep failed" }),
+      "panic: goroutine stack overflow (not JSON — render verbatim)",
+    ].join("\n") + "\n",
+  ],
+  [
+    "/mock-logs/run-live-1.jsonl",
+    [
+      JSON.stringify({ level: "INFO", stage: "auth", msg: "artifact log line after end" }),
+      JSON.stringify({ level: "INFO", stage: "clone", msg: "repo cloned" }),
+    ].join("\n") + "\n",
+  ],
+]);
+
 /**
  * Shapes are transcribed from packages/api-client/src/types.gen.ts,
  * which is generated from apps/api/openapi.yaml. When a generated
@@ -40,6 +135,65 @@ const tenant = {
   repo_count: 3,
   created_at: "2026-01-04T09:12:00Z",
 };
+
+function adminRunsFixture() {
+  return [
+    {
+      id: "run-staged-1",
+      owner: "qubitquilt",
+      repo: "boop",
+      pr_number: 357,
+      commit_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
+      base_ref: "main",
+      review_number: 27,
+      installation_id: 1,
+      tenant_id: "acme",
+      status: "succeeded",
+      started_at: "2026-09-01T12:00:00Z",
+      ended_at: "2026-09-01T12:05:00Z",
+      duration_ms: 300000,
+      created_at: "2026-09-01T12:00:00Z",
+      updated_at: "2026-09-01T12:05:00Z",
+      telemetry: {
+        run_id: "run-staged-1",
+        model: "claude-3-opus",
+        provider: "anthropic",
+        input_tokens: 4000,
+        output_tokens: 2000,
+        total_tokens: 6000,
+        reasoning_tokens: 120,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        cost_usd: 0.42,
+        cost_prompt_usd: 0.2,
+        cost_completion_usd: 0.22,
+        cost_upstream_usd: 0.0,
+        is_byok: false,
+        server_tool_calls_executed: 0,
+        server_tool_calls_requested: 0,
+        step_count: 12,
+        recorded_at: "2026-09-01T12:05:00Z",
+      },
+    },
+    {
+      id: "run-legacy-1",
+      owner: "higharc",
+      repo: "product",
+      pr_number: 23929,
+      commit_sha: "10ffe7f411000000000000000000000000000000",
+      base_ref: "main",
+      review_number: 1,
+      installation_id: 2,
+      status: "failed",
+      failure_class: "json_parse_fail",
+      started_at: "2026-09-01T11:00:00Z",
+      ended_at: "2026-09-01T11:00:42Z",
+      duration_ms: 42000,
+      created_at: "2026-09-01T11:00:00Z",
+      updated_at: "2026-09-01T11:01:00Z",
+    },
+  ]
+}
 
 const ROUTES = new Map([
   ["/api/me/tenants", { tenants: [{ id: "acme", slug: "acme", role: "admin" }] }],
@@ -277,7 +431,13 @@ const ROUTES = new Map([
     },
   ],
   ["/api/admin/metrics/kpis", { runs_today: 12, success_rate: 0.92, cost_today: 3.4, queued_jobs: 0 }],
-  ["/api/admin/metrics/series", { series: [] }],
+  // BOOP-392: the home page's four cards read the real KPI block
+  // (the /api/admin/metrics route the receiver serves; the
+  // kpis alias above predates it and stays for the older path).
+  ["/api/admin/metrics", { active_tenants: 4, runs_today: 12, success_rate: 0.92, cost_today: 3.4, mrr: 400, error_budget_pct: 74 }],
+  // BOOP-392: the spec shape is {bucket, from, to, points} — the
+  // explorer + the metrics page's chart read points.
+  ["/api/admin/metrics/series", { bucket: "day", from: "2026-08-02T00:00:00Z", to: "2026-09-01T00:00:00Z", points: [] }],
   ["/api/admin/audit", { events: [], cursor: null }],
   ["/api/admin/billing", { tenants: [] }],
   ["/api/admin/settings/flags", { flags: [] }],
@@ -346,6 +506,180 @@ const ROUTES = new Map([
     },
   ],
   [
+    // BOOP-384: the global runs surface. One staged run with
+    // telemetry + lens rows + artifacts + a legacy run with
+    // tenant_id absent — the detail endpoint carries the same
+    // staged run with its waterfall sections ([] for the
+    // legacy one, never null).
+    "/api/admin/runs",
+    // Filtered server-side like the real receiver: the page
+    // forwards ?status/?tenant/?owner/?repo into the query, so
+    // the mock narrows the same way (BOOP-384's status-filter
+    // test rides this).
+    (query) => {
+      let runs = adminRunsFixture();
+      const status = query.get("status");
+      if (status) runs = runs.filter((r) => r.status === status);
+      const tenant = query.get("tenant");
+      if (tenant) runs = runs.filter((r) => r.tenant_id === tenant);
+      const owner = query.get("owner");
+      if (owner) runs = runs.filter((r) => r.owner === owner);
+      const repo = query.get("repo");
+      if (repo) runs = runs.filter((r) => r.repo === repo);
+      return { runs };
+    },
+  ],
+
+
+  [
+    "/api/admin/runs/run-staged-1",
+    {
+      id: "run-staged-1",
+      owner: "qubitquilt",
+      repo: "boop",
+      pr_number: 357,
+      commit_sha: "27a1e98ecbdef568d6d5d5bfc7224ead213e86d3",
+      base_ref: "main",
+      review_number: 27,
+      installation_id: 1,
+      tenant_id: "acme",
+      status: "succeeded",
+      started_at: "2026-09-01T12:00:00Z",
+      ended_at: "2026-09-01T12:05:00Z",
+      duration_ms: 300000,
+      created_at: "2026-09-01T12:00:00Z",
+      updated_at: "2026-09-01T12:05:00Z",
+      telemetry: {
+        run_id: "run-staged-1",
+        model: "claude-3-opus",
+        provider: "anthropic",
+        input_tokens: 4000,
+        output_tokens: 2000,
+        total_tokens: 6000,
+        reasoning_tokens: 120,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        cost_usd: 0.42,
+        cost_prompt_usd: 0.2,
+        cost_completion_usd: 0.22,
+        cost_upstream_usd: 0.0,
+        is_byok: false,
+        server_tool_calls_executed: 0,
+        server_tool_calls_requested: 0,
+        step_count: 12,
+        recorded_at: "2026-09-01T12:05:00Z",
+      },
+      stages: [
+        {
+          id: 1,
+          run_id: "run-staged-1",
+          stage: "clone",
+          started_at: "2026-09-01T12:00:00Z",
+          ended_at: "2026-09-01T12:01:00Z",
+          duration_ms: 60000,
+          meta: `{"depth":1}`,
+        },
+        {
+          id: 2,
+          run_id: "run-staged-1",
+          stage: "deep",
+          started_at: "2026-09-01T12:01:00Z",
+          ended_at: "2026-09-01T12:04:00Z",
+          duration_ms: 180000,
+        },
+      ],
+      lens_telemetry: [
+        {
+          id: 1,
+          run_id: "run-staged-1",
+          lens: "deep",
+          model: "claude-3-opus",
+          input_tokens: 3000,
+          output_tokens: 1400,
+          reasoning_tokens: 100,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          cost_usd: 0.3,
+          step_count: 7,
+          recorded_at: "2026-09-01T12:05:00Z",
+        },
+        {
+          id: 2,
+          run_id: "run-staged-1",
+          lens: "security",
+          model: "claude-3-opus",
+          input_tokens: 1000,
+          output_tokens: 600,
+          reasoning_tokens: 20,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+          cost_usd: 0.12,
+          step_count: 5,
+          recorded_at: "2026-09-01T12:05:00Z",
+        },
+      ],
+      artifacts: [
+        {
+          id: 1,
+          run_id: "run-staged-1",
+          kind: "diff",
+          s3_key: "run-staged-1/diff.txt",
+          size_bytes: 2048,
+          sha256: "abc123def4567890",
+          uploaded: true,
+          created_at: "2026-09-01T12:01:00Z",
+        },
+      ],
+    },
+  ],
+  [
+    "/api/admin/runs/run-legacy-1",
+    {
+      id: "run-legacy-1",
+      owner: "higharc",
+      repo: "product",
+      pr_number: 23929,
+      commit_sha: "10ffe7f411000000000000000000000000000000",
+      base_ref: "main",
+      review_number: 1,
+      installation_id: 2,
+      status: "failed",
+      failure_class: "json_parse_fail",
+      error: "summary parse failed",
+      started_at: "2026-09-01T11:00:00Z",
+      ended_at: "2026-09-01T11:00:42Z",
+      duration_ms: 42000,
+      created_at: "2026-09-01T11:00:00Z",
+      updated_at: "2026-09-01T11:01:00Z",
+      stages: [],
+      lens_telemetry: [],
+      artifacts: [],
+    },
+  ],
+  [
+    // BOOP-390: the persisted-log presigns. The logs_url is
+    // mock-served same-origin so the in-browser byte fetch
+    // succeeds without RustFS.
+    "/api/admin/runs/run-staged-1/logs",
+    {
+      run_id: "run-staged-1",
+      logs_url: "http://localhost:8080/mock-logs/run-staged-1.jsonl",
+      size_bytes: 2048,
+      sha256: "abc123def4567890",
+      recorded_at: "2026-09-01T12:05:00Z",
+    },
+  ],
+  [
+    "/api/admin/runs/run-live-1/logs",
+    {
+      run_id: "run-live-1",
+      logs_url: "http://localhost:8080/mock-logs/run-live-1.jsonl",
+      size_bytes: 1024,
+      sha256: "beefcafe00000000",
+      recorded_at: "2026-09-01T12:05:00Z",
+    },
+  ],
+  [
     "/api/admin/retro-themes",
     {
       themes: [
@@ -369,12 +703,126 @@ const ROUTES = new Map([
 ]);
 
 const server = createServer((req, res) => {
-  const { pathname } = new URL(req.url ?? "/", "http://localhost");
+  const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
+
+  // BOOP-390: the raw log artifact bytes (the presigned URL in
+  // the /logs response points here, same-origin so the browser
+  // fetch succeeds without RustFS).
+  if (pathname.startsWith("/mock-logs/")) {
+    // CORS is required: the browser fetches this cross-origin
+    // (the app origin is :3001, the mock listens on :8080).
+    res.writeHead(200, {
+      "content-type": "text/plain",
+      "access-control-allow-origin": "*",
+    });
+    res.end(RAW_LOGS.get(pathname) ?? "");
+    return;
+  }
+
+  // BOOP-390: the live run flips to terminal once its stream
+  // has been served — the causal order the log viewer depends
+  // on (stream `end` -> detail fetch -> artifact). Sticky: a
+  // finished run stays finished.
+  if (pathname === "/api/admin/runs/run-live-1") {
+    const status = liveStreamServed ? "succeeded" : "running";
+    res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
+    res.end(JSON.stringify(liveRunDetail(status)));
+    return;
+  }
+
+  // BOOP-390: the SSE stream for the live run — two lines,
+  // then the end event that flips the UI to artifact mode.
+  if (pathname === "/api/admin/runs/run-live-1/logs/stream") {
+    res.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      "access-control-allow-origin": "*",
+    });
+    res.write(`data: ${JSON.stringify({ level: "INFO", stage: "clone", msg: "stream line one" })}\n\n`);
+    res.write(`data: ${JSON.stringify({ level: "ERROR", stage: "review", msg: "stream line two" })}\n\n`);
+    liveStreamServed = true;
+    res.write(`event: end\ndata: {"status":"succeeded"}\n\n`);
+    res.end();
+    return;
+  }
+
+  // BOOP-390: the fallback run — its stream always fails, so
+  // the log viewer falls back to run-detail polling after two
+  // EventSource errors.
+  if (pathname === "/api/admin/system/health") {
+    res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
+    res.end(JSON.stringify(systemHealthFixture()));
+    return;
+  }
+  if (pathname === "/api/admin/runs/run-fallback-1/logs/stream") {
+    res.writeHead(500, { "content-type": "text/plain" });
+    res.end("stream unavailable");
+    return;
+  }
+  if (pathname === "/api/admin/runs/run-fallback-1") {
+    res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
+    res.end(JSON.stringify(liveRunDetail("running", "run-fallback-1")));
+    return;
+  }
+  if (pathname === "/api/admin/runs/run-fallback-1/logs") {
+    res.writeHead(409, { "content-type": "application/json", "access-control-allow-origin": "*" });
+    res.end(JSON.stringify({ reason: "run_still_running" }));
+    return;
+  }
+
+  // BOOP-393 / BOOP-394: the operator controls. The rerun mints
+  // a new run id; the cancel records the request (the page's
+  // polling shows the transition). Both validate the
+  // confirm + reason discipline like the real receiver.
+  if (pathname === "/api/admin/runs/run-staged-1/rerun" || pathname === "/api/admin/runs/run-legacy-1/rerun") {
+    if (req.method !== "POST") {
+      res.writeHead(405, { "content-type": "text/plain" });
+      res.end("method not allowed");
+      return;
+    }
+    chunks(req).then((raw) => {
+      let body = {};
+      try { body = JSON.parse(raw || "{}"); } catch { /* 400 below */ }
+      if (body.confirm !== true || !String(body.reason ?? "").trim()) {
+        res.writeHead(400, { "content-type": "application/json", "access-control-allow-origin": "*" });
+        res.end(JSON.stringify({ field: "confirm", message: "confirm: true required" }));
+        return;
+      }
+      res.writeHead(202, { "content-type": "application/json", "access-control-allow-origin": "*" });
+      res.end(JSON.stringify({
+        new_run_id: `${pathname.split("/")[4]}-r1`,
+        prior_run_id: pathname.split("/")[4],
+        parent_run_id: pathname.split("/")[4],
+      }));
+    });
+    return;
+  }
+  if (/^\/api\/admin\/runs\/run-(staged-1|legacy-1|fallback-1)\/cancel$/.test(pathname)) {
+    chunks(req).then((raw) => {
+      let body = {};
+      try { body = JSON.parse(raw || "{}"); } catch { /* 400 below */ }
+      if (body.confirm !== true || !String(body.reason ?? "").trim()) {
+        res.writeHead(400, { "content-type": "application/json", "access-control-allow-origin": "*" });
+        res.end(JSON.stringify({ field: "confirm", message: "confirm: true required" }));
+        return;
+      }
+      res.writeHead(202, { "content-type": "application/json", "access-control-allow-origin": "*" });
+      res.end(JSON.stringify({
+        run_id: pathname.split("/")[4],
+        requestedBy: "admin:9090",
+        note: "cancel recorded; the reconciler transitions the run on its next tick",
+      }));
+    });
+    return;
+  }
 
   // The tenant middleware's live-membership fallback hits this from
-  // inside the server, so it has to answer too.
-  const body = ROUTES.get(pathname);
-  if (body !== undefined) {
+  // inside the server, so it has to answer too. Function-valued
+  // routes render from the query string (the /api/admin/runs
+  // filters).
+  const route = ROUTES.get(pathname);
+  if (route !== undefined) {
+    const body = typeof route === "function" ? route(searchParams) : route;
     res.writeHead(200, {
       "content-type": "application/json",
       "access-control-allow-origin": "*",

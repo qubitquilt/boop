@@ -183,7 +183,11 @@ export type ArtifactKind =
   // the same PR reads it back as prior context — the
   // production replacement for the local prMetaDir
   // narrative loop.
-  | "summary";
+  | "summary"
+  // BOOP-387: the persisted run.jsonl log the runner
+  // uploads at end-of-run (tail-truncated), read back by
+  // the admin log viewer.
+  | "logs";
 
 export interface ArtifactEnvelope {
   kind: ArtifactKind;
@@ -609,6 +613,13 @@ export interface ArtifactsRuntime {
    * captured.
    */
   flush(): Promise<void>;
+  /**
+   * Upload the accumulated run log as the run's LAST
+   * artifact (BOOP-387). Tail-truncated at 10 MB by
+   * buildRunLogEnvelope; rides the same circuit breaker as
+   * every upload. A no-op when the run has no log lines.
+   */
+  uploadRunLog(runLog: string[] | null | undefined, log?: LogFn): Promise<void>;
 }
 
 /**
@@ -762,6 +773,11 @@ export function createArtifactsRuntime(
         state,
       );
     },
+    async uploadRunLog(runLog, log) {
+      const envelope = buildRunLogEnvelope(runLog, log);
+      if (!envelope) return;
+      await uploadArtifact(envelope, ctx, deps, state);
+    },
   };
 }
 
@@ -777,4 +793,57 @@ export function postRunnerArtifactsIfAny(
 ): Promise<void> {
   if (!runtime) return Promise.resolve();
   return runtime.flush();
+}
+
+// --- BOOP-387: the persisted run log ------------------------------------
+
+/**
+ * Hard cap on the run.jsonl artifact. runLog is unbounded
+ * today; a runaway run (retry loops, verbose tool output)
+ * must not turn into a runaway artifact.
+ */
+export const RUN_LOG_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * buildRunLogEnvelope encodes the accumulated runLog lines as
+ * the `logs` artifact body, tail-truncated at 10 MB: if the
+ * buffer exceeds the cap, the LAST lines that fit are kept
+ * (the end is where failures live) and one JSON marker line is
+ * prepended counting the dropped prefix. Returns null when the
+ * run has no log lines — the caller skips silently.
+ */
+export function buildRunLogEnvelope(
+  runLog: string[] | null | undefined,
+  log: LogFn = () => {},
+): ArtifactEnvelope | null {
+  if (!Array.isArray(runLog) || runLog.length === 0) return null;
+  const encoder = new TextEncoder();
+  const full = encoder.encode(runLog.join("\n") + "\n");
+  let bytes = full;
+  if (full.byteLength > RUN_LOG_MAX_BYTES) {
+    let budget = RUN_LOG_MAX_BYTES;
+    let keepFrom = runLog.length;
+    while (keepFrom > 0) {
+      const lineBytes = encoder.encode(runLog[keepFrom - 1] ?? "").byteLength + 1;
+      if (lineBytes > budget) break;
+      budget -= lineBytes;
+      keepFrom -= 1;
+    }
+    const dropped = keepFrom;
+    const kept = runLog.slice(keepFrom);
+    const marker = JSON.stringify({
+      level: "INFO",
+      stage: "logs",
+      msg: `run.jsonl truncated, dropped first ${dropped} lines`,
+    });
+    bytes = encoder.encode(marker + "\n" + kept.join("\n") + "\n");
+    // The truncation decision goes to stdout so it stays visible
+    // even when the artifact upload itself fails.
+    log("artifacts", "run.jsonl truncated", {
+      dropped_lines: dropped,
+      kept_lines: kept.length,
+      cap_bytes: RUN_LOG_MAX_BYTES,
+    });
+  }
+  return { kind: "logs", filename: "run.jsonl", bytes };
 }

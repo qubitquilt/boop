@@ -1,61 +1,27 @@
 import Link from "next/link";
-import { KpiCard, Surface, SurfaceHeaderTitle, SpendingBar } from "@boop/ui";
+import { KpiCard, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type {
   ByTenantResponse,
   KpiBlock,
   TimeSeriesResponse,
 } from "@boop/api-client/admin";
 import { adminApi } from "../../lib/admin-api";
-import { MixBars, SeriesChart } from "../../lib/charts";
+import { BudgetBar, MixBars, SeriesChart } from "../../lib/charts";
 import { LeaderboardTable } from "./leaderboard-table";
 
 // BOOP-287a: the platform metrics page — KPI cards, the
 // runs/day series, the per-tenant leaderboard, the error
 // budget, and the model mix. Server component; the deep
 // dives (/metrics/series, /metrics/errors) add the
-// TimeRangePicker.
+// TimeRangePicker. BOOP-392: the local BudgetBar
+// re-implementation is gone — lib/charts exports the one
+// BudgetBar (same thresholds, one copy).
 
 export const dynamic = "force-dynamic";
 
 type AdminModelMixResponse = {
   buckets?: { model?: string; runs?: number; cost_usd?: number }[];
 };
-
-function BudgetBar({ pct }: { pct: number }) {
-  const clamped = Math.max(0, Math.min(100, pct));
-  const color =
-    clamped <= 25
-      ? "var(--boop-accent-bad)"
-      : clamped <= 50
-        ? "var(--boop-accent-warn)"
-        : "var(--boop-accent-good)";
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-        maxWidth: 420,
-      }}
-    >
-      <SpendingBar
-        value={clamped / 100}
-        color={color}
-        height={12}
-        trackColor="var(--boop-border)"
-      />
-      <p
-        style={{
-          color: "var(--boop-fg-muted)",
-          fontSize: "var(--boop-font-size-xs)",
-          margin: 0,
-        }}
-      >
-        {clamped.toFixed(0)}% of the 95%-success error budget remains
-      </p>
-    </div>
-  );
-}
 
 export default async function MetricsPage() {
   const api = await adminApi();
