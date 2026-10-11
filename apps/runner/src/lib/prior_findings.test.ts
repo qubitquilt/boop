@@ -201,6 +201,124 @@ test("classifyPriorFindings: seeded findings classify (not-verifiable without a 
   assert.equal(classified.findings[0].expert, "cross-module-coupling");
 });
 
+// --- BOOP-317: anchor-window fix credit -----------------------------------
+
+// makeGitDeps fakes the two `git show` reads the window
+// comparison makes plus the diff check, keyed by the refs the
+// classifier asks for.
+function makeGitDeps(files: Record<string, { prev?: string; head: string }>, over: Record<string, unknown> = {}) {
+  return {
+    currentCtx: () => ({ repoDir: "/work/repo", previousHeadSha: PRIOR_SHA }),
+    execFile: (async (_bin: string, args: string[]) => {
+      const spec = args[0] === "show" ? args[1] : "";
+      const [ref, ...rest] = spec.split(":");
+      const f = rest.join(":");
+      if (args[0] === "diff") return { stdout: "", stderr: "" };
+      if (args[0] !== "show") throw new Error(`unexpected git call: ${args.join(" ")}`);
+      const entry = files[f];
+      if (!entry) throw new Error(`no fixture for ${f}`);
+      if (ref === "HEAD") return { stdout: entry.head, stderr: "" };
+      if (ref === PRIOR_SHA) {
+        if (entry.prev === undefined) throw new Error("absent at prior sha");
+        return { stdout: entry.prev, stderr: "" };
+      }
+      throw new Error(`unexpected ref ${ref}`);
+    }),
+    log: noopLog,
+    ...over,
+  } as unknown as Parameters<typeof classifyPriorFindings>[2];
+}
+
+test("classifyOne: an in-place fix inside the ±5 window classifies fixed (BOOP-317)", async () => {
+  // The b96692f shape: the anchor line survives, the fix landed
+  // beside it, and the old diff-window check read the unchanged
+  // line as "still open". The window comparison is what credits
+  // it.
+  const deps = makeGitDeps({
+    "src/lib/thing.ts": {
+      prev: ["line1", "line2", "const deadline = 1000; // used", "line4", "line5", "line6", "line7", "line8"].join("\n"),
+      head: ["line1", "line2", "const deadline = 5000; // fixed", "line4", "line5", "line6", "line7", "line8"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{ id: "f1", path: "src/lib/thing.ts", line: 3, headline: "deadline", rationale: "", severity: "follow-up", lens: "economy" }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "fixed");
+  assert.match(classified.findings[0].rationale, /changed between aaaaaaa and HEAD/);
+  assert.equal(classified.summary.fixed, 1);
+  assert.equal(classified.summary.stillOpen, 0);
+});
+
+test("classifyOne: an identical ±5 window stays still-open (BOOP-317)", async () => {
+  // The code shape at the anchor is genuinely untouched — the
+  // window comparison must not manufacture a fix credit out of
+  // an identical window.
+  const content = ["line1", "line2", "const x = 1;", "line4", "line5", "line6", "line7", "line8"].join("\n");
+  const deps = makeGitDeps({
+    "src/lib/same.ts": { prev: content, head: content },
+  });
+  const classified = await classifyPriorFindings(
+    [{ id: "f1", path: "src/lib/same.ts", line: 3, headline: "still here", rationale: "", severity: "follow-up", lens: "economy" }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.equal(classified.summary.fixed, 0);
+});
+
+test("classifyOne: no previousHeadSha skips the window step (BOOP-317)", async () => {
+  // First review after this lands, or a caller that never had a
+  // previous SHA: the window check is skipped and the old
+  // behavior stands (diff untouched → still-open).
+  const content = ["a", "b", "c"].join("\n");
+  const deps = makeGitDeps({ "src/lib/first.ts": { head: content } }, {
+    currentCtx: () => ({ repoDir: "/work/repo", previousHeadSha: null }),
+  });
+  const classified = await classifyPriorFindings(
+    [{ id: "f1", path: "src/lib/first.ts", line: 2, headline: "h", rationale: "", severity: "info", lens: "economy" }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+});
+
+test("classifyOne: a file absent at the prior sha falls through (BOOP-317)", async () => {
+  // git show <prev>:<path> failing (the finding's file did not
+  // exist at the previous head — a renamed or new file) must not
+  // classify anything; the step skips and the mechanical
+  // default answers.
+  const deps = makeGitDeps({
+    "src/lib/new.ts": { head: ["x", "y", "z"].join("\n") }, // no prev entry
+  });
+  const classified = await classifyPriorFindings(
+    [{ id: "f1", path: "src/lib/new.ts", line: 2, headline: "h", rationale: "", severity: "info", lens: "economy" }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "still-open");
+  assert.match(classified.findings[0].rationale, /unchanged in the new diff/);
+});
+
+test("classifyOne: a differing window near EOF still classifies fixed (BOOP-317)", async () => {
+  // The anchor sits near the file's end, so both windows clamp —
+  // the comparison must stay deterministic at the boundary and
+  // credit the change.
+  const deps = makeGitDeps({
+    "src/lib/tail.ts": {
+      prev: ["one", "two", "three", "four", "old tail"].join("\n"),
+      head: ["one", "two", "three", "four", "new tail"].join("\n"),
+    },
+  });
+  const classified = await classifyPriorFindings(
+    [{ id: "f1", path: "src/lib/tail.ts", line: 5, headline: "tail", rationale: "", severity: "info", lens: "economy" }],
+    { repoDir: "/work/repo" } as Parameters<typeof classifyPriorFindings>[1],
+    deps,
+  );
+  assert.equal(classified.findings[0].status, "fixed");
+});
+
 // --- newest-ledger contract (2026-09-16 review, B1) ---------------------
 
 test("readPriorFindingsFromMetaDir: a re-run at the same head SHA seeds nothing", async () => {
