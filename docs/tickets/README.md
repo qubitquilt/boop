@@ -375,6 +375,13 @@ implementation-plan chain):
 BOOP-306–316★ runner: OpenRouter + audit-hardening wave (`4ffe6ff`)
 ```
 
+Out-of-stack and landable as its own chain — the PR entity
+wave (see "PR entity wave" for the design note):
+
+```
+BOOP-370→382  store+receiver+runner+web-tenant: the PR entity and the tenant UI on top of it (chain; 370 gates 371, 371 gates 372, 372 gates 373–382)
+```
+
 Out-of-stack and landable as its own chain — the CodeGraph
 capability wave (see "Future work" for the design note):
 
@@ -590,6 +597,80 @@ controls its own `codegraph.json` and `.gitignore`, so it can
 review-integrity attack (smaller blast radius), not RCE. BOOP-358's
 base-ref indexing bounds it.
 
+### PR entity wave (BOOP-370 → BOOP-382)
+
+Promotes the PR from a webhook projection to a first-class
+entity, then rebuilds the tenant UI on top of it. Origin: a
+tenant design review of the console, which asked for a PR detail
+view, findings that carry across runs, a real re-review action,
+and tables that use the window they are given.
+
+Numbered from 370 to stay visually separate from the CodeGraph
+block (357–362), the same gap the retrospective wave took before
+it.
+
+```
+BOOP-370  store:      tracked_prs -> prs, widened
+BOOP-371  store:      pr_findings + pr_summaries (survive retention)
+BOOP-372  store:      runs -> prs link (EnsurePR, composite FK)
+BOOP-373  receiver:   PR detail endpoint + widened FetchPullRequest
+BOOP-374  runner+store: classification drives pr_findings.state
+BOOP-375  runner+store: structured summary artifact + pr_summaries
+BOOP-376  receiver:   GraphQL resolveReviewThread
+BOOP-377  receiver:   re-review an already-reviewed SHA
+BOOP-378  receiver:   artifact download by artifact id
+BOOP-379  ui:         tag primitive + filterable table + full width
+BOOP-380  web-tenant: PR detail view
+BOOP-381  web-tenant: home + runs list
+BOOP-382  web-tenant: run detail tabs
+```
+
+The wave is a straight dependency chain: 370 → 371 → 372, then
+373 reads both, and 374–382 all read what 371/372 create. Only
+BOOP-376 needs 374 ahead of it; everything else can be reordered
+within its tier.
+
+Four design decisions in this wave are load-bearing and were
+made deliberately rather than by default:
+
+- **`tracked_prs` was promoted, not replaced.** It was already
+  keyed by PR, already survived `PruneRuns` (which deletes only
+  from `runs`), and nothing outside the receiver referenced it.
+  A new table would have duplicated an entity that already worked.
+- **The `runs` FK is added `NOT VALID` and never validated.** A
+  composite FK defaults to `MATCH SIMPLE`, and `runs.tenant_id`
+  is NULL for legacy single-tenant installs
+  (`handler.go:1985-1990`) — so validation would pass on exactly
+  the rows it cannot check. An unvalidated FK still enforces every
+  new insert, which is the whole requirement, with no long
+  migration transaction and no operational prerequisite. The legacy
+  tail is covered by a repair pass in the retention tick.
+- **No FK from `findings` to `prs`.** `findings` already reaches
+  the PR through `run_id`; a third path to the same fact needs its
+  own backfill on a bulk-written table. `pr_findings` is the
+  PR-scoped link.
+- **No FK on `pr_findings.*_run_id`.** Same reason
+  `prior_findings.finding_id` has none
+  (`store/prior_findings.go:11-14`): retention prunes runs, and an
+  FK turns a routine prune into a write failure.
+
+**370 → 372 touch the webhook run-insert path** and should land
+and merge before anything else in the wave. There are three
+run-insert sites, not one: `UpsertRun` (`handler.go:1992`),
+`CreateRerun` (`store/runs.go:308`, which bypasses
+`claimJobSlot` by design), and the smoke round-trip
+(`main.go:1238`, which has no PR row and is the canary).
+
+**BOOP-317 is a prerequisite of 374, not part of this wave.** The
+classifier fix already has its own ticket. 374 keeps a stricter
+bar than the retrospective path: a window-diff "fixed" verdict is
+fine for a retro rubric and not fine for auto-resolving a finding
+on a customer's PR, so only a `fixed` verdict resolves state and
+`not-verifiable` never does.
+
+GraphQL thread resolution (376) needed no App permission change —
+`docs/deployment.md` already grants `Pull requests: read &
+write`. It is the receiver's first GraphQL caller.
 
 BOOP-305 covers runner LLM-call retries — classifier
 empty-text and expert-failure fallbacks; from the 2026-09-04
