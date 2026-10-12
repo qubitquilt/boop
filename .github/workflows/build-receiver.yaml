@@ -143,15 +143,26 @@ jobs:
           platforms: linux/arm64
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
-          # QUB-114: `cache-to type=gha,mode=max` below is what makes
-          # the cache export carry intermediate-layer metadata so
-          # downstream `cache-from` can reuse more than the final
-          # layer. (An inline-cache build-arg used to sit here;
-          # nothing read it — no Dockerfile declared the ARG and
-          # mode=max does not consult one — so BOOP-400 removed it
-          # rather than add the ARG to make the comment true.)
-          cache-from: type=gha,scope=${{ steps.scope.outputs.scope }}
-          # Cache-policy-v2: export only on push. PR builds stay
-          # read-only against main's cache so nothing per-branch is
-          # written to the 10 GB repo cache cap.
-          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope={0}', steps.scope.outputs.scope) || '' }}
+          # BOOP-403: the BuildKit cache lives on the in-cluster
+          # registry (buildcache.buildx-builder.svc:5000 — a
+          # registry:2 pod with a 40Gi PVC in homelab-infra): LAN
+          # latency instead of the GHA cache API over the internet,
+          # and no 10 GB repo cap to collide with. The registry holds
+          # one :main tag per image; every push-mode export re-points
+          # it, so the mode=max layer graph stays intermediate-layer
+          # addressable by digest (which is also what kills the
+          # chain-ID duplication the prune job was fighting).
+          #
+          # The GHA cache stays as a read-only fallback for a cold or
+          # missing registry; nothing is exported to GHA anymore, so
+          # the ~7.9 GiB of buildkit blobs drains out of the repo
+          # cache cap. The small setup caches (pnpm, bun, setup-node,
+          # Playwright) are unrelated to this and stay on GHA.
+          cache-from: |
+            type=registry,ref=buildcache.buildx-builder.svc:5000/boop-cache/receiver:main
+            type=gha,scope=${{ steps.scope.outputs.scope }}
+          # Export only on push — the QUB-114 policy survives the
+          # backend change; PR builds stay read-only against main's
+          # cache. ignore-error keeps a registry outage a cold build,
+          # not a failed one.
+          cache-to: ${{ github.event_name == 'push' && 'type=registry,ref=buildcache.buildx-builder.svc:5000/boop-cache/receiver:main,mode=max,ignore-error=true' || '' }}
