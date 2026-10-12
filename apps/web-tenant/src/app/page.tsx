@@ -9,3 +9,6 @@ export default function Page() {
     </div>
   );
 }
+
+// BOOP-399 verification: this line must fail eslint (no-debugger)
+debugger;
