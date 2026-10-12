@@ -66,7 +66,9 @@ import {
   codeGraphAffected,
   codeGraphSync,
   codeGraphIndexPresent,
+  codeGraphStatus,
 } from "./codegraph.ts";
+import { collectRepoShape, collectDiffShape } from "./run-stats.ts";
 import { FLAG_CODE_GRAPH, isEnabled } from "./flags.ts";
 import {
   affectedTestsMessage,
@@ -998,6 +1000,24 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
       dir: deps.paths.repoDir,
     });
   }
+  // BOOP-386: collect the repo-shape figures in this stage —
+  // the clone already ran, so `git ls-files` and `du -sk` are
+  // two cheap execs, not a background scan. Best-effort: any
+  // failure leaves the field unset (absence is information).
+  const repoShape = await collectRepoShape(deps.execFile, deps.paths.repoDir, {
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+  state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...repoShape };
+  // Diff shape rides the same stage: one numstat exec over the
+  // range the run already reviews. When the range is unknown
+  // (no base ref) the field stays unset.
+  const statsRange = ctx.diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const diffShape = await collectDiffShape(deps.execFile, deps.paths.repoDir, statsRange, {
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+  state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...diffShape };
 }
 
 async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
@@ -1357,7 +1377,17 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
     deps.log("code-graph", "codegraph sync failed; queries will read the base graph", {
       dir: repoDir,
     });
+    // BOOP-386: persist the degradation so the run's stats row
+    // records that the graph the review read may be stale.
+    state.runStatsDraft = {
+      ...(state.runStatsDraft ?? {}),
+      codeGraphError: "codegraph sync failed; queries read the base graph",
+    };
   }
+  // BOOP-386: read the index statistics ONCE here, right after
+  // the sync attempt, and pass them out via state — the
+  // end-of-run stats POST never re-runs `codegraph status`.
+  state.codeGraphStats = await codeGraphStatus(deps.execFile, repoDir);
 
   // BOOP-361 first, and deliberately not gated on the briefing.
   // `affected` answers "which tests does this change reach", which

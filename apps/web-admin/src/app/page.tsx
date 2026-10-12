@@ -1,13 +1,49 @@
 import Link from "next/link";
-import { KpiCard, Surface, SurfaceHeaderTitle, SpendingBar, Button } from "@boop/ui";
+import { KpiCard, Surface, SurfaceHeaderTitle, Button } from "@boop/ui";
+import type { KpiBlock } from "@boop/api-client/admin";
+import { adminApi } from "../lib/admin-api";
 
-// Phase 10 (BOOP-277) home — route shells only. This page is
-// reached when a platform admin lands on / with no preference.
-// We keep the data honest: this is the platform admin home,
-// not a tenant home. The "28-day" framing matches the spec's
-// default time-range picker.
+// BOOP-392: the home page is real now — the four numbers come
+// from the /api/admin/metrics KPI block, each card linking to
+// its page. The server-side composition follows the metrics
+// page's parallel-fetch pattern including its catch-to-null
+// lesson, but a failed section logs in dev instead of
+// disappearing silently (the model-mix silent catch once hid
+// a broken panel).
 
-export default function Page() {
+export const dynamic = "force-dynamic";
+
+export default async function Page() {
+  const api = await adminApi();
+  let kpis: KpiBlock | null = null;
+  try {
+    kpis = await api.adminMetrics();
+  } catch (err) {
+    if (process.env.NODE_ENV !== "production") {
+      console.warn("[home] adminMetrics failed:", err instanceof Error ? err.message : err);
+    }
+  }
+  const successPct = kpis ? Math.round((kpis.success_rate ?? 0) * 100) : null;
+
+  const cards: { label: string; value: string; href: string }[] = [
+    { label: "Runs today", value: String(kpis?.runs_today ?? "—"), href: "/runs" },
+    {
+      label: "Success rate (30d)",
+      value: successPct != null ? `${successPct}%` : "—",
+      href: "/metrics",
+    },
+    {
+      label: "Spend today",
+      value: kpis ? `$${(kpis.cost_today ?? 0).toFixed(2)}` : "—",
+      href: "/billing",
+    },
+    {
+      label: "Active tenants",
+      value: String(kpis?.active_tenants ?? "—"),
+      href: "/tenants",
+    },
+  ];
+
   return (
     <div
       style={{
@@ -47,11 +83,11 @@ export default function Page() {
               marginTop: 5,
             }}
           >
-            Platform overview. The detail pages live under Tenants.
+            Platform overview. The system page watches the review fleet.
           </p>
         </div>
-        <Link href="/tenants" style={{ textDecoration: "none" }}>
-          <Button variant="primary">Open tenants</Button>
+        <Link href="/system" style={{ textDecoration: "none" }}>
+          <Button variant="primary">Open system health</Button>
         </Link>
       </div>
 
@@ -67,10 +103,15 @@ export default function Page() {
           marginBottom: "var(--boop-spacing-xl)",
         }}
       >
-        <KpiCard label="Tenants" value="—" />
-        <KpiCard label="Reviews today" value="—" />
-        <KpiCard label="Spend this month" value="—" />
-        <KpiCard label="Active runners" value="—" />
+        {cards.map((c) => (
+          <Link
+            key={c.label}
+            href={c.href}
+            style={{ textDecoration: "none", color: "inherit" }}
+          >
+            <KpiCard label={c.label} value={c.value} />
+          </Link>
+        ))}
       </div>
 
       <Surface
@@ -91,6 +132,8 @@ export default function Page() {
         >
           {[
             { href: "/tenants", title: "Tenants", detail: "List, drill in, configure." },
+            { href: "/runs", title: "Runs", detail: "Every run, cross-tenant." },
+            { href: "/system", title: "System", detail: "Health, stuck runs, fleet." },
             { href: "/metrics", title: "Metrics", detail: "Runs, cost, errors." },
             { href: "/audit", title: "Audit", detail: "Platform event log." },
             { href: "/billing", title: "Billing", detail: "Spend per tenant." },
@@ -130,50 +173,6 @@ export default function Page() {
           ))}
         </div>
       </Surface>
-
-      <div style={{ marginTop: "var(--boop-spacing-xl)" }}>
-        <Surface
-          header={
-            <SurfaceHeaderTitle
-              title="Cluster health"
-              subtitle="Receiver + runner rollout"
-            />
-          }
-        >
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--boop-spacing-md)",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                color: "var(--boop-fg-soft)",
-                fontSize: "var(--boop-font-size-xs)",
-              }}
-            >
-              <span>Receiver</span>
-              <span>Wiring lands in BOOP-287</span>
-            </div>
-            <SpendingBar value={0} color="var(--boop-fg-disabled)" />
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                color: "var(--boop-fg-soft)",
-                fontSize: "var(--boop-font-size-xs)",
-              }}
-            >
-              <span>Runner pool</span>
-              <span>Wiring lands in BOOP-287</span>
-            </div>
-            <SpendingBar value={0} color="var(--boop-fg-disabled)" />
-          </div>
-        </Surface>
-      </div>
     </div>
   );
 }

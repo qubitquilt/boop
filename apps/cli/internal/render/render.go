@@ -48,7 +48,7 @@ func renderHuman(w io.Writer, v any) error {
 		return renderRuns(w, tv)
 	case *api.RerunPreviewResponse:
 		return renderRerunPreview(w, tv)
-	case *api.RerunResponse:
+	case *api.AdminRerunResponse:
 		return renderRerun(w, tv)
 	case *api.StatsResponse:
 		return renderStats(w, tv)
@@ -205,25 +205,25 @@ func renderRerunPreview(w io.Writer, r *api.RerunPreviewResponse) error {
 }
 
 func renderRerunRun(w io.Writer, r *api.RerunPreviewRun, indent string) {
-	fmt.Fprintf(w, "%srun_id:  %s\n", indent, r.RunID)
+	fmt.Fprintf(w, "%srun_id:  %s\n", indent, r.RunId)
 	fmt.Fprintf(w, "%sjob:     %s\n", indent, r.JobName)
 	fmt.Fprintf(w, "%sstatus:  %s\n", indent, r.Status)
-	if r.Model != "" {
-		fmt.Fprintf(w, "%scost was: %s\n", indent, r.Model)
+	if r.Model != nil && *r.Model != "" {
+		fmt.Fprintf(w, "%scost was: %s\n", indent, *r.Model)
 	}
-	fmt.Fprintf(w, "%ssha:     %s\n", indent, shortSHA(r.HeadSHA))
-	if r.StartedAt != "" {
-		fmt.Fprintf(w, "%sstarted: %s\n", indent, r.StartedAt)
+	fmt.Fprintf(w, "%ssha:     %s\n", indent, shortSHA(r.HeadSha))
+	if r.StartedAt != nil && *r.StartedAt != "" {
+		fmt.Fprintf(w, "%sstarted: %s\n", indent, *r.StartedAt)
 	}
-	if r.Duration > 0 {
-		fmt.Fprintf(w, "%sduration: %s\n", indent, (time.Duration(r.Duration) * time.Millisecond).Round(time.Second))
+	if r.DurationMs != nil && *r.DurationMs > 0 {
+		fmt.Fprintf(w, "%sduration: %s\n", indent, (time.Duration(*r.DurationMs) * time.Millisecond).Round(time.Second))
 	}
 }
 
-func renderRerun(w io.Writer, r *api.RerunResponse) error {
+func renderRerun(w io.Writer, r *api.AdminRerunResponse) error {
 	fmt.Fprintf(w, "re-run created\n")
-	fmt.Fprintf(w, "  prior run: %s\n", r.PriorRunID)
-	fmt.Fprintf(w, "  new run:   %s\n", r.NewRunID)
+	fmt.Fprintf(w, "  prior run: %s\n", r.PriorRunId)
+	fmt.Fprintf(w, "  new run:   %s\n", r.NewRunId)
 	return nil
 }
 
@@ -563,14 +563,14 @@ func renderRetros(w io.Writer, v *api.AdminRetrospectivesResponse) error {
 	tab := newTable("STRATUM", "STATUS", "PR", "FINDINGS", "TP/FP/MISMATCH", "OBS", "COST", "ID")
 	for _, r := range v.Retrospectives {
 		if _, err := tab.row(
-			string(r.Stratum),
+			r.Stratum,
 			r.Status,
-			fmt.Sprintf("%s/%s#%d", r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPR),
+			fmt.Sprintf("%s/%s#%d", r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPr),
 			fmt.Sprintf("%d", r.FindingsTotal),
 			fmt.Sprintf("%d/%d/%d", r.TruePositives, r.FalsePositives, r.SeverityMismatch),
 			fmt.Sprintf("%d", r.ObservationsCount),
-			fmt.Sprintf("$%.4f", r.RetroCostUSD),
-			r.ID,
+			fmt.Sprintf("$%.4f", r.RetroCostUsd),
+			r.Id,
 		); err != nil {
 			return err
 		}
@@ -580,11 +580,11 @@ func renderRetros(w io.Writer, v *api.AdminRetrospectivesResponse) error {
 
 func renderRetroDetail(w io.Writer, v *api.AdminRetrospectiveDetail) error {
 	r := v.Retrospective
-	if _, err := fmt.Fprintf(w, "%s  stratum=%s  status=%s\n", r.ID, r.Stratum, r.Status); err != nil {
+	if _, err := fmt.Fprintf(w, "%s  stratum=%s  status=%s\n", r.Id, r.Stratum, r.Status); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintf(w, "run: %s/%s#%d @ %s\n",
-		r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPR, r.ReviewedSHA); err != nil {
+		r.ReviewedOwner, r.ReviewedRepo, r.ReviewedPr, r.ReviewedSha); err != nil {
 		return err
 	}
 	tab := newTable("SEVERITY", "SUBSYSTEM", "SIGNATURE", "CLAIM")
@@ -599,13 +599,17 @@ func renderRetroDetail(w io.Writer, v *api.AdminRetrospectiveDetail) error {
 func renderRetroThemes(w io.Writer, v *api.AdminRetroThemesResponse) error {
 	tab := newTable("OCCURRENCES", "RUNS", "H/M/L", "SUBSYSTEM", "SIGNATURE", "SAMPLE CLAIM")
 	for _, t := range v.Themes {
+		sample := ""
+		if t.SampleClaim != nil {
+			sample = *t.SampleClaim
+		}
 		if _, err := tab.row(
 			fmt.Sprintf("%d", t.Occurrences),
 			fmt.Sprintf("%d", t.DistinctRuns),
 			fmt.Sprintf("%d/%d/%d", t.RunsHigh, t.RunsMedium, t.RunsLow),
 			t.Subsystem,
 			t.Signature,
-			t.SampleClaim,
+			sample,
 		); err != nil {
 			return err
 		}

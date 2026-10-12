@@ -54,7 +54,7 @@ func (c *cli) loadSessionContext() (*sessionCtx, error) {
 // (BOOP-289j): on a 401 the client re-issues via
 // POST /auth/tenant/<slug>/refresh once, then replays.
 func (sc *sessionCtx) clientFor() (*client.Client, error) {
-	cli := client.New(sc.cfg.APIURL, "")
+	cli := client.New(sc.cfg.APIURL)
 	refresh := func(ctx context.Context) (string, error) {
 		fresh, err := cli.RefreshSession(ctx, sc.s.TenantID, sc.s.JWT)
 		if err != nil {

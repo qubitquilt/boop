@@ -267,6 +267,18 @@ later tickets depend on earlier ones.
   336–341 are the CodeGraph capability wave — a persistent
   per-repo symbol graph on the tenant PVC plus the agent tool that
   queries it.)
+- **Landed:** BOOP-383 → 395, the operations-visibility wave
+  (single squashed wave commit, per the 306→316 precedent).
+  The global admin read surface (383/384), run_stats
+  persistence + the runner's stats POST (385/386), the
+  persisted run log + its admin read (387/388), the SSE live
+  stream (389), the log viewer + polling hook (390), the
+  system-health endpoint + page + real home + wired metric
+  deep-dives (391/392), the session-gated rerun (393), the
+  cancel control (394 — maintainer decisions settled: new
+  `canceled` status, cap-exempt, spend left recorded,
+  platform-admin-only), and the legacy-surface gate (395 —
+  maintainer decision: gate them all; `RUNNER_TOKEN` removed).
 - **Landed:** BOOP-306 → 316 (`4ffe6ff`, squashed from
   `feature/local-run-improvements`; authored there as per-ticket
   commits — 312 `e1ad74d`, 313 `333c35e`, 314 `8d18b2a`,
@@ -393,6 +405,21 @@ wave (see "PR entity wave" for the design note):
 
 ```
 BOOP-370→382  store+receiver+runner+web-tenant: the PR entity and the tenant UI on top of it (chain; 370 gates 371, 371 gates 372, 372 gates 373–382)
+```
+
+Out-of-stack and landable as its own chain — the operations-visibility
+wave (see "Operations visibility wave" for the design note):
+
+```
+BOOP-383★→384★  receiver+web-admin: the global runs read surface (383 gates 384)
+BOOP-385★→386★  store+receiver+runner: run stats — codegraph, repo size, diff shape (385 gates 386)
+BOOP-387★→388★  runner+receiver: persisted run logs (387 gates 388)
+BOOP-389★      receiver: live output for running runs (SSE pod-log stream)
+BOOP-390★      web-admin: log viewer + live tail + usePolling (needs 384, 388, 389)
+BOOP-391★→392★  receiver+web-admin: system health + real home + metrics deep-dives (391 gates 392)
+BOOP-393★      receiver+web-admin: admin rerun control (needs 384 for the UI)
+BOOP-394★      receiver+web-admin: run cancel (decisions settled: new status, cap-exempt)
+BOOP-395★      receiver: gate the legacy dashboard GET surface (decision settled: gate them all; needs 383, 393)
 ```
 
 Out-of-stack and landable as its own chain — the CodeGraph
@@ -868,6 +895,77 @@ rows and skips the loop, and `resume` runs it.
 independently. 366 and 367 state the same expectation on two
 surfaces ("install, we review, we email"); they are separate
 commits and must agree.
+
+### Operations visibility wave (BOOP-383 → BOOP-395)
+
+Gives the platform admin a global, session-gated window over every
+run: a cross-tenant runs list, a run-detail page with the stage
+waterfall and per-lens spend, persisted logs, a live tail for
+running Jobs, codegraph + repo-size telemetry, a system-health
+page, and the rerun/cancel controls. Numbered from 383 to stay
+visually separate from the PR entity block (370–382), the same gap
+pattern as the waves before it.
+
+The wave exists because BOOP-288 removed the Go dashboard and its
+read surface went with it. What survived is write-heavy and
+read-poor: the store keeps `run_stages` (receiver-stamped
+waterfall, `meta` blobs), `lens_telemetry`, `last_heartbeat_at`,
+and `ListStuckRuns` — but **no GET endpoint has exposed stages,
+heartbeats, or lens rows since the dashboard died** (`stages.go:78`
+still cites a waterfall that no longer exists). Meanwhile the five
+legacy GET routes (`/api/runs`, `/api/runs/{id}`, `/api/stats`,
+`/api/installations`, `/api/reviews`) kept the *old* auth model —
+none — and web-admin's same-origin `/api/*` proxy forwards them
+straight through, so cross-tenant run data is readable
+unauthenticated from the admin origin today. The wave builds the
+gated replacements first (383) and gates the legacy surface last
+(395), so no caller is stranded in between.
+
+Four facts from the code shape the tickets:
+
+- **Production runs have no persisted log.** The runner accumulates
+  every log line into `runLog` (`index.ts:93-121`) but uploads the
+  `run.jsonl` artifact in local mode only (`types.ts:314-322`;
+  "the log already streams to stdout where kubectl logs picks it
+  up" — and the pod is GC'd minutes later). 387 closes that; the
+  per-stage stream sinks (BOOP-315) stay local-mode deliberately
+  (`workflow.ts:1046`).
+- **The codegraph numbers exist and die.** `CodeGraphStatus` and
+  `CodeGraphIndexResult` (`codegraph.ts:101-144`) are computed every
+  run and logged, never persisted. 385/386 give them a table and a
+  POST instead of another artifact (BOOP-324's diet cuts the other
+  way).
+- **Live streaming needs a timeout exemption.** The receiver's
+  `http.Server.WriteTimeout` is 30s (`main.go:841`); a follow-mode
+  log stream will be killed by it unless the route opts out
+  explicitly. 389 owns that mechanism and picks SSE over polling
+  for the same reason BOOP-350 picked a deterministic sampler:
+  the failure mode of the alternative is silent.
+- **web-admin has no live primitives at all.** No SSE, no
+  `EventSource`, no interval hook — `useApiData` is fetch-on-mount.
+  390 ports the repo's one proven polling pattern (web-tenant's
+  self-scheduling tick with deadline + backoff + abort,
+  `signup/done/page.tsx:107-134`) into `usePolling`.
+
+Ordering:
+
+- **383 first and alone.** It is the read surface every admin UI
+  ticket stands on, and it lands while the legacy GETs still work,
+  so nothing breaks when 395 flips the gate.
+- **385 → 386 before 391's aggregates** — the analysis-conditions
+  section of the health endpoint reads `run_stats`, and the
+  endpoint is written NULL-tolerant so it can land either order.
+- **387 → 388 before 390's artifact path**; 389 is independent of
+  both and 390 needs all three.
+- **393 before 395** — the rerun cutover inside 395 assumes the
+  session-gated route exists to migrate the CLI onto.
+
+Two tickets are decision-gated, per the rule that posture changes
+are settled before the code: **394** (does `canceled` become a
+fifth run status, and does a canceled run count against the
+BOOP-231 daily cap?) and **395** (gating endpoints that have been
+open is a security-posture change by definition — the ticket's
+caller sweep exists so the gate lands with zero stranded callers).
 
 ## Conventions
 

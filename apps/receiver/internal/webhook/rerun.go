@@ -22,13 +22,11 @@ package webhook
 //        prior run, and writes superseded_by_id on the
 //        prior row.
 //
-// Both endpoints sit behind the legacy RUNNER_TOKEN gate
-// (checkRunnerToken in jobtoken.go). BOOP-288 keeps that
-// read — the rerun endpoint cannot anchor on a jobName
-// because it creates one — and BOOP-289e's deprecation
-// window depends on it. The /webhook/legacy cutover
-// (BOOP-241e, post-stack) deletes the endpoint and the
-// env read together.
+// BOOP-395: both URLs sit behind the session admin
+// middlewares (RequireSession + RequirePlatformAdmin) —
+// the legacy RUNNER_TOKEN gate is gone, and the legacy
+// paths survive only as URL aliases for callers still
+// migrating.
 
 import (
 	"context"
@@ -66,13 +64,51 @@ type rerunPreviewRun struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
-// RerunPreview handles GET /api/runs/{id}/rerun-preview.
+// RerunPreview handles GET /api/runs/{id}/rerun-preview — the
+// legacy alias (BOOP-395 kept it as a URL alias for callers
+// still migrating). Its not-terminal 409 keeps the plain-text
+// body callers built against; the spec'd admin shape is
+// AdminRerunPreview.
 // Returns 404 for an unknown run, 409 for a run whose
 // status is not succeeded/failed. The UI should
 // hide the re-run button in non-terminal states; the 409
 // is a defensive belt-and-braces so a stale tab still
 // surfaces a clear error.
 func (h *Handler) RerunPreview(w http.ResponseWriter, r *http.Request) {
+	h.rerunPreview(w, r, true)
+}
+
+// AdminRerunPreview handles GET /api/admin/runs/{id}/rerun-preview
+// — the spec'd preview. Its caller is the CLI's
+// preview-then-confirm flow (the boop review flagged the admin
+// route as mounted with no callers; pointing the CLI at the
+// admin URLs gives it one and puts the path in the spec).
+func (h *Handler) AdminRerunPreview(w http.ResponseWriter, r *http.Request) {
+	h.rerunPreview(w, r, false)
+}
+
+// writeRerunConflict emits the not-terminal 409 in the caller's
+// wire shape. The admin surface uses the JSON {reason, status}
+// shape the sibling cancel (BOOP-394) and log (BOOP-388) 409s
+// use, so the spec can enum the reason; the legacy aliases keep
+// the plain-text body callers built against. The split is
+// deliberate — the shapes froze with the spec, so this is a
+// documented difference, not drift.
+func (h *Handler) writeRerunConflict(w http.ResponseWriter, legacy bool, status store.RunStatus) {
+	if legacy {
+		http.Error(w, "can only re-run a terminal run", http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusConflict, map[string]string{
+		"reason": "run_not_terminal",
+		"status": string(status),
+	})
+}
+
+// rerunPreview is the shared preview body behind both URL
+// aliases. legacyConflict selects the 409 wire shape; the
+// 200 body is identical.
+func (h *Handler) rerunPreview(w http.ResponseWriter, r *http.Request, legacyConflict bool) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
@@ -93,7 +129,7 @@ func (h *Handler) RerunPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prior.Status != store.StatusSucceeded && prior.Status != store.StatusFailed {
-		http.Error(w, "can only re-run a terminal run", http.StatusConflict)
+		h.writeRerunConflict(w, legacyConflict, prior.Status)
 		return
 	}
 	telem, _ := h.store.GetTelemetry(r.Context(), id)
@@ -146,26 +182,6 @@ type rerunRequest struct {
 	Reason  string `json:"reason"`
 }
 
-// Rerun handles POST /api/runs/{id}/rerun. Mints a new
-// run row with parent_run_id set and creates the K8s
-// Job in one transaction. The Job name follows the
-// {original}-r{N} convention; the runner is told the
-// prior run's id via BOOP_PARENT_RUN_ID so it can reuse
-// the prior review's findings (Phase 4 follow-up).
-//
-// Every successful Rerun appends an audit row tagged
-// with the runner-derived actor. This handler is the
-// one rerun entry point since BOOP-288 removed the
-// dashboard's form path; the action type stays the same
-// so historical audit rows keep their shape.
-// Without this write, a runner-initiated rerun
-// (e.g. an automated tool calling the API) is invisible
-// in the audit_events table — a gap a future reviewer
-// would flag as "no entry point for non-operator
-// actions". The actor is a SHA-256 prefix of the
-// RunnerToken, the same shape the old dashboard used
-// for its token actor, so the row is traceable to a
-// token (not to a user) but stable across calls.
 // rerunResponse is the body of POST /api/runs/{id}/rerun.
 // The shape is stable: every field is a documented part of
 // the API contract, and clients can decode into this struct
@@ -182,21 +198,74 @@ type rerunResponse struct {
 	ParentRunID string `json:"parent_run_id"`
 }
 
-func (h *Handler) Rerun(w http.ResponseWriter, r *http.Request) {
-	// BOOP-213: the runner endpoints (telemetry, status,
-	// findings, ...) anchor their auth on the Job name
-	// embedded in the URL via checkJobToken. The Rerun
-	// endpoint cannot: there is no Job name yet (this
-	// call creates one). It keeps the legacy shared-secret
-	// gate (RUNNER_TOKEN) through BOOP-288 — the
-	// /webhook/legacy cutover (BOOP-241e) removes the
-	// endpoint and the env read together. Until then, an
-	// empty Config.RunnerToken rejects every request, so
-	// a fresh deployment fails closed.
-	if !h.checkRunnerToken(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
+var errRerunNotTerminal = errors.New("webhook: rerun: prior run is not terminal")
+
+// rerunCore is the shared write path behind both rerun URL
+// aliases (BOOP-393, the BOOP-274 submitJobCore move applied
+// to rerun). Since BOOP-395 both aliases sit behind the same
+// session gate and the actor is the admin's session sub on
+// both. It owns the terminal check (the not-terminal 409
+// refusal), the collision-retried row mint with the
+// parent_run_id lineage, the K8s Job creation, and the audit
+// row. The gate, the body parsing, and the 409 wire shape
+// stay with the callers.
+func (h *Handler) rerunCore(ctx context.Context, prior store.Run, actor, source, reason string) (string, error) {
+	if prior.Status != store.StatusSucceeded && prior.Status != store.StatusFailed {
+		return "", errRerunNotTerminal
 	}
+	newID, err := h.CreateRerunJob(ctx, prior, reason)
+	if err != nil {
+		return "", err
+	}
+	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
+		Action:   "rerun.create",
+		Actor:    actor,
+		TargetID: newID,
+		Details: store.MarshalDetails(map[string]any{
+			"prior_run_id": prior.ID,
+			"reason":       reason,
+			"source":       source,
+		}),
+	}); err != nil {
+		// Non-fatal: the admin audit view will
+		// surface a gap, which is preferable to a
+		// 5xx that loses the operator's requeue.
+		h.logger.Warn("rerun audit", "run", newID, "err", err)
+	}
+	h.logger.Info("rerun created",
+		"prior", prior.ID,
+		"new", newID,
+		"reason", reason,
+		"source", source,
+	)
+	return newID, nil
+}
+
+// AdminRerun handles POST /api/admin/runs/{id}/rerun
+// (BOOP-393). Same body and 400s as the legacy alias — one
+// code path, two gates. The audit row records the admin's
+// session sub as the actor, which is what makes the rerun
+// attributable to a person rather than to a shared secret.
+// The not-terminal 409 is the JSON {reason, status} shape the
+// sibling cancel/logs conflicts use; the legacy alias keeps
+// its plain-text body (writeRerunConflict).
+func (h *Handler) AdminRerun(w http.ResponseWriter, r *http.Request) {
+	h.rerunPost(w, r, false)
+}
+
+// LegacyRerun handles POST /api/runs/{id}/rerun — the legacy
+// alias (BOOP-395 kept it as a URL alias for callers still
+// migrating), with the plain-text 409 those callers built
+// against.
+func (h *Handler) LegacyRerun(w http.ResponseWriter, r *http.Request) {
+	h.rerunPost(w, r, true)
+}
+
+// rerunPost is the shared write entry behind both rerun URL
+// aliases. legacyConflict selects the 409 wire shape; the
+// write path (rerunCore), the body discipline, and the audit
+// shape are identical.
+func (h *Handler) rerunPost(w http.ResponseWriter, r *http.Request, legacyConflict bool) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
 		return
@@ -225,60 +294,25 @@ func (h *Handler) Rerun(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "run not found", http.StatusNotFound)
 			return
 		}
-		h.logger.Warn("rerun get", "run", id, "err", err)
+		h.logger.Warn("admin rerun get", "run", id, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	if prior.Status != store.StatusSucceeded && prior.Status != store.StatusFailed {
-		http.Error(w, "can only re-run a terminal run", http.StatusConflict)
-		return
-	}
-	newID, err := h.CreateRerunJob(r.Context(), prior, body.Reason)
+	newID, err := h.rerunCore(r.Context(), prior, sessionActor(r), "admin", body.Reason)
 	if err != nil {
-		h.logger.Warn("rerun create", "run", id, "err", err)
+		if errors.Is(err, errRerunNotTerminal) {
+			h.writeRerunConflict(w, legacyConflict, prior.Status)
+			return
+		}
+		h.logger.Warn("admin rerun create", "run", id, "err", err)
 		http.Error(w, "rerun create", http.StatusInternalServerError)
 		return
 	}
-	if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
-		Action:   "rerun.create",
-		Actor:    h.runnerActor(),
-		TargetID: newID,
-		Details: store.MarshalDetails(map[string]any{
-			"prior_run_id": id,
-			"reason":       body.Reason,
-			"source":       "api",
-		}),
-	}); err != nil {
-		// Non-fatal: the admin audit view will
-		// surface a gap, which is preferable to a
-		// 5xx that loses the operator's requeue.
-		h.logger.Warn("rerun audit", "run", newID, "err", err)
-	}
-	h.logger.Info("rerun created",
-		"prior", prior.ID,
-		"new", newID,
-		"reason", body.Reason,
-	)
 	writeJSON(w, http.StatusAccepted, rerunResponse{
 		NewRunID:    newID,
 		PriorRunID:  prior.ID,
 		ParentRunID: prior.ID,
 	})
-}
-
-// runnerActor derives the audit-log actor for an
-// API-initiated runner action. Mirrors the dashboard's
-// actor() via the shared store.ActorFromToken (SHA-256
-// prefix of the token), but prefixed "runner:" so a
-// compliance view can split the two entry points in one
-// query. Empty RunnerToken yields "runner:unconfigured"
-// — the auth gate rejects such callers before this
-// point, so the value never lands in audit_events.
-func (h *Handler) runnerActor() string {
-	if h.cfg.RunnerToken == "" {
-		return "runner:unconfigured"
-	}
-	return store.ActorFromToken("runner:", h.cfg.RunnerToken)
 }
 
 // CreateRerunJob mints a re-run Job outside the webhook

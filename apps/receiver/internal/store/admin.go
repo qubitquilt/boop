@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -100,6 +101,11 @@ func (s *Store) PlatformKPIs(ctx context.Context) (PlatformKPIBlock, error) {
 			COALESCE(SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END), 0)
 		FROM runs
 		WHERE started_at >= $1 AND started_at <= $2
+		  -- BOOP-394: a canceled run is not an outcome —
+		  -- counting it as a failure would lie in every
+		  -- success-rate metric forever (the reason the
+		  -- status exists at all).
+		  AND status != 'canceled'
 	`, from30.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano)).Scan(&total, &succeeded); err != nil {
 		return PlatformKPIBlock{}, fmt.Errorf("store: platform kpis success rate: %w", err)
 	}
@@ -729,6 +735,62 @@ func (s *Store) PlatformModelMix(ctx context.Context, from, to time.Time) ([]Pla
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: platform model mix rows: %w", err)
+	}
+	return out, nil
+}
+
+// RunStatsRollups is the BOOP-385 aggregation the system
+// page's analysis-conditions panel (BOOP-391) consumes:
+// over a window, how many runs reported stats, how often
+// the codegraph index was live, and the median index time
+// / repo size. One query — no per-tenant loop.
+//
+// Medians ride percentile_cont (Postgres is universal since
+// BOOP-290). A NULL figure drops out of its own aggregate
+// only: a run that reported repo size but no index time
+// still contributes to the other median. A window with no
+// non-NULL values for a figure yields nil, not zero.
+type RunStatsRollups struct {
+	SampledRuns         int64    `json:"sampled_runs"`
+	CodeGraphInitRate   float64  `json:"codegraph_initialized_rate"`
+	MedianIndexMS       *float64 `json:"median_codegraph_index_ms,omitempty"`
+	MedianRepoSizeBytes *float64 `json:"median_repo_size_bytes,omitempty"`
+}
+
+// RunStatsRollups returns the analysis-conditions rollup over
+// [from, to] on run started_at. SampledRuns counts stats rows
+// in the window (runs without one never report, so the rate's
+// denominator is the reporting population, not all runs).
+func (s *Store) RunStatsRollups(ctx context.Context, from, to time.Time) (RunStatsRollups, error) {
+	var (
+		out      RunStatsRollups
+		cgInit   int64
+		medianMS sql.NullFloat64
+		medianSz sql.NullFloat64
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN rs.codegraph_initialized THEN 1 ELSE 0 END), 0),
+			percentile_cont(0.5) WITHIN GROUP (ORDER BY rs.codegraph_index_ms),
+			percentile_cont(0.5) WITHIN GROUP (ORDER BY rs.repo_size_bytes)
+		FROM run_stats rs
+		JOIN runs r ON r.id = rs.run_id
+		WHERE r.started_at >= $1 AND r.started_at <= $2
+	`, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(
+		&out.SampledRuns, &cgInit, &medianMS, &medianSz,
+	)
+	if err != nil {
+		return RunStatsRollups{}, fmt.Errorf("store: run stats rollups: %w", err)
+	}
+	if out.SampledRuns > 0 {
+		out.CodeGraphInitRate = float64(cgInit) / float64(out.SampledRuns)
+	}
+	if medianMS.Valid {
+		out.MedianIndexMS = &medianMS.Float64
+	}
+	if medianSz.Valid {
+		out.MedianRepoSizeBytes = &medianSz.Float64
 	}
 	return out, nil
 }

@@ -499,6 +499,18 @@ export type State = {
   // rendering `<available-tests>`. Absent when there is no index.
   affectedTests?: string[];
 
+  // BOOP-386: analysis-condition numbers collected during the
+  // run (repo size + file count from the clone stage, diff
+  // shape from one numstat exec, codegraph status from the
+  // graph sub-stage). Absent fields are measurements the run
+  // never took; index.ts posts the assembled wire body at
+  // end-of-run, best-effort.
+  runStatsDraft?: import("./lib/run-stats.ts").RunStatsDraft;
+  // BOOP-386: the codegraph index statistics read once in the
+  // graph sub-stage and passed out via state, so the
+  // end-of-run POST never re-runs `codegraph status`.
+  codeGraphStats?: import("./lib/codegraph.ts").CodeGraphStatus;
+
   // Classification
   classification?: Classification;
   classificationTelemetry?: Telemetry | null;

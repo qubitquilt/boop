@@ -18,6 +18,7 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Ctx, Deps, FetchLike, Telemetry } from "../types.ts";
+import type { RunStatsReport } from "./run-stats.ts";
 
 const POST_TIMEOUT_MS = 5000;
 const POST_RETRIES = 1;
@@ -277,6 +278,24 @@ export async function fetchPriorSummary(
     });
     return null;
   }
+}
+
+// postRunStats (BOOP-386) ships the end-of-run
+// analysis-conditions report (repo size, diff shape, codegraph
+// index shape) to POST /api/runs/{id}/stats. The run row
+// pre-exists the Job, so there is no 202 retry contract here —
+// a failure is a lost measurement for one run, not a stuck
+// state. Best-effort like every dashboard POST.
+export async function postRunStats(
+  report: RunStatsReport | null | undefined,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<void> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (!report) return;
+  const url = runUrl(ctx, "stats");
+  const body = JSON.stringify(report);
+  await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
 function jobNameFromCtx(ctx: Ctx): string {

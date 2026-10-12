@@ -1,45 +1,28 @@
-"use client";
+import { Surface, SurfaceHeaderTitle } from "@boop/ui";
+import { AdminApiProvider } from "../../../lib/admin-api-client";
+import { SeriesExplorer } from "../series-explorer";
 
-import { Surface, SurfaceHeaderTitle, TimeRangePicker } from "@boop/ui";
-import { useState } from "react";
-
-// BOOP-287b: the /metrics/series deep dive. The
-// TimeRangePicker + SeriesChart combo. Client component
-// because the picker is interactive.
+// BOOP-392: the /metrics/series deep dive — the orphaned
+// SeriesExplorer (BOOP-287b) finally mounted. TimeRangePicker +
+// the series fetch + SeriesChart, exactly the component's
+// contract; wiring it is deletion of dead weight, not new UI.
+// The provider wrapper is the established server-page →
+// client-inner pattern (persona-preview, feature-flags).
 
 export default function SeriesPage() {
-  const [range, setRange] = useState(() => ({
-    from: new Date(Date.now() - 30 * 86400_000).toISOString(),
-    to: new Date().toISOString(),
-  }));
   return (
-    <div
-      style={{
-        padding: "var(--boop-gutter)",
-        maxWidth: 1280,
-      }}
-    >
+    <div style={{ padding: "var(--boop-gutter)", maxWidth: 1280 }}>
       <Surface
         header={
           <SurfaceHeaderTitle
             title="Series"
-            subtitle="Time-series runs and errors"
+            subtitle="Time-series runs and errors over a custom window"
           />
         }
-        actions={
-          <TimeRangePicker value={range} onChange={setRange} />
-        }
       >
-        <p
-          style={{
-            color: "var(--boop-fg-muted)",
-            fontSize: "var(--boop-font-size-sm)",
-            margin: 0,
-          }}
-        >
-          Time-series chart lands in BOOP-287b D2. The picker is wired
-          up; the chart + data fetch follow.
-        </p>
+        <AdminApiProvider>
+          <SeriesExplorer />
+        </AdminApiProvider>
       </Surface>
     </div>
   );

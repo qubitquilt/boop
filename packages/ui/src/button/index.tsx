@@ -27,6 +27,8 @@ export type ButtonProps = {
   fullWidth?: boolean;
   title?: string;
   "aria-label"?: string;
+  /** Override the default `boop-button-<variant>` test id. */
+  testId?: string;
 };
 
 const baseStyle: CSSProperties = {
@@ -84,13 +86,14 @@ export function Button({
   fullWidth = false,
   title,
   "aria-label": ariaLabel,
+  testId,
 }: ButtonProps): ReactNode {
   return (
     <button
       type={type}
       onClick={onClick}
       disabled={disabled}
-      data-testid={`boop-button-${variant}`}
+      data-testid={testId ?? `boop-button-${variant}`}
       title={title}
       aria-label={ariaLabel}
       style={{

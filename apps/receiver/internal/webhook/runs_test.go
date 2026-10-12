@@ -595,6 +595,7 @@ func buildTestMux(h *Handler) *http.ServeMux {
 	mux.HandleFunc("POST /api/runs/{id}/stages", h.RecordStage)
 	mux.HandleFunc("POST /api/runs/{id}/heartbeat", h.RecordHeartbeat)
 	mux.HandleFunc("POST /api/runs/{id}/lens_telemetry", h.RecordLensTelemetry)
+	mux.HandleFunc("POST /api/runs/{id}/stats", h.RecordRunStats)
 	return mux
 }
 

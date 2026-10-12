@@ -61,8 +61,10 @@ import {
   postOrchestratorLensRows,
   postFindings,
   postPriorFindings,
+  postRunStats,
   startHeartbeat,
 } from "./lib/dashboard.ts";
+import { buildRunStatsBody } from "./lib/run-stats.ts";
 import { runRetroMode } from "./lib/retro/run.ts";
 import { createRtkAdapter } from "./lib/rtk.ts";
 import {
@@ -667,6 +669,21 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
       fetchImpl: deps.fetchImpl,
     });
   }
+  // BOOP-386: the analysis-conditions report, one POST at
+  // end-of-run. Best-effort with the same failure discipline as
+  // the artifacts — a lost measurement is a lost measurement,
+  // never a failed review.
+  await postRunStats(buildRunStatsBody(state.runStatsDraft, state.codeGraphStats), ctx, {
+    log: deps.log,
+    errlog: deps.errlog,
+    fetchImpl: deps.fetchImpl,
+  });
+  // BOOP-387: run.jsonl goes LAST, after the telemetry index
+  // flush — a failed log upload must never delay or evict the
+  // cost/finding payloads. It rides the same circuit breaker;
+  // when the breaker is open, the log is simply lost (stdout
+  // had it).
+  await deps.artifacts?.uploadRunLog(state.runLog, deps.log);
 }
 
 function buildOrchestratorLensRow(state: State): import("./types.ts").LensTelemetry | null {

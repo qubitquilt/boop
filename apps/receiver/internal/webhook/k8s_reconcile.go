@@ -158,30 +158,46 @@ func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration
 			case <-t.C:
 			}
 			tickCtx, tickCancel := context.WithTimeout(pollerCtx, 30*time.Second)
-			// QUB-135: a second pass that catches runs whose
-			// K8s Job has TTL'd out. reconcileJobsOnce only
-			// sees Jobs still in the namespace; once the Job
-			// is gone (TTL expired, GC'd, or never created
-			// because the receiver crashed), the run is
-			// orphaned. MarkOrphanedRuns queries the store
-			// directly and marks any "running" row with no
-			// heartbeat and older than the grace as failed
-			// with a synthetic "orphaned" reason. The grace
-			// (1h) matches jobTTLSeconds so a healthy review
-			// that just hasn't heartbeated yet is never
-			// caught.
-			n, err := h.store.MarkOrphanedRuns(tickCtx, orphanGraceSeconds*time.Second)
-			if err != nil {
-				h.logger.Warn("reconcile mark orphaned", "err", err)
-			} else if n > 0 {
-				h.logger.Info("reconciled orphaned runs", "count", n)
-			}
+			h.reconcileRunLifecycleOnce(tickCtx)
 			h.reconcileJobsOnce(tickCtx)
 			tickCancel()
 			t.Reset(interval)
 		}
 	}()
 	return cancel
+}
+
+// reconcileRunLifecycleOnce is the store-side half of a
+// reconciler tick — the rows whose Jobs are no longer (or
+// never were) in the namespace.
+//
+// QUB-135: the orphan pass catches runs whose K8s Job has
+// TTL'd out. reconcileJobsOnce only sees Jobs still in the
+// namespace; once the Job is gone (TTL expired, GC'd, or
+// never created because the receiver crashed), the run is
+// orphaned. MarkOrphanedRuns queries the store directly and
+// marks any "running" row with no heartbeat and older than
+// the grace as failed with a synthetic "orphaned" reason.
+// The grace (1h) matches jobTTLSeconds so a healthy review
+// that just hasn't heartbeated yet is never caught.
+//
+// BOOP-394: the cancel transition runs FIRST and
+// MarkOrphanedRuns skips cancel-requested rows — a
+// deliberately canceled run must never be labeled an
+// orphaned failure. The run's row transitions here (30s
+// tick) rather than in the cancel handler, because the
+// reconciler owns terminal classification and a direct
+// write from the handler would race it.
+func (h *Handler) reconcileRunLifecycleOnce(ctx context.Context) {
+	if _, err := h.store.MarkCanceledRuns(ctx); err != nil {
+		h.logger.Warn("reconcile mark canceled", "err", err)
+	}
+	n, err := h.store.MarkOrphanedRuns(ctx, orphanGraceSeconds*time.Second)
+	if err != nil {
+		h.logger.Warn("reconcile mark orphaned", "err", err)
+	} else if n > 0 {
+		h.logger.Info("reconciled orphaned runs", "count", n)
+	}
 }
 
 // reconcileJobsOnce runs one pass of the reconciler. It

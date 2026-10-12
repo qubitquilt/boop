@@ -123,17 +123,24 @@ JWT mint. Unset, the admin surface 403s every caller.
 - `PATCH /api/tenants/{id}/config/{field}` — single-field update (BOOP-273). Behind `RequireTenantRole(admin)`. Validates against `internal/tenantconfig.Schema`; an invalid `budget.on_cap_behavior`, an unknown key, or a bad type returns 422 with the field + reason in the body. Each successful write lands an `audit_events` row (`config.<field>.update`) carrying the actor (from JWT claims), the RFC 6902 diff, and the request IP.
 - `GET /api/tenants/{id}/runs` — tenant-scoped run list (BOOP-251b, member role). Same response shape as `GET /api/runs`.
 - `GET /api/admin/metrics` — platform-wide counts (BOOP-251d). Behind `RequirePlatformAdmin`: requires the `platform_admin` claim from `BOOP_PLATFORM_ADMIN_IDS`.
-- `GET /api/reviews` — snapshot of in-flight and recent review Jobs
-- `GET /api/installations` — GitHub App installations (data layer)
-- `GET /api/runs` — paginated run history (data layer)
-- `GET /api/stats` — stats aggregations (data layer)
+- `GET /api/admin/runs` + `GET /api/admin/runs/{id}` — the cross-tenant runs read surface (BOOP-383): every run with its telemetry; the detail adds the stage waterfall, per-skill telemetry, artifacts, lineage, and the `stats` block (BOOP-385). Platform-admin gated.
+- `GET /api/admin/runs/{id}/logs` — presigned GET for the persisted run log (BOOP-388). 409 while the run is still in flight.
+- `GET /api/admin/runs/{id}/logs/stream` — SSE relay of the running Job's container log (BOOP-389). Platform-admin gated.
+- `GET /api/admin/system/health` — the system-health aggregation (BOOP-391). Platform-admin gated.
+- `POST /api/admin/runs/{id}/rerun` / `POST /api/admin/runs/{id}/cancel` — the operator controls (BOOP-393 / BOOP-394): confirm + reason, audited.
+- `GET /api/reviews` — snapshot of in-flight and recent review Jobs (platform-admin gated since BOOP-395)
+- `GET /api/installations` — GitHub App installations (data layer; platform-admin gated since BOOP-395)
+- `GET /api/runs` — paginated run history (data layer; platform-admin gated since BOOP-395)
+- `GET /api/stats` — stats aggregations (data layer; platform-admin gated since BOOP-395)
 - `POST /api/runs/{id}/telemetry` — runner reports final token + cost
 - `POST /api/runs/{id}/status` — runner reports lifecycle transitions
 
 The data-layer endpoints need `BOOP_DATABASE_URL` (a Postgres DSN;
 BOOP-290). Locally: `make dev-db`, then
 `export BOOP_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'`.
-The legacy rerun POST additionally needs `RUNNER_TOKEN`. See
+All of them — including the legacy reads and the rerun pair —
+are platform-admin gated (session + `platform_admin` claim,
+BOOP-395). See
 [docs/receiver.md](../../docs/receiver.md) for the full contract.
 
 ## Smoke

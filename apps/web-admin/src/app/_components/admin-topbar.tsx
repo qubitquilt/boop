@@ -13,6 +13,11 @@ const pageMeta: Record<string, { eyebrow: string; title: string }> = {
   "/": { eyebrow: "Platform", title: "Welcome" },
   "/tenants": { eyebrow: "Platform", title: "Tenants" },
   "/tenants/[id]": { eyebrow: "Tenants", title: "Tenant detail" },
+  // BOOP-384: the global runs surface.
+  "/runs": { eyebrow: "Platform", title: "Runs" },
+  "/runs/[id]": { eyebrow: "Runs", title: "Run detail" },
+  // BOOP-392: the system-health page.
+  "/system": { eyebrow: "Platform", title: "System" },
   "/metrics": { eyebrow: "Platform", title: "Metrics" },
   "/metrics/series": { eyebrow: "Metrics", title: "Series explorer" },
   "/metrics/errors": { eyebrow: "Metrics", title: "Error overlay" },
@@ -32,6 +37,9 @@ function metaFor(path: string): { eyebrow: string; title: string } {
   if (pageMeta[path]) return pageMeta[path];
   if (path.startsWith("/tenants/")) {
     return { eyebrow: "Tenants", title: "Tenant detail" };
+  }
+  if (path.startsWith("/runs/")) {
+    return { eyebrow: "Runs", title: "Run detail" };
   }
   return { eyebrow: "Platform", title: "Boop admin" };
 }

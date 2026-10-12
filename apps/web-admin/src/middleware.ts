@@ -25,7 +25,7 @@ const adminSecretKey = adminSecret ? new TextEncoder().encode(adminSecret) : nul
 // the redirect target) and /api/* + /auth/* pass through —
 // they are the proxy, and the receiver answers unqualified
 // calls with 401/403 on its own.
-const gatedPrefixes = ["/tenants", "/metrics", "/audit", "/billing", "/settings"];
+const gatedPrefixes = ["/tenants", "/runs", "/system", "/metrics", "/audit", "/billing", "/settings"];
 
 async function hasValidAdminSession(token: string | undefined): Promise<boolean> {
   if (!adminSecretKey || !token) return false;

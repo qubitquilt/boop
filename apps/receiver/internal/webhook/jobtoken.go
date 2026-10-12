@@ -9,13 +9,10 @@
 // (installations poller, retention, backup) live in
 // loops.go.
 //
-// checkRunnerToken at the bottom is the one legacy
-// holdover: the shared RUNNER_TOKEN gate on
-// POST /api/runs/{id}/rerun. BOOP-288 keeps it — the rerun
-// endpoint cannot anchor on a jobName (it mints one), and
-// BOOP-289e's CLI deprecation window leans on this
-// endpoint. The /webhook/legacy cutover (BOOP-241e,
-// post-stack) deletes the read.
+// BOOP-395 removed the last legacy holdover: the shared
+// RUNNER_TOKEN gate on the rerun endpoints is gone, both
+// URLs sit behind the session admin middlewares, and
+// checkJobToken is the only runner auth left.
 
 package webhook
 
@@ -231,32 +228,3 @@ func jobTokenDeadline(now time.Time, activeDeadline time.Duration) time.Time {
 // reserveJobTokenDeadlineBytes is reserved for a future
 // test helper if needed; today it is unused outside the
 // file. Kept package-local so the imports stay consistent.
-
-// checkRunnerToken compares the request's X-BOOP-Runner-Token
-// against h.cfg.RunnerToken using a constant-time compare. An
-// empty Config.RunnerToken rejects every request — the
-// receiver never accepts a runner POST unless the operator
-// opted in by setting the env var.
-//
-// BOOP-213: deprecated. The shared-secret pattern this
-// helper enforces is exactly the secret-reuse bug the
-// per-Job token replaces. Kept as a thin wrapper for the
-// migration window so the receiver still verifies the
-// legacy token shape if a pre-BOOP-213 runner posts;
-// checkJobToken is the new gate.
-//
-// BOOP-288: the only remaining caller is Rerun
-// (rerun.go) — the rerun endpoint cannot anchor on a
-// jobName because it mints one. The read stays until the
-// /webhook/legacy cutover (BOOP-241e) removes the
-// endpoint; see the file header.
-func (h *Handler) checkRunnerToken(r *http.Request) bool {
-	if h.cfg.RunnerToken == "" {
-		return false
-	}
-	got := r.Header.Get("X-BOOP-Runner-Token")
-	if got == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(h.cfg.RunnerToken)) == 1
-}

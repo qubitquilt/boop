@@ -29,7 +29,7 @@ func newTestServer(t *testing.T, wantToken, body string, status int) *httptest.S
 func TestHealthOK(t *testing.T) {
 	srv := newTestServer(t, "", `"ok"`, http.StatusOK)
 	defer srv.Close()
-	cli := New(srv.URL, "")
+	cli := New(srv.URL)
 	h, err := cli.Health(context.Background())
 	if err != nil {
 		t.Fatalf("Health: %v", err)
@@ -42,7 +42,7 @@ func TestHealthOK(t *testing.T) {
 func TestHealthError(t *testing.T) {
 	srv := newTestServer(t, "", "kube error", http.StatusServiceUnavailable)
 	defer srv.Close()
-	cli := New(srv.URL, "")
+	cli := New(srv.URL)
 	_, err := cli.Health(context.Background())
 	ae, ok := err.(*ErrAPI)
 	if !ok {
@@ -60,7 +60,7 @@ func TestListReviews(t *testing.T) {
 	body := `{"active":[{"name":"boop-x-1-abcdefg","status":"Running"}],"recent":[],"failed":[]}`
 	srv := newTestServer(t, "", body, http.StatusOK)
 	defer srv.Close()
-	cli := New(srv.URL, "")
+	cli := New(srv.URL)
 	r, err := cli.ListReviews(context.Background())
 	if err != nil {
 		t.Fatalf("ListReviews: %v", err)
@@ -75,7 +75,7 @@ func TestListInstallationsRequiresToken(t *testing.T) {
 	body := `{"installations":[{"id":123,"account_login":"octo"}],"fetched_at":"2026-01-01T00:00:00Z"}`
 	srv := newTestServer(t, "", body, http.StatusOK)
 	defer srv.Close()
-	cli := New(srv.URL, "")
+	cli := New(srv.URL)
 	r, err := cli.ListInstallations(context.Background())
 	if err != nil {
 		t.Fatalf("ListInstallations: %v", err)
@@ -85,32 +85,31 @@ func TestListInstallationsRequiresToken(t *testing.T) {
 	}
 }
 
-func TestRerunRequiresToken(t *testing.T) {
-	cli := New("http://localhost:1", "")
-	_, err := cli.Rerun(context.Background(), "x", "test")
-	if !isNoTokenErr(err) {
-		t.Fatalf("expected ErrNoRunnerToken, got %v", err)
-	}
-}
+// TestRerunRequiresToken was the ErrNoRunnerToken pin; the
+// token concept is gone (BOOP-395) — Rerun is
+// session-authenticated and its gate lives on the receiver's
+// middlewares, covered by the receiver's tests.
 
-func TestRerunPostsToken(t *testing.T) {
+func TestRerunPostsBody(t *testing.T) {
+	// BOOP-395: rerun sends no token header — auth is the
+	// session cookie the receiver's middlewares verify.
 	body := `{"new_run_id":"x-r1","prior_run_id":"x","parent_run_id":"x"}`
-	srv := newTestServer(t, "tok", body, http.StatusAccepted)
+	srv := newTestServer(t, "", body, http.StatusAccepted)
 	defer srv.Close()
-	cli := New(srv.URL, "tok")
+	cli := New(srv.URL)
 	resp, err := cli.Rerun(context.Background(), "x", "reason")
 	if err != nil {
 		t.Fatalf("Rerun: %v", err)
 	}
-	if resp.NewRunID != "x-r1" {
-		t.Errorf("new_run_id = %q, want x-r1", resp.NewRunID)
+	if resp.NewRunId != "x-r1" {
+		t.Errorf("new_run_id = %q, want x-r1", resp.NewRunId)
 	}
 }
 
 func TestRerunPreview404(t *testing.T) {
 	srv := newTestServer(t, "", "run not found", http.StatusNotFound)
 	defer srv.Close()
-	cli := New(srv.URL, "")
+	cli := New(srv.URL)
 	_, err := cli.RerunPreview(context.Background(), "missing")
 	ae, ok := err.(*ErrAPI)
 	if !ok {
@@ -130,7 +129,7 @@ func TestListRunsQueryEncoding(t *testing.T) {
 		fmt.Fprint(w, `{"runs":[],"next_cursor":""}`)
 	}))
 	defer srv.Close()
-	cli := New(srv.URL, "")
+	cli := New(srv.URL)
 	_, err := cli.ListRuns(context.Background(), ListRunsOpts{
 		Owner:  "octo",
 		Repo:   "boop",
@@ -156,7 +155,7 @@ func TestStatsDefaultBucket(t *testing.T) {
 		fmt.Fprint(w, `{"from":"2026-01-01T00:00:00Z","to":"2026-01-01T00:00:00Z","bucket":"day","summary":{}}`)
 	}))
 	defer srv.Close()
-	cli := New(srv.URL, "")
+	cli := New(srv.URL)
 	_, err := cli.Stats(context.Background(), StatsOpts{Bucket: "day"})
 	if err != nil {
 		t.Fatalf("Stats: %v", err)
@@ -171,7 +170,7 @@ func TestStatsInvalidBucket(t *testing.T) {
 	// surfaces it as an *ErrAPI.
 	srv := newTestServer(t, "", "invalid bucket", http.StatusBadRequest)
 	defer srv.Close()
-	cli := New(srv.URL, "")
+	cli := New(srv.URL)
 	_, err := cli.Stats(context.Background(), StatsOpts{Bucket: "year"})
 	ae, ok := err.(*ErrAPI)
 	if !ok {
@@ -195,7 +194,7 @@ func TestRetryOn5xx(t *testing.T) {
 		fmt.Fprint(w, `{"active":[],"recent":[],"failed":[]}`)
 	}))
 	defer srv.Close()
-	cli := New(srv.URL, "").WithRetries(3)
+	cli := New(srv.URL).WithRetries(3)
 	_, err := cli.ListReviews(context.Background())
 	if err != nil {
 		t.Fatalf("ListReviews after retry: %v", err)
@@ -213,7 +212,7 @@ func TestNoRetryOnPost(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	cli := New(srv.URL, "tok").WithRetries(3)
+	cli := New(srv.URL).WithRetries(3)
 	_, err := cli.Rerun(context.Background(), "x", "r")
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -227,7 +226,7 @@ func TestJSONDecodePreservesShape(t *testing.T) {
 	body := `{"active":[{"name":"n1","namespace":"ns","owner":"o","repo":"r","pr":1,"commit":"abc1234","status":"Running","active":1}],"recent":[],"failed":[]}`
 	srv := newTestServer(t, "", body, http.StatusOK)
 	defer srv.Close()
-	cli := New(srv.URL, "")
+	cli := New(srv.URL)
 	r, err := cli.ListReviews(context.Background())
 	if err != nil {
 		t.Fatalf("ListReviews: %v", err)
@@ -239,14 +238,6 @@ func TestJSONDecodePreservesShape(t *testing.T) {
 	if rv.PR != 1 || rv.Commit != "abc1234" || rv.Status != "Running" || rv.Active != 1 {
 		t.Errorf("review = %+v", rv)
 	}
-}
-
-// isNoTokenErr reports whether err is the ErrNoRunnerToken value type
-// the Rerun method returns when no token is configured. Rerun returns
-// the value type directly, so a single type assertion suffices.
-func isNoTokenErr(err error) bool {
-	_, ok := err.(ErrNoRunnerToken)
-	return ok
 }
 
 func contains(s, sub string) bool {
@@ -266,7 +257,7 @@ func TestIdempotentPOSTRetryOn5xx(t *testing.T) {
 		fmt.Fprint(w, "server error")
 	}))
 	defer srv.Close()
-	cli := New(srv.URL, "tok").WithIdempotentPOST("/api/runs/").WithRetries(3)
+	cli := New(srv.URL).WithIdempotentPOST("/api/admin/runs/").WithRetries(3)
 	_, err := cli.Rerun(context.Background(), "x", "r")
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -286,7 +277,7 @@ func TestIdempotentPOSTPassesOnOK(t *testing.T) {
 		fmt.Fprint(w, `{"new_run_id":"x-r1","prior_run_id":"x","parent_run_id":"x"}`)
 	}))
 	defer srv.Close()
-	cli := New(srv.URL, "tok").WithIdempotentPOST("/api/runs/")
+	cli := New(srv.URL).WithIdempotentPOST("/api/admin/runs/")
 	resp, err := cli.Rerun(context.Background(), "x", "reason")
 	if err != nil {
 		t.Fatalf("Rerun: %v", err)
@@ -294,7 +285,7 @@ func TestIdempotentPOSTPassesOnOK(t *testing.T) {
 	if calls != 1 {
 		t.Errorf("calls = %d, want 1", calls)
 	}
-	if resp.NewRunID != "x-r1" {
-		t.Errorf("new_run_id = %q, want x-r1", resp.NewRunID)
+	if resp.NewRunId != "x-r1" {
+		t.Errorf("new_run_id = %q, want x-r1", resp.NewRunId)
 	}
 }

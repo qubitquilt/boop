@@ -142,6 +142,9 @@ func (s *Store) tenantSummarySince(ctx context.Context, tenantID string, from, t
 		FROM runs
 		WHERE tenant_id = $1
 		  AND started_at >= $2 AND started_at <= $3
+		  -- BOOP-394: canceled runs are not outcomes; they
+		  -- stay out of every success-rate denominator.
+		  AND status != 'canceled'
 	`, tenantID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(
 		&out.TotalRuns, &out.SucceededRuns, &out.FailedRuns, &out.RunningRuns,
 	)

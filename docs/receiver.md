@@ -101,6 +101,12 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Admin tenant pause (BOOP-275g) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. A tenant pause acks the WEBHOOK path with the rate_limited class (`status: tenant_paused`); an installation mute stays `ignored`. Resume provisions every repo whose `onboarding_state` is not `ready` before clearing the flag (BOOP-365) — for an already-live tenant that is a no-op. The provisioning pass holds the connection up to `activationTimeout` (60s); a proxy timeout in between aborts the request but leaves the tenant paused, and the retry is idempotent (review of #377 O1 — async return tracked as BOOP-370). |
 | Settings (BOOP-287) | GET/PUT | `/api/admin/settings/flags[/{tenantId}/{flagKey}]`, `/api/admin/settings/admins[/{sub}]`, `/api/admin/settings/secret-rotation` | Platform-admin gated. Flags upsert + list (audited `flag.update`; submitJob resolves the enabled rows into the runner's `BOOP_FEATURE_FLAGS_JSON`). Admins = the `platform_admins` managed surface (audited `admin.grant` / `admin.revoke`). Secret-rotation reports fingerprints only (never secret bytes). |
 | Model mix (BOOP-287) | GET | `/api/admin/metrics/models?from&to` | Per-model runs + cost aggregation (default window 30d); feeds the metrics page's mix bars. |
+| Admin runs (BOOP-383) | GET | `/api/admin/runs`, `/api/admin/runs/{id}` | Platform-admin gated. The cross-tenant runs list (same query grammar as the tenant list + `?tenant=`) and the run-detail aggregation: run + telemetry + stage waterfall + per-skill telemetry + artifacts + lineage + the `run_stats` block (BOOP-385). What the removed Go dashboard rendered, as JSON. |
+| Admin run logs (BOOP-388) | GET | `/api/admin/runs/{id}/logs` | Platform-admin gated. Presigned GET (5-min TTL) for the persisted `logs` artifact (BOOP-387). 404 when the run is unknown or has no uploaded log; 409 `{reason: run_still_running}` while it is in flight. |
+| Admin live log (BOOP-389) | GET | `/api/admin/runs/{id}/logs/stream` | Platform-admin gated. SSE relay of the running Job's container log (`follow`), keepalive comments, `event: end` with the fresh store status when the pod's log ends. Registered **without** `enforceJSONAccept` (the response is `text/event-stream`); the handler clears the server's 30s write deadline for the request (`http.ResponseController`); hard-capped at the Job's `activeDeadlineSeconds`. |
+| Admin system health (BOOP-391) | GET | `/api/admin/system/health` | Platform-admin gated. Now / performance (7d+30d `percentile_cont`, withheld under 10 completed samples) / analysis conditions (30d `run_stats` rollups) / fleet. The stuck definition is the reconciler's orphan grace. |
+| Admin rerun (BOOP-393) | POST | `/api/admin/runs/{id}/rerun` | Platform-admin gated. `{confirm: true, reason}` → 202 with the new run id; audited `rerun.create` with the admin sub as actor. The not-terminal 409 is JSON `{reason: run_not_terminal, status}` — the shape the sibling cancel/logs conflicts use. The GET preview lives at `/api/admin/runs/{id}/rerun-preview` (the CLI's preview-then-confirm flow reads it). The legacy `/api/runs/{id}/rerun[-preview]` URLs are aliases of the same handlers (BOOP-395). |
+| Admin cancel (BOOP-394) | POST | `/api/admin/runs/{id}/cancel` | Platform-admin gated. `{confirm: true, reason}` → 202 `{run_id, requested_by}`; deletes the K8s Job and records the cancel request — the RECONCILER transitions the run to `canceled` on its next tick (the handler never writes status). Audited `run.cancel`. 409 on a terminal run. A canceled run is cap-exempt and stays out of success-rate denominators (maintainer decision recorded in the ticket). |
 
 KPI-semantics note (so the admin UI never re-derives them): the
 `mrr` figure in `GET /api/admin/metrics` is the plan ladder's list
@@ -113,9 +119,9 @@ live in `internal/store/admin.go`; change the numbers there, in one
 place.
 | Onboarding | POST | `/api/admin/tenants/{id}/repos` (BOOP-214e) | BOOP-214 provisioning. Platform-admin gated (session + `platform_admin` claim, BOOP-325). |
 | Onboarding | POST | `/api/internal/onboarding/{tenant}/{owner}/{name}/complete` | The init Job's completion callback. Per-Job token gated (BOOP-213) — machine caller, so it stays at `/api/internal/`. |
-| Legacy reads | GET | `/api/reviews`, `/api/installations`, `/api/runs`, `/api/runs/{id}`, `/api/stats` | Data-layer reads (Accept: application/json enforced). |
-| Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). |
-| Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. The rerun POST is the one endpoint gated by the legacy `RUNNER_TOKEN`. |
+| Legacy reads | GET | `/api/reviews`, `/api/installations`, `/api/runs`, `/api/runs/{id}`, `/api/stats` | Data-layer reads (Accept: application/json enforced). **Platform-admin gated since BOOP-395** (session + `platform_admin` claim) — these URLs are aliases of the BOOP-383 admin surface's auth model. |
+| Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/stats` (BOOP-385: the end-of-run analysis-conditions report), `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). |
+| Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. **Platform-admin gated since BOOP-395** (session + `platform_admin` claim); both URLs are aliases of `/api/admin/runs/{id}/rerun[-preview]`. The legacy aliases keep the plain-text not-terminal 409 (the wire shape callers built against); the admin pair speaks the JSON `{reason, status}` conflict. The legacy `RUNNER_TOKEN` gate is gone. |
 
 Note: the `/api/admin/` prefix spans one auth model —
 `/api/admin/tenants/{id}/repos` moved onto the same
@@ -200,11 +206,11 @@ Response shape:
 }
 ```
 
-The endpoint is unauthenticated. It is intended to be reachable only
-from inside the cluster (e.g., via `kubectl port-forward`); if exposed
-beyond the cluster, front it with an `IngressRoute` + basic auth or a
-Tailscale-only entrypoint. It reveals Job metadata only — no PR
-content, no secrets.
+The endpoint used to be unauthenticated ("open within the
+cluster"). Since BOOP-395 it is platform-admin gated — session +
+`platform_admin` claim — like every other cross-tenant read; the
+proxy in front no longer changes the answer. It reveals Job
+metadata only — no PR content, no secrets.
 
 ## Data layer
 
@@ -264,10 +270,11 @@ in-cluster use; front with auth at the Ingress). The runner
 instrumentation POSTs require the `X-BOOP-Runner-Token` header —
 a per-Job HMAC token minted from `BOOP_JOB_TOKEN_SECRET` and
 scoped to the Job name plus an expiry (deadline + grace;
-`jobtoken.go mintJobToken`). The legacy `RUNNER_TOKEN` now
-gates only `POST /api/runs/{id}/rerun` (BOOP-288 keeps that
-read through the 289e deprecation window; the
-`/webhook/legacy` cutover deletes it). The Go dashboard and
+`jobtoken.go mintJobToken`). The legacy `RUNNER_TOKEN` is
+gone (BOOP-395 removed the env read): rerun and the five
+legacy reads sit behind `RequireSession` +
+`RequirePlatformAdmin`, and the legacy URLs are aliases of
+the admin surface. The Go dashboard and
 its `BOOP_DASHBOARD_TOKEN` receiver env are gone — the old
 dashboard* file names in `internal/webhook/` are now
 `jobtoken.go` / `runs_get.go` / `runs_post.go` / `loops.go`.
@@ -313,7 +320,6 @@ missing (main.go:202-216).
 | `BOT_LOGIN` | (empty) | Drops `issue_comment` events from this sender. |
 | `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error`. JSON to stdout. |
 | `BOOP_DATABASE_URL` | (empty) | Postgres DSN for the data layer (BOOP-290b). Empty disables it (data endpoints 503). In-cluster: the `boop-db-url` key of `boop-secrets`. |
-| `RUNNER_TOKEN` | (empty) | Gates `POST /api/runs/{id}/rerun` only (BOOP-213). |
 | `BOOP_PLATFORM_ADMIN_IDS` | (empty) | Comma-separated GitHub user IDs stamped with the `platform_admin` claim. Unset = `/api/admin/*` 403s everyone (warned at boot). |
 | `PUBLIC_API_URL` | (unset) | Advertised public surface; logged at startup. Unset = in-cluster only. |
 | `BOOP_GITHUB_BASE_URL` | (unset) | GitHub API host. Unset = real GitHub, which is the only supported value in production. Resolved once at boot into one `github.Endpoints` shared by the App client and the OAuth flow; an invalid value warns and falls back to real GitHub rather than failing boot. It exists so a local dev loop can point at a stub without a rebuild — it is NOT a mock switch and does not make any authz check pass. **GitHub Enterprise is not supported**: the browser flow is derived from the API base, so a GHE host like `https://ghe.example.com/api/v3` yields an authorize URL under `/api/v3` that 404s. |

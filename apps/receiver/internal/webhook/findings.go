@@ -476,13 +476,10 @@ type reactionRequest struct {
 // anchor the per-Job token is minted against. This
 // matches the other runner endpoints (findings,
 // telemetry, status, stages, heartbeat, lens_telemetry,
-// prior-findings, bot_findings); Rerun is the last
-// remaining checkRunnerToken caller (BOOP-288 keeps it
-// for the 289e deprecation window; BOOP-241e's cutover
-// removes it). Today no caller invokes this endpoint from
-// outside the cluster, so the migration is
-// forward-looking; the legacy RUNNER_TOKEN env var is
-// already unset in main.go's warning to operators.
+// prior-findings, bot_findings). BOOP-395 removed the
+// last checkRunnerToken caller (the rerun endpoints
+// moved behind the session admin middlewares), so the
+// per-Job token is the only runner auth there is.
 func (h *Handler) RecordReaction(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)

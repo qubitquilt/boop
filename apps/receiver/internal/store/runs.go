@@ -23,6 +23,14 @@ const (
 	StatusRunning   RunStatus = "running"
 	StatusSucceeded RunStatus = "succeeded"
 	StatusFailed    RunStatus = "failed"
+	// BOOP-394 (maintainer decision: new status, cap-exempt):
+	// a deliberately canceled run. The reconciler owns the
+	// transition (the cancel handler only records the request);
+	// a canceled run does not count against the tenant's daily
+	// cap and is excluded from success-rate denominators — a
+	// cancel must not read as a failure in every metric
+	// forever.
+	StatusCanceled RunStatus = "canceled"
 )
 
 // Run is one review. The id is the K8s Job name (e.g.
@@ -82,6 +90,14 @@ type Run struct {
 	SupersededByID  string     `json:"superseded_by_id,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
+
+	// BOOP-394: the cancel request. Deliberately json:"-" —
+	// the cancel state is visible through status + error; the
+	// who/when ride the run.cancel audit row. The columns
+	// exist so the reconciler can honor the request without a
+	// direct status write from the handler.
+	CancelRequestedAt *time.Time `json:"-"`
+	CancelRequestedBy string     `json:"-"`
 }
 
 // UpsertRun inserts the run if it does not exist, or updates the
@@ -562,6 +578,10 @@ func (s *Store) MarkOrphanedRuns(ctx context.Context, grace time.Duration) (int6
 		WHERE status = $5
 		  AND last_heartbeat_at IS NULL
 		  AND started_at < $6
+		  -- BOOP-394: a cancel-requested run is the cancel
+		  -- transition's row, not an orphan — MarkCanceledRuns
+		  -- (which runs first in the same tick) owns it.
+		  AND cancel_requested_at IS NULL
 	`,
 		string(StatusFailed),
 		endedAt,
@@ -576,6 +596,118 @@ func (s *Store) MarkOrphanedRuns(ctx context.Context, grace time.Duration) (int6
 	n, err := res.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("store: mark orphaned runs rows: %w", err)
+	}
+	return n, nil
+}
+
+// RequestRunCancel records a platform admin's cancel intent on
+// a pending/running run (BOOP-394). It deliberately does NOT
+// touch status: the reconciler owns terminal classification,
+// and a direct write here would race it. Idempotent — a
+// second request on the same run re-stamps the actor and
+// moves the timestamp.
+//
+// Returns ErrUnknownRun when the row is missing and
+// ErrNotCancelable when the run is already terminal (the
+// caller maps that to 409 with the current status).
+func (s *Store) RequestRunCancel(ctx context.Context, runID, actor string) (Run, error) {
+	if runID == "" {
+		return Run{}, errors.New("store: RequestRunCancel: empty run id")
+	}
+	if actor == "" {
+		return Run{}, errors.New("store: RequestRunCancel: empty actor")
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE runs SET
+			cancel_requested_at = $1,
+			cancel_requested_by = $2,
+			updated_at          = $1
+		WHERE id = $3 AND status IN ('pending', 'running')
+	`, now, actor, runID)
+	if err != nil {
+		return Run{}, fmt.Errorf("store: request run cancel: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Run{}, fmt.Errorf("store: request run cancel rows: %w", err)
+	}
+	if n == 0 {
+		// Either the run does not exist or it is already
+		// terminal — disambiguate for the caller.
+		r, err := s.GetRun(ctx, runID)
+		if err != nil {
+			return Run{}, ErrUnknownRun
+		}
+		return r, ErrNotCancelable
+	}
+	r, err := s.GetRun(ctx, runID)
+	if err != nil {
+		return Run{}, fmt.Errorf("store: request run cancel re-read: %w", err)
+	}
+	// GetRun's column list predates the cancel columns; read
+	// the request stamp directly.
+	var at sql.NullTime
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT cancel_requested_at, cancel_requested_by FROM runs WHERE id = $1
+	`, runID).Scan(&at, &r.CancelRequestedBy); err != nil {
+		return Run{}, fmt.Errorf("store: request run cancel stamp: %w", err)
+	}
+	if at.Valid {
+		t := at.Time
+		r.CancelRequestedAt = &t
+	}
+	return r, nil
+}
+
+// ErrNotCancelable means the run is already terminal — the
+// cancel request lost a race with the run's own completion,
+// which is the favorable resolution (the Job finished before
+// the delete landed).
+var ErrNotCancelable = errors.New("store: run is not cancelable")
+
+// MarkCanceledRuns is the reconciler's cancel transition
+// (BOOP-394): every pending/running row with a recorded
+// cancel request becomes `canceled` — never `failed`, so the
+// failure-class backfill cannot label a deleted Job's run a
+// failure. Called by the reconciler's tick BEFORE
+// MarkOrphanedRuns, whose guard skips cancel-requested rows.
+//
+// The tracked-PR anchor is released here too: a canceled
+// review did not complete, so a PR still in_flight on this
+// run's anchor returns to `none` — a newer review re-points
+// the anchor; nothing else clears it.
+//
+// Returns the number of canceled runs carrying a request
+// after the pass (cumulative, not per-tick — the reconciler
+// logs it at Debug).
+func (s *Store) MarkCanceledRuns(ctx context.Context) (int64, error) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `
+		WITH canceled AS (
+			UPDATE runs SET
+				status     = $1,
+				ended_at   = $2,
+				error      = 'canceled: ' || COALESCE(cancel_requested_by, 'unknown'),
+				updated_at = $2
+			WHERE status IN ('pending', 'running')
+			  AND cancel_requested_at IS NOT NULL
+			RETURNING id
+		)
+		UPDATE prs tp
+		SET review_status = 'none'
+		FROM canceled c
+		WHERE tp.last_review_run_id = c.id
+		  AND tp.review_status = 'in_flight'
+	`, string(StatusCanceled), now); err != nil {
+		return 0, fmt.Errorf("store: mark canceled runs: %w", err)
+	}
+	var n int64
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM runs
+		WHERE status = $1 AND cancel_requested_at IS NOT NULL
+	`, string(StatusCanceled)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: mark canceled runs count: %w", err)
 	}
 	return n, nil
 }

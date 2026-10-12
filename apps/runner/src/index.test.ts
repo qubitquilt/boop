@@ -1554,3 +1554,95 @@ test("run: state.stageTiming has one row per macro stage", async () => {
 test("createCleanupRegistry still importable from index.test", () => {
   assert.equal(typeof createCleanupRegistry, "function");
 });
+
+// BOOP-386: the end-of-run analysis-conditions POST. The
+// standard fixture's execFile returns empty stdout, so the
+// collected draft is sparse (file_count 0 from an empty
+// ls-files; repo size + diff shape unmeasurable) and the
+// codegraph stage never sees an index. The assertion is the
+// contract, not the fixture's richness: exactly one
+// /stats POST lands per terminal path and its body parses
+// against the mirrored BOOP-385 schema.
+test("run: end-of-run posts /stats whose body parses against the BOOP-385 shape", async () => {
+  const { runStatsWireSchema } = await import("./lib/run-stats.ts");
+  const fetch = recordingFetch();
+  const overrides = standardOverrides({ fetchImpl: fetch });
+  await run(dashboardEnv(), overrides);
+
+  const statsPost = fetch.calls.find((c) =>
+    c.url.includes("/api/runs/boop-test-job-1/stats"),
+  );
+  assert.ok(statsPost, "expected /stats POST at end-of-run");
+  const body = JSON.parse(statsPost.opts.body);
+  const parsed = runStatsWireSchema.safeParse(body);
+  assert.ok(parsed.success, `stats body must parse against the BOOP-385 schema: ${statsPost.opts.body}`);
+  // Codegraph disabled in this fixture: initialized false and
+  // NO graph fields — not zeros.
+  assert.equal(body.codegraph_initialized, false);
+  assert.equal(body.codegraph_files, undefined);
+  assert.equal(body.codegraph_nodes, undefined);
+});
+
+test("run: local mode (no dashboard env) sends no /stats POST", async () => {
+  const fetch = recordingFetch();
+  const overrides = standardOverrides({ fetchImpl: fetch });
+  const localEnv = { ...env };
+  delete localEnv.BOOP_DASHBOARD_URL;
+  delete localEnv.BOOP_DASHBOARD_TOKEN;
+  delete localEnv.BOOP_JOB_NAME;
+  await run(localEnv, overrides);
+  const statsPost = fetch.calls.find((c) => c.url.includes("/stats"));
+  assert.equal(statsPost, undefined, "no stats POST without BOOP_DASHBOARD_URL");
+});
+
+// BOOP-387: a production-shaped run (dashboard env set, no
+// BOOP_LOCAL_*) ends with a `logs` artifact uploaded LAST —
+// after the telemetry index flush and the BOOP-386 stats POST.
+test("run: production run uploads run.jsonl as a `logs` artifact after the telemetry flush", async () => {
+  const calls: Array<{ url: string; opts: { body?: string } }> = [];
+  const fetch = (async (url: string, opts?: { body?: string }) => {
+    calls.push({ url, opts: opts ?? {} });
+    if (url.includes("/access_tokens")) {
+      return { ok: true, status: 200, json: async () => ({ token: "ghs_install_token" }) };
+    }
+    if (url.includes("/artifacts/presign")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({ url: "http://rustfs/put", key: "k", retention_days: 1, expires_at: "x" }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+  }) as unknown as typeof fetch;
+  const runLog = [
+    JSON.stringify({ level: "INFO", stage: "auth", msg: "minted installation token" }),
+    JSON.stringify({ level: "ERROR", stage: "review", msg: "expert failed" }),
+  ];
+  const overrides = standardOverrides({ fetchImpl: fetch, runLog });
+  await run(dashboardEnv(), overrides);
+
+  const presignCalls = calls.filter(
+    (c) => c.url.includes("/artifacts/presign") && JSON.parse(c.opts.body ?? "{}").kind === "logs",
+  );
+  assert.equal(presignCalls.length, 1, "expected exactly one logs presign POST");
+  const indexCalls = calls.filter(
+    (c) => c.url.includes("/artifacts/index") && JSON.parse(c.opts.body ?? "{}").kind === "logs",
+  );
+  assert.equal(indexCalls.length, 1, "expected exactly one logs index POST");
+
+  // The logs upload is the last artifact activity: after the
+  // telemetry + stats POSTs have landed.
+  const lastTelemetry = calls
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => c.url.includes("/telemetry") || c.url.includes("/stats"))
+    .pop();
+  const logsPresign = calls.findIndex(
+    (c) => c.url.includes("/artifacts/presign") && JSON.parse(c.opts.body ?? "{}").kind === "logs",
+  );
+  assert.ok(lastTelemetry, "expected telemetry/stats activity");
+  assert.ok(
+    logsPresign > lastTelemetry.i,
+    "logs artifact must upload after the telemetry flush + stats POST",
+  );
+});
