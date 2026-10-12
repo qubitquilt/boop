@@ -1109,6 +1109,14 @@ BOOP-405      ci: retire prune-action-cache (needs 390 verified, not just landed
 BOOP-406      infra: self-hosted Turborepo remote cache on rustfs (homelab-infra)
 ```
 
+Found in the 2026-10-12 dogfood of the auto-fix wave (PR #396's
+re-review), both artifact-side and small:
+
+```
+BOOP-415      web-tenant: mint presigned download URLs at click time (blob downloads; the presign-expiry dogfood failure)
+BOOP-416      receiver: a same-SHA re-run must not clobber the prior run's objects (run-scoped keys; one product call first)
+```
+
 The full analysis, the per-workflow step timings, and the
 Actions-cache usage timeline are in
 [CI-AUDIT-2026-10-12.md](./CI-AUDIT-2026-10-12.md).
