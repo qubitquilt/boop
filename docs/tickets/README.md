@@ -802,6 +802,89 @@ in its logs — every verified delivery logs something), a
 GitHub-side delivery loss; manual redelivery is the operator
 action.
 
+### CI wave (BOOP-383 → BOOP-393)
+
+Eleven tickets from a measurement audit of CI on 2026-10-12. Not a
+proposal — the numbers are in
+[CI-AUDIT-2026-10-12.md](./CI-AUDIT-2026-10-12.md) and every one of
+them was read from the Actions API or from the live cluster.
+
+**The finding that reorders everything: 84% of self-hosted CI
+wall-clock is spent queued, not building.** Across 45 jobs from the
+last 32 build runs, the median queue wait is 850s against a median
+runtime of 161s. Nine hours idle against 1.7 hours working. The
+cause is one line — `maxRunners: 3` on a six-node, 52-core cluster
+sitting at 4% to 56% CPU. The in-cluster runner is roughly five
+times faster per job than the hosted one. It is starving, not
+slow.
+
+That reframes the obvious speed work. The builder's 33-second
+per-job setup and the cache churn are real, but neither is the
+constraint. Queueing is.
+
+**Four waves, and two of them are independent of each other.**
+
+- **A (383, 384) — capacity and scheduling.** Raise the ceiling,
+  bound the runner pods, stop queueing superseded builds, stop
+  reinstalling Chromium's libraries 25 seconds at a time. Highest
+  value per hour in the set.
+- **B (385, 386, 387, 388) — correctness.** One-line regression
+  fixes and one real gap: `pnpm lint` and `pnpm test` have never
+  run in CI, so the unit tests in `web-admin`, `web-tenant` and
+  `api-client` have never executed there. A broken unit test ships
+  today.
+- **C (389 → 392) — build infrastructure.** A persistent,
+  resource-bounded BuildKit daemon; a registry cache backend;
+  base-image routing; and retiring `prune-action-cache` once the
+  cache has actually drained rather than when the ticket lands.
+- **D (393) — Turborepo.** A remote cache on the existing rustfs.
+
+**Two findings worth stating separately, because they are not
+speed problems.**
+
+`prune-action-cache` is good work that has run out of road. The
+repository Actions cache grew to 2.3 GiB a day and the prune job
+frees at most 40% a night. It crossed GitHub's 10 GB cap on
+2026-10-11 (10.34 GiB observed) and freed 0.00 GiB on 10-12. Its
+deduplication rule is correct and cannot win, because
+`apt-get update` in a non-reproducible stage re-keys the chain ID
+and the duplicates return every rebuild. 392 removes the job; its
+reasoning moves onto the Dockerfile where it stays readable.
+
+385 is a **regression against a landed ticket's own acceptance
+test**. BOOP-339 moved every Docker Hub base image to
+`mirror.gcr.io` after the anonymous quota killed two jobs, and
+wrote a grep as its acceptance criterion. That grep returns
+exactly one hit today:
+
+```
+apps/runner/Dockerfile:150:FROM ubuntu:24.04 AS codegraph
+```
+
+The codegraph stage arrived later with BOOP-357 and reintroduced
+the failure BOOP-339 closed. The test already catches it; nobody
+re-ran it.
+
+**Why the order is what it is.** Waves A and B are independent and
+can run in parallel. Wave C follows A rather than preceding it,
+because raising `maxRunners` while the builder is an unbounded
+per-job pod multiplies exactly the problem wave C fixes. Wave D is
+last because a Turborepo remote cache has nothing to accelerate
+until BOOP-386 puts the workspace checks in CI — the ticket itself
+says so, and the honest reason to sequence it last is better than
+shipping a cache nobody queries.
+
+**Three of the eleven land in `homelab-infra`**, not this repo, and
+one (390) touches both. The cluster-wiring commits and the workflow
+commits are separate repos by the rule in this repo's AGENTS.md;
+never one commit touching both.
+
+**Numbering.** This wave was drafted as BOOP-375 → BOOP-385, then
+renumbered +8 when `main` landed the PR entity wave through BOOP-382
+mid-review. Same call the CodeGraph and retrospective waves took
+twice before it (`eda9332`): main's numbering is landed, so the
+open branch moves.
+
 ### Signup gate wave (BOOP-363 → BOOP-367)
 
 Replaces the BOOP-BETA-1 closed-beta allowlist with the pause
@@ -868,6 +951,29 @@ rows and skips the loop, and `resume` runs it.
 independently. 366 and 367 state the same expectation on two
 surfaces ("install, we review, we email"); they are separate
 commits and must agree.
+
+Out-of-stack and landable as its own chain — the CI throughput
+and cache wave (see "CI wave" below for the measurements and the
+wave design). Measured 2026-10-12; every figure comes from the
+GitHub Actions API or from `kubectl get` on `pugquilt`.
+
+```
+BOOP-383      ci: raise the ARC runner ceiling + bound the runner pods (homelab-infra)
+BOOP-384      ci: concurrency groups + cache the Playwright apt layer
+BOOP-385      ci: restore mirror.gcr.io on the codegraph stage (BOOP-339 regression)
+BOOP-386      ci: run workspace lint, typecheck and unit tests
+BOOP-387      ci: drop the inert BUILDKIT_INLINE_CACHE build-arg
+BOOP-388      runner: drop the unusable Ruby source tarball
+BOOP-389      infra: persistent, resource-bounded BuildKit builder (homelab-infra)
+BOOP-390      infra: in-cluster registry as the BuildKit cache backend (homelab-infra)
+BOOP-391      ci: route BuildKit base-image pulls through the registry
+BOOP-392      ci: retire prune-action-cache (needs 390 verified, not just landed)
+BOOP-393      infra: self-hosted Turborepo remote cache on rustfs (homelab-infra)
+```
+
+The full analysis, the per-workflow step timings, and the
+Actions-cache usage timeline are in
+[CI-AUDIT-2026-10-12.md](./CI-AUDIT-2026-10-12.md).
 
 ## Conventions
 
