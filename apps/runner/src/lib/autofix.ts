@@ -30,7 +30,7 @@ import {
   type FixTask,
   type Numstat,
 } from "./autofix_select.ts";
-import { runGuardedShellCommand, buildAgentTools, EDIT_FILE_CAP_BYTES } from "./tools.ts";
+import { runGuardedShellCommand, buildAgentTools } from "./tools.ts";
 import { shipAutoFix } from "./autofix_ship.ts";
 import { availableTestsMessage } from "./setup.ts";
 import { AUTO_FIXER_FILE } from "./config.ts";
@@ -525,6 +525,3 @@ export async function runAutoFixStage(ctx: Ctx, deps: Deps, state: State): Promi
     }
   }
 }
-
-// Re-export for the workflow's stage wiring (and 390's consumer).
-export { EDIT_FILE_CAP_BYTES };

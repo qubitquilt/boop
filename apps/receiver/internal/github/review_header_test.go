@@ -49,6 +49,29 @@ func TestIsBoopReviewSummary(t *testing.T) {
 	}
 }
 
+// BOOP-391: the auto-fix wave's fix summary and skip comment must be
+// invisible to the prior-review machinery — not counted as reviews,
+// never taken as the head-SHA anchor — so the auto re-review's
+// PR_PREVIOUS_HEAD_SHA resolves to the original review's sha and its
+// delta is exactly the fix diff. The runner-side half of this
+// contract is asserted in apps/runner/src/lib/autofix_ship.test.ts
+// (the comment builder refuses to emit a marker at all).
+func TestFixCommentsAreNotBoopReviewSummaries(t *testing.T) {
+	cases := []string{
+		"## 🐾 Boop applied 2 fixes\n\nCommit `abc123` pushed to `patch-1`.\n\n| Finding | Location | What changed |\n|---|---|---|\n| O1 | src/util.ts:12 | use the helper |",
+		"## 🐾 Boop applied 1 fix\n\nCommit `abc123` pushed to `patch-1`.",
+		"## 🐾 Boop skipped the auto-fix\n\nThe branch moved while the fixer worked, so the push did not land. `@BoopPr review` restarts the chain.",
+	}
+	for _, body := range cases {
+		if got := IsBoopReviewSummary(body); got {
+			t.Errorf("IsBoopReviewSummary matched a fix comment:\n%s", body)
+		}
+		if sha := extractPriorReviewSHA(body); sha != "" {
+			t.Errorf("extractPriorReviewSHA returned %q for a fix comment; it must carry no head-sha marker", sha)
+		}
+	}
+}
+
 func TestExtractPriorReviewSHA(t *testing.T) {
 	const fullSHA = "87bcc09abcdef0123456789abcdef0123456789" // 40 hex chars
 	// Full 40-char SHA (what the runner emits today).

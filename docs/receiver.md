@@ -345,13 +345,22 @@ missing (main.go:202-216).
 
 ### `pull_request`
 
-Reviewable actions: `opened` only. Any other pull_request action
-(`reopened`, `synchronize`, `ready_for_review`, `closed`, `edited`,
-`assigned`, …) is acked `ignored` and discarded. The narrow trigger
-matches the product contract: Boop fires on the first open of a PR, and
-re-runs after that go through the issue_comment path (`@BoopPr review`).
-Subsequent pushes and reopens are deliberately not reviewable — a fresh
-review on every push would race with the in-flight one.
+Reviewable actions: `opened`, plus the BOOP-391 auto-fix carve-out on
+`synchronize` — a push that is both bot-authored (sender.login or the
+head commit's committer account matching the App's bot login) and
+carrying the whole-line `Auto-fix: boop` trailer submits the automatic
+re-review of the fix commit; a commit-fetch error fails closed to the
+ignored ack. Every other pull_request action (`reopened`, a plain
+`synchronize`, `ready_for_review`, `closed`, `edited`, `assigned`, …)
+is acked `ignored` and discarded. The narrow trigger matches the
+product contract: Boop fires on the first open of a PR, and re-runs
+after that go through the issue_comment path (`@BoopPr review`).
+Subsequent pushes and reopens are deliberately not reviewable — a
+fresh review on every push would race with the in-flight one. The
+carve-out is the exception because the fix push arrives while the fix
+Job is still finishing: the Lease serializes the re-review behind it,
+and the webhook's 8s wait 500s into GitHub's redelivery, which lands
+after the terminal-Job pass releases the Lease.
 
 On a reviewable action, the receiver:
 

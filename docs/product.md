@@ -14,7 +14,12 @@ BoopPr reviews in two ways:
    posts a status comment, and starts a review. Subsequent pushes
    (`synchronize`), reopens, and "ready for review" transitions do **not**
    re-trigger — a fresh review on every push would race with the
-   in-flight one.
+   in-flight one. The one carve-out (BOOP-391): Boop's own auto-fix
+   push — a bot-authored commit carrying the `Auto-fix: boop` trailer,
+   gated on the tenant's `auto_fix` flag (BOOP-385–392) — triggers an
+   automatic re-review whose delta is exactly the fix diff. The runner's
+   depth-of-one check stops the chain there: a re-review of a fix commit
+   can post findings but never commit again.
 2. **On demand.** Comment on any PR (the issue, a review, the conversation
    tab) with `@BoopPr review` (and a small set of natural phrasings). Boop
    re-runs against the current head SHA. See the [request grammar](./webhook-contract.md#request-grammar)

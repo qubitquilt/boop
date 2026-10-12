@@ -1091,10 +1091,25 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 			h.logger.Warn("track pr", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "err", err)
 		}
 	}
+	// BOOP-391: the auto-fix carve-out. Every non-opened action
+	// stays acked-ignored except a synchronize that is BOTH
+	// bot-authored AND carrying the `Auto-fix: boop` trailer — the
+	// fix stage's own push, which is the automatic re-review's
+	// trigger. Two independent checks gate it (isAutoFixPush); the
+	// runner's depth-of-one check (BOOP-389: a fix commit's head
+	// never fixes again) — not this handler — is what stops
+	// review → fix → re-review from spinning. A human push resets
+	// the chain the same way: it fails check 1 here.
+	autoFixPush := false
 	if !isReviewableAction(pr.Action) {
-		h.logger.Debug("ignored action", "delivery", delivery, "action", pr.Action)
-		writeAck(w, "ignored", "action not reviewable", delivery)
-		return
+		autoFixPush = h.isAutoFixPush(ctx, delivery, installationID, pr)
+		if !autoFixPush {
+			h.logger.Debug("ignored action", "delivery", delivery, "action", pr.Action)
+			writeAck(w, "ignored", "action not reviewable", delivery)
+			return
+		}
+		h.logger.Info("auto-fix re-review", "delivery", delivery,
+			"pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "sha", pr.HeadSHA)
 	}
 	if hasLabel(pr.Labels, skipReviewLabel) {
 		h.logger.Debug("ignored label", "delivery", delivery, "label", skipReviewLabel)
@@ -1134,6 +1149,18 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// whose secret HMAC-verified this delivery (slug-resolved on
 	// the per-tenant path, installation-resolved on the legacy
 	// path, "" on the legacy fallback).
+	// BOOP-391: on the auto-fix carve-out the trigger is the bot's
+	// own push — no user triggered it, so the prs row's triggered_by
+	// carries the bot copy (userID 0 → NULL id) and the status thread
+	// renders the same string. The feature-flag rollout bucket hashes
+	// 0 here: deterministic, and the re-review's own fix stage is
+	// depth-blocked anyway.
+	triggeredBy := ""
+	triggeredByUserID := pr.AuthorUserID
+	if autoFixPush {
+		triggeredBy = autoFixTriggerCopy
+		triggeredByUserID = 0
+	}
 	h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
 		owner:             pr.Owner,
@@ -1143,12 +1170,73 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		baseRef:           pr.BaseRef,
 		previousHeadSHA:   previousHeadSHA,
 		reason:            fmt.Sprintf("pull_request.%s", pr.Action),
-		triggeredByUserID: pr.AuthorUserID,
+		triggeredBy:       triggeredBy,
+		triggeredByUserID: triggeredByUserID,
 		installationID:    installationID,
 		reviewNumber:      reviewNumber,
 		labels:            pr.Labels,
 		verifiedTenantID:  tenantID,
 	})
+}
+
+// autoFixTriggerCopy is the "Triggered by" attribution the status
+// thread renders on an auto-fix re-review (BOOP-391). The push is
+// the bot's own; there is no @user to attribute, so the mechanism
+// is the attribution.
+const autoFixTriggerCopy = "BoopPr[bot] (auto-fix)"
+
+// autoFixTrailerRe matches the trailer the runner writes on a fix
+// commit (BOOP-390): a whole line reading `Auto-fix: boop`,
+// case-insensitive, nothing else on the line. A prose mention
+// inside a sentence does not match.
+var autoFixTrailerRe = regexp.MustCompile(`(?mi)^auto-fix:\s*boop\s*$`)
+
+// isAutoFixPush reports whether this synchronize delivery is the
+// auto-fix stage's own push (BOOP-391). Two independent checks gate
+// it, in order:
+//
+//  1. Bot-authored: the payload's sender.login equals the App's bot
+//     login (cfg.BotLogin, refreshed from the API the same way the
+//     self-comment filter does), with the head commit's committer
+//     account as the fallback — sender attribution for App-driven
+//     pushes must still be verified against a real event.
+//  2. The trailer: the head commit's message carries `Auto-fix:
+//     boop`, fetched with the installation token. One API call,
+//     made on every carve-out candidate (the committer fallback
+//     needs the same fetch).
+//
+// Either check fails → false, and the caller acks ignored exactly
+// as before. A commit-fetch error is treated as not-matching: an
+// unknown push never triggers (fail closed).
+func (h *Handler) isAutoFixPush(ctx context.Context, delivery string, installationID int64, pr prMeta) bool {
+	if pr.Action != "synchronize" {
+		return false
+	}
+	if h.ghClient == nil {
+		return false
+	}
+	botLogin := h.cfg.BotLogin
+	if apiLogin, err := h.ghClient.AppBotLogin(ctx, installationID); err == nil && apiLogin != "" {
+		botLogin = apiLogin
+	} else if err != nil {
+		h.logger.Warn("fetch app bot login, falling back to env", "delivery", delivery, "installation", installationID, "err", err)
+	}
+	if botLogin == "" {
+		return false
+	}
+	client := h.ghClient.ClientFor(installationID)
+	meta, err := client.FetchCommitMeta(ctx, pr.Owner, pr.Repo, pr.HeadSHA)
+	if err != nil {
+		// Fail closed: an unknown push never triggers a review.
+		h.logger.Warn("auto-fix carve-out commit fetch failed", "delivery", delivery, "err", err)
+		return false
+	}
+	botAuthored := (pr.SenderLogin != "" && strings.EqualFold(pr.SenderLogin, botLogin)) ||
+		(meta.CommitterLogin != "" && strings.EqualFold(meta.CommitterLogin, botLogin))
+	if !botAuthored {
+		return false
+	}
+	return autoFixTrailerRe.MatchString(meta.Message)
 }
 
 func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, tenantID string, body []byte) {
@@ -2378,6 +2466,9 @@ type prMeta struct {
 	PRState      string
 	Merged       bool
 	Labels       []string
+	// BOOP-391: the payload's sender login. The auto-fix carve-out
+	// reads it to recognize the fix stage's own push.
+	SenderLogin string
 }
 
 // skipReviewLabel is the GitHub label that opts a PR out of Boop
@@ -2467,6 +2558,9 @@ func parsePullRequest(body []byte) (prMeta, error) {
 		if l != nil && l.Name != nil {
 			out.Labels = append(out.Labels, *l.Name)
 		}
+	}
+	if pr.Sender != nil && pr.Sender.Login != nil {
+		out.SenderLogin = *pr.Sender.Login
 	}
 	return out, nil
 }
