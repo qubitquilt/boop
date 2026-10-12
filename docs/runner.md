@@ -150,9 +150,9 @@ apps/runner/
 │       ├── security.ts             # assertSafeRef, assertSafeSha, readSecretFile, shortSha
 │       ├── slots.ts                # OctokitSlot / StatusCommentSlot late-bound seams
 │       ├── git.ts                  # writeNetrc, writeGitconfig, cloneRepo (incl. BOOP-215 tenant-PVC checkout)
-│       ├── cache-prep.ts           # BOOP-385 mkdir + oldest-first prune of the per-language toolchain caches
-│       ├── autofix_select.ts       # BOOP-387 pure fix selection (tier + path denylist + dedupe) + diff bounds
-│       ├── autofix.ts              # BOOP-389 the fixer agent loop (select → caches → edit/verify → bounds)
+│       ├── cache-prep.ts           # BOOP-396 mkdir + oldest-first prune of the per-language toolchain caches
+│       ├── autofix_select.ts       # BOOP-398 pure fix selection (tier + path denylist + dedupe) + diff bounds
+│       ├── autofix.ts              # BOOP-400 the fixer agent loop (select → caches → edit/verify → bounds)
 │       ├── lfs.ts                  # BOOP-201 diff-scoped LFS pull (guarded path allowlist)
 │       ├── setup.ts                # BOOP-202 .boop/setup.yaml manifest load + run, <available-tests> renderer
 │       ├── init_mode.ts            # BOOP-214 tenant-repo onboarding init Job (clone + LFS into the PVC)
@@ -293,10 +293,10 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_STE_LINT_ENABLED` | Job template | `1` (default) to run the STE polisher loop; `0` to bypass the LLM-driven rewrite (the mechanical pass still records drift telemetry). |
 | `BOOP_STE_MAX_DRIFT` | Job template | Maximum drift count the STE polisher accepts. `0` (default) is strict; relax it for noisy models without code change. |
 | `BOOP_STE_MAX_ITERATIONS` | Job template | Hard cap on the adaptive polisher loop. `5` by default; the loop also stops early on no-improvement plateau (two consecutive iterations without progress) so a high cap is safe. |
-| `BOOP_AUTOFIX_DEADLINE_MS` | Job template | BOOP-386: wall-clock ceiling for the whole auto-fix stage (default `1200000` = 20 min). Advisory against the tenant's `runner_resources.active_deadline_seconds` — a longer slice holds the repo Lease longer (see [operations.md](./operations.md#auto-fix-lease-queueing)). |
-| `BOOP_AUTOFIX_MAX_ITERATIONS` | Job template | BOOP-386: cap on the fixer's edit → run tests → read failures cycles (default `4`). |
-| `BOOP_AUTOFIX_MAX_FILES` | Job template | BOOP-387: max files the fix diff may touch (default `10`). Over bounds → skip comment, no commit. |
-| `BOOP_AUTOFIX_MAX_LINES` | Job template | BOOP-387: max changed lines the fix diff may contain (default `200`). Over bounds → skip comment, no commit. |
+| `BOOP_AUTOFIX_DEADLINE_MS` | Job template | BOOP-397: wall-clock ceiling for the whole auto-fix stage (default `1200000` = 20 min). Advisory against the tenant's `runner_resources.active_deadline_seconds` — a longer slice holds the repo Lease longer (see [operations.md](./operations.md#auto-fix-lease-queueing)). |
+| `BOOP_AUTOFIX_MAX_ITERATIONS` | Job template | BOOP-397: cap on the fixer's edit → run tests → read failures cycles (default `4`). |
+| `BOOP_AUTOFIX_MAX_FILES` | Job template | BOOP-398: max files the fix diff may touch (default `10`). Over bounds → skip comment, no commit. |
+| `BOOP_AUTOFIX_MAX_LINES` | Job template | BOOP-398: max changed lines the fix diff may contain (default `200`). Over bounds → skip comment, no commit. |
 | `BOOP_RUNNER_CALL_TIMEOUT_MS` | Job template | Per-call SDK wall-clock ceiling (default `1500000` = 25 min; `RUNNER_CALL_TIMEOUT_MS`). |
 | `BOOP_EXPERT_TIMEOUT_MS` | Job template | Per-expert call timeout (default 15 min). |
 | `BOOP_WALKTHROUGH_TIMEOUT_MS` | Job template | Walkthrough timeout when tools are enabled (default 10 min; the no-tools single-shot stays 60s). |
@@ -304,7 +304,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_MAX_OUTPUT_TOKENS` | Job template | Per-call output-token cap (default 100k). |
 | `BOOP_TOOLS_ENABLED` | Job template | `0` disables the agent tool set fleet-wide (narrator gets the no-tools prompt variant). Unset/other = tools on. |
 | `BOOP_TENANT_REPO` / `BOOP_REPO_MOUNT_PATH` | Job template | BOOP-215: when both are set, `cloneRepo` takes the tenant-PVC path (scoped fetch + checkout into the per-tenant PVC, `acme/alpha/boop`-style subpath). |
-| `BOOP_CACHE_CAP_MB` | Image env + Job override | BOOP-385: per-directory cap for the toolchain caches under `/work/.boop-cache/` (default `256`). The fetch stage's cache-prep pass prunes oldest-first to it; `0` disables pruning. |
+| `BOOP_CACHE_CAP_MB` | Image env + Job override | BOOP-396: per-directory cap for the toolchain caches under `/work/.boop-cache/` (default `256`). The fetch stage's cache-prep pass prunes oldest-first to it; `0` disables pruning. |
 | `BOOP_STREAMS_DIR` | Local run | BOOP-315 stream-sink root. Unset in production K8s — sinks disable themselves. |
 | `BOOP_REVIEW_ID` | Local run | Run id for stream dirs + dedup markers; a fresh UUID otherwise. |
 | `BOOP_PR_META_DIR` | Local run | Per-PR meta dir (grounding narrative + runs index). Unset in production → `pr-narrative` reads the PR's latest `pr_summaries` row instead (BOOP-375). |
@@ -327,7 +327,7 @@ sets all of them; if a value is missing the Job fails to start.
 `handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
 `sniff` stage walks the 11-sub-stage review sub-workflow listed
 under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
-stage is the auto-fix pass (BOOP-386): gated on the `auto_fix`
+stage is the auto-fix pass (BOOP-397): gated on the `auto_fix`
 feature flag, skipped with one log line when the flag is off.
 
 ```
@@ -348,7 +348,7 @@ feature flag, skipped with one log line when the flag is off.
     boop-head-sha / boop-review-id dedup markers, artifacts block)
 6.  inlines — post line-pinned review comments (boop-inline dedup)
 7.  fix — auto_fix flag only: fixer loop + one commit + fix summary
-    (BOOP-386/389/390); silence when nothing is fixable
+    (BOOP-397/400/401); silence when nothing is fixable
 8.  cleanup — resolve/minimize prior Boop artifacts (re-reviews)
 9.  PATCH status → "🦴 bone delivered"               ← status: done
 ```
@@ -454,7 +454,7 @@ Prompt-injection containment: `read_file` denies paths matching the
 setup manifest (`tools.ts` denylist), so a hostile PR cannot read the
 runner's own manifest back to the model.
 
-### Toolchain caches (BOOP-385)
+### Toolchain caches (BOOP-396)
 
 The image puts Go, Python, Java and Rust on `PATH` for `run_command`,
 and pins every per-language cache home under the tenant PVC's cache
@@ -493,7 +493,7 @@ runner three things the pre-swap `chatSend` path lacked:
    walkthrough is tool-enabled too when `BOOP_TOOLS_ENABLED≠0`
    (10-min timeout; a 60s no-tools single-shot otherwise); the
    experts and narrator get the tool set. The auto-fix stage's
-   fixer agent (BOOP-388) gets a narrower `run_command`: its git
+   fixer agent (BOOP-399) gets a narrower `run_command`: its git
    surface is an allowlist of read-only subcommands (status, diff,
    log, show, rev-parse, ls-files, blame, grep) and every mutating
    `git <verb>` is refused — the runner itself performs the commit
@@ -940,7 +940,7 @@ Status stages and emojis (must match the receiver's vocabulary):
 | `done` | 🦴 | `🦴 bone delivered` | "Boop brought you a bone. See the comment below." |
 | `failed` | ❌ | `❌ lost the bone` | "Boop lost the bone. Check the Job logs for details." (with a `<details>` block carrying the error tail) |
 
-## Auto-fix (the `fix` macro stage, BOOP-386→390)
+## Auto-fix (the `fix` macro stage, BOOP-397→401)
 
 Gated on the `auto_fix` feature flag; flag off, the stage logs one
 skip line and the pipeline is byte-identical to pre-wave runs. The
@@ -956,13 +956,13 @@ touched):
    trailer the pass skips. A re-review of a fix commit can post
    findings but never commit again; any human push resets the chain.
    A failed probe also skips (fail-safe against a spin).
-2. **Selection** (`lib/autofix_select.ts`, BOOP-387): Optional tier
+2. **Selection** (`lib/autofix_select.ts`, BOOP-398): Optional tier
    in; Follow-up and Info never; Blocking left to the agent's
    mechanical gate; the write-side path denylist refuses CI
    workflows, vendored dirs, lockfiles, `.env*`, and secret-shaped
    paths with a rule-naming reason; findings dedupe by (path, line).
    Empty selection → silence (the review already spoke).
-3. **Cache prep** (`lib/cache-prep.ts`, BOOP-385): the suite run is
+3. **Cache prep** (`lib/cache-prep.ts`, BOOP-396): the suite run is
    the first heavy consumer of the toolchain caches.
 4. **The loop** — ≤ `BOOP_AUTOFIX_MAX_ITERATIONS` iterations inside
    `BOOP_AUTOFIX_DEADLINE_MS`. Each iteration is one tool-using
@@ -976,7 +976,7 @@ touched):
    call. Green suite → converge.
 5. **Bounds** (`enforceDiffBounds`) over `git diff --numstat` —
    over-bounds is a structured violation the fix summary quotes
-   verbatim (BOOP-390).
+   verbatim (BOOP-401).
 
 The report lands on `state.autofixReport`:
 `{ ran, skipReason?, fixed[], skipped[], iterations, testFailed,
@@ -986,14 +986,14 @@ for shipping. Telemetry rides the existing lens POST as
 `lens: "autofix"` (tokens, cost, steps) so the dogfood can price
 the feature per PR.
 
-The fixer's git surface is read-only (BOOP-388): `git status`,
+The fixer's git surface is read-only (BOOP-399): `git status`,
 `diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, `grep`
 pass; every mutating `git <verb>` is refused with
 `run_command: git <verb> is not available to the fixer; the runner
 performs git writes`. The commit + push happen in the runner,
-outside the tool (`lib/autofix_ship.ts`, BOOP-390).
+outside the tool (`lib/autofix_ship.ts`, BOOP-401).
 
-### Shipping the fix (BOOP-390)
+### Shipping the fix (BOOP-401)
 
 The ship step (`lib/autofix_ship.ts`) runs only after the loop
 produced a verified, in-bounds tree, and every one of its exits
@@ -1007,7 +1007,7 @@ the next `git checkout -B boop-review` into a conflict.
   <BoopPr[bot]@users.noreply.github.com>` (via `-c` flags — no
   config written; HOME is read-only anyway). Subject:
   `fix: apply Boop review fixes (O1, O2)`. Body: one line per
-  finding. Trailers: `Auto-fix: boop` (BOOP-391's trigger) and
+  finding. Trailers: `Auto-fix: boop` (BOOP-402's trigger) and
   `Generated with BoopPr` (GitHub's generated-content policy).
 - **Push.** `git push origin HEAD:refs/heads/<head-ref>` — the head
   branch resolved once from the PR (`pulls.get`; the clone may be a
@@ -1016,7 +1016,7 @@ the next `git checkout -B boop-review` into a conflict.
 - **Skip paths — one comment shape, three reasons.** Race (the
   branch moved; `@BoopPr review` restarts), over-bounds (the
   structured cap reason quoted verbatim), permission (push 403 —
-  the default behavior until BOOP-392 flips Contents write).
+  the default behavior until BOOP-403 flips Contents write).
   Header `## 🐾 Boop skipped the auto-fix`.
 - **Zero-diff / unverified: silence.** The agent changed nothing,
   or the suite never went green — no commit, no comment. The review

@@ -138,7 +138,7 @@ once a single repo needs more than one concurrent review.
 
 **Related tickets.** BOOP-216, BOOP-300.
 
-### Auto-fix lease queueing (BOOP-386/391)
+### Auto-fix lease queueing (BOOP-397/402)
 
 The `auto_fix` stage is the Job's tail: after the fixer pushes, the
 Job still owes the fix-summary comment, cleanup and `done`, so the
@@ -157,9 +157,9 @@ posting headroom) at boot on the `runner-budget` line — check that
 sum against the tenant's `runner_resources.active_deadline_seconds`
 before raising either knob.
 
-**Related tickets.** BOOP-386, BOOP-391, BOOP-216.
+**Related tickets.** BOOP-397, BOOP-402, BOOP-216.
 
-### Auto-fix rollout (BOOP-392)
+### Auto-fix rollout (BOOP-403)
 
 **Permission prerequisite.** The tenant App must carry `Contents:
 read & write` ([deployment.md](./deployment.md) — console:
@@ -167,8 +167,8 @@ Permissions → Contents). Until a tenant's App flips, the fix push
 403s and the runner posts the permission skip comment — the review
 never fails, so the permission change is not a deploy dependency.
 Write expands what a prompt injection can do from read-the-repo to
-push-to-the-branch; the mitigations are structural (BOOP-387's
-bounds, one commit, BOOP-388's read-only git for the fixer, no
+push-to-the-branch; the mitigations are structural (BOOP-398's
+bounds, one commit, BOOP-399's read-only git for the fixer, no
 force-push) and the commit itself is the audit record.
 
 **Rollout dial.** One flag row per tenant:
@@ -199,7 +199,7 @@ tainted node pool; per-repo image builds; an off-cluster devpod;
 and a tenant-declared verification command. The declared command is
 the natural fallback if the denylist posture proves insufficient.
 
-**Related tickets.** BOOP-392, BOOP-387, BOOP-388, BOOP-317.
+**Related tickets.** BOOP-403, BOOP-398, BOOP-399, BOOP-317.
 
 ### Receiver cannot find tenant PVC + Lease (BOOP-216)
 

@@ -399,7 +399,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 										// in-process.
 										{Key: "skill-boop", Path: "skills/boop/SKILL.md"},
 										{Key: "skill-boop-agent-ste-polisher", Path: "skills/boop/agents/ste-polisher.md"},
-										// BOOP-389: the auto-fix wave's fixer agent.
+										// BOOP-400: the auto-fix wave's fixer agent.
 										// Hand-written like the two below: the
 										// generator scans skills/boop/review/ only
 										// and will never recreate this entry.

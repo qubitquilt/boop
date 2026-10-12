@@ -1,4 +1,4 @@
-# BOOP-385: runners — writable per-language toolchain caches
+# BOOP-396: runners — writable per-language toolchain caches
 
 ## Goal
 
@@ -9,7 +9,7 @@ per-language cache home off the read-only rootfs onto the tenant PVC.
 
 No new feature here. This is flag-independent repair: the review path's
 existing tool surface hits the same wall today, and the auto-fix wave
-(BOOP-389) is the first heavy consumer.
+(BOOP-400) is the first heavy consumer.
 
 ## Background
 
@@ -58,7 +58,7 @@ cap: walk the directory, oldest-first eviction until under
 CodeGraph index + all caches fit a 1 GiB Solo PVC (`storageQuotaGi`,
 `onboarding.go`). Plain fs work, no exec; unit-tested with a fake fs.
 
-BOOP-389's fixer stage calls it before the agent runs; an expert may call it
+BOOP-400's fixer stage calls it before the agent runs; an expert may call it
 before the first `run_command` of a given language. Cheap either way — a stat
 walk, not a scan.
 
@@ -102,7 +102,7 @@ an over-full PVC is a dead one.
 ## Related
 
 - BOOP-203 — the toolchains stage this repairs
-- BOOP-389 — the fixer loop, the first heavy consumer
+- BOOP-400 — the fixer loop, the first heavy consumer
 - BOOP-301 — the Ruby/compiler gaps that stay open
 - CodeGraph wave (357) — co-tenant of `.boop-cache/`; its index counts
   against the same cap

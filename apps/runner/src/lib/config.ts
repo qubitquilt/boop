@@ -127,7 +127,7 @@ export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
 // skill_index.gen.ts or the 28-skill catalog.
 export const RETRO_RUBRIC_FILE = "agents/retro.md" as const;
 
-// BOOP-389: the auto-fixer agent. Same loading shape as the polisher
+// BOOP-400: the auto-fixer agent. Same loading shape as the polisher
 // and the rubric — a ConfigMap key the jobbuilder's hand-written
 // prefix mounts, read at runtime from configSrc.
 export const AUTO_FIXER_FILE = "agents/auto-fixer.md" as const;
@@ -138,12 +138,12 @@ export const AUTO_FIXER_FILE = "agents/auto-fixer.md" as const;
 export const DEFAULT_STE_MAX_DRIFT = 0;
 export const DEFAULT_STE_MAX_ITERATIONS = 5;
 
-// BOOP-386: the auto-fix wave's budget slice. The fix stage is the
+// BOOP-397: the auto-fix wave's budget slice. The fix stage is the
 // Job's tail, so its wall clock is bounded by its own knobs, not by
 // inflating the review ceiling: BOOP_AUTOFIX_DEADLINE_MS bounds the
 // whole edit → run tests → read failures loop; MAX_ITERATIONS bounds
 // the agent calls; MAX_FILES / MAX_LINES bound the diff the runner
-// will commit (BOOP-387's enforceDiffBounds reads the last two). The
+// will commit (BOOP-398's enforceDiffBounds reads the last two). The
 // deadline is advisory against the tenant's
 // runner_resources.active_deadline_seconds — a longer slice holds
 // the repo Lease longer (BOOP-216), which docs/operations.md
@@ -153,13 +153,13 @@ export const DEFAULT_AUTOFIX_MAX_ITERATIONS = 4;
 export const DEFAULT_AUTOFIX_MAX_FILES = 10;
 export const DEFAULT_AUTOFIX_MAX_LINES = 200;
 
-// BOOP-386: the posting headroom the boot budget assumes after the
+// BOOP-397: the posting headroom the boot budget assumes after the
 // review + fix slice (status PATCHes, summary, inlines, the fix
 // summary comment).
 export const AUTOFIX_POSTING_HEADROOM_MS = 5 * 60 * 1000;
 
 /**
- * BOOP-386: the worst-case wall clock the boot log prints — review
+ * BOOP-397: the worst-case wall clock the boot log prints — review
  * ceiling + fixer slice + posting headroom. The caller checks it
  * against the tenant's runner_resources.active_deadline_seconds;
  * the Job deadline itself is not visible to the runner process.
@@ -270,8 +270,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
-  // BOOP-386: the auto-fix budget slice. The fix stage reads these
-  // off ctx (never re-parsing env); 387's bounds and 389's loop are
+  // BOOP-397: the auto-fix budget slice. The fix stage reads these
+  // off ctx (never re-parsing env); 398's bounds and 400's loop are
   // the consumers.
   autofixDeadlineMs: number;
   autofixMaxIterations: number;
@@ -504,7 +504,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_STE_MAX_ITERATIONS,
       DEFAULT_STE_MAX_ITERATIONS,
     ),
-    // BOOP-386: the auto-fix budget slice. Unset → defaults; garbage
+    // BOOP-397: the auto-fix budget slice. Unset → defaults; garbage
     // → defaults (the same parse helpers every other knob uses).
     autofixDeadlineMs: parsePositiveIntWithDefault(
       env.BOOP_AUTOFIX_DEADLINE_MS,

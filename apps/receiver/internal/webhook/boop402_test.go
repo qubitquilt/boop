@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-391: the synchronize carve-out for the auto-fix push. Every
+// BOOP-402: the synchronize carve-out for the auto-fix push. Every
 // non-opened pull_request action stays acked-ignored EXCEPT a
 // synchronize that is both bot-authored and carrying the
 // `Auto-fix: boop` trailer — the fix stage's own push, which is the
@@ -106,7 +106,7 @@ func jobsCreated(t *testing.T, h *Handler) int {
 	return len(jobs.Items)
 }
 
-func TestBOOP391_BotTrailerSynchronizeSubmitsTheReReview(t *testing.T) {
+func TestBOOP402_BotTrailerSynchronizeSubmitsTheReReview(t *testing.T) {
 	stub := &autofixGHStub{
 		commitMessage:  "fix: apply Boop review fixes (O1)\n\n- O1: note\n\nAuto-fix: boop\nGenerated with BoopPr\n",
 		committerLogin: "booppr[bot]",
@@ -141,7 +141,7 @@ func TestBOOP391_BotTrailerSynchronizeSubmitsTheReReview(t *testing.T) {
 	}
 }
 
-func TestBOOP391_CommitterFallbackTriggersWithoutSenderMatch(t *testing.T) {
+func TestBOOP402_CommitterFallbackTriggersWithoutSenderMatch(t *testing.T) {
 	// Sender attribution for App-driven pushes must still be verified
 	// against a real event — until then the commit's committer
 	// account is the fallback bot-authorship check. A sender that is
@@ -161,7 +161,7 @@ func TestBOOP391_CommitterFallbackTriggersWithoutSenderMatch(t *testing.T) {
 	}
 }
 
-func TestBOOP391_AuthorSynchronizeStaysIgnored(t *testing.T) {
+func TestBOOP402_AuthorSynchronizeStaysIgnored(t *testing.T) {
 	stub := &autofixGHStub{
 		commitMessage:  "wip: the author's own push\n",
 		committerLogin: "alice",
@@ -177,7 +177,7 @@ func TestBOOP391_AuthorSynchronizeStaysIgnored(t *testing.T) {
 	}
 }
 
-func TestBOOP391_BotPushWithoutTrailerStaysIgnored(t *testing.T) {
+func TestBOOP402_BotPushWithoutTrailerStaysIgnored(t *testing.T) {
 	stub := &autofixGHStub{
 		commitMessage:  "feat: the bot pushed something else\n",
 		committerLogin: "booppr[bot]",
@@ -195,7 +195,7 @@ func TestBOOP391_BotPushWithoutTrailerStaysIgnored(t *testing.T) {
 	}
 }
 
-func TestBOOP391_ProseTrailerMentionDoesNotTrigger(t *testing.T) {
+func TestBOOP402_ProseTrailerMentionDoesNotTrigger(t *testing.T) {
 	// The trailer is a whole line. A prose mention inside a sentence
 	// is not the wire format.
 	stub := &autofixGHStub{
@@ -215,7 +215,7 @@ func TestBOOP391_ProseTrailerMentionDoesNotTrigger(t *testing.T) {
 	}
 }
 
-func TestBOOP391_CommitFetchErrorFailsClosed(t *testing.T) {
+func TestBOOP402_CommitFetchErrorFailsClosed(t *testing.T) {
 	stub := &autofixGHStub{commitErr: true}
 	h := newAutofixFixture(t, stub)
 	w := httptest.NewRecorder()
@@ -230,7 +230,7 @@ func TestBOOP391_CommitFetchErrorFailsClosed(t *testing.T) {
 	}
 }
 
-func TestBOOP391_RedeliverySubmitsExactlyOneJob(t *testing.T) {
+func TestBOOP402_RedeliverySubmitsExactlyOneJob(t *testing.T) {
 	// The exit criterion's dedupe half: the fix push's synchronize
 	// rides the same claimJobSlot/delivery-dedup machinery every
 	// review rides — a redelivered delivery must not schedule a
@@ -253,7 +253,7 @@ func TestBOOP391_RedeliverySubmitsExactlyOneJob(t *testing.T) {
 	}
 }
 
-func TestBOOP391_TrailerRegexIsLineExact(t *testing.T) {
+func TestBOOP402_TrailerRegexIsLineExact(t *testing.T) {
 	// Unit pin on the regex itself: case-insensitive, whole-line,
 	// whitespace-tolerant, and nothing else.
 	cases := []struct {

@@ -1,4 +1,4 @@
-// BOOP-390: fix commit + push + fix-summary comment tests.
+// BOOP-401: fix commit + push + fix-summary comment tests.
 //
 // Two layers, per the ticket's acceptance:
 //   - fake-execFile unit tests pin the skip table (race / over-
@@ -175,7 +175,7 @@ test("buildFixCommitMessage: subject carries the applied ids; both trailers pres
   assert.equal(lines[0], "fix: apply Boop review fixes (O1, O2)");
   assert.match(msg, /- O1 \(src\/util\.ts:12\): use the helper/);
   assert.match(msg, /- O2 \(src\/other\.ts:3\): guard added/);
-  // The trailer is the wire format BOOP-391 matches on synchronize.
+  // The trailer is the wire format BOOP-402 matches on synchronize.
   assert.ok(lines.includes(AUTOFIX_TRAILER));
   assert.ok(lines.includes("Generated with BoopPr"));
   // Trailers come last (git reads the final block).

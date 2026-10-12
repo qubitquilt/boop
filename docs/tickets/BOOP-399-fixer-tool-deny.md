@@ -1,9 +1,9 @@
-# BOOP-388: runners — fixer tool-surface deny (read-only git)
+# BOOP-399: runners — fixer tool-surface deny (read-only git)
 
 ## Goal
 
 Before the fixer agent ever holds tools, its git surface shrinks to read-only
-plumbing. The commit and push belong to the runner (BOOP-390), outside the
+plumbing. The commit and push belong to the runner (BOOP-401), outside the
 tool, in exactly one place.
 
 ## Background
@@ -41,7 +41,7 @@ new config surface.
 
 - No tightening of the review path's generic denylist (separate question,
   separate ticket).
-- No commit/push implementation here (BOOP-390).
+- No commit/push implementation here (BOOP-401).
 - No sandboxing claims beyond the existing pod posture — this is one rule
   class, not a sandbox.
 
@@ -59,12 +59,12 @@ new config surface.
 ## Effort
 
 ~60 lines plus tests. Tiny, and that is the point: it must land before
-BOOP-389 gives the agent tools, not after.
+BOOP-400 gives the agent tools, not after.
 
 ## Related
 
-- BOOP-386 — the stage that scopes the surface
-- BOOP-389 — the agent that receives it
-- BOOP-390 — where the git writes actually happen
+- BOOP-397 — the stage that scopes the surface
+- BOOP-400 — the agent that receives it
+- BOOP-401 — where the git writes actually happen
 - The wave note's residual-risk paragraph — why allowlist beats denylist
   for the agent that feeds a push

@@ -266,7 +266,7 @@ later tickets depend on earlier ones.
   from the 2026-09-17 retro of the last ten review runs.
   336–341 are the CodeGraph capability wave — a persistent
   per-repo symbol graph on the tenant PVC plus the agent tool that
-  queries it. 385–392 are the auto-fix wave — a flag-gated
+  queries it. 396–403 are the auto-fix wave — a flag-gated
   fix-and-commit pass that closes with an automatic re-review of
   its own commit.)
 - **Landed:** BOOP-383 → 395, the operations-visibility wave
@@ -328,11 +328,11 @@ later tickets depend on earlier ones.
   entirely: installs provision a real tenant, deactivated,
   with PVCs deferred to `resume`. 366 and 367 are the two
   surfaces that describe it. See "Signup gate wave" below.
-- **Landed (this branch, unpushed):** BOOP-385 → 392, the
+- **Landed (this branch, unpushed):** BOOP-396 → 403, the
   auto-fix wave, from the 2026-10-11 product planning
   session. One commit per ticket through the docs commit:
-  385 `3b846ee`, 386 `b13e245`, 387 `1d10982`, 388 `29bde45`,
-  389 `265ba0d`, 390 `e752f34`, 391 `47d4e52`, 392 `ec1a24c`.
+  396 `3b846ee`, 397 `b13e245`, 398 `1d10982`, 399 `29bde45`,
+  400 `265ba0d`, 401 `e752f34`, 402 `47d4e52`, 403 `ec1a24c`.
   The `auto_fix` feature flag turns the review's last mile
   into a bounded fix-and-commit pass: mechanical findings
   fixed in the working tree, verified by the repo's own test
@@ -347,10 +347,10 @@ later tickets depend on earlier ones.
   before the permission exists, and the runbook
   (docs/operations.md, "Auto-fix rollout") carries the steps
   and the empty numbers table. Also outstanding per the
-  tickets: 385's live local-run acceptance (a Go PR whose
+  tickets: 396's live local-run acceptance (a Go PR whose
   `go test ./...` must exit 0 through `run_command` — the
   docker build + `--version` checks ran; the review-path
-  exercise needs an OpenRouter key), and 391's
+  exercise needs an OpenRouter key), and 402's
   sender-attribution check against a real GitHub synchronize
   event before the flag ships wide.
 
@@ -472,14 +472,14 @@ Out-of-stack and landable as its own chain — the auto-fix
 wave (see "Auto-fix wave" below for the design note):
 
 ```
-BOOP-385★     runners: writable per-language toolchain caches (independent)
-BOOP-386★     runners: `auto_fix` flag + fix stage skeleton (independent)
-BOOP-387★     runners: fixable-finding selection + diff bounds (independent)
-BOOP-388★     runners: fixer tool-surface deny, read-only git (needs 386)
-BOOP-389★     runners: fixer agent loop (needs 385 + 386 + 387 + 388)
-BOOP-390★     runners: fix commit + push + fix summary (needs 389)
-BOOP-391★     receiver: synchronize carve-out for the auto-fix push (needs 390)
-BOOP-392      GitHub App: Contents read & write + dogfood rollout (needs 391; console + flag + dogfood are ops steps, docs landed)
+BOOP-396★     runners: writable per-language toolchain caches (independent)
+BOOP-397★     runners: `auto_fix` flag + fix stage skeleton (independent)
+BOOP-398★     runners: fixable-finding selection + diff bounds (independent)
+BOOP-399★     runners: fixer tool-surface deny, read-only git (needs 397)
+BOOP-400★     runners: fixer agent loop (needs 396 + 397 + 398 + 399)
+BOOP-401★     runners: fix commit + push + fix summary (needs 400)
+BOOP-402★     receiver: synchronize carve-out for the auto-fix push (needs 401)
+BOOP-403      GitHub App: Contents read & write + dogfood rollout (needs 402; console + flag + dogfood are ops steps, docs landed)
 ```
 
 ## Future work
@@ -546,14 +546,14 @@ BOOP-371  runner: a re-review can dispatch zero experts and post the zero-findin
 BOOP-372  artifacts: response artifacts capture prompt bytes; indexed objects missing from RUSTFS (presign-get NoSuchKey)
 BOOP-373  runner: pod stdout loses everything before the summary stage (10-line kubectl logs; gates 371's root-cause)
 BOOP-374  GitHub App: reactions permission missing — the comment-trigger 👀 ack 403s on every run
-BOOP-385  runners: writable per-language toolchain caches (run_command prerequisite)
-BOOP-386  runners: `auto_fix` flag + fix stage skeleton + budget slice
-BOOP-387  runners: fixable-finding selection + diff bounds (pure, unit-tested)
-BOOP-388  runners: fixer tool-surface deny (read-only git for the fixer)
-BOOP-389  runners: fixer agent loop (auto-fixer.md; edit → run tests → iterate)
-BOOP-390  runners: fix commit + push + fix-summary comment
-BOOP-391  receiver: synchronize carve-out for the auto-fix push
-BOOP-392  GitHub App: Contents read & write + auto_fix dogfood rollout
+BOOP-396  runners: writable per-language toolchain caches (run_command prerequisite)
+BOOP-397  runners: `auto_fix` flag + fix stage skeleton + budget slice
+BOOP-398  runners: fixable-finding selection + diff bounds (pure, unit-tested)
+BOOP-399  runners: fixer tool-surface deny (read-only git for the fixer)
+BOOP-400  runners: fixer agent loop (auto-fixer.md; edit → run tests → iterate)
+BOOP-401  runners: fix commit + push + fix-summary comment
+BOOP-402  receiver: synchronize carve-out for the auto-fix push
+BOOP-403  GitHub App: Contents read & write + auto_fix dogfood rollout
 ```
 
 ### Self-improving retrospective wave (BOOP-346 → BOOP-356)
@@ -1138,7 +1138,7 @@ fifth run status, and does a canceled run count against the
 BOOP-231 daily cap?) and **395** (gating endpoints that have been
 open is a security-posture change by definition — the ticket's
 caller sweep exists so the gate lands with zero stranded callers).
-### Auto-fix wave (BOOP-385 → BOOP-392)
+### Auto-fix wave (BOOP-396 → BOOP-403)
 
 Turns the review's last mile into a bounded fix-and-commit
 pass. A new tenant feature flag, `auto_fix`, gates a new
@@ -1178,7 +1178,7 @@ first row is one PUT to
 BOOP-287e page toggles existing rows and has no add form, so
 a create input is an optional follow-up, not a dependency.
 
-**385 lands first and alone, and it is not really about the
+**396 lands first and alone, and it is not really about the
 fixer.** The BOOP-203 toolchains put go / cargo / python /
 java on the review pod's PATH for `run_command`, but
 `GOCACHE` / `GOPATH` / `CARGO_HOME` point into
@@ -1276,9 +1276,9 @@ security surface.** The App is Contents: read today
 can do from read-the-repo to push-to-the-branch; the
 mitigations are the bounds, the single commit, the tool
 deny, and the commit being the audit record. Until 392's
-console change lands on a tenant's App, 390's fail-soft path
+console change lands on a tenant's App, 401's fail-soft path
 (push 403 → log + skip comment; the review never fails) is
-the only behavior — which is why 390 can land before 392.
+the only behavior — which is why 390 can land before 403.
 
 **BOOP-317 should land before the dogfood.** The auto
 re-review's prior-findings classification compares against
@@ -1295,27 +1295,27 @@ keeps its existing stages.
 
 Each ticket is its own file:
 
-- [BOOP-385](BOOP-385-toolchain-caches.md) — runners: writable
+- [BOOP-396](BOOP-396-toolchain-caches.md) — runners: writable
   per-language toolchain caches
-- [BOOP-386](BOOP-386-auto-fix-flag-stage.md) — runners:
+- [BOOP-397](BOOP-397-auto-fix-flag-stage.md) — runners:
   `auto_fix` flag + fix stage skeleton + budget slice
-- [BOOP-387](BOOP-387-fix-selection-bounds.md) — runners:
+- [BOOP-398](BOOP-398-fix-selection-bounds.md) — runners:
   fixable-finding selection + diff bounds
-- [BOOP-388](BOOP-388-fixer-tool-deny.md) — runners: fixer
+- [BOOP-399](BOOP-399-fixer-tool-deny.md) — runners: fixer
   tool-surface deny (read-only git)
-- [BOOP-389](BOOP-389-fixer-agent-loop.md) — runners: fixer
+- [BOOP-400](BOOP-400-fixer-agent-loop.md) — runners: fixer
   agent loop (`auto-fixer.md`; edit → run tests → iterate)
-- [BOOP-390](BOOP-390-fix-commit-push.md) — runners: fix
+- [BOOP-401](BOOP-401-fix-commit-push.md) — runners: fix
   commit + push + fix-summary comment
-- [BOOP-391](BOOP-391-auto-fix-sync-carveout.md) — receiver:
+- [BOOP-402](BOOP-402-auto-fix-sync-carveout.md) — receiver:
   synchronize carve-out for the auto-fix push
-- [BOOP-392](BOOP-392-contents-write-rollout.md) — GitHub
+- [BOOP-403](BOOP-403-contents-write-rollout.md) — GitHub
   App: Contents read & write + dogfood rollout
 
-**Suggested order:** 385 (any time; it repairs a live gap) →
-386 → 387 → 388 → 389 → 390 → 391 → 392. 385/386/387 are
-mutually independent; 388 needs 386; 389 needs all four
-predecessors; 391 needs 390's trailer; 392 needs 391.
+**Suggested order:** 396 (any time; it repairs a live gap) →
+386 → 398 → 399 → 400 → 401 → 402 → 403. 385/397/398 are
+mutually independent; 388 needs 397; 389 needs all four
+predecessors; 391 needs 401's trailer; 392 needs 402.
 
 Out-of-stack and landable as its own chain — the CI throughput
 and cache wave (see "CI wave" above for the measurements and the

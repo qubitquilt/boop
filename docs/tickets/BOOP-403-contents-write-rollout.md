@@ -1,4 +1,4 @@
-# BOOP-392: GitHub App — Contents read & write + auto_fix dogfood rollout
+# BOOP-403: GitHub App — Contents read & write + auto_fix dogfood rollout
 
 ## Goal
 
@@ -15,7 +15,7 @@ is why it is its own ticket and not a line in 390: the code must be correct
 and fail-soft before the permission exists, and the permission change must
 be deliberate — it expands what a prompt injection can do from
 read-the-repo to push-to-the-branch. The mitigations are structural and
-already ticketed: 387's bounds, one commit, 388's read-only git for the
+already ticketed: 398's bounds, one commit, 399's read-only git for the
 agent, no force-push; the commit itself is the audit record.
 
 ## Steps
@@ -73,7 +73,7 @@ Mostly ops + docs; a day including the watch window.
 
 ## Related
 
-- BOOP-390 / BOOP-391 — the code this unlocks
+- BOOP-401 / BOOP-402 — the code this unlocks
 - BOOP-317 — the prerequisite for meaningful prior-findings numbers
 - `docs/deployment.md` / `docs/operations.md` — the surfaces updated in the
   same commit

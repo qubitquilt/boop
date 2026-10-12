@@ -1,4 +1,4 @@
-# BOOP-386: runners — `auto_fix` flag + fix stage skeleton + budget slice
+# BOOP-397: runners — `auto_fix` flag + fix stage skeleton + budget slice
 
 ## Goal
 
@@ -69,7 +69,7 @@ the Lease is held for the Job's entire duration and the
 ## Non-goals
 
 - No fixer logic, no skill file, no git — the stage body is the gate plus a
-  handoff to BOOP-389's module.
+  handoff to BOOP-400's module.
 - No receiver change of any kind. The flag key is typed into the settings
   surface the same way `code_graph` was.
 - No new status emoji / stage label; the STATUS contract is deliberately
@@ -96,6 +96,6 @@ behavior with the flag off — that assertion is the ticket.
 ## Related
 
 - BOOP-287 — the flag system this consumes
-- BOOP-387 / 388 / 389 / 390 — what fills the stage
+- BOOP-398 / 399 / 400 / 401 — what fills the stage
 - BOOP-216 — the Lease a longer slice holds
 - BOOP-322 — the polisher, whose skip idiom and budget log this follows

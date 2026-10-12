@@ -525,7 +525,7 @@ ENV HOME=/home/runner \
     # at that root. JVM-based tooling (Maven, Gradle) reads
     # JAVA_HOME to discover the JDK.
     JAVA_HOME=/opt/toolchains/jdk \
-    # BOOP-385: the per-language cache homes live under the tenant
+    # BOOP-396: the per-language cache homes live under the tenant
     # PVC's cache root, not in the toolchain trees. The container
     # runs ReadOnlyRootFilesystem: true and the PVC mounts only at
     # /work, so the original BOOP-203 locations

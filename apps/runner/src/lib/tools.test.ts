@@ -1101,7 +1101,7 @@ test("caps are exported so operators can tune the budgets", () => {
   assert.ok(READ_FILE_CAP_BYTES > 0);
   assert.ok(RUN_COMMAND_MAX_CHARS > 0);
 });
-// --- BOOP-388: the fixer's read-only git surface ----------------------
+// --- BOOP-399: the fixer's read-only git surface ----------------------
 
 const { assertFixerGitSurface, FIXER_GIT_ALLOWLIST } = _FIXER_SURFACE;
 
@@ -1214,7 +1214,7 @@ test("review surface: byte-for-byte today's behavior — git is not denied there
   assert.equal(fake.calls.length, 1);
 });
 
-test("run_command: a real rejecting execFile (promisified shape) surfaces the numeric exit code (BOOP-390)", async () => {
+test("run_command: a real rejecting execFile (promisified shape) surfaces the numeric exit code (BOOP-401)", async () => {
   // The production execFile is promisify(child_process.execFile): a
   // non-zero child exit REJECTS with the numeric code on error.code
   // and no exitCode on the result. The autofix loop's suite gate

@@ -470,7 +470,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     });
   }
 
-  // BOOP-386: surface the auto-fix slice's worst-case arithmetic at
+  // BOOP-397: surface the auto-fix slice's worst-case arithmetic at
   // boot — review ceiling + fixer slice + posting headroom must fit
   // the tenant's runner_resources.active_deadline_seconds. Advisory
   // only: the deadline itself is tenant-tuned in the settings UI,

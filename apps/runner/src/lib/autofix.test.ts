@@ -1,4 +1,4 @@
-// BOOP-389: the fixer agent loop tests. The stubbed integration the
+// BOOP-400: the fixer agent loop tests. The stubbed integration the
 // ticket pins: findings in → edits applied → a fake suite fails once
 // → the failure text reaches the agent's next call → the loop
 // converges and the report lands on state. Plus the fail-forward
@@ -280,7 +280,7 @@ test("the loop converges: fail once, feed back, converge; the report lands on st
   assert.deepEqual(report.skipped.map((s) => s.id), ["O3"]);
   // The bounds read the numstat: 1 file, 4 changed lines — inside.
   assert.equal(report.bounds!.ok, true);
-  // The lens row landed (BOOP-389: the dogfood prices the feature).
+  // The lens row landed (BOOP-400: the dogfood prices the feature).
   const row = state.lensTelemetry!.find((l) => l.lens === "autofix");
   assert.ok(row, "expected an autofix lens row");
   assert.equal(row.inputTokens, 200);
@@ -288,7 +288,7 @@ test("the loop converges: fail once, feed back, converge; the report lands on st
   assert.ok(row.costUsd > 0);
 });
 
-test("a Follow-up finding never reaches the agent (387's contract through the loop)", async () => {
+test("a Follow-up finding never reaches the agent (398's contract through the loop)", async () => {
   const calls = { prompts: [] as string[] };
   const exec = makeExecFile({
     suite: () => ({ exitCode: 0, stdout: "green" }),

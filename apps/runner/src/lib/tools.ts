@@ -215,7 +215,7 @@ function resolveInsideRepo(repoDir: string, p: unknown): string {
   return resolved;
 }
 
-// BOOP-388: the fixer's git surface is an ALLOWLIST, not a denylist.
+// BOOP-399: the fixer's git surface is an ALLOWLIST, not a denylist.
 //
 // The fixer is the first agent whose output becomes a push to a
 // customer branch, which changes the calculus: a denylist miss in
@@ -225,7 +225,7 @@ function resolveInsideRepo(repoDir: string, p: unknown): string {
 // refused — including the tempting ones: `add` (staging is the
 // runner's job), `commit`, `push`, `reset --hard`, `checkout`,
 // `clean`, `config`, `remote`. The commit + push happen in the
-// runner, outside the tool, in exactly one place (BOOP-390).
+// runner, outside the tool, in exactly one place (BOOP-401).
 //
 // Belt-grade, not parser-grade: tokens are split on whitespace and
 // shell separators, and leading/trailing operator noise is trimmed,
@@ -288,7 +288,7 @@ export const _FIXER_SURFACE = { assertFixerGitSurface, FIXER_GIT_ALLOWLIST };
 export type ToolSurface = "review" | "fixer";
 
 /**
- * BOOP-388/389: one guarded shell execution — the generic token
+ * BOOP-399/400: one guarded shell execution — the generic token
  * denylist (assertSafeCommand, inside runCommand) plus, on the
  * fixer surface, the read-only git allowlist. The run_command tool
  * and the autofix loop's authoritative suite re-run both go through
@@ -316,7 +316,7 @@ export async function runGuardedShellCommand(
   return runCommand(execFile, repoDir, command, caps);
 }
 
-// BOOP-385: the toolchain cache homes ride through to run_command
+// BOOP-396: the toolchain cache homes ride through to run_command
 // children. The image ENV pins GOCACHE / GOPATH / CARGO_HOME /
 // PIP_CACHE_HOME / npm_config_cache at /work/.boop-cache/*, but the
 // child env below is a replacement, not a merge — without the
@@ -396,7 +396,7 @@ async function runCommand(
     } else if (e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
       errorName = "output_truncated";
     } else if (typeof e?.code === "number") {
-      // BOOP-390: the production execFile is promisified child_process
+      // BOOP-401: the production execFile is promisified child_process
       // execFile — a non-zero child exit REJECTS with the numeric
       // exit code on `error.code` and no `exitCode` on the result.
       // Without this branch the autofix loop's authoritative suite
@@ -630,7 +630,7 @@ export function toolsAvailable(ctx: Partial<Ctx> | null | undefined, deps: Parti
   );
 }
 
-// BOOP-389: the fixer's edit size cap. A generated file bigger than
+// BOOP-400: the fixer's edit size cap. A generated file bigger than
 // this is not a mechanical fix; it is a bundle the bounds check
 // should see, not one edit_file should ship silently.
 export const EDIT_FILE_CAP_BYTES = 200_000;
@@ -695,7 +695,7 @@ export function buildAgentTools(
   if (!toolsAvailable(ctx, deps)) {
     return [];
   }
-  // BOOP-388: scoping is by stage, not global. The review path's
+  // BOOP-399: scoping is by stage, not global. The review path's
   // surface keeps today's behavior; the fixer stage flips git from
   // deny to allow (read-only plumbing only — see
   // assertFixerGitSurface).
@@ -843,11 +843,11 @@ export function buildAgentTools(
     //
     // Registered ONLY when an index exists, so a repo onboarded
     // before BOOP-358 sees exactly the same three tools as today.
-    // BOOP-388: the fixer's write tool, registered ONLY on the fixer
+    // BOOP-399: the fixer's write tool, registered ONLY on the fixer
     // surface. A native SDK tool rather than a run_command escape
     // hatch (the same reasoning BOOP-360 applied to code_graph): the
     // write goes through the repo-dir guard and the write-side path
-    // denylist (lib/autofix_select.ts, BOOP-387 — same predicate the
+    // denylist (lib/autofix_select.ts, BOOP-398 — same predicate the
     // fixer's selection already honors), with a hard size cap. Full-
     // contents replace, not a patch: the agent reads the file first,
     // so a whole-file write is the honest contract and no patch

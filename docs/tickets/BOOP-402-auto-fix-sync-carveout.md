@@ -1,4 +1,4 @@
-# BOOP-391: receiver — synchronize carve-out for the auto-fix push
+# BOOP-402: receiver — synchronize carve-out for the auto-fix push
 
 ## Goal
 
@@ -14,7 +14,7 @@ review on every push would race with the in-flight one." That rationale does
 not apply to the fix push — the fix stage is the Job's tail, the review
 already shipped, and the Lease serializes whatever follows. But the
 carve-out must not loosen the rule for anyone else: two independent checks
-gate it, and the runner's depth-of-one check (389/390) — not this handler —
+gate it, and the runner's depth-of-one check (389/401) — not this handler —
 is what stops review → fix → re-review → fix → … from spinning.
 
 ## Design
@@ -53,7 +53,7 @@ and the delivery ring absorbs same-delivery replays.
 A normal re-review: its own status thread (label `re-review #N+1`), full
 pipeline, prior-findings classification comparing against
 `PR_PREVIOUS_HEAD_SHA` — which resolves to the original review's sha because
-390's fix summary carries no marker, so the delta is exactly the fix diff.
+401's fix summary carries no marker, so the delta is exactly the fix diff.
 The status thread's "Triggered by" line renders the auto-fix attribution
 (receiver-side copy; one string).
 
@@ -86,7 +86,7 @@ most-reviewed diff.
 
 ## Related
 
-- BOOP-390 — the marker this handler matches
+- BOOP-401 — the marker this handler matches
 - BOOP-216 — the Lease timing this handler rides
 - BOOP-347 — the prior-findings machinery the re-review feeds
 - BOOP-317 — should land before the dogfood; its bug otherwise skews every

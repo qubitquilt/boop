@@ -528,7 +528,7 @@ test("loadConfig honours BOOP_META_REVIEW_PASSES (floored at 1)", () => {
   assert.equal(floored.metaReviewPasses, 1);
 });
 
-// --- BOOP-386: the auto-fix budget slice ---------------------------------
+// --- BOOP-397: the auto-fix budget slice ---------------------------------
 
 test("loadConfig defaults the auto-fix slice (unset → 20 min / 4 / 10 / 200)", () => {
   const ctx = loadConfig(validEnv);

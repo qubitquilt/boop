@@ -24,7 +24,7 @@ import { SKILL_NAMES } from "./experts/registry.ts";
 test("STAGES lists the seven macro stages in order", () => {
   // Pinned by the QUB-89 spike. The seven macro stages are:
   // handshake, fetch, sniff, summary, inlines, fix, cleanup. The
-  // `sniff` macro-stage wraps a sub-workflow; `fix` (BOOP-386) is
+  // `sniff` macro-stage wraps a sub-workflow; `fix` (BOOP-397) is
   // the auto-fix pass, gated on its feature flag. Any change to the
   // macro order or identity is a breaking change for the gate
   // (QUB-90), retry (QUB-91), and resume (QUB-92) PRs.
@@ -58,7 +58,7 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
   //   - sniff     -> "review"   (👃 sniffing)
   //   - summary   -> null       (silent — done is posted after)
   //   - inlines   -> null       (silent — done is posted after)
-  //   - fix       -> null       (silent — BOOP-386: no new status
+  //   - fix       -> null       (silent — BOOP-397: no new status
   //                              emoji in v1; the STATUS contract
   //                              between receiver and runner stays
   //                              untouched)
@@ -4230,7 +4230,7 @@ test("pr-narrative production branch leaves the state empty without dashboard wi
   assert.equal(state.prNarrative, undefined);
 });
 
-// --- fix macro-stage (BOOP-386) -----------------------------------------
+// --- fix macro-stage (BOOP-397) -----------------------------------------
 
 const FIX_STAGE = STAGES.find((s) => s.id === "fix")!;
 

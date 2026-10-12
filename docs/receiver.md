@@ -345,7 +345,7 @@ missing (main.go:202-216).
 
 ### `pull_request`
 
-Reviewable actions: `opened`, plus the BOOP-391 auto-fix carve-out on
+Reviewable actions: `opened`, plus the BOOP-402 auto-fix carve-out on
 `synchronize` — a push that is both bot-authored (sender.login or the
 head commit's committer account matching the App's bot login) and
 carrying the whole-line `Auto-fix: boop` trailer submits the automatic

@@ -1091,12 +1091,12 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 			h.logger.Warn("track pr", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "err", err)
 		}
 	}
-	// BOOP-391: the auto-fix carve-out. Every non-opened action
+	// BOOP-402: the auto-fix carve-out. Every non-opened action
 	// stays acked-ignored except a synchronize that is BOTH
 	// bot-authored AND carrying the `Auto-fix: boop` trailer — the
 	// fix stage's own push, which is the automatic re-review's
 	// trigger. Two independent checks gate it (isAutoFixPush); the
-	// runner's depth-of-one check (BOOP-389: a fix commit's head
+	// runner's depth-of-one check (BOOP-400: a fix commit's head
 	// never fixes again) — not this handler — is what stops
 	// review → fix → re-review from spinning. A human push resets
 	// the chain the same way: it fails check 1 here.
@@ -1149,7 +1149,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// whose secret HMAC-verified this delivery (slug-resolved on
 	// the per-tenant path, installation-resolved on the legacy
 	// path, "" on the legacy fallback).
-	// BOOP-391: on the auto-fix carve-out the trigger is the bot's
+	// BOOP-402: on the auto-fix carve-out the trigger is the bot's
 	// own push — no user triggered it, so the prs row's triggered_by
 	// carries the bot copy (userID 0 → NULL id) and the status thread
 	// renders the same string. The feature-flag rollout bucket hashes
@@ -1180,19 +1180,19 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 }
 
 // autoFixTriggerCopy is the "Triggered by" attribution the status
-// thread renders on an auto-fix re-review (BOOP-391). The push is
+// thread renders on an auto-fix re-review (BOOP-402). The push is
 // the bot's own; there is no @user to attribute, so the mechanism
 // is the attribution.
 const autoFixTriggerCopy = "BoopPr[bot] (auto-fix)"
 
 // autoFixTrailerRe matches the trailer the runner writes on a fix
-// commit (BOOP-390): a whole line reading `Auto-fix: boop`,
+// commit (BOOP-401): a whole line reading `Auto-fix: boop`,
 // case-insensitive, nothing else on the line. A prose mention
 // inside a sentence does not match.
 var autoFixTrailerRe = regexp.MustCompile(`(?mi)^auto-fix:\s*boop\s*$`)
 
 // isAutoFixPush reports whether this synchronize delivery is the
-// auto-fix stage's own push (BOOP-391). Two independent checks gate
+// auto-fix stage's own push (BOOP-402). Two independent checks gate
 // it, in order:
 //
 //  1. Bot-authored: the payload's sender.login equals the App's bot
@@ -2466,7 +2466,7 @@ type prMeta struct {
 	PRState      string
 	Merged       bool
 	Labels       []string
-	// BOOP-391: the payload's sender login. The auto-fix carve-out
+	// BOOP-402: the payload's sender login. The auto-fix carve-out
 	// reads it to recognize the fix stage's own push.
 	SenderLogin string
 }
