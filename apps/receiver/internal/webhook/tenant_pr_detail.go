@@ -34,6 +34,12 @@ type TenantPRDetailResponse struct {
 	FindingsRollup  store.PRFindingsRollup    `json:"findings_rollup"`
 	TelemetryRollup store.PRTelemetryRollup   `json:"telemetry_rollup"`
 	Findings        []TenantPRFindingResponse `json:"findings"`
+	// BOOP-380 review F1: findings caps at the 200 newest-seen
+	// rows while FindingsRollup counts every row on the PR, so a
+	// long-lived PR can serve a shorter array than the counts
+	// imply. This flag is keyed off the rollup — true means the
+	// array is truncated and the rollup is the whole truth.
+	FindingsTruncated bool `json:"findings_truncated"`
 }
 
 // TenantPRDetailPR is the detail header's projection of the prs
@@ -60,10 +66,12 @@ type TenantPRDetailPR struct {
 	FirstReviewedAt    *time.Time `json:"first_reviewed_at,omitempty"`
 }
 
-// TenantPRFindingResponse is one open pr_findings row on the
-// detail page's filterable table. Lens and severity are the
-// BOOP-379 tag dimensions; posted_comment_id links out to the
-// GitHub discussion.
+// TenantPRFindingResponse is one pr_findings row in any state —
+// open, resolved, not-verifiable — on the detail page's
+// filterable table (the state column and findings_rollup carry
+// the lifecycle; resolved rows also carry ResolvedRunID). Lens
+// and severity are the BOOP-379 tag dimensions;
+// posted_comment_id links out to the GitHub discussion.
 type TenantPRFindingResponse struct {
 	Fingerprint     string `json:"fingerprint"`
 	Lens            string `json:"lens"`
@@ -218,13 +226,21 @@ func (h *Handler) TenantPRDetail(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	// F1: the rollup counts every pr_findings row on the PR;
+	// the array caps at the 200 newest-seen. Keying the flag off
+	// the rollup means no second query.
+	findingsTotal := int64(0)
+	for _, n := range rollup.ByState {
+		findingsTotal += n
+	}
 	writeJSON(w, http.StatusOK, TenantPRDetailResponse{
-		PR:              newTenantPRDetailPR(cached),
-		GitHubFresh:     githubFresh,
-		Runs:            runsOut,
-		FindingsRollup:  rollup,
-		TelemetryRollup: telemetry,
-		Findings:        findingsOut,
+		PR:                newTenantPRDetailPR(cached),
+		GitHubFresh:       githubFresh,
+		Runs:              runsOut,
+		FindingsRollup:    rollup,
+		TelemetryRollup:   telemetry,
+		Findings:          findingsOut,
+		FindingsTruncated: findingsTotal > int64(len(findingsOut)),
 	})
 }
 

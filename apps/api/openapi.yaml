@@ -2209,8 +2209,10 @@ components:
       type: object
       description: |
         The detail header's projection of one prs row (BOOP-373):
-        the feed's fields plus the BOOP-370 GitHub facts. Nil
-        pointers mean "not fetched yet", not zero.
+        the feed's fields plus the BOOP-370 GitHub facts. A fact
+        the handler could not observe is OMITTED from the object
+        rather than sent as null — an absent key means "not
+        fetched yet", present means "observed".
       required: [owner, repo, pr_number, state, last_seen_at, review_status]
       properties:
         owner: { type: string }
@@ -2229,24 +2231,24 @@ components:
         triggered_by_user_id: { type: integer }
         triggered_by_login: { type: string }
         body: { type: string }
-        draft: { type: boolean, nullable: true }
-        mergeable: { type: boolean, nullable: true }
+        draft: { type: boolean }
+        mergeable: { type: boolean }
         mergeable_state: { type: string }
-        additions: { type: integer, nullable: true }
-        deletions: { type: integer, nullable: true }
-        changed_files: { type: integer, nullable: true }
-        commits: { type: integer, nullable: true }
-        review_comments: { type: integer, nullable: true }
+        additions: { type: integer }
+        deletions: { type: integer }
+        changed_files: { type: integer }
+        commits: { type: integer }
+        review_comments: { type: integer }
         labels: { type: array, items: { type: string } }
         requested_reviewers: { type: array, items: { type: string } }
         author_association: { type: string }
-        merged_at: { type: string, format: date-time, nullable: true }
-        closed_at: { type: string, format: date-time, nullable: true }
-        github_updated_at: { type: string, format: date-time, nullable: true }
-        first_reviewed_at: { type: string, format: date-time, nullable: true }
+        merged_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        github_updated_at: { type: string, format: date-time }
+        first_reviewed_at: { type: string, format: date-time }
     TenantPRFinding:
       type: object
-      description: One open pr_findings row (BOOP-371/373) on the detail page's filterable table.
+      description: One pr_findings row in any state - open, resolved, not-verifiable - on the detail page's filterable table; resolved rows carry the run that closed them.
       required: [fingerprint, lens, severity, headline, rationale, state]
       properties:
         fingerprint: { type: string }
@@ -2267,7 +2269,7 @@ components:
         posted_comment_id: { type: integer }
     TenantPRDetailResponse:
       type: object
-      required: [pr, github_fresh, runs, findings_rollup, telemetry_rollup, findings]
+      required: [pr, github_fresh, runs, findings_rollup, telemetry_rollup, findings, findings_truncated]
       properties:
         pr: { $ref: "#/components/schemas/TenantPRDetailPR" }
         github_fresh:
@@ -2280,8 +2282,17 @@ components:
         telemetry_rollup: { $ref: "#/components/schemas/PRTelemetryRollup" }
         findings:
           type: array
-          description: Every pr_findings row for the PR, open and resolved — the resolved rows carry the run that closed them.
+          description: >-
+            The PR's pr_findings rows, open and resolved — the resolved
+            rows carry the run that closed them. Capped at the 200
+            newest-seen rows: when the PR has more, findings_truncated
+            is true and findings_rollup is the whole truth.
           items: { $ref: "#/components/schemas/TenantPRFinding" }
+        findings_truncated:
+          type: boolean
+          description: >-
+            True when the PR has more pr_findings rows than the 200-row
+            cap — keyed off findings_rollup, which counts every row.
     PRFindingsRollup:
       type: object
       required: [by_state, by_severity]

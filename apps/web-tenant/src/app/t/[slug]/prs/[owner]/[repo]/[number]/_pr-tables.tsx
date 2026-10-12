@@ -118,7 +118,11 @@ export function PRDetailTables({
             title="Findings"
             subtitle={`${detail.findings_rollup.by_state["open"] ?? 0} open · ${
               detail.findings_rollup.by_state["resolved"] ?? 0
-            } resolved · ${detail.findings_rollup.by_state["not-verifiable"] ?? 0} not verifiable`}
+            } resolved · ${detail.findings_rollup.by_state["not-verifiable"] ?? 0} not verifiable${
+              detail.findings_truncated
+                ? ` · showing the 200 newest of ${Object.values(detail.findings_rollup.by_state).reduce((a, b) => a + b, 0)}`
+                : ""
+            }`}
           />
         }
       >

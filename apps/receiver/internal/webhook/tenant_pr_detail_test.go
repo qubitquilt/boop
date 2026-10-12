@@ -8,6 +8,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -194,6 +195,9 @@ func TestBOOP373_PRDetail(t *testing.T) {
 	if len(got.Findings) != 2 {
 		t.Fatalf("findings = %d, want 2 (one open, one resolved)", len(got.Findings))
 	}
+	if got.FindingsTruncated {
+		t.Error("findings_truncated = true on a PR with 2 findings")
+	}
 	byState := map[string]TenantPRFindingResponse{}
 	for _, f := range got.Findings {
 		byState[f.State] = f
@@ -249,4 +253,51 @@ func TestBOOP373_PRDetailAuth(t *testing.T) {
 			t.Errorf("status = %d, want 404", res.StatusCode)
 		}
 	})
+}
+
+// F1: the array caps at the 200 newest-seen while the rollup
+// counts every row — findings_truncated is keyed off that gap.
+func TestBOOP373_FindingsTruncationFlag(t *testing.T) {
+	srv, st := newBOOP373Fixture(t)
+	ctx := context.Background()
+	// The fixture seeded 2 findings; push the PR past the 200-row
+	// cap.
+	for i := 0; i < 210; i++ {
+		fp := store.PRFindingFingerprint("lens", "flood.go", int64(i), fmt.Sprintf("flood %d", i))
+		if _, err := st.UpsertPRFinding(ctx, store.PRFinding{
+			TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 7,
+			Fingerprint: fp, Lens: "lens", Severity: "info",
+			Headline:       fmt.Sprintf("flood %d", i),
+			FirstSeenRunID: "run-1", LastSeenRunID: "run-1",
+		}); err != nil {
+			t.Fatalf("seed flood %d: %v", i, err)
+		}
+	}
+	sessions, _ := auth.NewSessionManager("test-session-jwt-secret")
+	token := tokenFor(t, sessions, "acme", 4242, store.RoleAdmin)
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/tenants/acme/prs/acme/boop/7", nil)
+	req.AddCookie(&http.Cookie{Name: "boop_session", Value: token})
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer res.Body.Close()
+	var got TenantPRDetailResponse
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Findings) != 200 {
+		t.Errorf("findings = %d, want the 200-row cap", len(got.Findings))
+	}
+	if !got.FindingsTruncated {
+		t.Error("findings_truncated = false with 212 rows on the PR")
+	}
+	// The rollup is the whole truth: it counts every row.
+	total := int64(0)
+	for _, n := range got.FindingsRollup.ByState {
+		total += n
+	}
+	if total != 212 {
+		t.Errorf("rollup total = %d, want 212 (2 seeded + 210 flood)", total)
+	}
 }

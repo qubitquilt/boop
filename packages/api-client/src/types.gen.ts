@@ -1569,8 +1569,10 @@ export interface components {
         };
         /**
          * @description The detail header's projection of one prs row (BOOP-373):
-         *     the feed's fields plus the BOOP-370 GitHub facts. Nil
-         *     pointers mean "not fetched yet", not zero.
+         *     the feed's fields plus the BOOP-370 GitHub facts. A fact
+         *     the handler could not observe is OMITTED from the object
+         *     rather than sent as null — an absent key means "not
+         *     fetched yet", present means "observed".
          */
         TenantPRDetailPR: {
             owner: string;
@@ -1589,27 +1591,27 @@ export interface components {
             triggered_by_user_id?: number;
             triggered_by_login?: string;
             body?: string;
-            draft?: boolean | null;
-            mergeable?: boolean | null;
+            draft?: boolean;
+            mergeable?: boolean;
             mergeable_state?: string;
-            additions?: number | null;
-            deletions?: number | null;
-            changed_files?: number | null;
-            commits?: number | null;
-            review_comments?: number | null;
+            additions?: number;
+            deletions?: number;
+            changed_files?: number;
+            commits?: number;
+            review_comments?: number;
             labels?: string[];
             requested_reviewers?: string[];
             author_association?: string;
             /** Format: date-time */
-            merged_at?: string | null;
+            merged_at?: string;
             /** Format: date-time */
-            closed_at?: string | null;
+            closed_at?: string;
             /** Format: date-time */
-            github_updated_at?: string | null;
+            github_updated_at?: string;
             /** Format: date-time */
-            first_reviewed_at?: string | null;
+            first_reviewed_at?: string;
         };
-        /** @description One open pr_findings row (BOOP-371/373) on the detail page's filterable table. */
+        /** @description One pr_findings row in any state - open, resolved, not-verifiable - on the detail page's filterable table; resolved rows carry the run that closed them. */
         TenantPRFinding: {
             fingerprint: string;
             lens: string;
@@ -1634,8 +1636,10 @@ export interface components {
             runs: components["schemas"]["TenantRun"][];
             findings_rollup: components["schemas"]["PRFindingsRollup"];
             telemetry_rollup: components["schemas"]["PRTelemetryRollup"];
-            /** @description Every pr_findings row for the PR, open and resolved — the resolved rows carry the run that closed them. */
+            /** @description The PR's pr_findings rows, open and resolved — the resolved rows carry the run that closed them. Capped at the 200 newest-seen rows: when the PR has more, findings_truncated is true and findings_rollup is the whole truth. */
             findings: components["schemas"]["TenantPRFinding"][];
+            /** @description True when the PR has more pr_findings rows than the 200-row cap — keyed off findings_rollup, which counts every row. */
+            findings_truncated: boolean;
         };
         PRFindingsRollup: {
             /** @description Counts keyed by pr_findings.state (open / resolved / not-verifiable). */
