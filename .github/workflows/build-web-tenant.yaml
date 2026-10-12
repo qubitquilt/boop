@@ -116,10 +116,27 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver: kubernetes
-          driver-opts: |
-            namespace=buildx-builder
-            loadbalance=sticky
+          # BOOP-402: one persistent, resource-bounded buildkitd (a
+          # StatefulSet in homelab-infra, apps/dev-tools/github-runner/
+          # overlays/pugquilt/buildkit-builder.yaml) instead of a fresh
+          # unbounded pod per job. The old kubernetes driver cost 33-34s
+          # of setup per build and started with an empty content store,
+          # forcing every build to round-trip the full layer graph
+          # through the GHA cache API over the internet. This daemon's
+          # store is a 20Gi PVC and is warm between builds.
+          #
+          # Sequencing: merge the homelab-infra change before this —
+          # until the buildkit StatefulSet exists in buildx-builder,
+          # this endpoint does not resolve. Plain TCP, no TLS: the
+          # endpoint is reachable only from the arc-runners namespace
+          # by NetworkPolicy, and the only clients are the runner pods
+          # themselves. The remote driver cannot pass daemon flags, so
+          # the insecure entitlements the kubernetes driver used to
+          # pass at create time now live in the daemon's
+          # buildkitd.toml.
+          driver: remote
+          endpoint: tcp://buildkit.buildx-builder.svc:1234
+          name: boop-persistent
 
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
