@@ -331,8 +331,8 @@ later tickets depend on earlier ones.
 - **Landed (this branch, unpushed):** BOOP-396 → 403, the
   auto-fix wave, from the 2026-10-11 product planning
   session. One commit per ticket through the docs commit:
-  396 `3b846ee`, 397 `b13e245`, 398 `1d10982`, 399 `29bde45`,
-  400 `265ba0d`, 401 `e752f34`, 402 `47d4e52`, 403 `ec1a24c`.
+  396 `564a643`, 397 `908cfd2`, 398 `6abe5a3`, 399 `be95fcf`,
+  400 `9c5da08`, 401 `b9989ac`, 402 `ab46dff`, 403 `879bf04`.
   The `auto_fix` feature flag turns the review's last mile
   into a bounded fix-and-commit pass: mechanical findings
   fixed in the working tree, verified by the repo's own test
