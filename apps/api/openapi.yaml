@@ -580,43 +580,28 @@ paths:
               schema: { $ref: "#/components/schemas/TenantArtifactsResponse" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
-  /api/tenants/{id}/runs/{runID}/artifacts/{kind}/download:
+  /api/tenants/{id}/runs/{runID}/artifacts/{ref}/download:
     get:
       tags: [tenant]
       operationId: presignTenantArtifactDownload
-      summary: Mint a presigned GET URL (5-min TTL; BOOP-274d).
-      deprecated: true
+      summary: Mint a presigned GET URL (5-min TTL; BOOP-274d/378).
       description: >-
-        Keyed by kind and resolves the FIRST artifact matching it —
-        the runner emits many artifacts per kind, so the id-keyed
-        route below is the precise one. Kept for the summary tab's
-        kind lookup (BOOP-378).
+        One resolver with two behaviors, matching the receiver's single
+        route. A numeric {ref} is an ARTIFACT ID — the download resolves
+        exactly the row named, so two artifacts of the same kind return
+        different bytes. Any other value is a KIND — the original
+        BOOP-274d lookup, which resolves the FIRST artifact matching the
+        kind (kept for the summary tab; prefer the id form, the runner
+        emits many artifacts per kind). A ref that names no artifact in
+        this run reads as 404 either way.
       security: [{ boopSession: [] }]
       parameters:
         - { $ref: "#/components/parameters/TenantID" }
         - { $ref: "#/components/parameters/RunID" }
-        - { $ref: "#/components/parameters/ArtifactKind" }
+        - { name: ref, in: path, required: true, schema: { type: string }, description: "Artifact id (positive integer) or artifact kind." }
       responses:
         "200":
-          description: Presigned URL + expiry.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ArtifactDownload" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "503": { $ref: "#/components/responses/DataLayerDisabled" }
-  /api/tenants/{id}/runs/{runID}/artifacts/{artifactID}/download:
-    get:
-      tags: [tenant]
-      operationId: presignTenantArtifactDownloadByID
-      summary: Mint a presigned GET URL for one artifact by id (BOOP-378).
-      security: [{ boopSession: [] }]
-      parameters:
-        - { $ref: "#/components/parameters/TenantID" }
-        - { $ref: "#/components/parameters/RunID" }
-        - { name: artifactID, in: path, required: true, schema: { type: integer, minimum: 1 } }
-      responses:
-        "200":
-          description: Presigned URL + expiry for that artifact's own s3_key.
+          description: Presigned URL + expiry for the resolved artifact's own s3_key.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ArtifactDownload" }
@@ -1903,11 +1888,6 @@ components:
       in: path
       required: true
       schema: { $ref: "#/components/schemas/TenantConfigField" }
-    ArtifactKind:
-      name: kind
-      in: path
-      required: true
-      schema: { $ref: "#/components/schemas/ArtifactKind" }
   schemas:
     TenantConfigField:
       type: string

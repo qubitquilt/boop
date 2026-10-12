@@ -424,7 +424,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tenants/{id}/runs/{runID}/artifacts/{kind}/download": {
+    "/api/tenants/{id}/runs/{runID}/artifacts/{ref}/download": {
         parameters: {
             query?: never;
             header?: never;
@@ -432,28 +432,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Mint a presigned GET URL (5-min TTL; BOOP-274d).
-         * @deprecated
-         * @description Keyed by kind and resolves the FIRST artifact matching it — the runner emits many artifacts per kind, so the id-keyed route below is the precise one. Kept for the summary tab's kind lookup (BOOP-378).
+         * Mint a presigned GET URL (5-min TTL; BOOP-274d/378).
+         * @description One resolver with two behaviors, matching the receiver's single route. A numeric {ref} is an ARTIFACT ID — the download resolves exactly the row named, so two artifacts of the same kind return different bytes. Any other value is a KIND — the original BOOP-274d lookup, which resolves the FIRST artifact matching the kind (kept for the summary tab; prefer the id form, the runner emits many artifacts per kind). A ref that names no artifact in this run reads as 404 either way.
          */
         get: operations["presignTenantArtifactDownload"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tenants/{id}/runs/{runID}/artifacts/{artifactID}/download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Mint a presigned GET URL for one artifact by id (BOOP-378). */
-        get: operations["presignTenantArtifactDownloadByID"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2273,7 +2255,6 @@ export interface components {
         TenantID: string;
         RunID: string;
         FieldRef: components["schemas"]["TenantConfigField"];
-        ArtifactKind: components["schemas"]["ArtifactKind"];
     };
     requestBodies: never;
     headers: never;
@@ -3072,40 +3053,14 @@ export interface operations {
                 /** @description The tenant slug. */
                 id: components["parameters"]["TenantID"];
                 runID: components["parameters"]["RunID"];
-                kind: components["parameters"]["ArtifactKind"];
+                /** @description Artifact id (positive integer) or artifact kind. */
+                ref: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Presigned URL + expiry. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtifactDownload"];
-                };
-            };
-            404: components["responses"]["NotFound"];
-            503: components["responses"]["DataLayerDisabled"];
-        };
-    };
-    presignTenantArtifactDownloadByID: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The tenant slug. */
-                id: components["parameters"]["TenantID"];
-                runID: components["parameters"]["RunID"];
-                artifactID: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Presigned URL + expiry for that artifact's own s3_key. */
+            /** @description Presigned URL + expiry for the resolved artifact's own s3_key. */
             200: {
                 headers: {
                     [name: string]: unknown;
