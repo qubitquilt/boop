@@ -328,16 +328,31 @@ later tickets depend on earlier ones.
   entirely: installs provision a real tenant, deactivated,
   with PVCs deferred to `resume`. 366 and 367 are the two
   surfaces that describe it. See "Signup gate wave" below.
-- **Open (out-of-stack):** BOOP-385 → 392. Auto-fix wave,
-  from the 2026-10-11 product planning session. The
-  `auto_fix` feature flag turns the review's last mile into
-  a bounded fix-and-commit pass: mechanical findings fixed
-  in the working tree, verified by the repo's own test suite
-  through the existing `run_command` surface, committed once
-  as `BoopPr[bot]`, pushed to the PR branch, and closed out
-  by an automatic re-review of the fix commit (depth of
-  one). Flips product.md's "What Boop will not do: write
-  the fix". See "Auto-fix wave" below.
+- **Landed (this branch, unpushed):** BOOP-385 → 392, the
+  auto-fix wave, from the 2026-10-11 product planning
+  session. One commit per ticket through the docs commit:
+  385 `3b846ee`, 386 `b13e245`, 387 `1d10982`, 388 `29bde45`,
+  389 `265ba0d`, 390 `e752f34`, 391 `47d4e52`, 392 `ec1a24c`.
+  The `auto_fix` feature flag turns the review's last mile
+  into a bounded fix-and-commit pass: mechanical findings
+  fixed in the working tree, verified by the repo's own test
+  suite through the existing `run_command` surface,
+  committed once as `BoopPr[bot]`, pushed to the PR branch,
+  and closed out by an automatic re-review of the fix commit
+  (depth of one). Flips product.md's "What Boop will not
+  do: write the fix". See "Auto-fix wave" below. What stays
+  open here is 392's external half only: the console flip
+  (Contents read & write), the flag-row PUT at rollout_pct
+  10, and the dogfood run — the code is correct and fail-soft
+  before the permission exists, and the runbook
+  (docs/operations.md, "Auto-fix rollout") carries the steps
+  and the empty numbers table. Also outstanding per the
+  tickets: 385's live local-run acceptance (a Go PR whose
+  `go test ./...` must exit 0 through `run_command` — the
+  docker build + `--version` checks ran; the review-path
+  exercise needs an OpenRouter key), and 391's
+  sender-attribution check against a real GitHub synchronize
+  event before the flag ships wide.
 
 - **Landed (PR #380):** BOOP-370 → 382, the PR
   entity wave, plus its prerequisite BOOP-317 (the classifier's
@@ -457,14 +472,14 @@ Out-of-stack and landable as its own chain — the auto-fix
 wave (see "Auto-fix wave" below for the design note):
 
 ```
-BOOP-385      runners: writable per-language toolchain caches (independent)
-BOOP-386      runners: `auto_fix` flag + fix stage skeleton (independent)
-BOOP-387      runners: fixable-finding selection + diff bounds (independent)
-BOOP-388      runners: fixer tool-surface deny, read-only git (needs 386)
-BOOP-389      runners: fixer agent loop (needs 385 + 386 + 387 + 388)
-BOOP-390      runners: fix commit + push + fix summary (needs 389)
-BOOP-391      receiver: synchronize carve-out for the auto-fix push (needs 390)
-BOOP-392      GitHub App: Contents read & write + dogfood rollout (needs 391)
+BOOP-385★     runners: writable per-language toolchain caches (independent)
+BOOP-386★     runners: `auto_fix` flag + fix stage skeleton (independent)
+BOOP-387★     runners: fixable-finding selection + diff bounds (independent)
+BOOP-388★     runners: fixer tool-surface deny, read-only git (needs 386)
+BOOP-389★     runners: fixer agent loop (needs 385 + 386 + 387 + 388)
+BOOP-390★     runners: fix commit + push + fix summary (needs 389)
+BOOP-391★     receiver: synchronize carve-out for the auto-fix push (needs 390)
+BOOP-392      GitHub App: Contents read & write + dogfood rollout (needs 391; console + flag + dogfood are ops steps, docs landed)
 ```
 
 ## Future work
