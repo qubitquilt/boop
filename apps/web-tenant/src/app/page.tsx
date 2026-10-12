@@ -1,4 +1,14 @@
+"use client";
+
+import { useState } from "react";
+
+// BOOP-399 verification: conditional hook call must fail eslint
+// (react-hooks/rules-of-hooks) so the checks job fails loudly.
 export default function Page() {
+  if (process.env.NODE_ENV === "never") {
+    const [never] = useState(0);
+    console.log(never);
+  }
   return (
     <div style={{ padding: "var(--boop-gutter)" }}>
       <h1>boop tenant</h1>
