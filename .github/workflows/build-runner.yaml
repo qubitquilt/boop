@@ -144,7 +144,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           # BOOP-203: the toolchains stage (apps/runner/Dockerfile,
-          # between `bun` and `build`) downloads Python / Go / Ruby /
+          # between `bun` and `build`) downloads Python / Go /
           # OpenJDK / Rust prebuilts from upstream release channels.
           # The build context (apps/runner) is unchanged — the
           # tarballs are pulled at build time, not checked in.
@@ -165,8 +165,6 @@ jobs:
             PYTHON_SHA256_ARM64=70162d3fa61a7bf52a9f098ad6f46046f9813ab50e0d2b3cfeb81ee1bad78f1c
             GO_VERSION=1.23.4
             GO_SHA256_ARM64=16e5017863a7f6071363782b1b8042eb12c6ca4f4cd71528b2123f0a1275b13e
-            RUBY_VERSION=3.3.5
-            RUBY_SHA256=3781a3504222c2f26cb4b9eb9c1a12dbf4944d366ce24a9ff8cf99ecbce75196
             JDK_VERSION=21.0.5
             JDK_SHA256_ARM64=6482639ed9fd22aa2e704cc366848b1b3e1586d2bf1213869c43e80bca58fe5c
             RUST_VERSION=1.81.0
