@@ -24,12 +24,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import {
   buildAgentTools,
   toolsAvailable,
   _INTERNAL,
   _FIXER_SURFACE,
+  PASSTHROUGH_ENV_VARS,
   RUN_COMMAND_TIMEOUT_MS,
   RUN_COMMAND_OUTPUT_CAP_BYTES,
   RUN_COMMAND_MAX_CHARS,
@@ -1228,4 +1231,51 @@ test("run_command: a real rejecting execFile (promisified shape) surfaces the nu
   const out = await findTool(tools, "run_command").execute({ command: "npm test" });
   assert.equal(out.exitCode, 1);
   assert.equal(out.errorName, "1");
+});
+
+// --- BOOP-396 review F2: the cache-env enumerations must stay in step --
+
+test("the cache-env enumerations agree with the Dockerfile ENV block (review F2)", () => {
+  // The same set of cache homes is enumerated three times: the image's
+  // ENV block (the source of truth for what the toolchains see),
+  // PASSTHROUGH_ENV_VARS (what run_command children inherit), and
+  // cache-prep's CACHE_ENV_VARS (what gets mkdir'd + pruned). A cache
+  // home added to the image but missed in the passthrough falls back
+  // to $HOME/.cache/... on the read-only rootfs silently — the exact
+  // failure BOOP-396 repairs. This test is the tripwire.
+  const dockerfile = readFileSync(
+    fileURLToPath(new URL("../../Dockerfile", import.meta.url)),
+    "utf8",
+  );
+  // The image ENV block pins each cache home at /work/.boop-cache/...
+  // on its own continuation line: `GOPATH=/work/.boop-cache/go/path \`.
+  const imageCacheVars = [...dockerfile.matchAll(/^\s*([A-Za-z_][A-Za-z0-9_]*)=(\/work\/\.boop-cache\S*)/gm)].map(
+    (m) => m[1]!,
+  );
+  assert.ok(
+    imageCacheVars.length >= 5,
+    `expected the Dockerfile ENV block to pin at least the five cache homes at /work/.boop-cache, found: ${imageCacheVars.join(", ")}`,
+  );
+  for (const name of imageCacheVars) {
+    assert.ok(
+      (PASSTHROUGH_ENV_VARS as readonly string[]).includes(name),
+      `the Dockerfile pins ${name} at /work/.boop-cache but run_command does not pass it through to children — the toolchain would fall back to the read-only rootfs`,
+    );
+  }
+  // Everything passed through except JAVA_HOME (JVM discovery, not a
+  // cache) must be a cache home cache-prep manages.
+  const cachePrep = readFileSync(
+    fileURLToPath(new URL("./cache-prep.ts", import.meta.url)),
+    "utf8",
+  );
+  const managedVars = [...cachePrep.matchAll(/"([A-Za-z_][A-Za-z0-9_]*)"/g)]
+    .map((m) => m[1]!)
+    .filter((name) => imageCacheVars.includes(name) || (PASSTHROUGH_ENV_VARS as readonly string[]).includes(name));
+  const passthroughCaches = (PASSTHROUGH_ENV_VARS as readonly string[]).filter((n) => n !== "JAVA_HOME");
+  for (const name of passthroughCaches) {
+    assert.ok(
+      managedVars.includes(name),
+      `${name} is passed through but cache-prep does not manage it — no mkdir, no prune, an unmanaged PVC consumer`,
+    );
+  }
 });

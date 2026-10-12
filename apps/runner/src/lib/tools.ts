@@ -324,7 +324,14 @@ export async function runGuardedShellCommand(
 // read-only rootfs, which is the exact failure this repair closes.
 // JAVA_HOME rides along for JVM tool discovery (Maven/Gradle read
 // it to find the JDK; it is read-only config, not a cache).
-const PASSTHROUGH_ENV_VARS = [
+//
+// The list is one of THREE enumerations of the same set — the
+// Dockerfile ENV block and lib/cache-prep.ts's CACHE_ENV_VARS are
+// the others. The guard test in tools.test.ts parses the Dockerfile
+// and asserts all three stay in step (review F2 on the wave PR): a
+// cache home added to the image but missed here falls back to the
+// read-only rootfs silently — the exact failure this repair closes.
+export const PASSTHROUGH_ENV_VARS = [
   "GOCACHE",
   "GOPATH",
   "CARGO_HOME",
