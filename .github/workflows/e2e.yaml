@@ -92,6 +92,22 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # BOOP-397: the ~40 shared libraries Chromium links against are
+      # stable for months, but the runner pod is ephemeral — apt
+      # re-downloads them every run. Cache apt's fetch state (the
+      # .deb archive and the package lists) so install-deps installs
+      # from local debs instead of the network. The -v1 suffix is the
+      # deliberate-bump knob: a stale cache that omits a library
+      # Chromium needs surfaces as a confusing runtime failure, not
+      # a build error.
+      - name: Cache apt for Playwright deps
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /var/cache/apt
+            /var/lib/apt/lists
+          key: playwright-apt-${{ runner.os }}-${{ runner.arch }}-v1
+
       # The runner pod is arm64 ubuntu with git and nothing else.
       # Chromium needs ~40 shared libraries that are not in the base
       # image, and `playwright install-deps` is the supported way to
