@@ -32,7 +32,29 @@ Evidence from the qubitquilt/boop#377 recovery
   path; unexplained as of this ticket. `isForeignKeyError`
   handles Postgres SQLSTATE 23503 correctly
   (`runs_post.go:488-497`), so the obvious FK-race suspect
-  is already covered.
+  is already covered. **Update (2026-10-11 evening batch,
+  run `boop-qubitquilt-boop-377-d50aaf0` completion):** the
+  receiver DID log the cause — `record lens telemetry` WARN
+  at 13:39:47, twice, `duplicate key value violates unique
+  constraint "lens_telemetry_run_id_lens_key" (SQLSTATE
+  23505)` for lens `decisions:verdict`. The earlier 500s
+  were this same shape: the runner re-posted a
+  `(run_id, lens)` row the table already holds (the unique
+  constraint is real: `lens_telemetry_run_id_lens_key`). The
+  fix is an upsert — `ON CONFLICT (run_id, lens) DO UPDATE`
+  — or the runner dropping the duplicate before the POST;
+  the 500 branch here is the insert colliding, not a
+  missing handler.
+- **Run `boop-qubitquilt-boop-377-67cf383` (14:48 UTC,
+  review #3):** the empty-model 400 reproduced on a run that
+  was NOT a total expert failure — its aggregate telemetry
+  carried `model: ""` while its `orchestrator` lens row
+  named `z-ai/glm-5.3-flash` (11,381 in / 1,413 out). The
+  producer is the zero-findings placeholder's
+  `emptyTelemetry()` (`experts.ts:1100-1144`, see BOOP-371):
+  the aggregate ignores the lens rows' model. The
+  normalization in scope 2 should backfill the grouping
+  model from the lens rows when the aggregate carries none.
 - **Net effect:** the run-detail telemetry and lenses blocks
   (BOOP-281's tabs) and the admin cost views read empty for
   a healthy 8-minute run, and the dashboard telemetry POST
@@ -110,3 +132,6 @@ it before the code, per the house rule.
 - EH-002 (`runs_post.go:453-465`) — the existing 202
   fallback for the not-yet-persisted race.
 - BOOP-368 — the range half of the same incident.
+- BOOP-371 — the zero-dispatch placeholder whose
+  `emptyTelemetry()` produces the empty-model aggregate on a
+  run that did make LLM calls.
