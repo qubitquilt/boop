@@ -1,6 +1,17 @@
-# BOOP-339: the syntax frontend comes from mirror.gcr.io too —
-# `docker/dockerfile` is itself a Docker Hub image, and BuildKit
-# fetches it before it reads anything else in this file.
+# BOOP-339: every FROM in this file pulls through mirror.gcr.io,
+# never Docker Hub directly — the anonymous quota 429-killed two CI
+# builds within seconds of each other, and the mirror serves the
+# same Docker Official Images. That includes the syntax frontend
+# (`docker/dockerfile` is itself a Docker Hub image, and BuildKit
+# fetches it before it reads anything else in this file) and the
+# codegraph stage (BOOP-357 added it bare and quietly reintroduced
+# the failure mode; BOOP-398 restored the mirror). The acceptance
+# grep BOOP-339 landed with the ticket:
+#
+#   grep -rnE '^FROM (golang|node|ubuntu|debian|postgres):|^# syntax=docker/' \
+#     apps/*/Dockerfile .github/workflows/*.yaml
+#
+# must return nothing. If you add a stage, point it at the mirror.
 # syntax=mirror.gcr.io/docker/dockerfile:1.7
 # QUB-114: 5-stage build (rtk, node, bun, toolchains, build, runtime).
 # Each stage has its own cache layer; the runtime stage only carries
@@ -147,7 +158,8 @@ RUN set -eux; \
 # node, lib/ as siblings) because the launcher resolves its own
 # directory at runtime — see the header comment above for why it
 # must not be flattened.
-FROM ubuntu:24.04 AS codegraph
+# BOOP-398: mirror.gcr.io, like every other stage — see the header.
+FROM mirror.gcr.io/library/ubuntu:24.04 AS codegraph
 ARG TARGETARCH
 ARG CODEGRAPH_VERSION
 ARG CODEGRAPH_SHA256_ARM64
