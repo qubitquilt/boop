@@ -33,8 +33,13 @@ Evidence trail (DB rows survive the GC'd Jobs; `run_stages`,
 - **The walkthrough ran**: one OpenRouter prompt+response
   pair (z-ai/glm-5.3-flash), two `run_command` tool calls,
   and the synthetic `orchestrator` lens row (11,381 in /
-  1,413 out, 4 steps) — which only posts when zero real lens
-  rows exist (`index.ts:610-619`).
+  1,413 out, 4 steps). That row aggregates the
+  walkthrough + classify + narrate telemetry with the model
+  taken narrate → walkthrough → classify
+  (`buildOrchestratorLensRow`, `index.ts:655-691`), so its
+  presence is not itself a dispatch signal — the evidence
+  for "no experts" is the absent expert prompt artifacts and
+  the absent expert/`decisions:*` lens rows.
 - **No classify artifact, no expert prompt artifacts, no
   expert lens rows, no `decisions:*` lens rows.**
 - The narrate stage took the zero-findings placeholder
@@ -96,9 +101,13 @@ real and the audit was empty. Both post a confident-looking
    with the exit reason on every path, not only on success,
    so the run detail page answers "why did the panel come up
    empty" without pod logs.
-3. Runner: `runExperts` logging when the resolved panel is
-   empty after filtering (`names.length === 0`), with the
-   input names and the filter outcome.
+3. Runner: the empty panel must be logged where the filter
+   outcome is visible — `runExperts` only receives final
+   names, so the log belongs in `dispatchSubStage` (or
+   `pickExperts`, `experts.ts:222-236`,
+   `workflow.ts:1433-1449`): when the picked panel is empty
+   after filtering (`names.length === 0`), log the
+   classifier's raw names and the post-filter outcome.
 4. Root-cause the actual mechanism once BOOP-373 restores
    sub-stage logs: re-trigger a same-shape re-review and
    confirm which suspect fired. The fix in 1 is correct

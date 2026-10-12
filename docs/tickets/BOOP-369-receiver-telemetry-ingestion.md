@@ -52,9 +52,13 @@ Evidence from the qubitquilt/boop#377 recovery
   named `z-ai/glm-5.3-flash` (11,381 in / 1,413 out). The
   producer is the zero-findings placeholder's
   `emptyTelemetry()` (`experts.ts:1100-1144`, see BOOP-371):
-  the aggregate ignores the lens rows' model. The
-  normalization in scope 2 should backfill the grouping
-  model from the lens rows when the aggregate carries none.
+  the aggregate ignores the lens rows' model, and the lens
+  row only has one because `buildOrchestratorLensRow` falls
+  back narrate → walkthrough → classify (`index.ts:661`) —
+  the placeholder's narrate model is `""`, which is falsy,
+  so the walkthrough's model won. The normalization in
+  scope 2 should backfill the grouping model from the lens
+  rows when the aggregate carries none.
 - **Net effect:** the run-detail telemetry and lenses blocks
   (BOOP-281's tabs) and the admin cost views read empty for
   a healthy 8-minute run, and the dashboard telemetry POST
