@@ -159,7 +159,6 @@ jobs:
           # future matrix change (e.g. amd64) doesn't require
           # editing the Dockerfile.
           build-args: |
-            BUILDKIT_INLINE_CACHE=1
             PYTHON_VERSION=3.12.14
             PYTHON_DATE=20260825
             PYTHON_SHA256_ARM64=70162d3fa61a7bf52a9f098ad6f46046f9813ab50e0d2b3cfeb81ee1bad78f1c
@@ -187,9 +186,14 @@ jobs:
           # and fork PRs cannot push anyway).
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
-          # QUB-114: BUILDKIT_INLINE_CACHE=1 makes the `mode=max` cache
-          # export carry layer metadata so downstream `--cache-from` can
-          # reuse intermediate layers instead of only the final layer.
+          # QUB-114: `cache-to type=gha,mode=max` below is what makes
+          # the cache export carry intermediate-layer metadata so
+          # downstream `cache-from` can reuse more than the final
+          # layer. (An inline-cache build-arg used to sit in the
+          # build-args above; nothing read it — no Dockerfile
+          # declared the ARG and mode=max does not consult one — so
+          # BOOP-400 removed it rather than add the ARG to make the
+          # comment true.)
           cache-from: type=gha,scope=${{ steps.scope.outputs.scope }}
           # Cache-policy-v2: export only on push. PR builds stay
           # read-only against main's cache so nothing per-branch is
