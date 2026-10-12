@@ -137,6 +137,25 @@ if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.f
 Fork PRs cannot use `packages: write`; the guard short-circuits the
 build before `docker login` would fail.
 
+### Self-hosted runners
+
+CI jobs run on the ARC `boop-runner-set` Actions runner — an
+AutoscalingRunnerSet owned by `homelab-infra`
+(`apps/dev-tools/github-runner/overlays/pugquilt/`), not by this
+repo. As of BOOP-396 it is sized `minRunners: 1` / `maxRunners: 8`,
+and each runner pod requests 1 CPU / 2 Gi with a 4 Gi memory cap
+and no CPU limit, so a parallel build step can burst. The
+family-picnic scale set in the same overlay carries the same
+requests and limits but no ceiling of its own.
+
+The 2026-10-12 audit
+([CI-AUDIT-2026-10-12.md](./tickets/CI-AUDIT-2026-10-12.md))
+measured 84% of self-hosted CI wall-clock spent queued at the old
+`maxRunners: 3`; if queue waits creep back up, check that overlay
+first. The web build workflows gate their image build on a
+workspace `checks` job (lint, typecheck, unit tests — BOOP-399),
+which also runs on this set.
+
 ### Sibling-wait short-circuit on single-subtree pushes (QUB-125)
 
 When a push only touches one subtree, only the matching build fires.
