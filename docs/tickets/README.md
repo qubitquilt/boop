@@ -933,6 +933,25 @@ marking `checks` a required status check is a repo-settings
 change, and the deliberately-broken-lint verification needs a web
 PR after merge.
 
+**Implemented (this branch, same stack):** 402 and 403, the build
+infrastructure tier. 402 is the persistent, resource-bounded
+`buildkitd` — a StatefulSet with a 20Gi content store, digest-pinned
+`buildx-stable-1`, a NetworkPolicy admitting only `arc-runners`, and
+the `persistentvolumeclaims` RBAC the ticket named as the blocking
+gap — in `homelab-infra` (`ci/boop-389-390-build-cache`), plus the
+five workflows' switch to the remote driver. 403 is the `registry:2`
+cache backend (40Gi PVC, `delete: enabled`, single replica with an
+explicit degrade-to-cold contract), plus the workflows' cache switch
+off the GHA backend, which measured 10.74 GB / 340 entries on
+10-12 — over the cap. Two deviations, recorded: the builder PVC uses
+`local-path` with Delete reclaim instead of the ticket's Retain
+criterion (local-path offers no Retain; the store is disposable),
+and the registry's retention is the manual offline-GC runbook per
+the ticket's own non-goal against hand-rolling it. Still gated: 404
+(base-image mirrors — the `buildkitd.toml` placeholder is in), 405
+(three clean cache-usage days *after* 403 lands), 406 (needs 399
+merged).
+
 ### Signup gate wave (BOOP-363 → BOOP-367)
 
 Replaces the BOOP-BETA-1 closed-beta allowlist with the pause
