@@ -19,6 +19,11 @@ const (
 	Model AdminModelMixResponseBucket = "model"
 )
 
+// Defines values for AdminRerunConflictReason.
+const (
+	RunNotTerminal AdminRerunConflictReason = "run_not_terminal"
+)
+
 // Defines values for AdminRunLogsConflictReason.
 const (
 	RunStillRunning AdminRunLogsConflictReason = "run_still_running"
@@ -369,6 +374,15 @@ type AdminOverrideRequest struct {
 	// OverrideReason Required; audited.
 	OverrideReason string `json:"override_reason"`
 }
+
+// AdminRerunConflict The admin not-terminal 409 body, shared by the rerun POST and its preview — the reason enum the caller branches on plus the run's current status so it can refresh instead of erroring. The legacy aliases keep their plain-text body by design.
+type AdminRerunConflict struct {
+	Reason AdminRerunConflictReason `json:"reason"`
+	Status RunStatus                `json:"status"`
+}
+
+// AdminRerunConflictReason defines model for AdminRerunConflict.Reason.
+type AdminRerunConflictReason string
 
 // AdminRerunRequest The confirm + reason discipline (BOOP-393). The reason is load-bearing — the audit row records it.
 type AdminRerunRequest struct {
@@ -1989,6 +2003,9 @@ type OnboardTenantRepoJSONRequestBody = OnboardTenantRepoRequest
 
 // PatchTierJSONRequestBody defines body for PatchTier for application/json ContentType.
 type PatchTierJSONRequestBody PatchTierJSONBody
+
+// LegacyRerunRunJSONRequestBody defines body for LegacyRerunRun for application/json ContentType.
+type LegacyRerunRunJSONRequestBody = AdminRerunRequest
 
 // PatchTenantConfigFieldJSONRequestBody defines body for PatchTenantConfigField for application/json ContentType.
 type PatchTenantConfigFieldJSONRequestBody = FieldDocument

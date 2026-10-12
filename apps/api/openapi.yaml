@@ -1959,12 +1959,42 @@ paths:
           description: The prior run is still in flight — only terminal runs re-run. The body carries the current status so the caller can refresh instead of erroring.
           content:
             application/json:
-              schema:
-                type: object
-                required: [reason, status]
-                properties:
-                  reason: { type: string, enum: [run_not_terminal] }
-                  status: { $ref: "#/components/schemas/RunStatus" }
+              schema: { $ref: "#/components/schemas/AdminRerunConflict" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/runs/{id}/rerun:
+    post:
+      tags: [admin]
+      operationId: legacyRerunRun
+      deprecated: true
+      summary: |
+        The legacy rerun alias (BOOP-395 kept it as a URL alias
+        for callers still migrating; the first-party CLI moved to
+        the admin URL in the same change that spec'd it). Same
+        body, same 202 — and the not-terminal 409 stays plain
+        text here, the wire shape those callers built against.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminRerunRequest" }
+      responses:
+        "202":
+          description: The re-run row + Job were minted — same body as the admin route.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminRerunResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The prior run is still in flight — plain text on this alias by design.
+          content:
+            text/plain:
+              schema: { type: string }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/runs/{id}/rerun-preview:
     get:
@@ -1995,12 +2025,38 @@ paths:
           description: The prior run is not terminal — nothing to re-run yet.
           content:
             application/json:
-              schema:
-                type: object
-                required: [reason, status]
-                properties:
-                  reason: { type: string, enum: [run_not_terminal] }
-                  status: { $ref: "#/components/schemas/RunStatus" }
+              schema: { $ref: "#/components/schemas/AdminRerunConflict" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/runs/{id}/rerun-preview:
+    get:
+      tags: [admin]
+      operationId: legacyRerunPreview
+      deprecated: true
+      summary: |
+        The legacy preview alias (BOOP-395 kept it as a URL alias
+        for callers still migrating; the first-party CLI moved to
+        the admin URL in the same change that spec'd it). Identical
+        200 body to the admin route — and the not-terminal 409
+        stays plain text here, the wire shape those callers built
+        against.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: The run id (the K8s Job name). }
+      responses:
+        "200":
+          description: The prior/new pair — same body as the admin route.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RerunPreviewResponse" }
+        "400": { $ref: "#/components/responses/BadParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The prior run is not terminal — plain text on this alias by design.
+          content:
+            text/plain:
+              schema: { type: string }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/admin/runs/{id}/cancel:
     post:
@@ -3529,6 +3585,13 @@ components:
         new_run_id: { type: string }
         prior_run_id: { type: string }
         parent_run_id: { type: string }
+    AdminRerunConflict:
+      type: object
+      required: [reason, status]
+      description: The admin not-terminal 409 body, shared by the rerun POST and its preview — the reason enum the caller branches on plus the run's current status so it can refresh instead of erroring. The legacy aliases keep their plain-text body by design.
+      properties:
+        reason: { type: string, enum: [run_not_terminal] }
+        status: { $ref: "#/components/schemas/RunStatus" }
     RerunPreviewRun:
       type: object
       required: [run_id, job_name, status, head_sha]

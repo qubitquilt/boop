@@ -1386,6 +1386,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The legacy rerun alias (BOOP-395 kept it as a URL alias
+         *     for callers still migrating; the first-party CLI moved to
+         *     the admin URL in the same change that spec'd it). Same
+         *     body, same 202 — and the not-terminal 409 stays plain
+         *     text here, the wire shape those callers built against.
+         * @deprecated
+         */
+        post: operations["legacyRerunRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/runs/{id}/rerun-preview": {
         parameters: {
             query?: never;
@@ -1403,6 +1427,31 @@ export interface paths {
          *     shape differs (plain text there, JSON here).
          */
         get: operations["adminRerunPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{id}/rerun-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The legacy preview alias (BOOP-395 kept it as a URL alias
+         *     for callers still migrating; the first-party CLI moved to
+         *     the admin URL in the same change that spec'd it). Identical
+         *     200 body to the admin route — and the not-terminal 409
+         *     stays plain text here, the wire shape those callers built
+         *     against.
+         * @deprecated
+         */
+        get: operations["legacyRerunPreview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2606,6 +2655,12 @@ export interface components {
             new_run_id: string;
             prior_run_id: string;
             parent_run_id: string;
+        };
+        /** @description The admin not-terminal 409 body, shared by the rerun POST and its preview — the reason enum the caller branches on plus the run's current status so it can refresh instead of erroring. The legacy aliases keep their plain-text body by design. */
+        AdminRerunConflict: {
+            /** @enum {string} */
+            reason: "run_not_terminal";
+            status: components["schemas"]["RunStatus"];
         };
         /** @description One side of the rerun preview — the prior run as it stands, or the run the POST would mint. */
         RerunPreviewRun: {
@@ -5288,11 +5343,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        reason: "run_not_terminal";
-                        status: components["schemas"]["RunStatus"];
-                    };
+                    "application/json": components["schemas"]["AdminRerunConflict"];
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    legacyRerunRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRerunRequest"];
+            };
+        };
+        responses: {
+            /** @description The re-run row + Job were minted — same body as the admin route. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRerunResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The prior run is still in flight — plain text on this alias by design. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             503: components["responses"]["DataLayerDisabled"];
@@ -5329,11 +5421,44 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        reason: "run_not_terminal";
-                        status: components["schemas"]["RunStatus"];
-                    };
+                    "application/json": components["schemas"]["AdminRerunConflict"];
+                };
+            };
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    legacyRerunPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run id (the K8s Job name). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The prior/new pair — same body as the admin route. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RerunPreviewResponse"];
+                };
+            };
+            400: components["responses"]["BadParam"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The prior run is not terminal — plain text on this alias by design. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             503: components["responses"]["DataLayerDisabled"];
