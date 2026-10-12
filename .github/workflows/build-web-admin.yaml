@@ -6,10 +6,16 @@ on:
     tags: ['v*']
     paths:
       - 'apps/web-admin/**'
-      # web-admin transpiles @boop/ui + @boop/api-client; a change
-      # to either workspace package must rebuild this image.
-      - 'packages/ui/**'
-      - 'packages/api-client/**'
+      # Every workspace package feeds the checks job (turbo lint /
+      # typecheck / test cover the whole workspace), and web-admin
+      # transpiles @boop/ui + @boop/api-client, so a package change
+      # must trigger this workflow either way. BOOP-339's recorded
+      # lesson applies: keep the filter wider than what the job
+      # reads — a filter narrower than the checks silently skips the
+      # check it was added to run.
+      - 'packages/**'
+      - 'turbo.json'
+      - 'eslint.config.mjs'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'package.json'
@@ -19,8 +25,9 @@ on:
     branches: [main]
     paths:
       - 'apps/web-admin/**'
-      - 'packages/ui/**'
-      - 'packages/api-client/**'
+      - 'packages/**'
+      - 'turbo.json'
+      - 'eslint.config.mjs'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - 'package.json'
@@ -31,7 +38,74 @@ env:
   IMAGE: ghcr.io/qubitquilt/boop-web-admin
 
 jobs:
+  # BOOP-399: workspace lint, typecheck and unit tests. Nothing in CI
+  # ran `pnpm lint` or `pnpm test` before this job existed — the unit
+  # tests in web-admin, web-tenant and packages/api-client had never
+  # executed in CI. A broken test surfaced only as a Next.js build
+  # failing deep inside BuildKit minutes later, or as a Playwright
+  # e2e failure far from its cause. This fails in seconds and names
+  # the file and rule.
+  #
+  # Runs the whole workspace (turbo lint / typecheck / test), not
+  # just the app this workflow builds: packages/ui and
+  # packages/api-client are transpiled into every web image, and
+  # apps/runner keeps its own gate inside build-runner. Runs on
+  # forks too, like build-runner's test job — a fork cannot push the
+  # image but it can carry a lint or test regression.
+  checks:
+    runs-on: boop-runner-set
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      # bun is not optional here: `pnpm test` runs `bun test` in
+      # web-admin / web-tenant / api-client and api-client's
+      # typecheck is `bun x tsc`. Pinned to the same version
+      # build-runner and the runner image pin (1.3.14).
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      # Same corepack story as e2e.yaml: pnpm/action-setup is not on
+      # the action allowlist, and corepack honours the packageManager
+      # field in package.json, so pnpm stays pinned at 12.5.1.
+      - name: Enable pnpm via corepack
+        run: corepack enable
+
+      # setup-node's `cache: pnpm` shells out to `pnpm store path`,
+      # which does not exist until corepack is enabled — the same
+      # chicken-and-egg e2e.yaml documents — so cache the store
+      # directly, keyed on the lockfile.
+      - name: Resolve the pnpm store path
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pnpm store
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The gates AGENTS.md names as the workspace validation, cheap
+      # first: lint and typecheck fail in seconds, before the unit
+      # tests run.
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+
   build:
+    needs: checks
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
     runs-on: boop-runner-set
     permissions:
