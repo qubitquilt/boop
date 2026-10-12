@@ -500,12 +500,16 @@ BOOP-361  runner: graph-derived affected tests feed `<available-tests>`
 BOOP-362  runner: history context via a deeper clone + `git_log` tool
 BOOP-368  receiver+runner: a same-SHA re-review must not review an empty range (degraded summaries must not anchor the delta)
 BOOP-369  receiver: telemetry ingestion rejects and fails silently (empty-model 400, unlogged lens_telemetry 500)
-BOOP-370  receiver: admin resume returns before provisioning (async pass; needs an operator-visible failure surface — review of #377 O1)
-BOOP-371  runner: a re-review can dispatch zero experts and post the zero-findings placeholder (review of #377 F1 follow-up run)
-BOOP-372  artifacts: response artifacts capture prompt bytes; indexed objects missing from RUSTFS (presign-get NoSuchKey)
-BOOP-373  runner: pod stdout loses everything before the summary stage (10-line kubectl logs; gates 371's root-cause)
-BOOP-374  GitHub App: reactions permission missing — the comment-trigger 👀 ack 403s on every run
+BOOP-419  receiver: admin resume returns before provisioning (async pass; needs an operator-visible failure surface — review of #377 O1)
+BOOP-407  runner: a re-review can dispatch zero experts and post the zero-findings placeholder (review of #377 F1 follow-up run)
+BOOP-408  artifacts: response artifacts capture prompt bytes; indexed objects missing from RUSTFS (presign-get NoSuchKey)
+BOOP-409  runner: pod stdout loses everything before the summary stage (10-line kubectl logs; gates 407's root-cause)
+BOOP-410  GitHub App: reactions permission missing — the comment-trigger 👀 ack 403s on every run
 ```
+
+The recovery wave drafted as 368–374; BOOP-411 renumbered it
+(371–374 → 407–410, the fileless 370 → 419) because 371–374
+collided with the landed PR-entity wave and 370 was taken.
 
 ### Self-improving retrospective wave (BOOP-346 → BOOP-356)
 
@@ -805,16 +809,17 @@ telemetry/lenses tabs empty.
 The evening batch of the same incident (runs
 `6af6b03` 14:37 and `67cf383` 14:48 UTC, the follow-up commits
 pushed in response to review #1) produced the second wave,
-371–374: the `67cf383` re-review dispatched **zero experts**
-and posted the zero-findings placeholder with a
-degraded-classifier medium cap over a real delta (371); the
+407–410 (drafted as 371–374; BOOP-411 renumbered them off the
+landed PR-entity wave): the `67cf383` re-review dispatched
+**zero experts** and posted the zero-findings placeholder with a
+degraded-classifier medium cap over a real delta (407); the
 artifact trail turned out to record prompt bytes under the
-response kind and index objects RUSTFS cannot serve (372);
+response kind and index objects RUSTFS cannot serve (408);
 `kubectl logs` on both 14:xx pods holds only the 10-line
-post-summary tail, hiding every sub-stage (373 — the reason
-371's mechanism is still open; land 373 first); and both
+post-summary tail, hiding every sub-stage (409 — the reason
+407's mechanism is still open; land 409 first); and both
 comment triggers 403'd the 👀 ack because the App lacks the
-reactions permission (374). 369's evidence also firmed up:
+reactions permission (410). 369's evidence also firmed up:
 the lens_telemetry 500 is now pinned to a duplicate
 `(run_id, lens)` insert — the receiver logged SQLSTATE 23505
 on `lens_telemetry_run_id_lens_key` for `decisions:verdict`
@@ -1122,7 +1127,7 @@ open record; the log holds the per-wave table, the gap list (G1–G8),
 and the threads.
 
 ```
-BOOP-411      tickets: renumber the recovery wave off the 370–374 collision (371–374 → 407–410; drafts the wave's fileless 370 as BOOP-419)
+BOOP-411★     tickets: renumber the recovery wave off the 370–374 collision (→ 407–410, 419) — executed 2026-10-12
 BOOP-412      tickets: status backfill on landed tickets + README reconciliation
 BOOP-413      retro: run the BOOP-346 rubric gate and record the result
 BOOP-414      auth: settle the 335–338 set against the landed BOOP-279

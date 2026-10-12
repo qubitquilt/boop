@@ -1,11 +1,13 @@
-# BOOP-373: runner — pod stdout loses everything before the summary stage
+# BOOP-409: runner — pod stdout loses everything before the summary stage
+
+> Renumbered from BOOP-373 by BOOP-411 (2026-10-12): the number collided with the landed PR-entity wave ticket of the same number. The PR-entity numbers win, per the repo renumbering precedent (`eda9332`).
 
 ## Goal
 
 `kubectl logs` on a review Job must show the full stage
 waterfall. Today, newer runs emit only the post-summary tail
 (10 lines), which blinds every downstream investigation —
-BOOP-371's mechanism is unresolvable without these logs.
+BOOP-407's mechanism is unresolvable without these logs.
 
 ## Background
 
@@ -21,7 +23,7 @@ Comparing the three #377 runs of 2026-10-11:
   waterfall ran (stages recorded, prior findings seeded,
   narrator spend 178K tokens) — the logs are gone, not the
   work.
-- **14:48 run** (`67cf383`, the BOOP-371 ghost): exactly 10
+- **14:48 run** (`67cf383`, the BOOP-407 ghost): exactly 10
   lines, same shape.
 
 Both truncated runs ran the same image digest
@@ -86,17 +88,17 @@ Suspects:
 - A full review run's `kubectl logs` begins with
   `start / boop runner starting` and shows every macro stage.
 - The regression test passes; `pnpm test` (runner) green.
-- The BOOP-371 re-investigation can proceed from logs alone.
+- The BOOP-407 re-investigation can proceed from logs alone.
 
 ## Risk
 
 Low on the fix, high on the diagnosis — this ticket gates
-BOOP-371's root-cause step, so land it first.
+BOOP-407's root-cause step, so land it first.
 
 ## Related
 
-- BOOP-371 — the blocked investigation; land this first.
-- BOOP-372 — the artifact capture whose swallowed failures
+- BOOP-407 — the blocked investigation; land this first.
+- BOOP-408 — the artifact capture whose swallowed failures
   would have been visible in the missing logs.
 - BOOP-369 — same incident family; its runner-side log
   fields share this write path.

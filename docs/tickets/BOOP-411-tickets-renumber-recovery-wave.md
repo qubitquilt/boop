@@ -1,5 +1,12 @@
 # BOOP-411: tickets — renumber the recovery wave off the 371–374 collision
 
+## Status
+
+Executed 2026-10-12 (the BOOP-411 renumber commit on
+`swift-dolphin`). Acceptance greps ran clean: no `BOOP-37[1-4]`
+references remain outside the PR-entity wave, this log's collision
+record, and the moved files' own old-number notes.
+
 ## Goal
 
 Give the 2026-10-11 recovery-wave tickets numbers that do not collide

@@ -1,4 +1,6 @@
-# BOOP-371: runner — a re-review can dispatch zero experts and post the zero-findings placeholder
+# BOOP-407: runner — a re-review can dispatch zero experts and post the zero-findings placeholder
+
+> Renumbered from BOOP-371 by BOOP-411 (2026-10-12): the number collided with the landed PR-entity wave ticket of the same number. The PR-entity numbers win, per the repo renumbering precedent (`eda9332`).
 
 ## Goal
 
@@ -60,7 +62,7 @@ some condition in this run's classify/dispatch sub-stages
 produced a silent empty audit.
 
 Suspects, in order of fit (the sub-stage logs that would
-close this are lost — BOOP-373):
+close this are lost — BOOP-409):
 
 1. **`defaultClassify` early exit → `unknownClassification`**
    (`apps/runner/src/lib/classify.ts:246-318`): no diff fingerprint, decisions
@@ -108,7 +110,7 @@ real and the audit was empty. Both post a confident-looking
    `apps/runner/src/lib/workflow.ts:1433-1449`): when the picked panel is empty
    after filtering (`names.length === 0`), log the
    classifier's raw names and the post-filter outcome.
-4. Root-cause the actual mechanism once BOOP-373 restores
+4. Root-cause the actual mechanism once BOOP-409 restores
    sub-stage logs: re-trigger a same-shape re-review and
    confirm which suspect fired. The fix in 1 is correct
    regardless, but the mechanism decides whether classify
@@ -139,7 +141,7 @@ real and the audit was empty. Both post a confident-looking
 ## Risk
 
 Low on the code, high on the diagnosis: the invariant fix is
-small, but confirming the mechanism needs BOOP-373's logs
+small, but confirming the mechanism needs BOOP-409's logs
 first. The confidence downgrade makes honest runs (genuinely
 clean, panel dispatched) unchanged — they dispatch experts,
 so the new branch never fires.
@@ -149,7 +151,7 @@ so the new branch never fires.
 - BOOP-368 — the empty-delta half of the same
   "confident-looking no-issues over unreviewed content"
   family; shares the degraded-summary marker.
-- BOOP-373 — the log truncation that hides sub-stage
+- BOOP-409 — the log truncation that hides sub-stage
   behavior; investigate this ticket after it lands.
 - BOOP-369 — the telemetry half; this run's empty-model
   aggregate POST is also its evidence.

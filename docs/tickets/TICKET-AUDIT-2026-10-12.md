@@ -37,7 +37,7 @@ listed in [Verification pass](#verification-pass--second-review-same-day).
 | 346–356 (retrospective) | 346–356 | "Landed (unvalidated rubric)" | Open plan files; 346 has an explicit "unmeasured" acceptance-status | **Rubric gate never run**; sampler ships disabled |
 | 357–362 (CodeGraph) | 357–362 | "Implemented, awaiting review" (feat/codegraph-context) **and** listed under Future | All six carry `Status: shipped` sections with verification tables | README states both "future" and "awaiting review"; its landing paragraph still uses the wave's pre-renumber numbers 346–351 (G3-7) |
 | 363–367 (signup gate) | 363–367 | Implemented, awaiting review (brave-toucan) | Open plan files | No in-file status |
-| 368–374 (recovery) | 368–374 | Future | Open plan files | **Numbering collision with PR-entity wave** (below) |
+| 368–374 (recovery) | 368–374 | Future | Open plan files | **Numbering collision with PR-entity wave** (below); renumbered to 368/369/407–410/419 by BOOP-411 |
 | 370–382 (PR entity) | 370–382 | Landed (PR #380) | Open plan files; no Status | 376's live-PR smoke test not recorded; 379's Storybook item never landed (recorded in commit) |
 | 383–395 (ops visibility) | 383–395 | Landed (squashed wave) | Open plan files | No in-file status; 394/395 decisions recorded only in README |
 | 396–406 (CI) | 396–406 | Partially implemented | No Status sections | See CI closeout gaps below; 397 landed mid-audit (G7) |
@@ -194,11 +194,12 @@ already tracked in the Future list:
 - BOOP-325 scope item 1 and BOOP-328 scope item 2 leave
   implementation choices open (both tickets landed per README, so
   the landed deltas in-file win where present).
-- BOOP-369 / 372 / 373 recovery tickets carry unpinned mechanisms —
-  373 gates 371's root-cause step.
+- BOOP-369 / 408 / 409 recovery tickets carry unpinned mechanisms —
+  409 gates 407's root-cause step (renumbered from 372/373/371 by
+  BOOP-411).
 - BOOP-345 title says six decisions, scope itemizes seven entries.
-- BOOP-374 (reactions) may be a deliberately withheld permission —
-  decision before code.
+- BOOP-410 (reactions; renumbered from 374) may be a deliberately
+  withheld permission — decision before code.
 - BOOP-384's artifact-download button waits on BOOP-378 (landed per
   README; UI state unverified).
 - PR/ticket numbering is offset in the CI wave (PR #386 = BOOP-401,
@@ -265,6 +266,10 @@ PR #388 = 399). What the first pass got wrong, corrected in place:
   paragraph; "375 and 377 are one line" matches 396's `maxRunners`
   and 398's `FROM` line).
 - Ticket-file count: 162, not ~140.
+- **Executed:** BOOP-411 ran on 2026-10-12 — 371–374 → 407–410
+  (old-number notes prepended to each file), the fileless 370
+  drafted as BOOP-419, and the recovery-wave references here and in
+  the README updated to the new numbers.
 
 Audit complete: every ticket file in the directory was reviewed; the
 verification pass corrected the first pass's miscounts and misses
