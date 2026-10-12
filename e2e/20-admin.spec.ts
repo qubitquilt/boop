@@ -65,8 +65,14 @@ test.describe("admin navigation", () => {
 
       const link = page.getByTestId(`boop-nav-${item.key}`);
       await expect(link).toBeVisible();
-      await link.click();
-      await expect(page).toHaveURL(new RegExp(`${item.path}$`));
+      // The cold-compile race `navigate()` retries on, but for a
+      // client-side hop: Next can drop the router.push while the dev
+      // server compiles the target route, leaving the URL on "/". Re-
+      // click until the hop lands.
+      await expect(async () => {
+        await link.click();
+        await expect(page).toHaveURL(new RegExp(`${item.path}$`));
+      }).toPass({ timeout: 15_000 });
 
       // The active key is derived from the path, so the sidebar has
       // to stay in sync with the URL without per-page wiring.
@@ -163,7 +169,14 @@ test.describe("admin runs surface (BOOP-384)", () => {
       page.getByText("No artifacts recorded for this run."),
     ).toBeVisible();
     await expect(page.getByTestId("stale-heartbeat")).toHaveCount(0);
-    expect(errors, errors.join("\n")).toHaveLength(0);
+    // A legacy run has no persisted log artifact, so its logs presign
+    // 404s by design (BOOP-388) and Chrome logs that as a console
+    // error. The error arrives asynchronously, so tolerate exactly
+    // that message; any other console error still fails the test.
+    const unexpected = errors.filter(
+      (e) => !/Failed to load resource.*404/.test(e),
+    );
+    expect(unexpected, unexpected.join("\n")).toHaveLength(0);
   });
 });
 
