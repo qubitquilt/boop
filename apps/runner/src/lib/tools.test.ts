@@ -1213,3 +1213,19 @@ test("review surface: byte-for-byte today's behavior — git is not denied there
   await run.execute({ command: "git add -A" }); // allowed in review surface
   assert.equal(fake.calls.length, 1);
 });
+
+test("run_command: a real rejecting execFile (promisified shape) surfaces the numeric exit code (BOOP-390)", async () => {
+  // The production execFile is promisify(child_process.execFile): a
+  // non-zero child exit REJECTS with the numeric code on error.code
+  // and no exitCode on the result. The autofix loop's suite gate
+  // reads exitCode — a failing suite must not read as success.
+  const execFile = async (_bin: string, _args: string[]) => {
+    const err = new Error("Command failed: npm test") as Error & { code?: unknown };
+    err.code = 1; // numeric, as promisified execFile sets it
+    throw err;
+  };
+  const tools = buildTools({ execFile });
+  const out = await findTool(tools, "run_command").execute({ command: "npm test" });
+  assert.equal(out.exitCode, 1);
+  assert.equal(out.errorName, "1");
+});

@@ -1258,6 +1258,11 @@ export type OctokitLike = {
     pulls: {
       createReviewComment: (args: unknown) => Promise<{ data: unknown }>;
       listReviewComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string }> }>;
+      // BOOP-390: the fix ship resolves the PR's head branch once
+      // before pushing (the clone may be a detached checkout at
+      // PR_HEAD_SHA). Optional-capable at runtime: the ship treats a
+      // missing method as an unresolved branch and fails soft.
+      get: (args: unknown) => Promise<{ data: { head?: { ref?: string } } }>;
     };
     reactions: {
       createForIssueComment: (args: unknown) => Promise<{ data: unknown }>;

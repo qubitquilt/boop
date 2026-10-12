@@ -1,0 +1,401 @@
+// Ship the bounded diff (BOOP-390): exactly one commit with the
+// right identity and trailers, pushed to the PR's head branch, and
+// one fix-summary comment — with skip paths that talk instead of
+// fail, and a zero-diff silence that talks not at all.
+//
+// Two contracts on this file are load-bearing for BOOP-391:
+//
+//   - **The trailer is the trigger.** The receiver fires a re-review
+//     on `synchronize` only when the pushed commit carries
+//     `Auto-fix: boop`. The commit message is a machine-readable
+//     wire format, not prose.
+//   - **The head-sha marker steers the next diff.** The re-review's
+//     PR_PREVIOUS_HEAD_SHA resolves from the most recent Boop
+//     summary carrying `<!-- boop-head-sha: … -->`. The fix summary
+//     must NOT match that pattern and must carry no marker, so the
+//     re-review's delta resolves to the original review's sha —
+//     exactly the fix diff, nothing else.
+//
+// Every path leaves the run's status at `done` and the working tree
+// clean: the fix summary is a comment; the review is the product.
+// The tree discipline is not cosmetic — on a tenant PVC the working
+// tree survives into the next review's checkout, and a dirty tree
+// there turns `git checkout -B boop-review` into a conflict.
+
+import {
+  AUTOFIX_TRAILER,
+  type AutofixFixedEntry,
+  type AutofixReport,
+} from "./autofix.ts";
+import { enforceDiffBounds, type Numstat } from "./autofix_select.ts";
+import { HEAD_SHA_MARKER_PREFIX } from "./github/markers.ts";
+import type { Ctx, Deps, OctokitLike, State } from "../types.ts";
+
+const BOT_NAME = "BoopPr[bot]";
+const BOT_EMAIL = "BoopPr[bot]@users.noreply.github.com";
+const PUSH_TIMEOUT_MS = 120_000;
+
+// The runner's own git writes (stage, commit, push, discard). These
+// are the runner's, never the agent's — BOOP-388 keeps the agent's
+// git surface read-only precisely so this file is the one place git
+// writes happen.
+function shipEnv(ctx: Ctx, deps: Deps): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH,
+    HOME: ctx.home,
+    // The credential store + safe.directory config the fetch stage
+    // wrote; the push reuses the same installation token through the
+    // same helper (no second credential surface).
+    GIT_CONFIG_GLOBAL: deps.paths.gitconfig,
+    GIT_CONFIG_NOSYSTEM: "1",
+  } as NodeJS.ProcessEnv;
+}
+
+async function shipGit(
+  deps: Deps,
+  ctx: Ctx,
+  repoDir: string,
+  args: string[],
+  timeoutMs = 60_000,
+): Promise<string | null> {
+  try {
+    const out = await deps.execFile("git", args, {
+      cwd: repoDir,
+      timeout: timeoutMs,
+      maxBuffer: 1_000_000,
+      env: shipEnv(ctx, deps),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (typeof out?.exitCode === "number" && out.exitCode !== 0) {
+      return null;
+    }
+    return String(out?.stdout ?? "");
+  } catch (err) {
+    // execFile (promisified) throws on a non-zero exit; callers that
+    // need the failure detail use shipPush, which catches directly.
+    void err;
+    return null;
+  }
+}
+
+type PushFailure = { kind: "race" | "permission" | "error"; detail: string };
+
+async function shipPush(
+  deps: Deps,
+  ctx: Ctx,
+  repoDir: string,
+  headRef: string,
+): Promise<PushFailure | null> {
+  try {
+    await deps.execFile(
+      "git",
+      ["push", "origin", `HEAD:refs/heads/${headRef}`],
+      { cwd: repoDir, timeout: PUSH_TIMEOUT_MS, env: shipEnv(ctx, deps), stdio: ["ignore", "pipe", "pipe"] },
+    );
+    return null;
+  } catch (err) {
+    const e = err as { stderr?: unknown; stdout?: unknown; message?: unknown };
+    const detail = `${String(e?.stderr ?? "")}\n${String(e?.stdout ?? "")}\n${String(e?.message ?? err)}`;
+    if (/non-fast-forward|fetch first|stale info|rejected/i.test(detail)) {
+      return { kind: "race", detail };
+    }
+    if (/403|permission/i.test(detail)) {
+      return { kind: "permission", detail };
+    }
+    return { kind: "error", detail: detail.slice(0, 2_000) };
+  }
+}
+
+// discardWorkingTree: `git reset --hard` (+ one commit back when the
+// fix commit exists locally but did not push) then `git clean -fd`.
+// Ignored files (node_modules, caches) survive — only the agent's
+// edits and untracked creations go. Best-effort: a failed discard
+// logs; the next Job's checkout is the backstop.
+async function discardWorkingTree(
+  deps: Deps,
+  ctx: Ctx,
+  repoDir: string,
+  committedLocally: boolean,
+): Promise<void> {
+  const resetArgs = committedLocally ? ["reset", "--hard", "HEAD~1"] : ["reset", "--hard"];
+  const reset = await shipGit(deps, ctx, repoDir, resetArgs);
+  const clean = await shipGit(deps, ctx, repoDir, ["clean", "-fd"]);
+  if (reset === null || clean === null) {
+    deps.errlog("autofix", "working-tree discard incomplete; the next checkout is the backstop", {
+      reset: reset !== null,
+      clean: clean !== null,
+    });
+  }
+}
+
+// resolveHeadRef: the clone may be a detached checkout at
+// PR_HEAD_SHA, so the push target is the PR's head branch, fetched
+// once via the octokit the runner already holds.
+async function resolveHeadRef(ctx: Ctx, octokit: OctokitLike | null | undefined): Promise<string | null> {
+  if (!octokit || typeof octokit.rest?.pulls?.get !== "function") return null;
+  try {
+    const { data } = await octokit.rest.pulls.get({
+      owner: ctx.prOwner,
+      repo: ctx.prRepo,
+      pull_number: Number(ctx.prNumber),
+    });
+    const ref = (data as { head?: { ref?: string } }).head?.ref;
+    if (typeof ref !== "string" || !/^[A-Za-z0-9._\-/]+$/.test(ref)) return null;
+    return ref;
+  } catch {
+    return null;
+  }
+}
+
+export function buildFixCommitMessage(report: AutofixReport): string {
+  const ids = report.fixed.map((f) => f.id).join(", ");
+  const lines: string[] = [];
+  lines.push(`fix: apply Boop review fixes (${ids || "none"})`);
+  lines.push("");
+  for (const f of report.fixed) {
+    lines.push(`- ${f.id} (${f.path}:${f.line}): ${f.note || "(no note)"}`);
+  }
+  lines.push("");
+  // The trailer is the trigger (BOOP-391 matches it on synchronize);
+  // the second trailer is GitHub's generated-content policy.
+  lines.push(AUTOFIX_TRAILER);
+  lines.push("Generated with BoopPr");
+  return lines.join("\n");
+}
+
+function renderBoundsReason(bounds: NonNullable<AutofixReport["bounds"]>): string {
+  if (bounds.ok) return "";
+  return bounds.violations
+    .map((v) => JSON.stringify(v))
+    .join("; ");
+}
+
+function appliedTable(fixed: readonly AutofixFixedEntry[]): string {
+  const rows = fixed.map(
+    (f) => `| ${f.id} | ${f.path}:${f.line} | ${f.note || "(no note)"} |`,
+  );
+  return ["| Finding | Location | What changed |", "|---|---|---|", ...rows].join("\n");
+}
+
+// postFixSummaryComment posts the fix summary — deliberately NOT
+// matching the summary-comment pattern and carrying no
+// boop-head-sha marker, so the auto re-review's PR_PREVIOUS_HEAD_SHA
+// resolves to the original review's sha and the re-review's delta is
+// exactly the fix diff.
+async function postFixSummaryComment(
+  ctx: Ctx,
+  deps: Deps,
+  octokit: OctokitLike | null | undefined,
+  report: AutofixReport,
+): Promise<boolean> {
+  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return false;
+  const body = [
+    `## 🐾 Boop applied ${report.fixed.length} fix${report.fixed.length === 1 ? "" : "es"}`,
+    "",
+    `Commit \`${(report.commitSha || "").slice(0, 12)}\` pushed to \`${report.headRef}\`.`,
+    "",
+    appliedTable(report.fixed),
+    "",
+    "This push triggers an automatic re-review whose delta is exactly this fix.",
+  ].join("\n");
+  // The head-sha contract, asserted in code: the fix summary must
+  // carry no boop marker at all — a marker here would make the auto
+  // re-review's PR_PREVIOUS_HEAD_SHA resolve to the FIX commit
+  // instead of the original review's sha, and the re-review's delta
+  // would be empty. A violation is a bug, not a runtime condition.
+  if (body.includes(HEAD_SHA_MARKER_PREFIX) || body.includes("<!-- boop-")) {
+    throw new Error("fix-summary comment must not carry a boop marker");
+  }
+  try {
+    await octokit.rest.issues.createComment({
+      owner: ctx.prOwner,
+      repo: ctx.prRepo,
+      issue_number: Number(ctx.prNumber),
+      body,
+    });
+    return true;
+  } catch (err) {
+    deps.errlog("autofix", "fix-summary comment failed", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return false;
+  }
+}
+
+// The one comment shape for the three skip reasons (BOOP-390's
+// table): race, over-bounds, permission.
+async function postSkipComment(
+  ctx: Ctx,
+  deps: Deps,
+  octokit: OctokitLike | null | undefined,
+  reason: string,
+): Promise<boolean> {
+  if (!octokit || typeof octokit.rest?.issues?.createComment !== "function") return false;
+  const body = `## 🐾 Boop skipped the auto-fix\n\n${reason}\n`;
+  try {
+    await octokit.rest.issues.createComment({
+      owner: ctx.prOwner,
+      repo: ctx.prRepo,
+      issue_number: Number(ctx.prNumber),
+      body,
+    });
+    return true;
+  } catch (err) {
+    deps.errlog("autofix", "skip comment failed", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return false;
+  }
+}
+
+export function renderSkipReason(kind: "race" | "bounds" | "permission", detail: string): string {
+  switch (kind) {
+    case "race":
+      return "The branch moved while the fixer worked, so the push did not land. `@BoopPr review` restarts the chain.";
+    case "permission":
+      return "The App cannot push yet (Contents write is not enabled on this installation). The fixes verified clean but were not applied.";
+    case "bounds":
+      return `The fix diff exceeded the auto-fix bounds: ${detail}`;
+  }
+}
+
+/**
+ * Ship the bounded working tree (BOOP-390). Called by the fix stage
+ * only after the loop ran; every exit path leaves a clean tree and
+ * the run's status untouched.
+ */
+export async function shipAutoFix(
+  ctx: Ctx,
+  deps: Deps,
+  state: State,
+  report: AutofixReport,
+): Promise<void> {
+  const repoDir = deps.paths.repoDir;
+  const octokit = state.octokit;
+
+  // Local-review mode: the local CLI is the unmetered personal
+  // reviewer; nothing it produces ships anywhere.
+  if (!ctx.githubAppId) {
+    report.skip = { kind: "local", reason: "local review mode; nothing ships" };
+    deps.log("autofix", report.skip.reason);
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+
+  // Unverified tree (suite failed / the agent never named a
+  // verification command): silence — the review already spoke, and
+  // an unverifiable diff is exactly what must not ship.
+  if (!report.verified) {
+    report.skip = {
+      kind: "unverified",
+      reason: report.testFailed ? "the suite failed on the final tree" : "the fixer named no verification command",
+    };
+    deps.log("autofix", `not shipping: ${report.skip.reason}`);
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+
+  // Over-bounds: skip comment with the structured cap reason, then
+  // discard — a runaway fix attempt degrades into a comment, not a
+  // surprise diff.
+  if (!report.bounds || !report.bounds.ok) {
+    const reason = renderSkipReason("bounds", renderBoundsReason(report.bounds ?? { ok: true, files: 0, changedLines: 0 }));
+    report.skip = { kind: "bounds", reason };
+    await postSkipComment(ctx, deps, octokit, reason);
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+
+  const headRef = await resolveHeadRef(ctx, octokit);
+  if (headRef === null) {
+    deps.errlog("autofix", "could not resolve the PR head branch; not shipping", {});
+    report.skip = { kind: "unverified", reason: "head branch unresolved" };
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+  report.headRef = headRef;
+
+  // Stage everything, then re-check the bounds on the staged set —
+  // the authoritative count the commit would carry.
+  await shipGit(deps, ctx, repoDir, ["add", "-A"]);
+  const numstatOut = await shipGit(deps, ctx, repoDir, ["diff", "--staged", "--numstat"]);
+  const staged: Numstat[] = [];
+  for (const line of (numstatOut ?? "").split("\n")) {
+    if (line.trim() === "") continue;
+    const [a, d, ...rest] = line.split("\t");
+    const path = rest.join("\t");
+    if (!path) continue;
+    staged.push({
+      path,
+      added: a === "-" || a === undefined ? 0 : Number(a) || 0,
+      deleted: d === "-" || d === undefined ? 0 : Number(d) || 0,
+    });
+  }
+  if (staged.length === 0) {
+    // Zero-diff: the agent changed nothing. No commit, no comment —
+    // silence is correct.
+    deps.log("autofix", "zero diff after staging; nothing ships");
+    report.skip = { kind: "unverified", reason: "zero diff" };
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+  const stagedBounds = enforceDiffBounds(staged, {
+    maxFiles: ctx.autofixMaxFiles,
+    maxLines: ctx.autofixMaxLines,
+  });
+  if (!stagedBounds.ok) {
+    const reason = renderSkipReason("bounds", renderBoundsReason(stagedBounds));
+    report.skip = { kind: "bounds", reason };
+    await postSkipComment(ctx, deps, octokit, reason);
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+
+  const message = buildFixCommitMessage(report);
+  const committed = await shipGit(
+    deps,
+    ctx,
+    repoDir,
+    [
+      "-c", `user.name=${BOT_NAME}`,
+      "-c", `user.email=${BOT_EMAIL}`,
+      "commit", "-m", message,
+    ],
+  );
+  if (committed === null) {
+    deps.errlog("autofix", "commit failed; not shipping", {});
+    report.skip = { kind: "unverified", reason: "commit failed" };
+    await discardWorkingTree(deps, ctx, repoDir, false);
+    return;
+  }
+  const sha = (await shipGit(deps, ctx, repoDir, ["rev-parse", "HEAD"]))?.trim() ?? "";
+
+  const pushFailure = await shipPush(deps, ctx, repoDir, headRef);
+  if (pushFailure !== null) {
+    if (pushFailure.kind === "race" || pushFailure.kind === "permission") {
+      const reason = renderSkipReason(pushFailure.kind, "");
+      report.skip = { kind: pushFailure.kind, reason };
+      deps.log("autofix", `push skipped: ${pushFailure.kind}`, { detail: pushFailure.detail.slice(0, 500) });
+      await postSkipComment(ctx, deps, octokit, reason);
+    } else {
+      deps.errlog("autofix", "push failed; not posting a skip comment", {
+        detail: pushFailure.detail.slice(0, 500),
+      });
+      report.skip = { kind: "unverified", reason: "push failed" };
+    }
+    // Undo the local commit so the PVC's tree stays clean.
+    await discardWorkingTree(deps, ctx, repoDir, true);
+    return;
+  }
+
+  report.commitSha = sha;
+  report.pushed = true;
+  deps.log("autofix", "fix commit pushed", {
+    sha: sha.slice(0, 12),
+    headRef,
+    files: staged.length,
+    changedLines: stagedBounds.changedLines,
+    fixed: report.fixed.length,
+  });
+  await postFixSummaryComment(ctx, deps, octokit, report);
+}

@@ -384,8 +384,8 @@ async function runCommand(
     stderr = String(out?.stderr || "").slice(0, maxBuffer);
     exitCode = typeof out?.exitCode === "number" ? out.exitCode : 0;
   } catch (err) {
-    const e = err as { code?: string; name?: string; killed?: boolean; signal?: string; stderr?: unknown; message?: unknown };
-    errorName = e?.code || e?.name || "error";
+    const e = err as { code?: string | number; name?: string; killed?: boolean; signal?: string; stderr?: unknown; message?: unknown };
+    errorName = String(e?.code || e?.name || "error");
     stderr = String(e?.stderr || stderr || e?.message || err).slice(0, maxBuffer);
     if (e?.code === "ENOENT") {
       errorName = "command_not_found";
@@ -395,6 +395,14 @@ async function runCommand(
       exitCode = 124;
     } else if (e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
       errorName = "output_truncated";
+    } else if (typeof e?.code === "number") {
+      // BOOP-390: the production execFile is promisified child_process
+      // execFile — a non-zero child exit REJECTS with the numeric
+      // exit code on `error.code` and no `exitCode` on the result.
+      // Without this branch the autofix loop's authoritative suite
+      // gate (and every run_command consumer reading exitCode under
+      // the production wiring) read a failing command as success.
+      exitCode = e.code;
     }
   }
   return {

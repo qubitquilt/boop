@@ -980,18 +980,55 @@ touched):
 
 The report lands on `state.autofixReport`:
 `{ ran, skipReason?, fixed[], skipped[], iterations, testFailed,
-verified, testCommand, bounds }`. `verified` (suite green on the
-final tree) is the gate for shipping — a partially-fixed or failing
-tree ships nothing (BOOP-390's zero-diff path). Telemetry rides the
-existing lens POST as `lens: "autofix"` (tokens, cost, steps) so
-the dogfood can price the feature per PR.
+verified, testCommand, bounds, commitSha?, pushed?, headRef?,
+skip? }`. `verified` (suite green on the final tree) is the gate
+for shipping. Telemetry rides the existing lens POST as
+`lens: "autofix"` (tokens, cost, steps) so the dogfood can price
+the feature per PR.
 
 The fixer's git surface is read-only (BOOP-388): `git status`,
 `diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, `grep`
 pass; every mutating `git <verb>` is refused with
 `run_command: git <verb> is not available to the fixer; the runner
 performs git writes`. The commit + push happen in the runner,
-outside the tool (BOOP-390).
+outside the tool (`lib/autofix_ship.ts`, BOOP-390).
+
+### Shipping the fix (BOOP-390)
+
+The ship step (`lib/autofix_ship.ts`) runs only after the loop
+produced a verified, in-bounds tree, and every one of its exits
+leaves a clean working tree (`git reset --hard` [+ `HEAD~1` when a
+local commit exists] + `git clean -fd`) — on a tenant PVC the tree
+survives into the next review's checkout, and a dirty tree turns
+the next `git checkout -B boop-review` into a conflict.
+
+- **Commit.** `git add -A` → staged numstat re-checked against the
+  bounds → one commit as `BoopPr[bot]
+  <BoopPr[bot]@users.noreply.github.com>` (via `-c` flags — no
+  config written; HOME is read-only anyway). Subject:
+  `fix: apply Boop review fixes (O1, O2)`. Body: one line per
+  finding. Trailers: `Auto-fix: boop` (BOOP-391's trigger) and
+  `Generated with BoopPr` (GitHub's generated-content policy).
+- **Push.** `git push origin HEAD:refs/heads/<head-ref>` — the head
+  branch resolved once from the PR (`pulls.get`; the clone may be a
+  detached checkout). No force, no new branch, ever. The push
+  reuses the fetch stage's credential store.
+- **Skip paths — one comment shape, three reasons.** Race (the
+  branch moved; `@BoopPr review` restarts), over-bounds (the
+  structured cap reason quoted verbatim), permission (push 403 —
+  the default behavior until BOOP-392 flips Contents write).
+  Header `## 🐾 Boop skipped the auto-fix`.
+- **Zero-diff / unverified: silence.** The agent changed nothing,
+  or the suite never went green — no commit, no comment. The review
+  already spoke.
+- **The fix summary** (`## 🐾 Boop applied N fixes`, table of
+  finding → file:line → what changed) deliberately does not match
+  the summary-comment pattern and carries no `boop-head-sha`
+  marker — asserted in code — so the auto re-review's
+  `PR_PREVIOUS_HEAD_SHA` resolves to the original review's sha and
+  its delta is exactly the fix diff.
+- Local-review mode ships nothing (the local CLI is the unmetered
+  personal reviewer).
 
 ## Review header
 

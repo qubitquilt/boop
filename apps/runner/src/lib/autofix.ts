@@ -31,6 +31,7 @@ import {
   type Numstat,
 } from "./autofix_select.ts";
 import { runGuardedShellCommand, buildAgentTools, EDIT_FILE_CAP_BYTES } from "./tools.ts";
+import { shipAutoFix } from "./autofix_ship.ts";
 import { availableTestsMessage } from "./setup.ts";
 import { AUTO_FIXER_FILE } from "./config.ts";
 import { stripOpenRouterPrefix } from "./openrouter/telemetry.ts";
@@ -75,6 +76,13 @@ export type AutofixReport = {
   verified: boolean;
   testCommand: string | null;
   bounds: ReturnType<typeof enforceDiffBounds> | null;
+  // BOOP-390: what the ship step did with the bounded tree. Absent
+  // when the pass never ran; `skip` carries the reason on every
+  // non-shipping exit (race / bounds / permission / unverified).
+  commitSha?: string;
+  pushed?: boolean;
+  headRef?: string;
+  skip?: { kind: "race" | "bounds" | "permission" | "unverified" | "local"; reason: string };
 };
 
 /**
@@ -481,6 +489,14 @@ export async function runAutoFixStage(ctx: Ctx, deps: Deps, state: State): Promi
       files: report.bounds.files,
       changedLines: report.bounds.changedLines,
     });
+
+    // Ship the bounded tree (BOOP-390): commit + push + fix summary
+    // when verified and in bounds; skip comments (or silence) and a
+    // clean tree on every other exit. Never throws — the ship is
+    // fail-soft internally.
+    if (report.ran) {
+      await shipAutoFix(ctx, deps, state, report);
+    }
   } catch (err) {
     // Fail-forward: the review already posted. A throw here costs
     // the fix pass its report, never the run its status.
