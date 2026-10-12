@@ -159,6 +159,48 @@ before raising either knob.
 
 **Related tickets.** BOOP-386, BOOP-391, BOOP-216.
 
+### Auto-fix rollout (BOOP-392)
+
+**Permission prerequisite.** The tenant App must carry `Contents:
+read & write` ([deployment.md](./deployment.md) — console:
+Permissions → Contents). Until a tenant's App flips, the fix push
+403s and the runner posts the permission skip comment — the review
+never fails, so the permission change is not a deploy dependency.
+Write expands what a prompt injection can do from read-the-repo to
+push-to-the-branch; the mitigations are structural (BOOP-387's
+bounds, one commit, BOOP-388's read-only git for the fixer, no
+force-push) and the commit itself is the audit record.
+
+**Rollout dial.** One flag row per tenant:
+`PUT /api/admin/settings/flags/<tenant>/auto_fix` with
+`{enabled: true, rollout_pct: 10}` — the upsert creates the row
+(BOOP-287e's page then toggles it; it has no create form). Start at
+10%, watch the numbers, widen deliberately. No tenant-wide
+default-on.
+
+**Prerequisite:** BOOP-317 (fix-credit) lands before the dogfood —
+without it the re-review's prior-findings classification over-reports
+"still open" for exactly the findings Boop itself just fixed, and
+the numbers mislead.
+
+**Dogfood numbers to record** (one real PR, end to end): duration,
+LLM cost (the `autofix` lens row), skip-path hits (race / bounds /
+permission), and the lease-queueing effect on a second PR in the
+same repo. Fill in here as measured; the table starts empty on
+purpose.
+
+| Date | PR | Duration | Cost | Skip paths | Notes |
+|---|---|---|---|---|---|
+| — | — | — | — | — | not yet dogfooded |
+
+**Rejected alternatives** (recorded so the next revisit starts from
+evidence; full rationale in the ticket): a dedicated sandbox pod +
+tainted node pool; per-repo image builds; an off-cluster devpod;
+and a tenant-declared verification command. The declared command is
+the natural fallback if the denylist posture proves insufficient.
+
+**Related tickets.** BOOP-392, BOOP-387, BOOP-388, BOOP-317.
+
 ### Receiver cannot find tenant PVC + Lease (BOOP-216)
 
 **Background.** The receiver's `resolveTenantPVCLease`

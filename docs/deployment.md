@@ -517,7 +517,14 @@ configuration per App:
   - `Pull requests`: read & write (post comments, post review
     comments, react).
   - `Issues`: read & write (the status thread is an issue comment).
-  - `Contents`: read (clone).
+  - `Contents`: read & write (BOOP-392: clone + the auto-fix fix
+    commit's push; read-only before that wave). Write expands what a
+    prompt injection can do from read-the-repo to push-to-the-branch;
+    the mitigations are structural (BOOP-387's bounds, one commit,
+    BOOP-388's read-only git for the fixer agent, no force-push) and
+    the commit itself is the audit record. The push path fails soft
+    (a 403 becomes a skip comment, never a failed review), so a
+    tenant whose App still reads only is unaffected.
   - `Metadata`: read (default).
   - Organization `Members`: **read & write is not needed — read
     only**. Required by the BOOP-337 admin admission check
