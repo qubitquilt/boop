@@ -182,7 +182,7 @@ Do not hand-edit `types.gen.ts`, `types.gen.go`,
 
 | Change | Minimum validation |
 |---|---|
-| Go receiver or CLI source | `make -C apps/receiver test` (or `apps/cli`). `make vet` before pushing. |
+| Go receiver or CLI source | Targeted `go test -run` on the package touched while iterating — the receiver suite is ~10 min wall clock, so don't run it repeatedly (see [apps/receiver/README.md](../../apps/receiver/README.md) "Test"). Full `make -C apps/receiver test` (or `apps/cli`) before pushing. `make vet` is cheap; run it with the targeted tests. |
 | Runner TypeScript | `pnpm --filter boop-runner test`. A new pipeline step needs a test beside the module, not only in `src/index.test.ts`. |
 | Next.js app | `pnpm --filter @boop/web-<app> lint`, plus that package's own `typecheck` and `test` where they exist. `web-tenant` and `web-site` have `typecheck`; **`web-admin` does not**, and `next build` is what typechecks it. Check the package before assuming. |
 | `packages/ui` or `packages/api-client` | Workspace-wide `pnpm typecheck` + `pnpm lint`, plus the affected app builds. |
@@ -196,7 +196,8 @@ Do not hand-edit `types.gen.ts`, `types.gen.go`,
 | Docs-only or isolated config | Narrow link and schema validation. Run no suite. |
 | Third-party console (GitHub App, OAuth) | Record the value in `docs/secrets.md` or `docs/operations.md`; it is not recoverable from the repo. |
 
-Use a generous timeout for the broad ones. Report exactly what ran and
+Use a generous timeout for the broad ones — the receiver's full
+suite alone is ~10 minutes. Report exactly what ran and
 what did not — a green report you did not earn is worse than a narrow
 one you can defend.
 

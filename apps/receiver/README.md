@@ -19,6 +19,40 @@ make build
 make test
 ```
 
+`make test` runs the full suite — about **10 minutes** wall clock
+(store ~4 min, webhook ~4–5 min, auth ~1.5 min, everything else
+seconds). The cost is structural: every store-backed test opens
+its own per-test Postgres schema and re-runs the whole migration
+chain (v1..`currentSchemaVersion`), so the suite gets slower with
+every landed migration and is the slowest check in the repo. It
+requires a Postgres at `BOOP_TEST_DATABASE_URL` — tests fail fast
+without it (CI provides a `postgres:16-alpine` service container;
+locally a disposable container on a non-dev port works):
+
+```
+docker run -d --name boop-testdb -e POSTGRES_USER=boop \
+  -e POSTGRES_PASSWORD=boop -e POSTGRES_DB=boop -p 5433:5432 \
+  postgres:16-alpine
+export BOOP_TEST_DATABASE_URL='postgres://boop:boop@localhost:5433/boop?sslmode=disable'
+```
+
+Do not reach for the full suite while iterating — run targeted
+first:
+
+```
+go test ./internal/store/ -run 'TestBOOP372' -count=1   # one ticket's tests: seconds
+go test ./internal/store/ ./internal/webhook/ -count=1  # the packages touched: minutes
+```
+
+- Iterate on a narrow `-run` pattern in the package under change;
+  a single test class runs in seconds. `go vet ./...` is cheap —
+  run it alongside.
+- Before pushing: the full suite of every package your change
+  touches.
+- Whole `make test` when the change crosses packages — a
+  migration touches every store-backed test, and webhook handler
+  changes exercise the store through their fixtures.
+
 ## Container
 
 ```

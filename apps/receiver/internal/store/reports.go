@@ -12,7 +12,7 @@ package store
 //   by-skill  — "which lenses were the noisiest / most
 //               expensive?" (lens_telemetry's lens column)
 //   by-user  — "who triggered the most reviews this
-//               window?" (tracked_prs.triggered_by_user_id
+//               window?" (prs.triggered_by_user_id
 //               + a join on runs to count distinct jobs)
 //   by-repo  — "which repos are the busiest?" (runs.owner
 //               + runs.repo, joined on telemetry for cost)
@@ -58,7 +58,7 @@ type TenantReportBySkill struct {
 }
 
 // TenantReportByUser counts runs the tenant's members
-// triggered. Joins tracked_prs (for triggered_by_user_id)
+// triggered. Joins prs (for triggered_by_user_id)
 // with runs on (tenant_id, owner, repo, pr_number) —
 // every triggered review of a PR is counted toward the
 // user who triggered it.
@@ -192,7 +192,7 @@ func (s *Store) TenantReportBySkillSeries(ctx context.Context, tenantID string, 
 }
 
 // TenantReportByUserSeries returns the per-bucket
-// per-triggering-user time series. Joins tracked_prs on
+// per-triggering-user time series. Joins prs on
 // runs on (tenant_id, owner, repo, pr_number). A user
 // with no runs in the window does not appear; the
 // dashboard's "0 users" cell is a derived count from
@@ -215,7 +215,7 @@ func (s *Store) TenantReportByUserSeries(ctx context.Context, tenantID string, f
 			COALESCE(tp.triggered_by_login, ''),
 			COUNT(DISTINCT r.id) AS runs
 		FROM runs r
-		JOIN tracked_prs tp
+		JOIN prs tp
 		  ON tp.tenant_id = r.tenant_id
 		 AND tp.owner = r.owner
 		 AND tp.repo = r.repo

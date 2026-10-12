@@ -19,9 +19,10 @@ type Client struct {
 	m              *Manager
 	installationID int64
 
-	mu      sync.Mutex
-	cached  *github.Client
-	expires time.Time
+	mu          sync.Mutex
+	cached      *github.Client
+	cachedToken string
+	expires     time.Time
 }
 
 const githubCallTimeout = 5 * time.Second
@@ -48,37 +49,25 @@ func (c *Client) newAPIClient(token string) *github.Client {
 // installationClient returns a GitHub client authenticated as this
 // installation, reusing a cached one if its token is still valid.
 func (c *Client) installationClient(ctx context.Context) (*github.Client, error) {
-	c.mu.Lock()
-	if c.cached != nil && time.Until(c.expires) > tokenTTLRefresh {
-		defer c.mu.Unlock()
-		return c.cached, nil
-	}
-	c.mu.Unlock()
-
-	jwtStr, err := c.m.appJWT(time.Now())
+	token, err := c.installationToken(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("mint app JWT: %w", err)
+		return nil, err
 	}
-	app := c.newAPIClient(jwtStr)
-	tok, _, err := app.Apps.CreateInstallationToken(ctx, c.installationID, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create installation token: %w", err)
-	}
-	inst := c.newAPIClient(tok.GetToken())
-
-	c.mu.Lock()
-	c.cached = inst
-	c.expires = tok.GetExpiresAt().Time
-	c.mu.Unlock()
-
-	return inst, nil
+	return c.newAPIClient(token), nil
 }
 
 // PullRequest fetches a pull request by owner/repo/number and returns
 // the head SHA + base ref used to build a Job. State/Merged feed the
-// tracked_prs fill-in's state mapping (2026-09-17 review: the
+// prs fill-in's state mapping (2026-09-17 review: the
 // fill-ins hardcoded open, which landed a stale row for a review of
 // a merged PR).
+//
+// BOOP-373 widens the struct with the facts a PR detail header
+// renders, all from the same single REST call the fill-ins already
+// made — a header that costs five round trips is a header we do
+// not render. The count fields (additions, commits, ...) are
+// populated only by the single-PR GET, which is the only call this
+// client makes.
 type PullRequest struct {
 	Number  int
 	HeadSHA string
@@ -86,6 +75,24 @@ type PullRequest struct {
 	Title   string
 	State   string // "open" | "closed" from the REST payload
 	Merged  bool
+
+	AuthorLogin       string
+	AuthorUserID      int64
+	AuthorAssociation string // "OWNER" | "MEMBER" | "CONTRIBUTOR" | "NONE" | ...
+	Body              string
+	Draft             bool
+	Mergeable         *bool  // tri-state: nil when GitHub has not computed it yet
+	MergeableState    string // "clean" | "dirty" | "unknown" | ...
+	Additions         int
+	Deletions         int
+	ChangedFiles      int
+	Commits           int
+	ReviewComments    int
+	Labels            []string
+	RequestedReviewers []string
+	MergedAt          *time.Time
+	ClosedAt          *time.Time
+	UpdatedAt         *time.Time
 }
 
 // FetchPullRequest retrieves the PR's current head SHA and base ref.
@@ -103,14 +110,46 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 	if pr.Head == nil || pr.Head.SHA == nil || pr.Base == nil || pr.Base.Ref == nil {
 		return nil, fmt.Errorf("pull request missing head/base fields")
 	}
-	return &PullRequest{
+	out := &PullRequest{
 		Number:  pr.GetNumber(),
 		HeadSHA: pr.GetHead().GetSHA(),
 		BaseRef: pr.GetBase().GetRef(),
 		Title:   pr.GetTitle(),
 		State:   pr.GetState(),
 		Merged:  pr.GetMerged(),
-	}, nil
+
+		AuthorLogin:       pr.GetUser().GetLogin(),
+		AuthorUserID:      pr.GetUser().GetID(),
+		AuthorAssociation: pr.GetAuthorAssociation(),
+		Body:              pr.GetBody(),
+		Draft:             pr.GetDraft(),
+		Mergeable:         pr.Mergeable,
+		MergeableState:    pr.GetMergeableState(),
+		Additions:         pr.GetAdditions(),
+		Deletions:         pr.GetDeletions(),
+		ChangedFiles:      pr.GetChangedFiles(),
+		Commits:           pr.GetCommits(),
+		ReviewComments:    pr.GetReviewComments(),
+	}
+	for _, l := range pr.Labels {
+		out.Labels = append(out.Labels, l.GetName())
+	}
+	for _, u := range pr.RequestedReviewers {
+		out.RequestedReviewers = append(out.RequestedReviewers, u.GetLogin())
+	}
+	if v := pr.MergedAt; v != nil {
+		t := v.Time
+		out.MergedAt = &t
+	}
+	if v := pr.ClosedAt; v != nil {
+		t := v.Time
+		out.ClosedAt = &t
+	}
+	if v := pr.UpdatedAt; v != nil {
+		t := v.Time
+		out.UpdatedAt = &t
+	}
+	return out, nil
 }
 
 // GitHubUser is the slice of a GitHub user profile the

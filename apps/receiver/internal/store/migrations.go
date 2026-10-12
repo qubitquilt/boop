@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 27
+const currentSchemaVersion = 30
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -819,6 +819,104 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 27: %w", err)
 		}
 		v = 27
+	}
+	// v28 (BOOP-370) promotes `tracked_prs` to `prs` and widens
+	// it. The table was already keyed by PR, already survived
+	// PruneRuns (which deletes only from `runs`), and was
+	// referenced by nothing outside the receiver, so promoting
+	// the existing table is narrower than adding a second one
+	// beside it.
+	//
+	// The rename is catalog-only in Postgres: no table rewrite,
+	// no lock beyond the catalog, every row preserved. It is
+	// still a rename rather than a new table because the
+	// alternative duplicates an entity that already works.
+	//
+	//   body / draft / mergeable / mergeable_state /
+	//   additions / deletions / changed_files / commits /
+	//   review_comments / labels / requested_reviewers /
+	//   author_association — the GitHub facts a PR detail
+	//       header reads, which `tracked_prs` did not carry.
+	//   merged_at / closed_at — the lifecycle timestamps
+	//       `state` alone cannot order.
+	//   github_updated_at — the upstream `updated_at`, so the
+	//       tenant can tell "stale row" from "unchanged PR".
+	//   first_reviewed_at — when Boop first reviewed the PR,
+	//       stamped by the review pipeline (BOOP-374/375),
+	//       which is why it is not derived from `runs` here.
+	//
+	// Every new column is nullable with no default: they are
+	// populated by a GitHub fetch (BOOP-373), so NULL means
+	// "not fetched yet" and a default would claim a value
+	// nobody observed.
+	if v < 28 {
+		if err := applyBlock(ctx, db, 28, "migrateV28", migrateV28); err != nil {
+			return fmt.Errorf("migration 28: %w", err)
+		}
+		v = 28
+	}
+	// v29 (BOOP-371) creates the two PR-scoped tables that are
+	// NOT cascaded from `runs`: pr_findings and pr_summaries.
+	// `findings` is per-run with ON DELETE CASCADE, so the whole
+	// history of a long-lived PR evaporates at the 365-day
+	// sweep; these two tables carry the PR's finding lifecycle
+	// and its run summaries past that sweep instead.
+	//
+	//   pr_findings — one row per (PR, fingerprint). The
+	//       fingerprint is the candidate match key; BOOP-374's
+	//       classifier verdict is what moves `state`. Columns:
+	//       the finding facts as last reported, the state
+	//       machine (open | resolved | not-verifiable), the
+	//       first/last-seen and resolution anchors (run ids,
+	//       deliberately NOT FKs — retention prunes runs, and
+	//       an FK would turn that into a write failure, the
+	//       same reason prior_findings.finding_id has none),
+	//       and the GitHub thread-resolution bookkeeping
+	//       consumed by BOOP-376.
+	//   pr_summaries — one row per run that produced a
+	//       structured summary, PK run_id. Content columns are
+	//       the artifact's parsed shape; s3_key points at the
+	//       full artifact. run_id is deliberately not a FK for
+	//       the same retention reason.
+	//
+	// Both composite-FK to `prs` with ON DELETE CASCADE: a PR
+	// row only disappears when its tenant is offboarded, and
+	// offboarding must take the PR-scoped rows with it rather
+	// than be blocked by them.
+	if v < 29 {
+		if err := applyBlock(ctx, db, 29, "migrateV29", migrateV29); err != nil {
+			return fmt.Errorf("migration 29: %w", err)
+		}
+		v = 29
+	}
+	// v30 (BOOP-372) links runs to prs: the composite FK over
+	// the four key columns runs already carries, plus the index
+	// the EnsurePR lookup and the PR's run history read.
+	//
+	// The FK is added NOT VALID and never validated. A
+	// composite FK defaults to MATCH SIMPLE: if any referencing
+	// column is NULL the constraint is satisfied without
+	// checking, and runs.tenant_id is NULL for the legacy
+	// single-tenant tail — so VALIDATE would pass on exactly
+	// the rows it cannot check while holding a long migration
+	// transaction. Unvalidated still enforces every new insert
+	// and update, which is the entire requirement; the legacy
+	// tail is covered by RepairMissingPRs in the retention tick
+	// (BOOP-371), not by validation.
+	//
+	// No ON DELETE clause (NO ACTION, the default): a prs row
+	// referenced by a live run must not be deletable, and the
+	// one path that deletes prs rows — tenant offboarding,
+	// which cascades both runs and prs from tenants — was
+	// verified empirically to process the whole cascade tree
+	// before the NO ACTION checks fire, in both FK creation
+	// orders. CASCADE here would be wrong: PruneRuns deletes
+	// only runs, and a prs row must survive every prune.
+	if v < 30 {
+		if err := applyBlock(ctx, db, 30, "migrateV30", migrateV30); err != nil {
+			return fmt.Errorf("migration 30: %w", err)
+		}
+		v = 30
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -1933,7 +2031,7 @@ func migrateV23(ctx context.Context, tx *sql.Tx) error {
 // drops an unknown string rather than coercing it, and the DB is the last
 // line of defence against a bad value reaching the rollup.
 //
-// The CHECK permits NULL and '' so a runner predating the field writes
+// The CHECK permits NULL and ” so a runner predating the field writes
 // nothing rather than a placeholder.
 func migrateV24(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v24")
@@ -2061,4 +2159,254 @@ func migrateV27(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retro_themes_count ON retro_themes(occurrences DESC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retro_themes_subsystem ON retro_themes(subsystem, occurrences DESC)`)
 	return m.migrationError()
+}
+
+// migrateV28 (BOOP-370) renames tracked_prs to prs and adds
+// the GitHub width the PR detail view needs. See the v28
+// block in applyMigrations for the column rationale.
+//
+// The rename is not guarded by IF NOT EXISTS because Postgres
+// has no such clause for it: `ALTER TABLE ... RENAME TO` on an
+// absent table is an error, so the guard is a catalog check
+// (hasTable). The block is transactional and applyBlock records
+// the version only on commit, so a rename that fails half-way
+// leaves nothing half-renamed and the next Open retries.
+func migrateV28(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v28")
+
+	oldExists, err := hasTable(ctx, tx, "tracked_prs")
+	if err != nil {
+		return fmt.Errorf("migration v28: check tracked_prs: %w", err)
+	}
+	if oldExists {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE tracked_prs RENAME TO prs`); err != nil {
+			return fmt.Errorf("migration v28: rename tracked_prs to prs: %w", err)
+		}
+	}
+	// The two BOOP-272/274 indexes keep their old names through a
+	// table rename in Postgres, which would leave the schema
+	// describing a table that does not exist. Both renames are
+	// conditional for the same reason as the table's: a fresh
+	// database reaches v28 with the indexes already created, and
+	// a database that crashed mid-block retries.
+	for _, idx := range []struct{ old, new string }{
+		{"idx_tracked_prs_tenant_seen", "idx_prs_tenant_seen"},
+		{"idx_tracked_prs_tenant_triggered", "idx_prs_tenant_triggered"},
+	} {
+		if err := renameIndex(ctx, tx, idx.old, idx.new); err != nil {
+			return fmt.Errorf("migration v28: %w", err)
+		}
+	}
+
+	// GitHub PR facts the detail header reads. All nullable with
+	// no default: BOOP-373 populates them from a fetch, and a
+	// default would assert a value nobody observed.
+	m.addColumn("prs", "body", "TEXT")
+	m.addColumn("prs", "draft", "BOOLEAN")
+	m.addColumn("prs", "mergeable", "TEXT")
+	m.addColumn("prs", "mergeable_state", "TEXT")
+	m.addColumn("prs", "additions", "INTEGER")
+	m.addColumn("prs", "deletions", "INTEGER")
+	m.addColumn("prs", "changed_files", "INTEGER")
+	m.addColumn("prs", "commits", "INTEGER")
+	m.addColumn("prs", "review_comments", "INTEGER")
+	m.addColumn("prs", "labels", "JSONB")
+	m.addColumn("prs", "requested_reviewers", "JSONB")
+	m.addColumn("prs", "author_association", "TEXT")
+	m.addColumn("prs", "merged_at", "TIMESTAMPTZ")
+	m.addColumn("prs", "closed_at", "TIMESTAMPTZ")
+	m.addColumn("prs", "github_updated_at", "TIMESTAMPTZ")
+	m.addColumn("prs", "first_reviewed_at", "TIMESTAMPTZ")
+	return m.migrationError()
+}
+
+// migrateV29 (BOOP-371) creates pr_findings + pr_summaries,
+// the PR-scoped tables that outlive run retention. See the v29
+// block in applyMigrations for the column rationale.
+//
+// pr_findings carries NO FK on any *_run_id column: retention
+// prunes runs, and an FK would turn a routine prune into a
+// write failure — the same reason prior_findings.finding_id
+// has none. The run anchors are provenance, not integrity.
+func migrateV29(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v29")
+	m.createTable(`CREATE TABLE IF NOT EXISTS pr_findings (
+			tenant_id            TEXT NOT NULL,
+			owner                TEXT NOT NULL,
+			repo                 TEXT NOT NULL,
+			pr_number            BIGINT NOT NULL,
+			fingerprint          TEXT NOT NULL,
+			lens                 TEXT NOT NULL DEFAULT '',
+			severity             TEXT NOT NULL DEFAULT 'info',
+			path                 TEXT,
+			line                 BIGINT,
+			headline             TEXT NOT NULL DEFAULT '',
+			rationale            TEXT NOT NULL DEFAULT '',
+			state                TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'resolved', 'not-verifiable')),
+			first_seen_run_id    TEXT,
+			first_seen_at        TIMESTAMPTZ,
+			last_seen_run_id     TEXT,
+			last_seen_at         TIMESTAMPTZ,
+			resolved_run_id      TEXT,
+			resolved_at          TIMESTAMPTZ,
+			github_thread_node_id TEXT,
+			github_resolved_at   TIMESTAMPTZ,
+			resolve_attempts     BIGINT NOT NULL DEFAULT 0,
+			posted_comment_id    BIGINT,
+			PRIMARY KEY (tenant_id, owner, repo, pr_number, fingerprint),
+			FOREIGN KEY (tenant_id, owner, repo, pr_number) REFERENCES prs (tenant_id, owner, repo, pr_number) ON DELETE CASCADE
+		)`)
+	// The detail view reads a PR's findings by state; the
+	// partial index keeps the open set (the one the re-review
+	// flow and the thread resolver walk) on its own B-tree.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_state ON pr_findings(tenant_id, owner, repo, pr_number, state)`)
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_findings_open ON pr_findings(tenant_id, owner, repo, pr_number) WHERE state = 'open'`)
+	m.createTable(`CREATE TABLE IF NOT EXISTS pr_summaries (
+			run_id                 TEXT PRIMARY KEY,
+			tenant_id              TEXT NOT NULL,
+			owner                  TEXT NOT NULL,
+			repo                   TEXT NOT NULL,
+			pr_number              BIGINT NOT NULL,
+			head_sha               TEXT,
+			verdict                TEXT,
+			classification         TEXT,
+			narrative              TEXT,
+			lenses                 JSONB,
+			findings_by_severity   JSONB,
+			files_touched          JSONB,
+			coverage_gaps          JSONB,
+			failed_experts         JSONB,
+			s3_key                 TEXT,
+			created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+			FOREIGN KEY (tenant_id, owner, repo, pr_number) REFERENCES prs (tenant_id, owner, repo, pr_number) ON DELETE CASCADE
+		)`)
+	// LatestPRSummary is a newest-per-PR read.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_pr_summaries_pr ON pr_summaries(tenant_id, owner, repo, pr_number, created_at DESC)`)
+	return m.migrationError()
+}
+
+// migrateV30 (BOOP-372) links runs to prs. See the v30 block
+// in applyMigrations for the NOT VALID / never-validate /
+// NO ACTION reasoning.
+//
+// The ADD CONSTRAINT is guarded by a catalog check rather than
+// being unconditional: the version-rewind tests re-run later
+// migrations against a schema that already has the constraint,
+// and the framework's contract is that every block is
+// idempotent on re-run.
+func migrateV30(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v30")
+	// The PR's run history read and the EnsurePR existence
+	// probe share one index: per-PR, newest-first.
+	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_runs_pr ON runs(tenant_id, owner, repo, pr_number, started_at DESC)`)
+	has, err := hasConstraint(ctx, tx, "runs", "runs_pr_fkey")
+	if err != nil {
+		return fmt.Errorf("migration v30: check runs_pr_fkey: %w", err)
+	}
+	// NOT VALID: no validation scan, enforcement begins with
+	// the next write. ensurePR (called inside UpsertRun and
+	// CreateRerun's transactions) is what keeps new writes
+	// satisfiable, and RepairMissingPRs covers the rows the
+	// constraint deliberately does not check.
+	if !has {
+		if _, err := tx.ExecContext(ctx, `
+		ALTER TABLE runs ADD CONSTRAINT runs_pr_fkey FOREIGN KEY
+			(tenant_id, owner, repo, pr_number)
+			REFERENCES prs (tenant_id, owner, repo, pr_number)
+			NOT VALID
+	`); err != nil {
+			return fmt.Errorf("migration v30: add runs_pr_fkey: %w", err)
+		}
+	}
+	return m.migrationError()
+}
+
+// hasConstraint reports whether the given constraint exists on
+// the given table in the current schema — the catalog guard
+// that makes an ADD CONSTRAINT idempotent, the sibling of
+// hasColumn / hasTable.
+func hasConstraint(ctx context.Context, db execer, table, constraint string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT COUNT(*) FROM information_schema.table_constraints
+		 WHERE table_schema = current_schema()
+		   AND table_name  = $1
+		   AND constraint_name = $2`, table, constraint)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return false, rows.Err()
+	}
+	var n int
+	if err := rows.Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, rows.Err()
+}
+
+// hasTable reports whether the given table exists in the
+// current schema. Postgres has no portable RENAME IF EXISTS,
+// so the guard is a catalog check, the sibling of hasColumn.
+func hasTable(ctx context.Context, db execer, table string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT COUNT(*) FROM information_schema.tables
+		 WHERE table_schema = current_schema()
+		   AND table_name  = $1`, table)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return false, rows.Err()
+	}
+	var n int
+	if err := rows.Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, rows.Err()
+}
+
+// renameIndex renames an index when it is still under its old
+// name, matching the table rename's idempotency contract. A
+// no-op when the index is already renamed or never existed (the
+// v14/v15 blocks are IF NOT EXISTS, so both are possible on a
+// database that was partially upgraded).
+func renameIndex(ctx context.Context, db execer, oldName, newName string) error {
+	has, err := indexExists(ctx, db, oldName)
+	if err != nil {
+		return fmt.Errorf("check index %s: %w", oldName, err)
+	}
+	if !has {
+		return nil
+	}
+	// Both names cannot be the target: a leftover index under
+	// the new name is left alone rather than dropped, so this
+	// never destroys a definition.
+	if has, err := indexExists(ctx, db, newName); err != nil {
+		return fmt.Errorf("check index %s: %w", newName, err)
+	} else if has {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, fmt.Sprintf(`ALTER INDEX %s RENAME TO %s`, oldName, newName)); err != nil {
+		return fmt.Errorf("rename index %s to %s: %w", oldName, newName, err)
+	}
+	return nil
+}
+
+// indexExists reports whether the given index exists in the
+// current schema.
+func indexExists(ctx context.Context, db execer, name string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT COUNT(*) FROM pg_indexes
+		 WHERE schemaname = current_schema() AND indexname = $1`, name)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return false, rows.Err()
+	}
+	var n int
+	if err := rows.Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, rows.Err()
 }

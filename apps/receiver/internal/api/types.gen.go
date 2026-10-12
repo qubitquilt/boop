@@ -36,20 +36,12 @@ const (
 
 // Defines values for ArtifactKind.
 const (
-	ArtifactKindDiff           ArtifactKind = "diff"
-	ArtifactKindPrompt         ArtifactKind = "prompt"
-	ArtifactKindResponse       ArtifactKind = "response"
-	ArtifactKindTelemetry      ArtifactKind = "telemetry"
-	ArtifactKindToolInvocation ArtifactKind = "tool_invocation"
-)
-
-// Defines values for ArtifactMetaKind.
-const (
-	ArtifactMetaKindDiff           ArtifactMetaKind = "diff"
-	ArtifactMetaKindPrompt         ArtifactMetaKind = "prompt"
-	ArtifactMetaKindResponse       ArtifactMetaKind = "response"
-	ArtifactMetaKindTelemetry      ArtifactMetaKind = "telemetry"
-	ArtifactMetaKindToolInvocation ArtifactMetaKind = "tool_invocation"
+	Diff           ArtifactKind = "diff"
+	Prompt         ArtifactKind = "prompt"
+	Response       ArtifactKind = "response"
+	Summary        ArtifactKind = "summary"
+	Telemetry      ArtifactKind = "telemetry"
+	ToolInvocation ArtifactKind = "tool_invocation"
 )
 
 // Defines values for AuditTargetType.
@@ -171,9 +163,23 @@ const (
 
 // Defines values for TenantPRState.
 const (
-	Closed TenantPRState = "closed"
-	Merged TenantPRState = "merged"
-	Open   TenantPRState = "open"
+	TenantPRStateClosed TenantPRState = "closed"
+	TenantPRStateMerged TenantPRState = "merged"
+	TenantPRStateOpen   TenantPRState = "open"
+)
+
+// Defines values for TenantPRDetailPRState.
+const (
+	TenantPRDetailPRStateClosed TenantPRDetailPRState = "closed"
+	TenantPRDetailPRStateMerged TenantPRDetailPRState = "merged"
+	TenantPRDetailPRStateOpen   TenantPRDetailPRState = "open"
+)
+
+// Defines values for TenantPRFindingState.
+const (
+	NotVerifiable TenantPRFindingState = "not-verifiable"
+	Open          TenantPRFindingState = "open"
+	Resolved      TenantPRFindingState = "resolved"
 )
 
 // Defines values for TenantRepoOnboardingState.
@@ -484,18 +490,15 @@ type ArtifactKind string
 
 // ArtifactMeta defines model for ArtifactMeta.
 type ArtifactMeta struct {
-	CreatedAt time.Time        `json:"created_at"`
-	Id        int              `json:"id"`
-	Kind      ArtifactMetaKind `json:"kind"`
-	RunId     string           `json:"run_id"`
-	S3Key     string           `json:"s3_key"`
-	Sha256    string           `json:"sha256"`
-	SizeBytes int              `json:"size_bytes"`
-	Uploaded  bool             `json:"uploaded"`
+	CreatedAt time.Time    `json:"created_at"`
+	Id        int          `json:"id"`
+	Kind      ArtifactKind `json:"kind"`
+	RunId     string       `json:"run_id"`
+	S3Key     string       `json:"s3_key"`
+	Sha256    string       `json:"sha256"`
+	SizeBytes int          `json:"size_bytes"`
+	Uploaded  bool         `json:"uploaded"`
 }
-
-// ArtifactMetaKind defines model for ArtifactMeta.Kind.
-type ArtifactMetaKind string
 
 // AuditTargetType The action namespace — the action's first dotted segment.
 type AuditTargetType string
@@ -673,7 +676,9 @@ type ModelTestResponse struct {
 
 // OnDemandReviewResponse defines model for OnDemandReviewResponse.
 type OnDemandReviewResponse struct {
-	RunId  *string `json:"run_id,omitempty"`
+	RunId *string `json:"run_id,omitempty"`
+
+	// Status queued (first review accepted), rerun (BOOP-377: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429.
 	Status *string `json:"status,omitempty"`
 }
 
@@ -695,6 +700,27 @@ type OnboardTenantRepoResponse struct {
 
 // OnboardTenantRepoResponseOnboardingState defines model for OnboardTenantRepoResponse.OnboardingState.
 type OnboardTenantRepoResponseOnboardingState string
+
+// PRFindingsRollup defines model for PRFindingsRollup.
+type PRFindingsRollup struct {
+	BySeverity map[string]int `json:"by_severity"`
+
+	// ByState Counts keyed by pr_findings.state (open / resolved / not-verifiable).
+	ByState map[string]int `json:"by_state"`
+}
+
+// PRTelemetryRollup defines model for PRTelemetryRollup.
+type PRTelemetryRollup struct {
+	CostUsd        float32    `json:"cost_usd"`
+	FirstStartedAt *time.Time `json:"first_started_at,omitempty"`
+	InputTokens    int        `json:"input_tokens"`
+	LastEndedAt    *time.Time `json:"last_ended_at,omitempty"`
+	OutputTokens   int        `json:"output_tokens"`
+	RunCount       int        `json:"run_count"`
+	SuccessCount   int        `json:"success_count"`
+	TotalTokens    int        `json:"total_tokens"`
+	WallClockMs    int        `json:"wall_clock_ms"`
+}
 
 // PRsResponse defines model for PRsResponse.
 type PRsResponse struct {
@@ -1040,6 +1066,92 @@ type TenantPR struct {
 
 // TenantPRState defines model for TenantPR.State.
 type TenantPRState string
+
+// TenantPRDetailPR The detail header's projection of one prs row (BOOP-373):
+// the feed's fields plus the BOOP-370 GitHub facts. A fact
+// the handler could not observe is OMITTED from the object
+// rather than sent as null — an absent key means "not
+// fetched yet", present means "observed".
+type TenantPRDetailPR struct {
+	Additions          *int                  `json:"additions,omitempty"`
+	AuthorAssociation  *string               `json:"author_association,omitempty"`
+	AuthorLogin        *string               `json:"author_login,omitempty"`
+	AuthorUserId       *int                  `json:"author_user_id,omitempty"`
+	Body               *string               `json:"body,omitempty"`
+	ChangedFiles       *int                  `json:"changed_files,omitempty"`
+	ClosedAt           *time.Time            `json:"closed_at,omitempty"`
+	Commits            *int                  `json:"commits,omitempty"`
+	Deletions          *int                  `json:"deletions,omitempty"`
+	Draft              *bool                 `json:"draft,omitempty"`
+	FirstReviewedAt    *time.Time            `json:"first_reviewed_at,omitempty"`
+	GithubUpdatedAt    *time.Time            `json:"github_updated_at,omitempty"`
+	HeadSha            *string               `json:"head_sha,omitempty"`
+	Labels             *[]string             `json:"labels,omitempty"`
+	LastReviewRunId    *string               `json:"last_review_run_id,omitempty"`
+	LastSeenAt         time.Time             `json:"last_seen_at"`
+	Mergeable          *bool                 `json:"mergeable,omitempty"`
+	MergeableState     *string               `json:"mergeable_state,omitempty"`
+	MergedAt           *time.Time            `json:"merged_at,omitempty"`
+	Owner              string                `json:"owner"`
+	PrNumber           int                   `json:"pr_number"`
+	Repo               string                `json:"repo"`
+	RequestedReviewers *[]string             `json:"requested_reviewers,omitempty"`
+	ReviewComments     *int                  `json:"review_comments,omitempty"`
+	ReviewStatus       TrackedPRReviewStatus `json:"review_status"`
+	State              TenantPRDetailPRState `json:"state"`
+	Title              *string               `json:"title,omitempty"`
+	TriggeredByLogin   *string               `json:"triggered_by_login,omitempty"`
+	TriggeredByUserId  *int                  `json:"triggered_by_user_id,omitempty"`
+}
+
+// TenantPRDetailPRState defines model for TenantPRDetailPR.State.
+type TenantPRDetailPRState string
+
+// TenantPRDetailResponse defines model for TenantPRDetailResponse.
+type TenantPRDetailResponse struct {
+	// Findings The PR's pr_findings rows, open and resolved — the resolved rows carry the run that closed them. Capped at the 200 newest-seen rows: when the PR has more, findings_truncated is true and findings_rollup is the whole truth.
+	Findings       []TenantPRFinding `json:"findings"`
+	FindingsRollup PRFindingsRollup  `json:"findings_rollup"`
+
+	// FindingsTotal Every pr_findings row on the PR, truncated or not — the denominator for findings_truncated, so a consumer can render "showing 200 of N" without summing the rollup.
+	FindingsTotal int `json:"findings_total"`
+
+	// FindingsTruncated True when the PR has more pr_findings rows than the 200-row cap — keyed off findings_rollup, which counts every row.
+	FindingsTruncated bool `json:"findings_truncated"`
+
+	// GithubFresh False when the facts came from the cached row (GitHub slow or down, or no installation).
+	GithubFresh bool `json:"github_fresh"`
+
+	// Pr The detail header's projection of one prs row (BOOP-373):
+	// the feed's fields plus the BOOP-370 GitHub facts. A fact
+	// the handler could not observe is OMITTED from the object
+	// rather than sent as null — an absent key means "not
+	// fetched yet", present means "observed".
+	Pr              TenantPRDetailPR  `json:"pr"`
+	Runs            []TenantRun       `json:"runs"`
+	TelemetryRollup PRTelemetryRollup `json:"telemetry_rollup"`
+}
+
+// TenantPRFinding One pr_findings row in any state - open, resolved, not-verifiable - on the detail page's filterable table; resolved rows carry the run that closed them.
+type TenantPRFinding struct {
+	Fingerprint     string               `json:"fingerprint"`
+	FirstSeenAt     *string              `json:"first_seen_at,omitempty"`
+	FirstSeenRunId  *string              `json:"first_seen_run_id,omitempty"`
+	Headline        string               `json:"headline"`
+	LastSeenAt      *string              `json:"last_seen_at,omitempty"`
+	LastSeenRunId   *string              `json:"last_seen_run_id,omitempty"`
+	Lens            string               `json:"lens"`
+	Line            *int                 `json:"line,omitempty"`
+	Path            *string              `json:"path,omitempty"`
+	PostedCommentId *int                 `json:"posted_comment_id,omitempty"`
+	Rationale       string               `json:"rationale"`
+	ResolvedRunId   *string              `json:"resolved_run_id,omitempty"`
+	Severity        string               `json:"severity"`
+	State           TenantPRFindingState `json:"state"`
+}
+
+// TenantPRFindingState defines model for TenantPRFinding.State.
+type TenantPRFindingState string
 
 // TenantPauseAction defines model for TenantPauseAction.
 type TenantPauseAction struct {

@@ -69,6 +69,7 @@ import {
   createArtifactsRuntime,
   postRunnerArtifactsIfAny,
 } from "./lib/artifacts.ts";
+import { buildSummaryArtifact } from "./lib/summary_artifact.ts";
 import type { Ctx, Deps, FetchLike, FsLike, OctokitLike, Overrides, State } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -579,6 +580,22 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
   // with byte counts and sha256s). Best-effort: a RustFS
   // outage degrades to stderr lines + the circuit-breaker,
   // never to a failed review.
+  // BOOP-375: the structured summary artifact rides the same
+  // end-of-run path — assembled from state, uploaded as
+  // summary.json with its parsed payload inline on the index
+  // POST, so the receiver upserts pr_summaries for the next
+  // run of this PR to read back. Every step is best-effort;
+  // a failure here degrades to a log line.
+  if (deps.artifacts) {
+    try {
+      const summary = await buildSummaryArtifact(state, ctx, deps);
+      deps.artifacts.recordSummary(summary as unknown as Record<string, unknown>);
+    } catch (err) {
+      deps.errlog("summary-artifact", "build failed", {
+        err: String(err instanceof Error ? err.message : err),
+      });
+    }
+  }
   await postRunnerArtifactsIfAny(deps.artifacts);
   if (state.review && state.review.telemetry) {
     await postTelemetry(state.review.telemetry, ctx, {

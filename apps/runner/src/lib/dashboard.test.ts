@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { postStatus, postTelemetry, postStage, postLensTelemetry, startHeartbeat } from "./dashboard.ts";
+import {
+  postStatus,
+  postTelemetry,
+  postStage,
+  postLensTelemetry,
+  startHeartbeat,
+  postPriorFindings,
+} from "./dashboard.ts";
 
 // Captures the last call into a global so individual tests can
 // assert on the URL/method/body the helper would have sent.
@@ -286,4 +293,50 @@ test("startHeartbeat returns a no-op stop when dashboardUrl is unset", () => {
   // Stop is idempotent.
   stop();
   stop();
+});
+
+test("postPriorFindings echoes the pr_findings fingerprint (BOOP-374)", async () => {
+  // The fingerprint is what lets the receiver drive
+  // pr_findings.state in the same transaction as the
+  // classification row. Legacy rows without one must not carry a
+  // fingerprint key at all — the receiver treats absent as "no
+  // transition".
+  sent.length = 0;
+  await postPriorFindings(
+    [
+      {
+        id: "fp-one",
+        expert: "economy",
+        severity: "low",
+        title: "wasteful call",
+        body: "re-tested",
+        path: "a.go",
+        line: 10,
+        status: "fixed",
+        rationale: "code at a.go:10 changed between aaa and HEAD",
+        fingerprint: "fp-one",
+      },
+      {
+        id: "legacy-1",
+        expert: "economy",
+        severity: "info",
+        title: "legacy row",
+        body: "",
+        path: "b.go",
+        line: 3,
+        status: "still-open",
+        rationale: "unchanged",
+      },
+    ],
+    { total: 2, fixed: 1, stillOpen: 1, notVerifiable: 0 },
+    makeCtx(),
+    { log: () => {}, fetchImpl: makeFetchOK() },
+  );
+  assert.equal(sent.length, 1);
+  const body = JSON.parse(sent[0].init.body);
+  assert.equal(body.findings.length, 2);
+  assert.equal(body.findings[0].finding_id, "fp-one");
+  assert.equal(body.findings[0].fingerprint, "fp-one");
+  assert.equal(body.findings[0].status, "fixed");
+  assert.equal("fingerprint" in body.findings[1], false, "legacy row must not carry a fingerprint key");
 });

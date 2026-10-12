@@ -1,43 +1,87 @@
 import { serverGet } from "@/lib/server-api";
-import type { TenantArtifactsResponse, TenantRun } from "@boop/api-client/tenant";
+import type {
+  TenantArtifactsResponse,
+  TenantFinding,
+  TenantRun,
+  TenantRunTelemetry,
+} from "@boop/api-client/tenant";
 import { fmtUSD } from "@/lib/client-api";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
 /**
- * BOOP-281 D3: the summary tab. The final review lives on
- * GitHub, not in the API — this tab deep-links to the PR
- * thread and, when the narrate-stage response artifact
- * exists, renders its bytes beside the link. The GitHub
- * comment stays the canonical copy.
+ * BOOP-281 D3, reshaped by BOOP-382: the summary tab renders the
+ * BOOP-375 structured summary artifact — verdict, lenses
+ * run/failed/skipped, findings by severity, files touched,
+ * coverage gaps, failed experts — and falls back to derived data
+ * (the existing findings + telemetry responses) when the run has
+ * no summary artifact, which is the case for every run predating
+ * BOOP-375. The GitHub thread stays the canonical copy: a plain
+ * link, not the primary content.
  */
+
+type SummaryArtifact = {
+  head_sha?: string;
+  verdict?: string;
+  classification?: { type: string; confidence: string } | null;
+  narrative?: string;
+  lenses?: { run: string[]; failed: string[]; skipped: string[] };
+  findings_by_severity?: Record<string, number>;
+  files_touched?: string[];
+  coverage_gaps?: string[];
+  failed_experts?: Array<{ name: string; err: string }>;
+};
+
+function filenameOf(s3Key: string): string {
+  const i = s3Key.lastIndexOf("/");
+  return i >= 0 ? s3Key.slice(i + 1) : s3Key;
+}
 
 export async function SummaryTab({
   slug,
   runID,
   run,
   artifacts,
+  findings,
+  telemetry,
 }: {
   slug: string;
   runID: string;
   run: TenantRun;
   artifacts: TenantArtifactsResponse;
+  findings: TenantFinding[];
+  telemetry: TenantRunTelemetry | null;
 }) {
-  const narrateArtifact = artifacts.artifacts.find(
-    (a) => a.kind === "response" && a.s3_key.includes("narrate") && a.uploaded,
+  const summaryArtifact = artifacts.artifacts.find(
+    (a) => a.kind === "summary" && a.uploaded,
   );
 
-  let narrateText: string | null = null;
-  if (narrateArtifact) {
+  let summary: SummaryArtifact | null = null;
+  if (summaryArtifact) {
     try {
       const presigned = await serverGet<{ url: string }>(
-        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/artifacts/${narrateArtifact.kind}/download`,
+        `/api/tenants/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runID)}/artifacts/${summaryArtifact.id}/download`,
       );
       const res = await fetch(presigned.url, { cache: "no-store" });
-      if (res.ok) narrateText = await res.text();
+      if (res.ok) {
+        summary = (await res.json()) as SummaryArtifact;
+      }
     } catch {
-      narrateText = null;
+      summary = null; // the derived fallback answers instead
     }
   }
+
+  const severityCounts: Record<string, number> = {};
+  for (const f of findings) {
+    if (!f.posted) continue;
+    const key = f.severity || "info";
+    severityCounts[key] = (severityCounts[key] || 0) + 1;
+  }
+  const lensesRun = (telemetry?.lenses || [])
+    .filter((l) => !l.lens.startsWith("decisions:"))
+    .map((l) => l.lens);
+  const filesTouched = Array.from(
+    new Set(findings.filter((f) => f.path).map((f) => f.path as string)),
+  );
 
   return (
     <div
@@ -45,17 +89,22 @@ export async function SummaryTab({
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-lg)",
-        maxWidth: 860,
       }}
     >
       <Surface
         header={
           <SurfaceHeaderTitle
-            title="The review lives on GitHub"
-            subtitle="The thread is the canonical copy"
+            title="Review summary"
+            subtitle={
+              summary
+                ? "From this run's structured summary artifact"
+                : "Derived from this run's findings — no summary artifact (a pre-BOOP-375 run)"
+            }
           />
         }
       >
+        {/* The GitHub thread is the canonical copy; a plain link,
+            not the card that used to be the tab's primary content. */}
         <p
           style={{
             color: "var(--boop-fg-soft)",
@@ -64,7 +113,7 @@ export async function SummaryTab({
             margin: 0,
           }}
         >
-          BoopPr posted the review comment on{" "}
+          The full review comment lives on{" "}
           <a
             href={`https://github.com/${run.owner}/${run.repo}/pull/${run.pr_number}`}
             target="_blank"
@@ -76,15 +125,41 @@ export async function SummaryTab({
           . Reply there to give feedback, or use the Feedback tab for
           the per-finding loop.
         </p>
+
+        <dl
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))",
+            gap: "var(--boop-spacing-md)",
+            marginTop: "var(--boop-spacing-md)",
+            marginBottom: 0,
+          }}
+        >
+          <SummaryStat label="Verdict" value={summary?.verdict || "—"} />
+          <SummaryStat
+            label="Classification"
+            value={
+              summary?.classification
+                ? `${summary.classification.type} (${summary.classification.confidence})`
+                : "—"
+            }
+          />
+          <SummaryStat
+            label="Findings"
+            value={
+              Object.entries(summary?.findings_by_severity || severityCounts)
+                .map(([k, n]) => `${n} ${k}`)
+                .join(" · ") || "none"
+            }
+          />
+          <SummaryStat label="Cost" value={fmtUSD(run.cost_usd)} />
+        </dl>
       </Surface>
 
-      {narrateArtifact ? (
+      {summary?.narrative ? (
         <Surface
           header={
-            <SurfaceHeaderTitle
-              title="Narrator response"
-              subtitle="From this run's artifacts"
-            />
+            <SurfaceHeaderTitle title="Narrative" subtitle="The review output, verbatim" />
           }
         >
           <pre
@@ -102,9 +177,43 @@ export async function SummaryTab({
               border: "1px solid var(--boop-border)",
             }}
           >
-            {narrateText ??
-              "Could not fetch the narrate artifact (presigned URL fetch failed)."}
+            {summary.narrative}
           </pre>
+        </Surface>
+      ) : null}
+
+      <Surface
+        header={<SurfaceHeaderTitle title="Coverage" subtitle="What this run actually saw" />}
+      >
+        <ul style={{ margin: 0, paddingLeft: 18, color: "var(--boop-fg-soft)", fontSize: "var(--boop-font-size-sm)", lineHeight: 1.7 }}>
+          <li>
+            Lenses run:{" "}
+            {(summary?.lenses?.run || lensesRun).join(", ") || "none recorded"}
+            {(summary?.lenses?.failed || []).length > 0
+              ? ` · failed: ${(summary?.lenses?.failed || []).join(", ")}`
+              : ""}
+            {(summary?.lenses?.skipped || []).length > 0
+              ? ` · skipped: ${(summary?.lenses?.skipped || []).join(", ")}`
+              : ""}
+          </li>
+          <li>
+            Files touched:{" "}
+            {(summary?.files_touched || filesTouched).length || "0"} file
+            {(summary?.files_touched || filesTouched).length === 1 ? "" : "s"}
+          </li>
+          {(summary?.coverage_gaps || []).length > 0 ? (
+            <li>Coverage gaps: {(summary?.coverage_gaps || []).join("; ")}</li>
+          ) : null}
+          {(summary?.failed_experts || []).length > 0 ? (
+            <li>
+              Failed experts:{" "}
+              {(summary?.failed_experts || [])
+                .map((e) => `${e.name} (${e.err})`)
+                .join("; ")}
+            </li>
+          ) : null}
+        </ul>
+        {summaryArtifact ? (
           <span
             style={{
               color: "var(--boop-fg-faint)",
@@ -113,22 +222,37 @@ export async function SummaryTab({
               fontFamily: "var(--boop-font-mono, ui-monospace, monospace)",
             }}
           >
-            {narrateArtifact.sha256.slice(0, 12)} ·{" "}
-            {(narrateArtifact.size_bytes / 1024).toFixed(1)} KiB · cost{" "}
-            {fmtUSD(run.cost_usd)}
+            {filenameOf(summaryArtifact.s3_key)} ·{" "}
+            {(summaryArtifact.size_bytes / 1024).toFixed(1)} KiB
           </span>
-        </Surface>
-      ) : (
-        <p
-          style={{
-            color: "var(--boop-fg-faint)",
-            fontSize: "var(--boop-font-size-sm)",
-          }}
-        >
-          No narrate response artifact on this run — the summary
-          above is the whole review output.
-        </p>
-      )}
+        ) : null}
+      </Surface>
+    </div>
+  );
+}
+
+function SummaryStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt
+        style={{
+          color: "var(--boop-fg-muted)",
+          fontSize: "var(--boop-font-size-2xs)",
+          textTransform: "uppercase",
+          letterSpacing: "0.07em",
+        }}
+      >
+        {label}
+      </dt>
+      <dd
+        style={{
+          margin: "3px 0 0",
+          color: "var(--boop-fg)",
+          fontSize: "var(--boop-font-size-sm)",
+        }}
+      >
+        {value}
+      </dd>
     </div>
   );
 }

@@ -33,7 +33,11 @@ const states: Record<
     bg: "transparent",
     border: "var(--boop-optional-border)",
     glyph: "✓",
-    label: "Succeeded",
+    // BOOP-381: "succeeded" reads as a warning to a tenant —
+    // something might have failed. "Completed" does not. Display
+    // label only: the wire enum stays `succeeded` (types.gen and
+    // the retrospective queries read the stored value).
+    label: "Completed",
   },
   failed: {
     fg: "var(--boop-status-failed-fg)",

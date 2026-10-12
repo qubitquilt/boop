@@ -174,6 +174,13 @@ func (e Endpoints) APIClientBase() *url.URL {
 	return u
 }
 
+// GraphQLURL is the GraphQL endpoint (BOOP-376). Real GitHub
+// serves /graphql off the same API host as REST, and a local
+// stub serves the whole surface from one host — the same rule
+// every other URL on this type follows: derived from Base,
+// never inlined.
+func (e Endpoints) GraphQLURL() string { return e.apiBase() + "graphql" }
+
 // stripScheme returns a URL's host[:port] without its scheme, so
 // host comparison does not have to special-case http vs https.
 func stripScheme(raw string) string {

@@ -1,0 +1,285 @@
+package webhook
+
+// BOOP-373: GET /api/tenants/{id}/prs/{owner}/{repo}/{number} —
+// one endpoint that answers the whole PR view, so the page is one
+// fetch instead of four. The live GitHub fetch is best-effort: a
+// PR page that 502s because GitHub had a bad minute is worse than
+// one showing four-minute-old facts, so a failed fetch serves the
+// cached row with github_fresh: false and a 200.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// TenantPRDetailResponse is the body of the PR detail endpoint.
+// The `pr` block is the detail projection — the list's
+// TenantPRResponse plus the BOOP-370 fact columns the header
+// renders. Deliberately omitted: tenant_id (the path scopes it)
+// and base_sha (clone plumbing, not a header concern).
+//
+// findings carries every pr_findings row for the PR — open AND
+// resolved — so the detail view can show what closed a finding
+// and which run did it (BOOP-380); the rollup carries the counts.
+type TenantPRDetailResponse struct {
+	PR              TenantPRDetailPR          `json:"pr"`
+	GitHubFresh     bool                      `json:"github_fresh"`
+	Runs            []TenantRunResponse       `json:"runs"`
+	FindingsRollup  store.PRFindingsRollup    `json:"findings_rollup"`
+	TelemetryRollup store.PRTelemetryRollup   `json:"telemetry_rollup"`
+	Findings        []TenantPRFindingResponse `json:"findings"`
+	// BOOP-380 review F1: findings caps at the 200 newest-seen
+	// rows while FindingsRollup counts every row on the PR, so a
+	// long-lived PR can serve a shorter array than the counts
+	// imply. This flag is keyed off the rollup — true means the
+	// array is truncated and the rollup is the whole truth.
+	FindingsTruncated bool `json:"findings_truncated"`
+	// BOOP-380 review #2 O2: the denominator for the flag, so a
+	// consumer renders "showing 200 of N" without summing the
+	// rollup.
+	FindingsTotal int64 `json:"findings_total"`
+}
+
+// TenantPRDetailPR is the detail header's projection of the prs
+// row: the feed's fields plus the BOOP-370 GitHub facts. Nil
+// pointers (draft/mergeable/counts/timestamps) mean "not fetched
+// yet" — the header renders those as unknown, not as zero.
+type TenantPRDetailPR struct {
+	TenantPRResponse
+	Body               string     `json:"body,omitempty"`
+	Draft              *bool      `json:"draft,omitempty"`
+	Mergeable          *bool      `json:"mergeable,omitempty"`
+	MergeableState     string     `json:"mergeable_state,omitempty"`
+	Additions          *int       `json:"additions,omitempty"`
+	Deletions          *int       `json:"deletions,omitempty"`
+	ChangedFiles       *int       `json:"changed_files,omitempty"`
+	Commits            *int       `json:"commits,omitempty"`
+	ReviewComments     *int       `json:"review_comments,omitempty"`
+	Labels             []string   `json:"labels,omitempty"`
+	RequestedReviewers []string   `json:"requested_reviewers,omitempty"`
+	AuthorAssociation  string     `json:"author_association,omitempty"`
+	MergedAt           *time.Time `json:"merged_at,omitempty"`
+	ClosedAt           *time.Time `json:"closed_at,omitempty"`
+	GitHubUpdatedAt    *time.Time `json:"github_updated_at,omitempty"`
+	FirstReviewedAt    *time.Time `json:"first_reviewed_at,omitempty"`
+}
+
+// TenantPRFindingResponse is one pr_findings row in any state —
+// open, resolved, not-verifiable — on the detail page's
+// filterable table (the state column and findings_rollup carry
+// the lifecycle; resolved rows also carry ResolvedRunID). Lens
+// and severity are the BOOP-379 tag dimensions;
+// posted_comment_id links out to the GitHub discussion.
+type TenantPRFindingResponse struct {
+	Fingerprint     string `json:"fingerprint"`
+	Lens            string `json:"lens"`
+	Severity        string `json:"severity"`
+	Path            string `json:"path,omitempty"`
+	Line            int64  `json:"line,omitempty"`
+	Headline        string `json:"headline"`
+	Rationale       string `json:"rationale"`
+	State           string `json:"state"`
+	FirstSeenAt     string `json:"first_seen_at,omitempty"`
+	FirstSeenRunID  string `json:"first_seen_run_id,omitempty"`
+	LastSeenAt      string `json:"last_seen_at,omitempty"`
+	LastSeenRunID   string `json:"last_seen_run_id,omitempty"`
+	ResolvedRunID   string `json:"resolved_run_id,omitempty"`
+	PostedCommentID int64  `json:"posted_comment_id,omitempty"`
+}
+
+// TenantPRDetail serves GET
+// /api/tenants/{id}/prs/{owner}/{repo}/{number} (BOOP-373).
+// RBAC: tenant member — the same gate as the PRs feed, so a
+// non-member gets the middleware's 403 and a PR belonging to
+// another tenant is simply unknown (404, matching
+// assertRunInTenant's cross-tenant shape).
+//
+// The live fetch updates the BOOP-370 fact columns when GitHub
+// answers, so every page view is also the cheapest freshness
+// pass; the stamp never touches last_seen_at, so the feed's sort
+// does not move because someone opened the page.
+func (h *Handler) TenantPRDetail(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	tenantID := r.PathValue("id")
+	owner := r.PathValue("owner")
+	repo := r.PathValue("repo")
+	numberStr := r.PathValue("number")
+	if tenantID == "" || owner == "" || repo == "" || numberStr == "" {
+		http.Error(w, "missing path params", http.StatusBadRequest)
+		return
+	}
+	number, err := strconv.Atoi(numberStr)
+	if err != nil || number <= 0 {
+		http.Error(w, "invalid PR number", http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
+	defer cancel()
+
+	// The cached row is the answer's backbone; a cross-tenant
+	// probe lands here as unknown (the key includes the path
+	// tenant) and 404s before any GitHub call is spent.
+	cached, err := h.store.GetPR(ctx, tenantID, owner, repo, number)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownPR) {
+			http.Error(w, "unknown pr", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("tenant pr detail", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+
+	githubFresh := false
+	if h.ghClient != nil {
+		if tenant, terr := h.store.GetTenant(ctx, tenantID); terr == nil && tenant.GitHubAppID != nil {
+			client := h.ghClient.ClientFor(*tenant.GitHubAppID)
+			if pr, ferr := client.FetchPullRequest(ctx, owner, repo, number); ferr == nil {
+				// Stamp the fetched facts; a stamp failure is a
+				// store problem, not a freshness problem — the
+				// response still carries what GitHub just said.
+				draft := pr.Draft
+				if serr := h.store.StampPRGitHubFacts(ctx, tenantID, owner, repo, number, store.PRGitHubFacts{
+					Body:               pr.Body,
+					Draft:              &draft,
+					Mergeable:          pr.Mergeable,
+					MergeableState:     pr.MergeableState,
+					Additions:          &pr.Additions,
+					Deletions:          &pr.Deletions,
+					ChangedFiles:       &pr.ChangedFiles,
+					Commits:            &pr.Commits,
+					ReviewComments:     &pr.ReviewComments,
+					Labels:             pr.Labels,
+					RequestedReviewers: pr.RequestedReviewers,
+					AuthorAssociation:  pr.AuthorAssociation,
+					MergedAt:           pr.MergedAt,
+					ClosedAt:           pr.ClosedAt,
+					GitHubUpdatedAt:    pr.UpdatedAt,
+				}); serr != nil && !errors.Is(serr, store.ErrUnknownPR) {
+					h.logger.Warn("tenant pr detail stamp", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", serr)
+				}
+				if fresh, gerr := h.store.GetPR(ctx, tenantID, owner, repo, number); gerr == nil {
+					cached = fresh
+				}
+				githubFresh = true
+			} else {
+				// GitHub slow or down: the cached row answers, and
+				// github_fresh says so. Logged — a silent fallback
+				// hides an outage.
+				h.logger.Warn("tenant pr detail fetch", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", ferr)
+			}
+		}
+	}
+
+	runs, err := h.store.ListRunsForPR(ctx, tenantID, owner, repo, number, 200)
+	if err != nil {
+		h.logger.Warn("tenant pr detail runs", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	runsOut := make([]TenantRunResponse, 0, len(runs))
+	for _, rt := range runs {
+		runsOut = append(runsOut, newTenantRunResponse(rt))
+	}
+
+	rollup, err := h.store.PRFindingsRollup(ctx, tenantID, owner, repo, number)
+	if err != nil {
+		h.logger.Warn("tenant pr detail findings rollup", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	telemetry, err := h.store.PRTelemetryRollup(ctx, tenantID, owner, repo, number)
+	if err != nil {
+		h.logger.Warn("tenant pr detail telemetry rollup", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	findings, err := h.store.ListPRFindings(ctx, tenantID, owner, repo, number, "", 200)
+	if err != nil {
+		h.logger.Warn("tenant pr detail findings", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	findingsOut := make([]TenantPRFindingResponse, 0, len(findings))
+	for _, f := range findings {
+		findingsOut = append(findingsOut, TenantPRFindingResponse{
+			Fingerprint:     f.Fingerprint,
+			Lens:            f.Lens,
+			Severity:        f.Severity,
+			Path:            f.Path,
+			Line:            f.Line,
+			Headline:        f.Headline,
+			Rationale:       f.Rationale,
+			State:           string(f.State),
+			FirstSeenAt:     rfc3339OrNull(f.FirstSeenAt),
+			FirstSeenRunID:  f.FirstSeenRunID,
+			LastSeenAt:      rfc3339OrNull(f.LastSeenAt),
+			LastSeenRunID:   f.LastSeenRunID,
+			ResolvedRunID:   f.ResolvedRunID,
+			PostedCommentID: f.PostedCommentID,
+		})
+	}
+
+	// F1: the rollup counts every pr_findings row on the PR;
+	// the array caps at the 200 newest-seen. Keying the flag off
+	// the rollup means no second query.
+	findingsTotal := int64(0)
+	for _, n := range rollup.ByState {
+		findingsTotal += n
+	}
+	writeJSON(w, http.StatusOK, TenantPRDetailResponse{
+		PR:                newTenantPRDetailPR(cached),
+		GitHubFresh:       githubFresh,
+		Runs:              runsOut,
+		FindingsRollup:    rollup,
+		TelemetryRollup:   telemetry,
+		Findings:          findingsOut,
+		FindingsTruncated: findingsTotal > int64(len(findingsOut)),
+		FindingsTotal:     findingsTotal,
+	})
+}
+
+// newTenantPRDetailPR projects the store row onto the detail
+// header's DTO. The BOOP-370 pointer columns pass through
+// directly so nil stays "not fetched yet".
+func newTenantPRDetailPR(p store.PR) TenantPRDetailPR {
+	return TenantPRDetailPR{
+		TenantPRResponse:   newTenantPRResponse(p),
+		Body:               p.Body,
+		Draft:              p.Draft,
+		Mergeable:          p.Mergeable,
+		MergeableState:     p.MergeableState,
+		Additions:          p.Additions,
+		Deletions:          p.Deletions,
+		ChangedFiles:       p.ChangedFiles,
+		Commits:            p.Commits,
+		ReviewComments:     p.ReviewComments,
+		Labels:             p.Labels,
+		RequestedReviewers: p.RequestedReviewers,
+		AuthorAssociation:  p.AuthorAssociation,
+		MergedAt:           p.MergedAt,
+		ClosedAt:           p.ClosedAt,
+		GitHubUpdatedAt:    p.GitHubUpdatedAt,
+		FirstReviewedAt:    p.FirstReviewedAt,
+	}
+}
+
+// rfc3339OrNull renders a finding timestamp as RFC3339Nano, or ""
+// when the stamp is absent (a row written before its first-seen
+// anchor existed).
+func rfc3339OrNull(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}

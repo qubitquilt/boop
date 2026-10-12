@@ -93,19 +93,26 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 			t.Fatalf("seed run: %v", err)
 		}
 	}
-	if _, err := st.UpsertTrackedPR(ctx, store.TrackedPR{
+	if _, err := st.UpsertPR(ctx, store.PR{
 		TenantID: "acme", Owner: "acme", Repo: "boop", PRNumber: 1,
 		HeadSHA: "aaaaaaa", Title: "Add the thing",
 		State:             store.PRStateOpen,
 		AuthorLogin:       "alice",
 		AuthorUserID:      4242,
-		TriggeredByUserID: 4242,
-		TriggeredByLogin:  "alice",
 		LastSeenAt:        now.Add(-time.Hour),
 	}); err != nil {
-		t.Fatalf("seed acme tracked_pr: %v", err)
+		t.Fatalf("seed acme pr: %v", err)
 	}
-	if _, err := st.UpsertTrackedPR(ctx, store.TrackedPR{
+	// BOOP-372: the fixture's UpsertRun auto-ensures the prs row
+	// before this upsert lands, so UpsertPR hits its conflict
+	// path — and triggered_by is deliberately insert-only there
+	// (a re-seen PR must not lose its attribution). Production
+	// stamps attribution through MarkPRTriggeredBy after the
+	// run exists; the fixture follows the same mechanism.
+	if err := st.MarkPRTriggeredBy(ctx, "acme", "acme", "boop", 1, 4242, "alice"); err != nil {
+		t.Fatalf("seed acme pr triggered_by: %v", err)
+	}
+	if _, err := st.UpsertPR(ctx, store.PR{
 		TenantID: "other", Owner: "other", Repo: "repo", PRNumber: 1,
 		HeadSHA: "ccccccc", Title: "Other PR",
 		State:        store.PRStateOpen,
@@ -113,7 +120,7 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 		AuthorUserID: 888,
 		LastSeenAt:   now.Add(-2 * time.Hour),
 	}); err != nil {
-		t.Fatalf("seed other tracked_pr: %v", err)
+		t.Fatalf("seed other pr: %v", err)
 	}
 	if err := st.ReplaceFindings(ctx, "boop-acme-boop-1-aaaaaaa", []store.Finding{{
 		ID:        "finding-1",
@@ -435,8 +442,20 @@ func TestBOOP274_TenantPRs(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if len(got.PRs) != 1 {
-			t.Errorf("prs = %d, want 1; body=%s", len(got.PRs), body)
+		// Two rows since BOOP-372: the webhook-shaped PR #1 with
+		// facts, and the minimal row the runs FK's auto-ensure
+		// created for PR #2 (a review ran on it, so the PR entity
+		// exists even though no PR webhook ever carried its
+		// facts — BOOP-373's GitHub fetch fills them in).
+		if len(got.PRs) != 2 {
+			t.Errorf("prs = %d, want 2; body=%s", len(got.PRs), body)
+		}
+		for _, pr := range got.PRs {
+			if pr.PRNumber == 2 {
+				if pr.HeadSHA != "" || pr.AuthorLogin != "" || pr.Title != "" {
+					t.Errorf("auto-ensured pr 2 should carry no facts: %+v", pr)
+				}
+			}
 		}
 	})
 

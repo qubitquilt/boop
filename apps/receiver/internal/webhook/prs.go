@@ -13,33 +13,33 @@ import (
 )
 
 // TenantPRResponse is the member-facing projection of one
-// tracked_prs row — the TenantRunResponse precedent
+// prs row — the TenantRunResponse precedent
 // (2026-09-17 review): shipping the store row verbatim made
-// every future tracked_prs column a silent API change on an
+// every future prs column a silent API change on an
 // RBAC-gated surface. Deliberately omitted: tenant_id (the URL
 // path already scopes it) and base_sha (clone plumbing, not a
-// feed concern). Adding a column to store.TrackedPR now
+// feed concern). Adding a column to store.PR now
 // requires a deliberate extension here — the API shape has an
 // owner.
 type TenantPRResponse struct {
-	Owner             string                      `json:"owner"`
-	Repo              string                      `json:"repo"`
-	PRNumber          int                         `json:"pr_number"`
-	HeadSHA           string                      `json:"head_sha,omitempty"`
-	AuthorLogin       string                      `json:"author_login,omitempty"`
-	AuthorUserID      int64                       `json:"author_user_id,omitempty"`
-	Title             string                      `json:"title,omitempty"`
-	State             store.TrackedPRState        `json:"state"`
-	LastSeenAt        time.Time                   `json:"last_seen_at"`
-	LastReviewRunID   string                      `json:"last_review_run_id,omitempty"`
-	ReviewStatus      store.TrackedPRReviewStatus `json:"review_status"`
-	TriggeredByUserID int64                       `json:"triggered_by_user_id,omitempty"`
-	TriggeredByLogin  string                      `json:"triggered_by_login,omitempty"`
+	Owner             string               `json:"owner"`
+	Repo              string               `json:"repo"`
+	PRNumber          int                  `json:"pr_number"`
+	HeadSHA           string               `json:"head_sha,omitempty"`
+	AuthorLogin       string               `json:"author_login,omitempty"`
+	AuthorUserID      int64                `json:"author_user_id,omitempty"`
+	Title             string               `json:"title,omitempty"`
+	State             store.PRState        `json:"state"`
+	LastSeenAt        time.Time            `json:"last_seen_at"`
+	LastReviewRunID   string               `json:"last_review_run_id,omitempty"`
+	ReviewStatus      store.PRReviewStatus `json:"review_status"`
+	TriggeredByUserID int64                `json:"triggered_by_user_id,omitempty"`
+	TriggeredByLogin  string               `json:"triggered_by_login,omitempty"`
 }
 
 // newTenantPRResponse projects one store row onto the
 // member-facing DTO.
-func newTenantPRResponse(p store.TrackedPR) TenantPRResponse {
+func newTenantPRResponse(p store.PR) TenantPRResponse {
 	return TenantPRResponse{
 		Owner:             p.Owner,
 		Repo:              p.Repo,
@@ -58,7 +58,7 @@ func newTenantPRResponse(p store.TrackedPR) TenantPRResponse {
 }
 
 // PRsResponse is the body of GET /api/tenants/<id>/prs
-// (BOOP-274c). The handler delegates to store.ListTrackedPRs
+// (BOOP-274c). The handler delegates to store.ListPRs
 // and projects the rows onto TenantPRResponse.
 // next_cursor is the same opaque keyset token the runs list
 // returns.
@@ -80,12 +80,12 @@ func (h *Handler) TenantPRs(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	q := r.URL.Query()
-	f := store.TrackedPRFilter{
+	f := store.PRFilter{
 		Repo: q.Get("repo"),
 	}
 	if s := q.Get("status"); s != "" {
-		f.ReviewStatus = store.TrackedPRReviewStatus(s)
-		if !store.ValidTrackedPRReviewStatus(f.ReviewStatus) {
+		f.ReviewStatus = store.PRReviewStatus(s)
+		if !store.ValidPRReviewStatus(f.ReviewStatus) {
 			http.Error(w, "invalid status", http.StatusBadRequest)
 			return
 		}
@@ -134,7 +134,7 @@ func (h *Handler) TenantPRs(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	prs, next, err := h.store.ListTrackedPRs(ctx, id, f, q.Get("cursor"), limit)
+	prs, next, err := h.store.ListPRs(ctx, id, f, q.Get("cursor"), limit)
 	if err != nil {
 		h.logger.Warn("tenant prs", "tenant", id, "err", err)
 		http.Error(w, "store error", http.StatusInternalServerError)
@@ -162,7 +162,7 @@ type onDemandReviewResponse struct {
 // The handler resolves the tenant from the path id
 // (RBAC middleware above has verified membership),
 // resolves the PR's current head SHA + base ref from
-// GitHub, ensures a tracked_prs row exists for the
+// GitHub, ensures a prs row exists for the
 // "triggered_by" attribution, then submits a review
 // Job via submitJobCore directly so this endpoint can
 // render its own wire shape (the on-demand POST is
@@ -295,7 +295,7 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	headSHA := pr.HeadSHA
 	baseRef := pr.BaseRef
 
-	// Ensure the tracked_prs row exists so the
+	// Ensure the prs row exists so the
 	// "triggered_by" attribution lands. The webhook
 	// path is the canonical creator (its upsert
 	// overwrites the descriptive columns); the
@@ -307,26 +307,26 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// payload, so we set them from the GitHub fetch
 	// to keep the row consistent with what the
 	// dashboard's PR feed would show.
-	if existing, gerr := h.store.GetTrackedPR(r.Context(), tenantID, owner, repo, number); gerr != nil {
-		if !errors.Is(gerr, store.ErrUnknownTrackedPR) {
-			h.logger.Warn("on-demand tracked_pr lookup", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", gerr)
+	if existing, gerr := h.store.GetPR(r.Context(), tenantID, owner, repo, number); gerr != nil {
+		if !errors.Is(gerr, store.ErrUnknownPR) {
+			h.logger.Warn("on-demand pr lookup", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", gerr)
 		}
 		// Missing or errored: insert a fresh row from
 		// what we just fetched from GitHub. The
 		// MarkPRTriggeredBy call inside submitJobCore
 		// still stamps the attribution either way.
-		if _, uerr := h.store.UpsertTrackedPR(r.Context(), store.TrackedPR{
+		if _, uerr := h.store.UpsertPR(r.Context(), store.PR{
 			TenantID:          tenantID,
 			Owner:             owner,
 			Repo:              repo,
 			PRNumber:          number,
 			HeadSHA:           headSHA,
 			Title:             pr.Title,
-			State:             trackedPRStateFromFetched(pr.State, pr.Merged),
+			State:             prStateFromFetched(pr.State, pr.Merged),
 			TriggeredByUserID: userID,
 			TriggeredByLogin:  triggerLogin,
 		}); uerr != nil {
-			h.logger.Warn("on-demand upsert tracked_pr", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", uerr)
+			h.logger.Warn("on-demand upsert pr", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", uerr)
 		}
 	} else {
 		_ = existing // the row exists; submitJobCore's MarkPRTriggeredBy handles the attribution
@@ -345,24 +345,43 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// checkJobSlot first: a Job whose head SHA
-	// already exists in the K8s namespace is a
-	// duplicate and we 409 without touching the
-	// run row (the webhook path's
-	// UpsertRun-then-createJob order would otherwise
-	// reset ended_at / error / status=running on
-	// every on-demand POST). checkJobSlot is the
-	// non-writing sibling of claimJobSlot — it
-	// returns the slot status so this handler
-	// renders its own 409 shape.
+	// already exists in the K8s namespace is either
+	// in flight (409, one run per SHA is the
+	// invariant that keeps the rerun lineage
+	// readable) or finished. A finished Job is what
+	// BOOP-377 exists for: the tenant deliberately
+	// re-reviews the same SHA as a lineage re-run —
+	// a -r{N} Job name at CountRerunJobsForSHA + 1,
+	// parent_run_id anchored on the prior run. The
+	// webhook path's dedupe is untouched: an
+	// incoming pull_request event for a reviewed SHA
+	// still acks duplicate via claimJobSlot; this
+	// branch is the explicit user action only.
+	// checkJobSlot is the non-writing sibling of
+	// claimJobSlot — it returns the slot status so
+	// this handler renders its own shape.
 	delivery := fmt.Sprintf("on-demand-%s-%s-%s-%d-%d", tenantID, owner, repo, number, userID)
 	jobName := store.BuildJobName(owner, repo, number, headSHA)
-	switch h.checkJobSlot(r.Context(), jobName) {
-	case jobSlotActive, jobSlotSucceeded:
+	priorRunID := ""
+	isRerun := false
+	switch slot := h.checkJobSlot(r.Context(), jobName); slot {
+	case jobSlotActive:
 		writeJSON(w, http.StatusConflict, onDemandReviewResponse{
 			RunID:  jobName,
 			Status: "duplicate",
 		})
 		return
+	case jobSlotSucceeded:
+		sha7 := store.ShortSHA(headSHA)
+		count, cerr := h.store.CountRerunJobsForSHA(r.Context(), owner, repo, number, sha7)
+		if cerr != nil {
+			h.logger.Warn("on-demand rerun count", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", cerr)
+			http.Error(w, "store error", http.StatusInternalServerError)
+			return
+		}
+		priorRunID = jobName
+		isRerun = true
+		jobName = store.BuildRerunJobName(owner, repo, number, headSHA, count+1)
 	case jobSlotError:
 		http.Error(w, "kube error", http.StatusInternalServerError)
 		return
@@ -402,6 +421,8 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		reviewNumber:      reviewNumber,
 		labels:            nil,
 		noStatusComment:   true,
+		jobName:           jobName,
+		parentRunID:       priorRunID,
 		// The path tenant is the session-authorized identity for
 		// this POST — the same authoritative-attribution contract
 		// the webhook path gets from the HMAC-verified slug
@@ -448,17 +469,24 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Audit row for the on-demand action. Same
-	// shape as BOOP-273 (actor + ip + payload).
+	// shape as BOOP-273 (actor + ip + payload);
+	// BOOP-377 adds the rerun flag + the prior run
+	// id when this was a deliberate re-review.
 	if h.store != nil {
+		details := map[string]any{
+			"tenant_id":  tenantID,
+			"head_sha":   headSHA,
+			"review_run": res.JobName,
+		}
+		if isRerun {
+			details["rerun"] = true
+			details["prior_run"] = priorRunID
+		}
 		if _, err := h.store.RecordAuditEvent(r.Context(), store.AuditEvent{
 			Action:   "pr.review_now",
 			Actor:    "github:" + claims.Subject,
 			TargetID: fmt.Sprintf("%s/%s#%d", owner, repo, number),
-			Details: store.MarshalDetails(map[string]any{
-				"tenant_id":  tenantID,
-				"head_sha":   headSHA,
-				"review_run": res.JobName,
-			}),
+			Details:  store.MarshalDetails(details),
 		}); err != nil {
 			// 2026-09-17 review: an audit gap must be visible.
 			// Silent swallow left an undetectable hole in the
@@ -466,9 +494,13 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 			h.logger.Warn("pr.review_now audit", "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", owner, repo, number), "err", err)
 		}
 	}
+	status := "queued"
+	if isRerun {
+		status = "rerun"
+	}
 	writeJSON(w, http.StatusAccepted, onDemandReviewResponse{
 		RunID:  res.JobName,
-		Status: "queued",
+		Status: status,
 	})
 }
 

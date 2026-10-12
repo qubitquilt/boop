@@ -514,6 +514,30 @@ paths:
         "400": { $ref: "#/components/responses/BadParam" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/tenants/{id}/prs/{owner}/{repo}/{number}:
+    get:
+      tags: [tenant]
+      operationId: getTenantPRDetail
+      summary: |
+        The whole PR view in one fetch (BOOP-373; member): header
+        facts, the PR's runs, findings + telemetry rollups, and
+        the open findings. The live GitHub fetch is best-effort —
+        github_fresh is false when the facts came from cache.
+      security: [{ boopSession: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/TenantID" }
+        - { name: owner, in: path, required: true, schema: { type: string } }
+        - { name: repo, in: path, required: true, schema: { type: string } }
+        - { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The PR detail aggregate.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantPRDetailResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/prs/{owner}/{repo}/{number}/review:
     post:
       tags: [tenant]
@@ -556,22 +580,43 @@ paths:
               schema: { $ref: "#/components/schemas/TenantArtifactsResponse" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
-  /api/tenants/{id}/runs/{runID}/artifacts/{kind}/download:
+  /api/tenants/{id}/runs/{runID}/artifacts/{ref}/download:
     get:
       tags: [tenant]
       operationId: presignTenantArtifactDownload
-      summary: Mint a presigned GET URL (5-min TTL; BOOP-274d).
+      summary: Mint a presigned GET URL (5-min TTL; BOOP-274d/378).
+      description: >-
+        One resolver with two behaviors, matching the receiver's single
+        route. A numeric {ref} is an ARTIFACT ID — the download resolves
+        exactly the row named, so two artifacts of the same kind return
+        different bytes; an id that names no artifact in this run (or
+        another run's) is 404. Any other value is a KIND — the original
+        BOOP-274d lookup, which resolves the FIRST artifact matching the
+        kind (kept for the summary tab; prefer the id form, the runner
+        emits many artifacts per kind); a kind with no artifact on the
+        run is 404. A ref that is neither a positive integer nor a
+        whitelisted kind — including 0 and negative numbers — is 400
+        with the reason in a plain-text body.
       security: [{ boopSession: [] }]
       parameters:
         - { $ref: "#/components/parameters/TenantID" }
         - { $ref: "#/components/parameters/RunID" }
-        - { $ref: "#/components/parameters/ArtifactKind" }
+        - name: ref
+          in: path
+          required: true
+          schema: { type: string }
+          description: >-
+            Artifact id (positive integer) or artifact kind. The kinds
+            are the ArtifactKind enum: prompt, response, diff,
+            tool_invocation, telemetry, summary.
       responses:
         "200":
-          description: Presigned URL + expiry.
+          description: Presigned URL + expiry for the resolved artifact's own s3_key.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ArtifactDownload" }
+        "400":
+          description: The ref is neither an artifact id nor a whitelisted kind; the body is plain text naming the reason.
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/runs/{runID}/feedback:
@@ -1855,11 +1900,6 @@ components:
       in: path
       required: true
       schema: { $ref: "#/components/schemas/TenantConfigField" }
-    ArtifactKind:
-      name: kind
-      in: path
-      required: true
-      schema: { $ref: "#/components/schemas/ArtifactKind" }
   schemas:
     TenantConfigField:
       type: string
@@ -2157,18 +2197,142 @@ components:
           type: array
           items: { $ref: "#/components/schemas/TenantPR" }
         next_cursor: { type: string }
+    TenantPRDetailPR:
+      type: object
+      description: |
+        The detail header's projection of one prs row (BOOP-373):
+        the feed's fields plus the BOOP-370 GitHub facts. A fact
+        the handler could not observe is OMITTED from the object
+        rather than sent as null — an absent key means "not
+        fetched yet", present means "observed".
+      required: [owner, repo, pr_number, state, last_seen_at, review_status]
+      properties:
+        owner: { type: string }
+        repo: { type: string }
+        pr_number: { type: integer }
+        head_sha: { type: string }
+        author_login: { type: string }
+        author_user_id: { type: integer }
+        title: { type: string }
+        state:
+          type: string
+          enum: [open, closed, merged]
+        last_seen_at: { type: string, format: date-time }
+        last_review_run_id: { type: string }
+        review_status: { $ref: "#/components/schemas/TrackedPRReviewStatus" }
+        triggered_by_user_id: { type: integer }
+        triggered_by_login: { type: string }
+        body: { type: string }
+        draft: { type: boolean }
+        mergeable: { type: boolean }
+        mergeable_state: { type: string }
+        additions: { type: integer }
+        deletions: { type: integer }
+        changed_files: { type: integer }
+        commits: { type: integer }
+        review_comments: { type: integer }
+        labels: { type: array, items: { type: string } }
+        requested_reviewers: { type: array, items: { type: string } }
+        author_association: { type: string }
+        merged_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        github_updated_at: { type: string, format: date-time }
+        first_reviewed_at: { type: string, format: date-time }
+    TenantPRFinding:
+      type: object
+      description: One pr_findings row in any state - open, resolved, not-verifiable - on the detail page's filterable table; resolved rows carry the run that closed them.
+      required: [fingerprint, lens, severity, headline, rationale, state]
+      properties:
+        fingerprint: { type: string }
+        lens: { type: string }
+        severity: { type: string }
+        path: { type: string }
+        line: { type: integer }
+        headline: { type: string }
+        rationale: { type: string }
+        state:
+          type: string
+          enum: [open, resolved, not-verifiable]
+        first_seen_at: { type: string }
+        first_seen_run_id: { type: string }
+        last_seen_at: { type: string }
+        last_seen_run_id: { type: string }
+        resolved_run_id: { type: string }
+        posted_comment_id: { type: integer }
+    TenantPRDetailResponse:
+      type: object
+      required: [pr, github_fresh, runs, findings_rollup, telemetry_rollup, findings, findings_truncated, findings_total]
+      properties:
+        pr: { $ref: "#/components/schemas/TenantPRDetailPR" }
+        github_fresh:
+          type: boolean
+          description: False when the facts came from the cached row (GitHub slow or down, or no installation).
+        runs:
+          type: array
+          items: { $ref: "#/components/schemas/TenantRun" }
+        findings_rollup: { $ref: "#/components/schemas/PRFindingsRollup" }
+        telemetry_rollup: { $ref: "#/components/schemas/PRTelemetryRollup" }
+        findings:
+          type: array
+          description: >-
+            The PR's pr_findings rows, open and resolved — the resolved
+            rows carry the run that closed them. Capped at the 200
+            newest-seen rows: when the PR has more, findings_truncated
+            is true and findings_rollup is the whole truth.
+          items: { $ref: "#/components/schemas/TenantPRFinding" }
+        findings_truncated:
+          type: boolean
+          description: >-
+            True when the PR has more pr_findings rows than the 200-row
+            cap — keyed off findings_rollup, which counts every row.
+        findings_total:
+          type: integer
+          description: >-
+            Every pr_findings row on the PR, truncated or not — the
+            denominator for findings_truncated, so a consumer can render
+            "showing 200 of N" without summing the rollup.
+    PRFindingsRollup:
+      type: object
+      required: [by_state, by_severity]
+      properties:
+        by_state:
+          type: object
+          additionalProperties: { type: integer }
+          description: Counts keyed by pr_findings.state (open / resolved / not-verifiable).
+        by_severity:
+          type: object
+          additionalProperties: { type: integer }
+    PRTelemetryRollup:
+      type: object
+      required: [run_count, success_count, cost_usd, input_tokens, output_tokens, total_tokens, wall_clock_ms]
+      properties:
+        run_count: { type: integer }
+        success_count: { type: integer }
+        cost_usd: { type: number }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        total_tokens: { type: integer }
+        wall_clock_ms: { type: integer }
+        first_started_at: { type: string, format: date-time }
+        last_ended_at: { type: string, format: date-time }
     OnDemandReviewResponse:
       type: object
       properties:
         run_id: { type: string }
-        status: { type: string }
+        status:
+          type: string
+          description: >-
+            queued (first review accepted), rerun (BOOP-377: a completed
+            SHA deliberately re-reviewed as a lineage re-run), duplicate
+            (409 body: the SHA already has a run), or the reset reason
+            on 429.
     ArtifactMeta:
       type: object
       required: [id, run_id, kind, s3_key, size_bytes, sha256, uploaded, created_at]
       properties:
         id: { type: integer }
         run_id: { type: string }
-        kind: { type: string, enum: [prompt, response, diff, tool_invocation, telemetry] }
+        kind: { $ref: "#/components/schemas/ArtifactKind" }
         s3_key: { type: string }
         size_bytes: { type: integer }
         sha256: { type: string }
@@ -2176,7 +2340,7 @@ components:
         created_at: { type: string, format: date-time }
     ArtifactKind:
       type: string
-      enum: [prompt, response, diff, tool_invocation, telemetry]
+      enum: [prompt, response, diff, tool_invocation, telemetry, summary]
     TenantArtifactsResponse:
       type: object
       required: [run_id, artifacts]

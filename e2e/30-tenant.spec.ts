@@ -144,7 +144,7 @@ test.describe("tenant pages render with fixture data", () => {
 test.describe("runs index", () => {
   test.use({ baseURL: SURFACES.tenant });
 
-  test("a run row renders with its cost and model", async ({ page, tenant }) => {
+  test("a run row renders with its cost and duration, no model column (BOOP-381)", async ({ page, tenant }) => {
     await tenant.open({ path: "/home" });
     const row = page.locator('[data-boop-shell] a[href="/t/acme/runs/run-99"]');
     await expect(row).toBeVisible();
@@ -152,7 +152,53 @@ test.describe("runs index", () => {
     // fmtUSD(run.cost_usd) on the home feed — guards the home render
     // against the same missing-field class of bug.
     await expect(page.getByText("$0.42")).toBeVisible();
-    await expect(page.getByText("claude-3-opus")).toBeVisible();
+    // BOOP-381: the Model column is gone from home; Duration took
+    // its slot and renders from runDurationMs (the stamped
+    // duration_ms here, 300000ms → "5m 0s").
+    await expect(page.getByText("claude-3-opus")).toHaveCount(0);
+    await expect(page.getByText("5m 0s")).toBeVisible();
+  });
+
+  test("the runs list row carries the PR title over the bare key and is clickable (BOOP-381)", async ({ page, tenant }) => {
+    await tenant.open({ path: "/runs" });
+    // The title (joined from the PRs feed) leads; the key rides
+    // beneath as the subtitle.
+    await expect(page.getByText("Add the PR entity wave")).toBeVisible();
+    await expect(page.getByText("qubitquilt/boop#357").first()).toBeVisible();
+    // Row click navigates to the run detail page — the list is
+    // not a dead end.
+    await page.locator("div", { hasText: "Add the PR entity wave" }).first().click();
+    await expect(page).toHaveURL(/\/t\/acme\/runs\/run-99/);
+  });
+});
+
+test.describe("PR detail (BOOP-380)", () => {
+  test.use({ baseURL: SURFACES.tenant });
+
+  test("the header renders the PR facts and the runs table links out", async ({ page, tenant }) => {
+    await tenant.open({ path: "/prs/qubitquilt/boop/357" });
+    await expect(page.getByText("Add the PR entity wave")).toBeVisible();
+    await expect(page.getByText("+120").first()).toBeVisible();
+    await expect(page.getByText("cached facts")).toBeVisible();
+    // The PR's runs table, clickable into run detail. The page is
+    // a server component with a client island: interact only once
+    // the JS has settled (domcontentloaded returns well before
+    // hydration), or the click lands on dead server HTML.
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByText("Every review", { exact: false }).first()).toBeVisible();
+    await page.locator('[data-boop-shell] table tbody tr').first().click();
+    await expect(page).toHaveURL(/\/t\/acme\/runs\/run-99/);
+  });
+
+  test("a severity tag filters the findings table (BOOP-379)", async ({ page, tenant }) => {
+    await tenant.open({ path: "/prs/qubitquilt/boop/357" });
+    await page.waitForLoadState("networkidle");
+    const table = page.locator('[data-boop-shell] table').nth(1);
+    await expect(table.locator("tbody tr")).toHaveCount(2);
+    await page.getByTestId("boop-tag-high").click();
+    await expect(table.locator("tbody tr")).toHaveCount(1);
+    await expect(page.getByText("Blocking: the loop skips the last element")).toBeVisible();
+    await expect(page.getByText("Wasteful duplicate call")).toHaveCount(0);
   });
 });
 

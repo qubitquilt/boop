@@ -227,7 +227,16 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 	}
 	// Keep the Job token's lifetime in sync with the (possibly
 	// overridden) deadline — see mintJobToken below.
-	jobName := store.BuildJobName(v.Owner, v.Repo, number, v.SHA)
+	//
+	// v.JobName, when set, is the BOOP-377 re-review's -r{N}
+	// name: the Job, its per-Job token, and BOOP_JOB_NAME must
+	// all carry the same id, or the runner's token check and
+	// the reconciler's lease release disagree. Empty builds the
+	// canonical name, as every pre-377 caller does.
+	jobName := v.JobName
+	if jobName == "" {
+		jobName = store.BuildJobName(v.Owner, v.Repo, number, v.SHA)
+	}
 
 	// BOOP-213: mint a per-Job token. The deadline matches
 	// the Job's ActiveDeadlineSeconds + the grace window

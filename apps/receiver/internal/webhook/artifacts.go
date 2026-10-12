@@ -22,11 +22,13 @@
 // the GitHub installation id — the admin platform views group
 // artifacts by tenant and a tenant's slug is stable
 // across installs. artifactKind is one of: prompt,
-// response, diff, tool_invocation, telemetry.
+// response, diff, tool_invocation, telemetry, summary (BOOP-375,
+// whose parsed payload upserts pr_summaries).
 
 package webhook
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -37,12 +39,14 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// artifactKind whitelists the six values BOOP-221
+// artifactKind whitelists the artifact kinds BOOP-221
 // defines (BOOP-222e added `index` for the end-of-run
-// artifact-index bundle the runner flushes). Anything
-// else is rejected at handler time so a future BOOP-X
-// adding another kind is a one-line edit here and a
-// one-line edit in the runner.
+// artifact-index bundle the runner flushes; BOOP-375 added
+// `summary` for the end-of-run structured summary whose
+// parsed payload upserts pr_summaries). Anything else is
+// rejected at handler time so a future BOOP-X adding
+// another kind is a one-line edit here and a one-line edit
+// in the runner.
 var artifactKinds = map[string]bool{
 	"prompt":          true,
 	"response":        true,
@@ -50,6 +54,7 @@ var artifactKinds = map[string]bool{
 	"tool_invocation": true,
 	"telemetry":       true,
 	"index":           true,
+	"summary":         true,
 }
 
 // objectKeyRe enforces a safe object key. The receiver
@@ -122,11 +127,19 @@ type artifactsPresignRequest struct {
 // after the PUT completes. The receiver records the
 // row in the artifacts table (v11); the run detail
 // page (BOOP-281d) lists them.
+//
+// BOOP-375: a `summary` artifact carries its parsed
+// payload inline — the receiver cannot read bytes out of
+// object storage, so the structured summary rides the
+// index POST and lands in pr_summaries in the same
+// request. The 8 KiB cap grows to 64 KiB to make room;
+// the summary is the only kind that ships a payload.
 type artifactsIndexRequest struct {
-	Kind      string `json:"kind"`
-	Key       string `json:"key"`
-	SizeBytes int64  `json:"size_bytes"`
-	SHA256    string `json:"sha256"`
+	Kind      string          `json:"kind"`
+	Key       string          `json:"key"`
+	SizeBytes int64           `json:"size_bytes"`
+	SHA256    string          `json:"sha256"`
+	Summary   json.RawMessage `json:"summary,omitempty"`
 }
 
 // artifactRow is the row shape recorded in the
@@ -250,7 +263,7 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req artifactsIndexRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -274,7 +287,133 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "record: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// BOOP-375: a summary artifact persists its parsed payload
+	// into pr_summaries in the same request. Best-effort: the
+	// artifact row is the source of truth and already recorded;
+	// an unparsable payload or a store failure degrades to a log
+	// line, never to a 5xx that would make the runner retry an
+	// upload that fully succeeded.
+	if req.Kind == "summary" && len(req.Summary) > 0 {
+		if err := h.persistPRSummary(r.Context(), jobName, key, req.Summary); err != nil {
+			h.logger.Warn("artifact index: pr summary persist", "run", jobName, "err", err)
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// persistPRSummary parses the runner's structured summary
+// payload and upserts the pr_summaries row for the run's PR.
+// The payload is the runner's SummaryArtifact shape (BOOP-375):
+// verdict, classification, narrative, lenses, findings by
+// severity, files touched, coverage gaps, failed experts.
+func (h *Handler) persistPRSummary(ctx context.Context, runID, s3Key string, raw json.RawMessage) error {
+	var payload struct {
+		HeadSHA            string           `json:"head_sha"`
+		Verdict            string           `json:"verdict"`
+		Classification     *struct {
+			Type       string `json:"type"`
+			Confidence string `json:"confidence"`
+		} `json:"classification"`
+		Narrative          string           `json:"narrative"`
+		Lenses             *json.RawMessage `json:"lenses"`
+		FindingsBySeverity *json.RawMessage `json:"findings_by_severity"`
+		FilesTouched       *json.RawMessage `json:"files_touched"`
+		CoverageGaps       *json.RawMessage `json:"coverage_gaps"`
+		FailedExperts      *json.RawMessage `json:"failed_experts"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return err
+	}
+	run, err := h.store.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			return nil // nothing to anchor the summary to
+		}
+		return err
+	}
+	su := store.PRSummary{
+		RunID:     runID,
+		TenantID:  run.TenantID,
+		Owner:     run.Owner,
+		Repo:      run.Repo,
+		PRNumber:  run.PRNumber,
+		HeadSHA:   payload.HeadSHA,
+		Verdict:   payload.Verdict,
+		Narrative: payload.Narrative,
+		S3Key:     s3Key,
+	}
+	if payload.Classification != nil {
+		// classification is one object; store it as its own JSON
+		// so the column keeps the structured shape.
+		b, _ := json.Marshal(payload.Classification)
+		su.Classification = string(b)
+	}
+	if b := rawJSON(payload.Lenses); b != "" {
+		su.Lenses = b
+	}
+	if b := rawJSON(payload.FindingsBySeverity); b != "" {
+		su.FindingsBySeverity = b
+	}
+	if b := rawJSON(payload.FilesTouched); b != "" {
+		su.FilesTouched = b
+	}
+	if b := rawJSON(payload.CoverageGaps); b != "" {
+		su.CoverageGaps = b
+	}
+	if b := rawJSON(payload.FailedExperts); b != "" {
+		su.FailedExperts = b
+	}
+	_, err = h.store.UpsertPRSummary(ctx, su)
+	return err
+}
+
+// rawJSON dereferences an optional raw JSON field; nil and empty
+// stay "" (the store maps "" to NULL).
+func rawJSON(r *json.RawMessage) string {
+	if r == nil || len(*r) == 0 {
+		return ""
+	}
+	return string(*r)
+}
+
+// priorSummaryResponse is the body of GET
+// /api/runs/{id}/prior_summary. Summary is null when the PR has
+// no summary row yet (first review) — the runner proceeds
+// without prior context.
+type priorSummaryResponse struct {
+	Summary *store.PRSummary `json:"summary"`
+}
+
+// PriorSummaryGet serves GET /api/runs/{id}/prior_summary
+// (BOOP-375): the latest pr_summaries row for the run's PR,
+// excluding the run itself, as the narrate stage's prior
+// context — the production replacement for the local
+// prMetaDir narrative loop.
+func (h *Handler) PriorSummaryGet(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "store disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	su, err := h.store.LatestPRSummaryForRun(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownPRSummary) {
+			writeJSON(w, http.StatusOK, priorSummaryResponse{Summary: nil})
+			return
+		}
+		h.logger.Warn("prior summary", "run", id, "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, priorSummaryResponse{Summary: &su})
 }
 
 // PresignGet mints a presigned GET URL for the

@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/jackc/pgx/v5/pgconn"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"strings"
 	"time"
 )
@@ -95,8 +95,16 @@ type Run struct {
 // webhook time and should not drift if a re-delivery races the
 // runner's first status update.
 //
-// Returns the final row (post-merge) so callers can echo it back
-// without a second SELECT.
+// BOOP-372: the write runs in one transaction with ensurePR, so
+// the run row and the prs row the runs_pr_fkey demands commit or
+// fail together — no caller can insert a run whose PR row is
+// missing, and a failed run insert cannot leave a stray PR row
+// behind. Runs without a tenant (the legacy single-tenant shape)
+// skip the ensure: the composite FK is MATCH SIMPLE, so a NULL
+// tenant_id satisfies it without checking, which is exactly the
+// grandfathering the NOT VALID constraint intends. Returns the
+// final row (post-merge) so callers can echo it back without a
+// second SELECT.
 func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 	if r.ID == "" {
 		return Run{}, errors.New("store: UpsertRun: empty id")
@@ -107,7 +115,19 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 	}
 	r.UpdatedAt = now
 
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, fmt.Errorf("store: begin run tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if r.TenantID != "" {
+		if err := ensurePR(ctx, tx, r.TenantID, r.Owner, r.Repo, r.PRNumber); err != nil {
+			return Run{}, err
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO runs (
 			id, owner, repo, pr_number, commit_sha, base_ref,
 			review_number, reason, installation_id, status,
@@ -134,11 +154,57 @@ func (s *Store) UpsertRun(ctx context.Context, r Run) (Run, error) {
 		nullString(r.ParentRunID), nullString(r.SupersededByID),
 		nullString(r.TenantID),
 		r.CreatedAt.UTC().Format(time.RFC3339Nano), r.UpdatedAt.UTC().Format(time.RFC3339Nano),
-	)
-	if err != nil {
+	); err != nil {
 		return Run{}, fmt.Errorf("store: upsert run: %w", err)
 	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, fmt.Errorf("store: commit run tx: %w", err)
+	}
 	return s.GetRun(ctx, r.ID)
+}
+
+// EnsurePR creates the PR's minimal prs row (state 'open', no
+// GitHub facts) when absent, in its own transaction. The
+// transactional paths (UpsertRun, CreateRerun) use the
+// execer-taking ensurePR instead so the PR row and the run row
+// share one commit; this exported shape exists for standalone
+// callers — the smoke command, tools, tests — that have no run
+// write to pair it with.
+func (s *Store) EnsurePR(ctx context.Context, tenantID, owner, repo string, prNumber int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin ensure-pr tx: %w", err)
+	}
+	defer tx.Rollback()
+	if err := ensurePR(ctx, tx, tenantID, owner, repo, prNumber); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ensurePR inserts the minimal prs row when absent and is a
+// no-op when present (ON CONFLICT DO NOTHING — the webhook's
+// UpsertPR owns the descriptive columns, and an ensure must
+// never touch last_seen_at or state). No-op when the tenant is
+// empty: a prs row cannot exist without its tenant, and a run
+// with no tenant is FK-exempt by MATCH SIMPLE.
+//
+// q is the transaction the caller's run insert will use — the
+// pair commits or fails together, which is the whole point of
+// routing this through the caller's transaction rather than
+// the pool.
+func ensurePR(ctx context.Context, q execer, tenantID, owner, repo string, prNumber int) error {
+	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 {
+		return fmt.Errorf("store: ensurePR: empty key (tenant=%q owner=%q repo=%q pr=%d)", tenantID, owner, repo, prNumber)
+	}
+	if _, err := q.ExecContext(ctx, `
+		INSERT INTO prs (tenant_id, owner, repo, pr_number, state, last_seen_at)
+		VALUES ($1, $2, $3, $4, $5, now())
+		ON CONFLICT (tenant_id, owner, repo, pr_number) DO NOTHING
+	`, tenantID, owner, repo, prNumber, string(PRStateOpen)); err != nil {
+		return fmt.Errorf("store: ensure pr: %w", err)
+	}
+	return nil
 }
 
 // UpdateRunStatus is the narrow entry point the runner uses to
@@ -323,6 +389,18 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 		next.CreatedAt = now
 	}
 	next.UpdatedAt = now
+
+	// BOOP-372: the rerun and its PR row commit together, same
+	// as UpsertRun. Reruns built by the webhook's CreateRerunJob
+	// carry no TenantID today (they land FK-exempt via MATCH
+	// SIMPLE), so this is belt-and-braces for a caller that
+	// does set one — the guard makes the ensure a no-op instead
+	// of a hard failure for the NULL-tenant shape.
+	if next.TenantID != "" {
+		if err := ensurePR(ctx, tx, next.TenantID, next.Owner, next.Repo, next.PRNumber); err != nil {
+			return Run{}, err
+		}
+	}
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO runs (
@@ -548,12 +626,16 @@ type ListRunsFilter struct {
 	TenantID string
 	Cursor   string
 	Limit    int
+	// BOOP-373: the PR detail page's runs table. Zero means
+	// "no PR constraint"; set, the filter rides the BOOP-372
+	// idx_runs_pr index.
+	PRNumber int
 	// BOOP-274a: the "mine" + "triggered_by" filters the
 	// tenant runs list adds. Both are evaluated as joins
-	// against tracked_prs (the BOOP-272 projection of
+	// against prs (the BOOP-272 projection of
 	// every PR the tenant has seen). AuthorUserID matches
 	// the PR's author_user_id — the "I authored this PR"
-	// view. TriggeredByUserID matches tracked_prs's
+	// view. TriggeredByUserID matches prs's
 	// triggered_by_user_id — the "I triggered a review on
 	// this PR" view (the sender of the issue_comment, or
 	// the PR author on the pull_request that opened it).
@@ -748,23 +830,28 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	if f.TenantID != "" {
 		cb.add("tenant_id = ?", f.TenantID)
 	}
+	// BOOP-373: the PR detail page's runs table rides the
+	// BOOP-372 idx_runs_pr index — per-PR, newest-first.
+	if f.PRNumber != 0 {
+		cb.add("pr_number = ?", f.PRNumber)
+	}
 	// BOOP-274a: the "mine" + "triggered_by" filters the
 	// tenant runs list exposes. The "mine" filter joins
-	// against tracked_prs.author_user_id (the PR author),
+	// against prs.author_user_id (the PR author),
 	// and the "triggered_by" filter joins against
-	// tracked_prs.triggered_by_user_id (the user who asked
+	// prs.triggered_by_user_id (the user who asked
 	// for the review — the issue_comment sender on
 	// issue_comment triggers, the PR author on the
 	// pull_request that opened it). Both filters narrow on
 	// the (tenant_id, owner, repo, pr_number) tuple,
 	// matching the PR's natural key on runs. A run row
-	// without a tracked_prs row (a review of a PR that
-	// predates the tracked_prs table) drops out of the
+	// without a prs row (a review of a PR that
+	// predates the prs table) drops out of the
 	// "mine" + "triggered_by" pages; the unfiltered page
 	// still returns it. The default behaviour for an
 	// unmapped run is preserved — the BOOP-274c "Review
 	// now" POST is the recovery path (it creates the
-	// tracked_prs row as a side effect).
+	// prs row as a side effect).
 	if f.AuthorUserID != 0 || f.TriggeredByUserID != 0 {
 		var joinConds []string
 		joinConds = append(joinConds, "tp.tenant_id = runs.tenant_id")
@@ -779,7 +866,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 			joinConds = append(joinConds, "tp.triggered_by_user_id = "+cb.nextPlaceholder())
 			cb.arg(f.TriggeredByUserID)
 		}
-		cb.addRaw("EXISTS (SELECT 1 FROM tracked_prs tp WHERE " + strings.Join(joinConds, " AND ") + ")")
+		cb.addRaw("EXISTS (SELECT 1 FROM prs tp WHERE " + strings.Join(joinConds, " AND ") + ")")
 	}
 	if !f.From.IsZero() {
 		cb.add("started_at >= ?", f.From.UTC())

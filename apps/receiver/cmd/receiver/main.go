@@ -560,11 +560,22 @@ func main() {
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantRuns))))
 	mux.HandleFunc("GET /api/tenants/{id}/prs", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRs))))
+	// BOOP-373: the one-fetch PR detail. Same member gate as the
+	// feed it sits beside.
+	mux.HandleFunc("GET /api/tenants/{id}/prs/{owner}/{repo}/{number}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantPRDetail))))
 	mux.HandleFunc("POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantOnDemandReview)))
 	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifacts))))
-	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts/{kind}/download",
+	// The artifact download. One mux pattern serves two resolvers
+	// (BOOP-378): a numeric segment is an artifact id (the
+	// id-keyed download — two artifacts of the same kind download
+	// different bytes), anything else is a kind (the original
+	// route, kept for the summary tab). The dispatch is
+	// unambiguous because no whitelisted kind is numeric and ids
+	// are positive integers.
+	mux.HandleFunc("GET /api/tenants/{id}/runs/{runID}/artifacts/{ref}/download",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantArtifactsDownload)))
 	mux.HandleFunc("POST /api/tenants/{id}/runs/{runID}/feedback",
 		authHandler.RequireSession(authHandler.RequireTenantRole(store.RoleMember, h.TenantFeedback)))
@@ -765,6 +776,10 @@ func main() {
 	mux.HandleFunc("POST /api/runs/{id}/findings", h.RecordFindings)
 	mux.HandleFunc("GET /api/runs/{id}/findings", enforceJSONAccept(h.ListFindings))
 	mux.HandleFunc("GET /api/runs/{id}/prior-findings", enforceJSONAccept(h.PriorFindings))
+	// BOOP-375: the PR's latest structured summary, as the narrate
+	// stage's prior context — the production replacement for the
+	// local prMetaDir narrative loop.
+	mux.HandleFunc("GET /api/runs/{id}/prior_summary", enforceJSONAccept(h.PriorSummaryGet))
 	// BOOP-347: the CLASSIFICATION of that prior set (fixed /
 	// still-open / not-verifiable), which the runner computes
 	// mechanically and previously discarded.
@@ -896,6 +911,28 @@ func main() {
 			os.Exit(1)
 		}
 		logger.Info("smoke ok")
+		stop()
+		os.Exit(0)
+	}
+
+	// BOOP-371: the pr_findings backfill. BOOP_BACKFILL_PR_FINDINGS=1
+	// seeds pr_findings from the per-run findings table and
+	// exits 0 on success. An operational subcommand rather than
+	// a migration step: each migration block runs in its own
+	// transaction under pg_advisory_xact_lock, and a bulk write
+	// over a runs table of unknown size would hold row locks on
+	// the hot table for the duration and block every other
+	// migration. Same command shape as BOOP_SMOKE; idempotent
+	// (a second run conflicts on every fingerprint and creates
+	// nothing).
+	if os.Getenv("BOOP_BACKFILL_PR_FINDINGS") == "1" {
+		n, err := h.Store().BackfillPRFindings(ctx)
+		if err != nil {
+			logger.Error("pr_findings backfill failed", "err", err)
+			stop()
+			os.Exit(1)
+		}
+		logger.Info("pr_findings backfill ok", "findings", n)
 		stop()
 		os.Exit(0)
 	}

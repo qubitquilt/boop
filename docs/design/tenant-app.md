@@ -115,7 +115,7 @@ The full history. Cursor-paginated table (50/page) over the home
 table's columns, plus:
 
 - **Filter bar:** repo select, status select, `Mine` toggle (joins
-  `tracked_prs`), `Triggered by me` toggle, `<TimeRangePicker>`.
+  `prs`), `Triggered by me` toggle, `<TimeRangePicker>`.
   Filters compose; the URL carries them (`?repo=api&status=failed`)
   so a filter view is shareable.
 - **Row:** status, repo#PR, title, author, model, findings count

@@ -363,6 +363,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{id}/prs/{owner}/{repo}/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The whole PR view in one fetch (BOOP-373; member): header
+         *     facts, the PR's runs, findings + telemetry rollups, and
+         *     the open findings. The live GitHub fetch is best-effort —
+         *     github_fresh is false when the facts came from cache.
+         */
+        get: operations["getTenantPRDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{id}/prs/{owner}/{repo}/{number}/review": {
         parameters: {
             query?: never;
@@ -402,14 +424,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tenants/{id}/runs/{runID}/artifacts/{kind}/download": {
+    "/api/tenants/{id}/runs/{runID}/artifacts/{ref}/download": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Mint a presigned GET URL (5-min TTL; BOOP-274d). */
+        /**
+         * Mint a presigned GET URL (5-min TTL; BOOP-274d/378).
+         * @description One resolver with two behaviors, matching the receiver's single route. A numeric {ref} is an ARTIFACT ID — the download resolves exactly the row named, so two artifacts of the same kind return different bytes; an id that names no artifact in this run (or another run's) is 404. Any other value is a KIND — the original BOOP-274d lookup, which resolves the FIRST artifact matching the kind (kept for the summary tab; prefer the id form, the runner emits many artifacts per kind); a kind with no artifact on the run is 404. A ref that is neither a positive integer nor a whitelisted kind — including 0 and negative numbers — is 400 with the reason in a plain-text body.
+         */
         get: operations["presignTenantArtifactDownload"];
         put?: never;
         post?: never;
@@ -1524,15 +1549,113 @@ export interface components {
             prs: components["schemas"]["TenantPR"][];
             next_cursor?: string;
         };
+        /**
+         * @description The detail header's projection of one prs row (BOOP-373):
+         *     the feed's fields plus the BOOP-370 GitHub facts. A fact
+         *     the handler could not observe is OMITTED from the object
+         *     rather than sent as null — an absent key means "not
+         *     fetched yet", present means "observed".
+         */
+        TenantPRDetailPR: {
+            owner: string;
+            repo: string;
+            pr_number: number;
+            head_sha?: string;
+            author_login?: string;
+            author_user_id?: number;
+            title?: string;
+            /** @enum {string} */
+            state: "open" | "closed" | "merged";
+            /** Format: date-time */
+            last_seen_at: string;
+            last_review_run_id?: string;
+            review_status: components["schemas"]["TrackedPRReviewStatus"];
+            triggered_by_user_id?: number;
+            triggered_by_login?: string;
+            body?: string;
+            draft?: boolean;
+            mergeable?: boolean;
+            mergeable_state?: string;
+            additions?: number;
+            deletions?: number;
+            changed_files?: number;
+            commits?: number;
+            review_comments?: number;
+            labels?: string[];
+            requested_reviewers?: string[];
+            author_association?: string;
+            /** Format: date-time */
+            merged_at?: string;
+            /** Format: date-time */
+            closed_at?: string;
+            /** Format: date-time */
+            github_updated_at?: string;
+            /** Format: date-time */
+            first_reviewed_at?: string;
+        };
+        /** @description One pr_findings row in any state - open, resolved, not-verifiable - on the detail page's filterable table; resolved rows carry the run that closed them. */
+        TenantPRFinding: {
+            fingerprint: string;
+            lens: string;
+            severity: string;
+            path?: string;
+            line?: number;
+            headline: string;
+            rationale: string;
+            /** @enum {string} */
+            state: "open" | "resolved" | "not-verifiable";
+            first_seen_at?: string;
+            first_seen_run_id?: string;
+            last_seen_at?: string;
+            last_seen_run_id?: string;
+            resolved_run_id?: string;
+            posted_comment_id?: number;
+        };
+        TenantPRDetailResponse: {
+            pr: components["schemas"]["TenantPRDetailPR"];
+            /** @description False when the facts came from the cached row (GitHub slow or down, or no installation). */
+            github_fresh: boolean;
+            runs: components["schemas"]["TenantRun"][];
+            findings_rollup: components["schemas"]["PRFindingsRollup"];
+            telemetry_rollup: components["schemas"]["PRTelemetryRollup"];
+            /** @description The PR's pr_findings rows, open and resolved — the resolved rows carry the run that closed them. Capped at the 200 newest-seen rows: when the PR has more, findings_truncated is true and findings_rollup is the whole truth. */
+            findings: components["schemas"]["TenantPRFinding"][];
+            /** @description True when the PR has more pr_findings rows than the 200-row cap — keyed off findings_rollup, which counts every row. */
+            findings_truncated: boolean;
+            /** @description Every pr_findings row on the PR, truncated or not — the denominator for findings_truncated, so a consumer can render "showing 200 of N" without summing the rollup. */
+            findings_total: number;
+        };
+        PRFindingsRollup: {
+            /** @description Counts keyed by pr_findings.state (open / resolved / not-verifiable). */
+            by_state: {
+                [key: string]: number;
+            };
+            by_severity: {
+                [key: string]: number;
+            };
+        };
+        PRTelemetryRollup: {
+            run_count: number;
+            success_count: number;
+            cost_usd: number;
+            input_tokens: number;
+            output_tokens: number;
+            total_tokens: number;
+            wall_clock_ms: number;
+            /** Format: date-time */
+            first_started_at?: string;
+            /** Format: date-time */
+            last_ended_at?: string;
+        };
         OnDemandReviewResponse: {
             run_id?: string;
+            /** @description queued (first review accepted), rerun (BOOP-377: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429. */
             status?: string;
         };
         ArtifactMeta: {
             id: number;
             run_id: string;
-            /** @enum {string} */
-            kind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry";
+            kind: components["schemas"]["ArtifactKind"];
             s3_key: string;
             size_bytes: number;
             sha256: string;
@@ -1541,7 +1664,7 @@ export interface components {
             created_at: string;
         };
         /** @enum {string} */
-        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry";
+        ArtifactKind: "prompt" | "response" | "diff" | "tool_invocation" | "telemetry" | "summary";
         TenantArtifactsResponse: {
             run_id: string;
             artifacts: components["schemas"]["ArtifactMeta"][];
@@ -2134,7 +2257,6 @@ export interface components {
         TenantID: string;
         RunID: string;
         FieldRef: components["schemas"]["TenantConfigField"];
-        ArtifactKind: components["schemas"]["ArtifactKind"];
     };
     requestBodies: never;
     headers: never;
@@ -2840,6 +2962,35 @@ export interface operations {
             503: components["responses"]["DataLayerDisabled"];
         };
     };
+    getTenantPRDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tenant slug. */
+                id: components["parameters"]["TenantID"];
+                owner: string;
+                repo: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PR detail aggregate. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPRDetailResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
     triggerOnDemandReview: {
         parameters: {
             query?: never;
@@ -2904,13 +3055,14 @@ export interface operations {
                 /** @description The tenant slug. */
                 id: components["parameters"]["TenantID"];
                 runID: components["parameters"]["RunID"];
-                kind: components["parameters"]["ArtifactKind"];
+                /** @description Artifact id (positive integer) or artifact kind. The kinds are the ArtifactKind enum: prompt, response, diff, tool_invocation, telemetry, summary. */
+                ref: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Presigned URL + expiry. */
+            /** @description Presigned URL + expiry for the resolved artifact's own s3_key. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2918,6 +3070,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ArtifactDownload"];
                 };
+            };
+            /** @description The ref is neither an artifact id nor a whitelisted kind; the body is plain text naming the reason. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];

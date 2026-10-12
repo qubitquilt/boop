@@ -44,8 +44,11 @@ export function FindingsTab({
     >
       <DataTable<FindingRow>
         columns={[
-          { key: "lens", header: "Lens" },
-          { key: "severity", header: "Severity" },
+          // BOOP-382: lens and severity are filter dimensions, not
+          // columns — the same two values stopped repeating down
+          // every row the moment they became BOOP-379 tags.
+          { key: "lens", header: "Lens", asFilter: true },
+          { key: "severity", header: "Severity", asFilter: true },
           {
             key: "location",
             header: "Location",

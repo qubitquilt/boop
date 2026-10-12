@@ -2,6 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { KpiCard, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
+import { fmtDuration, runDurationMs } from "@/lib/client-api";
+
+// BOOP-379: the grid declares its columns once; the header row
+// and every row template share the same constant.
+const HOME_RECENT_GRID: string = "1.5fr 110px 100px 100px 1.2fr";
+
 import type {
   TenantConfig,
   TenantKpi,
@@ -53,7 +59,6 @@ export default async function TenantHome(props: {
     <div
       style={{
         padding: "var(--boop-gutter)",
-        maxWidth: 1280,
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-xl)",
@@ -108,17 +113,6 @@ export default async function TenantHome(props: {
           }
         />
         <KpiCard
-          label="Success rate"
-          value={`${Math.round(kpis.success_rate * 100)}%`}
-          accent={
-            kpis.success_rate >= 0.95
-              ? "good"
-              : kpis.success_rate >= 0.85
-                ? "warn"
-                : "bad"
-          }
-        />
-        <KpiCard
           label="Cost this month"
           value={fmtUSD(kpis.cost_this_month)}
           delta={{ pct: 0, direction: "flat", caption: budget }}
@@ -140,7 +134,7 @@ export default async function TenantHome(props: {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1.5fr 110px 1fr 100px 1.2fr",
+            gridTemplateColumns: HOME_RECENT_GRID,
             gap: "var(--boop-spacing-md)",
             padding: "10px 14px",
             color: "var(--boop-fg-muted)",
@@ -152,8 +146,8 @@ export default async function TenantHome(props: {
         >
           <span>PR</span>
           <span>Status</span>
-          <span>Model</span>
           <span>Cost</span>
+          <span>Duration</span>
           <span>Started</span>
         </div>
         <div style={{ display: "flex", flexDirection: "column" }}>
@@ -162,7 +156,7 @@ export default async function TenantHome(props: {
               key={run.id}
               style={{
                 display: "grid",
-                gridTemplateColumns: "1.5fr 110px 1fr 100px 1.2fr",
+                gridTemplateColumns: HOME_RECENT_GRID,
                 alignItems: "center",
                 gap: "var(--boop-spacing-md)",
                 padding: "10px 14px",
@@ -180,17 +174,14 @@ export default async function TenantHome(props: {
               <span>
                 <RunStatusBadge status={run.status} />
               </span>
-              <span
-                style={{
-                  color: "var(--boop-fg-soft)",
-                  fontFamily:
-                    "var(--boop-font-mono, ui-monospace, monospace)",
-                  fontSize: "var(--boop-font-size-2xs)",
-                }}
-              >
-                {run.model || "—"}
-              </span>
               <span>{fmtUSD(run.cost_usd)}</span>
+              <span>
+                {runDurationMs(run) != null ? (
+                  fmtDuration(runDurationMs(run)!)
+                ) : (
+                  <span style={{ color: "var(--boop-fg-faint)" }}>—</span>
+                )}
+              </span>
               <span>{new Date(run.started_at).toLocaleString()}</span>
             </div>
           ))}

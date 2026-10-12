@@ -138,7 +138,7 @@ and any contract or process change implied.
   `BOOP_RTK_DISABLED=1`.
 - **Data layer (QUB-101, BOOP-290).** Postgres (schema v20 —
   runs, telemetry, tenants, tenant_repos, tenant_config,
-  review_feedback, tracked_prs, artifacts, and friends) backs the
+  review_feedback, prs, artifacts, and friends) backs the
   dashboard's `/api/reviews`, `/api/runs`,
   `/api/installations`, `/api/stats` endpoints, the RBAC-gated
   tenant API, and the runner's telemetry / status POSTs. The webhook

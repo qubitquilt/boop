@@ -40,7 +40,12 @@ type priorFindingsRequest struct {
 type priorFindingItem struct {
 	FindingID string  `json:"finding_id"`
 	Status    string  `json:"status"`
-	Rationale *string `json:"rationale,omitempty"`
+	// BOOP-374: the pr_findings fingerprint the row was matched
+	// against, when the runner's input came from the open set.
+	// Absent on legacy rows (whole-history input) — those make no
+	// state transition.
+	Fingerprint string  `json:"fingerprint,omitempty"`
+	Rationale   *string `json:"rationale,omitempty"`
 }
 
 // PriorFindingsPost handles POST /api/runs/:id/prior_findings.
@@ -66,6 +71,7 @@ func (h *Handler) PriorFindingsPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows := make([]store.PriorFinding, 0, len(body.Findings))
+	transitions := make([]store.PriorFindingTransition, 0, len(body.Findings))
 	for _, f := range body.Findings {
 		if f.FindingID == "" {
 			http.Error(w, "finding_id is required", http.StatusBadRequest)
@@ -85,8 +91,19 @@ func (h *Handler) PriorFindingsPost(w http.ResponseWriter, r *http.Request) {
 			Status:    f.Status,
 			Rationale: f.Rationale,
 		})
+		// BOOP-374: fingerprinted rows drive pr_findings.state.
+		// The transition applies inside the same transaction as
+		// the classification rows, gated on the row being new, so
+		// a retried POST re-transitions nothing.
+		if f.Fingerprint != "" {
+			transitions = append(transitions, store.PriorFindingTransition{
+				FindingID:   f.FindingID,
+				Fingerprint: f.Fingerprint,
+				Status:      f.Status,
+			})
+		}
 	}
-	if err := h.store.ReplacePriorFindings(r.Context(), id, rows); err != nil {
+	if err := h.store.RecordPriorFindingsWithTransitions(r.Context(), id, rows, transitions); err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
 			h.logger.Info("prior findings: run not yet persisted, runner should retry on next stage", "run", id)
 			w.WriteHeader(http.StatusAccepted)
@@ -96,7 +113,15 @@ func (h *Handler) PriorFindingsPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	h.logger.Info("prior findings recorded", "run", id, "rows", len(rows))
+	if len(transitions) > 0 {
+		h.logger.Info("prior findings recorded", "run", id, "rows", len(rows), "transitions", len(transitions))
+	} else {
+		h.logger.Info("prior findings recorded", "run", id, "rows", len(rows))
+	}
+	// BOOP-376: resolve the GitHub review thread behind every
+	// finding this run resolved. Best-effort — the internal state
+	// is authoritative and already resolved.
+	h.maybeResolveThreads(r.Context(), id, transitions)
 	w.WriteHeader(http.StatusNoContent)
 }
 

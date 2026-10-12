@@ -23,6 +23,11 @@ export type TenantSummary = components["schemas"]["TenantSummary"];
 export type TenantConfig = components["schemas"]["TenantConfig"];
 export type TenantRun = components["schemas"]["TenantRun"];
 export type TenantRunsResponse = components["schemas"]["TenantRunsResponse"];
+export type TenantPRDetailResponse = components["schemas"]["TenantPRDetailResponse"];
+export type TenantPRDetailPR = components["schemas"]["TenantPRDetailPR"];
+export type TenantPRFinding = components["schemas"]["TenantPRFinding"];
+export type PRFindingsRollup = components["schemas"]["PRFindingsRollup"];
+export type PRTelemetryRollup = components["schemas"]["PRTelemetryRollup"];
 export type TenantRunTelemetry = components["schemas"]["TenantRunTelemetryResponse"];
 export type TenantFinding = components["schemas"]["TenantFinding"];
 export type TenantFindingsResponse = components["schemas"]["TenantFindingsResponse"];
@@ -72,6 +77,14 @@ export class TenantApiClient extends BoopApiClient {
     )) as TenantRun;
   }
 
+  /** GET /api/tenants/{id}/prs/{owner}/{repo}/{number} — the one-fetch PR detail (BOOP-373). */
+  async getTenantPRDetail(id: string, owner: string, repo: string, number: number): Promise<TenantPRDetailResponse> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/prs/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${number}`,
+    )) as TenantPRDetailResponse;
+  }
+
   /** GET .../runs/{runID}/findings — the findings tab. */
   async listTenantRunFindings(id: string, runId: string): Promise<TenantFindingsResponse> {
     return (await this.dispatchJSON(
@@ -101,11 +114,19 @@ export class TenantApiClient extends BoopApiClient {
     )) as ReviewFeedback;
   }
 
-  /** GET .../runs/{runID}/artifacts/{kind}/download — mint a presigned GET (5-min TTL). */
+  /** GET .../runs/{runID}/artifacts/{kind}/download — mint a presigned GET (5-min TTL). Deprecated: resolves the FIRST artifact of the kind. */
   async presignArtifactDownload(id: string, runId: string, kind: string): Promise<ArtifactDownload> {
     return (await this.dispatchJSON(
       "GET",
       `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(kind)}/download`,
+    )) as ArtifactDownload;
+  }
+
+  /** GET .../runs/{runID}/artifacts/{artifactID}/download — the id-keyed presign (BOOP-378): resolves exactly the row named. */
+  async presignArtifactDownloadByID(id: string, runId: string, artifactId: number): Promise<ArtifactDownload> {
+    return (await this.dispatchJSON(
+      "GET",
+      `/api/tenants/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/artifacts/${artifactId}/download`,
     )) as ArtifactDownload;
   }
 

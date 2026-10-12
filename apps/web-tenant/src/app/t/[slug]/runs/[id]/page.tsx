@@ -88,7 +88,6 @@ export default async function RunDetailPage(
     <div
       style={{
         padding: "var(--boop-gutter)",
-        maxWidth: 1200,
         display: "flex",
         flexDirection: "column",
         gap: "var(--boop-spacing-lg)",
@@ -111,14 +110,14 @@ export default async function RunDetailPage(
             letterSpacing: "-0.025em",
           }}
         >
-          <a
-            href={prURL}
-            target="_blank"
-            rel="noreferrer"
+          {/* BOOP-380: the PR is the entity — the header lands on
+              the PR detail view; GitHub stays one click away. */}
+          <Link
+            href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}
             style={{ color: "inherit" }}
           >
             {run.owner}/{run.repo}#{run.pr_number}
-          </a>
+          </Link>
         </h1>
         <RunStatusBadge status={run.status} />
         <span
@@ -154,6 +153,8 @@ export default async function RunDetailPage(
             runID={runID}
             run={run}
             artifacts={artifacts}
+            findings={findings.findings}
+            telemetry={telemetry}
           />
         ) : null}
         {tab === "findings" ? (

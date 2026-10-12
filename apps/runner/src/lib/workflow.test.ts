@@ -4156,3 +4156,69 @@ test("a genuinely new revision in pass 2 still loops (BOOP-320)", async () => {
   const annotations = posted[0].body.match(/\(severity revised by challenge pass:/g) || [];
   assert.equal(annotations.length, 1);
 });
+
+// --- BOOP-375: the pr-narrative stage's production source ----
+
+function prNarrativeDeps(fetchImpl: unknown, over: Record<string, unknown> = {}) {
+  return {
+    fetchImpl,
+    log: () => {},
+    errlog: () => {},
+    ...over,
+  } as never;
+}
+
+const PRIOR_SUMMARY_OK = {
+  status: 200,
+  text: async () =>
+    JSON.stringify({
+      summary: {
+        head_sha: fakeCtx.prHeadSha,
+        verdict: "high",
+        narrative: "## Prior narrative\nGrounded.",
+        classification: { type: "bug_fix", confidence: "high" },
+      },
+    }),
+};
+
+test("pr-narrative production branch reuses the prior summary when the head SHA is unchanged (BOOP-375)", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
+  const ctx = { ...fakeCtx, dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
+  const state: Record<string, unknown> = {};
+  await stage.run(ctx, prNarrativeDeps(async () => PRIOR_SUMMARY_OK), {}, state);
+  const narrative = state.prNarrative as { text: string; authoredAgainstSha: string; classification?: unknown } | undefined;
+  assert.ok(narrative, "expected the prior summary to seed the narrative");
+  assert.equal(narrative.text, "## Prior narrative\nGrounded.");
+  assert.equal(narrative.authoredAgainstSha, fakeCtx.prHeadSha);
+  assert.deepEqual(narrative.classification, { type: "bug_fix", confidence: "high" });
+  assert.match((ctx as { prNarrativeBlock?: string }).prNarrativeBlock || "", /Grounded\./);
+});
+
+test("pr-narrative production branch proceeds without narrative when the PR has no summary (BOOP-375)", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
+  const ctx = { ...fakeCtx, dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
+  const state: Record<string, unknown> = {};
+  await stage.run(
+    ctx,
+    prNarrativeDeps(async () => ({ status: 200, text: async () => JSON.stringify({ summary: null }) })),
+    {},
+    state,
+  );
+  assert.equal(state.prNarrative, undefined);
+  assert.equal((ctx as { prNarrativeBlock?: string }).prNarrativeBlock, undefined);
+});
+
+test("pr-narrative production branch degrades cleanly when the receiver is unreachable (BOOP-375)", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
+  const ctx = { ...fakeCtx, dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
+  const state: Record<string, unknown> = {};
+  await stage.run(ctx, prNarrativeDeps(async () => { throw new Error("boom"); }), {}, state);
+  assert.equal(state.prNarrative, undefined);
+});
+
+test("pr-narrative production branch leaves the state empty without dashboard wiring (BOOP-375)", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
+  const state: Record<string, unknown> = {};
+  await stage.run({ ...fakeCtx }, prNarrativeDeps(async () => { throw new Error("must not fetch"); }), {}, state);
+  assert.equal(state.prNarrative, undefined);
+});

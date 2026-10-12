@@ -35,13 +35,16 @@ apps/receiver/
 │   ├── artifacts/                # BOOP-221: presign request/response helpers + artifact kinds
 │   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
 │   ├── store/                    # Postgres data layer (schema v20; pgx/v5 via database/sql)
-│   │   ├── migrations.go         # v1..v19 DDL
+│   │   ├── migrations.go         # v1..v30 DDL
+│   │   ├── prs.go                # the PR entity (BOOP-272, promoted by BOOP-370)
+│   │   ├── pr_findings.go        # PR-scoped findings + summaries (BOOP-371)
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
 │   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
-│   │   ├── tokens.go, feedback.go, reports.go, tracked_prs.go, retention.go, backup.go …
+│   │   ├── tokens.go, feedback.go, reports.go, runs.go, retention.go, backup.go …
 │   ├── github/                   # App creds, per-installation Client cache, App JWT mint
 │   │   ├── manager.go            # AppConfig, installation-token cache
-│   │   └── client.go             # PR fetch, post/edit comment, react, CountPriorReviews
+│   │   ├── client.go             # PR fetch, post/edit comment, react, CountPriorReviews
+│   │   └── graphql.go            # BOOP-376: the receiver's first GraphQL caller (thread list + resolve)
 │   └── webhook/
 │       ├── handler.go            # webhook pipeline: slug resolve, HMAC, dispatch, Job submit
 │       ├── jobbuilder.go         # BOOP-231: builds the review Job in Go (no go:embed template)
@@ -86,7 +89,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Auth (BOOP-337) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin sign-in over the same GitHub OAuth flow the tenant surface uses, with the platform App's credentials. The `redirect_uri` comes from `BOOP_ADMIN_UI_URL` (`admin.booppr.com/auth/admin/callback`), **not** `PUBLIC_API_URL` — the admin console proxies `/auth/*` same-origin. The callback requires ownership of the `qubitquilt` org on the fresh access token, then issues the `boop_admin_session` cookie. No IdP, no `platform_admins` lookup; a signed-in non-owner gets a receiver-rendered 403 page and a GitHub lookup failure is a 502 (fails closed). |
 | Auth (BOOP-279) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
 | Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims (`/api/me`); live store memberships behind a 60s cache on `/api/me/tenants` (BOOP-328 landed — `RequireTenantRole` additionally re-resolves per route). |
-| Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
+| Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/prs/{owner}/{repo}/{number}` (BOOP-373 detail), `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
 | Run detail (BOOP-281) | GET | `/api/tenants/{id}/runs/{runID}`, `.../findings`, `.../telemetry` | Member gated; plain store reads scoped via `assertRunInTenant` (cross-tenant run ids are 404, never 403). Telemetry is the aggregate row + per-skill lens rows. |
 | Models probe (BOOP-282) | POST | `/api/tenants/{id}/models/test` | Tenant-admin gated. Probes OpenRouter's models list with the platform key (`BOOP_OPENROUTER_API_KEY` on the receiver Deployment); unknown model is a 400 naming the field. |
 | Skill catalog (BOOP-282) | GET | `/api/skills` | Session gated (no tenant scope). The 28 review-skill ids derived from the same generated slice the Job builder mounts (`skillvolumes_gen.go`). |
@@ -248,7 +251,9 @@ Schema v16 (auto-migrated on open). 19 tables:
 | `artifacts` | BOOP-221 artifact index (kind, key, retention). |
 | `tenant_config` | BOOP-273 per-tenant review config (persona, models, resources). |
 | `review_feedback` | Author feedback rows (BOOP-274). |
-| `tracked_prs` | BOOP-272 PR feed; one row per tracked PR per tenant. |
+| `prs` | BOOP-272 PR feed; one row per PR per tenant. Promoted from `tracked_prs` and widened by BOOP-370 (migration v28). BOOP-372 links every run to it (`runs_pr_fkey`, NOT VALID — the legacy NULL-tenant tail is exempt by MATCH SIMPLE and covered by the retention repair pass). |
+| `pr_findings` | BOOP-371 PR-scoped findings (one row per PR + fingerprint) that survive run retention. State open/resolved/not-verifiable; the fingerprint is the v1 candidate key, BOOP-374's classifier moves state. |
+| `pr_summaries` | BOOP-371 PR-scoped structured summaries (PK run_id) that survive run retention. |
 | `tenant_secrets` | BOOP-283 per-tenant secrets (kind + KMS-encrypted blob + fingerprint + rotation stamps). `openrouter` first. |
 
 ### Endpoints
@@ -470,7 +475,7 @@ Coverage by file:
 - `internal/webhook/handler_test.go` — `buildJobName`, `shortSHA`,
   `duplicateReviewReply`, and the slug/legacy webhook pipeline
   (including the unknown-slug 404 path).
-- `internal/webhook/tracked_prs_hook_test.go` — the BOOP-272
+- `internal/webhook/prs_hook_test.go` — the BOOP-272
   tracked-PR upsert-before-gates behavior
   (`TestHandlePullRequest_TracksPREGardlessOfAction`).
 - `internal/webhook/reviews_test.go` — `collectReviews` grouping +

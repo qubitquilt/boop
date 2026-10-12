@@ -442,13 +442,15 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// different?" question from either side.
 	//
 	// Also override the Job name to the rerun
-	// convention ({original}-r{N}). buildJob derives
-	// the name from owner/repo/pr/sha, which is the
-	// same shape for the original and every re-run
-	// — the -r{N} suffix has to land here in
-	// CreateRerunJob, not in buildJob, because the
-	// jobbuilder is shared with the webhook path
-	// that always wants the original name.
+	// convention ({original}-r{N}). Since BOOP-377
+	// buildJob honors templateVars.JobName — for the
+	// Job's metadata.name, its per-Job token, and
+	// BOOP_JOB_NAME alike — these post-build patches
+	// are belt-and-braces restatements of what
+	// buildJob already did (they used to be the only
+	// mechanism, which left the per-Job token minted
+	// for the original name while BOOP_JOB_NAME said
+	// -r{N}).
 	if job.Spec.Template.ObjectMeta.Annotations == nil {
 		job.Spec.Template.ObjectMeta.Annotations = map[string]string{}
 	}

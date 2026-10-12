@@ -83,6 +83,10 @@ func seedBOOP344Run(t *testing.T, h *Handler, id string, status string) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()
+	// BOOP-372: the runs FK demands a prs row per seeded run.
+	if err := h.store.EnsurePR(ctx, "tenant-1", "qubitquilt", "boop", 1); err != nil {
+		t.Fatalf("ensure pr: %v", err)
+	}
 	if _, err := h.store.DB().ExecContext(ctx, `
 		INSERT INTO runs (id, owner, repo, pr_number, commit_sha, status, tenant_id,
 			started_at, ended_at, duration_ms, created_at, updated_at)
@@ -252,6 +256,10 @@ func TestBOOP344_TickHonoursRepoAllowlist(t *testing.T) {
 	h := newBOOP344Handler(t)
 	ctx := context.Background()
 	seedBOOP344Run(t, h, "run-boop", "succeeded")
+	// BOOP-372: the runs FK demands a prs row per seeded run.
+	if err := h.store.EnsurePR(ctx, "tenant-1", "acme", "widgets", 1); err != nil {
+		t.Fatalf("ensure pr: %v", err)
+	}
 	if _, err := h.store.DB().ExecContext(ctx, `
 		INSERT INTO runs (id, owner, repo, pr_number, commit_sha, status, tenant_id,
 			started_at, ended_at, duration_ms, created_at, updated_at)

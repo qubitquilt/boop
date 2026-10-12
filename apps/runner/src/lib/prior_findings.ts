@@ -12,10 +12,12 @@
 // we compare (path, line) against the new diff range. The
 // git history at HEAD is the source of truth — a finding
 // at path:line in the prior review is "fixed" if the line
-// no longer exists in HEAD, "still open" if it still
-// exists with the same code shape, and "not verifiable"
-// if the line moved or the surrounding code changed too
-// much to tell.
+// no longer exists in HEAD or the code inside the anchor's
+// ±5-line window changed since the previous head (BOOP-317 —
+// the window comparison is what credits in-place fixes the
+// old diff-only check read as "still open"), "still open" if
+// the window is identical, and "not verifiable" if the line
+// moved or the surrounding code changed too much to tell.
 //
 // The narrator consumes this via state.priorFindings and
 // emits a "Prior findings: N fixed, N still open, N not
@@ -39,6 +41,12 @@ const STATUS_PRIORITY: Record<PriorFindingStatus, number> = {
 export type PriorFinding = Finding & {
   status: PriorFindingStatus;
   rationale: string;
+  // BOOP-374: the pr_findings fingerprint the row was matched
+  // against, when the classification input came from the open
+  // set. Present on the wire of the prior_findings POST so the
+  // receiver can drive pr_findings.state; absent on legacy
+  // whole-history rows, which make no transition.
+  fingerprint?: string;
 };
 
 export type PriorFindingsSummary = {
@@ -60,6 +68,10 @@ export type PriorFindingInput = {
   rationale: string;
   severity: string;
   lens: string;
+  // BOOP-374: present when the input row came from the receiver's
+  // open pr_findings set; the classification POST echoes it so
+  // the receiver can address pr_findings.state by fingerprint.
+  fingerprint?: string;
   postedCommentId?: number;
 };
 
@@ -312,6 +324,9 @@ export async function classifyPriorFindings(
       line: p.line,
       status,
       rationale,
+      // BOOP-374: thread the pr_findings fingerprint through so
+      // the classification POST can address the state machine.
+      ...(p.fingerprint ? { fingerprint: p.fingerprint } : {}),
     });
     if (status === "fixed") summary.fixed += 1;
     else if (status === "still-open") summary.stillOpen += 1;
@@ -391,9 +406,49 @@ async function classifyOne(
     };
   }
 
+  // 2.5 (BOOP-317) Anchor-window comparison. When the file and
+  //     line still exist at HEAD, compare the ±5-line window
+  //     around the anchor between the previous head SHA and
+  //     HEAD. Windows differ → the code at the anchor changed
+  //     since the prior review → the fix is credited, even when
+  //     the diff hunk landed outside the ±5 diff window or kept
+  //     the line count stable (the b96692f shape: 0 credited,
+  //     eight actually fixed). Windows identical → the concern's
+  //     code shape is genuinely untouched, and the diff-nearby
+  //     check below cannot fire inside an identical window
+  //     anyway. previousHeadSha absent, or the prior blob
+  //     unreadable (file created after the prior review) → skip
+  //     the step, the current behavior.
+  const prevSha = ctxPreviousSha(deps);
+  if (prevSha) {
+    try {
+      const prev = await exec(
+        "git",
+        ["show", `${prevSha}:${p.path}`],
+        { cwd: repoDir, maxBuffer: 1 << 20 },
+      );
+      const prevWindow = anchorWindow(prev.stdout.split("\n"), p.line);
+      const headWindow = anchorWindow(headLines, p.line);
+      if (prevWindow.join("\n") !== headWindow.join("\n")) {
+        return {
+          status: "fixed",
+          rationale: `code at ${p.path}:${p.line} changed between ${prevSha.slice(0, 7)} and HEAD`,
+        };
+      }
+    } catch (err) {
+      deps.log?.("prior-findings", "anchor-window check failed", {
+        path: p.path,
+        err: String(err instanceof Error ? err.message : err),
+      });
+    }
+  }
+
   // 3. Check the diff for the same (path, line±5) range.
   //    If the diff touched lines near the finding, treat it
   //    as "not verifiable" — the surrounding code changed.
+  //    Reachable only when the window check above was skipped:
+  //    a differing window already returned "fixed", and an
+  //    identical window means no hunk touched within ±5.
   const baseSha = ctxPreviousSha(deps);
   if (baseSha) {
     try {
@@ -432,6 +487,17 @@ async function classifyOne(
 function ctxPreviousSha(deps: Deps): string | null {
   const ctx = (deps.currentCtx && deps.currentCtx()) as Ctx | undefined;
   return ctx?.previousHeadSha || null;
+}
+
+// anchorWindow is the ±5-line window the classifier compares
+// between the previous head and HEAD (BOOP-317): lines
+// [line-5, line+5], 1-based and clamped to the file's bounds.
+// Both windows clamp the same way, so a window that runs off
+// either edge of the file still compares deterministically.
+function anchorWindow(lines: string[], line: number, radius = 5): string[] {
+  const start = Math.max(0, line - 1 - radius);
+  const end = Math.min(lines.length, line + radius);
+  return lines.slice(start, end);
 }
 
 function parseDiffForTouchedLines(diff: string): number[] {

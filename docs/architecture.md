@@ -246,7 +246,7 @@ T+0s   Receiver looks up the tenant by slug, verifies
        X-Hub-Signature-256 against the tenant's KMS-decrypted secret
 T+0s   Receiver dedupes by delivery ID (FIFO ring), parses, filters,
        dedupes by Job name (= head SHA); every pull_request event
-       upserts the tracked_prs row before the review gates
+       upserts the prs row before the review gates
 T+0s   Receiver checks the daily cap + pause state
        (rate_limited ack with next-UTC-midnight reset when blocked)
 T+0s   Receiver posts 🐾 status comment (no trigger attribution;
@@ -336,7 +336,7 @@ State lives in four places:
 4. **SQLite (data layer).** A single file on a PVC (schema v15, 18
    tables) stores every run and its telemetry plus the tenant state:
    tenants, tenant_repos, tenant_config, tenant_memberships,
-   review_feedback, tracked_prs, artifacts, audit_events. The receiver
+   review_feedback, prs, artifacts, audit_events. The receiver
    writes the run row on Job submit; the runner POSTs the final
    telemetry at the end of the review. The data layer is the source of
    truth for runs older than the Job TTL (1h after finish) and for all
