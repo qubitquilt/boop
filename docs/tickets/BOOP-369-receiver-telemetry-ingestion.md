@@ -17,7 +17,7 @@ Evidence from the qubitquilt/boop#377 recovery
   every expert call failed, so `telemetryFromUsage` sends
   `model: ""` (`apps/runner/src/lib/openrouter/telemetry.ts:72`),
   and `RecordTelemetry` rejects an empty model
-  (`internal/webhook/runs_post.go:96-99`). A run whose
+  (`apps/receiver/internal/webhook/runs_post.go:96-99`). A run whose
   experts all failed is exactly the run whose cost and error
   telemetry matter most on the dashboard; today it is
   dropped.
@@ -47,18 +47,24 @@ Evidence from the qubitquilt/boop#377 recovery
   missing handler.
 - **Run `boop-qubitquilt-boop-377-67cf383` (14:48 UTC,
   review #3):** the empty-model 400 reproduced on a run that
-  was NOT a total expert failure — its aggregate telemetry
-  carried `model: ""` while its `orchestrator` lens row
-  named `z-ai/glm-5.3-flash` (11,381 in / 1,413 out). The
-  producer is the zero-findings placeholder's
-  `emptyTelemetry()` (`experts.ts:1100-1144`, see BOOP-371):
-  the aggregate ignores the lens rows' model, and the lens
-  row only has one because `buildOrchestratorLensRow` falls
-  back narrate → walkthrough → classify (`index.ts:661`) —
-  the placeholder's narrate model is `""`, which is falsy,
-  so the walkthrough's model won. The normalization in
-  scope 2 should backfill the grouping model from the lens
-  rows when the aggregate carries none.
+  was NOT a total expert failure. Two observations, stated
+  separately because they do not currently reconcile:
+  (a) the aggregate POST carried `model: ""` and was
+  rejected — the run detail renders the aggregate as absent;
+  (b) the run's `orchestrator` lens row landed with model
+  `z-ai/glm-5.3-flash` (11,381 in / 1,413 out). Under
+  `buildOrchestratorLensRow`'s nullish chain
+  (`nt?.model ?? wt?.model ?? ct?.model`, `index.ts:661`)
+  a present-empty narrate model stays in the row, so the
+  row's walkthrough-sourced model implies
+  `state.review.telemetry` was replaced or absent when the
+  row was built — while the rejected aggregate implies the
+  POST still carried the placeholder's empty model. Both
+  cannot follow from one flush state in this tree's code;
+  which assumption is wrong is open until BOOP-373 restores
+  the end-of-run logs (the STE polisher, which rewrites
+  `state.review`, is the prime suspect) — scope 1's payload
+  capture settles it without waiting for 373.
 - **Net effect:** the run-detail telemetry and lenses blocks
   (BOOP-281's tabs) and the admin cost views read empty for
   a healthy 8-minute run, and the dashboard telemetry POST
@@ -74,14 +80,28 @@ branch: "bad json" vs "model is required") is discarded.
 
 ## Scope
 
-1. Reproduce both failures against a local receiver first —
-   the telemetry 400 is deterministic
-   (`buildTelemetry(null, err)`); the lens_telemetry 500
-   needs pinning. The reproduction decides the shape of 3.
+1. Reproduce the telemetry 400 against a local receiver and
+   capture the exact payload a placeholder-shaped run sends —
+   `buildTelemetry(null, err)` is one producer, the
+   zero-findings placeholder's `emptyTelemetry()` the other
+   (BOOP-371); the capture settles which object the end-of-run
+   POST actually reads (see the `67cf383` bullet above).
+   The lens_telemetry failure is now pinned (Background,
+   SQLSTATE 23505 duplicate insert); its reproduction rides
+   the upsert fix. The reproduction decides the shape of 3.
 2. Receiver: accept a telemetry POST with an empty `model`
-   when a failure field is set — a failed run's row should
-   land (model empty) rather than 400. Normalize the stored
-   value for the dashboard's model grouping when empty.
+   rather than 400, with the rule made testable. Two
+   producers exist in the evidence: a failed call whose
+   `error` field is set (the field `errorToTelemetryContext`
+   populates, `apps/runner/src/lib/openrouter/telemetry.ts:49-64`)
+   and the zero-findings placeholder's all-zero aggregate
+   (BOOP-371's run — no `error` field, but lens rows
+   present with real models). Proposed rule: accept empty
+   `model` unconditionally and backfill the dashboard's
+   model grouping from the run's lens rows; the narrower
+   alternative (accept only when `error` is set or lens rows
+   exist) is the flagged judgment call — settle it before
+   the code.
 3. Receiver: log every telemetry-class 4xx/5xx with the
    reason (run, endpoint, reason) — including the 400
    branches that return silently today.

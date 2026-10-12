@@ -37,7 +37,7 @@ The 2026-10-11 recovery of the qubitquilt/boop#377 review run
 Mechanism, two layers:
 
 1. **Receiver.** `CountPriorReviews`
-   (`internal/github/client.go:236-271`) counts every summary
+   (`apps/receiver/internal/github/client.go:236-271`) counts every summary
    matching `IsBoopReviewSummary` and takes
    `extractPriorReviewSHA` from the newest one. A degraded
    summary is still a summary, so it both increments `#N` and
