@@ -129,6 +129,76 @@ const INLINE_EXEC_SUBSTRINGS = [
   "sh -c",
 ] as const;
 
+// BOOP-388: the fixer's git surface is an ALLOWLIST, not a denylist.
+//
+// The fixer is the first agent whose output becomes a push to a
+// customer branch, which changes the calculus: a denylist miss in
+// the review path wastes a review; a denylist miss here commits code
+// to someone's PR. So inside the fixer stage the read-only git
+// subcommands are enumerated and every other `git <verb>` is
+// refused — including the tempting ones: `add` (staging is the
+// runner's job), `commit`, `push`, `reset --hard`, `checkout`,
+// `clean`, `config`, `remote`. The commit + push happen in the
+// runner, outside the tool, in exactly one place (BOOP-390).
+//
+// Belt-grade, not parser-grade: tokens are split on whitespace and
+// shell separators, and leading/trailing operator noise is trimmed,
+// so `git status && git push` and `echo $(git push)` are both
+// caught. It is not a shell parser — the pod's existing posture
+// (non-root, read-only rootfs, NetworkPolicy) plus the prompt's
+// instruction hierarchy stay the primary controls, and the wave's
+// residual risk (untrusted test output steering an auto-commit) is
+// documented, not closed, by this list.
+export const FIXER_GIT_ALLOWLIST = [
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "ls-files",
+  "blame",
+  "grep",
+] as const;
+
+function assertFixerGitSurface(cmd: string): void {
+  // Re-split on shell separators so each pipeline segment is
+  // checked independently, then walk the tokens: for every `git`,
+  // the verb candidate (the first token that is not a flag) must be
+  // on the allowlist.
+  const segments = cmd.toLowerCase().split(/[|;&()\n]+/);
+  for (const segment of segments) {
+    const tokens = tokenizeForGuard(segment);
+    for (let i = 0; i < tokens.length; i++) {
+      const raw = tokens[i]!;
+      const stripped = raw.replace(/^[$(`&|;)'"]+/, "").replace(/[$(`&|;)'"]+$/, "");
+      if (stripped !== "git") continue;
+      // The verb candidate: the next token that is not a flag
+      // (`git -c foo=bar status` is refused at `-c`'s value — the
+      // fixer needs no one-shot config).
+      let verb: string | null = null;
+      for (let j = i + 1; j < tokens.length; j++) {
+        const t = tokens[j]!.replace(/^["']+/, "").replace(/["']+$/, "");
+        if (t.startsWith("-")) continue;
+        verb = t;
+        break;
+      }
+      if (verb === null) {
+        throw new Error(
+          "run_command: git requires a subcommand; the fixer's git surface is read-only",
+        );
+      }
+      if (!(FIXER_GIT_ALLOWLIST as readonly string[]).includes(verb)) {
+        throw new Error(
+          `run_command: git ${verb} is not available to the fixer; the runner performs git writes`,
+        );
+      }
+    }
+  }
+}
+
+/** Exposed for the tools tests; not a public seam. */
+export const _FIXER_SURFACE = { assertFixerGitSurface, FIXER_GIT_ALLOWLIST };
+
 function tokenizeForGuard(cmd: string): string[] {
   return cmd
     .split(/\s+/)
@@ -520,10 +590,21 @@ export function toolsAvailable(ctx: Partial<Ctx> | null | undefined, deps: Parti
   );
 }
 
-export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Partial<Deps> & { paths?: { repoDir: string }; execFile?: ExecFileLike; fs?: FsLike; caps?: unknown; diffRange?: string }): unknown[] {
+export type ToolSurface = "review" | "fixer";
+
+export function buildAgentTools(
+  ctx: Partial<Ctx> | null | undefined,
+  deps: Partial<Deps> & { paths?: { repoDir: string }; execFile?: ExecFileLike; fs?: FsLike; caps?: unknown; diffRange?: string },
+  opts: { surface?: ToolSurface } = {},
+): unknown[] {
   if (!toolsAvailable(ctx, deps)) {
     return [];
   }
+  // BOOP-388: scoping is by stage, not global. The review path's
+  // surface keeps today's behavior; the fixer stage flips git from
+  // deny to allow (read-only plumbing only — see
+  // assertFixerGitSurface).
+  const surface: ToolSurface = opts.surface ?? "review";
   const repoDir = deps.paths!.repoDir;
   const execFile = deps.execFile!;
   const fs = deps.fs!;
@@ -541,7 +622,10 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
     tool({
       name: "run_command",
       description:
-        "Run a shell command in the PR's working directory. Use this to execute the PR's test suite (e.g. `npm test`, `bun test`, `node --test`, `pytest`), build the project, or run any read-only verification. The working directory is locked to /work/repo; the command runs with a timeout and an output cap. Network commands (curl, wget, nc, ssh, ...) and references to the runner's secret mounts (/secrets, OPENROUTER_API_KEY, ...) are rejected by the tool guard.",
+        "Run a shell command in the PR's working directory. Use this to execute the PR's test suite (e.g. `npm test`, `bun test`, `node --test`, `pytest`), build the project, or run any read-only verification. The working directory is locked to /work/repo; the command runs with a timeout and an output cap. Network commands (curl, wget, nc, ssh, ...) and references to the runner's secret mounts (/secrets, OPENROUTER_API_KEY, ...) are rejected by the tool guard." +
+        (surface === "fixer"
+          ? " In the fixer stage git is READ-ONLY (status, diff, log, show, rev-parse, ls-files, blame, grep); every mutating git subcommand is refused, and the runner itself performs the commit and push."
+          : ""),
       inputSchema: z.object({
         command: z
           .string()
@@ -564,6 +648,9 @@ export function buildAgentTools(ctx: Partial<Ctx> | null | undefined, deps: Part
       // lint) without exhausting the runner pod.
       maxConcurrency: 2,
       execute: async ({ command }: { command: string }) => {
+        if (surface === "fixer") {
+          assertFixerGitSurface(command);
+        }
         const result = await runCommand(execFile, repoDir, command, caps.runCommand);
         // BOOP-222d: capture the run_command invocation as it
         // happens. stdout / stderr are truncated at 64 KB

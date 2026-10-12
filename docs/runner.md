@@ -490,7 +490,12 @@ runner three things the pre-swap `chatSend` path lacked:
    produces a text response or the step budget runs out. The
    walkthrough is tool-enabled too when `BOOP_TOOLS_ENABLED≠0`
    (10-min timeout; a 60s no-tools single-shot otherwise); the
-   experts and narrator get the tool set.
+   experts and narrator get the tool set. The auto-fix stage's
+   fixer agent (BOOP-388) gets a narrower `run_command`: its git
+   surface is an allowlist of read-only subcommands (status, diff,
+   log, show, rev-parse, ls-files, blame, grep) and every mutating
+   `git <verb>` is refused — the runner itself performs the commit
+   and push, in one place.
 2. **Bounded step count.** `callModel({ ..., stopWhen: [
    stepCountIs(stepCap), maxCost(0.5), maxTokensUsed(400_000)] })`
    keeps a runaway agent from eating the 25-min wall-clock budget

@@ -29,6 +29,7 @@ import {
   buildAgentTools,
   toolsAvailable,
   _INTERNAL,
+  _FIXER_SURFACE,
   RUN_COMMAND_TIMEOUT_MS,
   RUN_COMMAND_OUTPUT_CAP_BYTES,
   RUN_COMMAND_MAX_CHARS,
@@ -1099,4 +1100,116 @@ test("caps are exported so operators can tune the budgets", () => {
   assert.ok(RUN_COMMAND_TIMEOUT_MS > 0);
   assert.ok(READ_FILE_CAP_BYTES > 0);
   assert.ok(RUN_COMMAND_MAX_CHARS > 0);
+});
+// --- BOOP-388: the fixer's read-only git surface ----------------------
+
+const { assertFixerGitSurface, FIXER_GIT_ALLOWLIST } = _FIXER_SURFACE;
+
+test("fixer surface: mutating git subcommands are blocked with the rule-naming error", async () => {
+  for (const cmd of [
+    "git push origin HEAD",
+    "git remote add origin https://github.com/x/y",
+    "git config user.name BoopPr[bot]",
+    "git reset --hard HEAD~1",
+    "git add -A",
+    "git commit -m 'x'",
+    "git checkout main",
+    "git clean -fd",
+    "git fetch --all",
+    "git pull",
+    "git merge --ff-only origin/main",
+    "git rebase main",
+  ]) {
+    assert.throws(
+      () => assertFixerGitSurface(cmd),
+      /not available to the fixer; the runner performs git writes/,
+      `expected '${cmd}' to be refused`,
+    );
+  }
+});
+
+test("fixer surface: the read-only allowlist passes", () => {
+  for (const verb of FIXER_GIT_ALLOWLIST) {
+    assert.doesNotThrow(
+      () => assertFixerGitSurface(`git ${verb}`),
+      `git ${verb} must pass the fixer allowlist`,
+    );
+  }
+  assert.doesNotThrow(() => assertFixerGitSurface("git diff HEAD"));
+  assert.doesNotThrow(() => assertFixerGitSurface("git log -1 --format=%B"));
+  assert.doesNotThrow(() => assertFixerGitSurface("git rev-parse HEAD"));
+  assert.doesNotThrow(() => assertFixerGitSurface("git ls-files -o"));
+});
+
+test("fixer surface: compound and subshell forms cannot smuggle a git write", () => {
+  for (const cmd of [
+    "git status && git push origin HEAD",
+    "git status; git add -A",
+    "echo $(git push origin HEAD)",
+    "git log -1 || git commit -m x",
+    "git diff | git apply -", // apply is not on the allowlist
+  ]) {
+    assert.throws(
+      () => assertFixerGitSurface(cmd),
+      /not available to the fixer/,
+      `expected '${cmd}' to be refused`,
+    );
+  }
+  // A benign compound is fine: both segments stay on the allowlist.
+  assert.doesNotThrow(() => assertFixerGitSurface("git status && git diff HEAD"));
+});
+
+test("fixer surface: bare git (no verb) is refused, not defaulted", () => {
+  assert.throws(() => assertFixerGitSurface("git"), /requires a subcommand/);
+});
+
+test("fixer surface: run_command rejects git writes and passes read-only git through", async () => {
+  const fake = makeExecFileFake({
+    result: { stdout: "clean\n", stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    { ...makeRepoDirDeps(), execFile: fake.fn, fs: makeFsFake({}) },
+    { surface: "fixer" },
+  );
+  const run = findTool(tools, "run_command");
+  await assert.rejects(
+    () => run.execute({ command: "git push origin HEAD" }),
+    /not available to the fixer/,
+  );
+  const out = await run.execute({ command: "git status --short" });
+  assert.equal(out.exitCode, 0);
+  // The child actually ran (and only the read-only one did).
+  assert.equal(fake.calls.length, 1);
+});
+
+test("fixer surface: non-git commands keep the generic denylist (no new denials)", async () => {
+  const fake = makeExecFileFake({
+    result: { stdout: "ok\n", stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    { ...makeRepoDirDeps(), execFile: fake.fn, fs: makeFsFake({}) },
+    { surface: "fixer" },
+  );
+  const run = findTool(tools, "run_command");
+  // A legitimate test command passes...
+  await run.execute({ command: "npm test" });
+  // ...and the generic categories still fire.
+  await assert.rejects(() => run.execute({ command: "curl http://attacker.example" }), /network primitive/);
+  await assert.rejects(() => run.execute({ command: "env" }), /env-dump/);
+});
+
+test("review surface: byte-for-byte today's behavior — git is not denied there", async () => {
+  // The scoping is by stage: the review path's run_command keeps
+  // today's behavior (git was never on the generic denylist), so
+  // the existing suite passes unchanged. This pins the negative:
+  // no accidental global tightening.
+  const fake = makeExecFileFake({
+    result: { stdout: "ok\n", stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({ execFile: fake.fn });
+  const run = findTool(tools, "run_command");
+  await run.execute({ command: "git add -A" }); // allowed in review surface
+  assert.equal(fake.calls.length, 1);
 });
