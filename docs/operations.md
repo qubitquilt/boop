@@ -138,6 +138,27 @@ once a single repo needs more than one concurrent review.
 
 **Related tickets.** BOOP-216, BOOP-300.
 
+### Auto-fix lease queueing (BOOP-386/391)
+
+The `auto_fix` stage is the Job's tail: after the fixer pushes, the
+Job still owes the fix-summary comment, cleanup and `done`, so the
+repo Lease is **held for the Job's entire duration** — the
+`leaseDurationSeconds` TTL does not clear it; the terminal-Job
+reconciler pass does. A fix Job plus its automatic re-review
+therefore serializes every other PR in that repo behind it, and a
+concurrent PR's webhook pays the standard ~8s → 500 → GitHub
+redelivery path above.
+
+The fixer slice is tenant-tunable (`BOOP_AUTOFIX_DEADLINE_MS`,
+default 20 min; `BOOP_AUTOFIX_MAX_ITERATIONS`, default 4). Raising
+it lengthens the queue, not just the Job: the runner logs the
+worst-case arithmetic (review ceiling + fixer slice + ~5 min of
+posting headroom) at boot on the `runner-budget` line — check that
+sum against the tenant's `runner_resources.active_deadline_seconds`
+before raising either knob.
+
+**Related tickets.** BOOP-386, BOOP-391, BOOP-216.
+
 ### Receiver cannot find tenant PVC + Lease (BOOP-216)
 
 **Background.** The receiver's `resolveTenantPVCLease`

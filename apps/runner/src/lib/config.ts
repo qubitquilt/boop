@@ -133,6 +133,39 @@ export const RETRO_RUBRIC_FILE = "agents/retro.md" as const;
 export const DEFAULT_STE_MAX_DRIFT = 0;
 export const DEFAULT_STE_MAX_ITERATIONS = 5;
 
+// BOOP-386: the auto-fix wave's budget slice. The fix stage is the
+// Job's tail, so its wall clock is bounded by its own knobs, not by
+// inflating the review ceiling: BOOP_AUTOFIX_DEADLINE_MS bounds the
+// whole edit → run tests → read failures loop; MAX_ITERATIONS bounds
+// the agent calls; MAX_FILES / MAX_LINES bound the diff the runner
+// will commit (BOOP-387's enforceDiffBounds reads the last two). The
+// deadline is advisory against the tenant's
+// runner_resources.active_deadline_seconds — a longer slice holds
+// the repo Lease longer (BOOP-216), which docs/operations.md
+// documents.
+export const DEFAULT_AUTOFIX_DEADLINE_MS = 1_200_000; // 20 min
+export const DEFAULT_AUTOFIX_MAX_ITERATIONS = 4;
+export const DEFAULT_AUTOFIX_MAX_FILES = 10;
+export const DEFAULT_AUTOFIX_MAX_LINES = 200;
+
+// BOOP-386: the posting headroom the boot budget assumes after the
+// review + fix slice (status PATCHes, summary, inlines, the fix
+// summary comment).
+export const AUTOFIX_POSTING_HEADROOM_MS = 5 * 60 * 1000;
+
+/**
+ * BOOP-386: the worst-case wall clock the boot log prints — review
+ * ceiling + fixer slice + posting headroom. The caller checks it
+ * against the tenant's runner_resources.active_deadline_seconds;
+ * the Job deadline itself is not visible to the runner process.
+ */
+export function autoFixWorstCaseMs(
+  autofixDeadlineMs: number,
+  reviewCeilingMs: number = RUNNER_CALL_TIMEOUT_MS,
+): number {
+  return reviewCeilingMs + autofixDeadlineMs + AUTOFIX_POSTING_HEADROOM_MS;
+}
+
 // Per-iteration timeout for the STE polisher. The polisher is
 // single-shot (no tools, no agent loop) and writes prose, so
 // 60s is generous for a normal call. The default
@@ -232,6 +265,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // BOOP-386: the auto-fix budget slice. The fix stage reads these
+  // off ctx (never re-parsing env); 387's bounds and 389's loop are
+  // the consumers.
+  autofixDeadlineMs: number;
+  autofixMaxIterations: number;
+  autofixMaxFiles: number;
+  autofixMaxLines: number;
   // Meta-review challenge/refine loop. validateEnabled gates
   // the validator LLM call (default on); metaReviewPasses
   // caps the challenge→refine iterations (default 2).
@@ -458,6 +498,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     steMaxIterations: parsePositiveIntWithDefault(
       env.BOOP_STE_MAX_ITERATIONS,
       DEFAULT_STE_MAX_ITERATIONS,
+    ),
+    // BOOP-386: the auto-fix budget slice. Unset → defaults; garbage
+    // → defaults (the same parse helpers every other knob uses).
+    autofixDeadlineMs: parsePositiveIntWithDefault(
+      env.BOOP_AUTOFIX_DEADLINE_MS,
+      DEFAULT_AUTOFIX_DEADLINE_MS,
+    ),
+    autofixMaxIterations: parsePositiveIntWithDefault(
+      env.BOOP_AUTOFIX_MAX_ITERATIONS,
+      DEFAULT_AUTOFIX_MAX_ITERATIONS,
+    ),
+    autofixMaxFiles: parsePositiveIntWithDefault(
+      env.BOOP_AUTOFIX_MAX_FILES,
+      DEFAULT_AUTOFIX_MAX_FILES,
+    ),
+    autofixMaxLines: parsePositiveIntWithDefault(
+      env.BOOP_AUTOFIX_MAX_LINES,
+      DEFAULT_AUTOFIX_MAX_LINES,
     ),
     // Meta-review challenge/refine loop. Default on + 2
     // passes: challenge the findings, apply verdicts, one

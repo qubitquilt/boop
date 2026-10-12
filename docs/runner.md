@@ -291,6 +291,10 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_STE_LINT_ENABLED` | Job template | `1` (default) to run the STE polisher loop; `0` to bypass the LLM-driven rewrite (the mechanical pass still records drift telemetry). |
 | `BOOP_STE_MAX_DRIFT` | Job template | Maximum drift count the STE polisher accepts. `0` (default) is strict; relax it for noisy models without code change. |
 | `BOOP_STE_MAX_ITERATIONS` | Job template | Hard cap on the adaptive polisher loop. `5` by default; the loop also stops early on no-improvement plateau (two consecutive iterations without progress) so a high cap is safe. |
+| `BOOP_AUTOFIX_DEADLINE_MS` | Job template | BOOP-386: wall-clock ceiling for the whole auto-fix stage (default `1200000` = 20 min). Advisory against the tenant's `runner_resources.active_deadline_seconds` — a longer slice holds the repo Lease longer (see [operations.md](./operations.md#auto-fix-lease-queueing)). |
+| `BOOP_AUTOFIX_MAX_ITERATIONS` | Job template | BOOP-386: cap on the fixer's edit → run tests → read failures cycles (default `4`). |
+| `BOOP_AUTOFIX_MAX_FILES` | Job template | BOOP-387: max files the fix diff may touch (default `10`). Over bounds → skip comment, no commit. |
+| `BOOP_AUTOFIX_MAX_LINES` | Job template | BOOP-387: max changed lines the fix diff may contain (default `200`). Over bounds → skip comment, no commit. |
 | `BOOP_RUNNER_CALL_TIMEOUT_MS` | Job template | Per-call SDK wall-clock ceiling (default `1500000` = 25 min; `RUNNER_CALL_TIMEOUT_MS`). |
 | `BOOP_EXPERT_TIMEOUT_MS` | Job template | Per-expert call timeout (default 15 min). |
 | `BOOP_WALKTHROUGH_TIMEOUT_MS` | Job template | Walkthrough timeout when tools are enabled (default 10 min; the no-tools single-shot stays 60s). |
@@ -317,10 +321,12 @@ sets all of them; if a value is missing the Job fails to start.
 
 ## Lifecycle (`main`)
 
-`run()` walks six macro stages (`STAGES` in `lib/workflow.ts`):
-`handshake → fetch → sniff → summary → inlines → cleanup`. The
+`run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):
+`handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
 `sniff` stage walks the 11-sub-stage review sub-workflow listed
-under [Review pipeline](#review-pipeline-sub-workflow).
+under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
+stage is the auto-fix pass (BOOP-386): gated on the `auto_fix`
+feature flag, skipped with one log line when the flag is off.
 
 ```
 1.  Parse env, validate required vars; mint the run id
@@ -339,8 +345,10 @@ under [Review pipeline](#review-pipeline-sub-workflow).
 5.  summary — post the summary comment (confidence badge,
     boop-head-sha / boop-review-id dedup markers, artifacts block)
 6.  inlines — post line-pinned review comments (boop-inline dedup)
-7.  cleanup — resolve/minimize prior Boop artifacts (re-reviews)
-8.  PATCH status → "🦴 bone delivered"               ← status: done
+7.  fix — auto_fix flag only: fixer loop + one commit + fix summary
+    (BOOP-386/389/390); silence when nothing is fixable
+8.  cleanup — resolve/minimize prior Boop artifacts (re-reviews)
+9.  PATCH status → "🦴 bone delivered"               ← status: done
 ```
 
 Two side channels run alongside the stage walk: every stage

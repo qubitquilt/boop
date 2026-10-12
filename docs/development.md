@@ -638,6 +638,7 @@ the cluster does not match the GitHub App config. Compare
 | Change the dedup key | `apps/receiver/internal/webhook/handler.go` `buildJobName` |
 | Change the request grammar | `apps/receiver/internal/webhook/handler.go` `reviewRequestRegex` |
 | Add a new env var to the Job | `apps/receiver/internal/webhook/jobbuilder.go` (`reviewJobEnvVars`) + `apps/runner/src/lib/config.ts` `loadConfig` (env destructuring) + `apps/runner/src/index.ts` (ctx field uses) |
+| Tune the auto-fix budget | The four `BOOP_AUTOFIX_*` knobs (`BOOP-386`) are Job-template env, not `reviewJobEnvVars` — the receiver needs no code when a tenant raises them, but `runner_resources.active_deadline_seconds` must cover the review ceiling + the fixer slice (see the runner's boot `runner-budget` line), and a longer fixer slice holds the repo Lease longer (BOOP-216). See [operations.md](./operations.md#auto-fix-lease-queueing). |
 | Bump the OpenRouter SDK version | `apps/runner/package.json` |
 | Add a new cluster overlay | [deployment.md](./deployment.md#to-add-a-new-cluster) |
 | Change a status emoji / label | Both the receiver's `STATUS` (`apps/receiver/internal/webhook/handler.go`) and the runner's `STATUS` (`apps/runner/src/lib/config.ts`). The receiver builds the initial body; the runner appends the timeline. |

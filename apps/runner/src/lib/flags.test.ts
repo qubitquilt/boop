@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  FLAG_AUTO_FIX,
   FLAG_CODE_GRAPH,
   FLAG_CODE_HISTORY,
   RUNNER_FEATURE_FLAG_KEYS,
@@ -181,9 +182,9 @@ describe("runner feature-flag keys", () => {
         if (key === null) continue;
         assert.doesNotMatch(
           key,
-          /^["'](code_graph|code_history)["']$/,
+          /^["'](code_graph|code_history|auto_fix)["']$/,
           `${path}: isEnabled(${args.trim()}) uses a bare flag literal; ` +
-            `use FLAG_CODE_GRAPH / FLAG_CODE_HISTORY`,
+            `use the declared FLAG_* constant`,
         );
       }
     }
@@ -262,10 +263,11 @@ describe("runner feature-flag keys", () => {
     // compare identifiers. The `declared` check below maps each
     // identifier to its value and confirms the value is a declared
     // key — which is the half that actually fails on drift.
-    const IDENTIFIERS = ["FLAG_CODE_GRAPH", "FLAG_CODE_HISTORY"];
+    const IDENTIFIERS = ["FLAG_CODE_GRAPH", "FLAG_CODE_HISTORY", "FLAG_AUTO_FIX"];
     const IDENTIFIER_VALUE: Record<string, string> = {
       FLAG_CODE_GRAPH: FLAG_CODE_GRAPH,
       FLAG_CODE_HISTORY: FLAG_CODE_HISTORY,
+      FLAG_AUTO_FIX: FLAG_AUTO_FIX,
     };
     const declared = new Set(RUNNER_FEATURE_FLAG_KEYS);
     let gates = 0;
@@ -276,7 +278,7 @@ describe("runner feature-flag keys", () => {
         gates++;
         assert.ok(
           IDENTIFIERS.includes(key),
-          `${path}: gate on '${key}' — not FLAG_CODE_GRAPH / FLAG_CODE_HISTORY`,
+          `${path}: gate on '${key}' — not a declared FLAG_* constant`,
         );
         const wireKey = IDENTIFIER_VALUE[key];
         assert.ok(
@@ -291,13 +293,13 @@ describe("runner feature-flag keys", () => {
     // future cleanup reads the two as redundant and drops this,
     // the scanner test above still passes while the walk silently
     // stops seeing the real gates.
-    assert.equal(gates, 4, "expected the four documented gate call sites");
+    assert.equal(gates, 5, "expected the five documented gate call sites");
   });
 
-  it("declares both keys exactly once in the key list", () => {
+  it("declares every key exactly once in the key list", () => {
     assert.deepEqual(
       [...RUNNER_FEATURE_FLAG_KEYS].sort(),
-      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY].sort(),
+      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX].sort(),
     );
     // No duplicates — a repeated entry would mean the list drifted.
     assert.equal(
@@ -314,6 +316,7 @@ describe("runner feature-flag keys", () => {
     // wire SHAPE; the spellings are pinned here, against literals.
     assert.equal(FLAG_CODE_GRAPH, "code_graph");
     assert.equal(FLAG_CODE_HISTORY, "code_history");
+    assert.equal(FLAG_AUTO_FIX, "auto_fix");
   });
 
   it("each declared key survives the env -> flags -> isEnabled round trip", () => {

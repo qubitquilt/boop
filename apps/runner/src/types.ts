@@ -115,6 +115,13 @@ export type Ctx = {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // BOOP-386: the auto-fix budget slice (parsed in loadConfig).
+  // The fix stage reads these; 387's diff bounds and 389's loop are
+  // the consumers.
+  autofixDeadlineMs: number;
+  autofixMaxIterations: number;
+  autofixMaxFiles: number;
+  autofixMaxLines: number;
   // Meta-review challenge/refine loop knobs. metaReviewPasses
   // bounds the challenge → refine iterations (default 2);
   // validateEnabled toggles the validator LLM call (default
@@ -723,6 +730,11 @@ export type Overrides = {
       parseFailed: boolean;
     }>;
   }>;
+  // BOOP-386: the fix stage's test seam. Tests inject a stub so they
+  // can drive the macro stage without the real fixer. Production
+  // wires the default — lib/autofix.ts from BOOP-389 (selection →
+  // cache prep → agent loop → commit + push, all fail-soft).
+  runAutoFix?: (ctx: Ctx, deps: Deps, state: State) => Promise<void>;
 };
 
 // --- Stage --------------------------------------------------------------

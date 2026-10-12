@@ -70,7 +70,7 @@ import {
   codeGraphStatus,
 } from "./codegraph.ts";
 import { collectRepoShape, collectDiffShape } from "./run-stats.ts";
-import { FLAG_CODE_GRAPH, isEnabled } from "./flags.ts";
+import { FLAG_AUTO_FIX, FLAG_CODE_GRAPH, isEnabled } from "./flags.ts";
 import {
   affectedTestsMessage,
   availableTestsMessage,
@@ -166,6 +166,7 @@ type MacroStageId =
   | "sniff"
   | "summary"
   | "inlines"
+  | "fix"
   | "cleanup";
 
 type SubStageId =
@@ -243,6 +244,26 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
     retryable: true,
     gate: inlinesGate,
     run: inlinesStage,
+  },
+  {
+    id: "fix",
+    statusStage: null,
+    // BOOP-386: gated on the `auto_fix` feature flag; flag off the
+    // stage logs one skip line and the pipeline is byte-identical to
+    // pre-wave runs. No status emoji — the STATUS contract between
+    // receiver and runner stays untouched in v1.
+    description:
+      "Auto-fix pass (auto_fix flag): select the mechanical findings, run the fixer agent loop against the working tree inside the BOOP_AUTOFIX_* budget slice, then commit + push the bounded diff as the bot and post the fix summary. Skipped entirely when the flag is off; silence (no fixable findings, no diff) is a correct outcome.",
+    input: "ctx.featureFlags, ctx.autofix*, state.findings, /work/repo",
+    output:
+      "a pushed fix commit + one fix-summary comment (or a skip comment / nothing, per BOOP-390's skip table)",
+    idempotent: false,
+    // Fail-soft by contract (BOOP-389): any throw inside the loop
+    // becomes an errlog + a structured report, never a run failure.
+    // No retry — the iteration cap is the retry.
+    retryable: false,
+    gate: fixGate,
+    run: fixStage,
   },
   {
     id: "cleanup",
@@ -886,6 +907,45 @@ async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateRe
     return { ok: false, reason: "no review landed; nothing to clean up" };
   }
   return { ok: true };
+}
+
+// --- fix macro-stage (BOOP-386) -----------------------------------------
+
+// fixGate is trivially true on purpose. "Skip" is a normal outcome
+// for this stage, not a failure: flag off and an empty selection are
+// both silent no-ops, and routing either through a gate failure
+// would post "failed" on a healthy review — the same reasoning the
+// ste-lint-polisher gate documents. The run() body owns every
+// short-circuit.
+async function fixGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+// BOOP-386: the fix stage's default body — the skeleton. BOOP-389
+// replaces this with the real loop (lib/autofix.ts: selection →
+// cache prep → agent loop → commit + push). Until then the stage
+// exists, is flag-gated, and does nothing beyond logging the slice
+// it would spend.
+async function defaultRunAutoFix(ctx: Ctx, deps: Deps, state: State): Promise<void> {
+  deps.log("fix", "auto_fix skeleton: the agent loop lands in BOOP-389", {
+    findings: (state.findings ?? []).length,
+    deadlineMs: ctx.autofixDeadlineMs,
+    maxIterations: ctx.autofixMaxIterations,
+    maxFiles: ctx.autofixMaxFiles,
+    maxLines: ctx.autofixMaxLines,
+  });
+}
+
+async function fixStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_AUTO_FIX)) {
+    deps.log("fix", "auto_fix flag off; stage skipped");
+    return;
+  }
+  deps.log("fix", "auto_fix enabled; running fix stage", {
+    findings: (state.findings ?? []).length,
+  });
+  const runAutoFixFn = overrides.runAutoFix ?? defaultRunAutoFix;
+  await runAutoFixFn(ctx, deps, state);
 }
 
 // --- macro-stage functions ----------------------------------------------

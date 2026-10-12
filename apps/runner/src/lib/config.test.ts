@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  autoFixWorstCaseMs,
   loadConfig,
   parseCsvList,
   parseProviderPreferences,
@@ -525,4 +526,50 @@ test("loadConfig honours BOOP_META_REVIEW_PASSES (floored at 1)", () => {
     BOOP_META_REVIEW_PASSES: "0",
   });
   assert.equal(floored.metaReviewPasses, 1);
+});
+
+// --- BOOP-386: the auto-fix budget slice ---------------------------------
+
+test("loadConfig defaults the auto-fix slice (unset → 20 min / 4 / 10 / 200)", () => {
+  const ctx = loadConfig(validEnv);
+  assert.equal(ctx.autofixDeadlineMs, 1_200_000);
+  assert.equal(ctx.autofixMaxIterations, 4);
+  assert.equal(ctx.autofixMaxFiles, 10);
+  assert.equal(ctx.autofixMaxLines, 200);
+});
+
+test("loadConfig garbage in the auto-fix knobs falls back to the defaults", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_AUTOFIX_DEADLINE_MS: "soon",
+    BOOP_AUTOFIX_MAX_ITERATIONS: "-2",
+    BOOP_AUTOFIX_MAX_FILES: "many",
+    BOOP_AUTOFIX_MAX_LINES: "",
+  });
+  assert.equal(ctx.autofixDeadlineMs, 1_200_000);
+  assert.equal(ctx.autofixMaxIterations, 4);
+  assert.equal(ctx.autofixMaxFiles, 10);
+  assert.equal(ctx.autofixMaxLines, 200);
+});
+
+test("loadConfig honours the auto-fix knobs when set", () => {
+  const ctx = loadConfig({
+    ...validEnv,
+    BOOP_AUTOFIX_DEADLINE_MS: "600000",
+    BOOP_AUTOFIX_MAX_ITERATIONS: "2",
+    BOOP_AUTOFIX_MAX_FILES: "5",
+    BOOP_AUTOFIX_MAX_LINES: "80",
+  });
+  assert.equal(ctx.autofixDeadlineMs, 600_000);
+  assert.equal(ctx.autofixMaxIterations, 2);
+  assert.equal(ctx.autofixMaxFiles, 5);
+  assert.equal(ctx.autofixMaxLines, 80);
+});
+
+test("autoFixWorstCaseMs = review ceiling + fixer slice + posting headroom", () => {
+  // Defaults: 25 min review + 20 min fixer + 5 min posting = 50 min.
+  // That is the number an operator checks against
+  // runner_resources.active_deadline_seconds.
+  assert.equal(autoFixWorstCaseMs(1_200_000), 50 * 60 * 1000);
+  assert.equal(autoFixWorstCaseMs(600_000, 25 * 60 * 1000), 40 * 60 * 1000);
 });
