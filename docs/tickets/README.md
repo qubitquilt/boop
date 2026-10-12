@@ -914,6 +914,25 @@ BOOP-395 while this wave was still open. Same call as every wave
 before it (`eda9332`): main's numbering is landed, so the open
 branch moves.
 
+**Implemented (this branch, stack #390, PRs #384 → #389):** the
+audit document and the ticket drafts ride the bottom PR (#384);
+then the correctness tier in commit order — 398's mirror
+restoration (#385), 401's Ruby source drop (#386), 400's inert
+build-arg removal (#387), 399's workspace checks gate (#388) —
+with 396's `docs/deployment.md` runner-sizing note on top (#389).
+Note the PR/ticket numbering is offset, not aligned: PR #386
+carries BOOP-401, PR #388 carries BOOP-399. 396's manifest half
+(`maxRunners: 8` + runner requests/limits on both scale sets)
+lives in `homelab-infra` on `ci/boop-383-runner-ceiling`, per the
+two-repo rule. Not started: 397 (concurrency groups + the
+Playwright apt cache). Untouched by design: 402–406 — each
+carries a real decision (402's RBAC prerequisite, whether 403 is
+wanted at all, 405's three-clean-days measurement gate, 406's
+dependency on 399 landing). Outstanding from 399's acceptance:
+marking `checks` a required status check is a repo-settings
+change, and the deliberately-broken-lint verification needs a web
+PR after merge.
+
 ### Signup gate wave (BOOP-363 → BOOP-367)
 
 Replaces the BOOP-BETA-1 closed-beta allowlist with the pause
