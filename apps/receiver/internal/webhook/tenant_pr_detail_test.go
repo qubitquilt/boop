@@ -198,6 +198,9 @@ func TestBOOP373_PRDetail(t *testing.T) {
 	if got.FindingsTruncated {
 		t.Error("findings_truncated = true on a PR with 2 findings")
 	}
+	if got.FindingsTotal != 2 {
+		t.Errorf("findings_total = %d, want 2", got.FindingsTotal)
+	}
 	byState := map[string]TenantPRFindingResponse{}
 	for _, f := range got.Findings {
 		byState[f.State] = f
@@ -291,6 +294,9 @@ func TestBOOP373_FindingsTruncationFlag(t *testing.T) {
 	}
 	if !got.FindingsTruncated {
 		t.Error("findings_truncated = false with 212 rows on the PR")
+	}
+	if got.FindingsTotal != 212 {
+		t.Errorf("findings_total = %d, want 212", got.FindingsTotal)
 	}
 	// The rollup is the whole truth: it counts every row.
 	total := int64(0)

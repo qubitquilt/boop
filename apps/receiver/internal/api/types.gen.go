@@ -1113,6 +1113,9 @@ type TenantPRDetailResponse struct {
 	Findings       []TenantPRFinding `json:"findings"`
 	FindingsRollup PRFindingsRollup  `json:"findings_rollup"`
 
+	// FindingsTotal Every pr_findings row on the PR, truncated or not — the denominator for findings_truncated, so a consumer can render "showing 200 of N" without summing the rollup.
+	FindingsTotal int `json:"findings_total"`
+
 	// FindingsTruncated True when the PR has more pr_findings rows than the 200-row cap — keyed off findings_rollup, which counts every row.
 	FindingsTruncated bool `json:"findings_truncated"`
 

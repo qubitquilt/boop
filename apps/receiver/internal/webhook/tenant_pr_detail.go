@@ -40,6 +40,10 @@ type TenantPRDetailResponse struct {
 	// imply. This flag is keyed off the rollup — true means the
 	// array is truncated and the rollup is the whole truth.
 	FindingsTruncated bool `json:"findings_truncated"`
+	// BOOP-380 review #2 O2: the denominator for the flag, so a
+	// consumer renders "showing 200 of N" without summing the
+	// rollup.
+	FindingsTotal int64 `json:"findings_total"`
 }
 
 // TenantPRDetailPR is the detail header's projection of the prs
@@ -241,6 +245,7 @@ func (h *Handler) TenantPRDetail(w http.ResponseWriter, r *http.Request) {
 		TelemetryRollup:   telemetry,
 		Findings:          findingsOut,
 		FindingsTruncated: findingsTotal > int64(len(findingsOut)),
+		FindingsTotal:     findingsTotal,
 	})
 }
 

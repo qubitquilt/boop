@@ -589,22 +589,34 @@ paths:
         One resolver with two behaviors, matching the receiver's single
         route. A numeric {ref} is an ARTIFACT ID — the download resolves
         exactly the row named, so two artifacts of the same kind return
-        different bytes. Any other value is a KIND — the original
+        different bytes; an id that names no artifact in this run (or
+        another run's) is 404. Any other value is a KIND — the original
         BOOP-274d lookup, which resolves the FIRST artifact matching the
         kind (kept for the summary tab; prefer the id form, the runner
-        emits many artifacts per kind). A ref that names no artifact in
-        this run reads as 404 either way.
+        emits many artifacts per kind); a kind with no artifact on the
+        run is 404. A ref that is neither a positive integer nor a
+        whitelisted kind — including 0 and negative numbers — is 400
+        with the reason in a plain-text body.
       security: [{ boopSession: [] }]
       parameters:
         - { $ref: "#/components/parameters/TenantID" }
         - { $ref: "#/components/parameters/RunID" }
-        - { name: ref, in: path, required: true, schema: { type: string }, description: "Artifact id (positive integer) or artifact kind." }
+        - name: ref
+          in: path
+          required: true
+          schema: { type: string }
+          description: >-
+            Artifact id (positive integer) or artifact kind. The kinds
+            are the ArtifactKind enum: prompt, response, diff,
+            tool_invocation, telemetry, summary.
       responses:
         "200":
           description: Presigned URL + expiry for the resolved artifact's own s3_key.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ArtifactDownload" }
+        "400":
+          description: The ref is neither an artifact id nor a whitelisted kind; the body is plain text naming the reason.
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/DataLayerDisabled" }
   /api/tenants/{id}/runs/{runID}/feedback:
@@ -2249,7 +2261,7 @@ components:
         posted_comment_id: { type: integer }
     TenantPRDetailResponse:
       type: object
-      required: [pr, github_fresh, runs, findings_rollup, telemetry_rollup, findings, findings_truncated]
+      required: [pr, github_fresh, runs, findings_rollup, telemetry_rollup, findings, findings_truncated, findings_total]
       properties:
         pr: { $ref: "#/components/schemas/TenantPRDetailPR" }
         github_fresh:
@@ -2273,6 +2285,12 @@ components:
           description: >-
             True when the PR has more pr_findings rows than the 200-row
             cap — keyed off findings_rollup, which counts every row.
+        findings_total:
+          type: integer
+          description: >-
+            Every pr_findings row on the PR, truncated or not — the
+            denominator for findings_truncated, so a consumer can render
+            "showing 200 of N" without summing the rollup.
     PRFindingsRollup:
       type: object
       required: [by_state, by_severity]

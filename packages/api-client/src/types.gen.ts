@@ -433,7 +433,7 @@ export interface paths {
         };
         /**
          * Mint a presigned GET URL (5-min TTL; BOOP-274d/378).
-         * @description One resolver with two behaviors, matching the receiver's single route. A numeric {ref} is an ARTIFACT ID — the download resolves exactly the row named, so two artifacts of the same kind return different bytes. Any other value is a KIND — the original BOOP-274d lookup, which resolves the FIRST artifact matching the kind (kept for the summary tab; prefer the id form, the runner emits many artifacts per kind). A ref that names no artifact in this run reads as 404 either way.
+         * @description One resolver with two behaviors, matching the receiver's single route. A numeric {ref} is an ARTIFACT ID — the download resolves exactly the row named, so two artifacts of the same kind return different bytes; an id that names no artifact in this run (or another run's) is 404. Any other value is a KIND — the original BOOP-274d lookup, which resolves the FIRST artifact matching the kind (kept for the summary tab; prefer the id form, the runner emits many artifacts per kind); a kind with no artifact on the run is 404. A ref that is neither a positive integer nor a whitelisted kind — including 0 and negative numbers — is 400 with the reason in a plain-text body.
          */
         get: operations["presignTenantArtifactDownload"];
         put?: never;
@@ -1622,6 +1622,8 @@ export interface components {
             findings: components["schemas"]["TenantPRFinding"][];
             /** @description True when the PR has more pr_findings rows than the 200-row cap — keyed off findings_rollup, which counts every row. */
             findings_truncated: boolean;
+            /** @description Every pr_findings row on the PR, truncated or not — the denominator for findings_truncated, so a consumer can render "showing 200 of N" without summing the rollup. */
+            findings_total: number;
         };
         PRFindingsRollup: {
             /** @description Counts keyed by pr_findings.state (open / resolved / not-verifiable). */
@@ -3053,7 +3055,7 @@ export interface operations {
                 /** @description The tenant slug. */
                 id: components["parameters"]["TenantID"];
                 runID: components["parameters"]["RunID"];
-                /** @description Artifact id (positive integer) or artifact kind. */
+                /** @description Artifact id (positive integer) or artifact kind. The kinds are the ArtifactKind enum: prompt, response, diff, tool_invocation, telemetry, summary. */
                 ref: string;
             };
             cookie?: never;
@@ -3068,6 +3070,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ArtifactDownload"];
                 };
+            };
+            /** @description The ref is neither an artifact id nor a whitelisted kind; the body is plain text naming the reason. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: components["responses"]["NotFound"];
             503: components["responses"]["DataLayerDisabled"];
