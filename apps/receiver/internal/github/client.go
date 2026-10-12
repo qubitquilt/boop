@@ -153,7 +153,7 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 }
 
 // CommitMeta is the slice of a commit the auto-fix carve-out needs
-// (BOOP-402): the commit message (the `Auto-fix: boop` trailer is
+// (BOOP-413): the commit message (the `Auto-fix: boop` trailer is
 // the re-review trigger) and the GitHub account the commit is
 // attributed to (the bot-authorship fallback check — a push made
 // with an installation token is attributed to the App's bot user).

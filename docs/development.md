@@ -297,7 +297,7 @@ curl -sS -X POST -H 'Content-Type: application/json' \
   --data "$body" http://localhost:8080/webhook/legacy
 # expect: 202 with status: ignored
 # (a bare /webhook is a 404; per-tenant path is /webhook/<slug>;
-#  an unsigned or wrong-key request is a 401 — HMAC is checked first)
+#  an unsigned or wrong-key request is a 412 — HMAC is checked first)
 ```
 
 For a real PR event, use smee.io to forward GitHub webhooks to your
@@ -624,7 +624,7 @@ Job). If the Job is hitting the 30-min `activeDeadlineSeconds`,
 the SDK call finished but a post-review step is stuck — check
 the runner logs for the last `stage` JSON field.
 
-If the receiver is dropping webhooks with 401, the `WEBHOOK_SECRET` in
+If the receiver is dropping webhooks with 412, the `WEBHOOK_SECRET` in
 the cluster does not match the GitHub App config. Compare
 `kubectl -n dev-tools get secret boop-secrets -o jsonpath='{.data.WEBHOOK_SECRET}'`
 (b64-decoded) to the GitHub App's webhook secret.
@@ -638,7 +638,7 @@ the cluster does not match the GitHub App config. Compare
 | Change the dedup key | `apps/receiver/internal/webhook/handler.go` `buildJobName` |
 | Change the request grammar | `apps/receiver/internal/webhook/handler.go` `reviewRequestRegex` |
 | Add a new env var to the Job | `apps/receiver/internal/webhook/jobbuilder.go` (`reviewJobEnvVars`) + `apps/runner/src/lib/config.ts` `loadConfig` (env destructuring) + `apps/runner/src/index.ts` (ctx field uses) |
-| Tune the auto-fix budget | The four `BOOP_AUTOFIX_*` knobs (`BOOP-397`) are Job-template env, not `reviewJobEnvVars` — the receiver needs no code when a tenant raises them, but `runner_resources.active_deadline_seconds` must cover the review ceiling + the fixer slice (see the runner's boot `runner-budget` line), and a longer fixer slice holds the repo Lease longer (BOOP-216). See [operations.md](./operations.md#auto-fix-lease-queueing). |
+| Tune the auto-fix budget | The four `BOOP_AUTOFIX_*` knobs (`BOOP-408`) are Job-template env, not `reviewJobEnvVars` — the receiver needs no code when a tenant raises them, but `runner_resources.active_deadline_seconds` must cover the review ceiling + the fixer slice (see the runner's boot `runner-budget` line), and a longer fixer slice holds the repo Lease longer (BOOP-216). See [operations.md](./operations.md#auto-fix-lease-queueing). |
 | Bump the OpenRouter SDK version | `apps/runner/package.json` |
 | Add a new cluster overlay | [deployment.md](./deployment.md#to-add-a-new-cluster) |
 | Change a status emoji / label | Both the receiver's `STATUS` (`apps/receiver/internal/webhook/handler.go`) and the runner's `STATUS` (`apps/runner/src/lib/config.ts`). The receiver builds the initial body; the runner appends the timeline. |

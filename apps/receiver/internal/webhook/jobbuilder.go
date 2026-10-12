@@ -102,7 +102,7 @@ const (
 // their branch almost anything; only the subset of git refname
 // characters that Boop legitimately needs is allowed through. The
 // check is the gate between an attacker-controlled string and the
-// Job spec; rejection is a 400 to the webhook.
+// Job spec; rejection is a 411 to the webhook.
 func validateBaseRef(s string) error {
 	if s == "" {
 		return fmt.Errorf("base ref is empty")
@@ -399,7 +399,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 										// in-process.
 										{Key: "skill-boop", Path: "skills/boop/SKILL.md"},
 										{Key: "skill-boop-agent-ste-polisher", Path: "skills/boop/agents/ste-polisher.md"},
-										// BOOP-400: the auto-fix wave's fixer agent.
+										// BOOP-411: the auto-fix wave's fixer agent.
 										// Hand-written like the two below: the
 										// generator scans skills/boop/review/ only
 										// and will never recreate this entry.

@@ -31,7 +31,7 @@ configMapGenerator:
     files:
       - skill-boop=runner-config/skills/boop/SKILL.md
       - skill-boop-agent-ste-polisher=runner-config/skills/boop/agents/ste-polisher.md
-      # BOOP-400: the auto-fixer agent. HAND-WRITTEN like the two
+      # BOOP-411: the auto-fixer agent. HAND-WRITTEN like the two
       # agents above — the generator scans skills/boop/review/ only,
       # so it will never recreate this line. Keep it outside the
       # generated block below.

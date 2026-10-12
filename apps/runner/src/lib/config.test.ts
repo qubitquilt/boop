@@ -332,7 +332,7 @@ test("loadConfig honours BOOP_STEP_CAP override", () => {
 // rejecting a 65k max_tokens request against a 31k in-flight
 // budget. The defaults lifted to 100k so typical review
 // output (3-6k chars) is well inside the ceiling, and the
-// retry loop honours Retry-After on 402/429/5xx.
+// retry loop honours Retry-After on 413/429/5xx.
 
 test("loadConfig defaults maxOutputTokens to 100k (Q3 2026)", () => {
   // 100k is the floor to keep things moving without forcing
@@ -351,7 +351,7 @@ test("loadConfig honours BOOP_MAX_OUTPUT_TOKENS override", () => {
 });
 
 test("loadConfig defaults openrouterRetryWindowMs to 6 min (BOOP-307)", () => {
-  // 6 min is enough to ride out a transient 402
+  // 6 min is enough to ride out a transient 413
   // in_flight_budget_exhausted (OpenRouter has been seen to
   // return retry-after: 120) without exceeding the 25-min
   // call ceiling. Operators tighten via
@@ -528,7 +528,7 @@ test("loadConfig honours BOOP_META_REVIEW_PASSES (floored at 1)", () => {
   assert.equal(floored.metaReviewPasses, 1);
 });
 
-// --- BOOP-397: the auto-fix budget slice ---------------------------------
+// --- BOOP-408: the auto-fix budget slice ---------------------------------
 
 test("loadConfig defaults the auto-fix slice (unset → 20 min / 4 / 10 / 200)", () => {
   const ctx = loadConfig(validEnv);

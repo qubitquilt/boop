@@ -249,7 +249,7 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
   {
     id: "fix",
     statusStage: null,
-    // BOOP-397: gated on the `auto_fix` feature flag; flag off the
+    // BOOP-408: gated on the `auto_fix` feature flag; flag off the
     // stage logs one skip line and the pipeline is byte-identical to
     // pre-wave runs. No status emoji — the STATUS contract between
     // receiver and runner stays untouched in v1.
@@ -257,9 +257,9 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
       "Auto-fix pass (auto_fix flag): select the mechanical findings, run the fixer agent loop against the working tree inside the BOOP_AUTOFIX_* budget slice, then commit + push the bounded diff as the bot and post the fix summary. Skipped entirely when the flag is off; silence (no fixable findings, no diff) is a correct outcome.",
     input: "ctx.featureFlags, ctx.autofix*, state.findings, /work/repo",
     output:
-      "a pushed fix commit + one fix-summary comment (or a skip comment / nothing, per BOOP-401's skip table)",
+      "a pushed fix commit + one fix-summary comment (or a skip comment / nothing, per BOOP-412's skip table)",
     idempotent: false,
-    // Fail-soft by contract (BOOP-400): any throw inside the loop
+    // Fail-soft by contract (BOOP-411): any throw inside the loop
     // becomes an errlog + a structured report, never a run failure.
     // No retry — the iteration cap is the retry.
     retryable: false,
@@ -910,7 +910,7 @@ async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateRe
   return { ok: true };
 }
 
-// --- fix macro-stage (BOOP-397/400) -------------------------------------
+// --- fix macro-stage (BOOP-408/411) -------------------------------------
 
 // fixGate is trivially true on purpose. "Skip" is a normal outcome
 // for this stage, not a failure: flag off and an empty selection are
@@ -1029,7 +1029,7 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
     log: deps.log,
     errlog: deps.errlog,
   });
-  // BOOP-396: prepare + prune the per-language toolchain caches the
+  // BOOP-407: prepare + prune the per-language toolchain caches the
   // image pins under /work/.boop-cache/. The toolchains are on PATH
   // for run_command; without this pass the first `go test` /
   // `cargo test` can hit a cache dir that does not exist yet (cargo

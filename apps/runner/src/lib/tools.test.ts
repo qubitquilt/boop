@@ -1104,7 +1104,7 @@ test("caps are exported so operators can tune the budgets", () => {
   assert.ok(READ_FILE_CAP_BYTES > 0);
   assert.ok(RUN_COMMAND_MAX_CHARS > 0);
 });
-// --- BOOP-399: the fixer's read-only git surface ----------------------
+// --- BOOP-410: the fixer's read-only git surface ----------------------
 
 const { assertFixerGitSurface, FIXER_GIT_ALLOWLIST } = _FIXER_SURFACE;
 
@@ -1217,7 +1217,7 @@ test("review surface: byte-for-byte today's behavior — git is not denied there
   assert.equal(fake.calls.length, 1);
 });
 
-test("run_command: a real rejecting execFile (promisified shape) surfaces the numeric exit code (BOOP-401)", async () => {
+test("run_command: a real rejecting execFile (promisified shape) surfaces the numeric exit code (BOOP-412)", async () => {
   // The production execFile is promisify(child_process.execFile): a
   // non-zero child exit REJECTS with the numeric code on error.code
   // and no exitCode on the result. The autofix loop's suite gate
@@ -1233,7 +1233,7 @@ test("run_command: a real rejecting execFile (promisified shape) surfaces the nu
   assert.equal(out.errorName, "1");
 });
 
-// --- BOOP-396 review F2: the cache-env enumerations must stay in step --
+// --- BOOP-407 review F2: the cache-env enumerations must stay in step --
 
 test("the cache-env enumerations agree with the Dockerfile ENV block (review F2)", () => {
   // The same set of cache homes is enumerated three times: the image's
@@ -1242,7 +1242,7 @@ test("the cache-env enumerations agree with the Dockerfile ENV block (review F2)
   // cache-prep's CACHE_ENV_VARS (what gets mkdir'd + pruned). A cache
   // home added to the image but missed in the passthrough falls back
   // to $HOME/.cache/... on the read-only rootfs silently — the exact
-  // failure BOOP-396 repairs. This test is the tripwire.
+  // failure BOOP-407 repairs. This test is the tripwire.
   const dockerfile = readFileSync(
     fileURLToPath(new URL("../../Dockerfile", import.meta.url)),
     "utf8",

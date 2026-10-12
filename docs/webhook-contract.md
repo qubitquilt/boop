@@ -29,16 +29,16 @@ Headers the receiver reads:
   delivery-ID dedup. Echoed in the ack body.
 - `X-Hub-Signature-256` — `sha256=<hex>` HMAC of the body using the
   tenant's secret (or the legacy fallback). Verified with
-  constant-time compare. Missing or invalid → 401.
+  constant-time compare. Missing or invalid → 412.
 
-Body is read up to 1 MiB (`1<<20`); over that → 400.
+Body is read up to 1 MiB (`1<<20`); over that → 411.
 
 ## Accepted events
 
 | Event | Action filter | Effect |
 |---|---|---|
 | `pull_request` | `opened` | Submit a Job, post 🐾 |
-| `pull_request` | `synchronize` AND the push is bot-authored (sender.login == the App's bot login, with the head commit's committer account as the fallback) AND the head commit carries the whole-line `Auto-fix: boop` trailer (BOOP-402) | Submit a Job — this is the auto-fix wave's automatic re-review. The commit fetch happens with the installation token; a fetch error is treated as not-matching (fail closed). Everything downstream is the standard machinery: dedupe on the new SHA, Lease serialization, `PR_PREVIOUS_HEAD_SHA` resolving to the original review's sha because the fix summary carries no head-sha marker. |
+| `pull_request` | `synchronize` AND the push is bot-authored (sender.login == the App's bot login, with the head commit's committer account as the fallback) AND the head commit carries the whole-line `Auto-fix: boop` trailer (BOOP-413) | Submit a Job — this is the auto-fix wave's automatic re-review. The commit fetch happens with the installation token; a fetch error is treated as not-matching (fail closed). Everything downstream is the standard machinery: dedupe on the new SHA, Lease serialization, `PR_PREVIOUS_HEAD_SHA` resolving to the original review's sha because the fix summary carries no head-sha marker. |
 | `pull_request` | any other (`reopened`, plain `synchronize`, `ready_for_review`, `closed`, `edited`, `assigned`, `labeled`, `unlabeled`, `review_requested`, `review_request_removed`, …) | Ack `ignored`, no Job (but the PR row is still upserted — see below) |
 | `issue_comment` | `created` on a PR (`issue.pull_request` set) + comment body matches the request grammar | Submit a Job, react 👀 (QUB-114 reaction mode); no status comment |
 | `issue_comment` | `created` on a plain issue | Ack `ignored` |

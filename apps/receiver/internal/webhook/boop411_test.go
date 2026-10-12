@@ -2,12 +2,12 @@ package webhook
 
 import "testing"
 
-// BOOP-400: the auto-fixer agent file must be mounted into the
+// BOOP-411: the auto-fixer agent file must be mounted into the
 // review Job's runner-config ConfigMap volume. The entry lives in
 // the HAND-WRITTEN Items prefix in jobbuilder.go — the generator
 // scans skills/boop/review/ only and would never recreate it — so
 // this test is the drift guard the generator cannot provide.
-func TestBOOP400_AutoFixerAgentIsMountedIntoTheReviewJobConfigMap(t *testing.T) {
+func TestBOOP411_AutoFixerAgentIsMountedIntoTheReviewJobConfigMap(t *testing.T) {
 	job, err := buildJob(boop345Vars())
 	if err != nil {
 		t.Fatalf("buildJob: %v", err)

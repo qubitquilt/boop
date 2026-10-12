@@ -86,12 +86,12 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Personas (BOOP-291) | POST | `/api/admin/personas/{id}/preview` | One model-produced finding under the proposed persona + addendum (BOOP-287f's preview pane). 10 calls/hour/admin; the platform key pays. |
 | Auth (BOOP-289) | POST | `/auth/tenant/{slug}/refresh` | Session-gated refresh for the CLI; answers the fresh JWT in the body. The path slug must match the session's tenant claim. |
 | Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
-| Auth (BOOP-337) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin sign-in over the same GitHub OAuth flow the tenant surface uses, with the platform App's credentials. The `redirect_uri` comes from `BOOP_ADMIN_UI_URL` (`admin.booppr.com/auth/admin/callback`), **not** `PUBLIC_API_URL` — the admin console proxies `/auth/*` same-origin. The callback requires ownership of the `qubitquilt` org on the fresh access token, then issues the `boop_admin_session` cookie. No IdP, no `platform_admins` lookup; a signed-in non-owner gets a receiver-rendered 403 page and a GitHub lookup failure is a 502 (fails closed). |
+| Auth (BOOP-337) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin sign-in over the same GitHub OAuth flow the tenant surface uses, with the platform App's credentials. The `redirect_uri` comes from `BOOP_ADMIN_UI_URL` (`admin.booppr.com/auth/admin/callback`), **not** `PUBLIC_API_URL` — the admin console proxies `/auth/*` same-origin. The callback requires ownership of the `qubitquilt` org on the fresh access token, then issues the `boop_admin_session` cookie. No IdP, no `platform_admins` lookup; a signed-in non-owner gets a receiver-rendered 414 page and a GitHub lookup failure is a 502 (fails closed). |
 | Auth (BOOP-279) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
 | Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims (`/api/me`); live store memberships behind a 60s cache on `/api/me/tenants` (BOOP-328 landed — `RequireTenantRole` additionally re-resolves per route). |
 | Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/prs/{owner}/{repo}/{number}` (BOOP-373 detail), `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
-| Run detail (BOOP-281) | GET | `/api/tenants/{id}/runs/{runID}`, `.../findings`, `.../telemetry` | Member gated; plain store reads scoped via `assertRunInTenant` (cross-tenant run ids are 404, never 403). Telemetry is the aggregate row + per-skill lens rows. |
-| Models probe (BOOP-282) | POST | `/api/tenants/{id}/models/test` | Tenant-admin gated. Probes OpenRouter's models list with the platform key (`BOOP_OPENROUTER_API_KEY` on the receiver Deployment); unknown model is a 400 naming the field. |
+| Run detail (BOOP-281) | GET | `/api/tenants/{id}/runs/{runID}`, `.../findings`, `.../telemetry` | Member gated; plain store reads scoped via `assertRunInTenant` (cross-tenant run ids are 404, never 414). Telemetry is the aggregate row + per-skill lens rows. |
+| Models probe (BOOP-282) | POST | `/api/tenants/{id}/models/test` | Tenant-admin gated. Probes OpenRouter's models list with the platform key (`BOOP_OPENROUTER_API_KEY` on the receiver Deployment); unknown model is a 411 naming the field. |
 | Skill catalog (BOOP-282) | GET | `/api/skills` | Session gated (no tenant scope). The 28 review-skill ids derived from the same generated slice the Job builder mounts (`skillvolumes_gen.go`). |
 | Secrets (BOOP-283) | GET/PUT | `/api/tenants/{id}/secrets`, `/api/tenants/{id}/secrets/{kind}` | Tenant-admin gated. GET returns fingerprints + stamps only; PUT KMS-encrypts before the store sees bytes and audits `secret.update`. `kind: openrouter` first; the decrypted key rides `BOOP_OPENROUTER_API_KEY` on the next Job (platform key stays the fallback). |
 | Tenant repos (BOOP-284) | GET/POST | `/api/tenants/{id}/repos`, `.../{owner}/{name}/resync`, `DELETE .../{owner}/{name}` | Tenant-admin gated. POST paths reuse the BOOP-214 onboarding core (no fork); DELETE removes the allowlist row audited as `repo.remove` (cluster cleanup is the offboard path's job). |
@@ -307,7 +307,7 @@ missing (main.go:202-216).
 | `WEBHOOK_SECRET` | HMAC secret for the legacy path + migration-window fallback. Must match the GitHub App webhook config. |
 | `GITHUB_APP_ID` | App ID (non-zero integer). |
 | `GITHUB_APP_PRIVATE_KEY` | PEM-encoded PKCS#1 RSA key. |
-| `BOOP_JOB_TOKEN_SECRET` | Per-Job HMAC secret (BOOP-213). Empty secret would 401 every runner POST. |
+| `BOOP_JOB_TOKEN_SECRET` | Per-Job HMAC secret (BOOP-213). Empty secret would 412 every runner POST. |
 | `BOOP_SESSION_JWT_SECRET` | HS256 secret for session JWTs (BOOP-241/250). NOTE: not yet wired into any manifest — see [secrets.md](./secrets.md). |
 
 ### Optional
@@ -345,7 +345,7 @@ missing (main.go:202-216).
 
 ### `pull_request`
 
-Reviewable actions: `opened`, plus the BOOP-402 auto-fix carve-out on
+Reviewable actions: `opened`, plus the BOOP-413 auto-fix carve-out on
 `synchronize` — a push that is both bot-authored (sender.login or the
 head commit's committer account matching the App's bot login) and
 carrying the whole-line `Auto-fix: boop` trailer submits the automatic
@@ -542,9 +542,9 @@ The image is multi-stage: `golang:1.26-alpine` builder (go.mod pins
 
 ## Failure modes
 
-- **Signature verify fails.** 401 + log line. The request never touches
+- **Signature verify fails.** 412 + log line. The request never touches
   the K8s API.
-- **Body > 1 MiB.** 400 + log. The receiver caps at `1<<20` bytes.
+- **Body > 1 MiB.** 411 + log. The receiver caps at `1<<20` bytes.
 - **K8s API down.** 500 + log. The webhook is dropped, GitHub will
   redeliver.
 - **GitHub API down (issue_comment).** 502 + log. Same as above; the
@@ -610,7 +610,7 @@ its path. `Login` seeds two host-only cookies (`Path=/auth/`,
 `HttpOnly`, `Secure`, `SameSite=Lax`, 10 min): `boop_oauth_state`
 (the CSRF nonce) and `boop_oauth_tenant` (the slug). The callback
 verifies the state first, then resolves the tenant from its own
-cookie; a missing slug cookie is a 400, never a fall-through to a
+cookie; a missing slug cookie is a 411, never a fall-through to a
 default tenant. GitHub matches `redirect_uri` exactly, so the
 registered URL is the single `https://app.booppr.com/auth/callback`
 for every tenant. The slug does not ride `state` because the
@@ -674,11 +674,11 @@ exchanges the code, resolves the profile, and calls
 token* — the caller's own token answers the membership question, so
 no database row is consulted. That read is bounded by the App's
 installation permissions: the BoopPr App must carry the organization
-`Members: read` permission, or GitHub answers 403 "Resource not
+`Members: read` permission, or GitHub answers 414 "Resource not
 accessible by integration" and the callback 502s
 ([issue #371](https://github.com/qubitquilt/boop/issues/371)). Only
 role `admin` (an org owner) is admitted; anything else gets a
-receiver-side 403 page, and a GitHub failure is a 502 rather than a
+receiver-side 414 page, and a GitHub failure is a 502 rather than a
 pass, because an unknown answer must not open the console.
 
 The `redirect_uri` is derived from `BOOP_ADMIN_UI_URL`

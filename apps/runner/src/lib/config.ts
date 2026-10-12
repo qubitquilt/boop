@@ -127,7 +127,7 @@ export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
 // skill_index.gen.ts or the 28-skill catalog.
 export const RETRO_RUBRIC_FILE = "agents/retro.md" as const;
 
-// BOOP-400: the auto-fixer agent. Same loading shape as the polisher
+// BOOP-411: the auto-fixer agent. Same loading shape as the polisher
 // and the rubric — a ConfigMap key the jobbuilder's hand-written
 // prefix mounts, read at runtime from configSrc.
 export const AUTO_FIXER_FILE = "agents/auto-fixer.md" as const;
@@ -138,12 +138,12 @@ export const AUTO_FIXER_FILE = "agents/auto-fixer.md" as const;
 export const DEFAULT_STE_MAX_DRIFT = 0;
 export const DEFAULT_STE_MAX_ITERATIONS = 5;
 
-// BOOP-397: the auto-fix wave's budget slice. The fix stage is the
+// BOOP-408: the auto-fix wave's budget slice. The fix stage is the
 // Job's tail, so its wall clock is bounded by its own knobs, not by
 // inflating the review ceiling: BOOP_AUTOFIX_DEADLINE_MS bounds the
 // whole edit → run tests → read failures loop; MAX_ITERATIONS bounds
 // the agent calls; MAX_FILES / MAX_LINES bound the diff the runner
-// will commit (BOOP-398's enforceDiffBounds reads the last two). The
+// will commit (BOOP-409's enforceDiffBounds reads the last two). The
 // deadline is advisory against the tenant's
 // runner_resources.active_deadline_seconds — a longer slice holds
 // the repo Lease longer (BOOP-216), which docs/operations.md
@@ -153,13 +153,13 @@ export const DEFAULT_AUTOFIX_MAX_ITERATIONS = 4;
 export const DEFAULT_AUTOFIX_MAX_FILES = 10;
 export const DEFAULT_AUTOFIX_MAX_LINES = 200;
 
-// BOOP-397: the posting headroom the boot budget assumes after the
+// BOOP-408: the posting headroom the boot budget assumes after the
 // review + fix slice (status PATCHes, summary, inlines, the fix
 // summary comment).
 export const AUTOFIX_POSTING_HEADROOM_MS = 5 * 60 * 1000;
 
 /**
- * BOOP-397: the worst-case wall clock the boot log prints — review
+ * BOOP-408: the worst-case wall clock the boot log prints — review
  * ceiling + fixer slice + posting headroom. The caller checks it
  * against the tenant's runner_resources.active_deadline_seconds;
  * the Job deadline itself is not visible to the runner process.
@@ -184,7 +184,7 @@ export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
 // Per-call max output tokens. The ResponsesRequest surfaces this
 // as `max_tokens` (older spec) or `max_output_tokens` (newer spec);
 // the SDK accepts both. The 2026-08-29 boop-214 incident cascade
-// had OpenRouter returning 402 in_flight_budget_exhausted for a
+// had OpenRouter returning 413 in_flight_budget_exhausted for a
 // 65,536-token request against a ~31,227-token budget — the
 // request shape was 2× what the account could afford. 100k is
 // well above the typical review output (a polished summary is
@@ -197,7 +197,7 @@ export const DEFAULT_MAX_OUTPUT_TOKENS = 100_000;
 // BOOP-307: total retry window for `RequestOptions.retries`.
 // The client SDK bounds its retry loop by elapsed time, not
 // attempt count. 6 minutes is enough to ride out a transient
-// 402 in_flight_budget_exhausted (OpenRouter has been seen to
+// 413 in_flight_budget_exhausted (OpenRouter has been seen to
 // return retry-after: 120) without blowing the call's
 // 25-min wall-clock ceiling. Operators tighten via
 // BOOP_OPENROUTER_RETRY_WINDOW_MS. Setting to 0 disables
@@ -270,8 +270,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
-  // BOOP-397: the auto-fix budget slice. The fix stage reads these
-  // off ctx (never re-parsing env); 398's bounds and 400's loop are
+  // BOOP-408: the auto-fix budget slice. The fix stage reads these
+  // off ctx (never re-parsing env); 409's bounds and 411's loop are
   // the consumers.
   autofixDeadlineMs: number;
   autofixMaxIterations: number;
@@ -314,11 +314,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   maxOutputTokens: number;
   // Retry budget for the callOpenRouter retry loop. Default
   // 3 (initial attempt + 3 retries = 4 attempts total). The
-  // loop honours Retry-After from 402/429/5xx responses, so
+  // loop honours Retry-After from 413/429/5xx responses, so
   // most of these retries resolve in under a minute each.
   // BOOP-307: total retry window for `RequestOptions.retries`.
   // Default 6 min (DEFAULT_OPENROUTER_RETRY_WINDOW_MS) — enough
-  // to ride out a transient 402 in_flight_budget_exhausted
+  // to ride out a transient 413 in_flight_budget_exhausted
   // without exceeding the 25-min call ceiling. Operators tighten
   // via BOOP_OPENROUTER_RETRY_WINDOW_MS; setting 0 disables
   // retries entirely (`strategy: "none"`).
@@ -504,7 +504,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_STE_MAX_ITERATIONS,
       DEFAULT_STE_MAX_ITERATIONS,
     ),
-    // BOOP-397: the auto-fix budget slice. Unset → defaults; garbage
+    // BOOP-408: the auto-fix budget slice. Unset → defaults; garbage
     // → defaults (the same parse helpers every other knob uses).
     autofixDeadlineMs: parsePositiveIntWithDefault(
       env.BOOP_AUTOFIX_DEADLINE_MS,
@@ -572,7 +572,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // above typical review output (3-6k chars for the
     // polished summary, 500-1500 chars per expert finding).
     // Tighten via BOOP_MAX_OUTPUT_TOKENS=20000 for a
-    // cost-sensitive setup; the 402-cascade incident on
+    // cost-sensitive setup; the 413-cascade incident on
     // 2026-08-29 was a 65k request against a 31k budget,
     // so 100k is the floor to keep things moving without
     // forcing every call to retry-down to fit.

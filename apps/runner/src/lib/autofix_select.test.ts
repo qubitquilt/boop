@@ -1,4 +1,4 @@
-// BOOP-398: lib/autofix_select.ts contract tests. The module is the
+// BOOP-409: lib/autofix_select.ts contract tests. The module is the
 // trust-critical core of the auto-fix wave; these tests read like
 // the contract they pin. The module is pure: no fs, no exec, no env
 // (the import audit at the bottom makes that mechanical).

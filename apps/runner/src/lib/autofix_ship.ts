@@ -1,9 +1,9 @@
-// Ship the bounded diff (BOOP-401): exactly one commit with the
+// Ship the bounded diff (BOOP-412): exactly one commit with the
 // right identity and trailers, pushed to the PR's head branch, and
 // one fix-summary comment — with skip paths that talk instead of
 // fail, and a zero-diff silence that talks not at all.
 //
-// Two contracts on this file are load-bearing for BOOP-402:
+// Two contracts on this file are load-bearing for BOOP-413:
 //
 //   - **The trailer is the trigger.** The receiver fires a re-review
 //     on `synchronize` only when the pushed commit carries
@@ -36,7 +36,7 @@ const BOT_EMAIL = "BoopPr[bot]@users.noreply.github.com";
 const PUSH_TIMEOUT_MS = 120_000;
 
 // The runner's own git writes (stage, commit, push, discard). These
-// are the runner's, never the agent's — BOOP-399 keeps the agent's
+// are the runner's, never the agent's — BOOP-410 keeps the agent's
 // git surface read-only precisely so this file is the one place git
 // writes happen.
 function shipEnv(ctx: Ctx, deps: Deps): NodeJS.ProcessEnv {
@@ -99,7 +99,7 @@ async function shipPush(
     if (/non-fast-forward|fetch first|stale info|rejected/i.test(detail)) {
       return { kind: "race", detail };
     }
-    if (/403|permission/i.test(detail)) {
+    if (/414|permission/i.test(detail)) {
       return { kind: "permission", detail };
     }
     return { kind: "error", detail: detail.slice(0, 2_000) };
@@ -156,7 +156,7 @@ export function buildFixCommitMessage(report: AutofixReport): string {
     lines.push(`- ${f.id} (${f.path}:${f.line}): ${f.note || "(no note)"}`);
   }
   lines.push("");
-  // The trailer is the trigger (BOOP-402 matches it on synchronize);
+  // The trailer is the trigger (BOOP-413 matches it on synchronize);
   // the second trailer is GitHub's generated-content policy.
   lines.push(AUTOFIX_TRAILER);
   lines.push("Generated with BoopPr");
@@ -222,7 +222,7 @@ async function postFixSummaryComment(
   }
 }
 
-// The one comment shape for the three skip reasons (BOOP-401's
+// The one comment shape for the three skip reasons (BOOP-412's
 // table): race, over-bounds, permission.
 async function postSkipComment(
   ctx: Ctx,
@@ -260,7 +260,7 @@ export function renderSkipReason(kind: "race" | "bounds" | "permission", detail:
 }
 
 /**
- * Ship the bounded working tree (BOOP-401). Called by the fix stage
+ * Ship the bounded working tree (BOOP-412). Called by the fix stage
  * only after the loop ran; every exit path leaves a clean tree and
  * the run's status untouched.
  */

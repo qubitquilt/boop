@@ -49,7 +49,7 @@ func TestIsBoopReviewSummary(t *testing.T) {
 	}
 }
 
-// BOOP-402: the auto-fix wave's fix summary and skip comment must be
+// BOOP-413: the auto-fix wave's fix summary and skip comment must be
 // invisible to the prior-review machinery — not counted as reviews,
 // never taken as the head-SHA anchor — so the auto re-review's
 // PR_PREVIOUS_HEAD_SHA resolves to the original review's sha and its

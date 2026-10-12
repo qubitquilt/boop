@@ -115,8 +115,8 @@ export type Ctx = {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
-  // BOOP-397: the auto-fix budget slice (parsed in loadConfig).
-  // The fix stage reads these; 398's diff bounds and 400's loop are
+  // BOOP-408: the auto-fix budget slice (parsed in loadConfig).
+  // The fix stage reads these; 409's diff bounds and 411's loop are
   // the consumers.
   autofixDeadlineMs: number;
   autofixMaxIterations: number;
@@ -665,9 +665,9 @@ export type State = {
   // from. Missing file -> EMPTY_MANIFEST (empty arrays, no env).
   setupManifest?: import("./lib/setup.ts").SetupManifest;
 
-  // BOOP-400: the auto-fix pass's structured report. Populated by
+  // BOOP-411: the auto-fix pass's structured report. Populated by
   // the fix stage (always, including on every skip path — the skip
-  // reason is the audit trail). BOOP-401's commit step and the
+  // reason is the audit trail). BOOP-412's commit step and the
   // artifact writer read it.
   autofixReport?: import("./lib/autofix.ts").AutofixReport;
 };
@@ -736,9 +736,9 @@ export type Overrides = {
       parseFailed: boolean;
     }>;
   }>;
-  // BOOP-397: the fix stage's test seam. Tests inject a stub so they
+  // BOOP-408: the fix stage's test seam. Tests inject a stub so they
   // can drive the macro stage without the real fixer. Production
-  // wires the default — lib/autofix.ts from BOOP-400 (selection →
+  // wires the default — lib/autofix.ts from BOOP-411 (selection →
   // cache prep → agent loop → commit + push, all fail-soft).
   runAutoFix?: (ctx: Ctx, deps: Deps, state: State) => Promise<void>;
 };
@@ -1258,7 +1258,7 @@ export type OctokitLike = {
     pulls: {
       createReviewComment: (args: unknown) => Promise<{ data: unknown }>;
       listReviewComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string }> }>;
-      // BOOP-401: the fix ship resolves the PR's head branch once
+      // BOOP-412: the fix ship resolves the PR's head branch once
       // before pushing (the clone may be a detached checkout at
       // PR_HEAD_SHA). Optional-capable at runtime: the ship treats a
       // missing method as an unresolved branch and fails soft.

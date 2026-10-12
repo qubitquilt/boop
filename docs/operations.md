@@ -138,7 +138,7 @@ once a single repo needs more than one concurrent review.
 
 **Related tickets.** BOOP-216, BOOP-300.
 
-### Auto-fix lease queueing (BOOP-397/402)
+### Auto-fix lease queueing (BOOP-408/413)
 
 The `auto_fix` stage is the Job's tail: after the fixer pushes, the
 Job still owes the fix-summary comment, cleanup and `done`, so the
@@ -157,9 +157,9 @@ posting headroom) at boot on the `runner-budget` line — check that
 sum against the tenant's `runner_resources.active_deadline_seconds`
 before raising either knob.
 
-**Related tickets.** BOOP-397, BOOP-402, BOOP-216.
+**Related tickets.** BOOP-408, BOOP-413, BOOP-216.
 
-### Auto-fix rollout (BOOP-403)
+### Auto-fix rollout (BOOP-414)
 
 **Permission prerequisite.** The tenant App must carry `Contents:
 read & write` ([deployment.md](./deployment.md) — console:
@@ -167,8 +167,8 @@ Permissions → Contents). Until a tenant's App flips, the fix push
 403s and the runner posts the permission skip comment — the review
 never fails, so the permission change is not a deploy dependency.
 Write expands what a prompt injection can do from read-the-repo to
-push-to-the-branch; the mitigations are structural (BOOP-398's
-bounds, one commit, BOOP-399's read-only git for the fixer, no
+push-to-the-branch; the mitigations are structural (BOOP-409's
+bounds, one commit, BOOP-410's read-only git for the fixer, no
 force-push) and the commit itself is the audit record.
 
 **Rollout dial.** One flag row per tenant:
@@ -199,7 +199,7 @@ tainted node pool; per-repo image builds; an off-cluster devpod;
 and a tenant-declared verification command. The declared command is
 the natural fallback if the denylist posture proves insufficient.
 
-**Related tickets.** BOOP-403, BOOP-398, BOOP-399, BOOP-317.
+**Related tickets.** BOOP-414, BOOP-409, BOOP-410, BOOP-317.
 
 ### Receiver cannot find tenant PVC + Lease (BOOP-216)
 
@@ -278,7 +278,7 @@ the Job name and expiring at the Job's
 stateless against the receiver's current secret, so
 rotating the secret requires a receiver restart, and the
 restart invalidates tokens held by in-flight runners —
-their final telemetry/status POSTs will 401 until a
+their final telemetry/status POSTs will 412 until a
 re-delivery or rerun. Rotate only when a token leak is
 suspected, and expect to requeue in-flight reviews.
 ### Granting platform admin (BOOP-337)
@@ -305,7 +305,7 @@ The log line to grep:
 kubectl logs deploy/boop-receiver -n dev-tools | grep "admin callback: org membership"
 ```
 
-`status 403` with `Resource not accessible by integration` means
+`status 414` with `Resource not accessible by integration` means
 GitHub refused the membership read, not that the user is not an
 owner. The App is missing the organization `Members` permission, or
 the installation has not accepted it since the App changed. Grant it
@@ -319,7 +319,7 @@ not a member of `qubitquilt`. Check their role on GitHub.
 The receiver 503s `/auth/admin/login` until the admin session
 secret and the platform GitHub OAuth credentials are present — see
 [secrets.md](./secrets.md#admin-sso-surface-boop-279-boop-337). An
-authenticated non-owner gets a receiver-rendered 403 page and never
+authenticated non-owner gets a receiver-rendered 414 page and never
 reaches the admin console.
 
 `platform_admins` still exists and is still worth knowing about,
@@ -329,7 +329,7 @@ but it is **no longer the admission source**:
   `GET/POST/DELETE /api/admin/settings/admins` (BOOP-287e, audited
   `admin.grant` / `admin.revoke`), so its rows are a managed list.
 - Those rows grant nothing at login. An owner with no row signs in;
-  a non-owner with a row still gets the 403.
+  a non-owner with a row still gets the 414.
 - Whether the table is deleted or repurposed as an explicit
   deny-list is a separate decision.
 
@@ -561,7 +561,7 @@ observation count alongside zero drops means the gate has stopped firing.
 
 The five strata are sampled 60/15/10/10/5, so the sample is **not** the
 population. `run_failed` runs are 5% of the sample and 100% failures. The
-API refuses an unfiltered `/api/admin/retro-themes` read with a 400, and
+API refuses an unfiltered `/api/admin/retro-themes` read with a 411, and
 every list response carries `population_claim_supported`, which is true
 only for `baseline`. If you are about to quote a number, check that flag
 first — an unweighted average across strata is not a number, it is an

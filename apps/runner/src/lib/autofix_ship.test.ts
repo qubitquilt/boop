@@ -1,4 +1,4 @@
-// BOOP-401: fix commit + push + fix-summary comment tests.
+// BOOP-412: fix commit + push + fix-summary comment tests.
 //
 // Two layers, per the ticket's acceptance:
 //   - fake-execFile unit tests pin the skip table (race / over-
@@ -175,7 +175,7 @@ test("buildFixCommitMessage: subject carries the applied ids; both trailers pres
   assert.equal(lines[0], "fix: apply Boop review fixes (O1, O2)");
   assert.match(msg, /- O1 \(src\/util\.ts:12\): use the helper/);
   assert.match(msg, /- O2 \(src\/other\.ts:3\): guard added/);
-  // The trailer is the wire format BOOP-402 matches on synchronize.
+  // The trailer is the wire format BOOP-413 matches on synchronize.
   assert.ok(lines.includes(AUTOFIX_TRAILER));
   assert.ok(lines.includes("Generated with BoopPr"));
   // Trailers come last (git reads the final block).
@@ -226,10 +226,10 @@ test("ship: race — the push rejects non-fast-forward; skip comment, tree undon
   assert.ok(git.calls.some((c) => c.includes("clean -fd")));
 });
 
-test("ship: permission — push 403; skip comment names the missing permission", async () => {
+test("ship: permission — push 414; skip comment names the missing permission", async () => {
   const git = fakeGit({
     stagedNumstat: "3\t1\tsrc/util.ts\n",
-    push: { stderr: "fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 403", exitCode: 128 },
+    push: { stderr: "fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 414", exitCode: 128 },
   });
   const { octokit, calls } = fakeOctokit();
   const state: State = { octokit };

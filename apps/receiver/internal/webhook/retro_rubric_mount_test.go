@@ -116,7 +116,7 @@ func TestBOOP349_ReviewJobMountListIsThePrefixPlusGenerated(t *testing.T) {
 	wantPrefix := []string{
 		"skill-boop",
 		"skill-boop-agent-ste-polisher",
-		// BOOP-400: the auto-fix wave's fixer agent, mounted like the
+		// BOOP-411: the auto-fix wave's fixer agent, mounted like the
 		// other hand-written agent files.
 		"skill-boop-agent-auto-fixer",
 		"skill-boop-agent-retro",
