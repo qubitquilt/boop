@@ -2127,6 +2127,20 @@ paths:
           content:
             text/event-stream:
               schema: { type: string, description: The SSE byte stream. }
+              # The named event payloads, as data the `waiting`
+              # and `end` events carry — the only two frames a
+              # client branches on. They live as examples
+              # because OpenAPI has no standard binding for SSE
+              # event payloads and redocly (BOOP-276d) treats a
+              # component schema nothing references as dead
+              # weight.
+              examples:
+                waiting:
+                  summary: The `waiting` event — no pod for the Job yet.
+                  value: '{"reason":"pod_not_yet_scheduled"}'
+                end:
+                  summary: The terminal `end` event — the run's fresh store status (failure_class only on a classified failure).
+                  value: '{"status":"succeeded"}'
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -3528,7 +3542,9 @@ components:
         started_at: { type: string, description: RFC3339; present only on the prior run. }
         ended_at: { type: string, description: RFC3339; present only on the prior run. }
         duration_ms: { type: integer, format: int64 }
-        reason: { type: string, description: The prior run's reason, when it had one. }
+        reason:
+          type: string
+          description: The prior run's reason when it had one.
     RerunPreviewResponse:
       type: object
       required: [prior, new]
@@ -3551,21 +3567,6 @@ components:
       description: The 409 body — the run has not finished, so there is no persisted log yet.
       properties:
         reason: { type: string, enum: [run_still_running] }
-    AdminRunLogStreamWaiting:
-      type: object
-      required: [reason]
-      description: The data payload of the stream's `waiting` event — emitted while the Job has no pod to follow (re-probed every 5s).
-      properties:
-        reason: { type: string, enum: [pod_not_yet_scheduled] }
-    AdminRunLogStreamEnd:
-      type: object
-      required: [status]
-      description: The data payload of the stream's terminal `end` event, read fresh from the store at close. The client hands off to the persisted-log artifact on a terminal status and reconnects on a live one (a pod retry).
-      properties:
-        status:
-          type: string
-          description: The run's fresh status (a RunStatus value), or "unknown" when the store read failed at close.
-        failure_class: { type: string, description: Present when the fresh status is a classified failure. }
     AdminSystemHealthResponse:
       type: object
       required: [now, performance, analysis_conditions, fleet, stuck_runs, generated_at]

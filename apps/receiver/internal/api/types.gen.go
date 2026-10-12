@@ -1119,7 +1119,7 @@ type RerunPreviewRun struct {
 	JobName string  `json:"job_name"`
 	Model   *string `json:"model,omitempty"`
 
-	// Reason The prior run's reason
+	// Reason The prior run's reason when it had one.
 	Reason *string `json:"reason,omitempty"`
 	RunId  string  `json:"run_id"`
 

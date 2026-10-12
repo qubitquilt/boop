@@ -2621,7 +2621,7 @@ export interface components {
             ended_at?: string;
             /** Format: int64 */
             duration_ms?: number;
-            /** @description The prior run's reason */
+            /** @description The prior run's reason when it had one. */
             reason?: string;
         };
         RerunPreviewResponse: {
@@ -2643,18 +2643,6 @@ export interface components {
         AdminRunLogsConflict: {
             /** @enum {string} */
             reason: "run_still_running";
-        };
-        /** @description The data payload of the stream's `waiting` event — emitted while the Job has no pod to follow (re-probed every 5s). */
-        AdminRunLogStreamWaiting: {
-            /** @enum {string} */
-            reason: "pod_not_yet_scheduled";
-        };
-        /** @description The data payload of the stream's terminal `end` event, read fresh from the store at close. The client hands off to the persisted-log artifact on a terminal status and reconnects on a live one (a pod retry). */
-        AdminRunLogStreamEnd: {
-            /** @description The run's fresh status (a RunStatus value), or "unknown" when the store read failed at close. */
-            status: string;
-            /** @description Present when the fresh status is a classified failure. */
-            failure_class?: string;
         };
         /** @description The /system page's data (BOOP-391). All sections computed live; nothing persisted. */
         AdminSystemHealthResponse: {
