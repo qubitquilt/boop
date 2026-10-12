@@ -1113,6 +1113,25 @@ The full analysis, the per-workflow step timings, and the
 Actions-cache usage timeline are in
 [CI-AUDIT-2026-10-12.md](./CI-AUDIT-2026-10-12.md).
 
+### Audit wave (BOOP-411 → BOOP-418, 2026-10-12)
+
+From the full ticket audit —
+[TICKET-AUDIT-2026-10-12.md](./TICKET-AUDIT-2026-10-12.md). Every
+ticket in this directory was reviewed against the README's landed /
+open record; the log holds the per-wave table, the gap list (G1–G8),
+and the threads.
+
+```
+BOOP-411      tickets: renumber the recovery wave off the 370–374 collision (371–374 → 407–410; drafts the wave's fileless 370 as BOOP-419)
+BOOP-412      tickets: status backfill on landed tickets + README reconciliation
+BOOP-413      retro: run the BOOP-346 rubric gate and record the result
+BOOP-414      auth: settle the 335–338 set against the landed BOOP-279
+BOOP-415      runner+receiver: the named deferred contracts (202 / 222d / 289 / 292)
+BOOP-416      billing: real integration behind the Stripe stub (decision-gated)
+BOOP-417      receiver: legacy webhook cutover (the BOOP-241e follow-up)
+BOOP-418      ci: closeout ledger for the 396 → 406 wave
+```
+
 ## Conventions
 
 - One commit per ticket. Sub-tickets describe sub-tasks; land
