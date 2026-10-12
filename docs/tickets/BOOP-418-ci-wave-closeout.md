@@ -23,7 +23,7 @@ README's implementation notes, or git history.
 | Ticket | State (measured 2026-10-12 evening) | Outstanding |
 |---|---|---|
 | 396 | Implemented + measured: `maxRunners: 8` live, queue 2.0s median (n=3, target <120s), zero evictions; runner node at 4% CPU during CI | The deliberate two-push observation; node-CPU criterion needs a CI-scoped restatement (node-5 sits at 90% from production, not CI) |
-| 397 | Landed (PR #397) + measured: 27 superseded runs cancelled today; e2e wall-clock 421s vs 509s baseline (−88s, target −30s) | The <5s warm apt-cache install (needs one more e2e run). **New finding:** e2e red on main since 21:14Z — app-level assertion failures, not this ticket's infrastructure; needs its own ticket |
+| 397 | Landed (PR #397) + measured: 27 superseded runs cancelled today; e2e wall-clock 421s vs 509s baseline (−88s, target −30s) | The <5s warm apt-cache install (needs one more e2e run). **New finding → BOOP-421:** e2e flaked red on main at 21:14/21:57 (app-level assertion failures, drifting failure sets, rerun of the same sha green) — not this ticket's infrastructure |
 | 398 | Landed (PR #385) | — |
 | 399 | Landed (PR #388) + verified: broken-lint capture done — `checks` fails in 1m13s naming file and rule; `build` skips behind it | **Required status check blocked at the plan level** (private repo, free plan — protection API 403s). Needs paid plan, public repo, or a documented decision to leave the gate advisory |
 | 400 | Landed (PR #387) | — |

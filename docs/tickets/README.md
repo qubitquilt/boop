@@ -1107,6 +1107,7 @@ BOOP-415      runner+receiver: the named deferred contracts (202 / 222d / 289 / 
 BOOP-416      billing: real integration behind the Stripe stub (decision-gated)
 BOOP-417      receiver: legacy webhook cutover (the BOOP-241e follow-up)
 BOOP-418      ci: closeout ledger for the 396 → 406 wave
+BOOP-421      ci: the e2e suite flakes red on main (from the 418 measurement pass)
 ```
 
 ## Conventions
