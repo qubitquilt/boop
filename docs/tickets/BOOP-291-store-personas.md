@@ -1,5 +1,10 @@
 # BOOP-291: store — personas table + three seeded personas + tenant addendum
 
+## Status
+
+Landed with the enterprise stack tail (`617a38a`, PR #306). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Move persona ownership from code to the DB. Three platform-

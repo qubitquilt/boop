@@ -1,5 +1,10 @@
 # BOOP-274: receiver — feedback + PRs + reports + audit API endpoints
 
+## Status
+
+Landed (`edb0f6a`; squashed to main as `f7c1888`, PR #233) with the feedback/PRs/reports/audit/KPI API wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Serve the run, feedback, on-demand-review, and reports

@@ -1,5 +1,10 @@
 # BOOP-365: receiver — signup provisions a deactivated tenant
 
+## Status
+
+Landed on `brave-toucan` (`b1d1dcb`), merged to main via PR #377 (`06dc000`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Replace the closed-beta allowlist with the pause flag. Anyone

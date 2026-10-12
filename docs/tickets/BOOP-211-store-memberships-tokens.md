@@ -1,5 +1,10 @@
 # BOOP-211: store — tenant_memberships + dashboard_tokens schema
 
+## Status
+
+Landed with the tenant-foundation wave (`fe55231`, PR #230). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Add the user-membership table and the per-tenant dashboard-token

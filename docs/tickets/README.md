@@ -199,7 +199,12 @@ later tickets depend on earlier ones.
   web-admin pair (minted admin cookie → tenants list,
   pause → rate_limited ack, override →
   admin.config.persona.override row, flag toggle → Job
-  env stamp).
+  env stamp). Superseded in code on 2026-10-09 by BOOP-337: the
+  OIDC admin login never worked (`github.com` is not an OIDC
+  issuer — the route 503'd from day one), so admin sign-in moved
+  to the GitHub OAuth flow and the OIDC client, the nonce cookie,
+  the `BOOP_ADMIN_OIDC_*` env block, and the go-oidc dependency
+  are gone (`7175bf6`; the docs story's retirement is `dfa5d4d`).
 - **Landed:** BOOP-280 → 285 (phase-12 tenant UI branch,
   `phase-12/tenant-ui`). First reviewable tenant
   surface + settings + reports: GitHub OAuth gate in
@@ -255,18 +260,18 @@ later tickets depend on earlier ones.
   implementing environment). The sampler also ships **disabled** —
   `RETRO_SAMPLER_INTERVAL` unset. See the retrospective section below.
 - **Future (not in this stack):** BOOP-300, 301, 302, 303, 304,
-  305, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327,
-  328, 329, 330, 331, 332, 333, 334, 336, 337, 338, 339, 340,
-  341 (305 covers runner LLM-call retries — classifier empty-text
-  and expert-failure fallbacks; from the 2026-09-04 review-all
-  audit. 317/318 come from the 2026-09-16 multi-run metadata
-  audit of PR #233; 319–324 come from the 2026-09-17 retro of
-  the higharc/canon#5 review run; 325–328 come from the
-  2026-09-17 Boop review of the PR #233 docs sync; 329–334 come
-  from the 2026-09-17 retro of the last ten review runs.
-  336–341 are the CodeGraph capability wave — a persistent
-  per-repo symbol graph on the tenant PVC plus the agent tool that
-  queries it.)
+  318, 319, 320, 321, 322, 323, 324, 327,
+  329, 330, 331, 332, 333, 334, 420 (318 comes from the
+  2026-09-16 multi-run metadata audit of PR #233; 319–324 come
+  from the 2026-09-17 retro of the higharc/canon#5 review run;
+  327 comes from the same 2026-09-17 Boop review as 325–328,
+  which landed; 329–334 come from the 2026-09-17 retro of the
+  last ten review runs; 420 is the BYOK key-mount follow-up from
+  the BOOP-283 review, renumbered from a colliding draft 335.)
+  Struck from this list since it was written, all landed or
+  closed: 305 (superseded by 307), 317 (PR-entity prerequisite),
+  325/326/328, 335–338 (2026-10-09), 339, 341–345, 346–356, and
+  357–362 (PR #367).
 - **Landed:** BOOP-383 → 395, the operations-visibility wave
   (single squashed wave commit, per the 306→316 precedent).
   The global admin read surface (383/384), run_stats
@@ -300,7 +305,7 @@ later tickets depend on earlier ones.
   narrator reconcile-don't-re-run guidance, validator evidence
   feed + per-verdict `validatorReason`, small-drift polisher
   budget (316).
-- **Landed:** BOOP-341..340. Decisions API (Jev) wave: a typed
+- **Landed:** BOOP-341 → 345. Decisions API (Jev) wave: a typed
   decision client (`lib/decisions/`) replacing
   prompt-and-parse at the classifier and the validator, plus four
   backstops for decisions already smuggled through prose and six
@@ -310,8 +315,9 @@ later tickets depend on earlier ones.
   [runner.md](../runner.md#decisions-api-jev) for the wire shapes,
   the two `noul`-has-no-confidence gotchas, the breaker, and the
   threshold table.
-- **Implemented, awaiting review (out-of-stack):** BOOP-363 →
-  367, the signup gate wave, on `brave-toucan` (363 `e4f5d20`,
+- **Landed (out-of-stack):** BOOP-363 →
+  367, the signup gate wave, merged to main via PR #377
+  (`06dc000`) from `brave-toucan` (363 `e4f5d20`,
   364 `2dd3a1b`, 365 `b1d1dcb`, 366 `3d4357b`, 367 `2ce67f5`).
   From a review of the BOOP-BETA-1 allowlist. Two findings
   came out of that review and both shipped first: a rejected
@@ -373,8 +379,8 @@ BOOP-271★ store: review_feedback schema
 BOOP-272★ store: tracked_prs schema
 BOOP-273★ receiver: tenant config API endpoints
 BOOP-274★ receiver: feedback + PRs + reports API endpoints
-BOOP-275  receiver: admin metrics + audit + billing API endpoints
-BOOP-276  api: OpenAPI spec for the tenant + admin surface
+BOOP-275★ receiver: admin metrics + audit + billing API endpoints
+BOOP-276★ api: OpenAPI spec for the tenant + admin surface
 BOOP-277★ web: Next.js monorepo scaffold
 BOOP-278★ ui: shared primitives
 BOOP-279★ web-admin: SSO login + tenants list
@@ -426,8 +432,8 @@ Out-of-stack and landable as its own chain — the CodeGraph
 capability wave (see "Future work" for the design note):
 
 ```
-BOOP-357→361 runner: CodeGraph index + briefing + tool (chain; 357 gates 358, 358 gates 359/360/361)
-BOOP-362      runner: history context via a deeper clone (independent)
+BOOP-357→362★ runner: CodeGraph index + briefing + tool (chain; 357 gates 358, 358 gates 359/360/361)
+BOOP-362★     runner: history context via a deeper clone (independent)
 ```
 
 Out-of-stack and landable as its own chain — the signup-gate
@@ -451,8 +457,7 @@ BOOP-301  prebuilt Ruby toolchain + image signing + SBOM
 BOOP-302  multi-cluster rollout + per-cluster KMS
 BOOP-303  templated TL;DR fallback for narrator failures
 BOOP-304  build-time URL liveness check for toolchain pins
-BOOP-335  receiver: mount the tenant BYOK OpenRouter key into the review Job (env becomes the pointer) so the plaintext env Value lands in etcd never again — closes the BOOP-283 review F6 follow-up. Rotation review is the mitigation until then.
-BOOP-317  runner: prior-findings fix-credit via anchor-window comparison
+BOOP-420  receiver: mount the tenant BYOK OpenRouter key into the review Job (env becomes the pointer) so the plaintext env Value lands in etcd never again — closes the BOOP-283 review F6 follow-up. Rotation review is the mitigation until then. (Numbered from a colliding draft BOOP-335; the callback-URL ticket owned the number.)
 BOOP-318  runner: seeded prior adjudications in expert prompts
 BOOP-319  runner: refine merge re-gates findings + dedupes telemetry
 BOOP-320  runner: challenge→refine loop stops on no-progress passes
@@ -460,44 +465,14 @@ BOOP-321  runner: Prometheus export dedupes series by label set
 BOOP-322  runner: polisher stops after one no-improvement iteration (small drift)
 BOOP-323  runner: consolidate sibling test-gap findings into one matrix finding
 BOOP-324  runner: artifact diet (snippet scope, one manifest, walkthrough pointer)
-BOOP-325  receiver: unify the /api/admin/ auth model + refresh the stale RBAC comments
-BOOP-326  receiver: TenantRuns 400s on an unparseable ?limit
 BOOP-327  runner: sibling tests for prompt_parts.ts + slots.ts
-BOOP-328  receiver: /api/me/tenants serves live memberships, not the mint-time claim
 BOOP-329  runner: enforce path+line at the lens + salvage what still misses
 BOOP-330  runner: TL;DR severity claims derive from the findings ledger
 BOOP-331  runner: route non-issue findings out of the posted stream
 BOOP-332  runner: post what the 8-inline cap hides (Also flagged section)
 BOOP-333  runner: pre-post summary lint (empty spans, orphan ids, husked prose)
 BOOP-334  receiver: live delivery smoke for mode=github
-BOOP-335  GitHub App: register the two static callback URLs
-BOOP-336  receiver: one static tenant callback, slug carried in a cookie
-BOOP-337  receiver: admin login over the GitHub OAuth flow
-BOOP-338  docs: retire the OIDC + platform_admins seeding story
-BOOP-339  ci: mirror the Docker Hub base images to ghcr (429 rate limit)
-BOOP-341  runner: Decisions API (Jev) client — typed choice/noul/score, breaker, policy table, per-decision lens telemetry. Lands inert.
-BOOP-342  runner: classify via the Decisions API — drops parseClassifyReply + both fuzzy matchers
-BOOP-343  runner: validator verdicts via the Decisions API — one typed question per finding, prose reasons become probabilities
-BOOP-344  runner: typed decisions behind prose stages — narrator confidence, severity backstop, unparsed-finding catch, kill-filter borderline
-BOOP-345  runner: six new decisions (complexity→tier, bot-bump gate, secret guardrail, STE meaning drift, prior-findings credit, summary attribution), all default-off
 
-BOOP-346  runner: offline harness + rubric for the retrospective analyzer
-BOOP-347  runner+store: persist the prior-findings classification
-BOOP-348  store+runner: persist the validator's per-finding reason
-BOOP-349  store: retrospective schema (retrospectives, observations, themes)
-BOOP-350  receiver: deterministic stratified retrospective sampler
-BOOP-351  receiver: retrospective K8s Job builder
-BOOP-352  runner: BOOP_RETRO_MODE=1 entry point
-BOOP-353  store+receiver: accept retrospective results
-BOOP-354  api+receiver+web-admin+cli: retrospective admin surface
-BOOP-355  k8s: mount the retrospective rubric into the Job
-BOOP-356  receiver: retrospective rollout, spend caps, ops runbook
-BOOP-357  runners: pin + bake the CodeGraph binary (sha256, telemetry off, WAL capped)
-BOOP-358  runners: index the base ref at tenant-repo onboarding
-BOOP-359  runner: graph briefing block in expert + narrator prompts (flag-gated)
-BOOP-360  runner: `code_graph` agent tool (CLI wrapper, not MCP)
-BOOP-361  runner: graph-derived affected tests feed `<available-tests>`
-BOOP-362  runner: history context via a deeper clone + `git_log` tool
 BOOP-368  receiver+runner: a same-SHA re-review must not review an empty range (degraded summaries must not anchor the delta)
 BOOP-369  receiver: telemetry ingestion rejects and fails silently (empty-model 400, unlogged lens_telemetry 500)
 BOOP-419  receiver: admin resume returns before provisioning (async pass; needs an operator-visible failure surface — review of #377 O1)
@@ -929,11 +904,8 @@ Note the PR/ticket numbering is offset, not aligned: PR #386
 carries BOOP-401, PR #388 carries BOOP-399. 396's manifest half
 (`maxRunners: 8` + runner requests/limits on both scale sets)
 lives in `homelab-infra` on `ci/boop-383-runner-ceiling`, per the
-two-repo rule. Not started: 397 (concurrency groups + the
-Playwright apt cache). Untouched by design: 402–406 — each
-carries a real decision (402's RBAC prerequisite, whether 403 is
-wanted at all, 405's three-clean-days measurement gate, 406's
-dependency on 399 landing). Outstanding from 399's acceptance:
+two-repo rule. 397 landed after this paragraph was written
+(PR #397). Outstanding from 399's acceptance:
 marking `checks` a required status check is a repo-settings
 change, and the deliberately-broken-lint verification needs a web
 PR after merge.
@@ -1110,7 +1082,7 @@ BOOP-401      runner: drop the unusable Ruby source tarball
 BOOP-402      infra: persistent, resource-bounded BuildKit builder (homelab-infra)
 BOOP-403      infra: in-cluster registry as the BuildKit cache backend (homelab-infra)
 BOOP-404      ci: route BuildKit base-image pulls through the registry
-BOOP-405      ci: retire prune-action-cache (needs 390 verified, not just landed)
+BOOP-405      ci: retire prune-action-cache (needs BOOP-403 verified, not just landed)
 BOOP-406      infra: self-hosted Turborepo remote cache on rustfs (homelab-infra)
 ```
 
@@ -1128,7 +1100,7 @@ and the threads.
 
 ```
 BOOP-411★     tickets: renumber the recovery wave off the 370–374 collision (→ 407–410, 419) — executed 2026-10-12
-BOOP-412      tickets: status backfill on landed tickets + README reconciliation
+BOOP-412★     tickets: status backfill on landed tickets + README reconciliation — executed 2026-10-12
 BOOP-413      retro: run the BOOP-346 rubric gate and record the result
 BOOP-414      auth: settle the 335–338 set against the landed BOOP-279
 BOOP-415      runner+receiver: the named deferred contracts (202 / 222d / 289 / 292)
@@ -1150,7 +1122,9 @@ BOOP-418      ci: closeout ledger for the 396 → 406 wave
   core stack ends at BOOP-292; future tickets sit at 300+
   to stay visually separate from the work that ships.
   Audit-driven 300+ tickets land out-of-stack when ready
-  (306→316 landed; the rest are still future).
+  (306→316, 341→345, 346→356, 370→382 and 383→395 landed;
+  363→367 landed via PR #377; what remains in the Future list
+  below is still future).
 
 ## Stack complete (BOOP-292, terminal)
 
@@ -1334,15 +1308,15 @@ Tickets form seven overlapping waves:
   JSONB).
 - BOOP-292 (experts) depends on BOOP-291.
 - Terminal ticket: BOOP-292.
-- BOOP-357 → 351 is the CodeGraph capability wave, and it is
-  **implemented and awaiting review** on
-  `feat/codegraph-context`. 346 (binary pin) gates everything; 347
-  (base-ref index at onboarding) gates 348/349/350; 348 (briefing
-  block) and 349 (agent tool) share `lib/codegraph.ts`; 350 feeds
-  `<available-tests>`; 351 (history) is independent of the wave and
-  ships under its own `code_history` flag. All of 348/349/350 sit
-  behind the `code_graph` feature flag, so the shadow-mode
-  measurements land before tenants see anything.
+- BOOP-357 → 362 is the CodeGraph capability wave, and it is
+  **landed** (PR #367, `9760cd5`). 357 (binary pin) gates
+  everything; 358 (base-ref index at onboarding) gates
+  359/360/361; 359 (briefing block) and 360 (agent tool) share
+  `lib/codegraph.ts`; 361 feeds `<available-tests>`; 362 (history)
+  is independent of the wave and ships under its own `code_history`
+  flag. All of 359/360/361 sit behind the `code_graph` feature
+  flag, so the shadow-mode measurements land before tenants see
+  anything.
 
   Renumbered twice at merge time. 336..341 → 346..351 when main
   allocated 335..339 (receiver admin-SSO) and 341..345 (Decisions

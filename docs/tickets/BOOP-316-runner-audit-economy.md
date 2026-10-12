@@ -1,5 +1,10 @@
 # BOOP-316: runner — audit economy from the 2026-09-09 third run
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded. Authored there as `316cb85`.
+
+
 ## Goal
 
 Cut the measured waste in the dispatch pipeline that the

@@ -1,5 +1,10 @@
 # BOOP-355: k8s — mount the retrospective rubric into the Job
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). Exit-criterion verification: not recorded. The wave's rubric is unmeasured (BOOP-346; BOOP-413 runs the gate) and the sampler ships disabled.
+
+
 ## Goal
 
 Make `skills/boop/agents/retro.md` readable inside the retrospective Job.

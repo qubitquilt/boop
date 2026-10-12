@@ -1,5 +1,10 @@
 # BOOP-335: GitHub App — register the two static callback URLs
 
+## Status
+
+Landed 2026-10-09 (`dfa5d4d` — the callback URLs recorded in docs, and the GitHub-App registration they document made real). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Register `https://app.booppr.com/auth/callback` and

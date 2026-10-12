@@ -1,5 +1,10 @@
 # BOOP-212: receiver — tenant lookup by installation_id + KMS envelope
 
+## Status
+
+Landed with the tenant-foundation wave (`fe55231`, PR #230). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 `HandleWebhook` resolves the tenant from `installation_id`

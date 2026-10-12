@@ -1,5 +1,10 @@
 # BOOP-354: api + receiver + web-admin + cli — retrospective admin surface
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). Exit-criterion verification: not recorded. The wave's rubric is unmeasured (BOOP-346; BOOP-413 runs the gate) and the sampler ships disabled.
+
+
 ## Goal
 
 Make the stored retrospectives readable: an admin list, the theme rollup, and a console page that **refuses to lie about what the sample supports**.

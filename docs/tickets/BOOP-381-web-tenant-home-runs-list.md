@@ -1,5 +1,10 @@
 # BOOP-381: web-tenant — home and runs list
 
+## Status
+
+Landed with the PR entity wave (PR #380; `f996e54`). Exit-criterion verification: not recorded. e2e/30-tenant.spec.ts coverage landed with the wave (19 tests green against the mock receiver).
+
+
 ## Goal
 
 Fix the two list surfaces the tenant looks at most: the wrong

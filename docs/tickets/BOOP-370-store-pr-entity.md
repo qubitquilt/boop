@@ -1,5 +1,10 @@
 # BOOP-370: store — promote `tracked_prs` to the PR entity
 
+## Status
+
+Landed with the PR entity wave (PR #380; `34e1368`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Rename `tracked_prs` to `prs` and widen it with the GitHub PR

@@ -1,5 +1,10 @@
 # BOOP-311: runner — agent SDK 0.11 upgrade + per-tool hardening
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Track the agent SDK upstream (0.9.0 → 0.11.x) and adopt the SDK's

@@ -1,5 +1,10 @@
 # BOOP-374: runner + receiver — classification drives PR finding state
 
+## Status
+
+Landed with the PR entity wave (PR #380; `02b8394`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Make the runner's prior-findings classification the thing that

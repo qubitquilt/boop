@@ -1,5 +1,10 @@
 # BOOP-387: runner — persist run.jsonl in production runs
 
+## Status
+
+Landed with the operations-visibility wave (`ff8d942`, one squashed wave commit; review fix-ups `056c9c7`, `636e656`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Production runs have **no persisted log**. The runner accumulates

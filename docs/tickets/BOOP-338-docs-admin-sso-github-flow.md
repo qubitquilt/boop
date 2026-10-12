@@ -1,5 +1,10 @@
 # BOOP-338: docs — retire the OIDC + platform_admins seeding story
 
+## Status
+
+Landed 2026-10-09 (`dfa5d4d` — the OIDC seeding story retired from `docs/secrets.md`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 `docs/secrets.md`, `docs/operations.md`, and `docs/receiver.md`

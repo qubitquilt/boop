@@ -1,5 +1,10 @@
 # BOOP-367: web-site — trim the marketing page to a landing page
 
+## Status
+
+Landed on `brave-toucan` (`2ce67f5`), merged to main via PR #377 (`06dc000`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Cut `booppr.com` from nine sections and 974 lines to five

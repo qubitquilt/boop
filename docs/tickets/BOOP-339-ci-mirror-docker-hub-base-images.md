@@ -1,5 +1,10 @@
 # BOOP-339: ci — pull base images from mirror.gcr.io, not Docker Hub
 
+## Status
+
+Landed (`7d76168`, 2026-10-09). Its acceptance grep has since regressed — BOOP-357's codegraph stage reintroduced a bare `ubuntu:24.04`; the restore is BOOP-398.
+
+
 ## Goal
 
 Stop depending on Docker Hub's anonymous pull quota in CI. The

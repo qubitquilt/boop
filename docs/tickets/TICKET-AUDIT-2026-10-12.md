@@ -22,6 +22,12 @@ load-bearing claim against the repo — git history included, not just
 the README — and corrected this log in place. The corrections are
 listed in [Verification pass](#verification-pass--second-review-same-day).
 
+Lesson from that pass, applied again while executing the follow-ups:
+**the README is not a landing record — git is.** Three "open" states
+in this log were README snapshots contradicted by merge commits
+(BOOP-397, the 335–338 set, the 357–362 and 363–367 waves). Anything
+this log calls open is open only until someone greps `git log`.
+
 ## Per-wave state
 
 | Wave | Tickets | README says | Ticket files say | Gaps |
@@ -32,11 +38,12 @@ listed in [Verification pass](#verification-pass--second-review-same-day).
 | Routing / OAuth / RBAC / pricing | 240–260 | Landed | None have Status sections | No in-file status; 260's "validate against real usage" open |
 | UI data + API | 270–292 | Landed (incl. 275/276 at line 153) | Only 289 has a Status section (a provenance note, not a landing record) | README stack-order omits ★ on 275/276 |
 | 306–316 (OpenRouter) | 306–316 | Landed | No Status sections in files | 310 has an unresolved either/or in scope; 305 closed |
-| 317–334 (retro findings) | 317–334 | Future / open | Open plan files | Consistent — genuinely open |
+| 317–334 (retro findings) | 317–334 | Future / open (317 landed with the PR-entity wave) | Open plan files | 318's implementation is not in the tree (its ticket file and audit prose rode the PR #233 squash); 319–334 genuinely open |
+| 335–338 (auth set) | 335–338 | Future (stale) | Open plan files | **All four landed 2026-10-09** (`7175bf6`, `dfa5d4d`); README still lists them as future (G5) |
 | 341–345 (Decisions API) | 341–345 | Landed | `LANDED` + `Shipped as` + verified | In-file consistent; the README Future list still lists them as open (G3-7); 345 title says six, scope lists seven |
 | 346–356 (retrospective) | 346–356 | "Landed (unvalidated rubric)" | Open plan files; 346 has an explicit "unmeasured" acceptance-status | **Rubric gate never run**; sampler ships disabled |
-| 357–362 (CodeGraph) | 357–362 | "Implemented, awaiting review" (feat/codegraph-context) **and** listed under Future | All six carry `Status: shipped` sections with verification tables | README states both "future" and "awaiting review"; its landing paragraph still uses the wave's pre-renumber numbers 346–351 (G3-7) |
-| 363–367 (signup gate) | 363–367 | Implemented, awaiting review (brave-toucan) | Open plan files | No in-file status |
+| 357–362 (CodeGraph) | 357–362 | "Implemented, awaiting review" (feat/codegraph-context) **and** listed under Future | All six carry `Status: shipped` sections with verification tables | **Landed via PR #367** (`9760cd5`); README states both "future" and "awaiting review"; its landing paragraph still uses the wave's pre-renumber numbers 346–351 (G3-7) |
+| 363–367 (signup gate) | 363–367 | Implemented, awaiting review (brave-toucan) | Open plan files | **Landed via PR #377** (`06dc000`); README bullet stale |
 | 368–374 (recovery) | 368–374 | Future | Open plan files | **Numbering collision with PR-entity wave** (below); renumbered to 368/369/407–410/419 by BOOP-411 |
 | 370–382 (PR entity) | 370–382 | Landed (PR #380) | Open plan files; no Status | 376's live-PR smoke test not recorded; 379's Storybook item never landed (recorded in commit) |
 | 383–395 (ops visibility) | 383–395 | Landed (squashed wave) | Open plan files | No in-file status; 394/395 decisions recorded only in README |
@@ -67,14 +74,17 @@ fileless 370 as BOOP-419 — every other number through 418 is taken).
 
 ### G2 — Landed tickets carry no in-file status or verification
 
-**95** tickets the README marks landed or implemented carry no
+**103** tickets the README marks landed or implemented carry no
 in-file landing record at all — no `## Status` / `## Shipped as`
-section, no header blockquote — counted on the verification pass:
+section, no header blockquote — counted on the verification pass
+plus four more (317, 325, 326, 328) surfaced when the Future-list
+reconciliation itself reclassified them as landed:
 210–215, 240, 241, 250, 251, 260, 270–292 except 289, 306–316,
-346–356, 363–367, 370–382, 383–395, 396–403, and **339** (landed
-Oct 9, `7d76168`, missing from the original list). The original draft
-said "roughly 60" and its range list was wrong in both directions
-(it counted 404–406, which are gated, not landed, and missed 339).
+346–356, 363–367, 370–382, 383–395, 396–403, 339 (landed
+Oct 9, `7d76168`, missing from the original list), and 317/325/326/
+328. The original draft said "roughly 60" and its range list was
+wrong in both directions (it counted 404–406, which are gated, not
+landed, and missed 339).
 
 The landing-recording set is also larger than first stated. It is
 200–203, 216, 220–222 (222 via a header blockquote), 230–231,
@@ -130,15 +140,31 @@ rubric)"). BOOP-356's rollout order steps on this gate, and the
 sampler ships disabled. The closing command exists but was never
 run. Drafted as **BOOP-413**.
 
-### G5 — The 335–338 auth set vs the landed BOOP-279
+### G5 — The 335–338 auth set vs the landed BOOP-279 [corrected: the set landed]
 
-BOOP-337 (admin login over GitHub OAuth) and BOOP-338 (retire the
-OIDC docs story) were drafted before BOOP-279 landed receiver-hosted
-OIDC admin SSO + `platform_admins`. 337 says "replaces 279/279a";
-279 landed anyway with a different design. The set needs an explicit
-close/supersede decision per ticket. BOOP-335 (GitHub App callback
-registration) and 336 (static tenant callback) remain live operator +
-code work. Drafted as **BOOP-414**.
+The original G5 read the README's Future list and concluded the set
+was open, drafted against a 279 that had landed differently, and
+needing a close/supersede decision. **Git disproved the premise**:
+the set landed on 2026-10-09 —
+
+- `7175bf6` — BOOP-337 + 336: admin sign-in over GitHub OAuth and
+  the one static tenant callback. Its message records the decision
+  the audit thought was pending: 279's OIDC admin login never
+  worked (`github.com` is not an OIDC issuer; the route 503'd from
+  day one), so 337 replaced it and removed the OIDC client, the
+  nonce cookie, the `BOOP_ADMIN_OIDC_*` env block, and go-oidc.
+- `dfa5d4d` — BOOP-335 + 338: the callback URLs recorded in docs
+  and the OIDC seeding story retired.
+- Fix-ups `c71dd9c` (admin callback landing on the tenant callback)
+  and `358b5c1` (permission-claim correction), both 2026-10-09.
+
+What remains open is bookkeeping, not a decision: the README's
+Future list still carries all four as future, its phase-11 bullet
+still describes 279 as the live OIDC design, and the ticket files
+carry no status. `docs/agents/change-discipline.md` still cited the
+deleted `adminOIDCAPI` idiom (fixed alongside BOOP-412). Drafted as
+**BOOP-414** — now a record-and-reconcile ticket, not a
+decision-gated one.
 
 ### G6 — Named deferrals with no ticket
 
@@ -216,9 +242,12 @@ already tracked in the Future list:
    queue-wait / cache-usage criteria (396/402/403). Both have
    commands written down; neither was run. BOOP-413 and BOOP-418
    run them.
-3. **Superseded plans left open (G5):** the auth set 335–338 was
-   drafted against a BOOP-279 that landed differently. BOOP-414
-   settles each ticket as close or supersede.
+3. **Superseded plans left open (G5) [superseded by the correction]:**
+   the audit read 335–338 as open and decision-gated; git shows the
+   set landed 2026-10-09 and the decision was already made and
+   executed. BOOP-414 records the landings and reconciles the
+   README. The audit's lesson, now recorded in the method section:
+   the README is not a landing record — git is.
 4. **Deferred-with-no-ticket (G6):** seven named follow-ups across
    the landed stack never got a number. BOOP-415 / 416 / 417 give
    them one.
@@ -230,7 +259,8 @@ already tracked in the Future list:
   BOOP-419)
 - **BOOP-412** — ticket status/verification backfill + README reconciliation
 - **BOOP-413** — run the BOOP-346 rubric gate and record the result
-- **BOOP-414** — settle the 335–338 auth set against landed BOOP-279
+- **BOOP-414** — record the 335–338 landings and reconcile the README
+  (supersede/close decision no longer needed: the set landed 2026-10-09)
 - **BOOP-415** — the named deferred contracts (202 / 222d / 289 / 292)
 - **BOOP-416** — real billing integration behind the Stripe stub (decision-gated)
 - **BOOP-417** — legacy webhook cutover (241e)
@@ -247,7 +277,9 @@ items spot-checked: 310's either/or, 317's `anchor_context_sha`,
 384's button gated on 378, the PR/ticket offset PR #386 = 401 and
 PR #388 = 399). What the first pass got wrong, corrected in place:
 
-- **G2's count**: ~60 → 95; the landing-recording set gains 357–362
+- **G2's count**: ~60 → 103 (95 on the verification pass, +4 when
+  the Future-list reconciliation reclassified 317/325/326/328); the
+  landing-recording set gains 357–362
   (`Status: shipped` + verification tables) and 289's provenance-only
   Status section is named; 222's header blockquote is named as the
   signal class it uses; 339 (landed Oct 9) joins the backfill set.
@@ -260,6 +292,13 @@ PR #388 = 399). What the first pass got wrong, corrected in place:
   14:14 PT). The log's "not started" was true against the README
   snapshot and false against git — the lesson recorded in the method
   section: cross-check git, not only the README.
+- **G5 correction, found while executing BOOP-411→412**: the 335–338
+  set is not open — it landed 2026-10-09 (`7175bf6`, `dfa5d4d`), the
+  decision the first pass gated on was already made and executed, and
+  337 *removed* 279's OIDC design. The first pass's verification pass
+  wrongly "confirmed" G5 by re-reading the same README; the
+  357–362/363–367 "awaiting review" rows were the same error and are
+  corrected above (PR #367 / PR #377).
 - **BOOP-412's CI-AUDIT number mapping** was wrong: 375/377/378
   renumber to 396/398/399 (+21), not 396/397/398 — confirmed from the
   CI-AUDIT prose itself ("Do 378 first" sits in the BOOP-399/turbo
@@ -270,6 +309,13 @@ PR #388 = 399). What the first pass got wrong, corrected in place:
   (old-number notes prepended to each file), the fileless 370
   drafted as BOOP-419, and the recovery-wave references here and in
   the README updated to the new numbers.
+- **Executed:** BOOP-412 ran on 2026-10-12 — Status sections on
+  103 tickets, the README reconciliation above, the CI-AUDIT number
+  fixes, and the `change-discipline.md` `adminOIDCAPI` fix. During
+  execution git disproved three more README states (357–362 and
+  363–367 landed via PR #367 / PR #377; 335–338 landed 2026-10-09),
+  which is the G5 correction above and the reason the Future list
+  is now struck through against git rather than the README.
 
 Audit complete: every ticket file in the directory was reviewed; the
 verification pass corrected the first pass's miscounts and misses

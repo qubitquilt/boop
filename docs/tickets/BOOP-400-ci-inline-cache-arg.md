@@ -1,5 +1,10 @@
 # BOOP-400: ci — drop the inert BUILDKIT_INLINE_CACHE build-arg
 
+## Status
+
+Landed (PR #387, `cc1503c`).
+
+
 ## Goal
 
 Delete a build-arg that does nothing and five copies of a comment

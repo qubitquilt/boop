@@ -1,5 +1,10 @@
 # BOOP-240: receiver — path-based webhook routing + IngressRoute controller
 
+## Status
+
+Landed (`10014c6`) with the webhook-routing wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Each tenant's GitHub App webhook URL is

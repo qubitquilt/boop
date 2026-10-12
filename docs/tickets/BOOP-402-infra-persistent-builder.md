@@ -1,5 +1,10 @@
 # BOOP-402: infra — persistent, bounded BuildKit builder
 
+## Status
+
+Implemented (PR #392, `37efb5f`; the buildkitd StatefulSet half in `homelab-infra` on `ci/boop-389-390-build-cache`). Exit criteria unmeasured (BOOP-418).
+
+
 **Lands in:** `homelab-infra`.
 
 ## Goal

@@ -94,6 +94,8 @@ residual rather than pretending it is closed.
 
 ## Status: shipped
 
+Merged to main via PR #367 (`9760cd5`) — the wave is landed.
+
 The `code_graph` tool in `buildAgentTools`, the `.codegraph/`
 denylist extension, and the untrusted-data labelling in both the
 tool description and the narrator's prompt.

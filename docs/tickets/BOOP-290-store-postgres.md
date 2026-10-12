@@ -1,5 +1,10 @@
 # BOOP-290: store — Postgres everywhere (drop SQLite)
 
+## Status
+
+Landed with the enterprise stack tail (`617a38a`, PR #306). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Replace the SQLite-backed `internal/store` package with a

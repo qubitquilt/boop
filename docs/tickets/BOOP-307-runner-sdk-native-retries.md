@@ -1,5 +1,10 @@
 # BOOP-307: runner — SDK-native retries (delete manual 402/429/5xx loop)
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded. Follow-ups `00917bf`, `721e111`.
+
+
 ## Goal
 
 Replace the hand-rolled retry loop in `callOpenRouter` with the

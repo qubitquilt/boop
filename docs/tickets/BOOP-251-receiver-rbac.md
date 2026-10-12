@@ -1,5 +1,10 @@
 # BOOP-251: receiver — RBAC middleware on /api/tenants/*
 
+## Status
+
+Landed (`72dde2a`) with the RBAC wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Every `/api/tenants/<id>/*` endpoint enforces role-based access

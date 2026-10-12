@@ -1,5 +1,10 @@
 # BOOP-279: web-admin — SSO login + tenants list
 
+## Status
+
+Landed with the phase-11 admin UI wave (`43d5da9`, PR #267); the wave's end-to-end checks are recorded in the README status bullet. Per-ticket exit-criterion verification: not recorded. The OIDC admin login this ticket shipped was superseded in code on 2026-10-09 by BOOP-337 (`7175bf6`).
+
+
 ## Goal
 
 First reviewable surface on the admin UI: the SSO login flow

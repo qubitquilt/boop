@@ -1,5 +1,10 @@
 # BOOP-352: runner — `BOOP_RETRO_MODE=1` entry point
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). Exit-criterion verification: not recorded. The wave's rubric is unmeasured (BOOP-346; BOOP-413 runs the gate) and the sampler ships disabled.
+
+
 ## Goal
 
 Give the runner a third mode. Today `run()` (`src/index.ts:167`) has two: the review path, and `BOOP_INIT_MODE=1` (`index.ts:183`) which short-circuits every LLM stage to do a heavy clone into the tenant PVC.

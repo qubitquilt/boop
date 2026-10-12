@@ -1,5 +1,10 @@
 # BOOP-351: receiver — retrospective K8s Job builder
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). Exit-criterion verification: not recorded. The wave's rubric is unmeasured (BOOP-346; BOOP-413 runs the gate) and the sampler ships disabled.
+
+
 ## Goal
 
 Build the K8s Job that runs the retrospective analyzer, and stop the reconciler from trying to reconcile it.

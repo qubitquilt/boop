@@ -1,5 +1,10 @@
 # BOOP-403: infra — in-cluster registry as the BuildKit cache backend
 
+## Status
+
+Implemented (PR #393, `e54e5d8`; the registry StatefulSet half in `homelab-infra`). Exit criteria unmeasured (BOOP-418).
+
+
 **Lands in:** `homelab-infra` (plus the five build workflows in this
 repo).
 

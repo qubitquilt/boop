@@ -1,5 +1,10 @@
 # BOOP-389: receiver — live output for running runs
 
+## Status
+
+Landed with the operations-visibility wave (`ff8d942`, one squashed wave commit; review fix-ups `056c9c7`, `636e656`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 While a review Job runs, the only evidence of progress is the

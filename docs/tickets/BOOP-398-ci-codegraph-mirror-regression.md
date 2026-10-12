@@ -1,5 +1,10 @@
 # BOOP-398: ci — restore mirror.gcr.io on the codegraph stage
 
+## Status
+
+Landed (PR #385, `9fc74b7`).
+
+
 ## Goal
 
 Remove the last bare Docker Hub reference, which is a regression

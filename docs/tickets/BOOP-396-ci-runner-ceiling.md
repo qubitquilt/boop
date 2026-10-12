@@ -1,5 +1,10 @@
 # BOOP-396: ci — raise the runner ceiling and bound the runner pods
 
+## Status
+
+Implemented: the doc half landed via PR #389; the manifest half (`maxRunners: 8` + runner requests/limits) lives in `homelab-infra` on `ci/boop-383-runner-ceiling`. Exit criteria unmeasured (BOOP-418).
+
+
 **Lands in:** `homelab-infra` (this repo only for the doc note).
 
 ## Goal

@@ -1,5 +1,10 @@
 # BOOP-383: receiver — global admin runs API
 
+## Status
+
+Landed with the operations-visibility wave (`ff8d942`, one squashed wave commit; review fix-ups `056c9c7`, `636e656`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Give the platform admin a session-gated, cross-tenant view of every

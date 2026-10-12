@@ -1,5 +1,10 @@
 # BOOP-350: receiver — deterministic stratified retrospective sampler
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). Exit-criterion verification: not recorded. The wave's rubric is unmeasured (BOOP-346; BOOP-413 runs the gate) and the sampler ships disabled.
+
+
 ## Goal
 
 A background loop in the receiver that periodically picks review runs for retrospective analysis and dispatches a Job for each, using a **deterministic quota-based stratified** method.

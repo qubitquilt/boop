@@ -1,5 +1,10 @@
 # BOOP-347: runner + store — persist the prior-findings classification
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). Exit-criterion verification: not recorded. The wave's rubric is unmeasured (BOOP-346; BOOP-413 runs the gate) and the sampler ships disabled.
+
+
 ## Goal
 
 Persist the prior-findings classifier's verdict so a retrospective can answer **"did the author act on what Boop flagged?"**.

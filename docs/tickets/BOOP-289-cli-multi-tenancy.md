@@ -9,6 +9,8 @@ same data shape, but text-first and scriptable.
 
 ## Status
 
+Landed with the enterprise stack tail (`617a38a`, PR #306). The legacy-token deprecation window this ticket opened ends at BOOP-417's cutover.
+
 This ticket was prompted by the user request to make the CLI
 multi-tenant aware. The legacy `BOOP_RUNNER_TOKEN` flow stays
 working through the deprecation window — see BOOP-289d.

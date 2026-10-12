@@ -1,5 +1,10 @@
 # BOOP-284: web-tenant — settings (repos, members, audit)
 
+## Status
+
+Landed with the phase-12 tenant UI wave (`641ba67`, PR #268). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 The remaining tenant-admin screens: repos management, member

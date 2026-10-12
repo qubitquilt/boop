@@ -1,5 +1,10 @@
 # BOOP-337: receiver — admin login over the GitHub OAuth flow
 
+## Status
+
+Landed 2026-10-09 (`7175bf6` — admin sign-in over GitHub OAuth, replacing 279's never-configured OIDC login; docs fix-up `358b5c1`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Replace the OIDC-only admin login with the GitHub OAuth flow

@@ -1,5 +1,10 @@
 # BOOP-375: runner + store — structured summary artifact
 
+## Status
+
+Landed with the PR entity wave (PR #380; `3b4b6bf`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Have each run emit a machine-readable summary that is persisted

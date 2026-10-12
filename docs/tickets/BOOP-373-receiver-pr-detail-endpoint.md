@@ -1,5 +1,10 @@
 # BOOP-373: receiver — PR detail endpoint
 
+## Status
+
+Landed with the PR entity wave (PR #380; `44bb56c`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 One endpoint that answers the whole PR view, so the page is one
