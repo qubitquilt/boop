@@ -17,8 +17,8 @@ push to main / v* tag
 │    build-cli.yaml          │
 │    build-web-site.yaml     │
 └──────────────┬─────────────┘
-                │ docker buildx (kubernetes driver, buildx-builder ns)
-                │ linux/arm64
+                │ docker buildx (remote driver → persistent
+                │ buildkitd, buildx-builder ns) linux/arm64
                 ▼
 ┌────────────────────────────┐
 │  ghcr.io/qubitquilt/       │
@@ -354,10 +354,19 @@ Manual triggers:
 ## Image publishing
 
 Two GitHub Actions workflows, one per image. Each runs on the
-`boop-runner-set` Actions runner (Kubernetes driver, `buildx-builder`
-namespace, sticky load balance) and builds `linux/arm64` only. See
+`boop-runner-set` Actions runner and builds `linux/arm64` only. See
 [Deployment lifecycle](#deployment-lifecycle) for the full trigger
 table and the order of operations.
+
+Since BOOP-402 the builds drive one persistent, resource-bounded
+`buildkitd` — a StatefulSet in `homelab-infra`
+(`apps/dev-tools/github-runner/overlays/pugquilt/buildkit-builder.yaml`,
+namespace `buildx-builder`) — through buildx's remote driver,
+replacing the per-job ephemeral builder pod. Since BOOP-403 the
+BuildKit cache lives on an in-cluster registry
+(`buildcache.buildx-builder.svc:5000`, same overlay), with the GHA
+cache kept read-only as a fallback; nothing is exported to the GHA
+cache anymore.
 
 Tags produced (`boop-receiver` and `boop-runner`):
 
