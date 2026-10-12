@@ -10,6 +10,15 @@ this ticket gated on was already made and executed by the maintainer
 in those commits. What remains is the bookkeeping below, folded into
 BOOP-412's README reconciliation.
 
+**Executed 2026-10-12** alongside BOOP-412: the residual grep
+(`grep -rn "BOOP_ADMIN_OIDC|adminOIDCAPI" docs/ apps/`) shows no
+operator doc tells anyone to configure the retired env — the
+remaining hits are the ticket files' own history, the README's
+supersession note, the dated phase-11 plan, and BOOP-337's
+deliberate stale-env boot warning (`oidc_stale_env_test.go`) that
+tells operators to remove the leftovers. Item 4 closed; items 1–3
+landed in the BOOP-412 commit.
+
 ## Original premise (kept for the record)
 
 The audit read the 335–338 set as open, drafted against a BOOP-279
