@@ -525,18 +525,26 @@ ENV HOME=/home/runner \
     # at that root. JVM-based tooling (Maven, Gradle) reads
     # JAVA_HOME to discover the JDK.
     JAVA_HOME=/opt/toolchains/jdk \
-    # GOROOT is implicit (Go reads its binary location from
-    # argv[0]) but GOCACHE / GOPATH give the Go toolchain a
-    # tenant-PVC-survivable cache dir when BOOP-214 mounts
-    # /work over /opt/toolchains/go/cache.
-    GOPATH=/opt/toolchains/go/cache \
-    GOCACHE=/opt/toolchains/go/cache/build \
-    # BOOP-203: CARGO_HOME points at /opt/toolchains/rust/cache
-    # so the Rust crate cache survives across Jobs when the
-    # tenant PVC mounts on top. Pre-built Rust binaries are at
-    # /opt/toolchains/rust (CARGO_HOME is the *crate* cache,
+    # BOOP-385: the per-language cache homes live under the tenant
+    # PVC's cache root, not in the toolchain trees. The container
+    # runs ReadOnlyRootFilesystem: true and the PVC mounts only at
+    # /work, so the original BOOP-203 locations
+    # (/opt/toolchains/*/cache) were unwritable at runtime — the
+    # first `go test` died initializing its build cache, and the
+    # gap was never exercised because BOOP-203's acceptance ran
+    # only --version smoke checks (which write nothing). The
+    # runner's cache-prep pass (lib/cache-prep.ts) mkdirs and
+    # prunes each dir per Job, capped by BOOP_CACHE_CAP_MB. The
+    # legacy single-tenant path mounts a writable EmptyDir at
+    # /work, so the same values work there (per-Job caches).
+    # Pre-built toolchain binaries stay at /opt/toolchains/<lang>
+    # — only the *caches* moved (CARGO_HOME is the crate cache,
     # not the toolchain binary dir).
-    CARGO_HOME=/opt/toolchains/rust/cache \
+    GOPATH=/work/.boop-cache/go/path \
+    GOCACHE=/work/.boop-cache/go/build \
+    CARGO_HOME=/work/.boop-cache/cargo \
+    PIP_CACHE_HOME=/work/.boop-cache/pip \
+    npm_config_cache=/work/.boop-cache/npm \
     # QUB-85: rtk is on the read path. Telemetry is killed at
     # both layers (config.toml + env) so a future config edit
     # cannot accidentally re-enable the daily ping. Tee lands

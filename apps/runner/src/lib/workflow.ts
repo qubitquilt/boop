@@ -48,6 +48,7 @@
 
 import { setTimeout as defaultSleep } from "node:timers/promises";
 import path from "node:path";
+import { prepareToolchainCaches, type CacheFs } from "./cache-prep.ts";
 import { defaultClassify } from "./classify.ts";
 import {
   defaultMetaReview,
@@ -976,6 +977,19 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
     execFile: deps.execFile,
     stat: deps.fs.stat ?? fsStat,
     repoDir: deps.paths.repoDir,
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+  // BOOP-385: prepare + prune the per-language toolchain caches the
+  // image pins under /work/.boop-cache/. The toolchains are on PATH
+  // for run_command; without this pass the first `go test` /
+  // `cargo test` can hit a cache dir that does not exist yet (cargo
+  // refuses a missing home), and an over-full PVC is a dead review
+  // — the cap is the part that keeps a Solo PVC alive. Cheap by
+  // design: a stat walk, not a scan. Fails soft per dir.
+  await prepareToolchainCaches({
+    fs: deps.fs as unknown as CacheFs,
+    env: deps.env,
     log: deps.log,
     errlog: deps.errlog,
   });

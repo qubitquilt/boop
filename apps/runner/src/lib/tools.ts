@@ -214,6 +214,36 @@ function resolveInsideRepo(repoDir: string, p: unknown): string {
   return resolved;
 }
 
+// BOOP-385: the toolchain cache homes ride through to run_command
+// children. The image ENV pins GOCACHE / GOPATH / CARGO_HOME /
+// PIP_CACHE_HOME / npm_config_cache at /work/.boop-cache/*, but the
+// child env below is a replacement, not a merge — without the
+// passthrough the toolchains fall back to $HOME/.cache/... on the
+// read-only rootfs, which is the exact failure this repair closes.
+// JAVA_HOME rides along for JVM tool discovery (Maven/Gradle read
+// it to find the JDK; it is read-only config, not a cache).
+const PASSTHROUGH_ENV_VARS = [
+  "GOCACHE",
+  "GOPATH",
+  "CARGO_HOME",
+  "PIP_CACHE_HOME",
+  "npm_config_cache",
+  "JAVA_HOME",
+] as const;
+
+function childEnv(): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    NODE_ENV: process.env.NODE_ENV,
+  };
+  for (const name of PASSTHROUGH_ENV_VARS) {
+    const v = process.env[name];
+    if (typeof v === "string" && v !== "") out[name] = v;
+  }
+  return out;
+}
+
 async function runCommand(
   execFile: ExecFileLike,
   repoDir: string,
@@ -244,11 +274,7 @@ async function runCommand(
         cwd: repoDir,
         timeout: timeoutMs,
         maxBuffer,
-        env: {
-          PATH: process.env.PATH,
-          HOME: process.env.HOME,
-          NODE_ENV: process.env.NODE_ENV,
-        } as NodeJS.ProcessEnv,
+        env: childEnv(),
         stdio: ["ignore", "pipe", "pipe"],
       },
     );

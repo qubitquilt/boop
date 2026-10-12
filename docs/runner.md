@@ -150,6 +150,7 @@ apps/runner/
 │       ├── security.ts             # assertSafeRef, assertSafeSha, readSecretFile, shortSha
 │       ├── slots.ts                # OctokitSlot / StatusCommentSlot late-bound seams
 │       ├── git.ts                  # writeNetrc, writeGitconfig, cloneRepo (incl. BOOP-215 tenant-PVC checkout)
+│       ├── cache-prep.ts           # BOOP-385 mkdir + oldest-first prune of the per-language toolchain caches
 │       ├── lfs.ts                  # BOOP-201 diff-scoped LFS pull (guarded path allowlist)
 │       ├── setup.ts                # BOOP-202 .boop/setup.yaml manifest load + run, <available-tests> renderer
 │       ├── init_mode.ts            # BOOP-214 tenant-repo onboarding init Job (clone + LFS into the PVC)
@@ -297,6 +298,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_MAX_OUTPUT_TOKENS` | Job template | Per-call output-token cap (default 100k). |
 | `BOOP_TOOLS_ENABLED` | Job template | `0` disables the agent tool set fleet-wide (narrator gets the no-tools prompt variant). Unset/other = tools on. |
 | `BOOP_TENANT_REPO` / `BOOP_REPO_MOUNT_PATH` | Job template | BOOP-215: when both are set, `cloneRepo` takes the tenant-PVC path (scoped fetch + checkout into the per-tenant PVC, `acme/alpha/boop`-style subpath). |
+| `BOOP_CACHE_CAP_MB` | Image env + Job override | BOOP-385: per-directory cap for the toolchain caches under `/work/.boop-cache/` (default `256`). The fetch stage's cache-prep pass prunes oldest-first to it; `0` disables pruning. |
 | `BOOP_STREAMS_DIR` | Local run | BOOP-315 stream-sink root. Unset in production K8s — sinks disable themselves. |
 | `BOOP_REVIEW_ID` | Local run | Run id for stream dirs + dedup markers; a fresh UUID otherwise. |
 | `BOOP_PR_META_DIR` | Local run | Per-PR meta dir (grounding narrative + runs index). Unset in production → `pr-narrative` reads the PR's latest `pr_summaries` row instead (BOOP-375). |
@@ -441,6 +443,32 @@ so the model runs the PR's actual wired-up tests instead of guessing.
 Prompt-injection containment: `read_file` denies paths matching the
 setup manifest (`tools.ts` denylist), so a hostile PR cannot read the
 runner's own manifest back to the model.
+
+### Toolchain caches (BOOP-385)
+
+The image puts Go, Python, Java and Rust on `PATH` for `run_command`,
+and pins every per-language cache home under the tenant PVC's cache
+root `/work/.boop-cache/` (`GOCACHE`, `GOPATH`, `CARGO_HOME`,
+`PIP_CACHE_HOME`, `npm_config_cache` in the Dockerfile ENV block).
+The container runs `ReadOnlyRootFilesystem: true` and the PVC mounts
+only at `/work`, so the original `/opt/toolchains/*/cache` locations
+were unwritable at runtime — the first `go test` died initializing
+its build cache. Two halves to the repair:
+
+- The `fetch` stage calls `prepareToolchainCaches`
+  (`lib/cache-prep.ts`) after the clone: `mkdir` each cache dir the
+  env names, then prune each dir oldest-first to `BOOP_CACHE_CAP_MB`
+  (default 256 MB per dir). Fails soft per dir — a cache problem
+  logs and never fails the review.
+- `run_command` passes the cache vars (plus `JAVA_HOME`) through to
+  its child shell. The child env is a replacement, not a merge;
+  without the passthrough the toolchains fall back to
+  `$HOME/.cache/...` on the read-only rootfs again.
+
+Known limits, documented not fixed: no compiler in the image
+(`node-gyp`, C extensions fail), no Ruby binary (BOOP-301), and
+Maven/Gradle wrapper downloads are network (denied by the
+`run_command` denylist).
 
 ## OpenRouter agent invocation
 
