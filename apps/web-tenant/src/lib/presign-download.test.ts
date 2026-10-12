@@ -8,6 +8,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import {
+  downloadMany,
   downloadViaBlob,
   summarizeOutcomes,
   type DownloadOutcome,
@@ -16,14 +17,16 @@ import {
 // jsdom-free click stub: the helper appends an <a> to document.body
 // and clicks it. In the bun test runtime there is no DOM, so the
 // test installs a minimal document stub + a real object-URL
-// implementation over a recorded revoke list.
+// implementation over a recorded revoke list. The click records the
+// element's href and download as they are AT click time — a
+// regression that drops either keeps the suite honest.
 function installDomStub() {
-  const clicked: string[] = [];
+  const clicked: { href: string; download: string }[] = [];
   const revoked: string[] = [];
   const created: string[] = [];
   const g = globalThis as Record<string, unknown>;
   g.URL = {
-    createObjectURL: (blob: Blob) => {
+    createObjectURL: (_blob: Blob) => {
       const url = `blob:fake-${created.length}`;
       created.push(url);
       return url;
@@ -33,16 +36,17 @@ function installDomStub() {
     },
   };
   g.document = {
-    createElement: (_tag: string) => ({
-      href: "",
-      download: "",
-      click: () => {
-        // the href is the object URL at click time; the element is
-        // read through the closure the helper built
-        clicked.push("clicked");
-      },
-      remove: () => {},
-    }),
+    createElement: (_tag: string) => {
+      const a = {
+        href: "",
+        download: "",
+        click: () => {
+          clicked.push({ href: a.href, download: a.download });
+        },
+        remove: () => {},
+      };
+      return a;
+    },
     body: {
       appendChild: () => {},
     },
@@ -65,7 +69,12 @@ test("downloadViaBlob mints the presign inside the download and saves the bytes"
   assert.deepEqual(outcome, { ok: true, filename: "summary.json" });
   assert.equal(presignCalls, 1);
   assert.deepEqual(fetchCalls, ["https://rustfs/presigned"]);
-  assert.equal(dom.clicked.length, 1);
+  // The anchor carries the object URL as href and the artifact's
+  // filename as download — a regression that drops either would save
+  // the file under a generated object-URL name.
+  assert.deepEqual(dom.clicked, [
+    { href: dom.created[0], download: "summary.json" },
+  ]);
   // The object URL was created AND revoked.
   assert.equal(dom.created.length, 1);
   assert.deepEqual(dom.revoked, dom.created);
@@ -116,4 +125,51 @@ test("one failed download reads singular", () => {
     { ok: false, filename: "only.json", reason: "x" },
   ])!;
   assert.match(line, /1 download failed/);
+});
+
+test("downloadMany mints each presign only after the prior download resolves", async () => {
+  installDomStub();
+  let resolveFirst!: (v: { url: string }) => void;
+  const firstPresign = new Promise<{ url: string }>((res) => {
+    resolveFirst = res;
+  });
+  const presignOrder: string[] = [];
+  const fetchOrder: string[] = [];
+  (globalThis as Record<string, unknown>).fetch = async (url: string) => {
+    fetchOrder.push(url);
+    return { ok: true, status: 200, blob: async () => new Blob(["bytes"]) };
+  };
+
+  const done = downloadMany([
+    {
+      filename: "first.json",
+      presign: () => {
+        presignOrder.push("first");
+        return firstPresign;
+      },
+    },
+    {
+      filename: "second.json",
+      presign: () => {
+        presignOrder.push("second");
+        return Promise.resolve({ url: "https://rustfs/second" });
+      },
+    },
+  ]);
+
+  // While the first presign is still pending, the second must not be
+  // minted and no fetch must have started — the sequencing is the
+  // invariant the "Download all" flow depends on.
+  await Promise.resolve();
+  assert.deepEqual(presignOrder, ["first"]);
+  assert.deepEqual(fetchOrder, []);
+
+  resolveFirst({ url: "https://rustfs/first" });
+  const outcomes = await done;
+  assert.deepEqual(presignOrder, ["first", "second"]);
+  assert.deepEqual(fetchOrder, ["https://rustfs/first", "https://rustfs/second"]);
+  assert.deepEqual(
+    outcomes.map((o) => o.filename),
+    ["first.json", "second.json"],
+  );
 });

@@ -73,10 +73,18 @@ so a future surface does not reintroduce the shape.
 
 - `pnpm --filter @boop/web-tenant lint + typecheck + test` green with
   a test pinning the blob-download helper (fetch called with the
-  presigned URL, object URL revoked, filename honored).
-- "Download all" over N stubbed artifacts issues N fetches in order,
-  each from one click.
-- No `window.open` of a presigned URL remains in `apps/web-*`.
+  presigned URL, the anchor's href/download read at click time, the
+  object URL revoked).
+- `downloadMany` over two requests with a deferred first presign
+  mints the second presign only after the first download resolves,
+  and issues N fetches in order — the sequencing test covers the
+  flow "Download all" exists to fix.
+- No `window.open` of a presigned URL remains in `apps/web-tenant`.
+  The web-admin run-log viewer's fetch-failure fallback still opens
+  the presigned log URL in a tab (the audit row above records the
+  boundary: it dies only when the viewer sits open past the TTL
+  before a retry). Converting that fallback to the blob mechanic is a
+  follow-up, not this ticket.
 
 ## Effort
 

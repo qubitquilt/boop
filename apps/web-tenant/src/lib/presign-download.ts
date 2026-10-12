@@ -14,8 +14,6 @@
 // "Download all" flow and the single-row flow share it (and so a
 // test can pin the sequencing without a component render).
 
-import type { BoopApiError } from "@/lib/client-api";
-
 export type DownloadOutcome =
   | { ok: true; filename: string }
   | { ok: false; filename: string; reason: string };
@@ -60,6 +58,33 @@ export async function downloadViaBlob(
 }
 
 /**
+ * A single artifact to download: the filename to save under and the
+ * caller's own presign call, minted when its turn comes.
+ */
+export type DownloadRequest = {
+  filename: string;
+  presign: () => Promise<{ url: string }>;
+};
+
+/**
+ * downloadMany: run downloadViaBlob over each request in order,
+ * awaiting each download before minting the next presign. The
+ * sequencing is the point — "Download selected / all" issues one
+ * presign per artifact at the moment of its own download, so the
+ * browser sees a single gesture and no popup-blocker race can eat
+ * the later files.
+ */
+export async function downloadMany(
+  requests: DownloadRequest[],
+): Promise<DownloadOutcome[]> {
+  const outcomes: DownloadOutcome[] = [];
+  for (const { filename, presign } of requests) {
+    outcomes.push(await downloadViaBlob(filename, presign));
+  }
+  return outcomes;
+}
+
+/**
  * Render the failure line for a batch of outcomes: every failure
  * names its artifact; successes are counted, not listed.
  */
@@ -76,6 +101,3 @@ export function summarizeOutcomes(
   const more = failed.length > 3 ? ` +${failed.length - 3} more` : "";
   return `${label}: ${failed.length} download${failed.length === 1 ? "" : "s"} failed — ${names}${more}`;
 }
-
-/** Re-export so the tab keeps one import surface for the error type. */
-export type { BoopApiError };

@@ -10,9 +10,9 @@ import {
 import type { TenantArtifactsResponse } from "@boop/api-client/tenant";
 import { tenantApi } from "@/lib/client-api";
 import {
+  downloadMany,
   downloadViaBlob,
   summarizeOutcomes,
-  type DownloadOutcome,
 } from "@/lib/presign-download";
 
 /**
@@ -50,14 +50,17 @@ export function ArtifactsTab({
 
   const uploaded = artifacts.artifacts.filter((a) => a.uploaded);
 
-  async function downloadOne(id: number) {
+  function filenameFor(id: number): string {
     const row = artifacts.artifacts.find((a) => a.id === id);
+    return filenameOf(row?.s3_key ?? `artifact-${id}`);
+  }
+
+  async function downloadOne(id: number) {
     setBusy(`a${id}`);
     setError(null);
     try {
-      const outcome = await downloadViaBlob(
-        filenameOf(row?.s3_key ?? `artifact-${id}`),
-        () => tenantApi().presignArtifactDownloadByID(slug, runID, id),
+      const outcome = await downloadViaBlob(filenameFor(id), () =>
+        tenantApi().presignArtifactDownloadByID(slug, runID, id),
       );
       if (!outcome.ok) setError(outcome.reason);
     } finally {
@@ -65,22 +68,19 @@ export function ArtifactsTab({
     }
   }
 
-  async function downloadMany(ids: number[], label: string) {
+  async function downloadBatch(ids: number[], label: string) {
     setBusy(label);
     setError(null);
     try {
-      // BOOP-415: sequential awaited blob downloads — one presign per
-      // artifact, minted at the moment of its own download.
-      const outcomes: DownloadOutcome[] = [];
-      for (const id of ids) {
-        const row = artifacts.artifacts.find((a) => a.id === id);
-        outcomes.push(
-          await downloadViaBlob(
-            filenameOf(row?.s3_key ?? `artifact-${id}`),
-            () => tenantApi().presignArtifactDownloadByID(slug, runID, id),
-          ),
-        );
-      }
+      // BOOP-415: sequential awaited blob downloads — one presign
+      // per artifact, minted at the moment of its own download.
+      const outcomes = await downloadMany(
+        ids.map((id) => ({
+          filename: filenameFor(id),
+          presign: () =>
+            tenantApi().presignArtifactDownloadByID(slug, runID, id),
+        })),
+      );
       setError(summarizeOutcomes(label, outcomes));
     } finally {
       setBusy(null);
@@ -142,7 +142,7 @@ export function ArtifactsTab({
           <Button
             size="sm"
             disabled={selectedIds.length === 0 || busy !== null}
-            onClick={() => void downloadMany(selectedIds, "selected")}
+            onClick={() => void downloadBatch(selectedIds, "selected")}
           >
             {busy === "selected"
               ? "Signing…"
@@ -151,7 +151,7 @@ export function ArtifactsTab({
           <Button
             size="sm"
             disabled={uploaded.length === 0 || busy !== null}
-            onClick={() => void downloadMany(uploaded.map((a) => a.id), "all")}
+            onClick={() => void downloadBatch(uploaded.map((a) => a.id), "all")}
           >
             {busy === "all" ? "Signing…" : `Download all (${uploaded.length})`}
           </Button>
