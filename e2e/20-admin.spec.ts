@@ -68,11 +68,16 @@ test.describe("admin navigation", () => {
       // The cold-compile race `navigate()` retries on, but for a
       // client-side hop: Next can drop the router.push while the dev
       // server compiles the target route, leaving the URL on "/". Re-
-      // click until the hop lands.
+      // click until the hop lands; the URL check guards against a
+      // re-click after a slow navigation, and the short inner expect
+      // gives toPass several real attempts.
+      const target = new RegExp(`${item.path}$`);
       await expect(async () => {
-        await link.click();
-        await expect(page).toHaveURL(new RegExp(`${item.path}$`));
-      }).toPass({ timeout: 15_000 });
+        if (!target.test(page.url())) {
+          await link.click({ timeout: 5_000 });
+        }
+        await expect(page).toHaveURL(target, { timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
 
       // The active key is derived from the path, so the sidebar has
       // to stay in sync with the URL without per-page wiring.
@@ -144,13 +149,20 @@ test.describe("admin runs surface (BOOP-384)", () => {
   }) => {
     await admin.open("/runs");
     const row = page.getByRole("row", { name: /#357/ });
-    // Click a plain cell — the PR and tenant cells are links.
-    // Hydration race: the row's onClick is a client handler; the
-    // expect re-clicks until the navigation lands.
+    // Click a plain cell — the PR and tenant cells are links. Two
+    // races stack here: the SSR row has no onClick until React
+    // hydrates (the first click is a no-op), and the client
+    // navigation can be dropped while the dev server compiles
+    // /runs/[id]. Re-click until the URL lands, guarding against a
+    // re-click once it has. The inner expect is short so toPass gets
+    // several real attempts, not one 10s one.
+    const detailURL = /\/runs\/run-staged-1$/;
     await expect(async () => {
-      await row.locator("td").nth(3).click();
-      await expect(page).toHaveURL(/\/runs\/run-staged-1$/);
-    }).toPass({ timeout: 15_000 });
+      if (!detailURL.test(page.url())) {
+        await row.locator("td").nth(3).click({ timeout: 5_000 });
+      }
+      await expect(page).toHaveURL(detailURL, { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
     await expect(page.getByTestId("stage-bar-clone")).toBeVisible();
     await expect(page.getByTestId("stage-bar-deep")).toBeVisible();
     await expect(page.getByText("Per-skill spend")).toBeVisible();
