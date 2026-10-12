@@ -93,11 +93,19 @@ export type AutofixReport = {
  * a re-review can post findings but never commit again, and any
  * human push resets the chain because the head is no longer a fix
  * commit.
+ *
+ * The accept/reject vocabulary is EXACTLY the receiver gate's
+ * (autoFixTrailerRe, apps/receiver/internal/webhook/handler.go):
+ * canonical `Auto-fix: boop`, case-insensitive, outer space/tab
+ * tolerant, inner whitespace significant. The variant lists in the
+ * two tests are a mirrored fixture (review F1 on the wave PR) —
+ * keep them identical, or a tolerated variant re-reviews without
+ * this skip and burns a fix pass.
  */
 export function hasAutoFixTrailer(commitMessage: string): boolean {
   return commitMessage
     .split("\n")
-    .some((line) => line.trim().toLowerCase() === AUTOFIX_TRAILER.toLowerCase());
+    .some((line) => line.replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() === AUTOFIX_TRAILER.toLowerCase());
 }
 
 // parseFixerReply: extract the ```boop-fix-report fenced JSON block

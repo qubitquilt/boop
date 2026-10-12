@@ -1187,9 +1187,16 @@ const autoFixTriggerCopy = "BoopPr[bot] (auto-fix)"
 
 // autoFixTrailerRe matches the trailer the runner writes on a fix
 // commit (BOOP-401): a whole line reading `Auto-fix: boop`,
-// case-insensitive, nothing else on the line. A prose mention
-// inside a sentence does not match.
-var autoFixTrailerRe = regexp.MustCompile(`(?mi)^auto-fix:\s*boop\s*$`)
+// case-insensitive, outer space/tab tolerant, nothing else on the
+// line. The vocabulary is EXACTLY the runner matcher's
+// (hasAutoFixTrailer, apps/runner/src/lib/autofix.ts): inner
+// whitespace must not differ between the two, or a tolerated variant
+// re-reviews without the depth skip and burns a fix pass (review F1
+// on the wave PR). The mirrored variant tests —
+// TestBOOP402_TrailerRegexIsLineExact here, the hasAutoFixTrailer
+// mirror in autofix.test.ts — pin the same accept/reject decisions
+// on both sides.
+var autoFixTrailerRe = regexp.MustCompile(`(?mi)^[ \t]*auto-fix: boop[ \t]*$`)
 
 // isAutoFixPush reports whether this synchronize delivery is the
 // auto-fix stage's own push (BOOP-402). Two independent checks gate

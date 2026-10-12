@@ -171,10 +171,35 @@ function makeCtx(overrides: Partial<Ctx> = {}): Ctx {
 test("hasAutoFixTrailer pins the depth-of-one marker", () => {
   const msg = `fix: apply Boop review fixes (O1)\n\nsome body\n\n${AUTOFIX_TRAILER}\nGenerated with BoopPr\n`;
   assert.equal(hasAutoFixTrailer(msg), true);
-  // Case-insensitive line equality; a longer line is not the trailer.
-  assert.equal(hasAutoFixTrailer("auto-fix: boop\n"), true);
-  assert.equal(hasAutoFixTrailer("Auto-fix: boopish\n"), false);
   assert.equal(hasAutoFixTrailer("feat: not a fix commit\n"), false);
+});
+
+test("hasAutoFixTrailer: the mirrored variant fixture (review F1)", () => {
+  // The accept/reject vocabulary is EXACTLY the receiver gate's
+  // (autoFixTrailerRe, apps/receiver/internal/webhook/handler.go).
+  // The variant list below mirrors TestBOOP402_TrailerRegexIsLineExact
+  // case for case — keep the two lists identical, or a tolerated
+  // variant re-reviews without this skip and burns a fix pass.
+  const cases: Array<[string, boolean]> = [
+    ["Auto-fix: boop\n", true], // canonical
+    ["AUTO-FIX: BOOP\n", true], // case-insensitive
+    ["  \tAuto-fix: boop  \t\n", true], // outer space/tab
+    ["fix: x\n\nAuto-fix: boop\nGenerated with BoopPr\n", true], // in a real commit
+    ["auto-fix:  boop\n", false], // inner whitespace (the F1 drift case)
+    ["auto-fix:boop\n", false], // no space
+    ["Auto-fix: boopish\n", false], // longer line
+    ["see Auto-fix: boop for details\n", false], // prose mention
+    ["Auto-fixed: boop\n", false], // different verb
+    [" Auto-fix: boop \n", false], // unicode outer space — the boundary is [ \t] on both sides
+    ["", false],
+  ];
+  for (const [input, want] of cases) {
+    assert.equal(
+      hasAutoFixTrailer(input),
+      want,
+      `hasAutoFixTrailer(${JSON.stringify(input)}) != ${want}`,
+    );
+  }
 });
 
 test("parseFixerReply: the fenced block, defensively", () => {

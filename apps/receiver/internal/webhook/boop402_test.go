@@ -254,19 +254,26 @@ func TestBOOP402_RedeliverySubmitsExactlyOneJob(t *testing.T) {
 }
 
 func TestBOOP402_TrailerRegexIsLineExact(t *testing.T) {
-	// Unit pin on the regex itself: case-insensitive, whole-line,
-	// whitespace-tolerant, and nothing else.
+	// Unit pin on the regex itself: the accept/reject vocabulary is
+	// EXACTLY the runner matcher's (hasAutoFixTrailer,
+	// apps/runner/src/lib/autofix.ts). The variant list below is the
+	// mirrored fixture — keep the two lists identical, or a tolerated
+	// variant re-reviews without the depth skip and burns a fix pass
+	// (review F1 on the wave PR).
 	cases := []struct {
 		in   string
 		want bool
 	}{
-		{"Auto-fix: boop\n", true},
-		{"auto-fix: boop\n", true},
-		{"AUTO-FIX:   boop  \n", true},
-		{"fix: x\n\nAuto-fix: boop\nGenerated with BoopPr\n", true},
-		{"Auto-fix: boopish\n", false},
-		{"see Auto-fix: boop for details\n", false},
-		{"Auto-fixed: boop\n", false},
+		{"Auto-fix: boop\n", true},                                  // canonical
+		{"AUTO-FIX: BOOP\n", true},                                  // case-insensitive
+		{"  \tAuto-fix: boop  \t\n", true},                          // outer space/tab
+		{"fix: x\n\nAuto-fix: boop\nGenerated with BoopPr\n", true}, // in a real commit
+		{"auto-fix:  boop\n", false},                                // inner whitespace (the F1 drift case)
+		{"auto-fix:boop\n", false},                                  // no space
+		{"Auto-fix: boopish\n", false},                              // longer line
+		{"see Auto-fix: boop for details\n", false},                 // prose mention
+		{"Auto-fixed: boop\n", false},                               // different verb
+		{" Auto-fix: boop \n", false},                               // unicode outer space — the boundary is [ \t] on both sides
 		{"", false},
 	}
 	for _, c := range cases {
