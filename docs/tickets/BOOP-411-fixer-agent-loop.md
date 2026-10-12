@@ -1,10 +1,10 @@
-# BOOP-400: runners — fixer agent loop
+# BOOP-411: runners — fixer agent loop
 
 ## Goal
 
 The fix stage's engine: select findings → prep caches → one tool-using agent
 edits the tree and runs the repo's test suite → failures fed back → iterate
-inside the budget slice → hand a bounded working tree to BOOP-401. Every stop
+inside the budget slice → hand a bounded working tree to BOOP-412. Every stop
 path returns the best effort; the review already posted and must never pay
 for the fixer's failure.
 
@@ -44,7 +44,7 @@ The prompt's mechanical gate, in order:
 prepareToolchainCaches (385)
 selectFixableFindings  (387)
 loop (≤ BOOP_AUTOFIX_MAX_ITERATIONS, wall clock ≤ BOOP_AUTOFIX_DEADLINE_MS):
-  one tool-using agent call (file edits + run_command under 399's surface)
+  one tool-using agent call (file edits + run_command under 410's surface)
   run the suite; parse failures to the output cap
   failures → back into the agent's context
 enforceDiffBounds (387) over the resulting diff
@@ -62,7 +62,7 @@ cost, steps, iterations) so the dogfood can price the feature per PR.
 Any throw — SDK, git, bounds — becomes an errlog + a structured report and
 the stage returns. `postDashboardStatus` stays `done`; the run's exit state
 is untouched. Same rule as the polisher: a partially-fixed tree ships
-nothing (401's zero-diff path handles it), but the run never fails because
+nothing (412's zero-diff path handles it), but the run never fails because
 the bonus stage stumbled.
 
 ## Non-goals
@@ -77,10 +77,10 @@ the bonus stage stumbled.
 
 - Stubbed integration: two findings in → edits applied → a fake test command
   fails once → the failure text reaches the agent's next call → the loop
-  converges and 401's stub receives the report.
+  converges and 412's stub receives the report.
 - Deadline exhaustion mid-loop → best state + report returned; the run still
   posts `done`; the lens row lands.
-- A Follow-up finding never reaches the agent (398's contract asserted
+- A Follow-up finding never reaches the agent (409's contract asserted
   through the loop).
 - `pnpm --filter boop-runner test` + typecheck; `make -C apps/receiver test`
   (jobbuilder entry); the skill-index drift test after regen;
@@ -94,7 +94,7 @@ where "mechanical only" actually lives.
 
 ## Related
 
-- BOOP-396 / 397 / 398 / 399 — the four prerequisites
-- BOOP-401 — the consumer of the report and the tree
+- BOOP-407 / 408 / 409 / 410 — the four prerequisites
+- BOOP-412 — the consumer of the report and the tree
 - ste-polisher — the loop and fail-forward precedent
 - BOOP-317 — the fix-credit the auto re-review depends on

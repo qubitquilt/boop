@@ -1,4 +1,4 @@
-# BOOP-401: runners — fix commit + push + fix-summary comment
+# BOOP-412: runners — fix commit + push + fix-summary comment
 
 ## Goal
 
@@ -11,13 +11,13 @@ comment — and three skip paths that talk instead of fail.
 The runner already clones through a netrc-authed installation token
 (`NETRC_PATH`, `lib/git.ts`); pushing reuses that credential and the git
 binary already in the image. The App's Contents permission is read today
-(`docs/deployment.md`), so the push 403s until BOOP-403's console change —
+(`docs/deployment.md`), so the push 403s until BOOP-414's console change —
 the fail-soft path below is therefore the default behavior at merge time,
 not an edge case.
 
 Two contracts make details here load-bearing:
 
-- **The trailer is the trigger.** BOOP-402 fires a re-review on
+- **The trailer is the trigger.** BOOP-413 fires a re-review on
   `synchronize` only when the pushed commit carries `Auto-fix: boop`. The
   commit message is a machine-readable wire format, not prose.
 - **The head-sha marker steers the next diff.** The re-review's
@@ -56,7 +56,7 @@ already holds, `ctx.prNumber`).
 |---|---|---|
 | Race | push rejected, non-fast-forward | the branch moved while the fixer worked; `@BoopPr review` restarts |
 | Over-bounds | `enforceDiffBounds` | the structured cap reason |
-| Permission | push 403 | the App cannot push yet; Contents write is not enabled |
+| Permission | push 414 | the App cannot push yet; Contents write is not enabled |
 
 Header: `## 🐾 Boop applied N fixes` (or the skip variant), table of finding
 ID → file:line → what changed. Deliberately not matching the
@@ -86,7 +86,7 @@ comment; the review is the product.
   exit 0.
 - Bounds: a diff over the caps → skip comment (over-bounds with the
   structured reason).
-- 403: skip comment (permission), exit 0.
+- 414: skip comment (permission), exit 0.
 - Zero-diff → no commit, no comment.
 - The fix summary does not match the head-sha-marker search (unit test
   against the marker parser).
@@ -100,8 +100,8 @@ marker contracts are the part a reviewer must read twice.
 
 ## Related
 
-- BOOP-398 / 400 — inputs
-- BOOP-402 — the trailer's consumer
-- BOOP-403 — the permission the 403 path waits for
+- BOOP-409 / 411 — inputs
+- BOOP-413 — the trailer's consumer
+- BOOP-414 — the permission the 414 path waits for
 - `lib/github/markers.ts` — the head-sha contract this ticket must not
   disturb

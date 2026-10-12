@@ -1,4 +1,4 @@
-# BOOP-398: runners — fixable-finding selection + diff bounds
+# BOOP-409: runners — fixable-finding selection + diff bounds
 
 ## Goal
 
@@ -21,7 +21,7 @@ path + line. The write-side path denylist mirrors the read-side one
 
 - **Optional tier: always in.** Nits and cleanup are what auto-fix is for.
 - **Follow-up: never.** These need judgment by definition.
-- **Blocking: not structurally selected.** v1 lets BOOP-400's agent-level
+- **Blocking: not structurally selected.** v1 lets BOOP-411's agent-level
   gate decide per finding (fix only when mechanical and provable by the
   suite). A structural `fixable` marker in the findings contract is the
   follow-up if the dogfood shows the agent gate over- or under-selects. This
@@ -47,9 +47,9 @@ need no seams.
 
 ## Non-goals
 
-- No agent judgment (400's prompt owns the mechanical gate).
+- No agent judgment (411's prompt owns the mechanical gate).
 - No diff computation (the caller hands in numstat).
-- No skill-file change (that is 400's `auto-fixer.md`).
+- No skill-file change (that is 411's `auto-fixer.md`).
 
 ## Acceptance
 
@@ -67,7 +67,7 @@ person deciding whether to enable the flag can read it in one sitting.
 
 ## Related
 
-- BOOP-397 — the stage that calls this
-- BOOP-400 — the agent-level mechanical gate that complements the tier rule
-- BOOP-401 — the consumer of `enforceDiffBounds` at commit time
+- BOOP-408 — the stage that calls this
+- BOOP-411 — the agent-level mechanical gate that complements the tier rule
+- BOOP-412 — the consumer of `enforceDiffBounds` at commit time
 - `tools.ts` read denylist — the precedent for path-based refusals

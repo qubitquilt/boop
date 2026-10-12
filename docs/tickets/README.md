@@ -266,17 +266,17 @@ later tickets depend on earlier ones.
   from the 2026-09-17 retro of the last ten review runs.
   336–341 are the CodeGraph capability wave — a persistent
   per-repo symbol graph on the tenant PVC plus the agent tool that
-  queries it. 396–403 are the auto-fix wave — a flag-gated
+  queries it. 407–414 are the auto-fix wave — a flag-gated
   fix-and-commit pass that closes with an automatic re-review of
   its own commit.)
 - **Landed:** BOOP-383 → 395, the operations-visibility wave
   (single squashed wave commit, per the 306→316 precedent).
   The global admin read surface (383/384), run_stats
-  persistence + the runner's stats POST (407/408), the
-  persisted run log + its admin read (409/410), the SSE live
-  stream (411), the log viewer + polling hook (412), the
+  persistence + the runner's stats POST (385/386), the
+  persisted run log + its admin read (387/388), the SSE live
+  stream (389), the log viewer + polling hook (390), the
   system-health endpoint + page + real home + wired metric
-  deep-dives (413/414), the session-gated rerun (393), the
+  deep-dives (391/392), the session-gated rerun (393), the
   cancel control (394 — maintainer decisions settled: new
   `canceled` status, cap-exempt, spend left recorded,
   platform-admin-only), and the legacy-surface gate (395 —
@@ -331,8 +331,12 @@ later tickets depend on earlier ones.
 - **Landed (this branch, unpushed):** BOOP-407 → 414, the
   auto-fix wave, from the 2026-10-11 product planning
   session. One commit per ticket through the docs commit:
-  407 `564a643`, 408 `908cfd2`, 409 `6abe5a3`, 410 `be95fcf`,
-  411 `9c5da08`, 412 `b9989ac`, 413 `ab46dff`, 414 `879bf04`.
+  407 `38a9ee6`, 408 `d49f792`, 409 `a51c856`, 410 `1bd1fc9`,
+  411 `3165abf`, 412 `a87d5ba`, 413 `1a1cfcc`, 414 `de9d64d`.
+  Two review fixups ride above the docs commits (F1 the
+  trailer-matcher agreement, F2 the cache-env drift guard) —
+  the wave's own dogfood review found them, they are the
+  fixup-commits convention, not extra tickets.
   The `auto_fix` feature flag turns the review's last mile
   into a bounded fix-and-commit pass: mechanical findings
   fixed in the working tree, verified by the repo's own test
@@ -439,11 +443,11 @@ wave (see "Operations visibility wave" for the design note):
 
 ```
 BOOP-383★→384★  receiver+web-admin: the global runs read surface (383 gates 384)
-BOOP-385★→408★  store+receiver+runner: run stats — codegraph, repo size, diff shape (407 gates 408)
-BOOP-387★→410★  runner+receiver: persisted run logs (409 gates 410)
+BOOP-385★→386★  store+receiver+runner: run stats — codegraph, repo size, diff shape (385 gates 386)
+BOOP-387★→388★  runner+receiver: persisted run logs (387 gates 388)
 BOOP-389★      receiver: live output for running runs (SSE pod-log stream)
-BOOP-390★      web-admin: log viewer + live tail + usePolling (needs 384, 410, 411)
-BOOP-391★→414★  receiver+web-admin: system health + real home + metrics deep-dives (413 gates 414)
+BOOP-390★      web-admin: log viewer + live tail + usePolling (needs 384, 388, 389)
+BOOP-391★→392★  receiver+web-admin: system health + real home + metrics deep-dives (391 gates 392)
 BOOP-393★      receiver+web-admin: admin rerun control (needs 384 for the UI)
 BOOP-394★      receiver+web-admin: run cancel (decisions settled: new status, cap-exempt)
 BOOP-395★      receiver: gate the legacy dashboard GET surface (decision settled: gate them all; needs 383, 393)
@@ -963,14 +967,14 @@ BOOP-395 while this wave was still open. Same call as every wave
 before it (`eda9332`): main's numbering is landed, so the open
 branch moves.
 
-**Implemented (this branch, stack #412, PRs #384 → #411):** the
+**Implemented (this branch, stack #390, PRs #384 → #389):** the
 audit document and the ticket drafts ride the bottom PR (#384);
 then the correctness tier in commit order — 398's mirror
-restoration (#407), 401's Ruby source drop (#408), 400's inert
-build-arg removal (#409), 399's workspace checks gate (#410) —
-with 396's `docs/deployment.md` runner-sizing note on top (#411).
-Note the PR/ticket numbering is offset, not aligned: PR #408
-carries BOOP-401, PR #410 carries BOOP-399. 396's manifest half
+restoration (#385), 401's Ruby source drop (#386), 400's inert
+build-arg removal (#387), 399's workspace checks gate (#388) —
+with 396's `docs/deployment.md` runner-sizing note on top (#389).
+Note the PR/ticket numbering is offset, not aligned: PR #386
+carries BOOP-401, PR #388 carries BOOP-399. 396's manifest half
 (`maxRunners: 8` + runner requests/limits on both scale sets)
 lives in `homelab-infra` on `ci/boop-383-runner-ceiling`, per the
 two-repo rule. Not started: 397 (concurrency groups + the
@@ -1099,23 +1103,23 @@ Four facts from the code shape the tickets:
   every log line into `runLog` (`index.ts:93-121`) but uploads the
   `run.jsonl` artifact in local mode only (`types.ts:314-322`;
   "the log already streams to stdout where kubectl logs picks it
-  up" — and the pod is GC'd minutes later). 409 closes that; the
+  up" — and the pod is GC'd minutes later). 387 closes that; the
   per-stage stream sinks (BOOP-315) stay local-mode deliberately
   (`workflow.ts:1046`).
 - **The codegraph numbers exist and die.** `CodeGraphStatus` and
   `CodeGraphIndexResult` (`codegraph.ts:101-144`) are computed every
-  run and logged, never persisted. 407/408 give them a table and a
+  run and logged, never persisted. 385/386 give them a table and a
   POST instead of another artifact (BOOP-324's diet cuts the other
   way).
 - **Live streaming needs a timeout exemption.** The receiver's
   `http.Server.WriteTimeout` is 30s (`main.go:841`); a follow-mode
   log stream will be killed by it unless the route opts out
-  explicitly. 411 owns that mechanism and picks SSE over polling
+  explicitly. 389 owns that mechanism and picks SSE over polling
   for the same reason BOOP-350 picked a deterministic sampler:
   the failure mode of the alternative is silent.
 - **web-admin has no live primitives at all.** No SSE, no
   `EventSource`, no interval hook — `useApiData` is fetch-on-mount.
-  412 ports the repo's one proven polling pattern (web-tenant's
+  390 ports the repo's one proven polling pattern (web-tenant's
   self-scheduling tick with deadline + backoff + abort,
   `signup/done/page.tsx:107-134`) into `usePolling`.
 
@@ -1124,11 +1128,11 @@ Ordering:
 - **383 first and alone.** It is the read surface every admin UI
   ticket stands on, and it lands while the legacy GETs still work,
   so nothing breaks when 395 flips the gate.
-- **407 → 408 before 413's aggregates** — the analysis-conditions
+- **385 → 386 before 391's aggregates** — the analysis-conditions
   section of the health endpoint reads `run_stats`, and the
   endpoint is written NULL-tolerant so it can land either order.
-- **409 → 410 before 412's artifact path**; 411 is independent of
-  both and 412 needs all three.
+- **387 → 388 before 390's artifact path**; 389 is independent of
+  both and 390 needs all three.
 - **393 before 395** — the rerun cutover inside 395 assumes the
   session-gated route exists to migrate the CLI onto.
 
@@ -1335,7 +1339,7 @@ BOOP-401      runner: drop the unusable Ruby source tarball
 BOOP-402      infra: persistent, resource-bounded BuildKit builder (homelab-infra)
 BOOP-403      infra: in-cluster registry as the BuildKit cache backend (homelab-infra)
 BOOP-404      ci: route BuildKit base-image pulls through the registry
-BOOP-405      ci: retire prune-action-cache (needs 412 verified, not just landed)
+BOOP-405      ci: retire prune-action-cache (needs 390 verified, not just landed)
 BOOP-406      infra: self-hosted Turborepo remote cache on rustfs (homelab-infra)
 ```
 
