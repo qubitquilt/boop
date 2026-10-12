@@ -2,7 +2,24 @@
 
 ## Status
 
-Landed (PR #397, `8ed3e5f`, 2026-10-12). Outstanding: the e2e wall-clock −30s measurement and the cancelled-run observation (BOOP-418).
+Landed (PR #397, `8ed3e5f`, 2026-10-12). Measured 2026-10-12 evening
+(BOOP-418):
+
+- **Concurrency works**: 27 runs on main cancelled today, 21 of them
+  superseded `sync-image-digests` builds — exactly the queue-burn the
+  ticket exists to stop. First criterion ✓.
+- **e2e wall-clock 421s** on the post-change run against the audit's
+  509s hosted baseline — **−88s**, target was −30s. ✓
+- **Apt cache populated cold** on the first post-change run (0s
+  restore = miss, 37s install). The "under 5s warm" criterion needs
+  the next e2e run to measure; only one has run so far.
+- **New, not this ticket's scope:** e2e is red on main since 21:14Z
+  (runs `200a683` and `e6c6896`) — app-level assertion failures (a
+  React key-prop console error on admin `/runs`, and `toHaveURL` on
+  the run-detail row clicks from the BOOP-381/384 specs), while the
+  20:40 run on identical app source (branch tip `8ed3e5f`) passed.
+  Every workflow-infrastructure step was green, so this is not the
+  apt cache or the concurrency change; it needs its own ticket.
 
 
 ## Goal

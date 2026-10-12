@@ -1,5 +1,16 @@
 # BOOP-418: ci — closeout ledger for the 396 → 406 wave
 
+## Status
+
+In progress. The measurement pass ran 2026-10-12 evening: the table
+below is the live state, each measured ticket's numbers are recorded
+in its own Status section (396, 397, 402, 403, 399). Scope item 2
+(the broken-lint verification) executed and cleaned up — PR #405,
+branch deleted. Remaining: the deliberate two-push observation for
+396, the warm apt-cache reading (one more e2e run), the warm-build
+and cold-build observations for 402/403, the 403 three-day cache
+verdict (2026-10-15), and the required-check decision on 399.
+
 ## Goal
 
 Drive the CI wave to done: close out the mid-audit landing, finish
@@ -9,19 +20,19 @@ README's implementation notes, or git history.
 
 ## Open state (2026-10-12)
 
-| Ticket | State | Outstanding |
+| Ticket | State (measured 2026-10-12 evening) | Outstanding |
 |---|---|---|
-| 396 | Implemented (manifest half in `homelab-infra`, doc half landed) | Exit criteria never measured: median queue wait < 120s over two pushes, no evictions, no node > 70% CPU |
-| 397 | Landed mid-audit (PR #397, `8ed3e5f`, 14:14 PT) | What the merge cannot self-report: the e2e wall-clock −30s measurement against the audit baseline, and the cancelled-run observation on a stacked push |
+| 396 | Implemented + measured: `maxRunners: 8` live, queue 2.0s median (n=3, target <120s), zero evictions; runner node at 4% CPU during CI | The deliberate two-push observation; node-CPU criterion needs a CI-scoped restatement (node-5 sits at 90% from production, not CI) |
+| 397 | Landed (PR #397) + measured: 27 superseded runs cancelled today; e2e wall-clock 421s vs 509s baseline (−88s, target −30s) | The <5s warm apt-cache install (needs one more e2e run). **New finding:** e2e red on main since 21:14Z — app-level assertion failures, not this ticket's infrastructure; needs its own ticket |
 | 398 | Landed (PR #385) | — |
-| 399 | Implemented (PR #388) | Two acceptance items: mark `checks` a required status check (repo settings), deliberately-broken-lint verification on a web PR after merge |
+| 399 | Landed (PR #388) + verified: broken-lint capture done — `checks` fails in 1m13s naming file and rule; `build` skips behind it | **Required status check blocked at the plan level** (private repo, free plan — protection API 403s). Needs paid plan, public repo, or a documented decision to leave the gate advisory |
 | 400 | Landed (PR #387) | — |
 | 401 | Landed (PR #386) | — |
-| 402 | Implemented | Exit criteria unmeasured: builder ready < 3s, 100% local cache hit, bounded pod |
-| 403 | Implemented | Exit criteria unmeasured: cold build via registry `cache-from`, GHA cache usage < 1 GiB within 3 days |
+| 402 | Implemented + measured: setup-buildx 1.0s (target <3s), builder pod bounded (2 CPU/4Gi → 8Gi), 20Gi PVC live | Build-and-push 192s on the one cold sample (target <120s); 100%-local-cache-hit needs a warm build |
+| 403 | Implemented + infra live (`buildcache` + 40Gi PVC) | Cold-build-via-registry unmeasured; GHA usage day 0 of the 3-day drain: 10.01 GiB / 261 entries (was 8.32/346) — verdict 2026-10-15 |
 | 404 | Gated | Needs 402 + 403 verified; only the `buildkitd.toml` placeholder is in |
 | 405 | Gated | Needs three clean cache-usage days **after 403 is verified** |
-| 406 | Gated | Needs 399 merged |
+| 406 | Gated | Needs 399 merged (it is) + the `TURBO_TOKEN` secret in all four places per the ticket's own note |
 
 ## Scope
 

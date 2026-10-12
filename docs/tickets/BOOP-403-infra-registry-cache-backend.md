@@ -2,7 +2,19 @@
 
 ## Status
 
-Implemented (PR #393, `e54e5d8`; the registry StatefulSet half in `homelab-infra`). Exit criteria unmeasured (BOOP-418).
+Implemented (PR #393, `e54e5d8`; the registry StatefulSet half in
+`homelab-infra`). Measured 2026-10-12 evening (BOOP-418):
+
+- **The registry is live**: `buildcache` Deployment + 40Gi PVC in
+  `buildx-builder` ✓.
+- **GHA cache usage, day 0 of the 3-day window: 10.01 GiB / 261
+  entries** (was 8.32 GiB / 346 entries pre-change). The digest-bot
+  builds between the 402 merge (20:35Z) and the 403 merge (21:14Z)
+  still ran the old GHA cache config and pushed usage over the cap;
+  the entry count is draining. The "< 1 GiB within 3 days" verdict
+  lands **2026-10-15**.
+- **Cold build via the registry `cache-from` alone** — unmeasured;
+  needs a deliberate cold-build observation.
 
 
 **Lands in:** `homelab-infra` (plus the five build workflows in this

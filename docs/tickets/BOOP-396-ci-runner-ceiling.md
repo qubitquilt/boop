@@ -2,7 +2,24 @@
 
 ## Status
 
-Implemented: the doc half landed via PR #389; the manifest half (`maxRunners: 8` + runner requests/limits) lives in `homelab-infra` on `ci/boop-383-runner-ceiling`. Exit criteria unmeasured (BOOP-418).
+Implemented: the doc half landed via PR #389; the manifest half
+(`maxRunners: 8` + runner requests/limits) lives in `homelab-infra` on
+`ci/boop-383-runner-ceiling`. Measured 2026-10-12 evening, post-402/403
+(BOOP-418):
+
+- **maxRunners reads 8** on `boop-runner-set` (live `kubectl get
+  autoscalingrunnersets -n arc-runners`). First criterion ✓.
+- **Queue wait 2.0s median** across the 3 self-hosted jobs that ran
+  post-change (target < 120s ✓). Sample is thin by design: 21 other
+  self-hosted jobs today were cancelled by BOOP-397's new concurrency
+  groups, so superseded pushes no longer queue-build. The criterion's
+  "two consecutive pushes" observation still wants a deliberate run.
+- **Zero runner evictions** in the window ✓.
+- **Node CPU:** the runner pod (node-4) reads 4% during CI; node-5
+  reads 90% from production (frigate/plane/datastore), not CI. The
+  criterion as written ("no node exceeding ~70% CPU while CI runs")
+  cannot distinguish CI-caused load from production load — needs a
+  CI-scoped restatement or a deliberate two-push re-measurement.
 
 
 **Lands in:** `homelab-infra` (this repo only for the doc note).

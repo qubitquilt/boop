@@ -2,7 +2,29 @@
 
 ## Status
 
-Landed (PR #388, `10408da`). Outstanding acceptance: mark `checks` a required status check (repo settings) and the deliberately-broken-lint verification on a web PR after merge (BOOP-418).
+Landed (PR #388, `10408da`). Verified 2026-10-12 evening (BOOP-418):
+
+- **Deliberately-broken-lint verification ✓** — PR #405 (branch
+  deleted after capture): one conditional hook call in web-tenant
+  fails the `checks` job in **1m13s**, and the failure message names
+  file and rule (`src/app/page.tsx 9:21 Error: … 
+  react-hooks/rules-of-hooks`); local lint reproduces identically.
+  The `build` job skipped behind the failed check. (A `debugger;`
+  probe first showed web-tenant lint treats `no-debugger` as a
+  warning, not an error — worth knowing when writing negative tests.)
+- **`checks` duration 1m13s** on its first run (< 2 min target ✓;
+  "warm" is approximate — the store cache was populated by the same
+  PR's earlier failed-then-fixed runs).
+- **Required status check: blocked at the plan level.** The repo is
+  private on a free plan; `GET /branches/main/protection` returns
+  403 "Upgrade to GitHub Pro or make this repository public to
+  enable this feature." This is not a settings chore — it needs
+  either a paid plan, a public repo, or a documented decision to
+  leave the gate advisory. Until then the second acceptance item
+  ("shows `checks` as required on the PR") cannot be executed.
+- The other acceptance items (failing unit test in `api-client`,
+  `turbo run typecheck --dry=json` listing web-admin) are verifiable
+  the same way a web PR verifies them; not yet run.
 
 
 ## Goal

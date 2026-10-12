@@ -2,7 +2,22 @@
 
 ## Status
 
-Implemented (PR #392, `37efb5f`; the buildkitd StatefulSet half in `homelab-infra` on `ci/boop-389-390-build-cache`). Exit criteria unmeasured (BOOP-418).
+Implemented (PR #392, `37efb5f`; the buildkitd StatefulSet half in
+`homelab-infra` on `ci/boop-389-390-build-cache`). Measured 2026-10-12
+evening, first build through the new backend (BOOP-418):
+
+- **`docker/setup-buildx-action` step: 1.0s** (baseline 33–34s;
+  target < 3s ✓). The persistent daemon removed the step's entire
+  cost, as predicted.
+- **`build-runner` Build and Push: 192s** (baseline 290s; target
+  < 120s — not yet met on this one sample; the first build through a
+  fresh backend pays cold-cache costs).
+- **The builder pod is bounded**: requests 2 CPU / 4Gi, limits 8Gi
+  (live `kubectl get sts buildkit -n buildx-builder`) ✓.
+- **StatefulSet + 20Gi PVC live** in `buildx-builder` (local-path,
+  per the recorded deviation).
+- **"100% local cache hit"** — unmeasured; needs a warm build's
+  buildx output inspected on the next deliberate run.
 
 
 **Lands in:** `homelab-infra`.
