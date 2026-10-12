@@ -36,16 +36,16 @@ Evidence trail (DB rows survive the GC'd Jobs; `run_stages`,
   1,413 out, 4 steps). That row aggregates the
   walkthrough + classify + narrate telemetry with the model
   taken narrate → walkthrough → classify
-  (`buildOrchestratorLensRow`, `index.ts:655-691`), so its
+  (`buildOrchestratorLensRow`, `apps/runner/src/index.ts:655-691`), so its
   presence is not itself a dispatch signal — the evidence
   for "no experts" is the absent expert prompt artifacts and
   the absent expert/`decisions:*` lens rows.
 - **No classify artifact, no expert prompt artifacts, no
   expert lens rows, no `decisions:*` lens rows.**
 - The narrate stage took the zero-findings placeholder
-  branch (`workflow.ts:2165-2186`); the clean variant
-  returns confidence `high` (`experts.ts:1135-1144`), and
-  the degraded-classifier cap (`workflow.ts:2343-2345`)
+  branch (`apps/runner/src/lib/workflow.ts:2165-2186`); the clean variant
+  returns confidence `high` (`apps/runner/src/lib/experts.ts:1135-1144`), and
+  the degraded-classifier cap (`apps/runner/src/lib/workflow.ts:2343-2345`)
   downgraded it to `medium`. So `state.classifierDegraded`
   was true without any classify LLM call in the artifact
   trail.
@@ -63,22 +63,22 @@ Suspects, in order of fit (the sub-stage logs that would
 close this are lost — BOOP-373):
 
 1. **`defaultClassify` early exit → `unknownClassification`**
-   (`classify.ts:246-318`): no diff fingerprint, decisions
+   (`apps/runner/src/lib/classify.ts:246-318`): no diff fingerprint, decisions
    disabled (`isDecisionEnabled("pr_type")` false), the
    decision call failed, or the answer fell below threshold.
    Every exit is silent by design and none pushes a
    `decisions:pr_type` lens row (only the success path does,
-   `classify.ts:316`) — the DB cannot distinguish them, and
+   `apps/runner/src/lib/classify.ts:316`) — the DB cannot distinguish them, and
    `unknown` ⇒ `classifierDegraded` ⇒ the medium cap.
 2. **Empty dispatch panel with zero failures**: `pickExperts`
    filters the ranked/default pool through `isDispatchable`
-   (`registry.ts:119`), and an empty selection flows into
+   (`apps/runner/src/lib/experts/registry.ts:119`), and an empty selection flows into
    `runExperts` as "zero experts, zero failed" — which the
    placeholder treats as a *real approval* (clean variant).
    The Job's `BOOP_SKILLS_JSON` carried a valid 5-skill
    resolved set, so the binding itself would have to have
    failed at runtime.
-3. **Sub-workflow resume-skip** (`workflow.ts:737-747`) —
+3. **Sub-workflow resume-skip** (`apps/runner/src/lib/workflow.ts:737-747`) —
    ruled out for this run (reaction mode ⇒ no status comment
    ⇒ empty workflow state), listed so it is not re-chased.
 
@@ -104,8 +104,8 @@ real and the audit was empty. Both post a confident-looking
 3. Runner: the empty panel must be logged where the filter
    outcome is visible — `runExperts` only receives final
    names, so the log belongs in `dispatchSubStage` (or
-   `pickExperts`, `experts.ts:222-236`,
-   `workflow.ts:1433-1449`): when the picked panel is empty
+   `pickExperts`, `apps/runner/src/lib/experts.ts:222-236`,
+   `apps/runner/src/lib/workflow.ts:1433-1449`): when the picked panel is empty
    after filtering (`names.length === 0`), log the
    classifier's raw names and the post-filter outcome.
 4. Root-cause the actual mechanism once BOOP-373 restores

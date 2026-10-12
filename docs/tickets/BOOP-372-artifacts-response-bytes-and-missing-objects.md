@@ -38,7 +38,7 @@ and the *entire* artifact index of the sibling run
 `uploaded_at` set). The upload chain cannot produce an
 indexed-but-absent row today: `putBytes` throws after
 exhausted retries and the `catch` in `uploadArtifact`
-prevents the index POST (`artifacts.ts:240-246`, `:249-258`),
+prevents the index POST (`apps/runner/src/lib/artifacts.ts:240-246`, `:249-258`),
 so every indexed row's PUT returned 2xx. The object was
 accepted and is now absent — RustFS-side deletion
 (retention/object-lock), a PUT landing on a different
@@ -47,7 +47,7 @@ endpoint or bucket than the GET presign serves (the
 intermediary 2xx that did not persist. The upload's
 best-effort swallow remains true for the *failure* path (a
 failed upload skips the index and never blocks the review,
-`artifacts.ts:21`) — but the swallowed failures are invisible
+`apps/runner/src/lib/artifacts.ts:21`) — but the swallowed failures are invisible
 in the pod logs (see BOOP-373), so nothing on any surface
 distinguishes "captured" from "skipped" for the runs where
 the index is thin.

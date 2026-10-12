@@ -27,11 +27,11 @@ Evidence from the qubitquilt/boop#377 recovery
   then dropped for good. The receiver had one pod, zero
   restarts, and **zero WARN/ERROR lines** in the 2h window —
   yet every 500 branch in `RecordLensTelemetry` logs a
-  `Warn` first (`runs_post.go:467-469`). So the request
+  `Warn` first (`apps/receiver/internal/webhook/runs_post.go:467-469`). So the request
   either never reached that handler or reached an unlogged
   path; unexplained as of this ticket. `isForeignKeyError`
   handles Postgres SQLSTATE 23503 correctly
-  (`runs_post.go:488-497`), so the obvious FK-race suspect
+  (`apps/receiver/internal/webhook/runs_post.go:488-497`), so the obvious FK-race suspect
   is already covered. **Update (2026-10-11 evening batch,
   run `boop-qubitquilt-boop-377-d50aaf0` completion):** the
   receiver DID log the cause — `record lens telemetry` WARN
@@ -54,17 +54,24 @@ Evidence from the qubitquilt/boop#377 recovery
   (b) the run's `orchestrator` lens row landed with model
   `z-ai/glm-5.3-flash` (11,381 in / 1,413 out). Under
   `buildOrchestratorLensRow`'s nullish chain
-  (`nt?.model ?? wt?.model ?? ct?.model`, `index.ts:661`)
-  a present-empty narrate model stays in the row, so the
-  row's walkthrough-sourced model implies
-  `state.review.telemetry` was replaced or absent when the
-  row was built — while the rejected aggregate implies the
-  POST still carried the placeholder's empty model. Both
-  cannot follow from one flush state in this tree's code;
-  which assumption is wrong is open until BOOP-373 restores
-  the end-of-run logs (the STE polisher, which rewrites
-  `state.review`, is the prime suspect) — scope 1's payload
-  capture settles it without waiting for 373.
+  (`nt?.model ?? wt?.model ?? ct?.model`,
+  `apps/runner/src/index.ts:661`) a present-empty narrate
+  model stays in the row, so the row's walkthrough-sourced
+  model implies `state.review.telemetry` was replaced or
+  absent when the row was built — while the rejected
+  aggregate implies the POST still carried the placeholder's
+  empty model. The POST reads exactly that field
+  (`postRunnerTelemetryIfAny`,
+  `apps/runner/src/index.ts:583-589`), so the two
+  observations cannot follow from one flush state in this
+  tree's code; which assumption is wrong is open. The STE
+  polisher is not the mechanism: its rewrite preserves the
+  input telemetry verbatim (`telemetry: current.telemetry`,
+  `apps/runner/src/lib/ste-lint-runner.ts:349-352`), so a
+  polisher-replaced review still carries the placeholder's
+  empty model. Scope 1's payload capture settles the
+  producers locally without waiting for BOOP-373; the
+  actual run's POST payload needs 373's logs.
 - **Net effect:** the run-detail telemetry and lenses blocks
   (BOOP-281's tabs) and the admin cost views read empty for
   a healthy 8-minute run, and the dashboard telemetry POST
@@ -74,7 +81,7 @@ Evidence from the qubitquilt/boop#377 recovery
 
 The observability gap compounds both: the receiver's 400
 branches return `http.Error` without logging
-(`runs_post.go:93-98`), and the runner's reject log carries
+(`apps/receiver/internal/webhook/runs_post.go:93-98`), and the runner's reject log carries
 only `{url, status}` — the response body (which names the
 branch: "bad json" vs "model is required") is discarded.
 
@@ -153,7 +160,7 @@ it before the code, per the house rule.
 - BOOP-222 — the artifact capture/upload module that shares
   the POST machinery.
 - BOOP-281 — the run-detail tabs that read this data.
-- EH-002 (`runs_post.go:453-465`) — the existing 202
+- EH-002 (`apps/receiver/internal/webhook/runs_post.go:453-465`) — the existing 202
   fallback for the not-yet-persisted race.
 - BOOP-368 — the range half of the same incident.
 - BOOP-371 — the zero-dispatch placeholder whose

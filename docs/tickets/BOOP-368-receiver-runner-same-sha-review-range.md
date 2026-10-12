@@ -19,7 +19,7 @@ The 2026-10-11 recovery of the qubitquilt/boop#377 review run
   failed: TypeError: fetch failed`. The runner still posted a
   summary ("The multi-expert review could not run to
   completion... this is not an approval",
-  `experts.ts:1081`) carrying
+  `apps/runner/src/lib/experts.ts:1081`) carrying
   `<!-- boop-head-sha: d50aaf0 -->`.
 - **Run 2** (`a8fbe9f1`, 13:29:34–13:30:50 UTC): same-SHA
   re-trigger (delete the Job → `@BoopPr review`). The receiver
@@ -72,7 +72,7 @@ fallbacks do not touch this: the summary posts either way.
    existing head marker); `extractPriorReviewSHA` skips
    summaries carrying it. Fallback for summaries already on
    disk without the marker: skip the "could not run to
-   completion" template text (`experts.ts:1081`).
+   completion" template text (`apps/runner/src/lib/experts.ts:1081`).
 3. Runner (defense in depth): `reviewRange` falls back to
    `baseRef...prHeadSha` when `previousHeadSha` equals
    `prHeadSha`. Cheap, and it keeps any other future caller

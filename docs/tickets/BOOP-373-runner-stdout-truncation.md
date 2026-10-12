@@ -36,7 +36,7 @@ What the 10 lines have in common: they all flow through the
 end-of-run posting path (summary, checklist, cleanup,
 reactions). What is missing: everything emitted before the
 summary stage — boot logs (`start / boop runner starting`,
-`index.ts:472`, which is unconditional), `rtk adapter
+`apps/runner/src/index.ts:472`, which is unconditional), `rtk adapter
 initialised`, agents-config, classify, dispatch, expert,
 openrouter. The process cannot have skipped them (the DB
 stages exist), so they were emitted and lost, or emitted
