@@ -30,10 +30,9 @@ export function Nav() {
         </Link>
         <nav className="nav-links">
           <Link href="#how">How it works</Link>
-          <Link href="#pricing">Pricing</Link>
           <Link href="https://github.com/qubitquilt/boop">Docs</Link>
           <Link href={loginUrl}>Sign in</Link>
-          <Link href={signupUrl()} className="btn btn-dark btn-sm">Get Boop</Link>
+          <Link href={signupUrl} className="btn btn-dark btn-sm">Get Boop</Link>
         </nav>
       </div>
     </header>

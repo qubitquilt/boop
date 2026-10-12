@@ -141,6 +141,11 @@ func newHandlerWithKubeAndGH(t *testing.T, kube *fake.Clientset, mgr *boopgithub
 			JobImage:        "ghcr.io/qubitquilt/boop-runner:dev",
 			BotLogin:        "booppr[bot]",
 			JobTokenSecret:  "test-job-token-secret",
+			// BOOP-363: the legacy fallback is opt-in, and this
+			// harness stands in for a deployment that keeps it
+			// enabled while installs still arrive through the
+			// legacy path.
+			KeepLegacyWebhookSecret: true,
 		},
 		kube:     kube,
 		ghClient: mgr,

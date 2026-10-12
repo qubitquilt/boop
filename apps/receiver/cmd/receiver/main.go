@@ -181,11 +181,6 @@ func main() {
 		// cannot anchor on a jobName because it
 		// creates one) but is otherwise inert.
 		JobTokenSecret: os.Getenv("BOOP_JOB_TOKEN_SECRET"),
-		// Beta gate (2026-10-07): closed by default in the
-		// Deployment; the allowlist is the invite list (GitHub
-		// user ids). See webhook.Config for the contract.
-		SignupMode:     getenv("BOOP_SIGNUP_MODE", "open"),
-		SignupAllowIDs: parseInt64List(os.Getenv("BOOP_SIGNUP_ALLOWLIST")),
 		// BOOP-241 / BOOP-250: HS256 session-JWT signer.
 		// Built below from BOOP_SESSION_JWT_SECRET and
 		// injected into the webhook handler AND the auth
@@ -198,11 +193,14 @@ func main() {
 		Sessions: nil,
 		// BOOP-212: KMS provider. Wired below after
 		// NewFromEnv returns. KeepLegacyWebhookSecret is
-		// the migration-window toggle: while it is true,
-		// webhooks for unknown tenants still verify
-		// against WEBHOOK_SECRET. main.go flips it off
-		// (BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1) once the
-		// homelab-tenant seed has run in production.
+		// the legacy fallback's opt-in switch
+		// (BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1): while set,
+		// legacy-path deliveries whose installation has no
+		// tenant row still verify against WEBHOOK_SECRET —
+		// which is what the platform App's install
+		// deliveries need while signups onboard through
+		// /webhook/legacy. Unset closes the fallback and
+		// those deliveries 401 (BOOP-363 wiring).
 		KMSProvider:             nil, // set after NewFromEnv
 		KeepLegacyWebhookSecret: os.Getenv("BOOP_KEEP_LEGACY_WEBHOOK_SECRET") == "1",
 		// Free-signup PoC: the platform App's OAuth surface for
@@ -343,7 +341,13 @@ func main() {
 	}
 	logger.Info("kms provider", "name", kmsProvider.Name())
 	cfg.KMSProvider = kmsProvider
-	if !cfg.KeepLegacyWebhookSecret {
+	// BOOP-363: the fallback is now actually gated, so this
+	// line reports what the code does. The enabled state is
+	// the one to notice — it is the posture that lets
+	// legacy-path deliveries for unknown installations verify.
+	if cfg.KeepLegacyWebhookSecret {
+		logger.Warn("legacy webhook secret fallback ENABLED (BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1); webhooks for unknown tenants verify against WEBHOOK_SECRET")
+	} else {
 		logger.Info("legacy webhook secret fallback disabled (BOOP_KEEP_LEGACY_WEBHOOK_SECRET!=1); webhooks for unknown tenants will be rejected")
 	}
 

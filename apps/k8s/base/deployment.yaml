@@ -166,6 +166,18 @@ spec:
                 secretKeyRef:
                   name: boop-secrets
                   key: WEBHOOK_SECRET
+            # BOOP-363 wires BOOP_KEEP_LEGACY_WEBHOOK_SECRET for
+            # real: unset now closes the legacy-secret fallback,
+            # so it must be explicitly =1 while the platform App
+            # onboards new signups through /webhook/legacy — an
+            # installation.created delivery is signed with the
+            # platform App's secret (= WEBHOOK_SECRET) and its
+            # org has no tenant row yet, so the fallback is the
+            # only thing that can verify it. Flip it off only
+            # when installs stop arriving through the legacy
+            # path.
+            - name: BOOP_KEEP_LEGACY_WEBHOOK_SECRET
+              value: "1"
             - name: GITHUB_APP_ID
               valueFrom:
                 secretKeyRef:
@@ -378,17 +390,6 @@ spec:
             # can pin a concrete model per tenant.
             - name: OPENROUTER_MODEL
               value: openrouter/auto
-            # Beta gate (2026-10-07): signup closed by default —
-            # the legacy installation branch only provisions a
-            # tenant row when the installer's GitHub user id is
-            # on BOOP_SIGNUP_ALLOWLIST; everyone else gets a
-            # benign "ignored: signup closed" ack (no retry, no
-            # tenant row). Invites = append the user id here and
-            # merge (the PR is the audit trail).
-            - name: BOOP_SIGNUP_MODE
-              value: closed
-            - name: BOOP_SIGNUP_ALLOWLIST
-              value: "195849,229163849"
             # OpenRouter app identity. The receiver reads these
             # from its own env and forwards them to every runner
             # Job container as the same env vars; the runner's

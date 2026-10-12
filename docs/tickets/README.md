@@ -298,6 +298,22 @@ later tickets depend on earlier ones.
   [runner.md](../runner.md#decisions-api-jev) for the wire shapes,
   the two `noul`-has-no-confidence gotchas, the breaker, and the
   threshold table.
+- **Implemented, awaiting review (out-of-stack):** BOOP-363 →
+  367, the signup gate wave, on `brave-toucan` (363 `e4f5d20`,
+  364 `2dd3a1b`, 365 `b1d1dcb`, 366 `3d4357b`, 367 `2ce67f5`).
+  From a review of the BOOP-BETA-1 allowlist. Two findings
+  came out of that review and both shipped first: a rejected
+  install produced **no tenant row**, which silently removed
+  the daily cap and ran the Job on the platform OpenRouter key
+  (363), and `KeepLegacyWebhookSecret` gated nothing — it was
+  read by a log line and nothing else, while the fallback it
+  documents was live in production (363). 364 makes `paused`
+  writable only through `PauseTenant`, because
+  `UpsertTenant`'s conflict clause rewrote it unguarded on
+  every `installation.updated`. 365 then drops the allowlist
+  entirely: installs provision a real tenant, deactivated,
+  with PVCs deferred to `resume`. 366 and 367 are the two
+  surfaces that describe it. See "Signup gate wave" below.
 
 ## Stack order
 
@@ -367,9 +383,16 @@ BOOP-357→361 runner: CodeGraph index + briefing + tool (chain; 357 gates 358, 
 BOOP-362      runner: history context via a deeper clone (independent)
 ```
 
-## Future work
+Out-of-stack and landable as its own chain — the signup-gate
+wave (see "Signup gate wave" below for the design note):
 
-Not in the current stack. Listed so the design stays visible.
+```
+BOOP-363★     receiver: refuse reviews for an unresolved tenant (security; independent)
+BOOP-364★     store: stop UpsertTenant from moving paused (363-independent; gates 365)
+BOOP-365★     receiver: signup provisions a deactivated tenant (needs 363 + 364)
+BOOP-366★     web-tenant: signup copy for the deactivated flow (needs 365)
+BOOP-367★     web-site: trim the marketing page to a landing page (independent)
+```
 
 ## Future work
 
@@ -428,6 +451,13 @@ BOOP-359  runner: graph briefing block in expert + narrator prompts (flag-gated)
 BOOP-360  runner: `code_graph` agent tool (CLI wrapper, not MCP)
 BOOP-361  runner: graph-derived affected tests feed `<available-tests>`
 BOOP-362  runner: history context via a deeper clone + `git_log` tool
+BOOP-368  receiver+runner: a same-SHA re-review must not review an empty range (degraded summaries must not anchor the delta)
+BOOP-369  receiver: telemetry ingestion rejects and fails silently (empty-model 400, unlogged lens_telemetry 500)
+BOOP-370  receiver: admin resume returns before provisioning (async pass; needs an operator-visible failure surface — review of #377 O1)
+BOOP-371  runner: a re-review can dispatch zero experts and post the zero-findings placeholder (review of #377 F1 follow-up run)
+BOOP-372  artifacts: response artifacts capture prompt bytes; indexed objects missing from RUSTFS (presign-get NoSuchKey)
+BOOP-373  runner: pod stdout loses everything before the summary stage (10-line kubectl logs; gates 371's root-cause)
+BOOP-374  GitHub App: reactions permission missing — the comment-trigger 👀 ack 403s on every run
 ```
 
 ### Self-improving retrospective wave (BOOP-346 → BOOP-356)
@@ -631,6 +661,119 @@ path end to end — every audited run was local-recorder, so the
 live posting path has not been exercised since the reconciler
 and artifacts block landed. Suggested order: 331 → 330 → 333 →
 332 → 329 → 334.
+
+BOOP-368/369 come from the 2026-10-11 recovery of the
+qubitquilt/boop#377 review run (job
+`boop-qubitquilt-boop-377-d50aaf0`, head `d50aaf0`, three runs).
+Run 1's expert dispatch died on a transient OpenRouter fetch
+failure but still posted a degraded summary carrying the head
+marker; run 2's same-SHA re-trigger then anchored on it and
+reviewed the empty range `d50aaf0...d50aaf0`, posting a
+medium-confidence "no issues flagged" over content nobody had
+reviewed — a false all-clear, which is why 368 disqualifies
+same-SHA and degraded summaries from anchoring the delta.
+Recovery required deleting the Job *and* the stale summary
+comment before re-triggering (deleting only the Job reproduces
+the empty range — worth knowing until 368 lands). The same
+recovery exposed 369: the degraded run's telemetry POST 400'd
+on the empty `model` its failed calls produced, the healthy
+run's lens_telemetry POST 500'd twice with no receiver-side
+log line at all, and all three runs left the run detail's
+telemetry/lenses tabs empty.
+
+The evening batch of the same incident (runs
+`6af6b03` 14:37 and `67cf383` 14:48 UTC, the follow-up commits
+pushed in response to review #1) produced the second wave,
+371–374: the `67cf383` re-review dispatched **zero experts**
+and posted the zero-findings placeholder with a
+degraded-classifier medium cap over a real delta (371); the
+artifact trail turned out to record prompt bytes under the
+response kind and index objects RUSTFS cannot serve (372);
+`kubectl logs` on both 14:xx pods holds only the 10-line
+post-summary tail, hiding every sub-stage (373 — the reason
+371's mechanism is still open; land 373 first); and both
+comment triggers 403'd the 👀 ack because the App lacks the
+reactions permission (374). 369's evidence also firmed up:
+the lens_telemetry 500 is now pinned to a duplicate
+`(run_id, lens)` insert — the receiver logged SQLSTATE 23505
+on `lens_telemetry_run_id_lens_key` for `decisions:verdict`
+at 13:39:47 — and the empty-model 400 reproduced on the
+`67cf383` run, whose aggregate carried `model: ""` while its
+orchestrator lens row named `z-ai/glm-5.3-flash` (the
+placeholder's empty telemetry is the producer; backfill the
+grouping from lens rows). One non-actionable observation
+filed here so it is not re-chased: the `synchronize` webhook
+for the `67cf383` push never reached the receiver (no trace
+in its logs — every verified delivery logs something), a
+GitHub-side delivery loss; manual redelivery is the operator
+action.
+
+### Signup gate wave (BOOP-363 → BOOP-367)
+
+Replaces the BOOP-BETA-1 closed-beta allowlist with the pause
+flag, and trims the marketing page to match what the product
+actually is: one tenant, closed beta, operator-approved signups.
+
+**Two findings from reviewing the gate, both of which outlive
+this wave.** The allowlist was doing less work than it read as
+doing — `signupClosedFor` is consulted only on
+`installation.created` (`installation.go:557`, one call site),
+so it gated *tenant provisioning* and never the review path.
+An install it rejected produced no tenant row, which means
+`resolveTenantForJob` returned `("", "")`, which means
+`tenantDailyCapSnapshot` returned `(0, 0)`, which means no
+daily cap, which means the Job ran on the **platform**
+OpenRouter key with `runs.tenant_id` empty. Strangers who
+installed got working, unmetered, unattributed reviews; 363 is
+that fix and it ships first and alone.
+
+`KeepLegacyWebhookSecret` is a flag that does not work. It is
+read into `Config` and consulted by a boot log line, and by
+nothing else — the legacy fallback at `handler.go:713` gates on
+`h.cfg.WebhookSecret == ""` instead, and `WEBHOOK_SECRET` is
+populated, so the fallback is live in production while the log
+reports it disabled. Its documented semantics are also
+inverted relative to the name. 363 wires it.
+
+**Why `paused` and not a status column.** `tenants` has no
+lifecycle column — the only state-ish fields are `paused` and
+`offboarded_at`, and every status decision is duplicated in Go
+across six call sites. Adding `status` would be the principled
+fix and the larger diff. `paused` is already the primitive:
+`PauseTenant`, the audited `pause`/`resume` endpoints, and the
+`pausedReason` short-circuit all exist and already gate the
+pipeline before `claimJobSlot`. A deactivated tenant is a
+paused tenant that arrived paused. The allowlist was a second
+answer to a question `paused` already answered, which is why
+deleting it is a simplification.
+
+**Why 364 is a prerequisite, not a follow-up.**
+`UpsertTenant`'s conflict clause writes `paused =
+excluded.paused` with no guard — unlike the four credential
+columns, which carry `COALESCE` and a comment explaining why
+an unguarded rewrite breaks them. `onboardTenantFromInstallation`
+never sets the field, so every `installation.updated` rewrites
+it to `0`. GitHub sends that whenever someone re-visits the
+install screen, so without 364 a tenant activated on Monday
+deactivates itself on Tuesday, silently, with no audit row.
+The same unguarded write means the bug is already live for any
+tenant an operator pauses today, independent of this wave —
+which is why 364 stands as its own ticket rather than folding
+into 365.
+
+**Provisioning moved to activation.** `OnboardTenantRepo`
+creates a PVC, a Lease, and a cloning init Job per repo. Under
+the allowlist that cost was never paid for a rejected install,
+because there was no tenant. Once every install provisions a
+row, a stranger on a 40-repo org would provision 40 PVCs before
+anyone looked. The tenant and `tenant_repos` rows carry the
+repo list, so activation never re-asks GitHub — 365 keeps the
+rows and skips the loop, and `resume` runs it.
+
+**Suggested order:** 363 → 364 → 365 → 366, then 367
+independently. 366 and 367 state the same expectation on two
+surfaces ("install, we review, we email"); they are separate
+commits and must agree.
 
 ## Conventions
 

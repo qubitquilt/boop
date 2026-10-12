@@ -9,9 +9,11 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -377,6 +379,106 @@ func newSubmitCoreTestHandler(st *store.Store, kube *kubefake.Clientset) *Handle
 		store:  st,
 		kube:   kube,
 		logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	}
+}
+
+// BOOP-363: a legacy-path delivery (no verified tenant) whose
+// installation.id resolves to no tenant row is refused with
+// no_tenant — not run unattributed. The old ("", "") fall-through
+// meant no daily cap, the platform OpenRouter key paying, and a
+// run row with an empty tenant_id, all reachable by anyone who
+// installed the platform App. The refusal lands no run row and
+// no K8s Job.
+func TestSubmitJobCore_UnresolvedTenantIsRefused(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t) // no tenant rows: nothing resolves
+
+	kube := kubefake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+
+	res, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:       "delivery-no-tenant",
+		owner:          "acme",
+		repo:           "boop",
+		number:         7,
+		headSHA:        "aaaaaaa",
+		baseRef:        "main",
+		reason:         "pull_request.opened",
+		installationID: 999,
+		reviewNumber:   1,
+	})
+	if err != nil {
+		t.Fatalf("submitJobCore: %v", err)
+	}
+	if res.Outcome != outcomeRefused {
+		t.Fatalf("outcome = %v, want refused", res.Outcome)
+	}
+	if res.ResetReason != "no_tenant" {
+		t.Errorf("reason = %q, want no_tenant", res.ResetReason)
+	}
+
+	// No run row for the would-be Job.
+	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	if _, gerr := st.GetRun(ctx, jobName); !errors.Is(gerr, store.ErrUnknownRun) {
+		t.Errorf("run row err = %v, want ErrUnknownRun (nothing attributed)", gerr)
+	}
+
+	// No K8s Job.
+	jobs, listErr := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if listErr != nil {
+		t.Fatalf("list jobs: %v", listErr)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("jobs = %d, want 0 (refused delivery must not schedule)", len(jobs.Items))
+	}
+}
+
+// BOOP-363 at the webhook layer: the same delivery walks
+// handlePullRequest end to end and acks the refusal. GitHub gets
+// a 2xx (no retry storm) carrying the no_tenant status.
+func TestHandlePullRequest_UnresolvedTenantAcksNoTenant(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t) // no tenant rows: nothing resolves
+
+	kube := kubefake.NewSimpleClientset()
+	_, mgr := newRecordingHandlerForTest(t, recordingOpts{
+		prOwner: "acme", prRepo: "boop", prNumber: 7,
+		prHeadSHA: "aaaaaaa", prBaseRef: "main",
+	})
+	h := newHandlerWithKubeAndGH(t, kube, mgr)
+	h.store = st
+
+	body := pullRequestBody(t, "acme", "boop", 7, "aaaaaaa", "main", "opened", nil)
+	w := httptest.NewRecorder()
+	// tenantID "" = the legacy path: the installation resolved to
+	// no tenant at verify time (or verified against the legacy
+	// fallback secret).
+	h.handlePullRequest(ctx, w, "delivery-no-tenant-e2e", 999, "", []byte(body))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%s", w.Code, w.Body.String())
+	}
+	var ack struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil {
+		t.Fatalf("decode ack: %v", err)
+	}
+	if ack.Status != "no_tenant" || !strings.Contains(ack.Detail, "refused") {
+		t.Fatalf("ack = %+v, want no_tenant + refused detail", ack)
+	}
+
+	// No run row, no K8s Job.
+	jobName := store.BuildJobName("acme", "boop", 7, "aaaaaaa")
+	if _, gerr := st.GetRun(ctx, jobName); !errors.Is(gerr, store.ErrUnknownRun) {
+		t.Errorf("run row err = %v, want ErrUnknownRun", gerr)
+	}
+	jobs, listErr := kube.BatchV1().Jobs("dev-tools").List(ctx, metav1.ListOptions{})
+	if listErr != nil {
+		t.Fatalf("list jobs: %v", listErr)
+	}
+	if len(jobs.Items) != 0 {
+		t.Errorf("jobs = %d, want 0", len(jobs.Items))
 	}
 }
 

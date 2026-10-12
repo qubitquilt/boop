@@ -243,10 +243,11 @@ If you are creating a new App (or rotating the existing one's key):
    `/auth/tenant/<slug>/login`. The path is `/signup/done` — the
    design doc's `/signup/provisioning` was never built.
 
-   Safe to leave blank while signup is gated closed
-   (`BOOP_SIGNUP_MODE=closed`, the default): no installer is
-   provisioned, so there is no landing to miss. Set it when the
-   gate opens.
+   Set it. Since BOOP-365 every install provisions a tenant row
+   (deactivated until an operator resumes it), so the
+   `/signup/done` landing always has somewhere to go — a blank
+   Setup URL would drop the installer on GitHub's generic
+   "you're all set" screen with no link back.
 
    **Do not enable "Redirect on update"** unless a ticket
    decides otherwise. It also fires when an installation adds

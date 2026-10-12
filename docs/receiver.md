@@ -95,7 +95,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Tenant members (BOOP-284) | GET/POST | `/api/tenants/{id}/members`, `PATCH/DELETE .../members/{userID}` | Tenant-admin gated. Invite resolves the GitHub login through the tenant's App installation. The last-admin guard lives in the store (`store.ErrLastAdmin` → 409). |
 | Admin (BOOP-251/275) | GET | `/api/admin/metrics[/series|/by-tenant]`, `/api/admin/audit`, `/api/admin/billing`, `/api/admin/tenants` | Platform-admin gated (275: KPI block, time series, by-tenant leaderboard, bulk audit read, billing overview w/ stubbed Stripe, filtered tenant list). |
 | Admin config override (BOOP-275f) | GET/PATCH | `/api/admin/tenants/{id}/config[/{field}]` | Platform-admin gated. Same shapes as the tenant-side config API; the PATCH writes a distinct `admin.config.<field>.override` audit row carrying `override_reason`. |
-| Admin tenant pause (BOOP-275g) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. A tenant pause acks the WEBHOOK path with the rate_limited class (`status: tenant_paused`); an installation mute stays `ignored`. |
+| Admin tenant pause (BOOP-275g) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. A tenant pause acks the WEBHOOK path with the rate_limited class (`status: tenant_paused`); an installation mute stays `ignored`. Resume provisions every repo whose `onboarding_state` is not `ready` before clearing the flag (BOOP-365) — for an already-live tenant that is a no-op. The provisioning pass holds the connection up to `activationTimeout` (60s); a proxy timeout in between aborts the request but leaves the tenant paused, and the retry is idempotent (review of #377 O1 — async return tracked as BOOP-370). |
 | Settings (BOOP-287) | GET/PUT | `/api/admin/settings/flags[/{tenantId}/{flagKey}]`, `/api/admin/settings/admins[/{sub}]`, `/api/admin/settings/secret-rotation` | Platform-admin gated. Flags upsert + list (audited `flag.update`; submitJob resolves the enabled rows into the runner's `BOOP_FEATURE_FLAGS_JSON`). Admins = the `platform_admins` managed surface (audited `admin.grant` / `admin.revoke`). Secret-rotation reports fingerprints only (never secret bytes). |
 | Model mix (BOOP-287) | GET | `/api/admin/metrics/models?from&to` | Per-model runs + cost aggregation (default window 30d); feeds the metrics page's mix bars. |
 
@@ -553,18 +553,28 @@ IngressRoute CR per tenant, named `boop-webhook-<slug>`, so Traefik
 forwards the prefix to the receiver Service. Already-exists is success;
 drift is corrected by delete + recreate.
 
-## GitHub App installation onboarding (BOOP-241)
+## GitHub App installation onboarding (BOOP-241 + BOOP-365)
 
 `installation` and `installation_repositories` events onboard a tenant:
 
-- `installation action=created` — upsert the tenants row, run
-  `OnboardTenantRepo` for the initial repo, upsert the installer's
-  admin membership, and set the `X-Boop-Session-Setup` response header
-  with a 24h HS256 session JWT (installation.go:291). Added/removed
-  repos sync via `installation_repositories` (`added`/`removed`), one
-  PVC + Lease + init Job per repo. Webhook secrets are stored
-  KMS-encrypted (`tenants.webhook_secret_enc`); the plaintext never
-  touches disk.
+- `installation action=created` — upsert the tenants row, upsert the
+  installer's admin membership, and — on the per-tenant path — set the
+  `X-Boop-Session-Setup` response header with a 24h HS256 session JWT
+  (installation.go). Added/removed repos sync via
+  `installation_repositories` (`added`/`removed`), one PVC + Lease +
+  init Job per repo. Webhook secrets are stored KMS-encrypted
+  (`tenants.webhook_secret_enc`); the plaintext never touches disk.
+- **A legacy-path signup provisions deactivated (BOOP-365).** A
+  platform-App install whose account has no tenant row yet upserts the
+  row, stamps the installer's admin membership, writes one
+  `tenant_repos` row per repo — and pauses the tenant. No PVC, Lease,
+  or init Job is created while paused; provisioning happens at
+  activation, when `POST /api/admin/tenants/{id}/resume` runs
+  `OnboardTenantRepo` for every repo whose `onboarding_state` is not
+  `ready` and then clears the flag. The admin tenant list is the
+  signup queue. An install webhook never moves the paused state of a
+  tenant that already exists (BOOP-364 keeps `paused` writable only
+  through `PauseTenant`), and pausing does not deprovision.
 
 ## Session auth (BOOP-250)
 

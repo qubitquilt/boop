@@ -31,68 +31,11 @@ export function HowItWorks() {
   );
 }
 
-export function WhatYouGet() {
-  return (
-    <section className="block">
-      <div className="wrap">
-        <div className="eyebrow">02 · What Boop surfaces</div>
-        <h2>Every finding, labeled</h2>
-        <p className="lead">Three tiers. The author decides what each is worth.</p>
-        <div className="split">
-          <div className="card card-pad">
-            <table className="table">
-              <tbody>
-                <tr>
-                  <th>Tier</th>
-                  <th>What it means</th>
-                  <th>Your move</th>
-                </tr>
-                <tr>
-                  <td><span className="tier blocking">Blocking</span></td>
-                  <td>A real bug, a silent failure, a missing test for a real failure mode.</td>
-                  <td>Fix before merge.</td>
-                </tr>
-                <tr>
-                  <td><span className="tier followup">Follow-up</span></td>
-                  <td>Worth addressing soon.</td>
-                  <td>Merge is fine; file a ticket.</td>
-                </tr>
-                <tr>
-                  <td><span className="tier optional">Optional</span></td>
-                  <td>Naming, cleanup, small improvements.</td>
-                  <td>Take it or leave it.</td>
-                </tr>
-              </tbody>
-            </table>
-            <p className="caption">
-              Every finding gets a stable ID — <code>B1</code>, <code>F1</code>, <code>O1</code>.
-            </p>
-          </div>
-          <div className="diff">
-            <div className="row ctx">@@ -42,2 +42,3 @@ export async function createSession</div>
-            <div className="row del">− return issueSession(payload.userId);</div>
-            <div className="row add">{"+ if (payload.expiresAt <= Date.now()) return null;"}</div>
-            <div className="row add">+ return issueSession(payload.userId);</div>
-            <div className="diff-comment">
-              <div className="who"><b>BoopPr</b> [bot]</div>
-              <p>
-                <code>expiresAt</code> arrives in seconds; <code>Date.now()</code>
-                returns milliseconds. Every session expires at once. Compare
-                like units.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 export function HonestList() {
   return (
     <section className="block">
       <div className="wrap">
-        <div className="eyebrow">03 · The honest list</div>
+        <div className="eyebrow">02 · The honest list</div>
         <h2>What Boop will not do</h2>
         <p className="lead">Promises that are specific get kept.</p>
         <div className="never">
@@ -112,6 +55,26 @@ export function HonestList() {
             <span><b>Overclaim.</b> {"\u201CProbably re-introduces the same bug shape\u201D — never \u201Cdefinitely will break.\u201D"}</span>
           </div>
         </div>
+      </div>
+    </section>
+  );
+}
+
+// BOOP-367: the section that replaced pricing. BoopPr is one tenant
+// in a closed beta with an operator-approved signup queue (BOOP-365)
+// — there is nothing to buy and no plan picker to advertise, so the
+// page states what actually happens after the install instead.
+export function WhatHappensNext() {
+  return (
+    <section className="block" id="next">
+      <div className="wrap">
+        <div className="eyebrow">03 · What happens next</div>
+        <h2>Install, and we&apos;ll take it from there.</h2>
+        <p className="lead">
+          Installing the GitHub App creates your tenant and puts it in the
+          queue. We review new installs by hand and email you when yours is
+          live.
+        </p>
       </div>
     </section>
   );

@@ -284,7 +284,7 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 
 	switch meta.Action {
 	case "created", "updated":
-		if err := h.onboardTenantFromInstallation(ctx, meta, onboardingCredentials{}); err != nil {
+		if err := h.onboardTenantFromInstallation(ctx, meta, onboardingCredentials{}, false); err != nil {
 			h.logger.Error("onboard tenant from installation", "delivery", deliveryID, "tenant", tenantID, "err", err)
 			if errors.Is(err, errReservedTenantSlug) {
 				// 2026-09-17 review: the account login
@@ -334,6 +334,27 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 // tenants row, run OnboardTenantRepo for each repo,
 // upsert the admin tenant_memberships row.
 //
+// newTenantOnly (BOOP-365) provisions a NEW tenant deactivated:
+// the caller passes true only when the delivery revealed an
+// account with no prior row (the legacy signup path), and the
+// tenant lands paused right after the upsert — visible in the
+// admin queue, running nothing until an operator resumes it.
+// Existing rows pass false: an install webhook never touches
+// the paused state of a tenant that already exists (BOOP-364
+// made the upsert respect that; this parameter must not
+// undo it). The name is the precondition, not the effect
+// (review of #377 F1): true is safe only for an account with
+// no prior row, and renaming it keeps a future caller from
+// reading "deactivate" as a general-purpose action.
+//
+// The repo loop is gated on the tenant's own paused state, not
+// on the action: a paused tenant — fresh signup or
+// operator-paused — gets its tenant_repos rows written (so the
+// admin console and the activation pass see the full repo
+// list) but no PVC, Lease, or init Job. Provisioning moves to
+// activation: pauseTenant's resume branch runs OnboardTenantRepo
+// for every repo whose onboarding_state is not ready.
+//
 // The function is idempotent on re-call. The first
 // install on a fresh tenant walks every branch; a
 // re-delivered `updated` event finds the tenant row
@@ -355,7 +376,7 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 // those three fields after the call and expect the wire
 // payload. Re-run parseInstallation where the wire shape
 // matters.
-func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta installationMeta, cred onboardingCredentials) error {
+func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta installationMeta, cred onboardingCredentials, newTenantOnly bool) error {
 	if h.store == nil {
 		return errors.New("onboard: data layer disabled")
 	}
@@ -429,8 +450,23 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 		StorageQuotaGB:   spec.StorageQuotaGB,
 		DailyReviewLimit: spec.DailyReviewLimit,
 	}
-	if _, err := h.store.UpsertTenant(ctx, tenant); err != nil {
+	row, err := h.store.UpsertTenant(ctx, tenant)
+	if err != nil {
 		return fmt.Errorf("onboard: upsert tenant: %w", err)
+	}
+
+	// BOOP-365: a new signup connects but does not run. The row
+	// lands paused so the admin tenant list is the queue; the
+	// Info line names the tenant and the installer so the queue
+	// is greppable. PauseTenant — not the upsert's paused column
+	// — is the writer (BOOP-364).
+	if newTenantOnly {
+		if err := h.store.PauseTenant(ctx, meta.AccountLogin, true); err != nil {
+			return fmt.Errorf("onboard: pause new tenant: %w", err)
+		}
+		row.Paused = true
+		h.logger.Info("signup provisioned deactivated; waiting on operator resume",
+			"tenant", meta.AccountLogin, "installer", meta.SenderLogin, "installation", meta.InstallationID)
 	}
 
 	// BOOP-241d: admin membership for the installing
@@ -460,8 +496,21 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	// already has a tenant_repo row falls through to
 	// the helper's already-exists-tolerant path so a
 	// re-delivery does not duplicate K8s objects.
+	//
+	// BOOP-365: a paused tenant gets the tenant_repos row only
+	// (no PVC, Lease, or init Job) — the resume endpoint
+	// provisions anything whose onboarding_state is not ready.
+	// The row is written only when missing so a paused LIVE
+	// tenant's ready rows keep their PVC / Lease names
+	// (UpsertTenantRepo's conflict clause overwrites them).
 	for _, r := range meta.Repositories {
 		if r.Owner == "" || r.Name == "" {
+			continue
+		}
+		if row.Paused {
+			if err := h.ensureTenantRepoRow(ctx, meta.AccountLogin, r.Owner, r.Name); err != nil {
+				return fmt.Errorf("onboard: record repo %s/%s: %w", r.Owner, r.Name, err)
+			}
 			continue
 		}
 		if _, err := h.OnboardTenantRepo(ctx, meta.AccountLogin, r.Owner, r.Name); err != nil {
@@ -471,23 +520,32 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	return nil
 }
 
-// signupClosedFor is the beta gate for a ledger-new
-// installation. "closed" (BOOP_SIGNUP_MODE) admits only
-// senders in SignupAllowIDs; "open" (and any unknown value,
-// fail-toward-open for the legacy deployments) admits all.
-// An invite means: your GitHub user id is on the list when
-// you click Install. Existing-tenant re-installs and
-// admin-provisioned flows are not consult this gate.
-func (h *Handler) signupClosedFor(senderID int64) bool {
-	if h.cfg.SignupMode != "closed" {
-		return false
+// ensureTenantRepoRow records the (tenant, owner, name) triple
+// the install payload carried, without provisioning anything:
+// no PVC, no Lease, no init Job. The row lands in the pending
+// state so pauseTenant's resume branch — which provisions every
+// repo whose onboarding_state is not ready — picks it up at
+// activation.
+//
+// An existing row is left untouched: an operator-paused live
+// tenant's rows carry PVC / Lease names and a ready (or
+// in-flight provisioning) state that must survive the webhook.
+func (h *Handler) ensureTenantRepoRow(ctx context.Context, tenantID, owner, name string) error {
+	if _, err := h.store.GetTenantRepo(ctx, tenantID, owner, name); err == nil {
+		return nil
+	} else if !errors.Is(err, store.ErrUnknownTenantRepo) {
+		return fmt.Errorf("read tenant_repo: %w", err)
 	}
-	for _, id := range h.cfg.SignupAllowIDs {
-		if id == senderID {
-			return false
-		}
+	if _, err := h.store.UpsertTenantRepo(ctx, store.TenantRepo{
+		TenantID:        tenantID,
+		Owner:           owner,
+		Name:            name,
+		DefaultBranch:   "main",
+		OnboardingState: store.OnboardingPending,
+	}); err != nil {
+		return fmt.Errorf("upsert tenant_repo: %w", err)
 	}
-	return true
+	return nil
 }
 
 // handleLegacyInstallation is the free-signup PoC branch:
@@ -541,22 +599,18 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 		http.Error(w, "reserved tenant slug", http.StatusBadRequest)
 		return
 	}
-	// Beta gate: a NON-invited sender whose account has never
-	// onboarded gets a benign "ignored" ack — no tenant row, no
-	// retry loop (a 4xx/5xx here would make GitHub redeliver and
-	// hammer the log for an install we deliberately do not
-	// provision). A row that already exists (invited, onboarding
-	// in progress or a re-visit) is never re-gated: the beta
-	// cutover must not lock an invited user mid-funnel.
+	// Secret-presence probe: does this account already carry a
+	// webhook blob? A missing blob on a fresh row is stamped from
+	// WEBHOOK_SECRET below (the B1 contract), and — BOOP-365 —
+	// "no row yet" is what marks the install as a NEW signup the
+	// deactivation below applies to. An existing row (the homelab
+	// seed, a queued signup, a resumed tenant) is never re-gated:
+	// the activation state belongs to the admin queue, not to the
+	// next webhook GitHub happens to send.
 	known, kerr := h.store.HasWebhookSecret(ctx, meta.AccountLogin)
 	if kerr != nil && !errors.Is(kerr, store.ErrUnknownTenant) {
 		h.logger.Warn("legacy installation: secret presence", "delivery", deliveryID, "account", meta.AccountLogin, "err", kerr)
 		http.Error(w, "onboard failed", http.StatusServiceUnavailable)
-		return
-	}
-	if meta.Action == "created" && !known && h.signupClosedFor(meta.SenderID) {
-		h.logger.Info("legacy installation: signup closed (beta)", "delivery", deliveryID, "account", meta.AccountLogin, "sender", meta.SenderID)
-		writeAck(w, "ignored", "signup closed — BoopPr is in closed beta, for more info reach out to hello@booppr.com", deliveryID)
 		return
 	}
 	// Stamp the credentials the row will live with. Stock
@@ -585,16 +639,13 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 		return
 	}
 	creds := onboardingCredentials{ClientID: clientID, ClientSecret: clientSecret}
-	hasSecret, err := h.store.HasWebhookSecret(ctx, meta.AccountLogin)
-	if err != nil && !errors.Is(err, store.ErrUnknownTenant) {
-		h.logger.Warn("legacy installation: secret presence", "delivery", deliveryID, "account", meta.AccountLogin, "err", err)
-		http.Error(w, "onboard failed", http.StatusServiceUnavailable)
-		return
-	}
-	if !hasSecret {
+	// `known` doubles as the stamp predicate — nothing between
+	// the probe above and here writes a secret, so a second
+	// HasWebhookSecret round-trip would answer the same question.
+	if !known {
 		creds.WebhookSecret = h.cfg.WebhookSecret
 	}
-	if err := h.onboardTenantFromInstallation(ctx, meta, creds); err != nil {
+	if err := h.onboardTenantFromInstallation(ctx, meta, creds, !known); err != nil {
 		h.logger.Error("legacy onboarding", "delivery", deliveryID, "account", meta.AccountLogin, "err", err)
 		http.Error(w, "onboard failed", http.StatusInternalServerError)
 		return
@@ -665,8 +716,30 @@ func (h *Handler) syncRepositoriesEvent(ctx context.Context, w http.ResponseWrit
 // a transient K8s API hiccup on the first repo does not
 // strand the rest of the add/remove list.
 func (h *Handler) syncInstallationRepositories(ctx context.Context, tenantID string, meta installationMeta) error {
+	// BOOP-365: a paused tenant records added repos without
+	// provisioning them — the resume endpoint provisions
+	// everything not yet ready at activation, so nothing runs
+	// (no PVC, Lease, or init Job) until an operator says so.
+	paused := false
+	if t, err := h.store.GetTenant(ctx, tenantID); err != nil {
+		// The tenant row was just verified by the caller
+		// (the slug or the membership path); an unknown
+		// row here would be a mid-flight delete. Fail
+		// open on the read — matching the loop's
+		// log-and-continue contract below — rather than
+		// 500 a delivery GitHub would only redeliver.
+		h.logger.Warn("read tenant for repo sync", "tenant", tenantID, "err", err)
+	} else {
+		paused = t.Paused
+	}
 	for _, r := range meta.RepositoriesAdded {
 		if r.Owner == "" || r.Name == "" {
+			continue
+		}
+		if paused {
+			if err := h.ensureTenantRepoRow(ctx, tenantID, r.Owner, r.Name); err != nil {
+				h.logger.Warn("record paused tenant repo", "tenant", tenantID, "owner", r.Owner, "name", r.Name, "err", err)
+			}
 			continue
 		}
 		if _, err := h.OnboardTenantRepo(ctx, tenantID, r.Owner, r.Name); err != nil {

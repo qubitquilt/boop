@@ -126,6 +126,16 @@ type TenantRepo struct {
 // timestamp of first sight are facts; everything else is
 // operator or system input.
 //
+// paused is NOT in the conflict clause (BOOP-364): it is a
+// gate, not a setting, and the only writer is PauseTenant.
+// Installation onboarding never sets the field, so an
+// unguarded rewrite would reset every operator pause to
+// active on the next installation.updated webhook — GitHub
+// delivers one whenever someone re-visits the App's install
+// screen — silently and with no audit row. The INSERT column
+// list keeps paused, so a brand-new row still gets its
+// explicit value.
+//
 // The method returns the post-merge row so callers can echo
 // it back in a response without a second SELECT.
 func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
@@ -185,7 +195,9 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			monthly_review_limit        = excluded.monthly_review_limit,
 			priority_class              = excluded.priority_class,
 			storage_quota_gb            = excluded.storage_quota_gb,
-			paused                      = excluded.paused,
+			-- paused is deliberately absent (BOOP-364): it is
+			-- a gate, not a setting, and PauseTenant is its
+			-- only writer. See the doc comment above.
 			allowed_cli_client_ids      = excluded.allowed_cli_client_ids,
 			updated_at                  = excluded.updated_at
 	`,
