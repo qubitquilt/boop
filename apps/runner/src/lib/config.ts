@@ -127,6 +127,11 @@ export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
 // skill_index.gen.ts or the 28-skill catalog.
 export const RETRO_RUBRIC_FILE = "agents/retro.md" as const;
 
+// BOOP-389: the auto-fixer agent. Same loading shape as the polisher
+// and the rubric — a ConfigMap key the jobbuilder's hand-written
+// prefix mounts, read at runtime from configSrc.
+export const AUTO_FIXER_FILE = "agents/auto-fixer.md" as const;
+
 // Defaults for the STE polish loop. The runner exposes both knobs as
 // env vars so an operator can tighten or relax the polisher without a
 // code change. Tests override via the Ctx fields on Deps / loadConfig.

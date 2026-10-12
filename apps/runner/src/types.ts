@@ -664,6 +664,12 @@ export type State = {
   // to render the `<available-tests>` block the model picks
   // from. Missing file -> EMPTY_MANIFEST (empty arrays, no env).
   setupManifest?: import("./lib/setup.ts").SetupManifest;
+
+  // BOOP-389: the auto-fix pass's structured report. Populated by
+  // the fix stage (always, including on every skip path — the skip
+  // reason is the audit trail). BOOP-390's commit step and the
+  // artifact writer read it.
+  autofixReport?: import("./lib/autofix.ts").AutofixReport;
 };
 
 export type StageTimingRow = {

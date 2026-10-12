@@ -151,6 +151,8 @@ apps/runner/
 │       ├── slots.ts                # OctokitSlot / StatusCommentSlot late-bound seams
 │       ├── git.ts                  # writeNetrc, writeGitconfig, cloneRepo (incl. BOOP-215 tenant-PVC checkout)
 │       ├── cache-prep.ts           # BOOP-385 mkdir + oldest-first prune of the per-language toolchain caches
+│       ├── autofix_select.ts       # BOOP-387 pure fix selection (tier + path denylist + dedupe) + diff bounds
+│       ├── autofix.ts              # BOOP-389 the fixer agent loop (select → caches → edit/verify → bounds)
 │       ├── lfs.ts                  # BOOP-201 diff-scoped LFS pull (guarded path allowlist)
 │       ├── setup.ts                # BOOP-202 .boop/setup.yaml manifest load + run, <available-tests> renderer
 │       ├── init_mode.ts            # BOOP-214 tenant-repo onboarding init Job (clone + LFS into the PVC)
@@ -937,6 +939,59 @@ Status stages and emojis (must match the receiver's vocabulary):
 | `review` | 👃 | `👃 sniffing` | "Boop is sniffing — running the multi-lens review on `<sha>`." |
 | `done` | 🦴 | `🦴 bone delivered` | "Boop brought you a bone. See the comment below." |
 | `failed` | ❌ | `❌ lost the bone` | "Boop lost the bone. Check the Job logs for details." (with a `<details>` block carrying the error tail) |
+
+## Auto-fix (the `fix` macro stage, BOOP-386→390)
+
+Gated on the `auto_fix` feature flag; flag off, the stage logs one
+skip line and the pipeline is byte-identical to pre-wave runs. The
+stage sits after `inlines` (the review has shipped, so nothing the
+fixer does can cost it) and before `cleanup`. No status emoji in v1.
+
+The loop (`lib/autofix.ts`, fail-forward — a throw anywhere is an
+errlog plus the best report so far; the run's exit state is never
+touched):
+
+1. **Depth-of-one.** The runner reads the head commit's message
+   (`git log -1 --format=%B`); when it carries the `Auto-fix: boop`
+   trailer the pass skips. A re-review of a fix commit can post
+   findings but never commit again; any human push resets the chain.
+   A failed probe also skips (fail-safe against a spin).
+2. **Selection** (`lib/autofix_select.ts`, BOOP-387): Optional tier
+   in; Follow-up and Info never; Blocking left to the agent's
+   mechanical gate; the write-side path denylist refuses CI
+   workflows, vendored dirs, lockfiles, `.env*`, and secret-shaped
+   paths with a rule-naming reason; findings dedupe by (path, line).
+   Empty selection → silence (the review already spoke).
+3. **Cache prep** (`lib/cache-prep.ts`, BOOP-385): the suite run is
+   the first heavy consumer of the toolchain caches.
+4. **The loop** — ≤ `BOOP_AUTOFIX_MAX_ITERATIONS` iterations inside
+   `BOOP_AUTOFIX_DEADLINE_MS`. Each iteration is one tool-using
+   agent call (`agents/auto-fixer.md` as the system prompt, tools:
+   `edit_file` + `read_file` + `git_diff` + `run_command` under the
+   fixer surface). The runner then performs the authoritative suite
+   re-run itself through the same guarded shell
+   (`runGuardedShellCommand`) — the agent's own run_command output
+   is context, the runner's re-run is the gate. Failures are capped
+   (`AUTOFIX_FAILURE_CAP_CHARS`, 8k) and fed back into the next
+   call. Green suite → converge.
+5. **Bounds** (`enforceDiffBounds`) over `git diff --numstat` —
+   over-bounds is a structured violation the fix summary quotes
+   verbatim (BOOP-390).
+
+The report lands on `state.autofixReport`:
+`{ ran, skipReason?, fixed[], skipped[], iterations, testFailed,
+verified, testCommand, bounds }`. `verified` (suite green on the
+final tree) is the gate for shipping — a partially-fixed or failing
+tree ships nothing (BOOP-390's zero-diff path). Telemetry rides the
+existing lens POST as `lens: "autofix"` (tokens, cost, steps) so
+the dogfood can price the feature per PR.
+
+The fixer's git surface is read-only (BOOP-388): `git status`,
+`diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, `grep`
+pass; every mutating `git <verb>` is refused with
+`run_command: git <verb> is not available to the fixer; the runner
+performs git writes`. The commit + push happen in the runner,
+outside the tool (BOOP-390).
 
 ## Review header
 

@@ -49,6 +49,7 @@
 import { setTimeout as defaultSleep } from "node:timers/promises";
 import path from "node:path";
 import { prepareToolchainCaches, type CacheFs } from "./cache-prep.ts";
+import { runAutoFixStage } from "./autofix.ts";
 import { defaultClassify } from "./classify.ts";
 import {
   defaultMetaReview,
@@ -909,7 +910,7 @@ async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateRe
   return { ok: true };
 }
 
-// --- fix macro-stage (BOOP-386) -----------------------------------------
+// --- fix macro-stage (BOOP-386/389) -------------------------------------
 
 // fixGate is trivially true on purpose. "Skip" is a normal outcome
 // for this stage, not a failure: flag off and an empty selection are
@@ -921,21 +922,6 @@ async function fixGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResul
   return { ok: true };
 }
 
-// BOOP-386: the fix stage's default body — the skeleton. BOOP-389
-// replaces this with the real loop (lib/autofix.ts: selection →
-// cache prep → agent loop → commit + push). Until then the stage
-// exists, is flag-gated, and does nothing beyond logging the slice
-// it would spend.
-async function defaultRunAutoFix(ctx: Ctx, deps: Deps, state: State): Promise<void> {
-  deps.log("fix", "auto_fix skeleton: the agent loop lands in BOOP-389", {
-    findings: (state.findings ?? []).length,
-    deadlineMs: ctx.autofixDeadlineMs,
-    maxIterations: ctx.autofixMaxIterations,
-    maxFiles: ctx.autofixMaxFiles,
-    maxLines: ctx.autofixMaxLines,
-  });
-}
-
 async function fixStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   if (!isEnabled(ctx.featureFlags ?? {}, FLAG_AUTO_FIX)) {
     deps.log("fix", "auto_fix flag off; stage skipped");
@@ -944,8 +930,11 @@ async function fixStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State
   deps.log("fix", "auto_fix enabled; running fix stage", {
     findings: (state.findings ?? []).length,
   });
-  const runAutoFixFn = overrides.runAutoFix ?? defaultRunAutoFix;
-  await runAutoFixFn(ctx, deps, state);
+  // BOOP-315: the loop's SDK calls append to streams/<runId>/autofix/
+  // (production leaves streamsDir unset → the sinks disable
+  // themselves).
+  const runAutoFixFn = overrides.runAutoFix ?? runAutoFixStage;
+  await runAutoFixFn(ctx, withStreamSink(deps, "autofix"), state);
 }
 
 // --- macro-stage functions ----------------------------------------------
