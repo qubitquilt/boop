@@ -35,8 +35,8 @@
 # "run go test" / "run mvn test" / "run cargo test" / "run bundle
 # exec rspec" call fails with "command not found". The toolchains
 # stage downloads the common interpreters + toolchains so a single
-# reviewer image covers Python, Go, Ruby, Java, and Rust repos
-# without a per-repo setup image. Same download-and-verify pattern
+# reviewer image covers Python, Go, Java, and Rust repos without
+# a per-repo setup image. Same download-and-verify pattern
 # as the rtk and node stages (sha256sum -c against a pinned hash,
 # unpack into /opt, symlink from /opt/toolchains/bin so PATH
 # resolution is symmetric across languages).
@@ -102,10 +102,11 @@ ARG BUN_VERSION=1.3.14
 # verified pins for the initial BOOP-203 release.
 #
 # Python uses the python-build-standalone prebuilt (install_only
-# variant) — no compile step needed. Ruby falls back to the
-# source tarball because no maintained prebuilt is available
-# (the ruby-build image ships an Ubuntu chroot, too heavy for
-# the runner). Go / Java / Rust use the official prebuilts.
+# variant) — no compile step needed. Go / Java / Rust use the
+# official prebuilts. Ruby ships nothing: no maintained arm64
+# prebuilt exists and the runtime image cannot compile source, so
+# BOOP-401 dropped the dead source tarball; BOOP-301 wires a
+# prebuilt and lands under /opt/toolchains/ruby.
 ARG PYTHON_VERSION=3.12.14
 ARG PYTHON_DATE=20260825
 ARG PYTHON_SHA256_ARM64=70162d3fa61a7bf52a9f098ad6f46046f9813ab50e0d2b3cfeb81ee1bad78f1c
@@ -118,8 +119,6 @@ ARG PYTHON_SHA256_ARM64=70162d3fa61a7bf52a9f098ad6f46046f9813ab50e0d2b3cfeb81ee1
 # on amd64 (the `unsupported TARGETARCH` branch exits 1).
 ARG GO_VERSION=1.23.4
 ARG GO_SHA256_ARM64=16e5017863a7f6071363782b1b8042eb12c6ca4f4cd71528b2123f0a1275b13e
-ARG RUBY_VERSION=3.3.5
-ARG RUBY_SHA256=3781a3504222c2f26cb4b9eb9c1a12dbf4944d366ce24a9ff8cf99ecbce75196
 ARG JDK_VERSION=21.0.5
 ARG JDK_SHA256_ARM64=6482639ed9fd22aa2e704cc366848b1b3e1586d2bf1213869c43e80bca58fe5c
 ARG RUST_VERSION=1.81.0
@@ -258,8 +257,8 @@ RUN set -eux; \
 # "go test" / "bundle exec rspec" / "mvn test" / "cargo test" call
 # fails with "command not found". The toolchains stage installs
 # the common interpreters + toolchains so a single reviewer image
-# covers Python, Go, Ruby, Java, and Rust repos without a
-# per-repo setup image.
+# covers Python, Go, Java, and Rust repos without a per-repo
+# setup image.
 #
 # Verify-then-unpack pattern matches the rtk / node / bun stages
 # above: download to /tmp/<lang>.tar.*, sha256sum -c against the
@@ -271,7 +270,7 @@ RUN set -eux; \
 # Layout: each language lands under /opt/toolchains/<lang>/ so the
 # toolchains are co-located for clarity. A parallel /opt/toolchains/bin
 # directory holds symlinks to the common entrypoints (python3, go,
-# ruby, java, cargo, ...) so PATH only needs one entry. Per-language
+# java, cargo, ...) so PATH only needs one entry. Per-language
 # package caches go under /opt/toolchains/<lang>/cache so the
 # runtime image stays read-only when the tenant PVC (BOOP-214) is
 # mounted on top — the cache survives across Jobs and the runner
@@ -283,8 +282,6 @@ ARG PYTHON_DATE
 ARG PYTHON_SHA256_ARM64
 ARG GO_VERSION
 ARG GO_SHA256_ARM64
-ARG RUBY_VERSION
-ARG RUBY_SHA256
 ARG JDK_VERSION
 ARG JDK_SHA256_ARM64
 ARG RUST_VERSION
@@ -339,27 +336,13 @@ RUN set -eux; \
     /opt/toolchains/go/bin/go version; \
     rm -f /tmp/go.tar.gz
 
-# Ruby 3.3 (source tarball from cache.ruby-lang.org). The
-# source is downloaded but NOT compiled — no maintained arm64
-# prebuilt is available, and the runtime image does not include
-# the gcc / make / -dev packages needed to compile from source
-# (the image intentionally stays slim). The tarball is unpacked
-# for completeness so a future ticket (BOOP-301) can wire a
-# prebuilt by replacing this block; the bin-dir symlink below
-# deliberately omits `ruby` so a missing binary fails the build
-# loudly instead of producing a silent `command not found` at
-# review time.
-RUN set -eux; \
-    if [ "${TARGETARCH:-arm64}" != "arm64" ]; then \
-        echo "BOOP-203: arm64-only toolchains (TARGETARCH=${TARGETARCH} not supported)" >&2; \
-        exit 1; \
-    fi; \
-    curl -fsSL "https://cache.ruby-lang.org/pub/ruby/3.3/ruby-${RUBY_VERSION}.tar.gz" \
-         -o /tmp/ruby.tar.gz; \
-    echo "${RUBY_SHA256}  /tmp/ruby.tar.gz" | sha256sum -c -; \
-    mkdir -p /opt/toolchains/ruby; \
-    tar -xzf /tmp/ruby.tar.gz -C /opt/toolchains/ruby --strip-components=1; \
-    rm -f /tmp/ruby.tar.gz
+# Ruby has no stage here on purpose (BOOP-401): the source tarball
+# this block used to download cannot compile — the runtime image
+# ships no gcc / make / -dev packages — so it was 20 MB of download
+# and 60 MB of image advertising a `ruby` that did not exist.
+# BOOP-301 wires a prebuilt under /opt/toolchains/ruby when it
+# lands; until then `bundle exec rspec` fails with `command not
+# found`, loudly, exactly as it does.
 
 # OpenJDK 21 (Temurin prebuilt from adoptium/temurin21-binaries).
 # The prebuilt ships a self-contained JDK tree; the tarball
@@ -404,14 +387,10 @@ RUN set -eux; \
 # Symlink the per-language entrypoints into /opt/toolchains/bin so
 # a single PATH entry covers every language. The symlinks do NOT
 # shadow /opt/node/bin / /usr/bin — each symlink targets the
-# versioned binary directly. Ruby is omitted: the runtime image
-# does not compile the source tree (no gcc / make / -dev
-# packages), so `ruby` would be a dangling symlink and any
-# `bundle exec rspec` would fail with `command not found` at
-# review time. Failing the build at the symlink step (rather
-# than masking it with `|| true`) makes the gap visible before
-# the image reaches production; see BOOP-301 for the prebuilt
-# Ruby follow-up.
+# versioned binary directly. Ruby is deliberately absent (no
+# prebuilt yet — BOOP-301 lands it): a `ruby` symlink would point
+# at nothing and fail at review time, so the gap stays visible
+# here rather than being masked with `|| true`.
 RUN set -eux; \
     mkdir -p /opt/toolchains/bin; \
     ln -sf /opt/toolchains/python/bin/python3 /opt/toolchains/bin/python3; \
@@ -422,8 +401,7 @@ RUN set -eux; \
     ln -sf /opt/toolchains/rust/cargo/bin/cargo /opt/toolchains/bin/cargo; \
     ln -sf /opt/toolchains/rust/rustc/bin/rustc /opt/toolchains/bin/rustc; \
     mkdir -p /opt/toolchains/python/cache /opt/toolchains/go/cache \
-             /opt/toolchains/ruby/cache /opt/toolchains/jdk/cache \
-             /opt/toolchains/rust/cache; \
+             /opt/toolchains/jdk/cache /opt/toolchains/rust/cache; \
     chmod -R 0755 /opt/toolchains; \
     /opt/toolchains/bin/python3 --version; \
     /opt/toolchains/bin/go version; \
