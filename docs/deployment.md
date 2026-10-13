@@ -148,11 +148,14 @@ and no CPU limit, so a parallel build step can burst. The
 family-picnic scale set in the same overlay carries the same
 requests and limits but no ceiling of its own.
 
-The 2026-10-12 audit
-([CI-AUDIT-2026-10-12.md](./tickets/CI-AUDIT-2026-10-12.md))
-measured 84% of self-hosted CI wall-clock spent queued at the old
-`maxRunners: 3`; if queue waits creep back up, check that overlay
-first. The web build workflows gate their image build on a
+The 2026-10-12 audit measured 84% of self-hosted CI
+wall-clock spent queued at the old `maxRunners: 3`; if queue waits
+creep back up, check that overlay first. The audit and the
+closeout ledger that tracks it moved to Kaneo as BOO-179 when the
+ticket files were retired in `08fcd3d`. The audit text is still
+readable at
+[`docs/tickets/CI-AUDIT-2026-10-12.md`](https://github.com/qubitquilt/boop/blob/d4c51f3/docs/tickets/CI-AUDIT-2026-10-12.md).
+The web build workflows gate their image build on a
 workspace `checks` job (lint, typecheck, unit tests — BOOP-410),
 which also runs on this set.
 
