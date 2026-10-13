@@ -98,9 +98,10 @@ func TestBOOP349_RubricIsNotInTheTenantSkillCatalog(t *testing.T) {
 	}
 }
 
-// The review Job's mount list must not be perturbed by the retro entry beyond
-// the addition itself: the hand-written prefix is still exactly four entries
-// and the generated tail is unchanged.
+// The review Job's mount list must not be perturbed by the hand-written
+// agent entries beyond the additions themselves: the prefix is still
+// exactly the five hand-written entries and the generated tail is
+// unchanged.
 func TestBOOP349_ReviewJobMountListIsThePrefixPlusGenerated(t *testing.T) {
 	job, err := buildJob(boop345Vars())
 	if err != nil {
@@ -115,6 +116,9 @@ func TestBOOP349_ReviewJobMountListIsThePrefixPlusGenerated(t *testing.T) {
 	wantPrefix := []string{
 		"skill-boop",
 		"skill-boop-agent-ste-polisher",
+		// BOOP-411: the auto-fix wave's fixer agent, mounted like the
+		// other hand-written agent files.
+		"skill-boop-agent-auto-fixer",
 		"skill-boop-agent-retro",
 		"skill-boop-resource-persona",
 	}

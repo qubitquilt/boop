@@ -266,7 +266,9 @@ later tickets depend on earlier ones.
   from the 2026-09-17 retro of the last ten review runs.
   336–341 are the CodeGraph capability wave — a persistent
   per-repo symbol graph on the tenant PVC plus the agent tool that
-  queries it.)
+  queries it. 407–414 are the auto-fix wave — a flag-gated
+  fix-and-commit pass that closes with an automatic re-review of
+  its own commit.)
 - **Landed:** BOOP-383 → 395, the operations-visibility wave
   (single squashed wave commit, per the 306→316 precedent).
   The global admin read surface (383/384), run_stats
@@ -326,6 +328,35 @@ later tickets depend on earlier ones.
   entirely: installs provision a real tenant, deactivated,
   with PVCs deferred to `resume`. 366 and 367 are the two
   surfaces that describe it. See "Signup gate wave" below.
+- **Landed (this branch, unpushed):** BOOP-407 → 414, the
+  auto-fix wave, from the 2026-10-11 product planning
+  session. One commit per ticket through the docs commit:
+  407 `38a9ee6`, 408 `d49f792`, 409 `a51c856`, 410 `1bd1fc9`,
+  411 `3165abf`, 412 `a87d5ba`, 413 `1a1cfcc`, 414 `de9d64d`.
+  Two review fixups ride above the docs commits (F1 the
+  trailer-matcher agreement, F2 the cache-env drift guard) —
+  the wave's own dogfood review found them, they are the
+  fixup-commits convention, not extra tickets.
+  The `auto_fix` feature flag turns the review's last mile
+  into a bounded fix-and-commit pass: mechanical findings
+  fixed in the working tree, verified by the repo's own test
+  suite through the existing `run_command` surface,
+  committed once as `BoopPr[bot]`, pushed to the PR branch,
+  and closed out by an automatic re-review of the fix commit
+  (depth of one). Flips product.md's "What Boop will not
+  do: write the fix". See "Auto-fix wave" below. What stays
+  open here is 414's external half only: the console flip
+  (Contents read & write), the flag-row PUT at rollout_pct
+  10, and the dogfood run — the code is correct and fail-soft
+  before the permission exists, and the runbook
+  (docs/operations.md, "Auto-fix rollout") carries the steps
+  and the empty numbers table. Also outstanding per the
+  tickets: 407's live local-run acceptance (a Go PR whose
+  `go test ./...` must exit 0 through `run_command` — the
+  docker build + `--version` checks ran; the review-path
+  exercise needs an OpenRouter key), and 413's
+  sender-attribution check against a real GitHub synchronize
+  event before the flag ships wide.
 
 - **Landed (PR #380):** BOOP-370 → 382, the PR
   entity wave, plus its prerequisite BOOP-317 (the classifier's
@@ -441,6 +472,20 @@ BOOP-366★     web-tenant: signup copy for the deactivated flow (needs 365)
 BOOP-367★     web-site: trim the marketing page to a landing page (independent)
 ```
 
+Out-of-stack and landable as its own chain — the auto-fix
+wave (see "Auto-fix wave" below for the design note):
+
+```
+BOOP-407★     runners: writable per-language toolchain caches (independent)
+BOOP-408★     runners: `auto_fix` flag + fix stage skeleton (independent)
+BOOP-409★     runners: fixable-finding selection + diff bounds (independent)
+BOOP-410★     runners: fixer tool-surface deny, read-only git (needs 408)
+BOOP-411★     runners: fixer agent loop (needs 407 + 408 + 409 + 410)
+BOOP-412★     runners: fix commit + push + fix summary (needs 411)
+BOOP-413★     receiver: synchronize carve-out for the auto-fix push (needs 412)
+BOOP-414      GitHub App: Contents read & write + dogfood rollout (needs 413; console + flag + dogfood are ops steps, docs landed)
+```
+
 ## Future work
 
 Not in the current stack. Listed so the design stays visible.
@@ -505,6 +550,14 @@ BOOP-371  runner: a re-review can dispatch zero experts and post the zero-findin
 BOOP-372  artifacts: response artifacts capture prompt bytes; indexed objects missing from RUSTFS (presign-get NoSuchKey)
 BOOP-373  runner: pod stdout loses everything before the summary stage (10-line kubectl logs; gates 371's root-cause)
 BOOP-374  GitHub App: reactions permission missing — the comment-trigger 👀 ack 403s on every run
+BOOP-407  runners: writable per-language toolchain caches (run_command prerequisite)
+BOOP-408  runners: `auto_fix` flag + fix stage skeleton + budget slice
+BOOP-409  runners: fixable-finding selection + diff bounds (pure, unit-tested)
+BOOP-410  runners: fixer tool-surface deny (read-only git for the fixer)
+BOOP-411  runners: fixer agent loop (auto-fixer.md; edit → run tests → iterate)
+BOOP-412  runners: fix commit + push + fix-summary comment
+BOOP-413  receiver: synchronize carve-out for the auto-fix push
+BOOP-414  GitHub App: Contents read & write + auto_fix dogfood rollout
 ```
 
 ### Self-improving retrospective wave (BOOP-346 → BOOP-356)
@@ -1089,6 +1142,187 @@ fifth run status, and does a canceled run count against the
 BOOP-231 daily cap?) and **395** (gating endpoints that have been
 open is a security-posture change by definition — the ticket's
 caller sweep exists so the gate lands with zero stranded callers).
+### Auto-fix wave (BOOP-407 → BOOP-414)
+
+Turns the review's last mile into a bounded fix-and-commit
+pass. A new tenant feature flag, `auto_fix`, gates a new
+macro stage after the inline comments post: the eligible
+mechanical findings go to one tool-using agent that edits
+the working tree, runs the repo's own test suite through
+`run_command`, iterates on failures inside a named budget
+slice, and — if the diff fits the bounds — the runner (not
+the agent) commits once as `BoopPr[bot]`, pushes to the PR's
+head branch, and posts a fix-summary comment. The receiver
+then treats the bot's push as a re-review trigger. One
+chain, one automatic fix: review → fix → re-review, where
+the re-review's delta is exactly the fix diff. Numbered from
+407: drafted as 385 to keep the two-slot gap after the PR entity
+block, moved +11 to 396 when main landed the operations-visibility
+wave through 395 while this branch was open, and +11 again to 407
+when main landed the CI wave through 406 — the same call every
+open wave before it made (`eda9332`).
+
+**The product contract flips, deliberately.** product.md's
+"What Boop will not do" says the author writes the patch.
+The four decisions behind this wave were settled with the
+maintainer before any code (2026-10-11): the trigger is
+automatic-after-review behind the tenant flag, not an
+`@BoopPr fix` command (the command stays a possible later
+addition); the scope is confident/mechanical findings only —
+Optional tier always, Blocking only when the fix is
+mechanical, Follow-up never, because auto-committing a
+wrong "fix" to someone's branch is the trust risk; the
+surface is one commit plus one summary comment; and the fix
+commit triggers an automatic re-review rather than stopping
+at the comment.
+
+**The flag path needs no receiver code.** feature_flags keys
+are free-form strings by design (BOOP-287):
+`resolveFeatureFlagsForSubmit` → `BOOP_FEATURE_FLAGS_JSON` →
+`ctx.featureFlags` already delivers any new key, and the
+first row is one PUT to
+`/api/admin/settings/flags/{tenant}/{flagKey}` — the
+BOOP-287e page toggles existing rows and has no add form, so
+a create input is an optional follow-up, not a dependency.
+
+**407 lands first and alone, and it is not really about the
+fixer.** The BOOP-203 toolchains put go / cargo / python /
+java on the review pod's PATH for `run_command`, but
+`GOCACHE` / `GOPATH` / `CARGO_HOME` point into
+`/opt/toolchains/*/cache` — on a rootfs that is read-only at
+runtime, and the tenant PVC mounts only at /work — so the
+first build-cache write fails, flag or no flag. The fix
+moves the per-language cache homes (go, cargo, pip, npm)
+onto the tenant PVC under `/work/.boop-cache/` and adds a
+size cap + prune pass: a Solo PVC is 1 GiB shared with the
+working tree, the LFS cache and CodeGraph's index, so
+unbounded caches are not ours to risk. Documented v1 limits:
+the image has no compiler, so native-extension installs
+fail, and no Ruby binary (BOOP-301).
+
+**The budget is a named slice, not a bigger global number.**
+`BOOP_AUTOFIX_DEADLINE_MS` (default ~20 min) and
+`BOOP_AUTOFIX_MAX_ITERATIONS` (default ~4) bound the edit →
+run → read-failures loop; the per-command timeout stays
+`run_command`'s own cap. The runner logs the worst-case
+arithmetic at boot — review (≤25 min) + fixer slice + ~5 min
+of posting must fit the tenant's `active_deadline_seconds`
+(already tenant-tunable via `runner_resources`) — the same
+boot-log pattern the STE polisher budget uses. The deadline
+is not the whole cost: **the repo Lease is held for the
+Job's entire duration** (the `leaseDurationSeconds` TTL does
+not clear it; the terminal-Job reconciler does), so a fixer
+Job plus its auto re-review serializes every other PR in
+that repo behind it, and the webhook's Lease acquire is
+bounded (~8s → 500 + GitHub retry). The runbook carries
+that sentence; the rollout ticket watches for it.
+
+**Sandbox: the existing pod, gaps fixed. The devpod idea was
+considered and declined for v1.** The review pod already
+carries the posture a sandbox needs (non-root uid 1000,
+read-only rootfs, dropped capabilities, seccomp,
+default-deny NetworkPolicy) and already runs LLM-directed
+commands (`run_command`) with the BOOP-203 toolchains on
+PATH. A dedicated sandbox pod or per-repo image build buys
+isolation or a perfect devex at the cost of new K8s objects
+the receiver must create and clean, a node pool in
+homelab-infra, minutes-per-run builds, and a registry-push
+supply-chain surface grown from tenant repos; an
+off-cluster devpod moves tenant source across the data
+boundary. v1 reuses the pod, fixes the caches, and documents
+the limits.
+
+**The denylist is load-bearing, and the wave treats it that
+way.** The fixer picks its own test command through
+free-form `run_command` — the declared-command alternative
+(tenant config names the one verification command) was
+considered and declined for devex — which makes tools.ts's
+token denylist the wall for the riskiest execution in the
+system. 410 therefore lands before the agent ever gets
+tools: inside the fixer stage the git surface is read-only
+plumbing (status, diff, log, show, rev-parse); every
+mutating subcommand (commit, push, pull, fetch, merge,
+rebase, reset, checkout, clean, config, remote, …) is
+denied, and the commit + push happen in the runner, outside
+the tool, in exactly one place. The residual risk is stated
+rather than hidden: untrusted test output steers an
+auto-commit to a customer branch. The bounds (file/line
+caps, path denylist, one commit, no force-push, the commit
+itself as the audit record) reduce that; they do not
+eliminate it.
+
+**Depth-of-one is the loop bound, and it lives in the
+runner.** Before the fix pass, the runner reads the head
+commit's message; if it carries the `Auto-fix: boop`
+trailer, the pass skips. The re-review of a fix commit can
+post findings but cannot commit again, and any human push
+resets the chain because the head is no longer a fix
+commit. The receiver's carve-out (413) only opens the door;
+this check is what stops the spin.
+
+**413 is the wave's one webhook-contract change.**
+`synchronize` has been acked-and-ignored since the
+beginning. The carve-out fires only when the push is
+bot-authored (sender login == bot login, with the commit's
+committer as the fallback check) AND the head commit carries
+the trailer — the message is fetched with the installation
+token before any Job is submitted. Everything downstream is
+existing machinery: the new SHA gets its own dedupe slot,
+the Lease serializes the re-review behind the finishing fix
+Job, and the re-review's prior-findings classification sees
+the fix (BOOP-347 machinery). One detail in 412 is
+load-bearing because of this: the fix-summary comment uses a
+header that does not match the summary-comment pattern and
+carries no `boop-head-sha` marker, so the auto re-review's
+`PR_PREVIOUS_HEAD_SHA` resolves to the original review's
+sha and the re-review's delta is exactly the fix diff.
+
+**Contents: read & write is an external prerequisite with a
+security surface.** The App is Contents: read today
+(docs/deployment.md). Write expands what a prompt injection
+can do from read-the-repo to push-to-the-branch; the
+mitigations are the bounds, the single commit, the tool
+deny, and the commit being the audit record. Until 414's
+console change lands on a tenant's App, 412's fail-soft path
+(push 414 → log + skip comment; the review never fails) is
+the only behavior — which is why 412 can land before 414.
+
+**BOOP-317 should land before the dogfood.** The auto
+re-review's prior-findings classification compares against
+the previous head, and an in-place fix falls outside the
+classifier's ±5 window — 317's exact bug. Without it, every
+auto re-review over-reports "the author ignored Boop" for
+findings Boop itself just fixed, and the dogfood numbers
+mislead.
+
+Resolving the fixed findings' threads rides the PR entity
+wave (BOOP-376), not this one. No new status emoji in v1 —
+the fix summary is its own comment; the status timeline
+keeps its existing stages.
+
+Each ticket is its own file:
+
+- [BOOP-407](BOOP-407-toolchain-caches.md) — runners: writable
+  per-language toolchain caches
+- [BOOP-408](BOOP-408-auto-fix-flag-stage.md) — runners:
+  `auto_fix` flag + fix stage skeleton + budget slice
+- [BOOP-409](BOOP-409-fix-selection-bounds.md) — runners:
+  fixable-finding selection + diff bounds
+- [BOOP-410](BOOP-410-fixer-tool-deny.md) — runners: fixer
+  tool-surface deny (read-only git)
+- [BOOP-411](BOOP-411-fixer-agent-loop.md) — runners: fixer
+  agent loop (`auto-fixer.md`; edit → run tests → iterate)
+- [BOOP-412](BOOP-412-fix-commit-push.md) — runners: fix
+  commit + push + fix-summary comment
+- [BOOP-413](BOOP-413-auto-fix-sync-carveout.md) — receiver:
+  synchronize carve-out for the auto-fix push
+- [BOOP-414](BOOP-414-contents-write-rollout.md) — GitHub
+  App: Contents read & write + dogfood rollout
+
+**Suggested order:** 407 (any time; it repairs a live gap) →
+408 → 409 → 410 → 411 → 412 → 413 → 414. 407/408/409 are
+mutually independent; 410 needs 408; 411 needs all four
+predecessors; 413 needs 412's trailer; 414 needs 413.
 
 Out-of-stack and landable as its own chain — the CI throughput
 and cache wave (see "CI wave" above for the measurements and the

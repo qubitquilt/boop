@@ -21,15 +21,16 @@ import { SKILL_NAMES } from "./experts/registry.ts";
 
 // --- macro STAGES table -------------------------------------------------
 
-test("STAGES lists the six macro stages in order", () => {
-  // Pinned by the QUB-89 spike. The six macro stages are:
-  // handshake, fetch, sniff, summary, inlines, cleanup. The
-  // `sniff` macro-stage wraps a sub-workflow. Any change to the
+test("STAGES lists the seven macro stages in order", () => {
+  // Pinned by the QUB-89 spike. The seven macro stages are:
+  // handshake, fetch, sniff, summary, inlines, fix, cleanup. The
+  // `sniff` macro-stage wraps a sub-workflow; `fix` (BOOP-408) is
+  // the auto-fix pass, gated on its feature flag. Any change to the
   // macro order or identity is a breaking change for the gate
   // (QUB-90), retry (QUB-91), and resume (QUB-92) PRs.
   assert.deepEqual(
     STAGES.map((s) => s.id),
-    ["handshake", "fetch", "sniff", "summary", "inlines", "cleanup"],
+    ["handshake", "fetch", "sniff", "summary", "inlines", "fix", "cleanup"],
   );
 });
 
@@ -57,12 +58,17 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
   //   - sniff     -> "review"   (👃 sniffing)
   //   - summary   -> null       (silent — done is posted after)
   //   - inlines   -> null       (silent — done is posted after)
+  //   - fix       -> null       (silent — BOOP-408: no new status
+  //                              emoji in v1; the STATUS contract
+  //                              between receiver and runner stays
+  //                              untouched)
   //   - cleanup   -> null       (silent — runs on re-review)
   assert.equal(statusStageFor("handshake"), "auth");
   assert.equal(statusStageFor("fetch"), "clone");
   assert.equal(statusStageFor("sniff"), "review");
   assert.equal(statusStageFor("summary"), null);
   assert.equal(statusStageFor("inlines"), null);
+  assert.equal(statusStageFor("fix"), null);
   assert.equal(statusStageFor("cleanup"), null);
   // Unknown id -> null (safe default for future stages).
   assert.equal(statusStageFor("nope"), null);
@@ -2193,6 +2199,7 @@ test("runStages does not abort when state.passed is empty (QUB-102)", async () =
     "sniff",
     "summary",
     "inlines",
+    "fix",
     "cleanup",
   ]);
 });
@@ -2218,15 +2225,15 @@ test("runStages calls onStagePassed after every macro stage (QUB-92)", async () 
   });
   assert.deepEqual(
     calls.map((c) => c.stageId),
-    ["handshake", "fetch", "sniff", "summary", "inlines", "cleanup"],
+    ["handshake", "fetch", "sniff", "summary", "inlines", "fix", "cleanup"],
   );
   // Each callback sees the cumulative state.passed at the
   // moment the stage passed.
   assert.deepEqual(calls[0], { stageId: "handshake", passed: ["handshake"] });
   assert.deepEqual(calls[1], { stageId: "fetch", passed: ["handshake", "fetch"] });
   assert.deepEqual(
-    calls[5],
-    { stageId: "cleanup", passed: ["handshake", "fetch", "sniff", "summary", "inlines", "cleanup"] },
+    calls[6],
+    { stageId: "cleanup", passed: ["handshake", "fetch", "sniff", "summary", "inlines", "fix", "cleanup"] },
   );
 });
 
@@ -4221,4 +4228,60 @@ test("pr-narrative production branch leaves the state empty without dashboard wi
   const state: Record<string, unknown> = {};
   await stage.run({ ...fakeCtx }, prNarrativeDeps(async () => { throw new Error("must not fetch"); }), {}, state);
   assert.equal(state.prNarrative, undefined);
+});
+
+// --- fix macro-stage (BOOP-408) -----------------------------------------
+
+const FIX_STAGE = STAGES.find((s) => s.id === "fix")!;
+
+test("fix stage: flag off logs one skip line and runs nothing", async () => {
+  const deps = recordingDeps();
+  const ran: string[] = [];
+  const overrides = { runAutoFix: async () => { ran.push("ran"); } };
+  const state = { findings: [{ id: "O1", severity: "optional" }] };
+  await FIX_STAGE.run({ ...fakeCtx, featureFlags: {} }, deps, overrides, state);
+  assert.deepEqual(ran, []);
+  // Exactly one skip line and no other stage traffic: no status
+  // PATCH, no errlog. Flag off, the pipeline is byte-identical to
+  // pre-wave runs apart from that line.
+  const fixLogs = deps.calls.log.filter((l: { stage: string }) => l.stage === "fix");
+  assert.equal(fixLogs.length, 1);
+  assert.match(fixLogs[0]!.msg, /flag off/);
+  assert.deepEqual(deps.calls.postStatus, []);
+  assert.deepEqual(deps.calls.errlog, []);
+});
+
+test("fix stage: flag absent (undefined) skips — the safe default", async () => {
+  const deps = recordingDeps();
+  const ran: string[] = [];
+  await FIX_STAGE.run(
+    { ...fakeCtx }, // no featureFlags field at all
+    deps,
+    { runAutoFix: async () => { ran.push("ran"); } },
+    {},
+  );
+  assert.deepEqual(ran, []);
+  assert.equal(deps.calls.log.filter((l: { stage: string }) => l.stage === "fix").length, 1);
+});
+
+test("fix stage: flag on with a stubbed fixer calls the seam once", async () => {
+  const deps = recordingDeps();
+  const seen: Array<{ state: unknown }> = [];
+  const state = { findings: [{ id: "O1" }] };
+  await FIX_STAGE.run(
+    { ...fakeCtx, featureFlags: { auto_fix: true }, autofixDeadlineMs: 1200000,
+      autofixMaxIterations: 4, autofixMaxFiles: 10, autofixMaxLines: 200 },
+    deps,
+    { runAutoFix: async (ctx, d, st) => { seen.push({ state: st }); void ctx; void d; } },
+    state,
+  );
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.state, state);
+  const fixLogs = deps.calls.log.filter((l: { stage: string }) => l.stage === "fix");
+  assert.equal(fixLogs.some((l: { msg: string }) => /flag off/.test(l.msg)), false);
+});
+
+test("fix stage: gate never fails the run (skip is a normal outcome)", async () => {
+  const gate = await FIX_STAGE.gate({}, fakeCtx, recordingDeps());
+  assert.deepEqual(gate, { ok: true });
 });

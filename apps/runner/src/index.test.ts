@@ -1102,7 +1102,7 @@ test("run: state-PATCH-502 + pod-2-starts -> no duplicate posts (QUB-103)", asyn
   );
   assert.match(
     lastStateUpdate.body,
-    /"passed":\["handshake","fetch","sniff","summary","inlines","cleanup"\]/,
+    /"passed":\["handshake","fetch","sniff","summary","inlines","fix","cleanup"\]/,
     "expected pod 2's final state.passed to contain every stage (no abort)",
   );
 });

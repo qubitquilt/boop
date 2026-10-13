@@ -72,9 +72,15 @@ export function isEnabled(flags: FeatureFlags, key: string): boolean {
  */
 export const FLAG_CODE_GRAPH = "code_graph";
 export const FLAG_CODE_HISTORY = "code_history";
+// BOOP-408: the auto-fix wave's gate. Flag on → the `fix` macro
+// stage runs after the review posts (selection, bounds, agent loop,
+// commit + push all live behind it). Flag off → the stage logs one
+// skip line and the pipeline is byte-identical to pre-wave runs.
+export const FLAG_AUTO_FIX = "auto_fix";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_CODE_GRAPH,
   FLAG_CODE_HISTORY,
+  FLAG_AUTO_FIX,
 ];

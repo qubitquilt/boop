@@ -115,6 +115,13 @@ export type Ctx = {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
+  // BOOP-408: the auto-fix budget slice (parsed in loadConfig).
+  // The fix stage reads these; 409's diff bounds and 411's loop are
+  // the consumers.
+  autofixDeadlineMs: number;
+  autofixMaxIterations: number;
+  autofixMaxFiles: number;
+  autofixMaxLines: number;
   // Meta-review challenge/refine loop knobs. metaReviewPasses
   // bounds the challenge → refine iterations (default 2);
   // validateEnabled toggles the validator LLM call (default
@@ -657,6 +664,12 @@ export type State = {
   // to render the `<available-tests>` block the model picks
   // from. Missing file -> EMPTY_MANIFEST (empty arrays, no env).
   setupManifest?: import("./lib/setup.ts").SetupManifest;
+
+  // BOOP-411: the auto-fix pass's structured report. Populated by
+  // the fix stage (always, including on every skip path — the skip
+  // reason is the audit trail). BOOP-412's commit step and the
+  // artifact writer read it.
+  autofixReport?: import("./lib/autofix.ts").AutofixReport;
 };
 
 export type StageTimingRow = {
@@ -723,6 +736,11 @@ export type Overrides = {
       parseFailed: boolean;
     }>;
   }>;
+  // BOOP-408: the fix stage's test seam. Tests inject a stub so they
+  // can drive the macro stage without the real fixer. Production
+  // wires the default — lib/autofix.ts from BOOP-411 (selection →
+  // cache prep → agent loop → commit + push, all fail-soft).
+  runAutoFix?: (ctx: Ctx, deps: Deps, state: State) => Promise<void>;
 };
 
 // --- Stage --------------------------------------------------------------
@@ -1240,6 +1258,11 @@ export type OctokitLike = {
     pulls: {
       createReviewComment: (args: unknown) => Promise<{ data: unknown }>;
       listReviewComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string }> }>;
+      // BOOP-412: the fix ship resolves the PR's head branch once
+      // before pushing (the clone may be a detached checkout at
+      // PR_HEAD_SHA). Optional-capable at runtime: the ship treats a
+      // missing method as an unresolved branch and fails soft.
+      get: (args: unknown) => Promise<{ data: { head?: { ref?: string } } }>;
     };
     reactions: {
       createForIssueComment: (args: unknown) => Promise<{ data: unknown }>;

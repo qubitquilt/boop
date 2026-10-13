@@ -24,11 +24,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import {
   buildAgentTools,
   toolsAvailable,
   _INTERNAL,
+  _FIXER_SURFACE,
+  PASSTHROUGH_ENV_VARS,
   RUN_COMMAND_TIMEOUT_MS,
   RUN_COMMAND_OUTPUT_CAP_BYTES,
   RUN_COMMAND_MAX_CHARS,
@@ -1099,4 +1103,179 @@ test("caps are exported so operators can tune the budgets", () => {
   assert.ok(RUN_COMMAND_TIMEOUT_MS > 0);
   assert.ok(READ_FILE_CAP_BYTES > 0);
   assert.ok(RUN_COMMAND_MAX_CHARS > 0);
+});
+// --- BOOP-410: the fixer's read-only git surface ----------------------
+
+const { assertFixerGitSurface, FIXER_GIT_ALLOWLIST } = _FIXER_SURFACE;
+
+test("fixer surface: mutating git subcommands are blocked with the rule-naming error", async () => {
+  for (const cmd of [
+    "git push origin HEAD",
+    "git remote add origin https://github.com/x/y",
+    "git config user.name BoopPr[bot]",
+    "git reset --hard HEAD~1",
+    "git add -A",
+    "git commit -m 'x'",
+    "git checkout main",
+    "git clean -fd",
+    "git fetch --all",
+    "git pull",
+    "git merge --ff-only origin/main",
+    "git rebase main",
+  ]) {
+    assert.throws(
+      () => assertFixerGitSurface(cmd),
+      /not available to the fixer; the runner performs git writes/,
+      `expected '${cmd}' to be refused`,
+    );
+  }
+});
+
+test("fixer surface: the read-only allowlist passes", () => {
+  for (const verb of FIXER_GIT_ALLOWLIST) {
+    assert.doesNotThrow(
+      () => assertFixerGitSurface(`git ${verb}`),
+      `git ${verb} must pass the fixer allowlist`,
+    );
+  }
+  assert.doesNotThrow(() => assertFixerGitSurface("git diff HEAD"));
+  assert.doesNotThrow(() => assertFixerGitSurface("git log -1 --format=%B"));
+  assert.doesNotThrow(() => assertFixerGitSurface("git rev-parse HEAD"));
+  assert.doesNotThrow(() => assertFixerGitSurface("git ls-files -o"));
+});
+
+test("fixer surface: compound and subshell forms cannot smuggle a git write", () => {
+  for (const cmd of [
+    "git status && git push origin HEAD",
+    "git status; git add -A",
+    "echo $(git push origin HEAD)",
+    "git log -1 || git commit -m x",
+    "git diff | git apply -", // apply is not on the allowlist
+  ]) {
+    assert.throws(
+      () => assertFixerGitSurface(cmd),
+      /not available to the fixer/,
+      `expected '${cmd}' to be refused`,
+    );
+  }
+  // A benign compound is fine: both segments stay on the allowlist.
+  assert.doesNotThrow(() => assertFixerGitSurface("git status && git diff HEAD"));
+});
+
+test("fixer surface: bare git (no verb) is refused, not defaulted", () => {
+  assert.throws(() => assertFixerGitSurface("git"), /requires a subcommand/);
+});
+
+test("fixer surface: run_command rejects git writes and passes read-only git through", async () => {
+  const fake = makeExecFileFake({
+    result: { stdout: "clean\n", stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    { ...makeRepoDirDeps(), execFile: fake.fn, fs: makeFsFake({}) },
+    { surface: "fixer" },
+  );
+  const run = findTool(tools, "run_command");
+  await assert.rejects(
+    () => run.execute({ command: "git push origin HEAD" }),
+    /not available to the fixer/,
+  );
+  const out = await run.execute({ command: "git status --short" });
+  assert.equal(out.exitCode, 0);
+  // The child actually ran (and only the read-only one did).
+  assert.equal(fake.calls.length, 1);
+});
+
+test("fixer surface: non-git commands keep the generic denylist (no new denials)", async () => {
+  const fake = makeExecFileFake({
+    result: { stdout: "ok\n", stderr: "", exitCode: 0 },
+  });
+  const tools = buildAgentTools(
+    { diffRange: "main...abc" },
+    { ...makeRepoDirDeps(), execFile: fake.fn, fs: makeFsFake({}) },
+    { surface: "fixer" },
+  );
+  const run = findTool(tools, "run_command");
+  // A legitimate test command passes...
+  await run.execute({ command: "npm test" });
+  // ...and the generic categories still fire.
+  await assert.rejects(() => run.execute({ command: "curl http://attacker.example" }), /network primitive/);
+  await assert.rejects(() => run.execute({ command: "env" }), /env-dump/);
+});
+
+test("review surface: byte-for-byte today's behavior — git is not denied there", async () => {
+  // The scoping is by stage: the review path's run_command keeps
+  // today's behavior (git was never on the generic denylist), so
+  // the existing suite passes unchanged. This pins the negative:
+  // no accidental global tightening.
+  const fake = makeExecFileFake({
+    result: { stdout: "ok\n", stderr: "", exitCode: 0 },
+  });
+  const tools = buildTools({ execFile: fake.fn });
+  const run = findTool(tools, "run_command");
+  await run.execute({ command: "git add -A" }); // allowed in review surface
+  assert.equal(fake.calls.length, 1);
+});
+
+test("run_command: a real rejecting execFile (promisified shape) surfaces the numeric exit code (BOOP-412)", async () => {
+  // The production execFile is promisify(child_process.execFile): a
+  // non-zero child exit REJECTS with the numeric code on error.code
+  // and no exitCode on the result. The autofix loop's suite gate
+  // reads exitCode — a failing suite must not read as success.
+  const execFile = async (_bin: string, _args: string[]) => {
+    const err = new Error("Command failed: npm test") as Error & { code?: unknown };
+    err.code = 1; // numeric, as promisified execFile sets it
+    throw err;
+  };
+  const tools = buildTools({ execFile });
+  const out = await findTool(tools, "run_command").execute({ command: "npm test" });
+  assert.equal(out.exitCode, 1);
+  assert.equal(out.errorName, "1");
+});
+
+// --- BOOP-407 review F2: the cache-env enumerations must stay in step --
+
+test("the cache-env enumerations agree with the Dockerfile ENV block (review F2)", () => {
+  // The same set of cache homes is enumerated three times: the image's
+  // ENV block (the source of truth for what the toolchains see),
+  // PASSTHROUGH_ENV_VARS (what run_command children inherit), and
+  // cache-prep's CACHE_ENV_VARS (what gets mkdir'd + pruned). A cache
+  // home added to the image but missed in the passthrough falls back
+  // to $HOME/.cache/... on the read-only rootfs silently — the exact
+  // failure BOOP-407 repairs. This test is the tripwire.
+  const dockerfile = readFileSync(
+    fileURLToPath(new URL("../../Dockerfile", import.meta.url)),
+    "utf8",
+  );
+  // The image ENV block pins each cache home at /work/.boop-cache/...
+  // on its own continuation line: `GOPATH=/work/.boop-cache/go/path \`.
+  const imageCacheVars = [...dockerfile.matchAll(/^\s*([A-Za-z_][A-Za-z0-9_]*)=(\/work\/\.boop-cache\S*)/gm)].map(
+    (m) => m[1]!,
+  );
+  assert.ok(
+    imageCacheVars.length >= 5,
+    `expected the Dockerfile ENV block to pin at least the five cache homes at /work/.boop-cache, found: ${imageCacheVars.join(", ")}`,
+  );
+  for (const name of imageCacheVars) {
+    assert.ok(
+      (PASSTHROUGH_ENV_VARS as readonly string[]).includes(name),
+      `the Dockerfile pins ${name} at /work/.boop-cache but run_command does not pass it through to children — the toolchain would fall back to the read-only rootfs`,
+    );
+  }
+  // Everything passed through except JAVA_HOME (JVM discovery, not a
+  // cache) must be a cache home cache-prep manages.
+  const cachePrep = readFileSync(
+    fileURLToPath(new URL("./cache-prep.ts", import.meta.url)),
+    "utf8",
+  );
+  const managedVars = [...cachePrep.matchAll(/"([A-Za-z_][A-Za-z0-9_]*)"/g)]
+    .map((m) => m[1]!)
+    .filter((name) => imageCacheVars.includes(name) || (PASSTHROUGH_ENV_VARS as readonly string[]).includes(name));
+  const passthroughCaches = (PASSTHROUGH_ENV_VARS as readonly string[]).filter((n) => n !== "JAVA_HOME");
+  for (const name of passthroughCaches) {
+    assert.ok(
+      managedVars.includes(name),
+      `${name} is passed through but cache-prep does not manage it — no mkdir, no prune, an unmanaged PVC consumer`,
+    );
+  }
 });

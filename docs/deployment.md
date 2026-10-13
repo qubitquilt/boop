@@ -142,7 +142,7 @@ build before `docker login` would fail.
 CI jobs run on the ARC `boop-runner-set` Actions runner — an
 AutoscalingRunnerSet owned by `homelab-infra`
 (`apps/dev-tools/github-runner/overlays/pugquilt/`), not by this
-repo. As of BOOP-396 it is sized `minRunners: 1` / `maxRunners: 8`,
+repo. As of BOOP-407 it is sized `minRunners: 1` / `maxRunners: 8`,
 and each runner pod requests 1 CPU / 2 Gi with a 4 Gi memory cap
 and no CPU limit, so a parallel build step can burst. The
 family-picnic scale set in the same overlay carries the same
@@ -153,7 +153,7 @@ The 2026-10-12 audit
 measured 84% of self-hosted CI wall-clock spent queued at the old
 `maxRunners: 3`; if queue waits creep back up, check that overlay
 first. The web build workflows gate their image build on a
-workspace `checks` job (lint, typecheck, unit tests — BOOP-399),
+workspace `checks` job (lint, typecheck, unit tests — BOOP-410),
 which also runs on this set.
 
 ### Sibling-wait short-circuit on single-subtree pushes (QUB-125)
@@ -358,11 +358,11 @@ Two GitHub Actions workflows, one per image. Each runs on the
 [Deployment lifecycle](#deployment-lifecycle) for the full trigger
 table and the order of operations.
 
-Since BOOP-402 the builds drive one persistent, resource-bounded
+Since BOOP-413 the builds drive one persistent, resource-bounded
 `buildkitd` — a StatefulSet in `homelab-infra`
 (`apps/dev-tools/github-runner/overlays/pugquilt/buildkit-builder.yaml`,
 namespace `buildx-builder`) — through buildx's remote driver,
-replacing the per-job ephemeral builder pod. Since BOOP-403 the
+replacing the per-job ephemeral builder pod. Since BOOP-414 the
 BuildKit cache lives on an in-cluster registry
 (`buildcache.buildx-builder.svc:5000`, same overlay), with the GHA
 cache kept read-only as a fallback; nothing is exported to the GHA
@@ -517,7 +517,14 @@ configuration per App:
   - `Pull requests`: read & write (post comments, post review
     comments, react).
   - `Issues`: read & write (the status thread is an issue comment).
-  - `Contents`: read (clone).
+  - `Contents`: read & write (BOOP-414: clone + the auto-fix fix
+    commit's push; read-only before that wave). Write expands what a
+    prompt injection can do from read-the-repo to push-to-the-branch;
+    the mitigations are structural (BOOP-409's bounds, one commit,
+    BOOP-410's read-only git for the fixer agent, no force-push) and
+    the commit itself is the audit record. The push path fails soft
+    (a 414 becomes a skip comment, never a failed review), so a
+    tenant whose App still reads only is unaffected.
   - `Metadata`: read (default).
   - Organization `Members`: **read & write is not needed — read
     only**. Required by the BOOP-337 admin admission check

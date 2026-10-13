@@ -48,6 +48,8 @@
 
 import { setTimeout as defaultSleep } from "node:timers/promises";
 import path from "node:path";
+import { prepareToolchainCaches, type CacheFs } from "./cache-prep.ts";
+import { runAutoFixStage } from "./autofix.ts";
 import { defaultClassify } from "./classify.ts";
 import {
   defaultMetaReview,
@@ -69,7 +71,7 @@ import {
   codeGraphStatus,
 } from "./codegraph.ts";
 import { collectRepoShape, collectDiffShape } from "./run-stats.ts";
-import { FLAG_CODE_GRAPH, isEnabled } from "./flags.ts";
+import { FLAG_AUTO_FIX, FLAG_CODE_GRAPH, isEnabled } from "./flags.ts";
 import {
   affectedTestsMessage,
   availableTestsMessage,
@@ -165,6 +167,7 @@ type MacroStageId =
   | "sniff"
   | "summary"
   | "inlines"
+  | "fix"
   | "cleanup";
 
 type SubStageId =
@@ -242,6 +245,26 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
     retryable: true,
     gate: inlinesGate,
     run: inlinesStage,
+  },
+  {
+    id: "fix",
+    statusStage: null,
+    // BOOP-408: gated on the `auto_fix` feature flag; flag off the
+    // stage logs one skip line and the pipeline is byte-identical to
+    // pre-wave runs. No status emoji — the STATUS contract between
+    // receiver and runner stays untouched in v1.
+    description:
+      "Auto-fix pass (auto_fix flag): select the mechanical findings, run the fixer agent loop against the working tree inside the BOOP_AUTOFIX_* budget slice, then commit + push the bounded diff as the bot and post the fix summary. Skipped entirely when the flag is off; silence (no fixable findings, no diff) is a correct outcome.",
+    input: "ctx.featureFlags, ctx.autofix*, state.findings, /work/repo",
+    output:
+      "a pushed fix commit + one fix-summary comment (or a skip comment / nothing, per BOOP-412's skip table)",
+    idempotent: false,
+    // Fail-soft by contract (BOOP-411): any throw inside the loop
+    // becomes an errlog + a structured report, never a run failure.
+    // No retry — the iteration cap is the retry.
+    retryable: false,
+    gate: fixGate,
+    run: fixStage,
   },
   {
     id: "cleanup",
@@ -887,6 +910,33 @@ async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateRe
   return { ok: true };
 }
 
+// --- fix macro-stage (BOOP-408/411) -------------------------------------
+
+// fixGate is trivially true on purpose. "Skip" is a normal outcome
+// for this stage, not a failure: flag off and an empty selection are
+// both silent no-ops, and routing either through a gate failure
+// would post "failed" on a healthy review — the same reasoning the
+// ste-lint-polisher gate documents. The run() body owns every
+// short-circuit.
+async function fixGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function fixStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_AUTO_FIX)) {
+    deps.log("fix", "auto_fix flag off; stage skipped");
+    return;
+  }
+  deps.log("fix", "auto_fix enabled; running fix stage", {
+    findings: (state.findings ?? []).length,
+  });
+  // BOOP-315: the loop's SDK calls append to streams/<runId>/autofix/
+  // (production leaves streamsDir unset → the sinks disable
+  // themselves).
+  const runAutoFixFn = overrides.runAutoFix ?? runAutoFixStage;
+  await runAutoFixFn(ctx, withStreamSink(deps, "autofix"), state);
+}
+
 // --- macro-stage functions ----------------------------------------------
 
 async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
@@ -976,6 +1026,19 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
     execFile: deps.execFile,
     stat: deps.fs.stat ?? fsStat,
     repoDir: deps.paths.repoDir,
+    log: deps.log,
+    errlog: deps.errlog,
+  });
+  // BOOP-407: prepare + prune the per-language toolchain caches the
+  // image pins under /work/.boop-cache/. The toolchains are on PATH
+  // for run_command; without this pass the first `go test` /
+  // `cargo test` can hit a cache dir that does not exist yet (cargo
+  // refuses a missing home), and an over-full PVC is a dead review
+  // — the cap is the part that keeps a Solo PVC alive. Cheap by
+  // design: a stat walk, not a scan. Fails soft per dir.
+  await prepareToolchainCaches({
+    fs: deps.fs as unknown as CacheFs,
+    env: deps.env,
     log: deps.log,
     errlog: deps.errlog,
   });

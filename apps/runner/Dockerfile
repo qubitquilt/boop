@@ -5,7 +5,7 @@
 # (`docker/dockerfile` is itself a Docker Hub image, and BuildKit
 # fetches it before it reads anything else in this file) and the
 # codegraph stage (BOOP-357 added it bare and quietly reintroduced
-# the failure mode; BOOP-398 restored the mirror). The acceptance
+# the failure mode; BOOP-409 restored the mirror). The acceptance
 # grep BOOP-339 landed with the ticket:
 #
 #   grep -rnE '^FROM (golang|node|ubuntu|debian|postgres):|^# syntax=docker/' \
@@ -105,7 +105,7 @@ ARG BUN_VERSION=1.3.14
 # variant) — no compile step needed. Go / Java / Rust use the
 # official prebuilts. Ruby ships nothing: no maintained arm64
 # prebuilt exists and the runtime image cannot compile source, so
-# BOOP-401 dropped the dead source tarball; BOOP-301 wires a
+# BOOP-412 dropped the dead source tarball; BOOP-301 wires a
 # prebuilt and lands under /opt/toolchains/ruby.
 ARG PYTHON_VERSION=3.12.14
 ARG PYTHON_DATE=20260825
@@ -157,7 +157,7 @@ RUN set -eux; \
 # node, lib/ as siblings) because the launcher resolves its own
 # directory at runtime — see the header comment above for why it
 # must not be flattened.
-# BOOP-398: mirror.gcr.io, like every other stage — see the header.
+# BOOP-409: mirror.gcr.io, like every other stage — see the header.
 FROM mirror.gcr.io/library/ubuntu:24.04 AS codegraph
 ARG TARGETARCH
 ARG CODEGRAPH_VERSION
@@ -336,7 +336,7 @@ RUN set -eux; \
     /opt/toolchains/go/bin/go version; \
     rm -f /tmp/go.tar.gz
 
-# Ruby has no stage here on purpose (BOOP-401): the source tarball
+# Ruby has no stage here on purpose (BOOP-412): the source tarball
 # this block used to download cannot compile — the runtime image
 # ships no gcc / make / -dev packages — so it was 20 MB of download
 # and 60 MB of image advertising a `ruby` that did not exist.
@@ -525,18 +525,26 @@ ENV HOME=/home/runner \
     # at that root. JVM-based tooling (Maven, Gradle) reads
     # JAVA_HOME to discover the JDK.
     JAVA_HOME=/opt/toolchains/jdk \
-    # GOROOT is implicit (Go reads its binary location from
-    # argv[0]) but GOCACHE / GOPATH give the Go toolchain a
-    # tenant-PVC-survivable cache dir when BOOP-214 mounts
-    # /work over /opt/toolchains/go/cache.
-    GOPATH=/opt/toolchains/go/cache \
-    GOCACHE=/opt/toolchains/go/cache/build \
-    # BOOP-203: CARGO_HOME points at /opt/toolchains/rust/cache
-    # so the Rust crate cache survives across Jobs when the
-    # tenant PVC mounts on top. Pre-built Rust binaries are at
-    # /opt/toolchains/rust (CARGO_HOME is the *crate* cache,
+    # BOOP-407: the per-language cache homes live under the tenant
+    # PVC's cache root, not in the toolchain trees. The container
+    # runs ReadOnlyRootFilesystem: true and the PVC mounts only at
+    # /work, so the original BOOP-203 locations
+    # (/opt/toolchains/*/cache) were unwritable at runtime — the
+    # first `go test` died initializing its build cache, and the
+    # gap was never exercised because BOOP-203's acceptance ran
+    # only --version smoke checks (which write nothing). The
+    # runner's cache-prep pass (lib/cache-prep.ts) mkdirs and
+    # prunes each dir per Job, capped by BOOP_CACHE_CAP_MB. The
+    # legacy single-tenant path mounts a writable EmptyDir at
+    # /work, so the same values work there (per-Job caches).
+    # Pre-built toolchain binaries stay at /opt/toolchains/<lang>
+    # — only the *caches* moved (CARGO_HOME is the crate cache,
     # not the toolchain binary dir).
-    CARGO_HOME=/opt/toolchains/rust/cache \
+    GOPATH=/work/.boop-cache/go/path \
+    GOCACHE=/work/.boop-cache/go/build \
+    CARGO_HOME=/work/.boop-cache/cargo \
+    PIP_CACHE_HOME=/work/.boop-cache/pip \
+    npm_config_cache=/work/.boop-cache/npm \
     # QUB-85: rtk is on the read path. Telemetry is killed at
     # both layers (config.toml + env) so a future config edit
     # cannot accidentally re-enable the daily ping. Tee lands

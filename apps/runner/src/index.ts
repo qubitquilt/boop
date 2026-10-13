@@ -45,7 +45,12 @@ import {
   makeCustomExpert,
   parseCustomSkillsDoc,
 } from "./lib/experts.ts";
-import { STE_POLISHER_TIMEOUT_MS } from "./lib/config.ts";
+import {
+  AUTOFIX_POSTING_HEADROOM_MS,
+  STE_POLISHER_TIMEOUT_MS,
+  autoFixWorstCaseMs,
+} from "./lib/config.ts";
+import { FLAG_AUTO_FIX, isEnabled } from "./lib/flags.ts";
 import { runInitMode } from "./lib/init_mode.ts";
 import {
   postStatus,
@@ -462,6 +467,31 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
       perIterationTimeoutMs: STE_POLISHER_TIMEOUT_MS,
       worstCaseLoopMs: worstCaseMs,
       worstCaseLoopMin: Math.ceil(worstCaseMs / 60000),
+    });
+  }
+
+  // BOOP-408: surface the auto-fix slice's worst-case arithmetic at
+  // boot — review ceiling + fixer slice + posting headroom must fit
+  // the tenant's runner_resources.active_deadline_seconds. Advisory
+  // only: the deadline itself is tenant-tuned in the settings UI,
+  // and a longer fixer slice holds the repo Lease longer
+  // (docs/operations.md, "Auto-fix lease queueing"). Logged only
+  // when the flag is on, mirroring the polisher block above; the
+  // arithmetic itself is autoFixWorstCaseMs (tested in config.test.ts).
+  if (isEnabled(ctx.featureFlags ?? {}, FLAG_AUTO_FIX)) {
+    const worstCaseMs = autoFixWorstCaseMs(
+      ctx.autofixDeadlineMs,
+      ctx.runnerCallTimeoutMs,
+    );
+    log.log("runner-budget", "auto-fix slice ceiling", {
+      reviewCeilingMs: ctx.runnerCallTimeoutMs,
+      autofixDeadlineMs: ctx.autofixDeadlineMs,
+      postingHeadroomMs: AUTOFIX_POSTING_HEADROOM_MS,
+      worstCaseTotalMs: worstCaseMs,
+      worstCaseTotalMin: Math.ceil(worstCaseMs / 60000),
+      autofixMaxIterations: ctx.autofixMaxIterations,
+      autofixMaxFiles: ctx.autofixMaxFiles,
+      autofixMaxLines: ctx.autofixMaxLines,
     });
   }
 

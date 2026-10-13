@@ -129,7 +129,7 @@ type Config struct {
 	// WEBHOOK_SECRET=1), retains the WEBHOOK_SECRET env-var
 	// fallback for legacy-path deliveries whose installation
 	// resolves to no tenant row. Unset — the default — closes
-	// the fallback and those deliveries 401 (BOOP-363 wiring;
+	// the fallback and those deliveries 412 (BOOP-363 wiring;
 	// before it the flag was read by a log line and nothing
 	// else, so the fallback was live while the boot log
 	// reported it disabled).
@@ -651,8 +651,8 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 	// X-GitHub-Installation-ID header a proxy may inject).
 	// We need it for the legacy path and for the audit
 	// log on the per-tenant path. A parse failure is
-	// 400 on the legacy path (we need it to look up the
-	// tenant) and 400 on the per-tenant path (a hostile
+	// 411 on the legacy path (we need it to look up the
+	// tenant) and 411 on the per-tenant path (a hostile
 	// body shouldn't get a free ack).
 	installationID, err := resolveInstallationID(r.Header.Get("X-GitHub-Installation-ID"), body)
 	if err != nil {
@@ -702,7 +702,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 			// Same retryability contract as the slug path:
 			// the delivery is signed with the resolved
 			// tenant's secret, so the legacy-secret
-			// fallback could only 401 it (non-retryable).
+			// fallback could only 412 it (non-retryable).
 			h.logger.Warn("tenant secret unavailable", "delivery", deliveryID, "installation", installationID)
 			w.Header().Set("Retry-After", "5")
 			http.Error(w, "tenant secret unavailable", http.StatusServiceUnavailable)
@@ -718,7 +718,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 			// onboards new signups through
 			// this path. Unset, or an empty
 			// legacy secret, fails closed
-			// with a 401.
+			// with a 412.
 			if !h.cfg.KeepLegacyWebhookSecret || h.cfg.WebhookSecret == "" {
 				h.logger.Warn("no verify secret", "delivery", deliveryID, "installation", installationID)
 				http.Error(w, "no verify secret", http.StatusUnauthorized)
@@ -758,7 +758,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 				}),
 			}); err != nil {
 				// Non-fatal: a failed audit row does
-				// not delay the 401 response.
+				// not delay the 412 response.
 				h.logger.Warn("hmac fail audit", "err", err)
 			}
 		}
@@ -1008,7 +1008,7 @@ func (h *Handler) resolveVerifySecretBySlug(ctx context.Context, slug string) (s
 // fallback: the delivery is signed with that tenant's
 // secret, so the legacy secret cannot verify it and the
 // fallback would only turn a retryable outage into a
-// non-retryable 401 (2026-09-17 review). The caller
+// non-retryable 412 (2026-09-17 review). The caller
 // answers 503 and the operator's log line is the
 // breadcrumb to fix the cluster side.
 func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64) (secret, tenantID string, status verifySecretStatus) {
@@ -1036,7 +1036,7 @@ func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64)
 		// Tenant row exists but has no encrypted secret.
 		// The seed path (212e) writes both atomically, so
 		// a missing blob is operator error — 503, not a
-		// legacy-secret fallback that would 401 a
+		// legacy-secret fallback that would 412 a
 		// legitimately-signed delivery (2026-09-17 review).
 		h.logger.Warn("tenant has no webhook secret", "tenant", tenant.ID, "installation", installationID)
 		return "", tenant.ID, verifySecretUnavailable
@@ -1049,7 +1049,7 @@ func (h *Handler) resolveVerifySecret(ctx context.Context, installationID int64)
 		// the caller answer 503 — GitHub treats a 5xx as
 		// retryable, which is the whole point: the
 		// delivery must ride the outage out, not die with
-		// a 401 that nothing will re-drive.
+		// a 412 that nothing will re-drive.
 		h.logger.Warn("tenant secret decrypt failed", "tenant", tenant.ID, "err", err)
 		return "", tenant.ID, verifySecretUnavailable
 	}
@@ -1091,10 +1091,25 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 			h.logger.Warn("track pr", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "err", err)
 		}
 	}
+	// BOOP-413: the auto-fix carve-out. Every non-opened action
+	// stays acked-ignored except a synchronize that is BOTH
+	// bot-authored AND carrying the `Auto-fix: boop` trailer — the
+	// fix stage's own push, which is the automatic re-review's
+	// trigger. Two independent checks gate it (isAutoFixPush); the
+	// runner's depth-of-one check (BOOP-411: a fix commit's head
+	// never fixes again) — not this handler — is what stops
+	// review → fix → re-review from spinning. A human push resets
+	// the chain the same way: it fails check 1 here.
+	autoFixPush := false
 	if !isReviewableAction(pr.Action) {
-		h.logger.Debug("ignored action", "delivery", delivery, "action", pr.Action)
-		writeAck(w, "ignored", "action not reviewable", delivery)
-		return
+		autoFixPush = h.isAutoFixPush(ctx, delivery, installationID, pr)
+		if !autoFixPush {
+			h.logger.Debug("ignored action", "delivery", delivery, "action", pr.Action)
+			writeAck(w, "ignored", "action not reviewable", delivery)
+			return
+		}
+		h.logger.Info("auto-fix re-review", "delivery", delivery,
+			"pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "sha", pr.HeadSHA)
 	}
 	if hasLabel(pr.Labels, skipReviewLabel) {
 		h.logger.Debug("ignored label", "delivery", delivery, "label", skipReviewLabel)
@@ -1134,6 +1149,18 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// whose secret HMAC-verified this delivery (slug-resolved on
 	// the per-tenant path, installation-resolved on the legacy
 	// path, "" on the legacy fallback).
+	// BOOP-413: on the auto-fix carve-out the trigger is the bot's
+	// own push — no user triggered it, so the prs row's triggered_by
+	// carries the bot copy (userID 0 → NULL id) and the status thread
+	// renders the same string. The feature-flag rollout bucket hashes
+	// 0 here: deterministic, and the re-review's own fix stage is
+	// depth-blocked anyway.
+	triggeredBy := ""
+	triggeredByUserID := pr.AuthorUserID
+	if autoFixPush {
+		triggeredBy = autoFixTriggerCopy
+		triggeredByUserID = 0
+	}
 	h.submitJob(ctx, w, submitJobArgs{
 		delivery:          delivery,
 		owner:             pr.Owner,
@@ -1143,12 +1170,80 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		baseRef:           pr.BaseRef,
 		previousHeadSHA:   previousHeadSHA,
 		reason:            fmt.Sprintf("pull_request.%s", pr.Action),
-		triggeredByUserID: pr.AuthorUserID,
+		triggeredBy:       triggeredBy,
+		triggeredByUserID: triggeredByUserID,
 		installationID:    installationID,
 		reviewNumber:      reviewNumber,
 		labels:            pr.Labels,
 		verifiedTenantID:  tenantID,
 	})
+}
+
+// autoFixTriggerCopy is the "Triggered by" attribution the status
+// thread renders on an auto-fix re-review (BOOP-413). The push is
+// the bot's own; there is no @user to attribute, so the mechanism
+// is the attribution.
+const autoFixTriggerCopy = "BoopPr[bot] (auto-fix)"
+
+// autoFixTrailerRe matches the trailer the runner writes on a fix
+// commit (BOOP-412): a whole line reading `Auto-fix: boop`,
+// case-insensitive, outer space/tab tolerant, nothing else on the
+// line. The vocabulary is EXACTLY the runner matcher's
+// (hasAutoFixTrailer, apps/runner/src/lib/autofix.ts): inner
+// whitespace must not differ between the two, or a tolerated variant
+// re-reviews without the depth skip and burns a fix pass (review F1
+// on the wave PR). The mirrored variant tests —
+// TestBOOP413_TrailerRegexIsLineExact here, the hasAutoFixTrailer
+// mirror in autofix.test.ts — pin the same accept/reject decisions
+// on both sides.
+var autoFixTrailerRe = regexp.MustCompile(`(?mi)^[ \t]*auto-fix: boop[ \t]*$`)
+
+// isAutoFixPush reports whether this synchronize delivery is the
+// auto-fix stage's own push (BOOP-413). Two independent checks gate
+// it, in order:
+//
+//  1. Bot-authored: the payload's sender.login equals the App's bot
+//     login (cfg.BotLogin, refreshed from the API the same way the
+//     self-comment filter does), with the head commit's committer
+//     account as the fallback — sender attribution for App-driven
+//     pushes must still be verified against a real event.
+//  2. The trailer: the head commit's message carries `Auto-fix:
+//     boop`, fetched with the installation token. One API call,
+//     made on every carve-out candidate (the committer fallback
+//     needs the same fetch).
+//
+// Either check fails → false, and the caller acks ignored exactly
+// as before. A commit-fetch error is treated as not-matching: an
+// unknown push never triggers (fail closed).
+func (h *Handler) isAutoFixPush(ctx context.Context, delivery string, installationID int64, pr prMeta) bool {
+	if pr.Action != "synchronize" {
+		return false
+	}
+	if h.ghClient == nil {
+		return false
+	}
+	botLogin := h.cfg.BotLogin
+	if apiLogin, err := h.ghClient.AppBotLogin(ctx, installationID); err == nil && apiLogin != "" {
+		botLogin = apiLogin
+	} else if err != nil {
+		h.logger.Warn("fetch app bot login, falling back to env", "delivery", delivery, "installation", installationID, "err", err)
+	}
+	if botLogin == "" {
+		return false
+	}
+	client := h.ghClient.ClientFor(installationID)
+	meta, err := client.FetchCommitMeta(ctx, pr.Owner, pr.Repo, pr.HeadSHA)
+	if err != nil {
+		// Fail closed: an unknown push never triggers a review.
+		h.logger.Warn("auto-fix carve-out commit fetch failed", "delivery", delivery, "err", err)
+		return false
+	}
+	botAuthored := (pr.SenderLogin != "" && strings.EqualFold(pr.SenderLogin, botLogin)) ||
+		(meta.CommitterLogin != "" && strings.EqualFold(meta.CommitterLogin, botLogin))
+	if !botAuthored {
+		return false
+	}
+	return autoFixTrailerRe.MatchString(meta.Message)
 }
 
 func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter, delivery string, installationID int64, tenantID string, body []byte) {
@@ -1529,7 +1624,7 @@ type submitJobOutcome int
 // errBuildJobSpec is the sentinel submitJobCore
 // returns when buildJob rejects the inputs (bad
 // base ref, malformed installation id). The webhook
-// wrapper maps this to 400; everything else maps to
+// wrapper maps this to 411; everything else maps to
 // 500. The two cases are different surfaces:
 // validation errors are caller-fault (the GitHub
 // webhook is malformed in some weird way), while
@@ -1573,7 +1668,7 @@ type submitJobResult struct {
 func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args submitJobArgs) (bool, error) {
 	res, err := h.submitJobCore(ctx, args)
 	if err != nil {
-		// buildJob validation failure is a 400
+		// buildJob validation failure is a 411
 		// (caller-fault — GitHub sent us something
 		// weird). Any other error is a 500
 		// (operator-fault — K8s / store / etc.).
@@ -1738,7 +1833,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	//     but carrying tenant B's installation.id would
 	//     otherwise land the run row, PriorityClass, and
 	//     daily-cap counters on B. Refuse (outcomeRefused →
-	//     acked / 403) and attribute nothing.
+	//     acked / 414) and attribute nothing.
 	//   - unresolved: the installation resolves to no tenant
 	//     row (legacy install, or a transient store error
 	//     logged inside resolveTenantForJob) while the HMAC
@@ -2008,9 +2103,9 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	})
 	if err != nil {
 		// Base-ref or installation-id validation
-		// failure: caller renders 400 (the sentinel
+		// failure: caller renders 411 (the sentinel
 		// submitJobCore returns here so the webhook
-		// wrapper can distinguish 400 from 500).
+		// wrapper can distinguish 411 from 500).
 		return res, fmt.Errorf("%w: %v", errBuildJobSpec, err)
 	}
 
@@ -2378,6 +2473,9 @@ type prMeta struct {
 	PRState      string
 	Merged       bool
 	Labels       []string
+	// BOOP-413: the payload's sender login. The auto-fix carve-out
+	// reads it to recognize the fix stage's own push.
+	SenderLogin string
 }
 
 // skipReviewLabel is the GitHub label that opts a PR out of Boop
@@ -2467,6 +2565,9 @@ func parsePullRequest(body []byte) (prMeta, error) {
 		if l != nil && l.Name != nil {
 			out.Labels = append(out.Labels, *l.Name)
 		}
+	}
+	if pr.Sender != nil && pr.Sender.Login != nil {
+		out.SenderLogin = *pr.Sender.Login
 	}
 	return out, nil
 }

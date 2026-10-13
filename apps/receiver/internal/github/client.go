@@ -76,23 +76,23 @@ type PullRequest struct {
 	State   string // "open" | "closed" from the REST payload
 	Merged  bool
 
-	AuthorLogin       string
-	AuthorUserID      int64
-	AuthorAssociation string // "OWNER" | "MEMBER" | "CONTRIBUTOR" | "NONE" | ...
-	Body              string
-	Draft             bool
-	Mergeable         *bool  // tri-state: nil when GitHub has not computed it yet
-	MergeableState    string // "clean" | "dirty" | "unknown" | ...
-	Additions         int
-	Deletions         int
-	ChangedFiles      int
-	Commits           int
-	ReviewComments    int
-	Labels            []string
+	AuthorLogin        string
+	AuthorUserID       int64
+	AuthorAssociation  string // "OWNER" | "MEMBER" | "CONTRIBUTOR" | "NONE" | ...
+	Body               string
+	Draft              bool
+	Mergeable          *bool  // tri-state: nil when GitHub has not computed it yet
+	MergeableState     string // "clean" | "dirty" | "unknown" | ...
+	Additions          int
+	Deletions          int
+	ChangedFiles       int
+	Commits            int
+	ReviewComments     int
+	Labels             []string
 	RequestedReviewers []string
-	MergedAt          *time.Time
-	ClosedAt          *time.Time
-	UpdatedAt         *time.Time
+	MergedAt           *time.Time
+	ClosedAt           *time.Time
+	UpdatedAt          *time.Time
 }
 
 // FetchPullRequest retrieves the PR's current head SHA and base ref.
@@ -150,6 +150,39 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 		out.UpdatedAt = &t
 	}
 	return out, nil
+}
+
+// CommitMeta is the slice of a commit the auto-fix carve-out needs
+// (BOOP-413): the commit message (the `Auto-fix: boop` trailer is
+// the re-review trigger) and the GitHub account the commit is
+// attributed to (the bot-authorship fallback check — a push made
+// with an installation token is attributed to the App's bot user).
+type CommitMeta struct {
+	Message        string
+	CommitterLogin string
+	CommitterEmail string
+	CommitterName  string
+}
+
+// FetchCommitMeta retrieves one commit by SHA. One call serves both
+// the carve-out's trailer match and its committer fallback.
+func (c *Client) FetchCommitMeta(ctx context.Context, owner, repo, sha string) (*CommitMeta, error) {
+	ctx, cancel := context.WithTimeout(ctx, githubCallTimeout)
+	defer cancel()
+	client, err := c.installationClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	commit, _, err := client.Repositories.GetCommit(ctx, owner, repo, sha, nil)
+	if err != nil {
+		return nil, fmt.Errorf("get commit: %w", err)
+	}
+	return &CommitMeta{
+		Message:        commit.GetCommit().GetMessage(),
+		CommitterLogin: commit.GetCommitter().GetLogin(),
+		CommitterEmail: commit.GetCommit().GetCommitter().GetEmail(),
+		CommitterName:  commit.GetCommit().GetCommitter().GetName(),
+	}, nil
 }
 
 // GitHubUser is the slice of a GitHub user profile the

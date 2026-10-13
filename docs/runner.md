@@ -150,6 +150,9 @@ apps/runner/
 │       ├── security.ts             # assertSafeRef, assertSafeSha, readSecretFile, shortSha
 │       ├── slots.ts                # OctokitSlot / StatusCommentSlot late-bound seams
 │       ├── git.ts                  # writeNetrc, writeGitconfig, cloneRepo (incl. BOOP-215 tenant-PVC checkout)
+│       ├── cache-prep.ts           # BOOP-407 mkdir + oldest-first prune of the per-language toolchain caches
+│       ├── autofix_select.ts       # BOOP-409 pure fix selection (tier + path denylist + dedupe) + diff bounds
+│       ├── autofix.ts              # BOOP-411 the fixer agent loop (select → caches → edit/verify → bounds)
 │       ├── lfs.ts                  # BOOP-201 diff-scoped LFS pull (guarded path allowlist)
 │       ├── setup.ts                # BOOP-202 .boop/setup.yaml manifest load + run, <available-tests> renderer
 │       ├── init_mode.ts            # BOOP-214 tenant-repo onboarding init Job (clone + LFS into the PVC)
@@ -290,6 +293,10 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_STE_LINT_ENABLED` | Job template | `1` (default) to run the STE polisher loop; `0` to bypass the LLM-driven rewrite (the mechanical pass still records drift telemetry). |
 | `BOOP_STE_MAX_DRIFT` | Job template | Maximum drift count the STE polisher accepts. `0` (default) is strict; relax it for noisy models without code change. |
 | `BOOP_STE_MAX_ITERATIONS` | Job template | Hard cap on the adaptive polisher loop. `5` by default; the loop also stops early on no-improvement plateau (two consecutive iterations without progress) so a high cap is safe. |
+| `BOOP_AUTOFIX_DEADLINE_MS` | Job template | BOOP-408: wall-clock ceiling for the whole auto-fix stage (default `1200000` = 20 min). Advisory against the tenant's `runner_resources.active_deadline_seconds` — a longer slice holds the repo Lease longer (see [operations.md](./operations.md#auto-fix-lease-queueing)). |
+| `BOOP_AUTOFIX_MAX_ITERATIONS` | Job template | BOOP-408: cap on the fixer's edit → run tests → read failures cycles (default `4`). |
+| `BOOP_AUTOFIX_MAX_FILES` | Job template | BOOP-409: max files the fix diff may touch (default `10`). Over bounds → skip comment, no commit. |
+| `BOOP_AUTOFIX_MAX_LINES` | Job template | BOOP-409: max changed lines the fix diff may contain (default `200`). Over bounds → skip comment, no commit. |
 | `BOOP_RUNNER_CALL_TIMEOUT_MS` | Job template | Per-call SDK wall-clock ceiling (default `1500000` = 25 min; `RUNNER_CALL_TIMEOUT_MS`). |
 | `BOOP_EXPERT_TIMEOUT_MS` | Job template | Per-expert call timeout (default 15 min). |
 | `BOOP_WALKTHROUGH_TIMEOUT_MS` | Job template | Walkthrough timeout when tools are enabled (default 10 min; the no-tools single-shot stays 60s). |
@@ -297,6 +304,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_MAX_OUTPUT_TOKENS` | Job template | Per-call output-token cap (default 100k). |
 | `BOOP_TOOLS_ENABLED` | Job template | `0` disables the agent tool set fleet-wide (narrator gets the no-tools prompt variant). Unset/other = tools on. |
 | `BOOP_TENANT_REPO` / `BOOP_REPO_MOUNT_PATH` | Job template | BOOP-215: when both are set, `cloneRepo` takes the tenant-PVC path (scoped fetch + checkout into the per-tenant PVC, `acme/alpha/boop`-style subpath). |
+| `BOOP_CACHE_CAP_MB` | Image env + Job override | BOOP-407: per-directory cap for the toolchain caches under `/work/.boop-cache/` (default `256`). The fetch stage's cache-prep pass prunes oldest-first to it; `0` disables pruning. |
 | `BOOP_STREAMS_DIR` | Local run | BOOP-315 stream-sink root. Unset in production K8s — sinks disable themselves. |
 | `BOOP_REVIEW_ID` | Local run | Run id for stream dirs + dedup markers; a fresh UUID otherwise. |
 | `BOOP_PR_META_DIR` | Local run | Per-PR meta dir (grounding narrative + runs index). Unset in production → `pr-narrative` reads the PR's latest `pr_summaries` row instead (BOOP-375). |
@@ -315,10 +323,12 @@ sets all of them; if a value is missing the Job fails to start.
 
 ## Lifecycle (`main`)
 
-`run()` walks six macro stages (`STAGES` in `lib/workflow.ts`):
-`handshake → fetch → sniff → summary → inlines → cleanup`. The
+`run()` walks seven macro stages (`STAGES` in `lib/workflow.ts`):
+`handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
 `sniff` stage walks the 11-sub-stage review sub-workflow listed
-under [Review pipeline](#review-pipeline-sub-workflow).
+under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
+stage is the auto-fix pass (BOOP-408): gated on the `auto_fix`
+feature flag, skipped with one log line when the flag is off.
 
 ```
 1.  Parse env, validate required vars; mint the run id
@@ -337,8 +347,10 @@ under [Review pipeline](#review-pipeline-sub-workflow).
 5.  summary — post the summary comment (confidence badge,
     boop-head-sha / boop-review-id dedup markers, artifacts block)
 6.  inlines — post line-pinned review comments (boop-inline dedup)
-7.  cleanup — resolve/minimize prior Boop artifacts (re-reviews)
-8.  PATCH status → "🦴 bone delivered"               ← status: done
+7.  fix — auto_fix flag only: fixer loop + one commit + fix summary
+    (BOOP-408/411/412); silence when nothing is fixable
+8.  cleanup — resolve/minimize prior Boop artifacts (re-reviews)
+9.  PATCH status → "🦴 bone delivered"               ← status: done
 ```
 
 Two side channels run alongside the stage walk: every stage
@@ -442,6 +454,32 @@ Prompt-injection containment: `read_file` denies paths matching the
 setup manifest (`tools.ts` denylist), so a hostile PR cannot read the
 runner's own manifest back to the model.
 
+### Toolchain caches (BOOP-407)
+
+The image puts Go, Python, Java and Rust on `PATH` for `run_command`,
+and pins every per-language cache home under the tenant PVC's cache
+root `/work/.boop-cache/` (`GOCACHE`, `GOPATH`, `CARGO_HOME`,
+`PIP_CACHE_HOME`, `npm_config_cache` in the Dockerfile ENV block).
+The container runs `ReadOnlyRootFilesystem: true` and the PVC mounts
+only at `/work`, so the original `/opt/toolchains/*/cache` locations
+were unwritable at runtime — the first `go test` died initializing
+its build cache. Two halves to the repair:
+
+- The `fetch` stage calls `prepareToolchainCaches`
+  (`lib/cache-prep.ts`) after the clone: `mkdir` each cache dir the
+  env names, then prune each dir oldest-first to `BOOP_CACHE_CAP_MB`
+  (default 256 MB per dir). Fails soft per dir — a cache problem
+  logs and never fails the review.
+- `run_command` passes the cache vars (plus `JAVA_HOME`) through to
+  its child shell. The child env is a replacement, not a merge;
+  without the passthrough the toolchains fall back to
+  `$HOME/.cache/...` on the read-only rootfs again.
+
+Known limits, documented not fixed: no compiler in the image
+(`node-gyp`, C extensions fail), no Ruby binary (BOOP-301), and
+Maven/Gradle wrapper downloads are network (denied by the
+`run_command` denylist).
+
 ## OpenRouter agent invocation
 
 The runner calls `@openrouter/agent` in-process via `client.callModel`.
@@ -454,7 +492,12 @@ runner three things the pre-swap `chatSend` path lacked:
    produces a text response or the step budget runs out. The
    walkthrough is tool-enabled too when `BOOP_TOOLS_ENABLED≠0`
    (10-min timeout; a 60s no-tools single-shot otherwise); the
-   experts and narrator get the tool set.
+   experts and narrator get the tool set. The auto-fix stage's
+   fixer agent (BOOP-410) gets a narrower `run_command`: its git
+   surface is an allowlist of read-only subcommands (status, diff,
+   log, show, rev-parse, ls-files, blame, grep) and every mutating
+   `git <verb>` is refused — the runner itself performs the commit
+   and push, in one place.
 2. **Bounded step count.** `callModel({ ..., stopWhen: [
    stepCountIs(stepCap), maxCost(0.5), maxTokensUsed(400_000)] })`
    keeps a runaway agent from eating the 25-min wall-clock budget
@@ -501,7 +544,7 @@ END ===` block or the step budget runs out.
 
 ### OpenRouter hardening (BOOP-306→316)
 
-- **BOOP-307 SDK-native retries.** `retryCodes: ["402","429","5XX"]`,
+- **BOOP-307 SDK-native retries.** `retryCodes: ["413","429","5XX"]`,
   Retry-After honoured, backoff 500ms→60s (exp 1.5, jitter), bounded
   by a 6-min window (`BOOP_OPENROUTER_RETRY_WINDOW_MS`; `0` disables).
 - **BOOP-308 abort semantics.** `AbortSignal.timeout` + `strictFinalResponse: true`;
@@ -586,7 +629,7 @@ no request is issued and the stage behaves exactly as it did.
 - **No new secret, no manifest change.** Same account and key as the
   chat path; `openrouter.ai` is already in the runner's egress
   allowlist (`apps/k8s/base/network-policy.yaml`).
-- **Retry** on `402`, `429`, `5xx`, `524`, `529` — the same code list
+- **Retry** on `413`, `429`, `5xx`, `524`, `529` — the same code list
   as the chat path — bounded by one wall-clock budget. A malformed
   body is never retried: the provider answered, so a second identical
   call would answer identically.
@@ -897,6 +940,96 @@ Status stages and emojis (must match the receiver's vocabulary):
 | `done` | 🦴 | `🦴 bone delivered` | "Boop brought you a bone. See the comment below." |
 | `failed` | ❌ | `❌ lost the bone` | "Boop lost the bone. Check the Job logs for details." (with a `<details>` block carrying the error tail) |
 
+## Auto-fix (the `fix` macro stage, BOOP-408→412)
+
+Gated on the `auto_fix` feature flag; flag off, the stage logs one
+skip line and the pipeline is byte-identical to pre-wave runs. The
+stage sits after `inlines` (the review has shipped, so nothing the
+fixer does can cost it) and before `cleanup`. No status emoji in v1.
+
+The loop (`lib/autofix.ts`, fail-forward — a throw anywhere is an
+errlog plus the best report so far; the run's exit state is never
+touched):
+
+1. **Depth-of-one.** The runner reads the head commit's message
+   (`git log -1 --format=%B`); when it carries the `Auto-fix: boop`
+   trailer the pass skips. A re-review of a fix commit can post
+   findings but never commit again; any human push resets the chain.
+   A failed probe also skips (fail-safe against a spin).
+2. **Selection** (`lib/autofix_select.ts`, BOOP-409): Optional tier
+   in; Follow-up and Info never; Blocking left to the agent's
+   mechanical gate; the write-side path denylist refuses CI
+   workflows, vendored dirs, lockfiles, `.env*`, and secret-shaped
+   paths with a rule-naming reason; findings dedupe by (path, line).
+   Empty selection → silence (the review already spoke).
+3. **Cache prep** (`lib/cache-prep.ts`, BOOP-407): the suite run is
+   the first heavy consumer of the toolchain caches.
+4. **The loop** — ≤ `BOOP_AUTOFIX_MAX_ITERATIONS` iterations inside
+   `BOOP_AUTOFIX_DEADLINE_MS`. Each iteration is one tool-using
+   agent call (`agents/auto-fixer.md` as the system prompt, tools:
+   `edit_file` + `read_file` + `git_diff` + `run_command` under the
+   fixer surface). The runner then performs the authoritative suite
+   re-run itself through the same guarded shell
+   (`runGuardedShellCommand`) — the agent's own run_command output
+   is context, the runner's re-run is the gate. Failures are capped
+   (`AUTOFIX_FAILURE_CAP_CHARS`, 8k) and fed back into the next
+   call. Green suite → converge.
+5. **Bounds** (`enforceDiffBounds`) over `git diff --numstat` —
+   over-bounds is a structured violation the fix summary quotes
+   verbatim (BOOP-412).
+
+The report lands on `state.autofixReport`:
+`{ ran, skipReason?, fixed[], skipped[], iterations, testFailed,
+verified, testCommand, bounds, commitSha?, pushed?, headRef?,
+skip? }`. `verified` (suite green on the final tree) is the gate
+for shipping. Telemetry rides the existing lens POST as
+`lens: "autofix"` (tokens, cost, steps) so the dogfood can price
+the feature per PR.
+
+The fixer's git surface is read-only (BOOP-410): `git status`,
+`diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, `grep`
+pass; every mutating `git <verb>` is refused with
+`run_command: git <verb> is not available to the fixer; the runner
+performs git writes`. The commit + push happen in the runner,
+outside the tool (`lib/autofix_ship.ts`, BOOP-412).
+
+### Shipping the fix (BOOP-412)
+
+The ship step (`lib/autofix_ship.ts`) runs only after the loop
+produced a verified, in-bounds tree, and every one of its exits
+leaves a clean working tree (`git reset --hard` [+ `HEAD~1` when a
+local commit exists] + `git clean -fd`) — on a tenant PVC the tree
+survives into the next review's checkout, and a dirty tree turns
+the next `git checkout -B boop-review` into a conflict.
+
+- **Commit.** `git add -A` → staged numstat re-checked against the
+  bounds → one commit as `BoopPr[bot]
+  <BoopPr[bot]@users.noreply.github.com>` (via `-c` flags — no
+  config written; HOME is read-only anyway). Subject:
+  `fix: apply Boop review fixes (O1, O2)`. Body: one line per
+  finding. Trailers: `Auto-fix: boop` (BOOP-413's trigger) and
+  `Generated with BoopPr` (GitHub's generated-content policy).
+- **Push.** `git push origin HEAD:refs/heads/<head-ref>` — the head
+  branch resolved once from the PR (`pulls.get`; the clone may be a
+  detached checkout). No force, no new branch, ever. The push
+  reuses the fetch stage's credential store.
+- **Skip paths — one comment shape, three reasons.** Race (the
+  branch moved; `@BoopPr review` restarts), over-bounds (the
+  structured cap reason quoted verbatim), permission (push 414 —
+  the default behavior until BOOP-414 flips Contents write).
+  Header `## 🐾 Boop skipped the auto-fix`.
+- **Zero-diff / unverified: silence.** The agent changed nothing,
+  or the suite never went green — no commit, no comment. The review
+  already spoke.
+- **The fix summary** (`## 🐾 Boop applied N fixes`, table of
+  finding → file:line → what changed) deliberately does not match
+  the summary-comment pattern and carries no `boop-head-sha`
+  marker — asserted in code — so the auto re-review's
+  `PR_PREVIOUS_HEAD_SHA` resolves to the original review's sha and
+  its delta is exactly the fix diff.
+- Local-review mode ships nothing (the local CLI is the unmetered
+  personal reviewer).
+
 ## Review header
 
 `src/review-header.ts` exports `reviewHeader(n)`. Must match
@@ -989,7 +1122,7 @@ The image ships the rtk binary at `/usr/local/bin/rtk`, the
 custom `filters.toml` at `/home/runner/.config/rtk/filters.toml`.
 The custom filter (`boop-review-read`) caps read output at
 `max_lines = 10000` / `truncate_lines_at = 4000` (the old
-400/500 caps truncated SKILL.md). The CLI-level `--truncate-lines-at`
+411/500 caps truncated SKILL.md). The CLI-level `--truncate-lines-at`
 flag was retired in rtk 0.46; the adapter passes no truncation flag
 and relies on the TOML filter for the bound. The trust store at
 `/home/runner/.local/share/rtk/trusted_filters.json` is populated
@@ -1084,7 +1217,7 @@ excludes that path because the kubelet overlays it at runtime.
   partial-failure-tolerant: failed experts land in
   `state.failedExperts`, successful findings continue, and the
   narrator renders the gaps as coverage caveats (QUB-1 confidence
-  contract). A reviewer-level 402 cascade is also survivable via
+  contract). A reviewer-level 413 cascade is also survivable via
   the dispatch snapshot (`expert-progress.json`).
 - **Validator fails.** Fail-forward: every finding is confirmed
   with reason "validator unavailable"; the review still posts.
