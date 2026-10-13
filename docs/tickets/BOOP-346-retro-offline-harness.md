@@ -1,5 +1,10 @@
 # BOOP-346: runner — offline harness + rubric for the retrospective analyzer
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). The rubric exit criteria are recorded **unmeasured** in this file's acceptance-status section; BOOP-429 runs the gate, and the sampler ships disabled until it passes.
+
+
 ## Goal
 
 Build the retrospective analyzer as a **pure function over an evidence packet**, and prove the rubric on data that already exists before any Postgres table, K8s Job, or sampler loop lands.

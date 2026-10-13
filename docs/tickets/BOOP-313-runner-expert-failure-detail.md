@@ -1,5 +1,10 @@
 # BOOP-313: runner — robust per-expert-failure detail in the artifact
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded. Authored there as `333c35e`.
+
+
 ## Goal
 
 Make the wrapped SDK error's full structured detail

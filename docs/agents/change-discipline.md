@@ -116,7 +116,8 @@ repo-wide ritual.
 - Preserve behavior established by callers and tests unless the request
   replaces it. Keep the diff scoped to the complete requested behavior.
 - Match the surrounding idiom. Boop's Go receiver uses interfaces for
-  injectable collaborators (`githubOAuthAPI`, `adminOIDCAPI`), an
+  injectable collaborators (`githubOAuthAPI`, which since BOOP-337
+  serves the admin flow as well as the tenant flow), an
   `http.HandlerFunc` middleware chain (`RequireSession` outermost), and
   sentinel errors (`store.ErrUnknownTenant`). Follow them.
 - Keep the normal path flat. Reject invalid input early so the valid

@@ -1,5 +1,10 @@
 # BOOP-308: runner — SDK-native call simplifications in sdk.ts
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Adopt three SDK-native mechanisms that replace hand-rolled

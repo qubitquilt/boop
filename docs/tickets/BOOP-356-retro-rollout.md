@@ -1,5 +1,10 @@
 # BOOP-356: receiver — retrospective rollout, spend caps, and ops runbook
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). Exit-criterion verification: not recorded. The wave's rubric is unmeasured (BOOP-346; BOOP-429 runs the gate) and the sampler ships disabled.
+
+
 ## Goal
 
 Make the retrospective feature safe to leave running unattended, and write down what an operator does when it misbehaves.

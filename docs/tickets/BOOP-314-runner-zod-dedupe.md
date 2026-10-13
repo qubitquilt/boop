@@ -1,5 +1,10 @@
 # BOOP-314: runner — pin zod to 4.4.x to dedupe with @openrouter/agent
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded. Authored there as `8d18b2a`.
+
+
 ## Goal
 
 Eliminate the `zod@4.5.4` (direct) vs `zod@4.4.3` (transitive)

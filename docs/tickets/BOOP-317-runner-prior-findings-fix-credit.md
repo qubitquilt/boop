@@ -1,5 +1,10 @@
 # BOOP-317: runner — credit in-place fixes in the prior-findings classifier
 
+## Status
+
+Landed with the PR entity wave as its prerequisite (PR #380; `e011337`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Make the prior-findings classifier credit fixes that edit code in

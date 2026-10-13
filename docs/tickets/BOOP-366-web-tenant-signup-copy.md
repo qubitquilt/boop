@@ -1,5 +1,10 @@
 # BOOP-366: web-tenant — signup copy for the deactivated flow
 
+## Status
+
+Landed on `brave-toucan` (`3d4357b`), merged to main via PR #377 (`06dc000`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Rewrite `/signup` so it describes what now happens: install

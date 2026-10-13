@@ -1,5 +1,10 @@
 # BOOP-281: web-tenant — run detail
 
+## Status
+
+Landed with the phase-12 tenant UI wave (`641ba67`, PR #268). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 The deepest screen in the tenant UI. Tabs for summary,

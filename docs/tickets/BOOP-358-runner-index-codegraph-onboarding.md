@@ -134,6 +134,8 @@ re-clones, and the init Job's full LFS pull stays unread.
 
 ## Status: shipped
 
+Merged to main via PR #367 (`9760cd5`) — the wave is landed.
+
 - `onboarding.go`: init Job's `/work` mount now carries
   `SubPath: tenantRepoSubPath(tenant, owner, name)`, so init and
   review resolve to the same on-PVC directory.

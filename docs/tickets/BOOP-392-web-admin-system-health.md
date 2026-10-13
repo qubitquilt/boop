@@ -1,5 +1,10 @@
 # BOOP-392: web-admin — system health page, real home, metrics deep-dives
 
+## Status
+
+Landed with the operations-visibility wave (`ff8d942`, one squashed wave commit; review fix-ups `056c9c7`, `636e656`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Finish the platform views BOOP-287 scaffolded. The home page is

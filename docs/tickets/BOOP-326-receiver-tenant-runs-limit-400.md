@@ -1,5 +1,10 @@
 # BOOP-326: receiver — TenantRuns returns 400 on an unparseable ?limit
 
+## Status
+
+Landed on the `wave-1-api-completion` branch (`16b1e32`, PR #245). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Make `GET /api/tenants/{id}/runs` query-param validation uniform:

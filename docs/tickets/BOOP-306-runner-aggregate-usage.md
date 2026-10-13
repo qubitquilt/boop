@@ -1,5 +1,10 @@
 # BOOP-306: runner — aggregate usage + true step count via getUsage()
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Fix LLM telemetry under-reporting for tool-using calls. `callOpenRouter`

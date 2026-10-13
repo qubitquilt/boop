@@ -1,5 +1,10 @@
 # BOOP-214: k8s — per-tenant repo Lease + PVC onboarding controller
 
+## Status
+
+Landed with the tenant-foundation wave (`fe55231`, PR #230). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 The receiver learns to create a PVC and a Lease per tenant-repo

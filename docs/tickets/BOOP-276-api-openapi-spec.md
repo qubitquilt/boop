@@ -1,5 +1,10 @@
 # BOOP-276: api — OpenAPI spec for the tenant + admin surface
 
+## Status
+
+Landed on the `wave-1-api-completion` branch (`16b1e32`, PR #245). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Authoritative OpenAPI 3.1 spec for every endpoint the UIs

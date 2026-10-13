@@ -1,5 +1,10 @@
 # BOOP-394: receiver + web-admin — cancel a running review
 
+## Status
+
+Landed with the operations-visibility wave (`ff8d942`, one squashed wave commit; review fix-ups `056c9c7`, `636e656`). Exit-criterion verification: not recorded. Maintainer decisions settled (README): new `canceled` status, cap-exempt, platform-admin-only.
+
+
 ## Goal
 
 There is no way to stop a review once submitted — not from any UI,

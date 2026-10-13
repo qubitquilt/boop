@@ -1,5 +1,10 @@
 # BOOP-379: ui — tag primitive, filterable table, full-width containers
 
+## Status
+
+Landed with the PR entity wave (PR #380; `643bd7a`). Exit-criterion verification: not recorded. The Storybook-story item did not land — no Storybook exists in the workspace; the deviation is recorded in the wave commit.
+
+
 ## Goal
 
 Give the shared primitives what the findings and artifacts views

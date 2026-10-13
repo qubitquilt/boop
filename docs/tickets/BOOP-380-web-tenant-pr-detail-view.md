@@ -1,5 +1,10 @@
 # BOOP-380: web-tenant — PR detail view
 
+## Status
+
+Landed with the PR entity wave (PR #380; `0d6ed53`). Exit-criterion verification: not recorded. e2e/30-tenant.spec.ts coverage landed with the wave (19 tests green against the mock receiver).
+
+
 ## Goal
 
 A new `/t/[slug]/prs/[owner]/[repo]/[number]/` that is the

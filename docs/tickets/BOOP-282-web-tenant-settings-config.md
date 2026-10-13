@@ -1,5 +1,10 @@
 # BOOP-282: web-tenant — settings (persona, models, lenses)
 
+## Status
+
+Landed with the phase-12 tenant UI wave (`641ba67`, PR #268). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 The three highest-value tenant-admin configuration screens.

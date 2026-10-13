@@ -1,5 +1,10 @@
 # BOOP-363: receiver — refuse reviews for an unresolved tenant
 
+## Status
+
+Landed on `brave-toucan` (`e4f5d20`), merged to main via PR #377 (`06dc000`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Close the two paths that let a webhook with **no tenant row**

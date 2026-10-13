@@ -1,5 +1,10 @@
 # BOOP-371: store — `pr_findings` + `pr_summaries`
 
+## Status
+
+Landed with the PR entity wave (PR #380; `f36c5df`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Two PR-scoped tables that are **not** cascaded from `runs`, so a

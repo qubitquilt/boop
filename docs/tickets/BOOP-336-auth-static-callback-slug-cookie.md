@@ -1,5 +1,10 @@
 # BOOP-336: receiver — one static tenant callback, slug carried in a cookie
 
+## Status
+
+Landed 2026-10-09 (`7175bf6` — the one static tenant callback; fix-up `c71dd9c` separated the admin callback from it). Exit-criterion verification (mismatched-slug 400, CLI loopback): not recorded.
+
+
 ## Goal
 
 `GET /auth/callback` serves every tenant. The slug moves out

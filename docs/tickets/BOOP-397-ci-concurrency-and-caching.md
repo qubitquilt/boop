@@ -1,5 +1,10 @@
 # BOOP-397: ci — concurrency groups and cached workspace setup
 
+## Status
+
+Landed (PR #397, `8ed3e5f`, 2026-10-12). Outstanding: the e2e wall-clock −30s measurement and the cancelled-run observation (BOOP-434).
+
+
 ## Goal
 
 Stop queueing work that will never be merged, and stop redoing

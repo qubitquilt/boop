@@ -1,5 +1,10 @@
 # BOOP-353: store + receiver — accept retrospective results
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). Exit-criterion verification: not recorded. The wave's rubric is unmeasured (BOOP-346; BOOP-429 runs the gate) and the sampler ships disabled.
+
+
 ## Goal
 
 The write path. The retro Job posts its analysis; this ticket persists it into BOOP-349's tables and recomputes `retro_themes`.

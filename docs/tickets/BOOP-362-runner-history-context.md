@@ -67,6 +67,8 @@ Deeper history is a clone-shape change, not a graph change.
 
 ## Status: shipped (measure-first, per scope step 1)
 
+Merged to main via PR #367 (`9760cd5`) — the wave is landed.
+
 `REVIEW_CLONE_DEPTH = 200` in `git.ts` (the clone was 50), the
 `git_log` tool behind its own `code_history` flag, and the
 prompt's tool description gated on that same flag.

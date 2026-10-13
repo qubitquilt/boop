@@ -1,5 +1,10 @@
 # BOOP-376: receiver — resolve findings on the GitHub review thread
 
+## Status
+
+Landed with the PR entity wave (PR #380; `89b7777`). Exit-criterion verification: not recorded. The live-PR smoke test its acceptance asks for is still outstanding.
+
+
 ## Goal
 
 A finding BoopPr marks resolved shows as **Resolved** on the

@@ -1,5 +1,10 @@
 # BOOP-349: store — retrospective schema
 
+## Status
+
+Landed with the retrospective wave (`f426c63`). Exit-criterion verification: not recorded. The wave's rubric is unmeasured (BOOP-346; BOOP-429 runs the gate) and the sampler ships disabled.
+
+
 ## Goal
 
 Three tables for the retrospective feature: the retrospective itself, the observations it produced, and the theme rollup that turns one retrospective into a signal.
