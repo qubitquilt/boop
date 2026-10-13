@@ -170,7 +170,7 @@ the conversation.
 - [docs/README.md](./docs/README.md) — system diagram and read order
 - [docs/agents/change-discipline.md](./docs/agents/change-discipline.md) — read before editing
 - [docs/development.md](./docs/development.md) — local setup, test commands, change-impact map
-- [docs/tickets/README.md](./docs/tickets/README.md) — planned and landed work
+- [Kaneo BOO board](https://kaneo.qubitquilt.dev) — planned and landed work
 - [docs/secrets.md](./docs/secrets.md) — credential inventory
 - [docs/operations.md](./docs/operations.md) — operator runbooks
 - [apps/cli/AGENTS.md](./apps/cli/AGENTS.md) — CLI-specific guide

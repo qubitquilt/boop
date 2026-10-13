@@ -365,8 +365,8 @@ run to the platform key while the tenant believes BYOK is active.
 Known tradeoff: the value rides the Job as a plaintext env Value
 until the follow-up moves it to a receiver-held mounted Secret (the
 platform key uses a 0400 mounted file today, so the env is a weaker —
-but documented, and rotation-reviewed — posture; see the BOOP-335
-future-work entry in docs/tickets/README.md).
+but documented, and rotation-reviewed — posture; see the BOOP-417
+entry on the Kaneo BOO board).
 
 ## Audit
 
