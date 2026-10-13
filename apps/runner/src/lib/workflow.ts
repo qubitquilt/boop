@@ -977,17 +977,18 @@ async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state:
     installationToken = deps.env.BOOP_LOCAL_INSTALLATION_TOKEN;
     deps.log("auth", "local-review mode (using BOOP_LOCAL_INSTALLATION_TOKEN; no App mint)");
   }
-  // BOOP-283: the per-tenant BYOK key rides the Job env
-  // (BOOP_OPENROUTER_API_KEY) when the receiver decrypted
-  // one from tenant_secrets; the platform key (the mounted
-  // file the path env points at) stays the fallback.
-  const OPENROUTER_API_KEY =
-    deps.env.BOOP_OPENROUTER_API_KEY ||
-    (await readSecretFile(
-      "OPENROUTER_API_KEY",
-      ctx.openrouterKeyPath,
-      deps.fs,
-    ));
+  // BOOP-283 / BOOP-417: the OpenRouter key always arrives
+  // as a mounted file. The receiver picks WHICH file —
+  // the tenant's own BYOK Secret or the platform one — and
+  // BOOP_OPENROUTER_API_KEY_PATH carries that pointer. There
+  // is deliberately no env-var shortcut: a plaintext key in
+  // the Job spec lands in etcd and is readable by anyone who
+  // can `kubectl get job -o yaml`.
+  const OPENROUTER_API_KEY = await readSecretFile(
+    "OPENROUTER_API_KEY",
+    ctx.openrouterKeyPath,
+    deps.fs,
+  );
   state.installationToken = installationToken;
   state.openrouterApiKey = OPENROUTER_API_KEY;
   deps.env.OPENROUTER_API_KEY = OPENROUTER_API_KEY;

@@ -2245,6 +2245,36 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		return res, fmt.Errorf("create job: %w", err)
 	}
 
+	// BOOP-417: write the tenant's BYOK key into a per-Job
+	// Secret so the Job mounts it as a file instead of carrying
+	// it as a plaintext env Value in etcd. Only when the tenant
+	// stored a key; the platform-key mount stays the fallback
+	// otherwise, and BOOP_OPENROUTER_API_KEY_PATH in the spec
+	// already points at whichever file applies.
+	//
+	// A failure here is fatal to the submission, not a silent
+	// downgrade: the pod would otherwise sit in
+	// ContainerCreating on a volume that never appears until
+	// activeDeadlineSeconds expires. Deleting the Job rolls the
+	// submit back so GitHub's redelivery starts clean, and the
+	// lease defer above still releases.
+	if byokKey != "" {
+		if err := h.createTenantKeySecret(ctx, job, byokKey); err != nil {
+			h.logger.Error("create tenant key secret", "delivery", args.delivery, "job", jobName, "err", err)
+			// A new ctx for the rollback, same reasoning as the
+			// lease release below: the webhook's 8s budget has
+			// likely elapsed, and a cleanup that inherits a dead
+			// ctx silently does nothing.
+			rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if delErr := h.deleteJob(rollbackCtx, jobName); delErr != nil && !isNotFound(delErr) {
+				h.logger.Warn("rollback job delete after tenant key secret failure",
+					"delivery", args.delivery, "job", jobName, "err", delErr)
+			}
+			return res, fmt.Errorf("create tenant key secret: %w", err)
+		}
+	}
+
 	h.logger.Info("job created",
 		"delivery", args.delivery,
 		"job", jobName,
@@ -2417,10 +2447,15 @@ type templateVars struct {
 	// BOOP-283: the tenant's decrypted OpenRouter key
 	// (KMS envelope in tenant_secrets). Empty = no BYOK
 	// key stored; the platform key (the mounted Secret
-	// file) stays the fallback. The env var value lands
-	// as BOOP_OPENROUTER_API_KEY — a distinct name from
-	// the platform key's *_PATH pointer, and the runner
-	// prefers it when present.
+	// file) stays the fallback.
+	//
+	// BOOP-417: the value no longer reaches the Job spec.
+	// buildJob reads only whether it is empty — to decide
+	// the mount and which file BOOP_OPENROUTER_API_KEY_PATH
+	// names — while submitJobCore hands the plaintext to
+	// createTenantKeySecret. Keeping the value in templateVars
+	// but out of every rendered field is what makes that
+	// separation hold.
 	TenantOpenRouterKey string
 }
 

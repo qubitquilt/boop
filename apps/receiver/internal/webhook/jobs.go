@@ -25,8 +25,10 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -76,6 +78,86 @@ func (h *Handler) deleteJob(ctx context.Context, name string) error {
 func (h *Handler) createJob(ctx context.Context, job *batchv1.Job) error {
 	_, err := h.kube.BatchV1().Jobs(h.cfg.TargetNamespace).Create(ctx, job, metav1.CreateOptions{})
 	return err
+}
+
+// createTenantKeySecret writes the tenant's decrypted BYOK
+// OpenRouter key into a per-Job Secret so the Job can mount it
+// as a file (BOOP-417).
+//
+// Called after createJob, not before, because the ownerReference
+// needs the Job's UID — which the API server only assigns once
+// the Job exists. The pod may therefore reach the kubelet a
+// moment before the Secret lands; that is a transient FailedMount
+// the kubelet retries, not a failed Job.
+//
+// Cleanup is the ownerReference: the Job carries
+// TTLSecondsAfterFinished, so when the TTL controller removes the
+// Job the garbage collector removes this Secret with it. That is
+// why the ordering is Job-then-Secret — a Secret created first
+// would have no owner and would outlive its review as an orphan
+// holding a live tenant credential.
+//
+// On failure the caller deletes the Job (see submitJobCore): a
+// Job whose Secret never arrives would sit in ContainerCreating
+// until activeDeadlineSeconds, burning the full window on a
+// review that can never start.
+func (h *Handler) createTenantKeySecret(ctx context.Context, job *batchv1.Job, key string) error {
+	if key == "" || job == nil {
+		return nil
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      tenantKeySecretName(job.Name),
+			Namespace: h.cfg.TargetNamespace,
+			Labels: map[string]string{
+				"app": "boop",
+				// boop/job-name is how an operator finds the
+				// Secret for a Job whose UID they have not
+				// looked up. Label values cap at 63 chars,
+				// which is the Job-name ceiling.
+				"boop/job-name": sanitizeLabelValue(job.Name),
+			},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion:         "batch/v1",
+				Kind:               "Job",
+				Name:               job.Name,
+				UID:                job.UID,
+				Controller:         ptrBool(true),
+				BlockOwnerDeletion: ptrBool(true),
+			}},
+		},
+		Type: corev1.SecretTypeOpaque,
+		// StringData, not Data: the API server base64-encodes it
+		// on write, so no []byte(key) round-trip here.
+		StringData: map[string]string{tenantKeySecretKey: key},
+	}
+	_, err := h.kube.CoreV1().Secrets(h.cfg.TargetNamespace).Create(ctx, secret, metav1.CreateOptions{})
+	if err == nil {
+		return nil
+	}
+	if !isAlreadyExists(err) {
+		return err
+	}
+	// A Secret under this name is left over from the previous
+	// Job that carried the same (owner, repo, pr, sha) — the
+	// failed-Job replacement path reuses the Job name. Its
+	// ownerReference points at a deleted Job, so the GC has not
+	// reaped it yet.
+	//
+	// Delete then recreate rather than update-in-place: an
+	// update keeps the object's UID, and the GC's pending delete
+	// for the old owner is keyed on that UID, so it would reap
+	// the Secret the new Job is about to mount. A fresh create
+	// gets a new UID the GC's old delete cannot match.
+	delCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := h.kube.CoreV1().Secrets(h.cfg.TargetNamespace).Delete(delCtx, secret.Name, metav1.DeleteOptions{}); err != nil && !isNotFound(err) {
+		return fmt.Errorf("delete stale tenant key secret: %w", err)
+	}
+	if _, err := h.kube.CoreV1().Secrets(h.cfg.TargetNamespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("recreate tenant key secret: %w", err)
+	}
+	return nil
 }
 
 // currentJobImage reads JOB_IMAGE from the boop-config ConfigMap

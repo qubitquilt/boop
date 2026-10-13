@@ -93,7 +93,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Run detail (BOOP-281) | GET | `/api/tenants/{id}/runs/{runID}`, `.../findings`, `.../telemetry` | Member gated; plain store reads scoped via `assertRunInTenant` (cross-tenant run ids are 404, never 414). Telemetry is the aggregate row + per-skill lens rows. |
 | Models probe (BOOP-282) | POST | `/api/tenants/{id}/models/test` | Tenant-admin gated. Probes OpenRouter's models list with the platform key (`BOOP_OPENROUTER_API_KEY` on the receiver Deployment); unknown model is a 411 naming the field. |
 | Skill catalog (BOOP-282) | GET | `/api/skills` | Session gated (no tenant scope). The 28 review-skill ids derived from the same generated slice the Job builder mounts (`skillvolumes_gen.go`). |
-| Secrets (BOOP-283) | GET/PUT | `/api/tenants/{id}/secrets`, `/api/tenants/{id}/secrets/{kind}` | Tenant-admin gated. GET returns fingerprints + stamps only; PUT KMS-encrypts before the store sees bytes and audits `secret.update`. `kind: openrouter` first; the decrypted key rides `BOOP_OPENROUTER_API_KEY` on the next Job (platform key stays the fallback). |
+| Secrets (BOOP-283) | GET/PUT | `/api/tenants/{id}/secrets`, `/api/tenants/{id}/secrets/{kind}` | Tenant-admin gated. GET returns fingerprints + stamps only; PUT KMS-encrypts before the store sees bytes and audits `secret.update`. `kind: openrouter` first; the decrypted key rides a per-Job Secret the next Job mounts as a file (BOOP-417), with the platform key as the fallback. |
 | Tenant repos (BOOP-284) | GET/POST | `/api/tenants/{id}/repos`, `.../{owner}/{name}/resync`, `DELETE .../{owner}/{name}` | Tenant-admin gated. POST paths reuse the BOOP-214 onboarding core (no fork); DELETE removes the allowlist row audited as `repo.remove` (cluster cleanup is the offboard path's job). |
 | Tenant members (BOOP-284) | GET/POST | `/api/tenants/{id}/members`, `PATCH/DELETE .../members/{userID}` | Tenant-admin gated. Invite resolves the GitHub login through the tenant's App installation. The last-admin guard lives in the store (`store.ErrLastAdmin` → 409). |
 | Admin (BOOP-251/275) | GET | `/api/admin/metrics[/series|/by-tenant]`, `/api/admin/audit`, `/api/admin/billing`, `/api/admin/tenants` | Platform-admin gated (275: KPI block, time series, by-tenant leaderboard, bulk audit read, billing overview w/ stubbed Stripe, filtered tenant list). |
@@ -427,6 +427,17 @@ carries:
   the runner reads them via the `BOOP_*_PATH` env vars. A
   prompt-injected LLM reading `/proc/self/environ` cannot exfiltrate
   them.
+- **The tenant's own BYOK key (BOOP-417)** is no different. When
+  `tenant_secrets` holds an `openrouter` row the submit path writes a
+  per-Job Secret `<job-name>-byok` and the Job mounts it at
+  `/secrets/tenant-openrouter-api-key`, `defaultMode 0400`;
+  `BOOP_OPENROUTER_API_KEY_PATH` is repointed at that mount, so the
+  env block stays a pointer and no API key value appears anywhere in
+  the Job spec. The Secret carries an `ownerReference` to the Job, so
+  `TTLSecondsAfterFinished` reaps it with the Job. A failed Secret
+  create deletes the Job and fails the submission. No stored key means
+  no Secret, no extra volume, and the pointer keeps naming the
+  platform mount.
 - **Per-Job token:** `BOOP_DASHBOARD_TOKEN` is an HMAC minted from
   `BOOP_JOB_TOKEN_SECRET`, scoped to `BOOP_JOB_NAME`, expiring at
   `activeDeadline + grace` (jobbuilder.go:899-903,

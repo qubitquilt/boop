@@ -930,6 +930,54 @@ const fakeReview = () => ({
   telemetry: null,
 });
 
+// BOOP-417: the OpenRouter key arrives as a mounted file and
+// nothing else. The receiver picks which file — the tenant's
+// BYOK Secret or the platform one — and BOOP_OPENROUTER_API_KEY_PATH
+// is the pointer. A BOOP_OPENROUTER_API_KEY env shortcut used to
+// win over the file; it is gone, because a plaintext key in the
+// Job spec is stored unencrypted in etcd.
+//
+// Setting it here is the point: the handshake must ignore it and
+// read the mount, so a receiver that regressed to the env shape
+// would fail loudly here rather than quietly use the platform key.
+test("handshake reads the OpenRouter key from the mount, ignoring any env value (BOOP-417)", async () => {
+  const readPaths: string[] = [];
+  const deps = recordingDeps({
+    // The fixture default returns "fake" for every path; only the
+    // OpenRouter mount differs so the assertion can tell the two
+    // candidate keys apart.
+    fs: {
+      readFile: async (path: string) => {
+        readPaths.push(path);
+        return path === "/fake/or" ? "key-from-the-mounted-file" : "fake";
+      },
+    } as never,
+    env: { OPENROUTER_API_KEY: "placeholder", BOOP_OPENROUTER_API_KEY: "key-from-the-env" } as never,
+  });
+  const state = {};
+  await runStages(fakeCtx, deps, {
+    makeOctokit: () => fakeOctokit(),
+    // A parse-error review keeps summary + inlines from posting,
+    // so the test stays off the network and only handshake is
+    // under test.
+    runNarrator: async () => ({
+      summary: "",
+      inlineComments: [],
+      confidence: "low",
+      parseError: "no structured block",
+    }),
+  }, state);
+  assert.ok(
+    readPaths.includes("/fake/or"),
+    `handshake must read ctx.openrouterKeyPath; read ${JSON.stringify(readPaths)}`,
+  );
+  assert.equal(
+    deps.env.OPENROUTER_API_KEY,
+    "key-from-the-mounted-file",
+    "the mounted file wins; the env value must not reach the SDK",
+  );
+});
+
 test("runStages walks every macro stage in order", async () => {
   const sequence = [];
   // The fakeOctokit's createComment / createReviewComment are

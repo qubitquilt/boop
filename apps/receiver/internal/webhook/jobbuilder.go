@@ -40,6 +40,10 @@ const (
 	openrouterKeyVolume = "openrouter-api-key"
 	workVolume          = "work"
 	tmpVolume           = "tmp"
+	// BOOP-417: the per-Job Secret carrying the tenant's own
+	// BYOK OpenRouter key. The volume is only added when the
+	// tenant stored a key; see tenantKeyVolume.
+	tenantKeyVolume = "tenant-openrouter-key"
 	// BOOP-215: tenant PVC volume. Mounted at the same
 	// /work path as the legacy EmptyDir work volume,
 	// but with a subPath that scopes the mount to a
@@ -50,9 +54,19 @@ const (
 	// when templateVars.PVCName is non-empty (the BOOP-214
 	// onboarding path). Legacy single-tenant clusters
 	// (no BOOP-214) keep the EmptyDir work volume.
-	tenantRepoVolume          = "tenant-repo"
-	privateKeyMountPath       = "/secrets/github-app-private-key"
-	openrouterKeyMountPath    = "/secrets/openrouter-api-key"
+	tenantRepoVolume       = "tenant-repo"
+	privateKeyMountPath    = "/secrets/github-app-private-key"
+	openrouterKeyMountPath = "/secrets/openrouter-api-key"
+	// BOOP-417: where the tenant's own BYOK key mounts. A
+	// distinct path from openrouterKeyMountPath so both
+	// files can exist at once — the Job still carries the
+	// platform key, and BOOP_OPENROUTER_API_KEY_PATH is what
+	// selects which one the runner reads.
+	tenantKeyMountPath = "/secrets/tenant-openrouter-api-key"
+	// Data key inside the per-Job Secret. Matches the key
+	// name in boop-secrets so the runner's readSecretFile
+	// label and the mount's subPath read the same either way.
+	tenantKeySecretKey        = "OPENROUTER_API_KEY"
 	runnerConfigMountPath     = "/home/runner/.config/runner"
 	workMountPath             = "/work"
 	tmpMountPath              = "/tmp"
@@ -343,7 +357,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 									tenantLimits,
 								),
 							},
-							VolumeMounts: []corev1.VolumeMount{
+							VolumeMounts: append([]corev1.VolumeMount{
 								{
 									Name:      runnerConfigVolume,
 									ReadOnly:  true,
@@ -375,10 +389,13 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 								// every repo's working tree.
 								pvcWorkMount(v.PVCName, v.PVCSubPath),
 								{Name: tmpVolume, MountPath: tmpMountPath},
-							},
+								// BOOP-417: the tenant's own BYOK key.
+								// Empty slice (no mount) unless
+								// tenant_secrets has an openrouter row.
+							}, tenantKeyMount(v.TenantOpenRouterKey != "")...),
 						},
 					},
-					Volumes: []corev1.Volume{
+					Volumes: append([]corev1.Volume{
 						{
 							Name: runnerConfigVolume,
 							VolumeSource: corev1.VolumeSource{
@@ -455,7 +472,11 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 								EmptyDir: &corev1.EmptyDirVolumeSource{},
 							},
 						},
-					},
+						// BOOP-417: the per-Job Secret holding the
+						// tenant's BYOK key, created by the submit
+						// path right after this Job. Empty (no
+						// volume) when the tenant stored no key.
+					}, tenantKeyVolumeFor(v.TenantOpenRouterKey != "", jobName)...),
 				},
 			},
 		},
@@ -465,6 +486,74 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 
 func ptrInt32(v int32) *int32 { return &v }
 func ptrInt64(v int64) *int64 { return &v }
+func ptrBool(v bool) *bool    { return &v }
+
+// tenantKeySecretName is the per-Job Secret that carries the
+// tenant's own BYOK OpenRouter key (BOOP-417).
+//
+// The name is derived from the Job name so the receiver can
+// find it again without another store read, and so the Secret
+// disappears with the Job: createTenantKeySecret sets an
+// ownerReference on the Job, and the Job carries
+// TTLSecondsAfterFinished (3600s), so the GC removes both
+// together. Without the ownerReference a BYOK key would sit
+// in the namespace as an orphan long after its review.
+//
+// Before BOOP-417 the key rode the Job as a plaintext
+// BOOP_OPENROUTER_API_KEY env Value. env values are stored
+// unencrypted in etcd and are readable by anyone who can
+// `kubectl get job -o yaml`, which is a materially weaker
+// posture than the mounted platform key.
+func tenantKeySecretName(jobName string) string {
+	return jobName + "-byok"
+}
+
+// tenantKeyMount returns the VolumeMount for the tenant's BYOK
+// key, or nil when the tenant stored no key. A slice (not a
+// single value) so the caller can spread it into the literal
+// list without a zero-value filter, the same shape
+// tenantPVCJobEnvVars uses for the env block.
+func tenantKeyMount(hasTenantKey bool) []corev1.VolumeMount {
+	if !hasTenantKey {
+		return nil
+	}
+	return []corev1.VolumeMount{{
+		Name:     tenantKeyVolume,
+		ReadOnly: true,
+		SubPath:  tenantKeySecretKey,
+		// A distinct path from openrouterKeyMountPath so both
+		// files coexist; reviewJobEnvVars repoints
+		// BOOP_OPENROUTER_API_KEY_PATH at whichever applies.
+		MountPath: tenantKeyMountPath,
+	}}
+}
+
+// tenantKeyVolumeFor is the matching volume declaration. It
+// sources the per-Job Secret the submit path created, with the
+// same 0400 defaultMode the platform-key mount uses.
+//
+// Optional is deliberately left false (the API default). A pod
+// whose BYOK Secret has not landed stays in ContainerCreating
+// rather than starting with a missing file and quietly running on
+// the platform key — the review-B1 rule is that a tenant who
+// chose BYOK never gets a silent downgrade.
+func tenantKeyVolumeFor(hasTenantKey bool, jobName string) []corev1.Volume {
+	if !hasTenantKey {
+		return nil
+	}
+	return []corev1.Volume{{
+		Name: tenantKeyVolume,
+		VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{
+				SecretName:  tenantKeySecretName(jobName),
+				DefaultMode: ptrInt32(secretFileMode),
+				Items: []corev1.KeyToPath{
+					{Key: tenantKeySecretKey, Path: tenantKeySecretKey},
+				},
+			},
+		},
+	}}
+}
 
 // priorityClassNameOrEmpty returns the typed Job
 // PriorityClassName field for a BOOP-230 class.
@@ -837,6 +926,14 @@ func mergeResourceList(base, overrides corev1.ResourceList) corev1.ResourceList 
 // auditable — every BOOP_* env var the runner sees lives
 // here.
 func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
+	// BOOP-417: which OpenRouter key file the runner reads.
+	// The tenant's own key when one is stored, else the
+	// platform key. The env var is always a POINTER — the
+	// plaintext value never enters the Job spec.
+	openrouterKeyPath := openrouterKeyMountPath
+	if v.TenantOpenRouterKey != "" {
+		openrouterKeyPath = tenantKeyMountPath
+	}
 	env := []corev1.EnvVar{
 		{Name: "PR_OWNER", Value: v.Owner},
 		{Name: "PR_REPO", Value: v.Repo},
@@ -859,7 +956,9 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// (defaultMode 0400) and the runner reads them via
 		// fs.readFile. A prompt-injected LLM reaching them
 		// via /proc/self/environ would otherwise be a trivial
-		// secret exfil path.
+		// secret exfil path. BOOP-417 brought the tenant's
+		// BYOK key onto the same footing: it mounts as a file
+		// too, so no API key of any kind rides this spec.
 		{Name: "BOOP_STATUS_COMMENT_ID", Value: v.StatusCommentID},
 		{Name: "BOOP_REACTION_COMMENT_ID", Value: v.ReactionCommentID},
 		// QUB-114: in reaction mode (issue_comment trigger)
@@ -911,7 +1010,7 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// secret. The runner reads the file at process start
 		// and stops referencing the path.
 		{Name: "BOOP_GITHUB_APP_PRIVATE_KEY_PATH", Value: privateKeyMountPath},
-		{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: openrouterKeyMountPath},
+		{Name: "BOOP_OPENROUTER_API_KEY_PATH", Value: openrouterKeyPath},
 		// BOOP_CONFIG_SRC points the runner at the mounted
 		// runner-config ConfigMap. The runner has the same
 		// literal as its built-in default (config.ts:317),
@@ -945,27 +1044,12 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 	// "BOOP_*_JSON" suffix makes the payload kind
 	// self-documenting in the runner's loadConfig.
 	env = append(env, inlineConfigEnvVars(v)...)
-	// BOOP-283: per-tenant BYOK OpenRouter key. Decrypted
-	// at submit time from the tenant_secrets row (KMS
-	// envelope); empty = platform key fallback (the
-	// mounted Secret file the BOOP_OPENROUTER_API_KEY_PATH
-	// pointer above names).
-	//
-	// Known tradeoff (review F6): the value lands as a
-	// plaintext env Value while the platform key uses a
-	// mounted Secret file — this persists in etcd and is
-	// visible to any Job reader, a WEAKER posture than the
-	// platform key's. Accepted for BOOP-283's scope because
-	// the runner only understands file paths today and the
-	// exposure class matches what the Job already shows
-	// (dashboard token, job token); the scheduled follow-up
-	// moves the BYOK key to a receiver-held Secret per
-	// tenant Job (env stays the pointer), closing the gap
-	// with the platform-key path. Rotation review is the
-	// mitigation until then.
-	if v.TenantOpenRouterKey != "" {
-		env = append(env, corev1.EnvVar{Name: "BOOP_OPENROUTER_API_KEY", Value: v.TenantOpenRouterKey})
-	}
+	// BOOP-283 / BOOP-417: the per-tenant BYOK key is not in
+	// this block at all. It rides a per-Job Secret the submit
+	// path creates (createTenantKeySecret) and mounts at
+	// tenantKeyMountPath; openrouterKeyPath above points the
+	// runner there. A Job with a tenant key therefore shows no
+	// API key value anywhere in its spec.
 	// BOOP-215: tenant PVC env vars. The subPath is
 	// `<tenant>/<owner>-<name>` so the runner's Ctx can log
 	// which mount it is on without re-deriving.
