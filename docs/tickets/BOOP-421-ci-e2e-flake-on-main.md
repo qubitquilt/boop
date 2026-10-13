@@ -42,6 +42,11 @@ first red, without touching app code:
 
 ## Suspects, in order of fit
 
+(Resolved — see "Root causes found": suspect 2's instinct was right
+— a real defect the console-error tests correctly catch — but the
+defect is stale test data, not component code; suspect 1 is the
+amplifier for the navigation races and the recovery renders.)
+
 1. **CI self-contention under the raised ceiling.** Timing-sensitive
    assertions (`toHaveURL` after a row click; a console-error
    listener that sees React warnings only when the list reaches a
@@ -102,15 +107,64 @@ Nothing. It can run beside the BOOP-418 leftovers.
 - BOOP-396 / BOOP-397 — the environment changes that bracket the
   first red run.
 
+## Root causes found (2026-10-12, local reproduction)
+
+**1. The console-error flake: the mock receiver serves a stale
+tenant shape, so the suite renders `key={undefined}` everywhere.**
+`e2e/mock-receiver.mjs` answered `/api/admin/tenants` with
+`{tenant_id, slug, display_name, plan, status, created_at,
+review_count}` — not the `AdminTenantEntry` contract (`id,
+display_name, plan, paused, repo_count, created_at`; the receiver's
+`PlatformTenantEntry` marshals exactly that, so production is
+correct). Two components read `t.id` per the contract and got
+`undefined` in the e2e environment:
+
+- `RunsFilters` (admin `/runs`): every tenant `<option>` got
+  `key={undefined}` and `value={undefined}` — the React key warning
+  on every render, and a tenant filter that submits nothing.
+- `TenantsTable` (admin `/tenants`): `rowKey={(t) => t.id}` →
+  `key={undefined}` on every row — the same warning from
+  `DataTable`.
+
+The warning fires on **every server render** (reproduced locally:
+two warnings per page load, 100% of loads). The e2e console-error
+tests only fail when it also reaches the **browser** console — the
+hydration-recovery path — which is why the same code is green at
+19:33/20:19/20:40, red at 21:14/21:57, and green locally: fast,
+uncontended runs never hit recovery. Fix: the mock fixture now
+serves the contract shape.
+
+**2. The admin retry loop never actually retried.** The row-click
+test wraps `click` + `toHaveURL` in `toPass({ timeout: 15_000 })`,
+but the inner expect inherits the config's `expect.timeout` of 10s —
+one slow attempt consumed two-thirds of the budget before the second
+click could fire. Under CI contention the single real attempt lost
+the race. Fixed: inner timeout 2s (six-ish re-clicks fit in a 20s
+budget), and the tenant spec's BOOP-381 row-click — which had **no**
+retry at all, a bare click plus a 5s assert — now uses the same
+pattern.
+
+**3. The flake family is wider than the finals.** The failed run's
+report (attempt 1, before retries rescued four of them) shows seven
+failing tests, including a BOOP-390 live-tail visibility timeout and
+a legacy-run-detail 404 console capture — all timing margins around
+dev-mode compile and hydration under contention, all rescued by
+`retries: 1` in that run. Recorded here so the wider family is not
+re-chased; the two fixes above address the deterministic parts, and
+the traces + the short inner timeouts address the margins.
+
 ## Measured so far
 
 - 2026-10-12 ~22:40Z: rerun of the 21:14 failed run (`38309364232`,
   failed jobs only) — **green**, same sha (`200a683`), same
   configuration. Combined with the drifting failure sets (3 → 1
-  across the two red runs), the flake reading is confirmed at the
-  strongest level available short of an N-run series: identical
-  content goes red → green. The suspect list stands; suspect 1 (CI
-  self-contention under the raised ceiling) and suspect 2 (a real
-  nondeterministic render path) are both still live, and the rerun
-  kills any reading of this as a deterministic regression from the
-  CI wave.
+  across the two red runs), the flake reading is confirmed: identical
+  content goes red → green.
+- 2026-10-12, local, after the fixes: the four previously-failing
+  tests (both row clicks, the `/runs` and `/tenants` console-error
+  tests) × 2 repeats — **10 passed (11.1s), zero key warnings in the
+  server output** (previously two per `/runs` load, on 100% of
+  loads).
+- The full-suite rerun needs CI: one local attempt wedged the dev
+  servers (a killed-server artifact, not a test result), so the PR's
+  own e2e job is the full-suite validation.

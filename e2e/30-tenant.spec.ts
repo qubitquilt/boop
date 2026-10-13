@@ -166,9 +166,13 @@ test.describe("runs index", () => {
     await expect(page.getByText("Add the PR entity wave")).toBeVisible();
     await expect(page.getByText("qubitquilt/boop#357").first()).toBeVisible();
     // Row click navigates to the run detail page — the list is
-    // not a dead end.
-    await page.locator("div", { hasText: "Add the PR entity wave" }).first().click();
-    await expect(page).toHaveURL(/\/t\/acme\/runs\/run-99/);
+    // not a dead end. The row's handler is a client onClick, so
+    // the click re-fires until hydration lands (the admin suite's
+    // pattern; a bare click flakes under CI contention — BOOP-421).
+    await expect(async () => {
+      await page.locator("div", { hasText: "Add the PR entity wave" }).first().click();
+      await expect(page).toHaveURL(/\/t\/acme\/runs\/run-99/, { timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
   });
 });
 

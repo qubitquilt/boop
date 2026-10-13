@@ -140,11 +140,15 @@ test.describe("admin runs surface (BOOP-384)", () => {
     const row = page.getByRole("row", { name: /#357/ });
     // Click a plain cell — the PR and tenant cells are links.
     // Hydration race: the row's onClick is a client handler; the
-    // expect re-clicks until the navigation lands.
+    // expect re-clicks until the navigation lands. The inner
+    // expect's timeout must be SHORT — it inherits expect.timeout
+    // (10s) otherwise, and one slow attempt would eat the whole
+    // toPass budget before the second click (observed red on main
+    // under CI contention — BOOP-421).
     await expect(async () => {
       await row.locator("td").nth(3).click();
-      await expect(page).toHaveURL(/\/runs\/run-staged-1$/);
-    }).toPass({ timeout: 15_000 });
+      await expect(page).toHaveURL(/\/runs\/run-staged-1$/, { timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
     await expect(page.getByTestId("stage-bar-clone")).toBeVisible();
     await expect(page.getByTestId("stage-bar-deep")).toBeVisible();
     await expect(page.getByText("Per-skill spend")).toBeVisible();
