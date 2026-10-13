@@ -1,4 +1,6 @@
-# BOOP-372: artifacts — response artifacts capture prompt bytes, and indexed objects are missing from RUSTFS
+# BOOP-423: artifacts — response artifacts capture prompt bytes, and indexed objects are missing from RUSTFS
+
+> Renumbered from BOOP-372 (2026-10-13, off the 371–374 collision; see the numbering note in README.md): the number collided with the landed PR-entity wave ticket of the same number. The PR-entity numbers win, per the repo renumbering precedent (`eda9332`).
 
 ## Goal
 
@@ -6,7 +8,7 @@ The artifact trail must hold what it claims: a `response`
 artifact carries the model's response bytes, and every row in
 `artifacts` resolves to a downloadable object. Today both are
 broken, which deletes the primary evidence for
-investigations like BOOP-371.
+investigations like BOOP-422.
 
 ## Background
 
@@ -48,13 +50,13 @@ intermediary 2xx that did not persist. The upload's
 best-effort swallow remains true for the *failure* path (a
 failed upload skips the index and never blocks the review,
 `apps/runner/src/lib/artifacts.ts:21`) — but the swallowed failures are invisible
-in the pod logs (see BOOP-373), so nothing on any surface
+in the pod logs (see BOOP-424), so nothing on any surface
 distinguishes "captured" from "skipped" for the runs where
 the index is thin.
 
 Net effect: the run-detail artifact tab and any
 post-incident forensics read intact rows over missing or
-wrong bytes. BOOP-371's mechanism question ("which classify
+wrong bytes. BOOP-422's mechanism question ("which classify
 early exit fired?") is exactly the kind of question the
 response artifacts were meant to answer.
 
@@ -119,8 +121,8 @@ runner code) — settle before the code per the house rule.
 - BOOP-222 — the artifact capture/upload module.
 - BOOP-221 — the presign trio; `presign-get` is the read
   path used to confirm both defects.
-- BOOP-371 — the investigation this evidence gap blocked.
-- BOOP-373 — the log truncation that hides the swallowed
+- BOOP-422 — the investigation this evidence gap blocked.
+- BOOP-424 — the log truncation that hides the swallowed
   PUT failures.
 - BOOP-369 — same incident family; the telemetry POSTs
   share `postWithRetry` machinery.

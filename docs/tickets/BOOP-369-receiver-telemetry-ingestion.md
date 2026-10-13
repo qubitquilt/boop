@@ -70,7 +70,7 @@ Evidence from the qubitquilt/boop#377 recovery
   `apps/runner/src/lib/ste-lint-runner.ts:349-352`), so a
   polisher-replaced review still carries the placeholder's
   empty model. Scope 1's payload capture settles the
-  producers locally without waiting for BOOP-373; the
+  producers locally without waiting for BOOP-424; the
   actual run's POST payload needs 373's logs.
 - **Net effect:** the run-detail telemetry and lenses blocks
   (BOOP-281's tabs) and the admin cost views read empty for
@@ -91,7 +91,7 @@ branch: "bad json" vs "model is required") is discarded.
    capture the exact payload a placeholder-shaped run sends —
    `buildTelemetry(null, err)` is one producer, the
    zero-findings placeholder's `emptyTelemetry()` the other
-   (BOOP-371); the capture settles which object the end-of-run
+   (BOOP-422); the capture settles which object the end-of-run
    POST actually reads (see the `67cf383` bullet above).
    The lens_telemetry failure is now pinned (Background,
    SQLSTATE 23505 duplicate insert); its reproduction rides
@@ -102,7 +102,7 @@ branch: "bad json" vs "model is required") is discarded.
    `error` field is set (the field `errorToTelemetryContext`
    populates, `apps/runner/src/lib/openrouter/telemetry.ts:49-64`)
    and the zero-findings placeholder's all-zero aggregate
-   (BOOP-371's run — no `error` field, but lens rows
+   (BOOP-422's run — no `error` field, but lens rows
    present with real models). Proposed rule: accept empty
    `model` unconditionally and backfill the dashboard's
    model grouping from the run's lens rows; the narrower
@@ -163,6 +163,6 @@ it before the code, per the house rule.
 - EH-002 (`apps/receiver/internal/webhook/runs_post.go:453-465`) — the existing 202
   fallback for the not-yet-persisted race.
 - BOOP-368 — the range half of the same incident.
-- BOOP-371 — the zero-dispatch placeholder whose
+- BOOP-422 — the zero-dispatch placeholder whose
   `emptyTelemetry()` produces the empty-model aggregate on a
   run that did make LLM calls.

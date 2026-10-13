@@ -89,5 +89,5 @@ Receiver-side only, ~150 lines including tests.
 
 - BOOP-375 — the pr_summaries machinery the index payload feeds
 - BOOP-377 — the `-r{N}` lineage naming (direction 2's precedent)
-- BOOP-372 — the artifact-integrity audit that found the sibling class
+- BOOP-423 — the artifact-integrity audit that found the sibling class
 - BOOP-222 — the artifact capture/upload origin
