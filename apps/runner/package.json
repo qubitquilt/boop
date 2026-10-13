@@ -15,7 +15,7 @@
     "typecheck": "bun x tsc --noEmit",
     "build": "bun x tsc",
     "test": "bun test src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts",
-    "test:node": "node --test --experimental-strip-types --no-warnings src/*.test.ts src/lib/*.test.ts src/lib/**/*.test.ts scripts/*.test.ts"
+    "test:node": "bun test"
   },
   "engines": {
     "node": ">=22"
