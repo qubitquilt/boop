@@ -119,6 +119,8 @@ Two consequences worth keeping:
 
 ## Status: shipped
 
+Merged to main via PR #367 (`9760cd5`) — the wave is landed.
+
 Verified on `linux/arm64`:
 
 | Check | Result |

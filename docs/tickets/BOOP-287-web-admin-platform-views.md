@@ -1,5 +1,10 @@
 # BOOP-287: web-admin — metrics + audit + billing + settings
 
+## Status
+
+Landed with the phase-11 admin UI wave (`43d5da9`, PR #267); the wave's end-to-end checks are recorded in the README status bullet. Per-ticket exit-criterion verification: not recorded.
+
+
 ## Goal
 
 The remaining admin surfaces: platform metrics, audit log,

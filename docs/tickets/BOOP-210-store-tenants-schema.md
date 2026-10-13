@@ -1,5 +1,10 @@
 # BOOP-210: store — tenants + tenant_repos schema
 
+## Status
+
+Landed with the tenant-foundation wave (`fe55231`, PR #230). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Add the `tenants` and `tenant_repos` tables to the store. New

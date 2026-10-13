@@ -1,5 +1,10 @@
 # BOOP-215: runner — tenant PVC checkout path
 
+## Status
+
+Landed with the tenant-foundation wave (`fe55231`, PR #230). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 The runner mounts the tenant PVC at `/work/<tenant>/<repo>` and

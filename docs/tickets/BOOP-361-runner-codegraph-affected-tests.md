@@ -69,6 +69,8 @@ rather than defending against.
 
 ## Status: shipped
 
+Merged to main via PR #367 (`9760cd5`) — the wave is landed.
+
 `affectedTestsMessage` in `setup.ts` (cap + rendering), the query
 in the `code-graph` sub-stage, and the append in `narrateSubStage`.
 

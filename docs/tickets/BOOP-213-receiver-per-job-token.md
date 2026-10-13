@@ -1,5 +1,10 @@
 # BOOP-213: receiver — per-Job dashboard token mint + verify
 
+## Status
+
+Landed with the tenant-foundation wave (`fe55231`, PR #230). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Replace the shared `RUNNER_TOKEN` with a per-Job token derived

@@ -1,5 +1,10 @@
 # BOOP-421: e2e — contract-shape the admin tenants fixture, retry the tenant row click
 
+## Status
+
+Landed (PR #409, `19a82b2`, 2026-10-13): the four previously-failing tests re-ran green and the full suite passed on the PR's e2e job. BOOP-428 records the backfill that added this section.
+
+
 ## Goal
 
 Cure the two deterministic faults behind the e2e reds on `main`

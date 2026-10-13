@@ -1,5 +1,10 @@
 # BOOP-312: runner — provider routing + model fallback arrays
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded. Authored there as `e1ad74d`.
+
+
 ## Goal
 
 Wire two cheap, high-leverage OpenRouter capabilities into every

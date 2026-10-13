@@ -1,5 +1,10 @@
 # BOOP-395: receiver — gate the legacy dashboard GET surface
 
+## Status
+
+Landed with the operations-visibility wave (`ff8d942`, one squashed wave commit; review fix-ups `056c9c7`, `636e656`). Exit-criterion verification: not recorded. Maintainer decision settled (README): gate the legacy surface; `RUNNER_TOKEN` removed.
+
+
 ## Goal
 
 Five read routes and one write route still carry the pre-BOOP-325

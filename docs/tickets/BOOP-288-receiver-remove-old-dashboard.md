@@ -1,5 +1,10 @@
 # BOOP-288: receiver — remove old Go-rendered dashboard
 
+## Status
+
+Landed with the enterprise stack tail (`617a38a`, PR #306). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Delete the `apps/receiver/internal/dashboard/` package, the

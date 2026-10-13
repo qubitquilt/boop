@@ -111,6 +111,8 @@ the actual code.
 
 ## Status: shipped
 
+Merged to main via PR #367 (`9760cd5`) — the wave is landed.
+
 `lib/codegraph.ts` (`buildCodeGraphBriefing`), the `code-graph`
 sub-stage between walkthrough and classify, `ctx.codeGraphBlock`,
 and injection into both prompt builders.

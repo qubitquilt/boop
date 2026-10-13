@@ -1,5 +1,10 @@
 # BOOP-275: receiver — admin metrics + audit + billing API endpoints
 
+## Status
+
+Landed on the `wave-1-api-completion` branch (`16b1e32`, PR #245). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Serve the platform-wide metrics, audit, and billing endpoints

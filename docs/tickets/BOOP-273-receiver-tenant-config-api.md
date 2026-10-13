@@ -1,5 +1,10 @@
 # BOOP-273: receiver — tenant config API endpoints
 
+## Status
+
+Landed (`8a3e3c4`) with the tenant-config API wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Serve the per-tenant config CRUD that the tenant settings UI

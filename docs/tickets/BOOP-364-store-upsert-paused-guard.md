@@ -1,5 +1,10 @@
 # BOOP-364: store — stop `UpsertTenant` from moving `paused`
 
+## Status
+
+Landed on `brave-toucan` (`2dd3a1b`), merged to main via PR #377 (`06dc000`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Make `paused` writable only through `PauseTenant`, so an

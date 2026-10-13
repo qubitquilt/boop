@@ -1,5 +1,10 @@
 # BOOP-260: pricing — tier ladder
 
+## Status
+
+Landed (`eb32671`) with the pricing-ladder wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 The pricing tiers are explicit, the per-plan `priority_class`

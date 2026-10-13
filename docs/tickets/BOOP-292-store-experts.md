@@ -1,5 +1,10 @@
 # BOOP-292: store — experts table + dynamic registry + tier gating
 
+## Status
+
+Landed with the enterprise stack tail (`617a38a`, PR #306). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Move expert definitions from

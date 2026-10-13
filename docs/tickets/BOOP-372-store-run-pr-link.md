@@ -1,5 +1,10 @@
 # BOOP-372: store — link `runs` to the PR
 
+## Status
+
+Landed with the PR entity wave (PR #380; `1e41f0b`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Every run points at a `prs` row, enforced by the database rather

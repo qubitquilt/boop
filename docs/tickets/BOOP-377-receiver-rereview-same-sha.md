@@ -1,5 +1,10 @@
 # BOOP-377: receiver — re-review a SHA that was already reviewed
 
+## Status
+
+Landed with the PR entity wave (PR #380; `4d48882`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Let a tenant deliberately re-review the same head SHA, without

@@ -1,5 +1,10 @@
 # BOOP-315: runner — stream expert thoughts + actions to disk
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded. Authored there as `3644edb`.
+
+
 ## Goal
 
 Persist the SDK's streaming events (reasoning deltas, tool

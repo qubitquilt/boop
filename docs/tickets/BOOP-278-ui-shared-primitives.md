@@ -1,5 +1,10 @@
 # BOOP-278: ui — shared primitives
 
+## Status
+
+Landed with the phase-10 scaffold (`164a283`, PR #265). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Build the shared component library at `packages/ui`. Every

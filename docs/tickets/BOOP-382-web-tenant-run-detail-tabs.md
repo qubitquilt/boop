@@ -1,5 +1,10 @@
 # BOOP-382: web-tenant — run detail tabs
 
+## Status
+
+Landed with the PR entity wave (PR #380; `67d6ec2`). Exit-criterion verification: not recorded. e2e/30-tenant.spec.ts coverage landed with the wave (19 tests green against the mock receiver).
+
+
 ## Goal
 
 Reshape the four data tabs so each one answers its question

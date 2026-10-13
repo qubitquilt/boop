@@ -1,5 +1,10 @@
 # BOOP-309: runner — prompt caching via promptCacheKey
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Cut input-token cost for the repeated large prompts. The

@@ -1,5 +1,10 @@
 # BOOP-272: store — tracked_prs schema
 
+## Status
+
+Landed (`3b24061`) with the tracked-PRs wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Add the `tracked_prs` table that backs the tenant UI's "PRs"

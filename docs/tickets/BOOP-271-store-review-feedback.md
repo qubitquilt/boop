@@ -1,5 +1,10 @@
 # BOOP-271: store — review_feedback schema
 
+## Status
+
+Landed (`f9651f5`) with the review-feedback wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Add the `review_feedback` table that captures the

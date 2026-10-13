@@ -1,5 +1,10 @@
 # BOOP-325: receiver — unify the /api/admin/ auth model and refresh the stale RBAC comments
 
+## Status
+
+Landed on the `wave-1-api-completion` branch (`16b1e32`, PR #245). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 One auth model per route under `/api/admin/*`, and no comment

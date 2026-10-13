@@ -1,5 +1,10 @@
 # BOOP-378: receiver — artifact download by artifact id
 
+## Status
+
+Landed with the PR entity wave (PR #380; `ed428fd`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Make "download selected" and "download all" expressible, by

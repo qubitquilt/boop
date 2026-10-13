@@ -1,5 +1,10 @@
 # BOOP-310: runner — OpenRouter module hygiene (dead code + stale comments)
 
+## Status
+
+Landed in the OpenRouter + audit-hardening wave (`4ffe6ff`, squashed from `feature/local-run-improvements`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Small dead-code and comment-drift fixes in the OpenRouter modules.

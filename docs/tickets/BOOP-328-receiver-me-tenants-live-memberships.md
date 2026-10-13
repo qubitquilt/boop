@@ -1,5 +1,10 @@
 # BOOP-328: receiver — /api/me/tenants serves live memberships, not the mint-time claim
 
+## Status
+
+Landed on the `wave-1-api-completion` branch (`16b1e32`, PR #245). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 `GET /api/me/tenants` should answer "tenants the caller belongs

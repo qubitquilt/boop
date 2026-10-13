@@ -1,5 +1,10 @@
 # BOOP-280: web-tenant — GitHub OAuth + tenant home + runs list
 
+## Status
+
+Landed with the phase-12 tenant UI wave (`641ba67`, PR #268). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 First reviewable surface on the tenant UI: the GitHub OAuth

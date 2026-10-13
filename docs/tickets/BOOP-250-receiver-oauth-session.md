@@ -1,5 +1,10 @@
 # BOOP-250: receiver — GitHub OAuth user flow + session JWT
 
+## Status
+
+Landed (`18097cf`) with the OAuth/session wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Tenant members authenticate via GitHub OAuth. The receiver

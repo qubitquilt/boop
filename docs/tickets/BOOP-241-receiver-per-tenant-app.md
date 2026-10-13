@@ -1,5 +1,10 @@
 # BOOP-241: receiver — per-tenant GitHub App onboarding
 
+## Status
+
+Landed (`a60e19f`) with the per-tenant App onboarding wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 The receiver handles the `installation` webhook event from a

@@ -1,5 +1,10 @@
 # BOOP-401: runner — drop the unusable Ruby source tarball
 
+## Status
+
+Landed (PR #386, `ff52bc7`).
+
+
 ## Goal
 
 Stop downloading and shipping Ruby source that cannot run.

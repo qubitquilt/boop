@@ -1,5 +1,10 @@
 # BOOP-386: runner — report codegraph + repo-size stats at end-of-run
 
+## Status
+
+Landed with the operations-visibility wave (`ff8d942`, one squashed wave commit; review fix-ups `056c9c7`, `636e656`). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Collect, once, the analysis-condition numbers BOOP-385 persists:

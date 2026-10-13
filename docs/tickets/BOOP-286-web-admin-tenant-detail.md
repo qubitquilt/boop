@@ -1,5 +1,10 @@
 # BOOP-286: web-admin — tenant detail
 
+## Status
+
+Landed with the phase-11 admin UI wave (`43d5da9`, PR #267); the wave's end-to-end checks are recorded in the README status bullet. Per-ticket exit-criterion verification: not recorded.
+
+
 ## Goal
 
 The `/tenants/[id]` page on the admin UI. The operator's deep

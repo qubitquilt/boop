@@ -1,5 +1,10 @@
 # BOOP-399: ci — run workspace lint, typecheck and unit tests
 
+## Status
+
+Landed (PR #388, `10408da`). Outstanding acceptance: mark `checks` a required status check (repo settings) and the deliberately-broken-lint verification on a web PR after merge (BOOP-434).
+
+
 ## Goal
 
 Make `pnpm lint`, `pnpm typecheck` and `pnpm test` actually run in

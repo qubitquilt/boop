@@ -1,5 +1,10 @@
 # BOOP-270: store — tenant_config schema
 
+## Status
+
+Landed (`86d9ba2`) with the tenant-config wave. Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Add the `tenant_config` table that holds the per-tenant review

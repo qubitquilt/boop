@@ -1,5 +1,10 @@
 # BOOP-277: web — Next.js monorepo scaffold
 
+## Status
+
+Landed with the phase-10 scaffold (`164a283`, PR #265). Exit-criterion verification: not recorded.
+
+
 ## Goal
 
 Stand up the two Next.js apps and the shared packages:
