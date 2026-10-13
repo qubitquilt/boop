@@ -1370,6 +1370,30 @@ Actions-cache usage timeline are in
   Audit-driven 300+ tickets land out-of-stack when ready
   (306→316 landed; the rest are still future).
 
+### Numbering — open waves claim a block first
+
+Number allocation is what the 2026-10-12 collision came from: two
+waves drafted the same numbers because each was written against a
+different `main`. The rule is unchanged — landed numbering wins and
+the open branch moves — but an open wave now **claims its block in
+this section before it drafts**, so a parallel branch can see the
+claim.
+
+- **Landed / owned through BOOP-416** (the auto-fix wave 407–414,
+  the artifacts tickets 415–416) **plus BOOP-421**.
+- **Claimed: BOOP-422–440** by the withheld 2026-10-12 audit / docs
+  wave — the audit log, the recovery-wave renumber, and the status
+  backfill. Release the block if that wave is dropped. Intended
+  layout: recovery wave 422–425, the fileless recovery-370 draft
+  426, audit-wave tickets 427–434.
+- New open waves take the next free number above the claims and add
+  a line here in the same commit that drafts them.
+
+Known open defect this block exists to fix: `BOOP-371`–`374` each
+name two tickets on `main` — the landed PR-entity wave and the
+2026-10-11 recovery wave. The recovery wave renumbers into the
+claimed block when the audit branch lands.
+
 ## Stack complete (BOOP-292, terminal)
 
 BOOP-200 → BOOP-292 is LANDED: the multi-tenant
