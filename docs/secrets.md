@@ -355,18 +355,32 @@ fingerprints + stamps only — the bytes never leave the store on a read
 path. The tenant settings UI generates rotation suggestions locally and
 replaces via `PUT /api/tenants/{id}/secrets/openrouter`; every write
 audits `secret.update` (visible on the secrets screen and the audit
-log). At submit time `submitJob` decrypts the tenant key and rides it
-onto the Job as `BOOP_OPENROUTER_API_KEY`; the platform key stays the
-fallback when no tenant key is stored, and a KMS decrypt failure at
-submit time **refuses the submission** (a 5xx — GitHub redelivers and
-the on-demand POST answers 500) rather than silently downgrading the
-run to the platform key while the tenant believes BYOK is active.
+log). At submit time `submitJob` decrypts the tenant key into a per-Job
+Secret named `<job-name>-byok` (`createTenantKeySecret`), and the
+review Job mounts it as a 0400 file at
+`/secrets/tenant-openrouter-api-key`. The runner reaches it through
+`BOOP_OPENROUTER_API_KEY_PATH`, which the receiver repoints at that
+mount — the env var is always a pointer, never a value. Before
+BOOP-417 the key rode the Job as a plaintext `BOOP_OPENROUTER_API_KEY`
+env Value, which is stored unencrypted in etcd and readable by anyone
+who can `kubectl get job -o yaml`; the tenant key now has the same
+posture as the platform key. A KMS decrypt failure at submit time
+**refuses the submission** (a 5xx — GitHub redelivers and the
+on-demand POST answers 500) rather than silently downgrading the run
+to the platform key while the tenant believes BYOK is active.
 
-Known tradeoff: the value rides the Job as a plaintext env Value
-until the follow-up moves it to a receiver-held mounted Secret (the
-platform key uses a 0400 mounted file today, so the env is a weaker —
-but documented, and rotation-reviewed — posture; see the BOOP-417
-entry on the Kaneo BOO board).
+The Secret is created *after* the Job so it can carry an
+`ownerReference`; the Job's `TTLSecondsAfterFinished` (3600s) means
+the garbage collector removes both together, and a review that is
+deleted early (the failed-Job replacement path) takes its Secret with
+it. A failed Secret create deletes the Job it was for and fails the
+submission — otherwise the pod would sit in `ContainerCreating` until
+`activeDeadlineSeconds`. A tenant that stored no key gets no Secret,
+no extra volume, and the pointer keeps naming the platform file.
+
+The receiver needs `secrets: create` and `secrets: delete` in its own
+namespace for this (`apps/k8s/base/role.yaml`). It cannot `list`
+Secrets, and cleanup never runs through it.
 
 ## Audit
 

@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/michaelruelas/boop-receiver/internal/auth"
 	boopgithub "github.com/michaelruelas/boop-receiver/internal/github"
 	"github.com/michaelruelas/boop-receiver/internal/kms"
@@ -726,9 +728,10 @@ func TestTenantReposEndpoints(t *testing.T) {
 }
 
 // TestTenantOpenRouterKeyDecrypt is BOOP-283 D4's submitJob
-// half: the handler decrypts the stored key for the Job env
-// and the jobbuilder injects BOOP_OPENROUTER_API_KEY. The
-// three outcomes are the review-B1 contract: no row →
+// half: the handler decrypts the stored key that the submit
+// path writes into the per-Job Secret (BOOP-417; it was a
+// Job env Value before). The three outcomes are the review-B1
+// contract: no row →
 // ("", nil), stored + decryptable → the key, stored +
 // decrypt failure → ("", err) and the submit path refuses.
 func TestTenantOpenRouterKeyDecrypt(t *testing.T) {
@@ -786,26 +789,59 @@ func (failingKMS) Decrypt(context.Context, []byte) ([]byte, error) {
 func (failingKMS) Name() string { return "failing" }
 
 // TestJobEnvTenantOpenRouterKey pins the jobbuilder half of
-// BOOP-283 D4: the env var appears only when the key is set.
+// BOOP-417: the BYOK key never appears as an env value, and
+// the pointer moves to the per-Job mount when the tenant
+// stored a key. Before BOOP-417 this was a plaintext
+// BOOP_OPENROUTER_API_KEY Value in the Job spec.
 func TestJobEnvTenantOpenRouterKey(t *testing.T) {
+	const key = "sk-or-byok"
 	base := templateVars{JobName: "boop-test", DashboardURL: "http://x", JobTokenSecret: "k"}
+
 	env := reviewJobEnvVars(base, "tok")
-	for _, e := range env {
-		if e.Name == "BOOP_OPENROUTER_API_KEY" {
-			t.Fatalf("BYOK key env present without a tenant key")
-		}
-	}
+	assertNoKeyInJobSpec(t, env, "")
+	assertEnvValue(t, env, "BOOP_OPENROUTER_API_KEY_PATH", openrouterKeyMountPath)
+
 	withKey := base
-	withKey.TenantOpenRouterKey = "sk-or-byok"
+	withKey.TenantOpenRouterKey = key
 	env = reviewJobEnvVars(withKey, "tok")
-	found := false
-	for _, e := range env {
-		if e.Name == "BOOP_OPENROUTER_API_KEY" && e.Value == "sk-or-byok" {
-			found = true
+	// The whole point: no env var carries the key, and the
+	// pointer names the tenant's own mount.
+	assertNoKeyInJobSpec(t, env, key)
+	assertEnvValue(t, env, "BOOP_OPENROUTER_API_KEY_PATH", tenantKeyMountPath)
+}
+
+// assertNoKeyInJobSpec fails when any env var — by name or by
+// value — carries the BYOK key. Scanning every value (not just
+// the one this ticket removed) is what keeps a future rename
+// from quietly reopening the plaintext path.
+func assertNoKeyInJobSpec(t *testing.T, env []corev1.EnvVar, key string) {
+	t.Helper()
+	seen := map[string]int{}
+	for i, e := range env {
+		seen[e.Name]++
+		if e.Name == "BOOP_OPENROUTER_API_KEY" {
+			t.Errorf("env[%d] BOOP_OPENROUTER_API_KEY is back; the BYOK key must ride a mounted file", i)
+		}
+		if key != "" && strings.Contains(e.Value, key) {
+			t.Errorf("env[%d] %s carries the BYOK key in plaintext", i, e.Name)
 		}
 	}
-	if !found {
-		t.Fatalf("BYOK key env missing with a tenant key set")
+	for name, n := range seen {
+		if n > 1 {
+			t.Errorf("env var %s appears %d times; the last one silently wins", name, n)
+		}
 	}
 }
 
+func assertEnvValue(t *testing.T, env []corev1.EnvVar, name, want string) {
+	t.Helper()
+	for _, e := range env {
+		if e.Name == name {
+			if e.Value != want {
+				t.Errorf("%s = %q, want %q", name, e.Value, want)
+			}
+			return
+		}
+	}
+	t.Errorf("%s missing from the Job env", name)
+}

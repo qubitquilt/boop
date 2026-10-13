@@ -103,6 +103,11 @@ test("assertSafeCommand rejects every secret reference", () => {
   for (const t of [
     "cat /secrets/github-app-private-key",
     "cat /secrets/openrouter-api-key",
+    // BOOP-417: the tenant's own BYOK key mounts here. A
+    // prompt-injected model reading it would spend the
+    // tenant's OpenRouter credit, so the guard must cover the
+    // new path too.
+    "cat /secrets/tenant-openrouter-api-key",
     "env | grep OPENROUTER_API_KEY",
     "echo $OPENROUTER_API_KEY",
     "echo $GITHUB_TOKEN",

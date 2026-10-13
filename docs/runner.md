@@ -275,7 +275,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_FEATURE_FLAGS_JSON` | Job template (BOOP-287 D1) | The RESOLVED feature-flag set for this run — a `{[flag_key]: true}` map the receiver computed at submit time from the tenant's enabled `feature_flags` rows and the run's bucketed user hash. Read via `src/lib/flags.ts` (`parseFeatureFlags` / `isEnabled`); absent or malformed = empty set (a broken stamp never fails a review). Flags gate optional runner behavior only — never receiver routing. |
 | `BOOP_DEFAULT_SKILL_SET_JSON` | Job template | The tenant's default skill set — replaces the classifier's pick as the dispatch panel. |
 | `BOOP_CUSTOM_SKILLS_JSON` | Job template | Tenant-authored skills (`[{name, prompt}]`); registered into the dispatch pool at boot. |
-| `OPENROUTER_API_KEY` | `boop-secrets` | LLM API key |
+| `OPENROUTER_API_KEY` | set by the runner at handshake, never by the Job | The LLM API key, read from a mounted file. The receiver ships only `BOOP_OPENROUTER_API_KEY_PATH` — a pointer to either the platform `boop-secrets` mount or the tenant's own BYOK Secret (BOOP-417) — and `handshakeStage` reads that path into `deps.env.OPENROUTER_API_KEY`. No API key value ever rides the Job spec. |
 | `OPENROUTER_MODEL` | Job template | Model id (e.g. `openrouter/auto`). The SDK is the only invocation path; this is where the model name comes from. |
 | `BOOP_STATUS_COMMENT_ID` | Job template | Status comment to PATCH (empty if none; runner falls back to posting fresh) |
 | `BOOP_REACTION_COMMENT_ID` | Job template | Comment to react on failure (usually the trigger comment) |

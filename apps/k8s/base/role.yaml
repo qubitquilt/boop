@@ -57,6 +57,25 @@ rules:
   - apiGroups: ["traefik.io"]
     resources: ["ingressroutes"]
     verbs: ["create", "delete", "get", "list", "watch"]
+  # BOOP-417: the per-Job Secret carrying a tenant's own BYOK
+  # OpenRouter key. The receiver decrypts the key from
+  # tenant_secrets at submit time and writes it into
+  # <job-name>-byok, which the review Job mounts as a 0400
+  # file — the same posture the platform key already has.
+  # Without this the key would have to ride the Job spec as a
+  # plaintext env value, which is stored unencrypted in etcd.
+  #
+  # Deliberately NOT granted: list/watch (the receiver never
+  # enumerates Secrets — it only creates one it already
+  # named), update/patch (a stale Secret is deleted and
+  # recreated so it gets a fresh UID the garbage collector's
+  # pending delete cannot match), and delete of anything the
+  # receiver did not create — cleanup is the Job's
+  # ownerReference plus TTLSecondsAfterFinished, so the GC
+  # removes the Secret without the receiver acting.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

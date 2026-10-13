@@ -214,9 +214,20 @@ Settings screens (BOOP-282–284) are tenant-admin gated — sign in as a
 user with the admin membership row. To verify a config edit reaches the
 next runner Job, check the Job's `BOOP_PERSONA_JSON` /
 `BOOP_MODELS_JSON` / `BOOP_DEFAULT_SKILL_SET_JSON` env in
-`kubectl get job -o yaml`, and a stored OpenRouter key via
-`BOOP_OPENROUTER_API_KEY` on that Job (BOOP-283); the audit log screen
-shows the `config.*.update` / `repo.*` / `member.*` rows backing each
+`kubectl get job -o yaml`. A stored OpenRouter key is NOT in that env
+block (BOOP-417): it mounts as a file, so check the pointer and the
+Secret instead —
+
+```sh
+kubectl get job -n dev-tools <job> -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="BOOP_OPENROUTER_API_KEY_PATH")].value}'
+kubectl get secret -n dev-tools <job>-byok -o jsonpath='{.metadata.ownerReferences[0].name}'
+```
+
+The path is `/secrets/tenant-openrouter-api-key` when the tenant has a
+BYOK key and `/secrets/openrouter-api-key` when it does not. The
+Secret disappears with the Job (`TTLSecondsAfterFinished`), so a Job
+that has been reaped has no Secret either. The audit log screen shows
+the `config.*.update` / `repo.*` / `member.*` rows backing each
 mutation.
 
 ## Prereqs
@@ -638,6 +649,7 @@ the cluster does not match the GitHub App config. Compare
 | Change the dedup key | `apps/receiver/internal/webhook/handler.go` `buildJobName` |
 | Change the request grammar | `apps/receiver/internal/webhook/handler.go` `reviewRequestRegex` |
 | Add a new env var to the Job | `apps/receiver/internal/webhook/jobbuilder.go` (`reviewJobEnvVars`) + `apps/runner/src/lib/config.ts` `loadConfig` (env destructuring) + `apps/runner/src/index.ts` (ctx field uses) |
+| Change which secret a Job carries | No key value may ride the Job spec — `kubectl get job -o yaml` is readable by anyone with Job read access, and etcd stores env values unencrypted. The contract is a pointer: `reviewJobEnvVars` sets `BOOP_OPENROUTER_API_KEY_PATH`, `jobbuilder.go`'s `tenantKeyMount` / `tenantKeyVolumeFor` add the mount, `jobs.go`'s `createTenantKeySecret` writes the Secret with an `ownerReference` so the Job's TTL reaps it, and the runner's `handshakeStage` reads the file with no env fallback (`apps/runner/src/lib/workflow.ts`). A key that needs to reach a pod also needs an RBAC grant in `apps/k8s/base/role.yaml` and a `tools.ts` `SECRET_TOKENS` entry. `apps/receiver/internal/webhook/boop417_test.go` asserts the rendered Job carries no key value. |
 | Tune the auto-fix budget | The four `BOOP_AUTOFIX_*` knobs (`BOOP-408`) are Job-template env, not `reviewJobEnvVars` — the receiver needs no code when a tenant raises them, but `runner_resources.active_deadline_seconds` must cover the review ceiling + the fixer slice (see the runner's boot `runner-budget` line), and a longer fixer slice holds the repo Lease longer (BOOP-216). See [operations.md](./operations.md#auto-fix-lease-queueing). |
 | Bump the OpenRouter SDK version | `apps/runner/package.json` |
 | Add a new cluster overlay | [deployment.md](./deployment.md#to-add-a-new-cluster) |
