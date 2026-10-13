@@ -168,11 +168,10 @@ func TestNoTenantKeyMeansNoVolumeOrMount(t *testing.T) {
 	if findVolume(job, "tenant-openrouter-key") != nil {
 		t.Error("tenant key volume present with no stored key")
 	}
-	for _, e := range cont.Env {
-		if e.Name == "BOOP_OPENROUTER_API_KEY_PATH" && e.Value != "/secrets/openrouter-api-key" {
-			t.Errorf("pointer = %q, want the platform mount", e.Value)
-		}
-	}
+	// assertEnvValue, not a scan: a scan only fires when the var
+	// exists, so dropping BOOP_OPENROUTER_API_KEY_PATH from the
+	// block entirely would leave this test green.
+	assertEnvValue(t, cont.Env, "BOOP_OPENROUTER_API_KEY_PATH", "/secrets/openrouter-api-key")
 }
 
 // TestCreateTenantKeySecretOwnsItToTheJob pins the cleanup
@@ -377,6 +376,31 @@ func TestSubmitJobCoreWritesTheKeySecret(t *testing.T) {
 		t.Error("the created Job spec carries the tenant key in plaintext")
 	}
 
+	// The wiring half, on the same rendered Job. Without these the
+	// test proves a Secret exists and no key leaks, but a submit
+	// path that forgot to plumb the key would still build a correct
+	// Secret and still produce a key-free spec — and every test would
+	// stay green while BYOK tenants silently ran on the platform key.
+	cont := byokContainer(t, job)
+	if findMount(cont, "/secrets/tenant-openrouter-api-key") == nil {
+		t.Error("the created Job does not mount the tenant BYOK key")
+	}
+	assertEnvValue(t, cont.Env, "BOOP_OPENROUTER_API_KEY_PATH", "/secrets/tenant-openrouter-api-key")
+	vol := findVolume(job, "tenant-openrouter-key")
+	if vol == nil {
+		t.Fatal("the created Job has no tenant-openrouter-key volume")
+	}
+	if vol.Secret == nil {
+		t.Fatal("tenant-openrouter-key volume is not a Secret volume")
+	}
+	// The name is the contract between the submit path and the
+	// jobbuilder: one derives it from the Job, the other reads it
+	// off the volume. Derive it here rather than hardcode, so a
+	// rename of the rule fails rather than drifts.
+	if want := tenantKeySecretName(jobName); vol.Secret.SecretName != want {
+		t.Errorf("volume sources Secret %q, want %q", vol.Secret.SecretName, want)
+	}
+
 	secret, err := kube.CoreV1().Secrets("dev-tools").Get(ctx, jobName+"-byok", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get tenant key secret: %v", err)
@@ -389,16 +413,61 @@ func TestSubmitJobCoreWritesTheKeySecret(t *testing.T) {
 	}
 }
 
+// TestSubmitJobCoreWithNoTenantKeyStaysOnPlatformMount is the
+// keyless half of the same contract, driven through the real
+// submitJobCore. A tenant that stored no key must get no Secret, no
+// extra volume, and a pointer still naming the platform mount —
+// the pre-BYOP-417 shape, which is what makes "no key" the honest
+// fallback rather than an error.
+func TestSubmitJobCoreWithNoTenantKeyStaysOnPlatformMount(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	seedTenantWithNoKey(t, st, "acme")
+
+	kube := fake.NewSimpleClientset()
+	h := newSubmitCoreTestHandler(st, kube)
+	h.kmsProvider = kms.NewNoop()
+
+	if _, err := h.submitJobCore(ctx, submitJobArgs{
+		delivery:         "delivery-417-keyless",
+		owner:            "acme",
+		repo:             "boop",
+		number:           42,
+		headSHA:          "abcdef1234567890",
+		baseRef:          "main",
+		reason:           "pull_request.opened",
+		installationID:   999,
+		reviewNumber:     1,
+		verifiedTenantID: "acme",
+	}); err != nil {
+		t.Fatalf("submitJobCore: %v", err)
+	}
+
+	jobName := store.BuildJobName("acme", "boop", 42, "abcdef1234567890")
+	job, err := kube.BatchV1().Jobs("dev-tools").Get(ctx, jobName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	cont := byokContainer(t, job)
+	if findMount(cont, "/secrets/tenant-openrouter-api-key") != nil {
+		t.Error("keyless tenant got the BYOK mount")
+	}
+	if findVolume(job, "tenant-openrouter-key") != nil {
+		t.Error("keyless tenant got the BYOK volume")
+	}
+	assertEnvValue(t, cont.Env, "BOOP_OPENROUTER_API_KEY_PATH", "/secrets/openrouter-api-key")
+
+	if _, err := kube.CoreV1().Secrets("dev-tools").Get(ctx, jobName+"-byok", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("keyless tenant produced a Secret anyway; get err = %v", err)
+	}
+}
+
 // seedTenantWithByokKey creates a tenant plus the encrypted
 // tenant_secrets row TenantOpenRouterKey reads.
 func seedTenantWithByokKey(t *testing.T, st *store.Store, tenantID, key string) {
 	t.Helper()
+	seedTenantWithNoKey(t, st, tenantID)
 	ctx := context.Background()
-	if _, err := st.UpsertTenant(ctx, store.Tenant{
-		ID: tenantID, DisplayName: tenantID, Plan: store.PlanSolo, StorageQuotaGB: 5,
-	}); err != nil {
-		t.Fatalf("seed tenant: %v", err)
-	}
 	enc, err := kms.NewNoop().Encrypt(ctx, []byte(key))
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
@@ -408,5 +477,17 @@ func seedTenantWithByokKey(t *testing.T, st *store.Store, tenantID, key string) 
 		Fingerprint: secretFingerprint([]byte(key)), UpdatedBy: "test",
 	}); err != nil {
 		t.Fatalf("seed tenant secret: %v", err)
+	}
+}
+
+// seedTenantWithNoKey creates a tenant with no tenant_secrets row —
+// the shape a tenant has before storing a BYOK key, and the one the
+// keyless submit test needs.
+func seedTenantWithNoKey(t *testing.T, st *store.Store, tenantID string) {
+	t.Helper()
+	if _, err := st.UpsertTenant(context.Background(), store.Tenant{
+		ID: tenantID, DisplayName: tenantID, Plan: store.PlanSolo, StorageQuotaGB: 5,
+	}); err != nil {
+		t.Fatalf("seed tenant: %v", err)
 	}
 }
