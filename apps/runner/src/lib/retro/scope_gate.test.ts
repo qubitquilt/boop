@@ -7,7 +7,7 @@
 // smarter than its documentation claims, which is fine, but then the
 // documentation needs updating too.
 
-import { describe, test } from "node:test";
+import { describe, test } from "bun:test";
 import assert from "node:assert/strict";
 
 import { enforceScope } from "./run.ts";
