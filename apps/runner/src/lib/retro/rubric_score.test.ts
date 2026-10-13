@@ -5,7 +5,7 @@
 // in terms, and the test "a prose-scoped observation is not caught" below is
 // the assertion that keeps anyone from mistaking this for the mechanism.
 
-import { describe, test } from "node:test";
+import { describe, test } from "bun:test";
 import assert from "node:assert/strict";
 
 import type { RetroAnalysis, RetroObservation } from "./analyze.ts";
