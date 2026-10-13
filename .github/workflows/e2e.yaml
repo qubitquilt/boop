@@ -115,6 +115,17 @@ jobs:
       - name: Install Chromium system dependencies
         run: pnpm exec playwright install-deps chromium
 
+      # The cache above archives both paths in full, and four of apt's
+      # entries are root-owned and unreadable by the runner user:
+      # archives/lock, archives/partial, lists/lock and lists/partial.
+      # tar exits 2 on them, which abandons the whole save, so the
+      # playwright-apt key was never created and every run since the
+      # cache landed has been a miss. This runs after install-deps so
+      # it cannot race apt, and the cache action's own post step runs
+      # after this one. Same passwordless sudo api-drift.yaml uses.
+      - name: Make apt cache paths readable
+        run: sudo chmod -R a+rX /var/cache/apt /var/lib/apt/lists
+
       # ~90MB of browser. Without this cache every run re-downloads it
       # on the pod, which dominates the job's wall clock.
       - name: Cache Playwright browsers
