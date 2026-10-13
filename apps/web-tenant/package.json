@@ -14,14 +14,14 @@
     "@boop/api-client": "workspace:*",
     "@boop/ui": "workspace:*",
     "jose": "^6.2.12",
-    "js-yaml": "^5.4.2",
+    "js-yaml": "^5.4.3",
     "next": "15.5.27",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@types/node": "^26.6.4",
+    "@types/node": "^26.6.5",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "eslint": "^8.57.1",
