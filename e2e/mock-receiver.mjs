@@ -419,13 +419,18 @@ const ROUTES = new Map([
     {
       tenants: [
         {
-          tenant_id: "acme",
-          slug: "acme",
+          // The AdminTenantEntry contract shape (openapi.yaml /
+          // types.gen.ts): the receiver's PlatformTenantEntry marshals
+          // `id`, not `tenant_id`. A stale tenant_id-shaped fixture
+          // here made every RunsFilters option and every TenantsTable
+          // row key on undefined — the React key warning the admin
+          // console-error tests intermittently catch.
+          id: "acme",
           display_name: "Acme Corp",
           plan: "team",
-          status: "active",
+          paused: false,
+          repo_count: 128,
           created_at: "2026-01-04T09:12:00Z",
-          review_count: 128,
         },
       ],
     },
