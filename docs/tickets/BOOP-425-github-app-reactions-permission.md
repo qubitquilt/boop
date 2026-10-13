@@ -1,4 +1,6 @@
-# BOOP-374: GitHub App — reactions permission missing; comment-trigger ack 403s
+# BOOP-425: GitHub App — reactions permission missing; comment-trigger ack 403s
+
+> Renumbered from BOOP-374 (2026-10-13, off the 371–374 collision; see the numbering note in README.md): the number collided with the landed PR-entity wave ticket of the same number. The PR-entity numbers win, per the repo renumbering precedent (`eda9332`).
 
 ## Goal
 
@@ -69,4 +71,4 @@ judgment call is scope 3's fallback direction.
 ## Related
 
 - The 2026-10-11 #377 incident family: BOOP-368, BOOP-369,
-  BOOP-371, BOOP-372, BOOP-373.
+  BOOP-422, BOOP-423, BOOP-424.

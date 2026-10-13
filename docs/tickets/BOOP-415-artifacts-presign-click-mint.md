@@ -93,5 +93,5 @@ so a future surface does not reintroduce the shape.
 ## Related
 
 - BOOP-378 — the artifact download endpoint this flow rides
-- BOOP-372 — the missing-object class this ticket's diagnosis ruled out
+- BOOP-423 — the missing-object class this ticket's diagnosis ruled out
 - BOOP-388 — the run-log presign surface the audit covered
