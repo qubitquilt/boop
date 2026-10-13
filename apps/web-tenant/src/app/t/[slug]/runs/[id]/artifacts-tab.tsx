@@ -8,17 +8,21 @@ import {
   SurfaceHeaderTitle,
 } from "@boop/ui";
 import type { TenantArtifactsResponse } from "@boop/api-client/tenant";
-import { BoopApiError, tenantApi } from "@/lib/client-api";
+import { tenantApi } from "@/lib/client-api";
+import {
+  downloadMany,
+  downloadViaBlob,
+  summarizeOutcomes,
+} from "@/lib/presign-download";
 
 /**
- * BOOP-281d / D4, reshaped by BOOP-382: the artifacts tab.
- * An uploaded artifact is the only kind shown (the state is
- * assumed — the ledger drops entries whose upload failed), the
- * sha256 and the s3_key directory prefix are gone in favour of
- * the artifact's filename, kind is a BOOP-379 tag filter rather
- * than a column, and checkbox multi-select plus Download
- * selected / Download all ride BOOP-378's id-keyed route —
- * N presigns from the client, each with its own 5-minute TTL.
+ * BOOP-281d / D4, reshaped by BOOP-382, download mechanics by
+ * BOOP-415: every download mints its presign at click time and hands
+ * the bytes to the browser as a Blob — the presigned URL (5-minute
+ * TTL) never reaches the address bar, and nothing expires between
+ * mint and click. "Download selected / all" runs the same helper per
+ * artifact, awaited in order: browser multiple-download consent
+ * fires once, and no popup-blocker race can eat the later files.
  */
 
 type ArtifactRow = TenantArtifactsResponse["artifacts"][number];
@@ -46,40 +50,38 @@ export function ArtifactsTab({
 
   const uploaded = artifacts.artifacts.filter((a) => a.uploaded);
 
+  function filenameFor(id: number): string {
+    const row = artifacts.artifacts.find((a) => a.id === id);
+    return filenameOf(row?.s3_key ?? `artifact-${id}`);
+  }
+
   async function downloadOne(id: number) {
     setBusy(`a${id}`);
     setError(null);
     try {
-      const dl = await tenantApi().presignArtifactDownloadByID(slug, runID, id);
-      window.open(dl.url, "_blank", "noopener");
-    } catch (err) {
-      setError(
-        err instanceof BoopApiError
-          ? `presign failed (${err.status})`
-          : String(err),
+      const outcome = await downloadViaBlob(filenameFor(id), () =>
+        tenantApi().presignArtifactDownloadByID(slug, runID, id),
       );
+      if (!outcome.ok) setError(outcome.reason);
     } finally {
       setBusy(null);
     }
   }
 
-  async function downloadMany(ids: number[], label: string) {
+  async function downloadBatch(ids: number[], label: string) {
     setBusy(label);
     setError(null);
     try {
-      // "Download all" is N presigns issued from the client, each
-      // with the existing 5-minute TTL — the receiver signs
-      // bytes, it does not stream them (BOOP-378 non-goal).
-      for (const id of ids) {
-        const dl = await tenantApi().presignArtifactDownloadByID(slug, runID, id);
-        window.open(dl.url, "_blank", "noopener");
-      }
-    } catch (err) {
-      setError(
-        err instanceof BoopApiError
-          ? `presign failed (${err.status})`
-          : String(err),
+      // BOOP-415: sequential awaited blob downloads — one presign
+      // per artifact, minted at the moment of its own download.
+      const outcomes = await downloadMany(
+        ids.map((id) => ({
+          filename: filenameFor(id),
+          presign: () =>
+            tenantApi().presignArtifactDownloadByID(slug, runID, id),
+        })),
       );
+      setError(summarizeOutcomes(label, outcomes));
     } finally {
       setBusy(null);
     }
@@ -125,7 +127,7 @@ export function ArtifactsTab({
         header={
           <SurfaceHeaderTitle
             title="Artifacts"
-            subtitle="Downloads open a presigned URL valid for 5 minutes"
+            subtitle="Downloads mint a presigned URL at click time and save the file directly"
           />
         }
       >
@@ -140,7 +142,7 @@ export function ArtifactsTab({
           <Button
             size="sm"
             disabled={selectedIds.length === 0 || busy !== null}
-            onClick={() => void downloadMany(selectedIds, "selected")}
+            onClick={() => void downloadBatch(selectedIds, "selected")}
           >
             {busy === "selected"
               ? "Signing…"
@@ -149,7 +151,7 @@ export function ArtifactsTab({
           <Button
             size="sm"
             disabled={uploaded.length === 0 || busy !== null}
-            onClick={() => void downloadMany(uploaded.map((a) => a.id), "all")}
+            onClick={() => void downloadBatch(uploaded.map((a) => a.id), "all")}
           >
             {busy === "all" ? "Signing…" : `Download all (${uploaded.length})`}
           </Button>
