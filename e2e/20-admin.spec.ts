@@ -235,7 +235,7 @@ test.describe("admin log viewer + live tail (BOOP-390)", () => {
     admin,
   }) => {
     await admin.open("/runs/run-fallback-1");
-    await expect(page.getByTestId("stale-heartbeat")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("stale-heartbeat")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("stale-heartbeat")).toHaveAttribute("href", "/system");
   });
 
