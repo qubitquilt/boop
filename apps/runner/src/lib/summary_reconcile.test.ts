@@ -999,7 +999,7 @@ test("computeCanonicalFolded: a kept finding object is not folded, a same-id twi
   const kept: Finding = { id: "B-1", expert: "e", severity: "blocking", title: "k", body: "b", path: "a.ts", line: 5 };
   const twin: Finding = { id: "B-1", expert: "e", severity: "blocking", title: "t", body: "b", path: "b.ts", line: 9 };
   const ledger: ReconcileLedger = {
-    keptRowList: [{ id: "B1", path: "a.ts" }],
+    keptRowList: [{ narratorId: "B1", path: "a.ts" }],
     keptCanonicalFindings: new Set([kept]),
     droppedPathLines: new Set(),
     reconcilerDroppedIds: new Set(),
@@ -1030,6 +1030,38 @@ test("reconcileSummary: a same-id twin on the kept row's path records foldedInto
     path: "a.ts",
     line: 9,
     foldedInto: "B1",
+    method: "narrator-fold",
+  });
+});
+
+test("reconcileSummary: a backfill-kept twin's same-id sibling still reaches the fold record (BOOP-346)", () => {
+  // The reachable masking shape on the backfill path: the same canonical
+  // id on two findings, one kept through a `findingId`-tagged inline (the
+  // synthesized row) while the narrator's own rows drop under an invented
+  // prefix. Reverting the backfill identity write to id keying masks the
+  // twin and empties the fold record; this pins that write.
+  const findings: Finding[] = [
+    { id: "B-1", expert: "e", severity: "blocking", title: "one", body: "b", path: "a.ts", line: 5 },
+    { id: "B-1", expert: "e", severity: "blocking", title: "two", body: "b", path: "b.ts", line: 9 },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| X1 | 🔴 Blocking | `a.ts:5` | invented |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "a.ts", line: 5, body: "anchor this", findingId: "B1" },
+  ];
+  const { report } = reconcileSummary(summary, findings, inlines);
+  assert.equal(report.rowsSynthesized, 1);
+  assert.equal(report.canonicalFolded.length, 1);
+  assert.deepEqual(report.canonicalFolded[0], {
+    id: "B-1",
+    path: "b.ts",
+    line: 9,
+    foldedInto: null,
     method: "narrator-fold",
   });
 });
