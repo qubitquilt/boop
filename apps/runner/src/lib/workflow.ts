@@ -1184,7 +1184,7 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   // not the run failed — and the coverage gap is recorded.
   const scan = await scanForSecrets(
     (state.review.inlineComments || []).map((c, i) => ({
-      id: c.findingId || `inline-${i}`,
+      id: c.narratorId || `inline-${i}`,
       expert: "inline",
       body: c.body,
     })),
@@ -1192,7 +1192,7 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     deps,
   );
   const inlineComments = state.review.inlineComments.map((c, i) => {
-    const redacted = scan.findings.find((f) => f.id === (c.findingId || `inline-${i}`));
+    const redacted = scan.findings.find((f) => f.id === (c.narratorId || `inline-${i}`));
     return redacted && redacted.body !== c.body ? { ...c, body: redacted.body } : c;
   });
   if (scan.redacted.length > 0) {
@@ -2697,7 +2697,7 @@ async function anchorReviewInlines(
     path: c.path,
     line: c.line,
     body: c.body,
-    ...(c.findingId ? { findingId: c.findingId } : {}),
+    ...(c.narratorId ? { narratorId: c.narratorId } : {}),
     ...(c.existingCode ? { existingCode: c.existingCode } : {}),
     ...(Number.isInteger(c.endLine) ? { endLine: c.endLine } : {}),
   }));
@@ -2705,7 +2705,7 @@ async function anchorReviewInlines(
     path: c.path,
     line: 0,
     body: c.body,
-    ...(c.findingId ? { findingId: c.findingId } : {}),
+    ...(c.narratorId ? { narratorId: c.narratorId } : {}),
     ...(c.existingCode ? { existingCode: c.existingCode } : {}),
   }));
   return {
@@ -2728,7 +2728,7 @@ function foldUnanchoredIntoSummary(
 ): string {
   if (unanchored.length === 0) return summary;
   const lines = unanchored.map((c) => {
-    const id = c.findingId ? `\`${c.findingId}\` ` : "";
+    const id = c.narratorId ? `\`${c.narratorId}\` ` : "";
     const loc = c.path ? `(${c.path}) ` : "";
     const body = (c.body || "").split("\n")[0]!.trim().slice(0, 300);
     return `- ${id}${loc}${body}`;

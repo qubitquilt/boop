@@ -4499,12 +4499,12 @@ test("narrate resolves inline snippet anchors against the diff and folds the una
   };
   const state: { openrouterApiKey?: string } = { openrouterApiKey: "fake" };
   await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
-  const review = (state as { review?: { inlineComments: Array<{ path: string; line: number; findingId?: string; existingCode?: string }>; summary: string } }).review;
+  const review = (state as { review?: { inlineComments: Array<{ path: string; line: number; narratorId?: string; existingCode?: string }>; summary: string } }).review;
   assert.ok(review, "state.review must be set");
   assert.equal(review.inlineComments.length, 1, "only the anchored comment survives");
   assert.equal(review!.inlineComments[0]!.path, "src/foo.ts");
   assert.equal(review!.inlineComments[0]!.line, 13);
-  assert.equal(review!.inlineComments[0]!.findingId, "B1");
+  assert.equal(review!.inlineComments[0]!.narratorId, "B1");
   assert.equal(review!.inlineComments[0]!.existingCode, "const c = 3;");
   assert.match(review!.summary, /Findings without a resolved anchor/);
   assert.match(review!.summary, /cannot anchor/);
@@ -4590,16 +4590,16 @@ function anchorBlock(rows: string[], inlines: string[]): string {
 }
 
 function reviewAfterNarrate(state: Record<string, unknown>): {
-  inlineComments: Array<{ path: string; line: number; findingId?: string }>;
+  inlineComments: Array<{ path: string; line: number; narratorId?: string }>;
   summary: string;
 } {
   return (state as {
     review?: {
-      inlineComments: Array<{ path: string; line: number; findingId?: string }>;
+      inlineComments: Array<{ path: string; line: number; narratorId?: string }>;
       summary: string;
     };
   }).review as {
-    inlineComments: Array<{ path: string; line: number; findingId?: string }>;
+    inlineComments: Array<{ path: string; line: number; narratorId?: string }>;
     summary: string;
   };
 }

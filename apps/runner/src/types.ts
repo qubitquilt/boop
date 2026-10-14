@@ -884,15 +884,14 @@ export type InlineComment = {
   // Equal to `line` for a single-line anchor; `0` when the
   // comment is unanchorable.
   endLine?: number;
-  // Optional finding id (`B1`, `F2`, `O3`, `Q1`) the narrator
-  // tagged this inline with. The reconciler uses it to map
-  // table-row ↔ inline without relying on positional order
-  // (boop-210-5 incident: 4 inlines matched 4 rows by position
-  // but postReview stripped the cells anyway because the
-  // reconciler's expert pin disagreed with the inline's
-  // path:line). When present, prefer id-based matching.
+  // The narrator's row label (`B1`, `F2`, `O3`, `Q1`) for the finding
+  // this inline belongs to. Distinct from the canonical `Finding.id`
+  // (`B-1`): the reconciler maps this label to a table row without
+  // relying on positional order (boop-210-5 incident: 4 inlines matched
+  // 4 rows by position but postReview stripped the cells anyway because
+  // the reconciler's expert pin disagreed with the inline's path:line).
   // Optional for back-compat with older narrator output.
-  findingId?: string;
+  narratorId?: string;
 };
 
 // Classification carries the PR type plus the ranked expert

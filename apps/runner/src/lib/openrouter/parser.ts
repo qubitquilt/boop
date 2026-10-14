@@ -287,7 +287,7 @@ function finalizeReview(
     //   3. `path:line: body`     — the oldest form.
     //
     // Shape #1 is tried first (a line starting with `{`); on a
-    // JSON miss the two legacy regexes run. We keep `findingId`
+    // JSON miss the two legacy regexes run. We keep `narratorId`
     // on every parsed row so the reconciler can match by id
     // first and fall back to position. `existingCode` is kept so
     // the narrate stage's resolver (`line_anchor.ts`) can anchor
@@ -300,10 +300,10 @@ function finalizeReview(
     let refPath = "";
     let lineStr = "";
     let body = "";
-    let findingId: string | undefined;
+    let narratorId: string | undefined;
     const idMatch = line.match(/^([A-Za-z]+\d+):\s+(\S+?):(\d+):\s+(.*)$/);
     if (idMatch) {
-      findingId = idMatch[1];
+      narratorId = idMatch[1];
       refPath = idMatch[2] || "";
       lineStr = idMatch[3] || "";
       body = idMatch[4] || "";
@@ -317,7 +317,7 @@ function finalizeReview(
     if (!refPath || !lineStr || body == null) continue;
     const lineNum = Number(lineStr);
     if (!Number.isInteger(lineNum) || lineNum < 1) continue;
-    // Attach `findingId` so the reconciler can match by id
+    // Attach `narratorId` so the reconciler can match by id
     // first and fall back to position. The downstream
     // pipeline (inlinesStage, postInlineComments) reads only
     // path/line/body, so the extra field is invisible to
@@ -326,7 +326,7 @@ function finalizeReview(
       path: refPath,
       line: lineNum,
       body,
-      ...(findingId ? { findingId } : {}),
+      ...(narratorId ? { narratorId } : {}),
     });
   }
 
@@ -385,13 +385,13 @@ function parseInlineJsonLine(raw: string): Review["inlineComments"][number] | nu
     o.line >= 1
       ? o.line
       : 0;
-  const findingId =
+  const narratorId =
     typeof o.id === "string" && o.id.trim() ? o.id.trim() : undefined;
   return {
     path: refPath,
     line: lineNum,
     body,
-    ...(findingId ? { findingId } : {}),
+    ...(narratorId ? { narratorId } : {}),
     ...(existingCode ? { existingCode } : {}),
   };
 }
