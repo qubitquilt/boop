@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileSummary } from "./summary_reconcile.ts";
+import { reconcileSummary, dropFindingsRows } from "./summary_reconcile.ts";
 import type { Finding } from "../types.ts";
 
 const TABLE_HEADER = [
@@ -241,6 +241,97 @@ test("reconcileSummary: prefers inline path:line over expert pin when both diffe
   assert.equal(report.rowsPatched, 3);
   assert.equal(report.rowsPatchedNoInline, 0);
   assert.equal(report.rowsPatchedNoInlineSamples.length, 0);
+});
+
+test("reconcileSummary: an unanchored inline (line 0) is ignored, never a path:0 anchor (BOOP-438)", () => {
+  // The inline carried a snippet that could not be anchored, so the
+  // narrate stage left its line at the sentinel 0. The reconciler must
+  // NOT prefer it (that would emit `path:0`), must fall back to the
+  // expert pin, and must count the row as patched-without-inline so the
+  // placement check's strip is visible in the run log.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/webhook/handler.go:1212` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/webhook/handler.go", line: 0, body: "unanchored" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(out.includes(":0"), false);
+  assert.equal(out.includes("handler.go"), false);
+  assert.match(out, /installations\.go:191/);
+  assert.equal(report.rowsPatchedNoInline, 1);
+});
+
+test("reconcileSummary: a line-0 inline never becomes a path:0 cell even when its id matches a row (BOOP-438)", () => {
+  // Outcome pin: an unanchorable id-bearing inline must never become a
+  // `path:0` cell — the row falls back to the expert pin and the run log
+  // counts the patch as patched-without-inline. The line-0 comment never
+  // reaches the by-id index (buildInlineIndex skips non-positive lines),
+  // so lookupById's own line check is defense-in-depth behind it; this
+  // fixture pins the outcome, not either guard alone.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/webhook/handler.go:1212` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "apps/receiver/internal/webhook/handler.go",
+      line: 0,
+      body: "unanchored",
+      findingId: "B1",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(out.includes(":0"), false);
+  assert.match(out, /installations\.go:191/);
+  assert.equal(report.rowsPatchedNoInline, 1);
+});
+
+test("reconcileSummary: a correct row is untouched by an unanchored id-less inline (BOOP-438)", () => {
+  // End-to-end outcome pin: a row that already matches its expert pin
+  // must not be rewritten to the unanchored comment's location. The
+  // positional index also skips line 0 (defense in depth), but this
+  // assertion holds either way — lookupById refuses to build the
+  // `path:0` cell, so removing the positional skip keeps this green.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/webhook/handler.go", line: 0, body: "unanchored" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(out.includes(":0"), false);
+  assert.match(out, /installations\.go:191/);
+  assert.equal(report.rowsPatched, 0);
+});
+
+test("reconcileSummary: line-0 inlines are never synthesized into rows (BOOP-438)", () => {
+  // The step-6 backfill must skip line-0 inlines, or the table gets a
+  // `path:0` row.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| X9 | 🔴 Blocking | `src/x.ts:1` | invented |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "src/x.ts", line: 0, body: "unanchored", findingId: "X9" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(out.includes(":0"), false);
+  assert.equal(report.rowsSynthesized, 0);
 });
 
 test("reconcileSummary: surfaces rowsPatchedNoInline when row has no matching inline (boop-210-5)", () => {
@@ -690,4 +781,161 @@ test("reconcileSummary: an unrepresented finding no dropped row claimed stays a 
   const folded = report.canonicalFolded.find((d) => d.id === "F-2");
   assert.ok(folded, "F-2 must be recorded as folded");
   assert.equal(folded.method, "narrator-fold");
+});
+
+// --- BOOP-438 review 3: dropFindingsRows ownership guards -----------------
+
+test("dropFindingsRows: drops the row an unanchorable comment owns, by id", () => {
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "| F1 | 🟡 Follow-up | `b.ts:6` | two |",
+    "",
+  ].join("\n");
+  const { summary: out, rowsDropped } = dropFindingsRows(
+    summary,
+    {
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      anchored: [{ path: "b.ts", line: 6, body: "kept" }],
+    },
+  );
+  assert.equal(rowsDropped, 1);
+  assert.equal(/\|\s*B1\s*\|/.test(out), false);
+  assert.match(out, /\|\s*F1\s*\|/);
+});
+
+test("dropFindingsRows: refuses a row an anchored inline claims by id", () => {
+  // A duplicated narrator id: the same B1 on an anchored comment and an
+  // unanchorable one. The row belongs to the anchored finding — the
+  // reconciler pinned it to the anchored inline's path:line — so the id
+  // drop must decline rather than delete a live row and re-fold it as
+  // unanchorable.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "| F1 | 🟡 Follow-up | `b.ts:6` | two |",
+    "",
+  ].join("\n");
+  const { summary: out, rowsDropped } = dropFindingsRows(
+    summary,
+    {
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      anchored: [{ path: "a.ts", line: 5, body: "anchored", findingId: "B1" }],
+    },
+  );
+  assert.equal(rowsDropped, 0);
+  assert.match(out, /\|\s*B1\s*\|/);
+  assert.match(out, /\|\s*F1\s*\|/);
+});
+
+test("dropFindingsRows: an id-less comment is never a drop candidate", () => {
+  // A shared path proves proximity, not ownership. Dropping by path can
+  // delete a finding whose own inline never anchored, and nothing
+  // guarantees that finding reaches the fold. The duplicate prose entry
+  // the caller produces instead is recoverable.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "| F1 | 🟡 Follow-up | `b.ts:6` | two |",
+    "",
+  ].join("\n");
+  const { summary: out, rowsDropped } = dropFindingsRows(
+    summary,
+    {
+      unanchored: [{ path: "b.ts", line: 0, body: "lost" }],
+      anchored: [{ path: "a.ts", line: 5, body: "kept" }],
+    },
+  );
+  assert.equal(rowsDropped, 0);
+  assert.match(out, /\|\s*B1\s*\|/);
+  assert.match(out, /\|\s*F1\s*\|/);
+});
+
+test("dropFindingsRows: a lookalike row outside a Findings table is untouched", () => {
+  // The scan is scoped to tables reconcileSummary walks (introduced by
+  // ROW_HEADER_RE). A 4-cell row that matches ROW_RE in another section
+  // is not a findings row, so an id match there deletes nothing.
+  const summary = [
+    "## Notes",
+    "",
+    "| Key | A | B | C |",
+    "|-----|---|---|---|",
+    "| B1 | x | y | z |",
+    "",
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "",
+  ].join("\n");
+  const { summary: out, rowsDropped } = dropFindingsRows(
+    summary,
+    {
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      anchored: [],
+    },
+  );
+  assert.equal(rowsDropped, 1);
+  assert.match(out, /\| B1 \| x \| y \| z \|/);
+  assert.equal(/\|\s*B1\s*\| 🔴 Blocking/.test(out), false);
+});
+
+// --- BOOP-438 review 5: non-row pipe-led lines inside a table -------------
+
+test("dropFindingsRows: a pipe-led line that is not a findings row survives inside the table", () => {
+  // The droppable set is built from table spans, so it contains every
+  // pipe-led line in the row range, including lines ROW_RE does not
+  // match. The `!rowMatch` guard is what keeps them; deleting it would
+  // let a malformed line be dropped (or crash the match) during a drop.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "| F1 | 🟡 Follow-up |",
+    "",
+  ].join("\n");
+  const { summary: out, rowsDropped } = dropFindingsRows(
+    summary,
+    {
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      anchored: [],
+    },
+  );
+  assert.equal(rowsDropped, 1);
+  assert.equal(/\|\s*B1\s*\|/.test(out), false);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \|/);
+});
+
+test("reconcileSummary: a pipe-led line that is not a findings row is copied through inside the table", () => {
+  // The walk counts every pipe-led line in a table as a row and copies
+  // the ones ROW_RE does not match through unchanged. The drop pass
+  // leans on the same shape: its droppable set is span-derived, so these
+  // lines reach the drop filter and must survive it too.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "apps/receiver/internal/store/installations.go",
+      line: 0,
+      body: "unanchored",
+      findingId: "B1",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \|/);
+  assert.match(out, /installations\.go:191/);
+  assert.equal(report.rowsSeen, 2);
 });

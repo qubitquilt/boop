@@ -487,9 +487,17 @@ async function withTransientRetry(
 
 async function postInlineComment(
   octokit: OctokitLike,
-  c: { body: string; path: string; line: number },
+  c: { body: string; path: string; line: number; endLine?: number },
   ctx: Ctx,
 ): Promise<void> {
+  // BOOP-438: a multi-line snippet (endLine > line) posts as GitHub's
+  // `start_line..line` range. A single-line anchor keeps the one-line
+  // shape. The range always comes from a hunk match, so both ends are
+  // inside the diff.
+  const multi =
+    typeof c.endLine === "number" &&
+    Number.isInteger(c.endLine) &&
+    c.endLine > c.line;
   await octokit.rest.pulls.createReviewComment({
     owner: ctx.prOwner,
     repo: ctx.prRepo,
@@ -497,7 +505,8 @@ async function postInlineComment(
     body: c.body,
     commit_id: ctx.prHeadSha,
     path: c.path,
-    line: c.line,
+    ...(multi ? { start_line: c.line, start_side: "RIGHT" } : {}),
+    line: multi ? c.endLine : c.line,
     side: "RIGHT",
   });
 }
@@ -515,6 +524,12 @@ export type InlinePostResult = {
   posted: number;
   skipped: number;
   attempted: number;
+  // BOOP-438: comments with no resolved line (the sentinel `0`).
+  // They are never posted — an unanchorable finding is flagged in
+  // the summary instead of being pinned to a guessed line. Counted
+  // separately from `skipped` so the run log distinguishes
+  // "duplicate" from "could not anchor".
+  unanchored: number;
 };
 
 export async function postInlineComments(
@@ -524,8 +539,23 @@ export async function postInlineComments(
   deps: { log: Deps["log"]; errlog: Deps["errlog"] },
 ): Promise<InlinePostResult> {
   const { log, errlog } = deps;
+  // BOOP-438: a comment with `line <= 0` carries the unanchorable
+  // sentinel. It is posted as summary-only (the narrate stage folds
+  // its body into the summary) and must never reach GitHub as an
+  // inline — `createReviewComment` with `line: 0` is either a 422 or
+  // a comment on line 1, which is exactly the guessed-line failure
+  // this ticket removes.
+  const anchored = comments.filter(
+    (c) => c && Number.isInteger(c.line) && c.line > 0,
+  );
+  const unanchored = comments.length - anchored.length;
+  if (unanchored > 0) {
+    log("inline", `skipped ${unanchored}/${comments.length} inline comments (no resolved line)`, {
+      unanchored,
+    });
+  }
   let existingKeys = new Set<string>();
-  if (comments.length > 0) {
+  if (anchored.length > 0) {
     try {
       existingKeys = await listExistingInlineKeys(octokit, ctx);
     } catch (err) {
@@ -535,15 +565,15 @@ export async function postInlineComments(
     }
   }
 
-  const enriched = comments.map((c) => {
+  const enriched = anchored.map((c) => {
     const key = inlineKeyForComment(c);
     return { c, key, body: appendInlineKeyMarker(c.body, key) };
   });
 
   const toPost = enriched.filter(({ key }) => !existingKeys.has(key));
-  const skipped = comments.length - toPost.length;
+  const skipped = anchored.length - toPost.length;
   if (skipped > 0) {
-    log("inline", `skipped ${skipped}/${comments.length} inline comments (already posted)`, {
+    log("inline", `skipped ${skipped}/${anchored.length} inline comments (already posted)`, {
       skipped,
     });
   }
@@ -565,9 +595,9 @@ export async function postInlineComments(
       });
     }
   });
-  if (comments.length > 0) {
+  if (anchored.length > 0) {
     const tail = skipped > 0 ? ` (${skipped} skipped as duplicates)` : "";
-    log("done", `posted ${ok}/${comments.length} inline comments${tail}`);
+    log("done", `posted ${ok}/${anchored.length} inline comments${tail}`);
   }
   const allKeys = new Set<string>(existingKeys);
   for (const { key } of enriched) allKeys.add(key);
@@ -580,6 +610,7 @@ export async function postInlineComments(
     posted: ok,
     skipped,
     attempted: comments.length,
+    unanchored,
   };
 }
 

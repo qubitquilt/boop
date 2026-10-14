@@ -732,8 +732,9 @@ runner module builds) has the structure:
 2. Output format spec (the `=== SUMMARY ===` / `=== INLINE COMMENTS ===`
    / `=== END ===` block — see
    [output format](./webhook-contract.md#output-format)).
-3. Output rules: 3-8 inline comments, line numbers refer to file *after*
-   diff, only on added/modified lines, no empty sections.
+3. Output rules: 3-8 inline comments, each anchored with a verbatim
+   `existing_code` snippet from the post-diff file, only on
+   added/modified lines, no empty sections.
 4. Orchestrator (boop skill body, frontmatter stripped). Describes
    the narrator's role: synthesize, do not re-walk.
 5. Walkthrough (human-readable summary of the PR — see below).
@@ -748,8 +749,8 @@ The model is required to emit exactly:
 === SUMMARY ===
 <markdown>
 === INLINE COMMENTS ===
-<finding-id>: path/to/file.ext:LINE: <comment body>
-<finding-id>: path/to/other.ext:LINE: <comment body>
+{"id":"B1","path":"to/file.ext","existing_code":"<verbatim post-diff line(s)>","body":"<comment>"}
+{"id":"F2","path":"to/other.ext","existing_code":"<verbatim post-diff line(s)>","body":"<comment>"}
 === CONFIDENCE ===
 high | medium | low
 === END ===
@@ -770,11 +771,50 @@ The parser (`openrouter/parser.ts`):
    string. Failures return an empty summary + a `parseError`
    reason; the runner skips the post and surfaces the reason in
    the status thread.
-2. For each line in the INLINE COMMENTS block, prefers the
-   `<finding-id>: path:line: body` form (e.g. `B1: src/foo.ts:42: …`,
-   the boop-210-5 contract the SKILL.md mandates) and falls back to
-   the legacy `path:line: body` shape. Builds
-   `{ path, line, body, findingId? }` records.
+2. For each line in the INLINE COMMENTS block, prefers the BOOP-438
+   JSON object (`{"id","path","existing_code","body"}`), then the
+   `<finding-id>: path:line: body` form (the boop-210-5 contract),
+   then the oldest legacy `path:line: body` shape. A JSON line
+   carrying `existing_code` is recorded with `line: 0` (the anchor
+   sentinel — the line is resolved later); a JSON line with no
+   snippet honours its `line`. Builds
+   `{ path, line, body, findingId?, existingCode? }` records.
+
+### Snippet anchoring (BOOP-438)
+
+A JSON inline carries a verbatim `existing_code` snippet instead of a
+model-computed line. The narrate stage resolves each snippet against
+the diff via `lib/line_anchor.ts`:
+
+- `parseUnifiedDiff` splits `git diff <range>` into per-file hunks.
+- The matcher normalises every line (trim, strip one leading `+` / `-`
+  marker) so indentation and a copied diff marker are ignored, then
+  slides the snippet over the hunk's new-side lines (context + added).
+  Deleted lines are never used: they have no post-diff position, and
+  every comment posts with `side: "RIGHT"`.
+- The file-content fallback (a snippet longer than the hunk's context)
+  only anchors when its first line is itself a new-side hunk line; the
+  range clamps to that line. A line outside the diff is rejected by
+  GitHub (422), so it must fold rather than post.
+- Before giving up, a snippet unique to a *different* in-diff file is
+  re-filed there — a model-free relocation for a
+  declaration/implementation split. Zero or multiple hits decline.
+- A snippet that matches nothing gets the sentinel `line: 0`. The
+  comment is never posted at a guessed line: `postInlineComments`
+  skips `line <= 0`, and the narrate stage renders the finding under
+  **Findings without a resolved anchor**. Its Findings row is dropped
+  only when the comment carries the finding's id and no anchored inline
+  claims that id — a legacy id-less comment keeps its row, because a
+  shared path proves proximity, not ownership. The inlines checklist
+  row reports the demoted count.
+- A comment with no snippet (legacy output) keeps its model line.
+- A multi-line snippet (`endLine > line`) posts as GitHub's
+  `start_line`/`line` range; a single-line snippet keeps the one-line
+  shape.
+
+The reconcile/synthesis passes (`summary_reconcile.ts`) treat a `0` line
+as "no inline anchor": they ignore it rather than emitting a `path:0`
+cell, and fall back to the canonical finding's pin.
 
 The runner then:
 
@@ -807,8 +847,11 @@ The runner then:
   was the footer hash while a 231-file evidence bundle sat unlinked
   on disk.
 - Posts each inline as `POST /repos/{owner}/{repo}/pulls/{n}/comments`
-  with `commit_id`, `path`, `line`, `side: "RIGHT"`. Each inline is
-  independent — a single failure does not block the rest.
+  with `commit_id`, `path`, `line`, `side: "RIGHT"` (plus
+  `start_line`/`start_side` for a multi-line snippet). Each inline is
+  independent — a single failure does not block the rest. An inline
+  with the BOOP-438 sentinel `line: 0` is skipped (not posted) and
+  counted as `unanchored`; its body already lives in the summary.
 
 The summary body is trimmed to 65 KB (GitHub's hard cap on issue
 comments) by replacing the tail with `…(truncated)`.

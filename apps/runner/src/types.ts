@@ -626,7 +626,12 @@ export type State = {
   // this — the attempted count alone would overstate the row when
   // duplicates are skipped or posts fail. Absent on runs that
   // never reached the inlines stage.
-  inlinePostCounts?: { posted: number; skipped: number; attempted: number };
+  inlinePostCounts?: { posted: number; skipped: number; attempted: number; unanchored?: number };
+  // BOOP-438: inline comments the narrator emitted but the snippet
+  // matcher could not anchor. They are folded into the summary and
+  // never posted, so the inlines checklist row needs this separate
+  // count to tell the author that some findings moved to prose.
+  unanchoredInlineCount?: number;
 
   // QUB-92 resume: list of macro stage ids that have already
   // passed in a prior pod.
@@ -861,8 +866,24 @@ export type Review = {
 
 export type InlineComment = {
   path: string;
+  // The resolved post-diff line. `0` is the BOOP-438 sentinel:
+  // the comment carried an `existing_code` snippet that could
+  // not be anchored to the diff or the file, so it must never
+  // be posted at a guessed line — it is flagged as summary-only
+  // instead (see `line_anchor.ts` and `postInlineComments`).
+  // The legacy `<path>:<line>` form still resolves to its model
+  // line (> 0), so older narrator output is unaffected.
   line: number;
   body: string;
+  // BOOP-438: the verbatim post-diff code the comment anchors
+  // to, when the narrator emitted the JSON inline shape. The
+  // runner resolves `line` from this snippet rather than
+  // trusting a model-emitted number. Absent on legacy output.
+  existingCode?: string;
+  // BOOP-438: the last line of the resolved snippet window.
+  // Equal to `line` for a single-line anchor; `0` when the
+  // comment is unanchorable.
+  endLine?: number;
   // Optional finding id (`B1`, `F2`, `O3`, `Q1`) the narrator
   // tagged this inline with. The reconciler uses it to map
   // table-row ↔ inline without relying on positional order

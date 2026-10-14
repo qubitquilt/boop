@@ -524,32 +524,33 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     "=== SUMMARY ===",
     "<one well-formatted Markdown summary of the review>",
     "=== INLINE COMMENTS ===",
-    "<empty line, or one inline comment per line in this exact format:>",
-    "<ID>: path/to/file.ext:LINE: <comment body>",
-    "<ID>: path/to/other.ext:LINE: <comment body>",
+    "<empty line, or one JSON object per line in this exact shape:>",
+    '{"id":"B1","path":"path/to/file.ext","existing_code":"<verbatim post-diff line(s)>","body":"<comment body>"}',
     "=== CONFIDENCE ===",
     "<high|medium|low — one line, the merge signal>",
     "=== END ===",
     "",
     "Rules:",
     "- The SUMMARY section is what gets posted as a single PR comment.",
-    "- Each line in INLINE COMMENTS becomes a line-specific review comment.",
-    "- **The `<ID>` prefix is the finding's table id (`B1`, `F2`, " +
-      "`O3`, `Q1`) and is REQUIRED.** The runner uses it to " +
-      "reconcile each inline with its table row, so the table's " +
-      "File : Line cell mirrors the inline's path:line. Without " +
-      "the prefix, the runner falls back to positional matching, " +
-      "and postReview's placement check may strip the cell when " +
-      "the inline disagrees with the expert's pin (boop-210-5).",
-    "- The inline's `path:line` MUST equal the table's File : Line " +
-      "for that ID. If you change the inline's line, update the " +
-      "table cell too — or your reading flow breaks.",
+    "- Each line in INLINE COMMENTS becomes a line-specific review comment. " +
+      "Emit ONE JSON object per line — never split an object across lines.",
+    "- **`existing_code` is the anchor.** Copy the code the comment is about " +
+      "verbatim from the POST-DIFF file (the right-hand side of " +
+      `\`git diff ${diffRange}\`). The runner finds the line by matching this ` +
+      "snippet, so you must NOT emit a line number; indentation and a " +
+      "leading `+`/`-` copied from the diff are ignored. One or two " +
+      "complete lines is the right size.",
+    "- **The `id` field is the finding's table id (`B1`, `F2`, `O3`, `Q1`) " +
+      "and is REQUIRED.** The runner uses it to reconcile each inline with " +
+      "its table row. Without it, the runner falls back to positional " +
+      "matching and the table's File : Line cell may be stripped " +
+      "(boop-210-5).",
+    "- The inline's snippet must resolve to a line the PR touches. A " +
+      "comment whose snippet does not match the diff is dropped from the " +
+      "diff and listed in the summary — never posted at a guessed line.",
     "- Only include INLINE COMMENTS for genuinely actionable issues. " +
       "A nitpick on every line is noise; surface 3-8 of the most important " +
       "findings.",
-    "- line numbers refer to the line in the FILE AS IT APPEARS AFTER the " +
-      `diff is applied (the right-hand side in GitHub's diff view). ` +
-      `Use \`git diff ${diffRange} -- <file>\` to identify them.`,
     `- Comments must be on lines that were ADDED or MODIFIED in the diff ` +
       `range \`${diffRange}\`. Don't comment on unchanged code.`,
     "- Don't include empty SUMMARY or INLINE COMMENTS sections.",
