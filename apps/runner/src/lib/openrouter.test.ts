@@ -1581,6 +1581,107 @@ test("parseReviewOutput extracts summary, inline comments, and confidence=high",
   ]);
 });
 
+// BOOP-438: the JSON inline shape carries a verbatim `existing_code`
+// snippet. The parser records it and leaves `line` at the sentinel 0 —
+// the narrate stage's resolver derives the real line from the snippet.
+const ANCHOR_SUMMARY =
+  "=== SUMMARY ===\n" +
+  "## TL;DR\n" +
+  "A real review body long enough to clear the 200-byte shape check, with a " +
+  "findings table and a heading so the structure guard accepts it. It exists " +
+  "only to satisfy the parser's shape check for these inline tests.\n\n" +
+  "## Findings\n\n" +
+  "| ID | Tier | File : Line | Summary |\n" +
+  "|----|------|-------------|---------|\n" +
+  "| B1 | 🔴 Blocking | `src/foo.ts:13` | x |\n";
+
+test("parseReviewOutput parses the JSON inline shape with existing_code (BOOP-438)", () => {
+  const out =
+    ANCHOR_SUMMARY +
+    "=== INLINE COMMENTS ===\n" +
+    '{"id":"B1","path":"src/foo.ts","existing_code":"const c = 3;","body":"rename this"}\n' +
+    "=== CONFIDENCE ===\nlow\n=== END ===\n";
+  const r = parseReviewOutput(out);
+  assert.deepEqual(r.inlineComments, [
+    {
+      path: "src/foo.ts",
+      line: 0,
+      body: "rename this",
+      findingId: "B1",
+      existingCode: "const c = 3;",
+    },
+  ]);
+});
+
+test("parseReviewOutput accepts existingCode camelCase and honours a line with no snippet", () => {
+  const out =
+    ANCHOR_SUMMARY +
+    "=== INLINE COMMENTS ===\n" +
+    '{"id":"B1","path":"src/foo.ts","existingCode":"const c = 3;","body":"snippet wins"}\n' +
+    '{"id":"B2","path":"src/bar.ts","line":7,"body":"legacy json"}\n' +
+    "=== CONFIDENCE ===\nlow\n=== END ===\n";
+  const r = parseReviewOutput(out);
+  assert.deepEqual(r.inlineComments, [
+    {
+      path: "src/foo.ts",
+      line: 0,
+      body: "snippet wins",
+      findingId: "B1",
+      existingCode: "const c = 3;",
+    },
+    { path: "src/bar.ts", line: 7, body: "legacy json", findingId: "B2" },
+  ]);
+});
+
+test("parseReviewOutput keeps legacy lines beside JSON lines", () => {
+  const out =
+    ANCHOR_SUMMARY +
+    "=== INLINE COMMENTS ===\n" +
+    '{"id":"B1","path":"src/foo.ts","existing_code":"const c = 3;","body":"json"}\n' +
+    "F2: src/bar.ts:7: legacy\n" +
+    "=== CONFIDENCE ===\nlow\n=== END ===\n";
+  const r = parseReviewOutput(out);
+  assert.equal(r.inlineComments.length, 2);
+  assert.equal(r.inlineComments[0]?.existingCode, "const c = 3;");
+  assert.deepEqual(r.inlineComments[1], {
+    path: "src/bar.ts",
+    line: 7,
+    body: "legacy",
+    findingId: "F2",
+  });
+});
+
+test("parseReviewOutput skips a malformed JSON line without dropping a valid sibling", () => {
+  const out =
+    ANCHOR_SUMMARY +
+    "=== INLINE COMMENTS ===\n" +
+    '{"id":"B1","path":"src/foo.ts", "body":"unterminated\n' +
+    '{"id":"B2","path":"src/bar.ts","existing_code":"const z = 1;","body":"good"}\n' +
+    "=== CONFIDENCE ===\nlow\n=== END ===\n";
+  const r = parseReviewOutput(out);
+  assert.deepEqual(r.inlineComments, [
+    {
+      path: "src/bar.ts",
+      line: 0,
+      body: "good",
+      findingId: "B2",
+      existingCode: "const z = 1;",
+    },
+  ]);
+});
+
+test("parseReviewOutput absorbs a stray markdown bullet before a JSON inline (BOOP-438)", () => {
+  const out =
+    ANCHOR_SUMMARY +
+    "=== INLINE COMMENTS ===\n" +
+    '- {"id":"B1","path":"src/foo.ts","existing_code":"const c = 3;","body":"bulleted"}\n' +
+    "=== CONFIDENCE ===\nlow\n=== END ===\n";
+  const r = parseReviewOutput(out);
+  assert.equal(r.inlineComments.length, 1);
+  assert.equal(r.inlineComments[0]?.path, "src/foo.ts");
+  assert.equal(r.inlineComments[0]?.existingCode, "const c = 3;");
+});
+
 test("parseReviewOutput normalises confidence to medium|low|high", () => {
   for (const value of ["HIGH", "Medium", "low", " High "]) {
     const r = parseReviewOutput(

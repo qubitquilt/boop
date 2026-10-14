@@ -58,8 +58,10 @@ import type { Review } from "../../types.ts";
  * parseReviewOutput extracts the structured SUMMARY / INLINE
  * COMMENTS / CONFIDENCE / END block from the assistant text.
  * Anything before "=== SUMMARY ===" is dropped. The INLINE
- * COMMENTS section is parsed as one "path:line: body" per line.
- * The optional CONFIDENCE section is parsed as `high`, `medium`,
+ * COMMENTS section is parsed one comment per line: a JSON object
+ * (BOOP-438 — carries a verbatim `existing_code` snippet) or the
+ * legacy `id: path:line: body` / `path:line: body` form. The
+ * optional CONFIDENCE section is parsed as `high`, `medium`,
  * or `low`; missing or unrecognized values default to `medium` so
  * older models keep working.
  */
@@ -272,26 +274,29 @@ function finalizeReview(
   for (const rawLine of inlineBlock.split("\n")) {
     const line = rawLine.trim();
     if (!line) continue;
-    // Two accepted shapes (boop-210-5 contract):
-    //   1. `path:line: body`     — legacy form
-    //   2. `id: path:line: body` — required form going forward;
-    //      `id` is the finding ID from the Findings table
-    //      (e.g., `B1`, `F2`, `O3`). The runner uses the id to
-    //      reconcile the inline with the table row, so the
-    //      table's File : Line cell mirrors the inline's path:line
-    //      (the author sees the inline on the diff).
+    // Three accepted shapes:
+    //   1. JSON object (BOOP-438, required going forward):
+    //      `{"id":"B1","path":"a.ts","existing_code":"const x = 1","body":"..."}`
+    //      The `existing_code` snippet is the anchor; `line` is
+    //      optional and ignored when a snippet is present (the
+    //      runner resolves the line from the snippet). `line: 0`
+    //      is the sentinel for "not yet anchored / unanchorable".
+    //   2. `id: path:line: body` — the pre-438 form; `id` is the
+    //      finding ID from the Findings table (e.g., `B1`, `F2`,
+    //      `O3`). Kept for back-compat with older models.
+    //   3. `path:line: body`     — the oldest form.
     //
-    // We accept both shapes for back-compat with older models
-    // that haven't been re-prompted, but the SKILL.md mandates
-    // shape #2 — see `What goes in INLINE COMMENTS`. Future
-    // runs after a fresh model update should drop shape #1
-    // and emit only `id: path:line: body`.
-    //
-    // The regex tries shape #2 first (id-prefixed); on miss
-    // it tries shape #1. We do not carry the id onto the
-    // parsed comment (the table has it), but we keep the
-    // findingId field on each parsed row for the reconciler
-    // to consume via inlineComments.find by path:line.
+    // Shape #1 is tried first (a line starting with `{`); on a
+    // JSON miss the two legacy regexes run. We keep `findingId`
+    // on every parsed row so the reconciler can match by id
+    // first and fall back to position. `existingCode` is kept so
+    // the narrate stage's resolver (`line_anchor.ts`) can anchor
+    // the comment to the diff.
+    const json = parseInlineJsonLine(line);
+    if (json) {
+      inlineComments.push(json);
+      continue;
+    }
     let refPath = "";
     let lineStr = "";
     let body = "";
@@ -332,6 +337,63 @@ function finalizeReview(
     : "medium";
 
   return { summary, inlineComments, confidence, parseError: null, ...baseFields };
+}
+
+// parseInlineJsonLine parses the BOOP-438 JSON inline shape:
+//   {"id":"B1","path":"a.ts","existing_code":"const x = 1","body":"..."}
+// `line` is optional and only honoured when no `existing_code` is
+// present. Returns null on any shape mismatch so the caller falls
+// through to the legacy regexes — a malformed JSON line must not kill
+// the legacy line beside it. One object per line is the contract; a
+// line that does not start and end with a brace is not JSON.
+//
+// `existing_code` / `existingCode` are both accepted because models
+// drift between snake_case and camelCase; `body` is the comment prose.
+// A wrapping backtick fence (`\`{...}\``) is stripped — some models
+// fence a "one-liner".
+function parseInlineJsonLine(raw: string): Review["inlineComments"][number] | null {
+  let s = raw.trim();
+  s = s.replace(/^`+/, "").replace(/`+$/, "").trim();
+  // Absorb a stray markdown bullet (`- {...}` / `* {...}`); a model that
+  // formats the list loses the comment otherwise.
+  s = s.replace(/^[-*]\s+/, "").trim();
+  if (!s.startsWith("{") || !s.endsWith("}")) return null;
+  let obj: unknown;
+  try {
+    obj = JSON.parse(s);
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const o = obj as Record<string, unknown>;
+  const refPath = typeof o.path === "string" ? o.path.trim() : "";
+  const body = typeof o.body === "string" ? o.body : "";
+  if (!refPath || !body) return null;
+  const rawSnippet =
+    typeof o.existing_code === "string"
+      ? o.existing_code
+      : typeof o.existingCode === "string"
+        ? o.existingCode
+        : "";
+  const existingCode = rawSnippet.trim() ? rawSnippet : undefined;
+  // A snippet is the anchor; a model `line` is ignored when one
+  // is present. With no snippet, `line` is the legacy anchor.
+  const lineNum =
+    !existingCode &&
+    typeof o.line === "number" &&
+    Number.isInteger(o.line) &&
+    o.line >= 1
+      ? o.line
+      : 0;
+  const findingId =
+    typeof o.id === "string" && o.id.trim() ? o.id.trim() : undefined;
+  return {
+    path: refPath,
+    line: lineNum,
+    body,
+    ...(findingId ? { findingId } : {}),
+    ...(existingCode ? { existingCode } : {}),
+  };
 }
 
 // detectHallucinatedToolCall inspects the raw model output BEFORE

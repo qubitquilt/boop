@@ -98,6 +98,11 @@ import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange } from "./security.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import { reconcileSummary, extractSummaryRows } from "./summary_reconcile.ts";
+import {
+  fetchDiffForAnchoring,
+  readRepoFileText,
+  resolveReviewAnchors,
+} from "./line_anchor.ts";
 import { runNarrator as defaultRunNarrator } from "./openrouter.ts";
 import { lintReview, summarize as summarizeLint } from "./ste-lint.ts";
 import { runSteLint as defaultRunSteLint } from "./ste-lint-runner.ts";
@@ -557,16 +562,29 @@ export function checklistUpdatesForStage(
       const attempted = counts
         ? counts.attempted
         : (state.review?.inlineComments || []).length;
-      if (attempted === 0) {
+      // BOOP-438: unanchorable comments were stripped from the
+      // review before the inlines stage, so they are not in
+      // `attempted`. Surface them so a run that demoted findings to
+      // summary prose does not read as "none".
+      const unanchored = state.unanchoredInlineCount ?? 0;
+      if (attempted === 0 && unanchored === 0) {
         return { inlines: { state: "done", detail: "none" } };
+      }
+      if (attempted === 0) {
+        return {
+          inlines: { state: "done", detail: `${unanchored} unanchored (in summary)` },
+        };
       }
       const posted = counts ? counts.posted : attempted;
       const skipped = counts ? counts.skipped : 0;
-      const detail =
+      const parts = [
         posted === attempted
           ? `${posted} posted`
-          : `${posted}/${attempted} posted${skipped > 0 ? `, ${skipped} skipped` : ""}`;
-      return { inlines: { state: "done", detail } };
+          : `${posted}/${attempted} posted`,
+      ];
+      if (skipped > 0) parts.push(`${skipped} skipped`);
+      if (unanchored > 0) parts.push(`${unanchored} unanchored (in summary)`);
+      return { inlines: { state: "done", detail: parts.join(", ") } };
     }
     default:
       // meta-review, ste-lint-*, cleanup: no checklist row of
@@ -1191,6 +1209,7 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
     posted: result.posted,
     skipped: result.skipped,
     attempted: result.attempted,
+    unanchored: state.unanchoredInlineCount ?? result.unanchored,
   };
 }
 
@@ -2494,8 +2513,13 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // installations.go:191). This is a deterministic post-process;
   // it cannot promote a finding the narrator missed, only correct
   // rows whose path:line / severity disagree with the source.
-  const review = state.review;
-  if (!review) {
+  // BOOP-438: resolve snippet anchors before reconciliation. A
+  // comment the narrator anchored with an `existing_code` snippet
+  // gets its line from the diff/file matcher; a comment that cannot
+  // be anchored is pulled out of the postable set. Comments with no
+  // snippet (legacy output) keep their model line and are untouched.
+  const preAnchorReview = state.review;
+  if (!preAnchorReview) {
     // The narrate stage always assigns state.review (placeholder,
     // defaultRunNarrator, or buildNarratorFailureReview). If
     // we land here something upstream bypassed those paths — bail
@@ -2505,6 +2529,10 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     state.failureReason = "narrate returned no Review";
     return;
   }
+  const anchoredReview = await anchorReviewInlines(preAnchorReview, ctx, deps);
+  state.review = anchoredReview.review;
+  state.unanchoredInlineCount = anchoredReview.unanchored.length;
+  const review = state.review;
   const reconciliation = reconcileSummary(
     review.summary || "",
     state.findings || [],
@@ -2527,6 +2555,29 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   }
   if (reconciliation.summary !== review.summary) {
     state.review = { ...review, summary: reconciliation.summary };
+  }
+  // BOOP-438: an unanchorable finding must not be rendered twice. It
+  // was stripped from `inlineComments` above, so the reconciler could
+  // only fall back to the canonical pin — a `path:line` the placement
+  // check then strips, leaving an empty File : Line cell beside the
+  // same finding in prose. Drop that row and render the finding once,
+  // in the "Findings without a resolved anchor" section.
+  if (anchoredReview.unanchored.length > 0) {
+    const unanchoredIds = anchoredReview.unanchored
+      .map((c) => c.findingId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    const withoutRows = dropFindingsRowsForIds(
+      state.review.summary || "",
+      unanchoredIds,
+    );
+    state.review = {
+      ...state.review,
+      summary: foldUnanchoredIntoSummary(withoutRows, anchoredReview.unanchored),
+    };
+    deps.log("narrate", "unanchored inline findings folded into the summary", {
+      count: anchoredReview.unanchored.length,
+      rowsDropped: unanchoredIds.length,
+    });
   }
   // Pin the folded-findings record (2026-09-16 retro, action
   // item 4): canonical findings the summary table doesn't show.
@@ -2580,10 +2631,122 @@ function computeInlineKeySet(
   const set = new Set<string>();
   if (!comments) return set;
   for (const c of comments) {
-    if (!c || !c.path || !Number.isInteger(c.line)) continue;
+    if (!c || !c.path || !Number.isInteger(c.line) || c.line <= 0) continue;
     set.add(inlineLocationKey(c));
   }
   return set;
+}
+
+// anchorReviewInlines resolves the BOOP-438 snippet anchors for every
+// inline comment, then splits the review into anchored (postable)
+// comments and unanchored (summary-only) ones. Comments with no
+// `existingCode` are left exactly as parsed — the legacy path.
+//
+// The diff is fetched once, only when at least one comment carries a
+// snippet (so legacy reviews pay nothing). A failed fetch degrades to
+// the file-content fallback rather than failing the run.
+async function anchorReviewInlines(
+  review: Review,
+  ctx: Ctx,
+  deps: Deps,
+): Promise<{ review: Review; unanchored: Review["inlineComments"] }> {
+  const comments = review.inlineComments || [];
+  if (!comments.some((c) => c && c.existingCode)) {
+    return { review, unanchored: [] };
+  }
+  const repoDir = deps.paths?.repoDir;
+  if (!repoDir) {
+    // No checkout to resolve against. Every snippet comment is
+    // unanchorable — never guessed.
+    const unanchored = comments
+      .filter((c) => c && c.existingCode)
+      .map((c) => ({ ...c, line: 0, endLine: 0 }));
+    const rest = comments.filter((c) => !(c && c.existingCode));
+    deps.errlog("narrate", "no repo dir to resolve snippet anchors; folding them", {
+      unanchored: unanchored.length,
+    });
+    return { review: { ...review, inlineComments: rest }, unanchored };
+  }
+  const range =
+    ctx.diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
+  const diffs =
+    (await fetchDiffForAnchoring(deps.execFile, repoDir, range, { log: deps.log })) ||
+    [];
+  const readFile = (p: string): Promise<string | null> =>
+    readRepoFileText(deps.fs, repoDir, p);
+  const { anchored, unanchored } = await resolveReviewAnchors(comments, {
+    diffs,
+    readFile,
+  });
+  deps.log("narrate", "resolved inline snippet anchors", {
+    inspected: comments.length,
+    anchored: anchored.length,
+    unanchored: unanchored.length,
+    relocated: anchored.filter((c) => c.relocated).length,
+  });
+  const anchoredComments: Review["inlineComments"] = anchored.map((c) => ({
+    path: c.path,
+    line: c.line,
+    body: c.body,
+    ...(c.findingId ? { findingId: c.findingId } : {}),
+    ...(c.existingCode ? { existingCode: c.existingCode } : {}),
+    ...(Number.isInteger(c.endLine) ? { endLine: c.endLine } : {}),
+  }));
+  const unanchoredComments: Review["inlineComments"] = unanchored.map((c) => ({
+    path: c.path,
+    line: 0,
+    body: c.body,
+    ...(c.findingId ? { findingId: c.findingId } : {}),
+    ...(c.existingCode ? { existingCode: c.existingCode } : {}),
+  }));
+  return {
+    review: { ...review, inlineComments: anchoredComments },
+    unanchored: unanchoredComments,
+  };
+}
+
+// dropFindingsRowsForIds removes Findings-table data rows whose id
+// cell matches one of `ids`. BOOP-438: a finding whose inline could
+// not be anchored must not keep a table row with a stripped File :
+// Line cell — it is rendered once, in the folded section instead. Only
+// a row whose first cell is exactly one of the ids is dropped.
+function dropFindingsRowsForIds(summary: string, ids: string[]): string {
+  if (ids.length === 0) return summary;
+  const escaped = ids.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`^\\|\\s*(?:${escaped.join("|")})\\s*\\|`);
+  return summary
+    .split("\n")
+    .filter((line) => !re.test(line))
+    .join("\n");
+}
+
+// foldUnanchoredIntoSummary appends the BOOP-438 unanchorable findings
+// to the summary so they are visible without ever being pinned to a
+// guessed line. The section is plain prose (no `path:line`), so
+// postReview's placement check leaves it intact; the bodies are capped
+// so a long comment cannot blow out the summary.
+function foldUnanchoredIntoSummary(
+  summary: string,
+  unanchored: Review["inlineComments"],
+): string {
+  if (unanchored.length === 0) return summary;
+  const lines = unanchored.map((c) => {
+    const id = c.findingId ? `\`${c.findingId}\` ` : "";
+    const loc = c.path ? `(${c.path}) ` : "";
+    const body = (c.body || "").split("\n")[0]!.trim().slice(0, 300);
+    return `- ${id}${loc}${body}`;
+  });
+  return [
+    summary.trimEnd(),
+    "",
+    "## Findings without a resolved anchor",
+    "",
+    "These findings could not be anchored to a line in the diff — the " +
+      "code they describe did not match the reviewed lines. They are listed " +
+      "here so they are not lost; no line was guessed.",
+    "",
+    ...lines,
+  ].join("\n");
 }
 
 // --- ste-lint-mechanical sub-stage --------------------------------------

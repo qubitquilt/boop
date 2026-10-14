@@ -979,6 +979,72 @@ test("postInlineComments returns landed counts, not just keys", async () => {
   assert.equal(result.keys.size, 3);
 });
 
+test("postInlineComments posts a multi-line snippet as start_line..line (BOOP-438)", async () => {
+  const posted: Array<{ line?: number; start_line?: number; start_side?: string; side?: string }> = [];
+  const octokit = makeFakeOctokit({
+    createReviewComment: async (args) => {
+      posted.push(args as { line?: number; start_line?: number; start_side?: string; side?: string });
+      return { data: {} };
+    },
+  });
+  await postInlineComments(
+    octokit,
+    [{ path: "a.ts", line: 12, endLine: 14, body: "spans a block" }],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0]!.start_line, 12);
+  assert.equal(posted[0]!.line, 14);
+  assert.equal(posted[0]!.start_side, "RIGHT");
+  assert.equal(posted[0]!.side, "RIGHT");
+});
+
+test("postInlineComments posts a single-line anchor without start_line (BOOP-438)", async () => {
+  const posted: Array<{ start_line?: number; line?: number }> = [];
+  const octokit = makeFakeOctokit({
+    createReviewComment: async (args) => {
+      posted.push(args as { start_line?: number; line?: number });
+      return { data: {} };
+    },
+  });
+  await postInlineComments(
+    octokit,
+    [{ path: "a.ts", line: 12, endLine: 12, body: "one line" }],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(posted[0]!.start_line, undefined);
+  assert.equal(posted[0]!.line, 12);
+});
+
+test("postInlineComments skips unanchored comments (line 0) and reports them (BOOP-438)", async () => {
+  // An unanchorable finding is posted as summary-only; it must never
+  // reach GitHub as an inline at line 0 (a 422 or an accidental line 1).
+  const posted: Array<{ line?: number }> = [];
+  const octokit = makeFakeOctokit({
+    createReviewComment: async (args) => {
+      posted.push(args as { line?: number });
+      return { data: {} };
+    },
+  });
+  const result = await postInlineComments(
+    octokit,
+    [
+      { path: "a.ts", line: 1, body: "x" },
+      { path: "b.ts", line: 0, body: "unanchored" },
+      { path: "c.ts", line: 3, body: "z" },
+    ],
+    ctx,
+    recordingLogger(),
+  );
+  assert.equal(posted.length, 2);
+  assert.ok(posted.every((a) => (a.line ?? 0) > 0), "no inline posts at line <= 0");
+  assert.equal(result.posted, 2);
+  assert.equal(result.unanchored, 1);
+  assert.equal(result.attempted, 3);
+});
+
 test("postInlineComments counts skipped duplicates in the result", async () => {
   // QUB-103 dedup: the duplicate candidate is skipped, not
   // posted. The result must say posted=2, skipped=1 — the

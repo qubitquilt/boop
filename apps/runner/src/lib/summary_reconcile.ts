@@ -245,7 +245,8 @@ function lookupById(
   if (
     inline &&
     typeof inline.path === "string" &&
-    Number.isInteger(inline.line)
+    Number.isInteger(inline.line) &&
+    inline.line > 0
   ) {
     inlinePathLine = `${inline.path}:${inline.line}`;
   }
@@ -275,7 +276,7 @@ function buildInlineIndex(
   // `findingId: "B1"` maps to the canonical first blocking
   // finding. This is the contract the SKILL.md now mandates.
   for (const c of inlines) {
-    if (!c || typeof c.path !== "string" || !Number.isInteger(c.line)) continue;
+    if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
     if (!c.findingId) continue;
     byId.set(c.findingId, c);
   }
@@ -287,7 +288,12 @@ function buildInlineIndex(
   // same order as the table rows (the narrator's contract
   // prior to id tagging).
   const unflagged = inlines.filter(
-    (c) => c && typeof c.path === "string" && Number.isInteger(c.line) && !c.findingId,
+    (c) =>
+      c &&
+      typeof c.path === "string" &&
+      Number.isInteger(c.line) &&
+      c.line > 0 &&
+      !c.findingId,
   );
   if (unflagged.length > 0) {
     const tierOrder: Severity[] = ["blocking", "follow-up", "optional", "info"];
@@ -413,7 +419,7 @@ function synthesizeRowsFromInlines(
   const seenIds = new Set<string>();
   let fallbackCounter = 0;
   for (const c of inlines || []) {
-    if (!c || typeof c.path !== "string" || !Number.isInteger(c.line)) continue;
+    if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
     const key = `${c.path}:${c.line}:${c.body}`;
     let id = c.findingId || inlineKeyToId.get(key) || "";
     if (!id) {

@@ -520,41 +520,55 @@ PR review comment on GitHub. Format is strict — the runner parses this
 line by line.
 
 ```
-<finding-id>: path/to/file.ext:LINE: <comment body>
+{"id":"<finding-id>","path":"path/to/file.ext","existing_code":"<verbatim post-diff line(s)>","body":"<comment body>"}
 ```
 
-The first token is the **finding ID** (the same `B1` / `F2` / `O3` label
-from the Findings table). This is mandatory — the runner uses it to
-reconcile the inline comment with the table row, so the path:line you
-write here is the path:line the table will show. Without the ID, the
-runner falls back to positional matching (which works when inlines are
-emitted in table order but fails when the narrator reorders), and
-postReview's placement check will strip the table's File : Line cell
-when no inline matches. The boop-210-5 incident (2026-08-29) is the
-canonical failure: 4 of 4 table rows had their File : Line cells
-stripped because no inline carried the ID and postReview's
-path:line-only check didn't agree with the reconciler's expert pin.
+Emit **one JSON object per line** — never split an object across lines.
+The runner finds the comment's line by matching `existing_code` against
+the diff, so you do **not** need to compute a line number. This is the
+snippet anchor: a verbatim copy of the code is deterministic ground
+truth, while a model-computed line number drifts after an edit.
+
+Fields:
+
+- `id` (required) — the finding **ID** (the same `B1` / `F2` / `O3`
+  label from the Findings table). The runner uses it to reconcile the
+  inline comment with the table row. Without the ID the runner falls
+  back to positional matching, and postReview's placement check will
+  strip the table's File : Line cell when no inline matches. The
+  boop-210-5 incident (2026-08-29) is the canonical failure: 4 of 4
+  table rows had their File : Line cells stripped because no inline
+  carried the ID and postReview's path:line-only check didn't agree
+  with the reconciler's expert pin.
+- `path` (required) — the file path, as it appears in the diff.
+- `existing_code` (required) — the verbatim post-diff code the comment
+  is about. Copy it character-for-character from the right-hand side of
+  `git diff` (or the file). The runner matches it with a
+  whitespace-insensitive slider, so indentation and a leading `+`/`-`
+  copied from the diff view are ignored. One or two complete lines is
+  the right size; a longer snippet is fine when the comment spans a
+  block.
+- `body` (required) — the comment prose, one to three sentences. No
+  tier prefix. No `**B1**:` marker. No formula.
 
 Rules:
 
-- One inline comment per line, in `id: path:line: body` form.
-- The `<finding-id>` is the table row's ID (e.g., `B1`, `F2`, `O3`).
-- `<comment body>` is plain prose, one to three sentences. No tier
-  prefix. No `**B1**:` marker. No formula.
-- The `path:line` MUST match exactly what the table's File : Line
-  column says for that ID. If you change the inline's line number,
-  update the table cell too — or the runner's reconciliation will
-  pick one of the two and your reading flow breaks.
-- Line numbers refer to the line in the file *after* the diff is
-  applied (right-hand side of `git diff BASE...HEAD`).
-- Only comment on lines that were added or modified by the PR. Don't
-  comment on unchanged code.
+- One JSON object per line, in `{"id","path","existing_code","body"}`
+  form. The `path` MUST be the file the snippet lives in.
+- Only comment on lines the PR added or modified. Don't comment on
+  unchanged code.
 - Three to eight inline comments. If Boop found more, prune to the most
   important (see "Synthesize", step 3).
 - If Boop found nothing worth commenting on, leave the INLINE COMMENTS
   section empty. Do not pad it.
+- If the snippet cannot be found in the diff, the runner lists the
+  finding in the summary under "Findings without a resolved anchor"
+  instead of posting it — it is never pinned to a guessed line.
 - The comment body is what the author sees on the diff. Apply the
   Voice Contract in full.
+
+A line in the legacy `<id>: path:line: body` form is still accepted for
+back-compat, but new output must use the JSON shape.
 
 ---
 
@@ -566,7 +580,7 @@ The runner parses the **last** block Boop emits. Format is exact:
 === SUMMARY ===
 <Markdown body — the structure above>
 === INLINE COMMENTS ===
-<empty line, or one inline comment per line, in path:line: body form>
+<empty line, or one JSON object per line: {"id","path","existing_code","body"}>
 === CONFIDENCE ===
 <high|medium|low>
 === END ===
@@ -584,9 +598,13 @@ The runner parses the **last** block Boop emits. Format is exact:
   block it finds.
 - Anything written after `=== END ===` is discarded. Do not write prose
   after the END marker.
-- The `=== INLINE COMMENTS ===` section is parsed line-by-line. Lines
-  that don't match `path:line: body` are skipped. Empty lines are
-  ignored.
+- The `=== INLINE COMMENTS ===` section is parsed line-by-line. Each
+  non-empty line is one JSON object with `id` / `path` / `existing_code`
+  / `body`. Lines that don't parse are skipped. Empty lines are
+  ignored. A line in the legacy `path:line: body` form still parses.
+- The runner resolves each inline's line from `existing_code` against
+  the diff. A snippet that does not match is not posted on the diff; the
+  finding appears in the summary instead.
 - If the SUMMARY or INLINE COMMENTS section is empty, that's fine —
   the runner still emits the comment (with the appropriate body).
 

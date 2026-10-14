@@ -18,6 +18,7 @@ import { buildAgentTools } from "./tools.ts";
 import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
 import { SKILL_NAMES } from "./experts/registry.ts";
+import { parseReviewOutput } from "./openrouter.ts";
 
 // --- macro STAGES table -------------------------------------------------
 
@@ -3347,6 +3348,32 @@ test("checklistUpdatesForStage: inlines row renders landed counts, not attempted
   assert.deepEqual(fallback.inlines, { state: "done", detail: "2 posted" });
 });
 
+test("checklistUpdatesForStage: inlines row surfaces unanchored findings (BOOP-438)", () => {
+  // The narrate stage stripped two unanchorable comments before the
+  // inlines stage, so they are not in `attempted`. The row must still
+  // tell the author they moved to summary prose.
+  const out = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 1, skipped: 0, attempted: 1 },
+    unanchoredInlineCount: 2,
+    review: { inlineComments: [{}] },
+  }, "inlines");
+  assert.deepEqual(out.inlines, {
+    state: "done",
+    detail: "1 posted, 2 unanchored (in summary)",
+  });
+
+  // Nothing posted, all unanchored.
+  const allUnanchored = checklistUpdatesForStage(fakeCtx, {
+    inlinePostCounts: { posted: 0, skipped: 0, attempted: 0 },
+    unanchoredInlineCount: 3,
+    review: { inlineComments: [] },
+  }, "inlines");
+  assert.deepEqual(allUnanchored.inlines, {
+    state: "done",
+    detail: "3 unanchored (in summary)",
+  });
+});
+
 // --- classify ranked list → dispatch passthrough (challenge/refine loop) --
 
 test("classify's ranked expert list reaches runExperts as shared.ranked", async () => {
@@ -4403,4 +4430,84 @@ test("fix stage: flag on with a stubbed fixer calls the seam once", async () => 
 test("fix stage: gate never fails the run (skip is a normal outcome)", async () => {
   const gate = await FIX_STAGE.gate({}, fakeCtx, recordingDeps());
   assert.deepEqual(gate, { ok: true });
+});
+
+// --- BOOP-438: snippet-anchored inline resolution ------------------------
+
+test("narrate resolves inline snippet anchors against the diff and folds the unanchorable ones (BOOP-438)", async () => {
+  // The narrator emits the JSON inline shape with a verbatim
+  // `existing_code`. The narrate stage resolves each line from the
+  // diff, keeps the anchored comment, and folds the snippet that is
+  // not in the diff into the summary instead of guessing a line.
+  const diff = [
+    "diff --git a/src/foo.ts b/src/foo.ts",
+    "--- a/src/foo.ts",
+    "+++ b/src/foo.ts",
+    "@@ -10,3 +10,4 @@",
+    " const a = 1;",
+    "+const inserted = true;",
+    " const b = 2;",
+    " const c = 3;",
+  ].join("\n");
+  const block =
+    "=== SUMMARY ===\n" +
+    "## TL;DR\n" +
+    "A body long enough to clear the parser's two-hundred-byte shape check, " +
+    "with a heading and a findings table so the structure guard accepts it. " +
+    "It exists only to exercise the anchoring path end to end in this test.\n\n" +
+    "## Findings\n\n" +
+    "| ID | Tier | File : Line | Summary |\n" +
+    "|----|------|-------------|---------|\n" +
+    "| B1 | 🔴 Blocking | `src/foo.ts:13` | rename |\n" +
+    "| F1 | 🟡 Follow-up | `src/bar.ts:1` | lost |\n" +
+    "=== INLINE COMMENTS ===\n" +
+    '{"id":"B1","path":"src/foo.ts","existing_code":"const c = 3;","body":"rename this"}\n' +
+    '{"id":"F1","path":"src/bar.ts","existing_code":"const not_here = 0;","body":"cannot anchor"}\n' +
+    "=== CONFIDENCE ===\nlow\n=== END ===\n";
+  const deps = recordingDeps({
+    execFile: async (cmd, args) =>
+      cmd === "git" && args[0] === "diff" ? { stdout: diff } : { stdout: "" },
+    fs: { readFile: async () => "const a = 1;\nconst b = 2;\nconst c = 3;\n" },
+  });
+  const overrides = {
+    classify: async () => ({ type: "feature", confidence: "high" }),
+    pickExperts: () => ["stub-expert"],
+    runExperts: async () => [
+      {
+        id: "B-1",
+        expert: "stub-expert",
+        severity: "blocking" as const,
+        title: "rename",
+        body: "b",
+        path: "src/foo.ts",
+        line: 13,
+      },
+      {
+        id: "F-1",
+        expert: "stub-expert",
+        severity: "follow-up" as const,
+        title: "lost",
+        body: "b",
+        path: "src/bar.ts",
+        line: 5,
+      },
+    ],
+    gather: (findings: unknown[]) => findings,
+    metaReview: async () => ({ reDispatch: [] }),
+    runNarrator: async () => parseReviewOutput(block),
+  };
+  const state: { openrouterApiKey?: string } = { openrouterApiKey: "fake" };
+  await runSubWorkflow(REVIEW_SUB_STAGES, fakeCtx, deps, overrides, state);
+  const review = (state as { review?: { inlineComments: Array<{ path: string; line: number; findingId?: string; existingCode?: string }>; summary: string } }).review;
+  assert.ok(review, "state.review must be set");
+  assert.equal(review.inlineComments.length, 1, "only the anchored comment survives");
+  assert.equal(review!.inlineComments[0]!.path, "src/foo.ts");
+  assert.equal(review!.inlineComments[0]!.line, 13);
+  assert.equal(review!.inlineComments[0]!.findingId, "B1");
+  assert.equal(review!.inlineComments[0]!.existingCode, "const c = 3;");
+  assert.match(review!.summary, /Findings without a resolved anchor/);
+  assert.match(review!.summary, /cannot anchor/);
+  // The unanchored finding's table row is dropped, not left as an empty
+  // File : Line cell beside the same finding in prose.
+  assert.equal(/\|\s*F1\s*\|/.test(review!.summary), false);
 });

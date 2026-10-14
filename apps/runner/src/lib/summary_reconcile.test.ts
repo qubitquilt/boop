@@ -243,6 +243,29 @@ test("reconcileSummary: prefers inline path:line over expert pin when both diffe
   assert.equal(report.rowsPatchedNoInlineSamples.length, 0);
 });
 
+test("reconcileSummary: an unanchored inline (line 0) is ignored, never a path:0 anchor (BOOP-438)", () => {
+  // The inline carried a snippet that could not be anchored, so the
+  // narrate stage left its line at the sentinel 0. The reconciler must
+  // NOT prefer it (that would emit `path:0`), must fall back to the
+  // expert pin, and must count the row as patched-without-inline so the
+  // placement check's strip is visible in the run log.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/webhook/handler.go:1212` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/webhook/handler.go", line: 0, body: "unanchored" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(out.includes(":0"), false);
+  assert.equal(out.includes("handler.go"), false);
+  assert.match(out, /installations\.go:191/);
+  assert.equal(report.rowsPatchedNoInline, 1);
+});
+
 test("reconcileSummary: surfaces rowsPatchedNoInline when row has no matching inline (boop-210-5)", () => {
   // 3 canonical findings (1 blocking, 2 follow-ups) but the
   // narrator only emitted 2 inlines. The 3rd row (F-2) falls
