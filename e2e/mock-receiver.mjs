@@ -198,9 +198,26 @@ function adminRunsFixture() {
 const ROUTES = new Map([
   ["/api/me/tenants", { tenants: [{ id: "acme", slug: "acme", role: "admin" }] }],
   ["/api/skills", { skills: [] }],
+  // BOOP-341: the tenant skills screen. `quota` drives the lens
+  // ceiling warning; `skills` is empty so the catalog panel renders
+  // nothing and the spec's lens row is unambiguous.
+  [
+    "/api/tenants/acme/skills",
+    { skills: [], plan: "solo", quota: 3, eligible_count: 0 },
+  ],
 
   [`/api/tenants/acme`, tenant],
-  [`/api/tenants/acme/config`, { persona: { display_name: "Boop" } }],
+  [
+    `/api/tenants/acme/config`,
+    {
+      persona: { display_name: "Boop" },
+      // BOOP-341: one saved lens so the skills page renders a row
+      // with its model and temperature inputs. The temperature is
+      // fractional on purpose — the e2e spec retypes it keystroke
+      // by keystroke to pin the editor's raw-text buffer.
+      custom_skills: [{ name: "perf-lens", prompt: "check allocation paths", temperature: 0.25 }],
+    },
+  ],
   [
     `/api/tenants/acme/kpis`,
     {

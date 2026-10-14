@@ -1,0 +1,94 @@
+import { expect, test } from "./lib/auth";
+import { SURFACES } from "./lib/surfaces";
+import type { Page } from "@playwright/test";
+
+/**
+ * BOOP-341: the custom-lens settings screen.
+ *
+ * Review #1 on PR #482 raised the fixture here as blocking: the
+ * temperature editor was a controlled input that re-parsed its value
+ * on every keystroke, so the value re-rendered from the parsed
+ * number. Typing a decimal separator was impossible — "0.7" showed
+ * "0" after the separator and the next digit produced "07" — and a
+ * non-numeric entry silently became "inherit" while the row still
+ * offered to save it.
+ *
+ * This spec exists because the unit tests could not cover the seam.
+ * `lib/lens-draft.ts` is pure and well covered, but the defect lived
+ * in the React binding (`value` ← state ← `onChange`), which no
+ * function-level test can reach: a regression that put the numeric
+ * round-trip back into the component would leave every unit test
+ * green. So the assertion is on the rendered input, typed one
+ * character at a time.
+ *
+ * Keystrokes matter. `fill()` sets the value in a single event and
+ * would pass even against the broken editor. `pressSequentially` is
+ * what actually reproduces the reported failure, because the bug only
+ * shows up on the intermediate prefixes ("0." parses to 0).
+ */
+
+const LENS = "perf-lens";
+/** The lens row's temperature box, addressed by the label the page sets. */
+const temperature = (page: Page) =>
+  page.getByRole("textbox", { name: `temperature for ${LENS}` });
+
+/**
+ * Land on the screen and wait for the SAVED lens to render.
+ *
+ * Waiting matters and is not incidental. The first cut of this spec
+ * addressed the box positionally (`input[placeholder=...]`.first()),
+ * which matched the add form's empty box until the config fetch
+ * resolved — so the first keystrokes went into one input and the rest
+ * into another. Asserting the stored value first proves the row is
+ * bound to the fetched lens, which is what the rest of the test needs.
+ */
+async function openLoaded(page: Page, tenant: { open: (o: object) => Promise<void> }) {
+  await tenant.open({ slug: "acme", path: "/settings/skills" });
+  await expect(temperature(page)).toHaveValue("0.25");
+}
+
+test.describe("custom lens editor", () => {
+  test.use({ baseURL: SURFACES.tenant });
+
+  test("a fractional temperature survives keystroke-by-keystroke typing", async ({
+    page,
+    tenant,
+  }) => {
+    await openLoaded(page, tenant);
+
+    // Clear, then retype "0.7" one character at a time. Against the
+    // pre-fix editor this ends as "7": typing "." re-renders from
+    // Number("0.") === 0, so the separator is dropped and the next
+    // digit lands on "0".
+    await temperature(page).fill("");
+    await temperature(page).pressSequentially("0.7");
+
+    await expect(temperature(page)).toHaveValue("0.7");
+  });
+
+  test("a non-numeric temperature is kept, then rejected on save", async ({
+    page,
+    tenant,
+  }) => {
+    await openLoaded(page, tenant);
+
+    await temperature(page).fill("");
+    await temperature(page).pressSequentially("hot");
+
+    // Pre-fix this box emptied itself on the first non-numeric
+    // keystroke, silently becoming "inherit". Keeping the text is the
+    // fix, and it makes the value correctable rather than lost.
+    await expect(temperature(page)).toHaveValue("hot");
+
+    // The row is dirty, so the save path is reachable — the error has
+    // somewhere to surface. (If dirtiness were derived from the built
+    // lens, the Save button would vanish on precisely the input that
+    // needs fixing.)
+    const save = page.getByRole("button", { name: "Save" });
+    await expect(save).toBeVisible();
+    await save.click();
+
+    await expect(page.getByText(/temperature must be a number/i)).toBeVisible();
+    await expect(page.getByText(/^Saved /)).toHaveCount(0);
+  });
+});

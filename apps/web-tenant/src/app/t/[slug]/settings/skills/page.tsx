@@ -313,12 +313,14 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
                 <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 7rem", gap: "0.5rem" }}>
                   <input
                     style={input}
+                    aria-label={`model for ${c.name}`}
                     placeholder="model (blank = inherit)"
                     value={draft.model}
                     onChange={(e) => setDraft(c.name, { model: e.target.value })}
                   />
                   <input
                     style={input}
+                    aria-label={`temperature for ${c.name}`}
                     inputMode="decimal"
                     placeholder="temp 0–2"
                     value={draft.temperature}
