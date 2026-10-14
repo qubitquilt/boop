@@ -7,6 +7,7 @@ import {
   type CustomLensDoc,
   type CustomSkillsDoc,
 } from "@/lib/config-schemas";
+import { isDraftDirty, lensFromDraft, renderedDraft, type LensDraft } from "@/lib/lens-draft";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
@@ -69,13 +70,6 @@ type Skill = {
   tier_min: string;
   enabled: boolean;
 };
-
-/**
- * BOOP-341: the raw text of one lens's override boxes. Kept as
- * strings so a decimal point survives the keystroke that types it;
- * the number is derived once at save.
- */
-type LensDraft = { model: string; temperature: string };
 
 export default function SkillsSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);
@@ -158,27 +152,8 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   // temperature. The model and temperature boxes hold raw strings;
   // blank means "inherit", so the key is omitted rather than sent
   // as "". A non-numeric temperature is an ERROR, not a silent
-  // omit — the add path used to drop it and still report a save,
-  // which is the same saved-but-never-applied shape the required
-  // prompt rule closes on the receiver.
-  const lensFromDraft = (
-    lens: CustomLensDoc,
-    draft: LensDraft,
-  ): { lens: CustomLensDoc; error: string | null } => {
-    const next: CustomLensDoc = { name: lens.name, prompt: lens.prompt };
-    const model = draft.model.trim();
-    if (model !== "") next.model = model;
-    const temperature = draft.temperature.trim();
-    if (temperature !== "") {
-      const t = Number(temperature);
-      if (!Number.isFinite(t)) {
-        return { lens: next, error: `${lens.name}: temperature must be a number between 0 and 2` };
-      }
-      next.temperature = t;
-    }
-    return { lens: next, error: null };
-  };
-
+  // omit — this is B1/F1 from the review, pinned in lib/lens-draft.
+  //
   // One PATCH path for every write below: validate the whole array
   // (a PATCH replaces it wholesale, so a bad row anywhere fails the
   // whole save) and only then update local state.
@@ -200,30 +175,16 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     }
   }
 
-  // The stored lens rendered into the same string shape the boxes
-  // hold, so "is this row dirty" is a string comparison and not a
-  // numeric one.
-  const renderedDraft = (lens: CustomLensDoc): LensDraft => ({
-    model: lens.model ?? "",
-    temperature: typeof lens.temperature === "number" ? String(lens.temperature) : "",
-  });
-
   const draftFor = (lens: CustomLensDoc): LensDraft => drafts[lens.name] ?? renderedDraft(lens);
-  const isDirty = (lens: CustomLensDoc): boolean => {
-    const draft = draftFor(lens);
-    const rendered = renderedDraft(lens);
-    return draft.model !== rendered.model || draft.temperature !== rendered.temperature;
-  };
+  const isDirty = (lens: CustomLensDoc): boolean => isDraftDirty(lens, draftFor(lens));
 
   const setDraft = (name: string, patch: Partial<LensDraft>) => {
     setDrafts((prev) => {
       const current = prev[name];
-      if (!current) {
-        const lens = customs.find((c) => c.name === name);
-        if (!lens) return prev;
-        return { ...prev, [name]: { ...renderedDraft(lens), ...patch } };
-      }
-      return { ...prev, [name]: { ...current, ...patch } };
+      if (current) return { ...prev, [name]: { ...current, ...patch } };
+      const lens = customs.find((c) => c.name === name);
+      if (!lens) return prev;
+      return { ...prev, [name]: { ...renderedDraft(lens), ...patch } };
     });
   };
 
@@ -235,10 +196,9 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     });
 
   async function addCustom() {
-    const draft: LensDraft = { model: newModel, temperature: newTemperature };
     const built = lensFromDraft(
       { name: newName.trim(), prompt: newPrompt },
-      draft,
+      { model: newModel, temperature: newTemperature },
     );
     if (built.error) {
       setStatus({ kind: "err", text: built.error });
