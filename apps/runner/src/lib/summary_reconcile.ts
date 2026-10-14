@@ -400,7 +400,11 @@ function synthesizeRowsFromInlines(
   inlines: InlineProjection[],
 ): {
   rows: string[];
-  canonicalIds: string[];
+  // The canonical findings the synthesized rows represent, by object
+  // identity. Identity (not id) is intentional: a duplicated canonical
+  // id must not let two findings mask each other in the fold ledger
+  // (see ReconcileLedger).
+  canonicalFindings: Finding[];
   keptRows: Array<{ id: string; path: string }>;
 } {
   const index = indexBySeverity(findings);
@@ -414,7 +418,7 @@ function synthesizeRowsFromInlines(
   }
 
   const rows: string[] = [];
-  const canonicalIds: string[] = [];
+  const canonicalFindings: Finding[] = [];
   const keptRows: Array<{ id: string; path: string }> = [];
   const seenIds = new Set<string>();
   let fallbackCounter = 0;
@@ -435,7 +439,7 @@ function synthesizeRowsFromInlines(
       const matched = lookupById(index, idMatch[1], Number(idMatch[2]), byId);
       if (matched) {
         tier = matched.finding.severity;
-        canonicalIds.push(matched.finding.id);
+        canonicalFindings.push(matched.finding);
         keptRows.push({ id, path: c.path });
       }
     }
@@ -444,7 +448,7 @@ function synthesizeRowsFromInlines(
       `| ${id} | ${SEVERITY_TIER[tier]} | \`${pathLine}\` | ${inlineCellSummary(c.body)} |`,
     );
   }
-  return { rows, canonicalIds, keptRows };
+  return { rows, canonicalFindings, keptRows };
 }
 
 // A rendered summary row, as the attribution check sees it: the
@@ -621,9 +625,19 @@ export function dropFindingsRows(
 // `droppedPathLines` / `reconcilerDroppedIds` attribute a gap to the
 // RECONCILER rather than to the narrator, so the ledger-vs-comment gap
 // names its cause (2026-09-16 review, F1).
-type ReconcileLedger = {
+//
+// `keptCanonicalIds` holds Finding objects, not ids. A canonical id is
+// minted by the expert model and nothing dedupes it, so two findings can
+// share one; keying by identity stops a duplicate from marking its twin
+// kept and dropping it from the fold record.
+//
+// Exported with computeCanonicalFolded as the seam a direct ledger test
+// uses: `reconcilerDroppedIds` is only written by the walk's defensive
+// drop, which indexBySeverity currently makes unreachable, so its
+// contract cannot be pinned through reconcileSummary.
+export type ReconcileLedger = {
   keptRowList: Array<{ id: string; path: string }>;
-  keptCanonicalIds: Set<string>;
+  keptCanonicalIds: Set<Finding>;
   droppedPathLines: Set<string>;
   reconcilerDroppedIds: Set<string>;
 };
@@ -632,7 +646,7 @@ type ReconcileLedger = {
 // so the fold computation does not count that finding as folded.
 function recordKept(ledger: ReconcileLedger, id: string, finding: Finding): void {
   ledger.keptRowList.push({ id, path: finding.path as string });
-  ledger.keptCanonicalIds.add(finding.id);
+  ledger.keptCanonicalIds.add(finding);
 }
 
 // recordDropped records the reconciler's own drop of a row that resolved
@@ -644,38 +658,46 @@ function recordDropped(ledger: ReconcileLedger, pathLine: string, findingId: str
   ledger.reconcilerDroppedIds.add(findingId);
 }
 
-// backfillFromInlines is step 6: when every walked row was dropped (or
-// the narrator emitted no table), the inline comments become the posted
-// Findings table — a comment already carries the path:line it posts at,
-// so the table mirrors the diff. Inlines without a usable path:line are
+// EmptyTableSlot: where a walked Findings table that kept no row ended,
+// so synthesized rows can be spliced in. The insert position and whether
+// the table carried a `|---|` row describe one fact, so they travel
+// together.
+type EmptyTableSlot = { insertAt: number; hadSeparator: boolean };
+
+// backfillFromInlines is step 6: when the walked table kept no row — every
+// row dropped — the inline comments become the posted Findings table. A
+// comment already carries the path:line it posts at, so the table mirrors
+// the diff. `keptRows` is seen-minus-dropped, so a copy-through
+// (unparseable) data line also suppresses the backfill even though the
+// ledger records no row for it. Inlines without a usable path:line are
 // skipped: the row must anchor to the diff to be worth anything.
 //
 // Returns the number of synthesized rows and records the canonical
 // findings they represent in the ledger — a synthesized row IS a comment
 // row for that finding, so the fold computation must not record it as
 // folded (2026-09-16 review, F1).
-function backfillFromInlines(
-  findings: Finding[],
-  inlineComments: InlineProjection[] | undefined,
-  keptRows: number,
-  ledger: ReconcileLedger,
-  out: string[],
-  firstEmptyTableInsertAt: number | null,
-  firstEmptyTableHadSeparator: boolean,
-): number {
+function backfillFromInlines(args: {
+  findings: Finding[];
+  inlineComments: InlineProjection[] | undefined;
+  keptRows: number;
+  ledger: ReconcileLedger;
+  out: string[];
+  emptyTable: EmptyTableSlot | null;
+}): number {
+  const { findings, inlineComments, keptRows, ledger, out, emptyTable } = args;
   if (keptRows !== 0 || !inlineComments || inlineComments.length === 0) return 0;
   const synth = synthesizeRowsFromInlines(findings, inlineComments);
   if (synth.rows.length === 0) return 0;
-  for (const cid of synth.canonicalIds) ledger.keptCanonicalIds.add(cid);
+  for (const finding of synth.canonicalFindings) ledger.keptCanonicalIds.add(finding);
   ledger.keptRowList.push(...synth.keptRows);
-  if (firstEmptyTableInsertAt != null) {
+  if (emptyTable != null) {
     out.splice(
-      firstEmptyTableInsertAt,
+      emptyTable.insertAt,
       0,
       // A walked table without a `|---|` row would leave the synthesized
       // data rows floating under a bare header — invalid GFM. Insert the
       // canonical separator with them.
-      ...(firstEmptyTableHadSeparator ? [] : [SYNTH_TABLE_SEPARATOR]),
+      ...(emptyTable.hadSeparator ? [] : [SYNTH_TABLE_SEPARATOR]),
       ...synth.rows,
     );
     return synth.rows.length;
@@ -709,11 +731,11 @@ function backfillFromInlines(
 }
 
 // computeCanonicalFolded derives the dedupe record: the canonical
-// findings the posted table no longer represents. A finding whose id is
-// absent from the ledger has no row; if the kept rows include exactly
-// ONE row on the same path, that row is the recorded merge target.
-// Findings without a path:line never enter the index, so they are
-// prose-native by contract and never appear here.
+// findings the posted table no longer represents. A finding absent from
+// the ledger has no row; if the kept rows include exactly ONE row on the
+// same path, that row is the recorded merge target. Findings without a
+// path:line never enter the index, so they are prose-native by contract
+// and never appear here.
 //
 // `method` separates the two ways a finding can lose its row:
 //   - "narrator-fold"    — the narrator never gave it a row
@@ -722,7 +744,9 @@ function backfillFromInlines(
 //                          (the row resolved to this finding, or
 //                          claimed its exact path:line with an
 //                          unresolvable id) and the walk dropped it.
-function computeCanonicalFolded(
+//
+// Exported as the seam a direct ledger test uses; see ReconcileLedger.
+export function computeCanonicalFolded(
   index: Record<Severity, Finding[]>,
   ledger: ReconcileLedger,
 ): DedupeRecordEntry[] {
@@ -730,7 +754,7 @@ function computeCanonicalFolded(
   const tierOrder: Severity[] = ["blocking", "follow-up", "optional", "info"];
   for (const tier of tierOrder) {
     for (const f of index[tier] || []) {
-      if (!f || ledger.keptCanonicalIds.has(f.id)) continue;
+      if (!f || ledger.keptCanonicalIds.has(f)) continue;
       const siblingIds = new Set(
         ledger.keptRowList.filter((r) => r.path === f.path).map((r) => r.id),
       );
@@ -803,7 +827,7 @@ export function reconcileSummary(
   // dedupe record.
   const ledger: ReconcileLedger = {
     keptRowList: [],
-    keptCanonicalIds: new Set<string>(),
+    keptCanonicalIds: new Set<Finding>(),
     droppedPathLines: new Set<string>(),
     reconcilerDroppedIds: new Set<string>(),
   };
@@ -814,8 +838,7 @@ export function reconcileSummary(
   // row: a header-only table (a shape the walk explicitly
   // anticipates) needs the separator inserted with the
   // synthesized rows, or the table renders as plain text.
-  let firstEmptyTableInsertAt: number | null = null;
-  let firstEmptyTableHadSeparator = false;
+  let firstEmptyTable: EmptyTableSlot | null = null;
 
   for (const span of findingsTableSpans(lines)) {
     for (; cursor < span.headerIndex; cursor += 1) {
@@ -907,9 +930,11 @@ export function reconcileSummary(
       keptThisTable += 1;
       recordKept(ledger, expectedId, matched.finding);
     }
-    if (keptThisTable === 0 && firstEmptyTableInsertAt === null) {
-      firstEmptyTableInsertAt = tableInsertAt;
-      firstEmptyTableHadSeparator = span.separatorIndex != null;
+    if (keptThisTable === 0 && firstEmptyTable === null) {
+      firstEmptyTable = {
+        insertAt: tableInsertAt,
+        hadSeparator: span.separatorIndex != null,
+      };
     }
     cursor = span.rowEndIndex;
   }
@@ -917,18 +942,17 @@ export function reconcileSummary(
     out.push(lines[cursor] ?? "");
   }
 
-  // Step 6: backfill from the inline comments when every walked row was
-  // dropped (or the narrator emitted no table) — see backfillFromInlines.
+  // Step 6: backfill from the inline comments when the walked table kept
+  // no row — see backfillFromInlines.
   const keptRows = rowsSeen - rowsDropped;
-  const rowsSynthesized = backfillFromInlines(
+  const rowsSynthesized = backfillFromInlines({
     findings,
     inlineComments,
     keptRows,
     ledger,
     out,
-    firstEmptyTableInsertAt,
-    firstEmptyTableHadSeparator,
-  );
+    emptyTable: firstEmptyTable,
+  });
 
   // Canonical findings the summary folded away — see computeCanonicalFolded.
   const canonicalFolded = computeCanonicalFolded(index, ledger);

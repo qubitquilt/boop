@@ -5,7 +5,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileSummary, dropFindingsRows } from "./summary_reconcile.ts";
+import { reconcileSummary, dropFindingsRows, computeCanonicalFolded } from "./summary_reconcile.ts";
+import type { ReconcileLedger } from "./summary_reconcile.ts";
 import type { Finding } from "../types.ts";
 
 const TABLE_HEADER = [
@@ -938,4 +939,80 @@ test("reconcileSummary: a pipe-led line that is not a findings row is copied thr
   assert.match(out, /\| F1 \| 🟡 Follow-up \|/);
   assert.match(out, /installations\.go:191/);
   assert.equal(report.rowsSeen, 2);
+});
+
+// --- BOOP-346: ledger identity and the direct fold contract ---------------
+
+test("reconcileSummary: two canonical findings that share an id are counted separately (BOOP-346)", () => {
+  // A canonical id is minted by the expert model and nothing dedupes it,
+  // so two findings can share one. The ledger keys representation on the
+  // finding object, so the unkept twin still reaches the fold record
+  // instead of being masked by its kept sibling.
+  const findings: Finding[] = [
+    { id: "B-1", expert: "e", severity: "blocking", title: "one", body: "b", path: "a.ts", line: 5 },
+    { id: "B-1", expert: "e", severity: "blocking", title: "two", body: "b", path: "b.ts", line: 9 },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, findings);
+  assert.equal(report.canonicalFolded.length, 1);
+  assert.deepEqual(report.canonicalFolded[0], {
+    id: "B-1",
+    path: "b.ts",
+    line: 9,
+    foldedInto: null,
+    method: "narrator-fold",
+  });
+});
+
+test("computeCanonicalFolded: reconcilerDroppedIds attributes the gap to the reconciler (BOOP-346)", () => {
+  // `reconcilerDroppedIds` is only written by the walk's defensive drop,
+  // which indexBySeverity currently makes unreachable through the public
+  // API. This direct ledger test pins its contract, so a future
+  // relaxation of indexBySeverity cannot silently flip method attribution.
+  const f: Finding = {
+    id: "B-1",
+    expert: "e",
+    severity: "blocking",
+    title: "t",
+    body: "b",
+    path: "a.ts",
+    line: 5,
+  };
+  const index: Record<Finding["severity"], Finding[]> = {
+    blocking: [f],
+    "follow-up": [],
+    optional: [],
+    info: [],
+  };
+  const ledger: ReconcileLedger = {
+    keptRowList: [],
+    keptCanonicalIds: new Set(),
+    droppedPathLines: new Set(),
+    reconcilerDroppedIds: new Set(["B-1"]),
+  };
+  assert.deepEqual(computeCanonicalFolded(index, ledger), [
+    { id: "B-1", path: "a.ts", line: 5, foldedInto: null, method: "reconciler-drop" },
+  ]);
+});
+
+test("computeCanonicalFolded: a kept finding object is not folded, a same-id twin is (BOOP-346)", () => {
+  const kept: Finding = { id: "B-1", expert: "e", severity: "blocking", title: "k", body: "b", path: "a.ts", line: 5 };
+  const twin: Finding = { id: "B-1", expert: "e", severity: "blocking", title: "t", body: "b", path: "b.ts", line: 9 };
+  const ledger: ReconcileLedger = {
+    keptRowList: [{ id: "B1", path: "a.ts" }],
+    keptCanonicalIds: new Set([kept]),
+    droppedPathLines: new Set(),
+    reconcilerDroppedIds: new Set(),
+  };
+  const folded = computeCanonicalFolded(
+    { blocking: [kept, twin], "follow-up": [], optional: [], info: [] },
+    ledger,
+  );
+  assert.deepEqual(folded.map((e) => e.path), ["b.ts"]);
 });
