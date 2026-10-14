@@ -267,11 +267,12 @@ test("reconcileSummary: an unanchored inline (line 0) is ignored, never a path:0
 });
 
 test("reconcileSummary: a line-0 inline never becomes a path:0 cell even when its id matches a row (BOOP-438)", () => {
-  // This pins lookupById's positive-line check directly: the inline is
-  // found by id, so if that guard were removed the row would be patched
-  // to `handler.go:0` and postReview would strip the cell. With the
-  // guard, the row falls back to the expert pin and the run log counts
-  // the patch as patched-without-inline.
+  // Outcome pin: an unanchorable id-bearing inline must never become a
+  // `path:0` cell — the row falls back to the expert pin and the run log
+  // counts the patch as patched-without-inline. The line-0 comment never
+  // reaches the by-id index (buildInlineIndex skips non-positive lines),
+  // so lookupById's own line check is defense-in-depth behind it; this
+  // fixture pins the outcome, not either guard alone.
   const summary = [
     "## Findings",
     "",

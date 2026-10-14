@@ -519,8 +519,8 @@ function findingsTableSpanAt(
   // Data rows run until a blank line, a heading, or a non-table line
   // breaks the table.
   while (rowEndIndex < lines.length) {
-    const data = lines[rowEndIndex] ?? "";
-    if (!data.trim() || /^#{1,6}\s/.test(data) || !/^\|/.test(data)) break;
+    const dataLine = lines[rowEndIndex] ?? "";
+    if (!dataLine.trim() || /^#{1,6}\s/.test(dataLine) || !/^\|/.test(dataLine)) break;
     rowEndIndex += 1;
   }
   return {
