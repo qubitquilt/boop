@@ -456,6 +456,16 @@ from the BOOP-201 diff-scoped pull (`lib/lfs.ts`): `git diff
 against flag-shaped paths). Falls back to a full LFS pull when the
 `git lfs` binary is missing.
 
+**Credentials.** The clone authenticates through a
+`credential.helper = store` file (mode 0600) registered in a
+repo-local gitconfig (`GIT_CONFIG_GLOBAL`), not a token in the URL,
+so the token never reaches `.git/config` or argv. Every remote git
+call must carry that config. The classifier's on-demand merge-base
+deepen (`git fetch --depth 500 origin <base> <head>` in
+`classify.ts`) passes it too — without it, a stacked PR whose base
+ref is another branch fails the fetch with `could not read Username`
+and the classifier runs with no file list (BOO-344).
+
 ### Setup manifest (BOOP-202)
 
 After the clone, the `fetch` stage loads `.boop/setup.yaml` from the
