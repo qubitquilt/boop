@@ -332,12 +332,12 @@ function buildTools(opts = {}) {
 
 // --- read_learnings (BOOP-299) ----------------------------------------
 
-test("read_learnings is absent when no document was seeded", () => {
-  // The prompt block and the tool are keyed on the same ctx field.
-  // `ctx.learningsFile` alone is not enough: loadConfig populates
-  // it at boot whether or not the `learnings` flag is on, so a
-  // flag-off run would advertise a tool pointed at a file that was
-  // never written.
+test("read_learnings is absent when the document was not seeded", () => {
+  // ctx.learningsAvailable is the `learnings` sub-stage's explicit
+  // "seeded and safe to read" signal. Neither the configured path
+  // (populated at boot whether or not the flag is on) nor a rendered
+  // block may stand in for it — the tool is only safe when a file is
+  // actually behind it.
   assert.equal(hasTool(buildTools(), "read_learnings"), false);
   assert.equal(
     hasTool(
@@ -347,16 +347,30 @@ test("read_learnings is absent when no document was seeded", () => {
       "read_learnings",
     ),
     false,
-    "a configured path with no rendered block must not register the reader",
+    "a configured path alone must not register the reader",
+  );
+  assert.equal(
+    hasTool(
+      buildTools({
+        ctx: {
+          diffRange: "main...abc",
+          learningsFile: "/work/.boop/learnings.md",
+          learningsBlock: "## What we already know\n\n- Build (L1-L3)\n",
+        },
+      }),
+      "read_learnings",
+    ),
+    false,
+    "a rendered block alone must not register the reader — presentation is not availability",
   );
 });
 
-test("read_learnings is registered when the block promised it", () => {
+test("read_learnings is registered when the sub-stage reports the document available", () => {
   const tools = buildTools({
     ctx: {
       diffRange: "main...abc",
       learningsFile: "/work/.boop/learnings.md",
-      learningsBlock: "## What we already know about this repository\n\n- Build (L1-L3)\n",
+      learningsAvailable: true,
     },
   });
   assert.ok(hasTool(tools, "read_learnings"));
@@ -368,11 +382,7 @@ test("read_learnings is registered when the block promised it", () => {
 test("read_learnings reads a 1-based inclusive line range", async () => {
   const file = "/work/.boop/learnings.md";
   const tools = buildTools({
-    ctx: {
-      diffRange: "main...abc",
-      learningsFile: file,
-      learningsBlock: "## What we already know about this repository\n\n- Build (L1-L5)\n",
-    },
+    ctx: { diffRange: "main...abc", learningsFile: file, learningsAvailable: true },
     fs: makeFsFake({ [file]: "l1\nl2\nl3\nl4\nl5" }),
   });
   const out = await findTool(tools, "read_learnings").execute({ from: 2, to: 4 });
@@ -385,17 +395,27 @@ test("read_learnings refuses a read wider than the cap", async () => {
   // into a suggestion.
   const file = "/work/.boop/learnings.md";
   const tools = buildTools({
-    ctx: {
-      diffRange: "main...abc",
-      learningsFile: file,
-      learningsBlock: "## What we already know about this repository\n\n- Build (L1-L1)\n",
-    },
+    ctx: { diffRange: "main...abc", learningsFile: file, learningsAvailable: true },
     fs: makeFsFake({ [file]: "x" }),
   });
   await assert.rejects(
     () => findTool(tools, "read_learnings").execute({ from: 1, to: 301 }),
     /the cap is 300/,
   );
+});
+
+test("read_learnings takes no path argument (BOOP-299 security claim)", () => {
+  // The tool surface's whole argument is "there is nothing to
+  // choose". A path input would break it, so pin the schema shape
+  // rather than the tool name — a name check passes unchanged if a
+  // path is added.
+  const file = "/work/.boop/learnings.md";
+  const tools = buildTools({
+    ctx: { diffRange: "main...abc", learningsFile: file, learningsAvailable: true },
+  });
+  const shape = findTool(tools, "read_learnings").inputSchema.shape;
+  assert.deepEqual(Object.keys(shape).sort(), ["from", "to"]);
+  assert.equal(shape.path, undefined);
 });
 
 // --- run_command execute --------------------------------------------

@@ -32,6 +32,7 @@ import { z } from "zod";
 
 import {
   buildReadLearningsTool,
+  LEARNINGS_MAX_LINES,
   LEARNINGS_READ_MAX_LINES,
   truncateAtLineBoundary,
   type RepoLearningsDoc,
@@ -57,16 +58,6 @@ export const REFLECTION_TIMEOUT_MS = 120_000;
  * cannot run the loop for the whole timeout.
  */
 export const REFLECTION_MAX_ROUNDS = 6;
-
-/**
- * REFLECTION_MAX_INPUT_LINES caps the document the turn works on.
- *
- * The stored document may be the full LEARNINGS_MAX_LINES; the turn
- * works on a slice of it. A curation pass that reads 2000 lines is
- * not curating, and the turn's context has to fit alongside the
- * review it is reflecting on.
- */
-export const REFLECTION_MAX_INPUT_LINES = LEARNINGS_READ_MAX_LINES * 4;
 
 export type ReflectionInput = {
   /** The review's TL;DR, which is what the turn reflects on. */
@@ -191,10 +182,10 @@ export function buildReflectionTools(
       timeoutMs: 10_000,
       maxConcurrency: 1,
       execute: async ({ content }: { content: string }) => {
-        const capped = truncateAtLineBoundary(content, REFLECTION_MAX_INPUT_LINES);
+        const capped = truncateAtLineBoundary(content, LEARNINGS_MAX_LINES);
         if (capped !== content) {
           throw new Error(
-            `edit_learnings: content exceeds ${REFLECTION_MAX_INPUT_LINES} lines; split the section instead of exceeding it`,
+            `edit_learnings: content exceeds ${LEARNINGS_MAX_LINES} lines; split the section instead of exceeding it`,
           );
         }
         await fs.writeFile(filePath, content);
@@ -257,7 +248,17 @@ export async function runReflection(
     return skipped;
   }
 
-  const seeded = truncateAtLineBoundary(doc.body, REFLECTION_MAX_INPUT_LINES);
+  // The seed is the WHOLE stored document, and the write-back is the
+// whole file. Any window narrower than the stored cap would make the
+// replacement payload silently drop everything past it, so there is
+// exactly one cap and it is applied once, at the read boundary
+// (fetchRepoLearnings).
+//
+// The re-seed is idempotent with the one the `learnings` sub-stage
+// already wrote for the experts, and it is here deliberately: the
+// turn must be correct when driven on its own, and a workspace
+// reused across runs may hold a stale copy.
+const seeded = truncateAtLineBoundary(doc.body, LEARNINGS_MAX_LINES);
   try {
     await fs.mkdir(path.dirname(input.filePath), { recursive: true });
     await fs.writeFile(input.filePath, seeded);
@@ -296,7 +297,7 @@ export async function runReflection(
   try {
     final = truncateAtLineBoundary(
       String(await fs.readFile(input.filePath, "utf-8")),
-      REFLECTION_MAX_INPUT_LINES,
+      LEARNINGS_MAX_LINES,
     );
   } catch (err) {
     deps.errlog?.("reflection", "could not read the document back; skipping", {

@@ -1,9 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { buildLearningsToc } from "./learnings.ts";
+import { buildLearningsToc, LEARNINGS_MAX_LINES } from "./learnings.ts";
 import {
-  REFLECTION_MAX_INPUT_LINES,
   REFLECTION_MAX_ROUNDS,
   buildReflectionPrompt,
   runReflection,
@@ -47,7 +46,11 @@ function makeFs(initial: Record<string, string> = {}) {
  * tools.test.ts unwraps. These reach inside `function` so a test
  * can call `.execute(...)` directly.
  */
-type ToolFn = { name: string; execute: (args: Record<string, unknown>) => Promise<unknown> };
+type ToolFn = {
+  name: string;
+  inputSchema: { shape: Record<string, unknown> };
+  execute: (args: Record<string, unknown>) => Promise<unknown>;
+};
 type ToolWrapper = { function?: ToolFn };
 
 function toolsOf(deps: { tools?: unknown[] }): ToolFn[] {
@@ -282,28 +285,53 @@ test("runReflection skips without an LLM seam, a model, or an fs seam", async ()
   assert.equal(errors.length, 3);
 });
 
-test("runReflection hands the model exactly two tools, both path-free", async () => {
-  // The security argument is that there is nothing to choose: no
-  // path parameter, no shell, no git, no repo tools. A third tool
-  // here would be a hole in it.
-  const input = baseInput("# Build\n");
+test("neither reflection tool takes a path (BOOP-299 security claim)", async () => {
+  // Asserting the tool NAMES is not enough: add a path input to
+  // either schema and a name check still passes, which would break
+  // the "there is nothing to choose" property the whole surface
+  // rests on. Pin the schema keys directly.
   const body = "# Build\n";
   const { fs } = makeFs();
   const record: { tools?: unknown[]; prompts: string[] } = { prompts: [] };
   await runReflection(
-    input,
+    baseInput(body),
     { body: body, revision: 0 },
     makeCtx(),
     makeDeps({ fs, callOpenRouter: makeCall(record) }),
   );
   const tools = toolsOf(record);
-  assert.deepEqual(
-    tools.map((t) => t.name).sort(),
-    ["edit_learnings", "read_learnings"],
-  );
+  const read = tools.find((t) => t.name === "read_learnings");
+  const edit = tools.find((t) => t.name === "edit_learnings");
+  assert.deepEqual(Object.keys(read.inputSchema.shape).sort(), ["from", "to"]);
+  assert.deepEqual(Object.keys(edit.inputSchema.shape).sort(), ["content"]);
   for (const t of tools) {
-    assert.doesNotMatch(t.name, /command|git|repo/);
+    assert.equal(t.inputSchema.shape.path, undefined, `${t.name} must take no path`);
   }
+});
+
+test("the document is seeded before the turn runs, not only after it", async () => {
+  // Regression: the prompt tells the turn to read ranges out of this
+  // file, and the experts are told the same. If the seed happens
+  // after the call, the first read is an ENOENT — and on a reused
+  // workspace a stale copy instead. Asserted AT CALL TIME, not just
+  // on the post-state, because a stub that never seeded at all would
+  // otherwise pass every post-state check.
+  const body = "# Build\n\n- go build ./...\n";
+  const { fs, files } = makeFs();
+  let atCallTime: string | undefined;
+  await runReflection(
+    baseInput(body),
+    { body: body, revision: 0 },
+    makeCtx(),
+    makeDeps({
+      fs,
+      callOpenRouter: async () => {
+        atCallTime = files.get(FILE);
+        return { text: "", model: "m", usage: null } as unknown as CallResult;
+      },
+    }),
+  );
+  assert.equal(atCallTime, body, "the document must exist on disk when the turn starts");
 });
 
 test("the turn's call is bounded in steps and time", async () => {
@@ -354,6 +382,38 @@ test("read_learnings refuses a read wider than the cap", async () => {
   assert.equal(ok.lines.split("\n").length, 10);
 });
 
+test("a curation edit keeps every line the store was holding", async () => {
+  // Regression: the seed was once capped narrower than the stored
+  // document, and the POST ships the seed-as-file back as the whole
+  // replacement. Any edit past the narrower window silently dropped
+  // everything beyond it. The stored cap is now the ONLY cap, so a
+  // one-line edit at the top must return a document of the same
+  // length with the same tail.
+  const original = Array.from({ length: 1500 }, (_, i) => `- fact ${i}`).join("\n");
+  const edited = `- new first line\n${original}`;
+  const { fs, files } = makeFs();
+  const result = await runReflection(
+    baseInput(original),
+    { body: original, revision: 0 },
+    makeCtx(),
+    makeDeps({
+      fs,
+      callOpenRouter: async (_p, d) => {
+        const edit = toolsOf(d).find((t) => t.name === "edit_learnings");
+        await edit?.execute({ content: edited });
+        return { text: "", model: "m", usage: null } as unknown as CallResult;
+      },
+    }),
+  );
+  assert.equal(result.changed, true);
+  assert.equal(result.lines, edited.split("\n").length);
+  assert.equal(result.body, edited);
+  // The tail survives — this is the assertion that would have caught
+  // the 1200-vs-2000 window.
+  assert.ok(result.body.includes("- fact 1499"));
+  assert.equal(files.get(FILE), edited);
+});
+
 test("edit_learnings refuses a document past the cap rather than truncating it", async () => {
   // Truncating silently would store a document the model never
   // agreed to and the next run would read as authoritative.
@@ -375,7 +435,7 @@ test("edit_learnings refuses a document past the cap rather than truncating it",
   );
   assert.ok(edit);
   const tooBig = Array.from(
-    { length: REFLECTION_MAX_INPUT_LINES + 1 },
+    { length: LEARNINGS_MAX_LINES + 1 },
     (_, i) => `line ${i}`,
   ).join("\n");
   await assert.rejects(

@@ -531,8 +531,29 @@ const LEARNINGS_DOC = [
 ].join("\n");
 
 /** Run only the `learnings` sub-stage. */
-async function runLearnings(ctxOverrides = {}, fetchBody: unknown = null) {
+async function runLearnings(
+  ctxOverrides = {},
+  fetchBody: unknown = null,
+  fsOverrides = {},
+) {
+  // A real fs seam, because the stage SEEDS the document before
+  // dispatch — that seed is the bug this stage was written to avoid,
+  // so the fixture has to be able to observe it.
+  const files = new Map<string, string>();
+  const dirs: string[] = [];
   const deps = recordingDeps({
+    fs: {
+      readFile: async (p: string) => files.get(p) ?? "",
+      writeFile: async (p: string, body: string) => {
+        files.set(p, body);
+      },
+      mkdir: async (p: string) => {
+        dirs.push(p);
+      },
+      unlink: async () => {},
+      rm: async () => {},
+      ...fsOverrides,
+    },
     fetchImpl: async () => ({
       ok: true,
       status: fetchBody ? 200 : 404,
@@ -551,7 +572,7 @@ async function runLearnings(ctxOverrides = {}, fetchBody: unknown = null) {
   const state = {};
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "learnings");
   await stage.run(ctx, deps, {}, state);
-  return { ctx, state, deps };
+  return { ctx, state, deps, files, dirs };
 }
 
 /** Run only the `reflection` sub-stage, recording any POST. */
@@ -614,19 +635,54 @@ test("learnings injects a TOC and never the body", async () => {
   assert.equal(state.learnings.body, LEARNINGS_DOC);
 });
 
-test("learnings no-ops silently when the flag is off", async () => {
-  const { ctx, state } = await runLearnings({ featureFlags: {} });
+test("learnings seeds the document to disk before dispatch (BOOP-299)", async () => {
+  // Regression: the prompt tells every expert to read ranges out of
+  // this path, and the experts run before the reflection turn. If
+  // the seed only happens there, the first `read_learnings` call is
+  // an ENOENT on a fresh workspace — or, worse, a stale read on a
+  // reused one.
+  const { ctx, files, dirs } = await runLearnings(
+    {},
+    { body: LEARNINGS_DOC, revision: 4 },
+  );
+  assert.equal(files.get("/work/.boop/learnings.md"), LEARNINGS_DOC);
+  assert.deepEqual(dirs, ["/work/.boop"]);
+  // The reader is advertised only because the seed succeeded.
+  assert.equal(ctx.learningsAvailable, true);
+});
+
+test("learnings seeds an empty file when the repo has no document", async () => {
+  // A 404 is the normal state of a repo nobody has reviewed yet. The
+  // file must still exist, or the very first expert read fails.
+  const { ctx, state, files } = await runLearnings({}, null);
+  assert.equal(files.get("/work/.boop/learnings.md"), "");
+  assert.equal(state.learnings.revision, 0);
+  assert.equal(state.learnings.body, "");
+  assert.equal(ctx.learningsAvailable, true);
+  // Nothing to show, so nothing rendered.
   assert.equal(ctx.learningsBlock, undefined);
+});
+
+test("learnings skips the block and the reader when the seed fails", async () => {
+  // Cannot promise a readable file we failed to write. A block plus
+  // a broken reader is worse than neither.
+  const { ctx, state } = await runLearnings({}, { body: LEARNINGS_DOC, revision: 4 }, {
+    writeFile: async () => {
+      throw new Error("EROFS: read-only file system");
+    },
+  });
+  assert.equal(ctx.learningsBlock, undefined);
+  assert.equal(ctx.learningsAvailable, undefined);
   assert.equal(state.learnings, undefined);
 });
 
-test("learnings seeds an empty document on a repo's first review", async () => {
-  // A 404 is the normal state of a repo nobody has reviewed yet.
-  // It must not become a failed run or a rendered placeholder.
-  const { ctx, state } = await runLearnings({}, null);
-  assert.equal(state.learnings.revision, 0);
-  assert.equal(state.learnings.body, "");
+test("learnings no-ops silently when the flag is off", async () => {
+  const { ctx, state, files } = await runLearnings({ featureFlags: {} });
   assert.equal(ctx.learningsBlock, undefined);
+  assert.equal(ctx.learningsAvailable, undefined);
+  assert.equal(state.learnings, undefined);
+  // Nothing fetched, nothing written, no reader advertised.
+  assert.equal(files.size, 0);
 });
 
 test("reflection writes the document back only when the turn changed it", async () => {

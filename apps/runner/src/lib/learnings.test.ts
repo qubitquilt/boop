@@ -97,6 +97,29 @@ test("parseHeadings ignores a tilde fence and honours its length", () => {
   );
 });
 
+test("a shorter marker does not close a fence, a longer one does", () => {
+  // The closer must be at least as long as the opener. If a shorter
+  // run closed it, every markdown document using a four-backtick
+  // fence around a three-backtick example would have half its body
+  // counted as headings.
+  const shortCloser = ["# Real", "````", "```", "# Still fenced", "````", "## After"].join("\n");
+  assert.deepEqual(
+    parseHeadings(shortCloser).map((e) => e.text),
+    ["Real", "After"],
+  );
+  const longerCloser = ["# Real", "```", "# Fenced", "````", "## After"].join("\n");
+  assert.deepEqual(
+    parseHeadings(longerCloser).map((e) => e.text),
+    ["Real", "After"],
+  );
+  // A tilde fence is not closed by backticks, and vice versa.
+  const mixed = ["# Real", "~~~", "```", "# Fenced", "~~~", "## After"].join("\n");
+  assert.deepEqual(
+    parseHeadings(mixed).map((e) => e.text),
+    ["Real", "After"],
+  );
+});
+
 test("parseHeadings strips a closing hash sequence", () => {
   assert.deepEqual(
     parseHeadings("## Title ##\n").map((e) => e.text),
@@ -215,8 +238,12 @@ test("fetchRepoLearnings truncates an oversized body at a line boundary", async 
   const huge = Array.from({ length: LEARNINGS_MAX_LINES + 50 }, (_, i) => `line ${i}`).join("\n");
   const { fetchImpl } = fakeFetch({ status: 200, body: JSON.stringify({ body: huge, revision: 1 }) });
   const doc = await fetchRepoLearnings(makeCtx(), { ...noLog, fetchImpl });
-  assert.equal(doc?.body.split("\n").length, LEARNINGS_MAX_LINES);
+  const lines = doc?.body.split("\n") ?? [];
+  assert.equal(lines.length, LEARNINGS_MAX_LINES);
   assert.ok(!doc?.body.includes(`line ${LEARNINGS_MAX_LINES}`));
+  // The last retained line is a WHOLE line, not a fragment. A count
+  // check plus an absence check would pass on a character slice.
+  assert.equal(lines[lines.length - 1], `line ${LEARNINGS_MAX_LINES - 1}`);
 });
 
 test("fetchRepoLearnings resolves null instead of throwing on every failure", async () => {

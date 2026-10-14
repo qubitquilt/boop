@@ -122,6 +122,8 @@ import {
   buildLearningsBlock,
   buildLearningsToc,
   fetchRepoLearnings,
+  LEARNINGS_MAX_LINES,
+  truncateAtLineBoundary,
 } from "./learnings.ts";
 import { runReflection as defaultRunReflection } from "./reflection.ts";
 import {
@@ -1736,13 +1738,37 @@ async function learningsSubStage(
     deps.log("learnings", "no learnings file path configured; skipping");
     return;
   }
+  const fs = deps.fs;
+  if (!fs) {
+    deps.log("learnings", "no fs seam; skipping");
+    return;
+  }
 
   // A missing document, an unreachable receiver, and a malformed
   // body all resolve to null / an empty body. That is deliberate:
   // the document is a side input, and a repository's first review
   // is exactly the case where there is nothing to read yet.
   const doc = await fetchRepoLearnings(ctx, deps);
-  const body = doc?.body ?? "";
+  const body = truncateAtLineBoundary(doc?.body ?? "", LEARNINGS_MAX_LINES);
+
+  // SEED THE FILE BEFORE DISPATCH. The prompt block below tells every
+  // expert to read ranges out of this path, so the file has to exist
+  // by the time the first expert calls `read_learnings`. Seeding it
+  // only in the reflection turn (which runs last) advertised a tool
+  // pointed at a file nothing had written: ENOENT on a fresh
+  // workspace, a stale copy on a reused one.
+  try {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, body);
+  } catch (err) {
+    // Cannot promise a readable file we failed to write. Skip the
+    // block and the reader together rather than pointing the model at
+    // a path that is not there.
+    deps.errlog?.("learnings", "could not seed the document; skipping", {
+      err: String(err instanceof Error ? err.message : err),
+    });
+    return;
+  }
 
   // state.learnings is what the reflection turn needs — the
   // revision in particular, because the write has to quote it or a
@@ -1752,16 +1778,18 @@ async function learningsSubStage(
     body,
     filePath: file,
     // The block points at read_learnings, which buildAgentTools
-    // registers off this same ctx field. Keeping the two keyed on
-    // one value is what stops the prompt referencing a tool the
-    // model does not have.
-    canRead: ctx.toolsEnabled !== false && Boolean(deps.fs),
+    // registers off ctx.learningsAvailable. One field, set here in
+    // the same breath as the seed, so the prompt and the tool can
+    // never disagree.
+    canRead: ctx.toolsEnabled !== false,
   });
-  // A repo with nothing worth showing keeps the field unset
-  // rather than set to "": the prompt builders skip it either way,
-  // and buildAgentTools keys the reader off it, so an empty
-  // document must not leave a reader advertised.
+  // A repo with nothing worth showing keeps the block unset rather
+  // than set to "": the prompt builders skip it either way.
   if (block) ctx.learningsBlock = block;
+  // The signal the reader keys off. Set because the seed succeeded,
+  // not because a block rendered — an empty document is still a
+  // readable one.
+  ctx.learningsAvailable = true;
   deps.log("learnings", doc ? "document read" : "no document yet; seeding empty", {
     bytes: body.length,
     revision: doc?.revision ?? 0,

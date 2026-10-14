@@ -27,10 +27,18 @@
 import { tool } from "@openrouter/agent";
 import { z } from "zod";
 
+import { READ_TIMEOUT_MS, runUrl } from "./dashboard.ts";
 import type { Ctx, Deps, FetchLike, FsLike } from "../types.ts";
 
 /**
- * LEARNINGS_MAX_LINES caps the stored document.
+ * LEARNINGS_MAX_LINES caps the stored document, and it is the ONLY
+ * cap.
+ *
+ * The reflection turn works on the same window: the seed is the
+ * whole document, the edit is a whole-file write, and the POST
+ * ships the file back. A narrower working window would make the
+ * replacement payload silently drop everything past it — losing
+ * accumulated knowledge on any edit.
  *
  * The cap is prompt discipline made mechanical: the reflection
  * turn is told to keep each section under ~300 lines so a future
@@ -50,9 +58,6 @@ export const LEARNINGS_MAX_LINES = 2000;
  * trusting the prompt to have asked well.
  */
 export const LEARNINGS_READ_MAX_LINES = 300;
-
-/** LEARNINGS_DEFAULT_FILE is where the runner seeds the document. */
-export const LEARNINGS_DEFAULT_FILE = "/work/.boop/learnings.md";
 
 /** One ATX heading and the lines it governs. */
 export type TocEntry = {
@@ -235,16 +240,26 @@ export async function fetchRepoLearnings(
   deps: Deps,
 ): Promise<RepoLearningsDoc | null> {
   if (!ctx.dashboardUrl || !ctx.dashboardToken) return null;
-  const runID = ctx.jobName || "";
-  const url = `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(runID)}/learnings`;
+  const url = runUrl(ctx, "learnings");
   try {
-    const res = await (deps.fetchImpl as FetchLike)(url, {
-      method: "GET",
-      headers: {
-        "X-BOOP-Runner-Token": ctx.dashboardToken,
-        Accept: "application/json",
-      },
-    });
+    // Bounded like every other receiver call, and addressed through
+    // the shared runUrl so the read and the reflection turn's write
+    // resolve to the same run row even when BOOP_JOB_NAME is unset.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+    let res: Awaited<ReturnType<FetchLike>>;
+    try {
+      res = await (deps.fetchImpl as FetchLike)(url, {
+        method: "GET",
+        headers: {
+          "X-BOOP-Runner-Token": ctx.dashboardToken,
+          Accept: "application/json",
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     if (res.status === 404) return null;
     if (res.status < 200 || res.status >= 300) {
       deps.errlog?.("learnings", "fetch failed", { url, status: res.status });

@@ -193,6 +193,15 @@ export type Ctx = {
   // learningsBlock, because this field is populated at boot
   // whether or not the `learnings` flag is on.
   learningsFile?: string;
+  // BOOP-299: the document has been seeded to learningsFile and is
+  // safe to read. This is the switch buildAgentTools keys
+  // `read_learnings` off — deliberately NOT learningsFile, which
+  // loadConfig populates at boot whether or not the flag is on, and
+  // NOT learningsBlock, which would couple tool registration to how
+  // the prompt happens to render. The `learnings` sub-stage sets it
+  // in the same breath as a successful seed, so the prompt and the
+  // tool can never disagree.
+  learningsAvailable?: boolean;
   // Coverage gaps the walkthrough surfaced (rtk disabled,
   // file too large, language unknown). The prompt
   // builder passes them to the narrator so the TL;DR

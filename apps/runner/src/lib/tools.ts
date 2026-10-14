@@ -871,13 +871,14 @@ export function buildAgentTools(
       ? [gitLogTool(execFile, repoDir, caps.gitLog, deps)]
       : []),
     // BOOP-299: the reader half of the repo-learnings pair, from the
-    // same factory the reflection turn uses. Keyed on the prompt
-    // BLOCK, not on the configured path: `ctx.learningsFile` is
-    // populated at boot whether or not the flag is on, and a
-    // flag-off run would otherwise advertise a tool pointed at a
-    // file that was never written. The block is the promise the
-    // prompt makes, so the tool follows the promise.
-    ...(ctx?.learningsBlock && ctx?.learningsFile
+    // same factory the reflection turn uses. Keyed on
+    // ctx.learningsAvailable — the `learnings` sub-stage's explicit
+    // "seeded and safe to read" signal, set alongside the file write
+    // itself. Not on learningsFile (populated at boot whether or not
+    // the flag is on) and not on learningsBlock (which would couple
+    // tool registration to how the prompt renders, so a cosmetic
+    // change to the block could silently re-scope every surface).
+    ...(ctx?.learningsAvailable && ctx?.learningsFile
       ? [buildReadLearningsTool(fs, ctx.learningsFile)]
       : []),
   ];

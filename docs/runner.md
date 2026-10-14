@@ -1023,9 +1023,18 @@ never parses it for storage purposes — it renders it into prompts
 and writes back what a model changed.
 
 **`learnings`** runs after `code-graph` and before `classify`. It
-reads the document from `GET /api/runs/{id}/learnings` and renders
-`ctx.learningsBlock`, which every expert prompt and the narrator
-prompt carry.
+reads the document from `GET /api/runs/{id}/learnings`, **seeds it
+to `ctx.learningsFile`**, and renders `ctx.learningsBlock`, which
+every expert prompt and the narrator prompt carry.
+
+The seed happens here, before dispatch, and that ordering is
+load-bearing. The prompt tells every expert to read ranges out of
+this path, so the file has to exist by the time the first expert
+calls `read_learnings` — the reflection turn that also writes it
+runs last. Seeding only there means an ENOENT on a fresh workspace
+and a stale read on a reused one. When the seed fails, the stage
+skips the block and the reader together rather than pointing a
+model at a file that is not there.
 
 **The body is never inlined.** Only a heading table of contents
 with line ranges is:
@@ -1041,9 +1050,18 @@ would be multiplied by the dispatch width exactly the way
 prompt cost would grow with it. Instead the model gets the TOC plus
 the file path and pulls a section out on demand with
 `read_learnings`, a range reader pinned to the one seeded file
-(`lib/tools.ts`, registered only when `ctx.learningsFile` is set).
-When tools are off the block degrades to orientation rather than
-pointing at a tool the model does not have.
+(`lib/learnings.ts`, registered by `buildAgentTools` only when
+`ctx.learningsAvailable` is set). When tools are off the block
+degrades to orientation rather than pointing at a tool the model
+does not have.
+
+`ctx.learningsAvailable` is the explicit switch, set by the
+`learnings` sub-stage in the same breath as a successful seed. It
+is deliberately neither `ctx.learningsFile` (populated at boot
+whether or not the flag is on) nor `ctx.learningsBlock` (which
+would couple tool registration to how the prompt renders, so a
+cosmetic change to the block could silently re-scope every
+surface).
 
 **`reflection`** is the last sub-stage: one dedicated LLM turn
 whose only job is to curate the document in place. It is a separate
@@ -1076,13 +1094,19 @@ Three properties the exit criterion names:
   nothing.
 - **Content is truncated at a line boundary.** A half-written
   heading would produce a TOC entry pointing at a range the model
-  reads as prose, and the next run would inherit the mistake. The
-  stored document caps at 2000 lines, one `read_learnings` call at
-  300.
+  reads as prose, and the next run would inherit the mistake.
 - **The body the model wrote is what ships, not the body it
   reported.** `runReflection` re-reads the file rather than
-  trusting the model's account of its own edit, which is the same
-  reason it re-reads rather than reusing the call's text.
+  trusting the model's account of its own edit.
+
+**One cap, not two.** The document cap is `LEARNINGS_MAX_LINES`
+(2000) and it is the only cap. The reflection turn seeds the whole
+stored document, the edit is a whole-file write, and the POST ships
+the file back — so a narrower *working* window would make the
+replacement payload silently drop everything past it, losing
+accumulated knowledge on any edit. A single `read_learnings` call
+is separately capped at 300 lines, which bounds context without
+touching what gets stored.
 
 **Concurrency.** Two reviews of the same repo can reach their
 reflection turns at once. The write quotes the `revision` the read
@@ -1095,7 +1119,8 @@ help.
 
 Every failure mode here is non-fatal by construction. No dashboard
 credentials, a 404 (the repo has no document yet), a 5xx, or a
-network error all resolve to "seed an empty document", and a failed
+network error all resolve to "seed an empty document", the GET is
+bounded by a 5s abort like every other receiver call, and a failed
 turn leaves the document exactly as it was found. A knowledge
 feature that can fail a review is not a knowledge feature.
 

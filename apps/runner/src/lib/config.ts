@@ -1,6 +1,5 @@
 import type { ProviderPreferences } from "../types.ts";
 import { parseFeatureFlags } from "./flags.ts";
-import { LEARNINGS_DEFAULT_FILE } from "./learnings.ts";
 
 // Path constants, defaults, and `loadConfig` for the runner.
 //
@@ -120,6 +119,16 @@ export const REVIEW_SKILLS_DIR = "review" as const;
 // review skill — the polisher is a separate agent with a separate
 // context.
 export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
+
+// BOOP-299: where the repo-learnings document is seeded for a run.
+// Lives with the other path constants rather than in lib/learnings.ts,
+// so loadConfig does not pull a feature module (and its agent SDK
+// dependency) in just to read a default.
+//
+// Deliberately NOT under repoDir: the document is a BoopPr artifact,
+// not part of the PR. A file inside the clone would show up in the
+// diff and be reachable by the auto-fixer's commit.
+export const LEARNINGS_DEFAULT_FILE = "/work/.boop/learnings.md";
 
 // BOOP-95: the retrospective rubric. Loaded the same way — read from the
 // runner-config ConfigMap mount (BOOP-104 wires the mount) — and used as the

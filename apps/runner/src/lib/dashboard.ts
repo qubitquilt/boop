@@ -22,6 +22,11 @@ import type { RunStatsReport } from "./run-stats.ts";
 
 const POST_TIMEOUT_MS = 5000;
 const POST_RETRIES = 1;
+// BOOP-299: the same bound for the learnings GET. The document can
+// be 2000 lines; it still must not hang the review past its budget,
+// and an unbounded read is how a knowledge feature becomes the
+// reason a review times out.
+export const READ_TIMEOUT_MS = 5000;
 
 type DashboardDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 
@@ -33,7 +38,12 @@ type DashboardDeps = Pick<Deps, "fetchImpl" | "log" | "errlog">;
 // centralises the URL pattern so a future endpoint is one line
 // and the encodeURIComponent + fallback can't drift (O1 on
 // PR #198).
-function runUrl(ctx: Ctx, suffix: string): string {
+//
+// Exported so the runner's READ helpers address the same run row the
+// POSTs do. A read that inlines `ctx.jobName || ""` addresses
+// `/api/runs//...` when BOOP_JOB_NAME is unset — a different row than
+// every write in the same run.
+export function runUrl(ctx: Ctx, suffix: string): string {
   const name = ctx.jobName || jobNameFromCtx(ctx);
   return `${ctx.dashboardUrl}/api/runs/${encodeURIComponent(name)}/${suffix}`;
 }
