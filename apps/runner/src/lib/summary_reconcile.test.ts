@@ -782,7 +782,7 @@ test("reconcileSummary: an unrepresented finding no dropped row claimed stays a 
   assert.equal(folded.method, "narrator-fold");
 });
 
-// --- BOOP-438 review 2: dropFindingsRows ownership guards -----------------
+// --- BOOP-438 review 3: dropFindingsRows ownership guards -----------------
 
 test("dropFindingsRows: drops the row an unanchorable comment owns, by id", () => {
   const summary = [
@@ -793,17 +793,22 @@ test("dropFindingsRows: drops the row an unanchorable comment owns, by id", () =
     "| F1 | 🟡 Follow-up | `b.ts:6` | two |",
     "",
   ].join("\n");
-  const { summary: out, droppedRows } = dropFindingsRows(
+  const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
     [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
     [{ path: "b.ts", line: 6, body: "kept" }],
   );
-  assert.equal(droppedRows, 1);
+  assert.equal(rowsDropped, 1);
   assert.equal(/\|\s*B1\s*\|/.test(out), false);
   assert.match(out, /\|\s*F1\s*\|/);
 });
 
-test("dropFindingsRows: an id-less comment drops its unique-path row", () => {
+test("dropFindingsRows: refuses a row an anchored inline claims by id", () => {
+  // A duplicated narrator id: the same B1 on an anchored comment and an
+  // unanchorable one. The row belongs to the anchored finding — the
+  // reconciler pinned it to the anchored inline's path:line — so the id
+  // drop must decline rather than delete a live row and re-fold it as
+  // unanchorable.
   const summary = [
     "## Findings",
     "",
@@ -812,54 +817,62 @@ test("dropFindingsRows: an id-less comment drops its unique-path row", () => {
     "| F1 | 🟡 Follow-up | `b.ts:6` | two |",
     "",
   ].join("\n");
-  const { summary: out, droppedRows } = dropFindingsRows(
+  const { summary: out, rowsDropped } = dropFindingsRows(
+    summary,
+    [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+    [{ path: "a.ts", line: 5, body: "anchored", findingId: "B1" }],
+  );
+  assert.equal(rowsDropped, 0);
+  assert.match(out, /\|\s*B1\s*\|/);
+  assert.match(out, /\|\s*F1\s*\|/);
+});
+
+test("dropFindingsRows: an id-less comment is never a drop candidate", () => {
+  // A shared path proves proximity, not ownership. Dropping by path can
+  // delete a finding whose own inline never anchored, and nothing
+  // guarantees that finding reaches the fold. The duplicate prose entry
+  // the caller produces instead is recoverable.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "| F1 | 🟡 Follow-up | `b.ts:6` | two |",
+    "",
+  ].join("\n");
+  const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
     [{ path: "b.ts", line: 0, body: "lost" }],
     [{ path: "a.ts", line: 5, body: "kept" }],
   );
-  assert.equal(droppedRows, 1);
-  assert.equal(/\|\s*F1\s*\|/.test(out), false);
+  assert.equal(rowsDropped, 0);
   assert.match(out, /\|\s*B1\s*\|/);
+  assert.match(out, /\|\s*F1\s*\|/);
 });
 
-test("dropFindingsRows: a shared path is left alone", () => {
-  // Two findings live at the same path, so the path identifies no
-  // single row. Dropping either could delete a live finding; the
-  // duplicate prose entry is the recoverable outcome.
+test("dropFindingsRows: a lookalike row outside a Findings table is untouched", () => {
+  // The scan is scoped to tables reconcileSummary walks (introduced by
+  // ROW_HEADER_RE). A 4-cell row that matches ROW_RE in another section
+  // is not a findings row, so an id match there deletes nothing.
   const summary = [
+    "## Notes",
+    "",
+    "| Key | A | B | C |",
+    "|-----|---|---|---|",
+    "| B1 | x | y | z |",
+    "",
     "## Findings",
     "",
     ...TABLE_HEADER,
-    "| F1 | 🟡 Follow-up | `b.ts:5` | one |",
-    "| F2 | 🟡 Follow-up | `b.ts:7` | two |",
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
     "",
   ].join("\n");
-  const { summary: out, droppedRows } = dropFindingsRows(
+  const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
-    [{ path: "b.ts", line: 0, body: "lost" }],
+    [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
     [],
   );
-  assert.equal(droppedRows, 0);
-  assert.match(out, /\|\s*F1\s*\|/);
-  assert.match(out, /\|\s*F2\s*\|/);
-});
-
-test("dropFindingsRows: a path an anchored inline claims is never dropped", () => {
-  // The row at b.ts belongs to the anchored finding (the reconciler
-  // pins a row to its anchored inline's path:line). The id-less
-  // unanchorable comment at the same path must not eat it.
-  const summary = [
-    "## Findings",
-    "",
-    ...TABLE_HEADER,
-    "| B1 | 🔴 Blocking | `b.ts:2` | anchored |",
-    "",
-  ].join("\n");
-  const { summary: out, droppedRows } = dropFindingsRows(
-    summary,
-    [{ path: "b.ts", line: 0, body: "lost" }],
-    [{ path: "b.ts", line: 2, body: "anchored" }],
-  );
-  assert.equal(droppedRows, 0);
-  assert.match(out, /\|\s*B1\s*\|/);
+  assert.equal(rowsDropped, 1);
+  assert.match(out, /\| B1 \| x \| y \| z \|/);
+  assert.equal(/\|\s*B1\s*\| 🔴 Blocking/.test(out), false);
 });

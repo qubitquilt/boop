@@ -19,6 +19,7 @@ import { applyVerdicts } from "./validate.ts";
 import { SHORT } from "./github.ts";
 import { SKILL_NAMES } from "./experts/registry.ts";
 import { parseReviewOutput } from "./openrouter.ts";
+import type { Finding } from "../types.ts";
 
 // --- macro STAGES table -------------------------------------------------
 
@@ -4531,15 +4532,7 @@ test("narrate resolves inline snippet anchors against the diff and folds the una
 
 // --- BOOP-438 review 2: id-less drops and the count chain -----------------
 
-type AnchorFinding = {
-  id: string;
-  expert: string;
-  severity: "blocking" | "follow-up" | "optional" | "info";
-  title: string;
-  body: string;
-  path: string;
-  line: number;
-};
+type AnchorFinding = Finding & { path: string; line: number };
 
 // runNarrateFixture drives the narrate sub-workflow against a canned
 // diff and narrator block, returning the state the stage produced. The
@@ -4611,10 +4604,15 @@ function narrateReview(state: Record<string, unknown>): {
   };
 }
 
-test("narrate drops the unique-path row of an id-less unanchorable comment (BOOP-438)", async () => {
-  // The id-less form is the legacy shape: no finding id, so the drop
-  // must fall back to the comment's path. The row is unique at that
-  // path, so it is dropped and the finding renders once, in the fold.
+test("narrate keeps an id-less unanchorable comment's row and folds its body (BOOP-438)", async () => {
+  // The id-less form is the legacy shape. It carries no ownership
+  // signal, so the drop never fires for it: a row dropped on path
+  // proximity alone can belong to a finding whose own inline never
+  // anchored, and that finding would vanish from the posted review.</think><tool_call>edit<arg_key>newString</arg_key><arg_value>test("narrate keeps an id-less unanchorable comment's row and folds its body (BOOP-438)", async () => {
+  // The id-less form is the legacy shape. It carries no ownership
+  // signal, so the drop never fires for it: a row dropped on path
+  // proximity alone can belong to a finding whose own inline never
+  // anchored, and that finding would vanish from the posted review.
   const block = anchorBlock(
     [
       "| B1 | 🔴 Blocking | `src/foo.ts:13` | rename |",
@@ -4631,42 +4629,52 @@ test("narrate drops the unique-path row of an id-less unanchorable comment (BOOP
   ]);
   const review = narrateReview(state);
   assert.match(review.summary, /\|\s*B1\s*\|/);
-  assert.equal(/\|\s*F1\s*\|/.test(review.summary), false);
+  // An id-less comment carries no ownership signal, so its row survives:
+  // dropping by path can delete a finding whose own inline never
+  // anchored, and nothing guarantees that finding reaches the fold. The
+  // duplicate prose entry is the recoverable outcome.
+  assert.match(review.summary, /\|\s*F1\s*\|/);
   assert.match(review.summary, /Findings without a resolved anchor/);
   assert.match(review.summary, /cannot anchor/);
   assert.equal(state.unanchoredInlineCount, 1);
 });
 
-test("narrate keeps a shared-path row an id-less unanchorable comment cannot own (BOOP-438)", async () => {
-  // Two findings live at src/bar.ts, so the path identifies no single
-  // row. The drop must decline rather than guess — deleting either row
-  // would lose a live finding.
+test("narrate refuses to drop a row an anchored inline claims by id (BOOP-438)", async () => {
+  // A duplicated narrator id: the same B1 on an anchored comment and an
+  // unanchorable one. The row belongs to the anchored finding — the
+  // reconciler pinned it to the anchored inline's path:line — so the id
+  // drop must decline rather than delete a live row and re-fold it as
+  // unanchorable.
+  const diff = [
+    "diff --git a/src/bar.ts b/src/bar.ts",
+    "--- a/src/bar.ts",
+    "+++ b/src/bar.ts",
+    "@@ -1,3 +1,3 @@",
+    " ctx()",
+    "+const guard = true;",
+    " ctx2()",
+  ].join("\n");
   const block = anchorBlock(
+    ["| B1 | 🔴 Blocking | `src/bar.ts:1` | anchored |"],
     [
-      "| B1 | 🔴 Blocking | `src/foo.ts:13` | rename |",
-      "| F1 | 🟡 Follow-up | `src/bar.ts:1` | one |",
-      "| F2 | 🟡 Follow-up | `src/bar.ts:3` | two |",
-    ],
-    [
-      '{"id":"B1","path":"src/foo.ts","existing_code":"const c = 3;","body":"rename this"}',
-      '{"path":"src/bar.ts","existing_code":"const not_here = 0;","body":"cannot anchor"}',
+      '{"id":"B1","path":"src/bar.ts","existing_code":"const guard = true;","body":"guard this"}',
+      '{"id":"B1","path":"src/bar.ts","existing_code":"const not_here = 0;","body":"cannot anchor"}',
     ],
   );
-  const state = await runNarrateFixture(ANCHOR_DIFF, block, [
-    { id: "B-1", expert: "stub-expert", severity: "blocking", title: "rename", body: "The rename hides a mutation the caller cannot see.", path: "src/foo.ts", line: 13 },
-    { id: "F-1", expert: "stub-expert", severity: "follow-up", title: "one", body: "The rename hides a mutation the caller cannot see.", path: "src/bar.ts", line: 5 },
-    { id: "F-2", expert: "stub-expert", severity: "follow-up", title: "two", body: "The rename hides a mutation the caller cannot see.", path: "src/bar.ts", line: 7 },
+  const state = await runNarrateFixture(diff, block, [
+    { id: "B-1", expert: "stub-expert", severity: "blocking", title: "anchored", body: "The rename hides a mutation the caller cannot see.", path: "src/bar.ts", line: 5 },
   ]);
   const review = narrateReview(state);
-  assert.match(review.summary, /\|\s*F1\s*\|/);
-  assert.match(review.summary, /\|\s*F2\s*\|/);
+  assert.match(review.summary, /\|\s*B1\s*\|/);
+  assert.match(review.summary, /src\/bar\.ts:2/);
   assert.match(review.summary, /cannot anchor/);
+  assert.equal(state.unanchoredInlineCount, 1);
 });
 
-test("narrate keeps a row whose path an anchored inline claims (BOOP-438)", async () => {
-  // The row belongs to the anchored finding — the reconciler pins it to
-  // the anchored inline's path:line. The id-less unanchorable comment
-  // at the same path must not eat it.
+test("narrate keeps an id-less unanchorable comment's row beside an anchored inline on the same path (BOOP-438)", async () => {
+  // The id-less comment carries no ownership signal, so it is never a
+  // drop candidate — even when an anchored inline at the same path has
+  // already claimed the row. The anchored finding's row must survive.
   const diff = [
     "diff --git a/src/bar.ts b/src/bar.ts",
     "--- a/src/bar.ts",

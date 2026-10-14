@@ -2567,10 +2567,14 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // in the "Findings without a resolved anchor" section. The drop
   // count goes to the run log so a wrong drop is visible, not silent.
   if (anchoredReview.unanchored.length > 0) {
+    // The anchored set is threaded from the resolver's own result, not
+    // re-read off `state.review`: the ownership guard needs to know
+    // exactly which ids the anchored comments claim, and a fallback to
+    // an empty array would silently drop that guard.
     const dropped = dropFindingsRows(
       state.review.summary || "",
       anchoredReview.unanchored,
-      state.review.inlineComments || [],
+      anchoredReview.review.inlineComments,
     );
     state.review = {
       ...state.review,
@@ -2578,7 +2582,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     };
     deps.log("narrate", "unanchored inline findings folded into the summary", {
       count: anchoredReview.unanchored.length,
-      rowsDropped: dropped.droppedRows,
+      rowsDropped: dropped.rowsDropped,
     });
   }
   // Pin the folded-findings record (2026-09-16 retro, action

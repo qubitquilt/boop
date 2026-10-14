@@ -801,10 +801,12 @@ the diff via `lib/line_anchor.ts`:
   declaration/implementation split. Zero or multiple hits decline.
 - A snippet that matches nothing gets the sentinel `line: 0`. The
   comment is never posted at a guessed line: `postInlineComments`
-  skips `line <= 0`, and the narrate stage drops the finding's Findings
-  row (if the narrator emitted one) and renders it once under
-  **Findings without a resolved anchor**. The inlines checklist row
-  reports the demoted count.
+  skips `line <= 0`, and the narrate stage renders the finding under
+  **Findings without a resolved anchor**. Its Findings row is dropped
+  only when the comment carries the finding's id and no anchored inline
+  claims that id — a legacy id-less comment keeps its row, because a
+  shared path proves proximity, not ownership. The inlines checklist
+  row reports the demoted count.
 - A comment with no snippet (legacy output) keeps its model line.
 - A multi-line snippet (`endLine > line`) posts as GitHub's
   `start_line`/`line` range; a single-line snippet keeps the one-line

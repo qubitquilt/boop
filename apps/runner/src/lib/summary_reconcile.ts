@@ -478,73 +478,96 @@ export function extractSummaryRows(summary: string): RenderedRow[] {
 }
 
 // DropResult: the summary with the unanchorable findings' rows removed,
-// plus how many rows went. The caller logs the count so a wrong drop is
-// visible in the run log instead of silent.
+// plus how many rows went. The module spells counts as row verbs
+// (rowsSeen, rowsPatched, rowsDropped) and collections as plurals; the
+// run log uses rowsDropped as its key.
 export type DropResult = {
   summary: string;
-  droppedRows: number;
+  rowsDropped: number;
 };
 
-// rowPath reads the File : Line cell's path out of a Findings data row.
-// ROW_RE already strips the backticks and the `:line` suffix, and its
-// `[A-Za-z]+\d+` id cell refuses the header ("ID") and the `---`
-// separator, so only genuine data rows yield a path.
-function rowPath(line: string): string | null {
-  const m = ROW_RE.exec(line);
-  const p = (m?.[4] ?? "").trim();
-  return p || null;
+// findingsRowLines returns the line indexes of genuine Findings data
+// rows: the tables reconcileSummary walks, introduced by ROW_HEADER_RE
+// and ended by a blank line, a heading, or a non-table line. It mirrors
+// that walk, so the two must stay in step. Scoping the scan matters: a
+// lookalike row in another section must never be deleted on an id match,
+// and a foreign row sharing a path must not suppress a legitimate drop.
+function findingsRowLines(summary: string): Set<number> {
+  const lines = summary.split("\n");
+  const out = new Set<number>();
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    if (!ROW_HEADER_RE.test(line)) {
+      i += 1;
+      continue;
+    }
+    const next = lines[i + 1] ?? "";
+    const isSeparator = /^\|[\s-:|]+\|\s*$/.test(next);
+    const isDataLine = /^\|/.test(next) && !isSeparator;
+    const isTableStart = isSeparator || isDataLine || next.trim() === "";
+    if (!isTableStart) {
+      i += 1;
+      continue;
+    }
+    let j = i + (isSeparator ? 2 : 1);
+    while (j < lines.length) {
+      const data = lines[j] ?? "";
+      if (!data.trim() || /^#{1,6}\s/.test(data) || !/^\|/.test(data)) break;
+      if (ROW_RE.test(data)) out.add(j);
+      j += 1;
+    }
+    i = j;
+  }
+  return out;
 }
 
-// dropFindingsRows removes the Findings-table row that belongs to each
-// unanchorable comment, so the finding is rendered once — in the prose
-// section the caller appends — instead of a table row with a stripped
-// File : Line cell beside the same finding in prose.
+// dropFindingsRows removes the Findings-table row an unanchorable
+// comment positively owns, so the finding is rendered once — in the
+// prose section the caller appends — instead of a table row with a
+// stripped File : Line cell beside the same body in prose.
 //
-// A row is matched by finding id when the comment carries one. An
-// id-less (legacy) comment falls back to its path, under two guards,
-// because a shared path proves proximity, not ownership:
-//   - the path must identify exactly one row in the table, and
-//   - no anchored inline may claim that path. The reconciler pins a
-//     row to its anchored inline's path:line, so a row at a path an
-//     anchored inline claims belongs to that anchored finding.
-// A shared or anchored path is left alone: leaving a duplicate prose
-// entry is recoverable, deleting a live finding's row is not.
+// Ownership requires an id on both sides. The drop fires only when
+//   - the comment carries a finding id that names a row in a Findings
+//     table, and
+//   - no anchored inline claims that same id. A duplicated narrator id
+//     (the same id on an anchored comment and an unanchorable one)
+//     means the row belongs to the anchored finding — the reconciler
+//     pinned it to the anchored inline's path:line — so deleting it
+//     would lose a live finding while the fold re-adds the unanchorable
+//     body.
+//
+// An id-less (legacy) comment is never a drop candidate. A shared path
+// proves proximity, not ownership: dropping by path can delete a
+// finding whose own inline never anchored, and nothing guarantees that
+// finding reaches the fold. The duplicate prose entry the caller
+// produces instead is recoverable; a deleted row is not.
 export function dropFindingsRows(
   summary: string,
   unanchored: InlineProjection[],
   anchored: InlineProjection[],
 ): DropResult {
-  const rows = summary.split("\n");
-  const ids = new Set(
-    unanchored
+  const anchoredIds = new Set(
+    anchored
       .map((c) => c.findingId)
       .filter((id): id is string => typeof id === "string" && id.length > 0),
   );
-  const anchoredPaths = new Set(
-    anchored.map((c) => c.path).filter((p): p is string => !!p),
-  );
-  const idLessPaths = new Set(
+  const ids = new Set(
     unanchored
-      .filter((c) => !c.findingId)
-      .map((c) => c.path)
-      .filter((p): p is string => !!p),
+      .map((c) => c.findingId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0)
+      .filter((id) => !anchoredIds.has(id)),
   );
-  const pathCounts = new Map<string, number>();
-  for (const line of rows) {
-    const p = rowPath(line);
-    if (p != null) pathCounts.set(p, (pathCounts.get(p) ?? 0) + 1);
-  }
-  const dropPaths = new Set(
-    [...idLessPaths].filter((p) => pathCounts.get(p) === 1 && !anchoredPaths.has(p)),
-  );
-  const kept = rows.filter((line) => {
+  if (ids.size === 0) return { summary, rowsDropped: 0 };
+  const lines = summary.split("\n");
+  const droppable = findingsRowLines(summary);
+  const kept = lines.filter((line, index) => {
+    if (!droppable.has(index)) return true;
     const m = ROW_RE.exec(line);
     if (!m) return true;
-    if (ids.has(`${m[1] ?? ""}${m[2] ?? ""}`)) return false;
-    const p = (m[4] ?? "").trim();
-    return !(p && dropPaths.has(p));
+    return !ids.has(`${m[1] ?? ""}${m[2] ?? ""}`);
   });
-  return { summary: kept.join("\n"), droppedRows: rows.length - kept.length };
+  return { summary: kept.join("\n"), rowsDropped: lines.length - kept.length };
 }
 
 export function reconcileSummary(
