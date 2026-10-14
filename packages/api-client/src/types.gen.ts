@@ -1269,6 +1269,40 @@ export interface paths {
         patch: operations["patchTier"];
         trace?: never;
     };
+    "/api/admin/pr_type_experts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The PR-type → default-skill-pool map (BOOP-292d; platform-admin). The classifier's fallback dispatch pools, admin-overridable. */
+        get: operations["listAdminPRTypeExperts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/pr_type_experts/{pr_type}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Replace one PR type's default skill pool (BOOP-292d; platform-admin). Every named skill must exist in the catalog. Audited as pr_type_experts.<pr_type>.update. */
+        patch: operations["patchPRTypeExpert"];
+        trace?: never;
+    };
     "/api/tenants/{id}/skills": {
         parameters: {
             query?: never;
@@ -1612,6 +1646,12 @@ export interface components {
             tier: "solo" | "power_solo" | "team" | "enterprise";
             max_skills_per_review: number;
             description: string;
+        };
+        PRTypeExpert: {
+            pr_type: string;
+            skill_names: string[];
+            /** Format: date-time */
+            updated_at: string;
         };
         Persona: {
             id: string;
@@ -5164,6 +5204,66 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TierSkillQuota"];
                 };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminPRTypeExperts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pools, ordered by pr_type. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        pr_type_experts: components["schemas"]["PRTypeExpert"][];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["DataLayerDisabled"];
+        };
+    };
+    patchPRTypeExpert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pr_type: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    skill_names: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The saved pool. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PRTypeExpert"];
+                };
+            };
+            /** @description skill_names is missing, empty, longer than 20 entries, or names a skill that is not in the catalog. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: components["responses"]["NotFound"];
         };

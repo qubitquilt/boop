@@ -1,0 +1,60 @@
+{
+  "pr_type_experts": [
+    {
+      "pr_type": "bug-fix",
+      "skill_names": [
+        "silent-fallbacks",
+        "scenario-walk",
+        "test-gap-taxonomy"
+      ]
+    },
+    {
+      "pr_type": "feature",
+      "skill_names": [
+        "api-surface",
+        "unhandled-failures",
+        "test-gap-taxonomy"
+      ]
+    },
+    {
+      "pr_type": "refactor",
+      "skill_names": [
+        "mixed-responsibilities",
+        "complexity-hotspots",
+        "naming-clarity"
+      ]
+    },
+    {
+      "pr_type": "docs",
+      "skill_names": [
+        "naming-clarity",
+        "clarity-patterns",
+        "magic-values"
+      ]
+    },
+    {
+      "pr_type": "test-only",
+      "skill_names": [
+        "assertion-intent",
+        "test-gap-taxonomy",
+        "conditional-test-absence"
+      ]
+    },
+    {
+      "pr_type": "infra",
+      "skill_names": [
+        "recovery-resilience",
+        "conditional-dispatch",
+        "dependency-testability"
+      ]
+    },
+    {
+      "pr_type": "unknown",
+      "skill_names": [
+        "mixed-responsibilities",
+        "silent-fallbacks",
+        "naming-clarity"
+      ]
+    }
+  ]
+}

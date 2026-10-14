@@ -21,7 +21,7 @@ import (
 // N only after the entire block has run. A block that fails
 // half-way leaves user_version unchanged and the next Open
 // retries from that point.
-const currentSchemaVersion = 32
+const currentSchemaVersion = 33
 
 // applyMigrations runs the schema migrations, gated on
 // PRAGMA user_version. The version starts at 0 on a fresh
@@ -937,6 +937,19 @@ func applyMigrations(db *sql.DB) error {
 			return fmt.Errorf("migration 32: %w", err)
 		}
 		v = 32
+	}
+	// v33 (BOOP-292d): the pr_type_experts table — the PR-type →
+	// default-skill-pool map moves from the runner's static
+	// PR_TYPE_DEFAULT_POOLS to a seeded, admin-overridable store
+	// table. Seeded at boot from the embedded fixture
+	// (SeedPRTypeExperts, ON CONFLICT DO NOTHING); threaded to the
+	// Job as BOOP_PR_TYPE_EXPERTS_JSON so the classifier's
+	// per-type fallback is DB-driven.
+	if v < 33 {
+		if err := applyBlock(ctx, db, 33, "migrateV33", migrateV33); err != nil {
+			return fmt.Errorf("migration 33: %w", err)
+		}
+		v = 33
 	}
 	// Add later migrations as additional `if v < N { ... }`
 	// blocks here. Each must set user_version = N on success.
@@ -2471,5 +2484,23 @@ func migrateV32(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v32")
 	m.addColumn("runs", "cancel_requested_at", "TIMESTAMPTZ")
 	m.addColumn("runs", "cancel_requested_by", "TEXT")
+	return m.migrationError()
+}
+
+// migrateV33 (BOOP-292d) creates `pr_type_experts`: the PR-type
+// → default-skill-pool map the runner's classifier used to carry
+// as a static TS map (PR_TYPE_DEFAULT_POOLS). Moving it to the
+// DB makes the per-type dispatch pool admin-overridable and
+// threads it to the Job as BOOP_PR_TYPE_EXPERTS_JSON. The
+// defaults are seeded from the embedded fixture at boot
+// (SeedPRTypeExperts, ON CONFLICT DO NOTHING), so an
+// operator-tuned pool survives a re-seed.
+func migrateV33(ctx context.Context, tx *sql.Tx) error {
+	m := newMigration(ctx, tx, "migration v33")
+	m.createTable(`CREATE TABLE IF NOT EXISTS pr_type_experts (
+		pr_type     TEXT PRIMARY KEY,
+		skill_names JSONB NOT NULL DEFAULT '[]'::jsonb,
+		updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+	)`)
 	return m.migrationError()
 }

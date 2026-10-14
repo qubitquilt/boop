@@ -407,6 +407,28 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// already does. A failure here falls back to the
 	// env-var snapshot (same as submitJob).
 	image, _ := h.resolveJobImageForSubmit(ctx)
+	// Resolve the tenant's inline config so a rerun behaves like
+	// the original review: skills, custom skills, models, persona,
+	// feature flags, and the per-PR-type pools. The rerun path had
+	// omitted all of these, so a rerun silently reverted to the
+	// static defaults — the same class as the PR #135
+	// OPENROUTER_MODEL omission (review follow-up). An empty
+	// tenant_id (a legacy run) skips the tenant-scoped resolvers.
+	inline := h.resolveTenantConfigInline(ctx, prior.TenantID)
+	prTypeExpertsJSON := h.resolvePRTypeExpertsJSON(ctx)
+	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, prior.TenantID, 0)
+	// A stored BYOK key must reach the rerun Job too, and a key the
+	// KMS cannot decrypt must refuse the rerun rather than silently
+	// downgrade to the platform key (same contract as submitJobCore).
+	// A legacy run with no tenant_id has no stored key.
+	var byokKey string
+	if prior.TenantID != "" {
+		var byokErr error
+		byokKey, byokErr = h.TenantOpenRouterKey(ctx, prior.TenantID)
+		if byokErr != nil {
+			return newName, fmt.Errorf("tenant BYOK key for rerun: %w", byokErr)
+		}
+	}
 	job, err := buildJob(templateVars{
 		Owner:             prior.Owner,
 		Repo:              prior.Repo,
@@ -465,6 +487,23 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 		// block; today's runner ignores the env var
 		// (the prompt-block PR is a follow-up).
 		TriggeredBy: "",
+		// Tenant inline config (review follow-up): the rerun path
+		// had omitted every one of these, silently reverting the
+		// rerun to the static defaults.
+		PersonaConfig:   inlinePersona(inline),
+		PersonaAddendum: inlinePersonaAddendum(inline),
+		PersonaSlug:     inlinePersonaSlug(inline),
+		SkillsJSON:      inlineSkillsJSON(inline),
+		SkillQuota:      inlineSkillQuota(inline),
+		SkillsTier:      inlineSkillsTier(inline),
+		ModelsConfig:    inlineModels(inline),
+		DefaultSkillSet: inlineDefaultSkillSet(inline),
+		CustomSkills:    inlineCustomSkills(inline),
+		FeatureFlags:    featureFlagsJSON,
+		PRTypeExperts:   prTypeExpertsJSON,
+		RunnerImage:     inlineRunnerImage(inline),
+		RunnerResources: inlineRunnerResources(inline),
+		TenantOpenRouterKey: byokKey,
 	})
 	if err != nil {
 		return newName, fmt.Errorf("build rerun job: %w", err)
