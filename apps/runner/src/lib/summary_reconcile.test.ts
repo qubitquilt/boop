@@ -984,19 +984,13 @@ test("computeCanonicalFolded: reconcilerDroppedIds attributes the gap to the rec
     path: "a.ts",
     line: 5,
   };
-  const index: Record<Finding["severity"], Finding[]> = {
-    blocking: [f],
-    "follow-up": [],
-    optional: [],
-    info: [],
-  };
   const ledger: ReconcileLedger = {
     keptRowList: [],
-    keptCanonicalIds: new Set(),
+    keptCanonicalFindings: new Set(),
     droppedPathLines: new Set(),
     reconcilerDroppedIds: new Set(["B-1"]),
   };
-  assert.deepEqual(computeCanonicalFolded(index, ledger), [
+  assert.deepEqual(computeCanonicalFolded([f], ledger), [
     { id: "B-1", path: "a.ts", line: 5, foldedInto: null, method: "reconciler-drop" },
   ]);
 });
@@ -1006,13 +1000,36 @@ test("computeCanonicalFolded: a kept finding object is not folded, a same-id twi
   const twin: Finding = { id: "B-1", expert: "e", severity: "blocking", title: "t", body: "b", path: "b.ts", line: 9 };
   const ledger: ReconcileLedger = {
     keptRowList: [{ id: "B1", path: "a.ts" }],
-    keptCanonicalIds: new Set([kept]),
+    keptCanonicalFindings: new Set([kept]),
     droppedPathLines: new Set(),
     reconcilerDroppedIds: new Set(),
   };
-  const folded = computeCanonicalFolded(
-    { blocking: [kept, twin], "follow-up": [], optional: [], info: [] },
-    ledger,
-  );
+  const folded = computeCanonicalFolded([kept, twin], ledger);
   assert.deepEqual(folded.map((e) => e.path), ["b.ts"]);
+});
+
+test("reconcileSummary: a same-id twin on the kept row's path records foldedInto (BOOP-346)", () => {
+  // The 2026-09-16 retro shape: two experts post the same finding and the
+  // narrator merges them into one row. The twin shares the kept row's
+  // path, so the fold record names that row as the merge target.
+  const findings: Finding[] = [
+    { id: "B-1", expert: "e", severity: "blocking", title: "one", body: "b", path: "a.ts", line: 5 },
+    { id: "B-1", expert: "e", severity: "blocking", title: "two", body: "b", path: "a.ts", line: 9 },
+  ];
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "",
+  ].join("\n");
+  const { report } = reconcileSummary(summary, findings);
+  assert.equal(report.canonicalFolded.length, 1);
+  assert.deepEqual(report.canonicalFolded[0], {
+    id: "B-1",
+    path: "a.ts",
+    line: 9,
+    foldedInto: "B1",
+    method: "narrator-fold",
+  });
 });
