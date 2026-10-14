@@ -71,35 +71,19 @@ export function assertSafeSha(name: string, value: unknown): string {
   return value;
 }
 
-// reviewRange resolves the git range every diff consumer walks. On a
-// re-review (reviewNumber > 1 with a previousHeadSha) the model sees
-// only the delta since the last review, so the range is
-// `previousHeadSha...prHeadSha`; on a first review it is
-// `prBaseRef...prHeadSha`. Every component passes through the public
-// asserts — this is the single gate that keeps PR-controlled refs out
-// of `git diff` argv, shared by the prompt text and the git_diff tool.
+// reviewRange is the single-range convenience over
+// reviewRangeCandidates: the first candidate, which is the range the
+// prompt text, the git_diff tool, and the decisions fingerprint all
+// quote. Defining it as the first candidate — rather than re-deriving
+// the coordinates — keeps precedence and ref validation structurally
+// identical between the two: a caller-pinned `ctx.diffRange` leads in
+// both, and an unsafe ref throws in both even on the pinned path.
 //
-// A caller-supplied `ctx.diffRange` leads, matching reviewRangeCandidates
-// (PR review 3): the prompt builder and the decisions fingerprint call
-// this function, and they must quote the same range the selection scope
-// and the preview derive. Without the shared precedence a differing
-// diffRange would have the prompt name one range while selection scoped
-// another.
+// On a re-review (reviewNumber > 1 with a previousHeadSha) the range is
+// `previousHeadSha...prHeadSha`; on a first review it is
+// `prBaseRef...prHeadSha`. Returns undefined without the coordinates.
 export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | undefined {
-  const { diffRange, reviewNumber, previousHeadSha, prBaseRef, prHeadSha } = ctx ?? {};
-  if (typeof diffRange === "string" && diffRange) {
-    return diffRange;
-  }
-  if (!prBaseRef || !prHeadSha) {
-    return undefined;
-  }
-  const baseRef = assertSafeRef("PR_BASE_REF", prBaseRef);
-  assertSafeSha("PR_HEAD_SHA", prHeadSha);
-  if (typeof reviewNumber === "number" && reviewNumber > 1 && previousHeadSha) {
-    assertSafeSha("PR_PREVIOUS_HEAD_SHA", previousHeadSha);
-    return `${previousHeadSha}...${prHeadSha}`;
-  }
-  return `${baseRef}...${prHeadSha}`;
+  return reviewRangeCandidates(ctx)[0];
 }
 
 // reviewRangeCandidates is the multi-range form of reviewRange, for the
@@ -109,9 +93,10 @@ export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | unde
 // shallow clone. BOOP-297: the selection collector, the run-stats diff
 // shape, and `bun run review --preview` all derive their range here, so
 // a dry run cannot disagree with the real run about what was in scope.
+// Every component passes through the public asserts — this is the
+// single gate that keeps PR-controlled refs out of `git diff` argv.
 //
-// A caller-supplied `ctx.diffRange` leads when set (the shared
-// precedence with reviewRange, PR review 3).
+// A caller-supplied `ctx.diffRange` leads when set (and non-empty).
 export function reviewRangeCandidates(
   ctx: Partial<Ctx> | undefined | null,
 ): string[] {

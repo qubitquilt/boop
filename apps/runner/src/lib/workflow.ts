@@ -1129,7 +1129,7 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
   });
   state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...repoShape };
   // Diff shape rides the same stage: one numstat exec over the
-  // range the run already reviews. BOOP-297 (PR review F2): the range
+  // range the run already reviews. BOOP-297: the range
   // comes from the same reviewRangeCandidates derivation the select
   // stage and --preview use, so the stats measure the scope the
   // review actually covers. When the range is unknown (no base ref)
@@ -1164,10 +1164,10 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   // available on every path, including the placeholder summary.
   // A degraded selection run (collector failed, no derivable range)
   // gets the degraded note instead, so a full-diff run can never
-  // masquerade as a full-coverage one (PR review F3). The dedupe match
+  // masquerade as a full-coverage one. The dedupe match
   // is anchored to the rendered blockquote line (hasSelectionFooter), so
   // narrator prose containing the bare marker cannot suppress the real
-  // footer (PR review 2, F1).
+  // footer.
   if (state.review.summary) {
     const appendCoverage = (block: string): void => {
       if (hasSelectionFooter(state.review!.summary)) {
@@ -1334,7 +1334,7 @@ async function selectSubStage(
     state.selectionDegradedReason = "no repo directory was available to diff";
     return;
   }
-  // BOOP-297 (PR review F2): one shared derivation. The select stage,
+  // BOOP-297: one shared derivation. The select stage,
   // the run-stats diff shape, and `--preview` all read
   // reviewRangeCandidates, so a dry run cannot disagree with the real
   // run about what was in scope.

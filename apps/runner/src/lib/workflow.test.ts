@@ -185,12 +185,12 @@ test("select sub-stage is fail-soft when git refuses every candidate range (BOOP
   await stage.run(ctx, deps as never, {} as never, state);
   assert.equal(state.selection, undefined);
   assert.equal(ctx.reviewScopeBlock, undefined);
-  // PR review F3: a degraded run must be visible. The reason lands on
+  // A degraded run must be visible. The reason lands on
   // state so the summary stage can append the degraded coverage note.
   assert.match(state.selectionDegradedReason, /git could not diff any candidate range/);
 });
 
-test("select sub-stage derives the re-review range from previousHeadSha (BOOP-297, PR review 2 F4)", async () => {
+test("select sub-stage derives the re-review range from previousHeadSha (BOOP-297)", async () => {
   // Pins the shared derivation at a non-first-review coordinate: a
   // consumer that reverted to its own `base...head` logic would not hit
   // this mock and would degrade instead of selecting.
@@ -329,7 +329,7 @@ test("summary stage never appends two coverage footers (BOOP-297)", async () => 
   assert.equal((deps.calls.log as Array<{ msg: string }>).some((l) => l.msg.includes("already present")), true);
 });
 
-test("summary stage appends the real footer even when narrator prose says 'Coverage:' (BOOP-297, PR review 2 F1)", async () => {
+test("summary stage appends the real footer even when narrator prose says 'Coverage:' (BOOP-297)", async () => {
   const octo = fakeOctokit();
   const deps = recordingDeps();
   const ctx: any = { ...fakeCtx };
@@ -360,7 +360,7 @@ test("summary stage appends the real footer even when narrator prose says 'Cover
   assert.match(body, /> \*\*Coverage:\*\* 1 of 2 changed files reviewed/);
 });
 
-test("summary stage skips the degraded note when one is already present (BOOP-297, PR review 2 F5)", async () => {
+test("summary stage skips the degraded note when one is already present (BOOP-297)", async () => {
   const octo = fakeOctokit();
   const deps = recordingDeps();
   const ctx: any = { ...fakeCtx };
@@ -384,7 +384,7 @@ test("summary stage skips the degraded note when one is already present (BOOP-29
   );
 });
 
-test("summary stage appends the degraded note past bare-marker narrator prose (BOOP-297, PR review 3 F1)", async () => {
+test("summary stage appends the degraded note past bare-marker narrator prose (BOOP-297)", async () => {
   // Revert-failing for the degraded arm: the old substring guard would
   // see the bare marker in prose and suppress the note. The anchored
   // guard must append it, so the marker count rises from one (prose) to

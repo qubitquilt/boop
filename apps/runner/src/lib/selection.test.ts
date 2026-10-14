@@ -7,7 +7,7 @@
 // tests use the same fake-execFile / fake-fs shape the other lib tests
 // use, so no real git or disk is touched.
 //
-// Module layout (PR review F1): the pure decision + renderers live in
+// Module layout: the pure decision + renderers live in
 // selection.ts, the built-in policy tables + rule loader in
 // selection_rules.ts, and the git collector + runSelection in
 // selection_collect.ts.
@@ -235,17 +235,17 @@ test("collectSelectionInputs reports unresolved when every range fails", async (
   const execFile = execScript({});
   const { range, inputs, rangeResolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
   assert.deepEqual(inputs, []);
-  // PR review O3: "unresolved" is distinct from "empty diff". The stage
+  // "unresolved" is distinct from "empty diff". The stage
   // reads it as a degraded run; the preview exits 1 on it and 0 on an
   // empty diff.
   assert.equal(rangeResolved, false);
-  // PR review 3 F2: pin the empty-range contract the docs state, so a
+  // Pin the empty-range contract the docs state, so a
   // revert to returning the last refused candidate fails here.
   assert.equal(range, "");
 });
 
 test("a changed file with no numstat entry is logged and stays in scope", async () => {
-  // PR review O2: zero is not a safe size default. The file must not
+  // Zero is not a safe size default. The file must not
   // sail past the too_large gate invisibly — it is logged, and the
   // repo's "doubt reviews more, never less" invariant keeps it in
   // scope.
@@ -383,7 +383,7 @@ test("renderSelectionDegradedNote explains the degraded run", () => {
   assert.equal(renderSelectionDegradedNote("x").includes(SELECTION_FOOTER_MARKER), true);
 });
 
-test("hasSelectionFooter matches only the rendered blockquote line (PR review 2 F1)", () => {
+test("hasSelectionFooter matches only the rendered blockquote line", () => {
   assert.equal(hasSelectionFooter("> **Coverage:** 1 of 2 changed files reviewed."), true);
   assert.equal(hasSelectionFooter("  > **Coverage:** indented blockquote"), true);
   // Bare marker in narrator prose must NOT suppress the real footer.
@@ -392,7 +392,7 @@ test("hasSelectionFooter matches only the rendered blockquote line (PR review 2 
   assert.equal(hasSelectionFooter(""), false);
 });
 
-test("previewExitCode: 0 for a healthy or empty range, 1 for unresolved (PR review 2 F5)", () => {
+test("previewExitCode: 0 for a healthy or empty range, 1 for unresolved", () => {
   assert.equal(previewExitCode(true), 0);
   assert.equal(previewExitCode(false), 1);
 });

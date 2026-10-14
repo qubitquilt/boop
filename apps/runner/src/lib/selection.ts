@@ -311,7 +311,7 @@ function reasonLabel(reason: SelectionReason): string {
 /**
  * The coverage footer's headline. Rendered as a blockquote line
  * (`> **Coverage:** …`); the summary stage dedupes on that rendered
- * line via `hasSelectionFooter`, NOT on this bare marker — see F1.
+ * line via `hasSelectionFooter`, never on this bare marker.
  */
 export const SELECTION_FOOTER_MARKER = "**Coverage:**";
 
@@ -321,7 +321,7 @@ export const SELECTION_FOOTER_MARKER = "**Coverage:**";
  * rendered blockquote line (`> **Coverage:** …`), never the bare
  * marker, so narrator prose that happens to contain "**Coverage:**"
  * cannot suppress the real footer — and a degraded note is never
- * swallowed either (PR review 2, F1).
+ * swallowed either.
  */
 export function hasSelectionFooter(summary: string): boolean {
   return /^\s*>\s*\*\*Coverage:\*\*/m.test(summary);
@@ -429,7 +429,7 @@ export function renderSelectionBlock(result: SelectionResult): string {
  * previewExitCode is the `--preview` exit contract: 0 for a healthy
  * range (including an empty diff), 1 only when git refused every
  * candidate range. Extracted so the decision is testable without
- * loading the script, which runs `main()` on import (PR review 2, F5).
+ * loading the script, which runs `main()` on import.
  */
 export function previewExitCode(rangeResolved: boolean): number {
   return rangeResolved ? 0 : 1;
