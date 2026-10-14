@@ -1,4 +1,4 @@
-import { expect, test } from "./lib/auth";
+import { expect, test, type Fixtures } from "./lib/auth";
 import { SURFACES } from "./lib/surfaces";
 import type { Page } from "@playwright/test";
 
@@ -28,8 +28,13 @@ import type { Page } from "@playwright/test";
  */
 
 const LENS = "perf-lens";
-/** The lens row's temperature box, addressed by the label the page sets. */
-const temperature = (page: Page) =>
+/**
+ * The perf-lens row's temperature box, addressed by the label the
+ * page sets. Named for the row it pins rather than a generic
+ * `perfLensTemperature(page)` — a spec that adds a second lens row must not
+ * reach for this and silently address the wrong one.
+ */
+const perfLensTemperature = (page: Page) =>
   page.getByRole("textbox", { name: `temperature for ${LENS}` });
 
 /**
@@ -42,9 +47,12 @@ const temperature = (page: Page) =>
  * into another. Asserting the stored value first proves the row is
  * bound to the fetched lens, which is what the rest of the test needs.
  */
-async function openLoaded(page: Page, tenant: { open: (o: object) => Promise<void> }) {
+async function openLoaded(
+  page: Page,
+  tenant: Fixtures["tenant"],
+): Promise<void> {
   await tenant.open({ slug: "acme", path: "/settings/skills" });
-  await expect(temperature(page)).toHaveValue("0.25");
+  await expect(perfLensTemperature(page)).toHaveValue("0.25");
 }
 
 test.describe("custom lens editor", () => {
@@ -60,10 +68,10 @@ test.describe("custom lens editor", () => {
     // pre-fix editor this ends as "7": typing "." re-renders from
     // Number("0.") === 0, so the separator is dropped and the next
     // digit lands on "0".
-    await temperature(page).fill("");
-    await temperature(page).pressSequentially("0.7");
+    await perfLensTemperature(page).fill("");
+    await perfLensTemperature(page).pressSequentially("0.7");
 
-    await expect(temperature(page)).toHaveValue("0.7");
+    await expect(perfLensTemperature(page)).toHaveValue("0.7");
   });
 
   test("a non-numeric temperature is kept, then rejected on save", async ({
@@ -72,13 +80,13 @@ test.describe("custom lens editor", () => {
   }) => {
     await openLoaded(page, tenant);
 
-    await temperature(page).fill("");
-    await temperature(page).pressSequentially("hot");
+    await perfLensTemperature(page).fill("");
+    await perfLensTemperature(page).pressSequentially("hot");
 
     // Pre-fix this box emptied itself on the first non-numeric
     // keystroke, silently becoming "inherit". Keeping the text is the
     // fix, and it makes the value correctable rather than lost.
-    await expect(temperature(page)).toHaveValue("hot");
+    await expect(perfLensTemperature(page)).toHaveValue("hot");
 
     // The row is dirty, so the save path is reachable — the error has
     // somewhere to surface. (If dirtiness were derived from the built

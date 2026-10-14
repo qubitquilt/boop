@@ -337,12 +337,14 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 7rem auto", gap: "0.5rem" }}>
             <input
               style={input}
+              aria-label="model for the new lens"
               placeholder="model (blank = inherit)"
               value={newDraft.model}
               onChange={(e) => setNewDraft((d) => ({ ...d, model: e.target.value }))}
             />
             <input
               style={input}
+              aria-label="temperature for the new lens"
               inputMode="decimal"
               placeholder="temp 0–2"
               value={newDraft.temperature}

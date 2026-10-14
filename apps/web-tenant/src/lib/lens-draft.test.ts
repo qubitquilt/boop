@@ -72,9 +72,13 @@ test("the prompt and name are carried, never rebuilt from the draft", () => {
 
 test("zero and the band edges are numbers, not inherit", () => {
   // 0 and the band edges are real temperatures, not "unset". The
-  // guard here is the `!== ""` blank test, not truthiness: rewriting
-  // it as `if (temperature)` would drop a stored 0 on the next save,
-  // silently turning "always deterministic" into "inherit".
+  // guard here is the blank test, and what these assertions catch is
+  // truthiness on the PARSED NUMBER: rewriting the assignment as
+  // `if (t) next.temperature = t` drops a stored 0, because 0 is
+  // falsy, silently turning "always deterministic" into "inherit".
+  //
+  // (Truthiness on the trimmed string would NOT be caught — "0" is
+  // truthy — so that is not the regression this pins.)
   for (const [text, want] of [["0", 0], ["2", 2], ["0.0", 0]] as const) {
     const built = lensFromDraft(LENS, draft(text));
     assert.equal(built.error, null);
