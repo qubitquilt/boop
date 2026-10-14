@@ -29,6 +29,26 @@
 // `<available-tests>` block listing each test's name + command) so
 // the model picks which to run via `run_command`.
 //
+// Retry contract (applies to every `setup[]` step; BOOP-202).
+// Only a **spawn-layer** failure — the `execFile` call rejects
+// before the child runs (EAGAIN / ECONNRESET / EPIPE, e.g. a
+// registry blip during `pnpm install`) — is retried, up to
+// SETUP_STEP_RETRY_ATTEMPTS (default 3) times with exponential
+// backoff: SETUP_STEP_RETRY_BACKOFF_MIN_MS (500ms) doubling each
+// attempt, capped at SETUP_STEP_RETRY_BACKOFF_MAX_MS (8s). Three
+// attempts means two inter-attempt sleeps (500ms → 1s); the
+// ladder continues 2s, 4s … if the budget grows. **Never
+// retried:** a non-zero exit code, a killed child (the step
+// timeout fired), or a stdout overrun
+// (ERR_CHILD_PROCESS_STDIO_MAXBUFFER) — the step ran and produced
+// an answer the operator must see. The budget is small so a real
+// failure surfaces quickly. A manifest step's own `timeout`
+// (clamped to SETUP_STEP_MAX_TIMEOUT_MS) bounds each attempt, so
+// a large declared timeout multiplies across the retries and can
+// approach the runner's Job ceiling — keep declared timeouts
+// modest. This is the public `.boop/setup.yaml` contract;
+// setupStepRetryBackoffMs below is the one formula.
+//
 // Security: the manifest itself is on the read_file denylist (see
 // tools.ts `READ_FILE_DENYLIST`) — a prompt-injected PR must not
 // be able to edit the manifest mid-review.
@@ -566,14 +586,45 @@ async function runStepWithRetry(
       };
     } catch (err) {
       lastErr = err;
+      const e = (err ?? {}) as {
+        code?: unknown;
+        killed?: unknown;
+        signal?: unknown;
+        stdout?: unknown;
+        stderr?: unknown;
+        nonRetryable?: unknown;
+      };
+      // Node's promisified execFile rejects on a non-zero child
+      // exit with a NUMERIC `err.code` (and no `exitCode` on a
+      // resolved value). The child ran and produced an answer the
+      // operator must see: surface it as an exit-code result so
+      // runSetup's "step exited non-zero" branch reports it, and
+      // never retry — the contract's "no retry on non-zero exit".
+      if (typeof e.code === "number") {
+        return {
+          stdout: String(e.stdout ?? ""),
+          stderr: String(e.stderr ?? ""),
+          exitCode: e.code,
+        };
+      }
+      // A killed child (the step `timeout` fired / SIGTERM) or a
+      // stdout overrun (ERR_CHILD_PROCESS_STDIO_MAXBUFFER) also
+      // ran; neither is a spawn-layer blip. Retrying them wastes
+      // the budget and misreports the cause — fail immediately.
+      if (
+        e.killed === true ||
+        Boolean(e.signal) ||
+        e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+      ) {
+        throw err;
+      }
       // Honour the nonRetryable contract used by the stage-level
       // retry wrapper: an error with `nonRetryable: true` should
       // throw immediately so a hostile / misconfigured PR can't
       // pin a step in a retry loop.
-      const nonRetryable = err && typeof err === "object" && (err as { nonRetryable?: unknown }).nonRetryable === true;
-      if (nonRetryable) throw err;
+      if (e.nonRetryable === true) throw err;
       if (attempt < max) {
-        const backoffMs = stepRetryBackoffMs(attempt);
+        const backoffMs = setupStepRetryBackoffMs(attempt);
         log?.("setup", "step exec threw, retrying", {
           name: step.name,
           attempt,
@@ -596,10 +647,13 @@ async function runStepWithRetry(
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
-function stepRetryBackoffMs(attempt: number): number {
-  // Exponential backoff: 500ms, 1s, 2s (capped at MAX). Jitter is
-  // intentionally absent — tests that exercise the retry path use
-  // a stub sleep via deps.sleep when they need to be deterministic.
+// setupStepRetryBackoffMs is the public backoff formula for the
+// `.boop/setup.yaml` retry contract (BOOP-202): BASE (500ms)
+// doubled per attempt (`attempt` is 1-based), clamped to MAX
+// (8s), so attempts 1..n sleep 500ms, 1s, 2s, 4s, 8s, 8s, ….
+// Jitter is intentionally absent — the cap already bounds the
+// wall time, and tests pin the sequence with a stub `deps.sleep`.
+export function setupStepRetryBackoffMs(attempt: number): number {
   const base = SETUP_STEP_RETRY_BACKOFF_MIN_MS * Math.pow(2, attempt - 1);
   return Math.min(base, SETUP_STEP_RETRY_BACKOFF_MAX_MS);
 }

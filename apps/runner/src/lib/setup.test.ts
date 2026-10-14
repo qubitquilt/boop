@@ -35,7 +35,11 @@ import {
   runSetup,
   availableTestsMessage,
   isSetupManifestPath,
+  setupStepRetryBackoffMs,
   SETUP_STEP_DEFAULT_TIMEOUT_MS,
+  SETUP_STEP_RETRY_ATTEMPTS,
+  SETUP_STEP_RETRY_BACKOFF_MIN_MS,
+  SETUP_STEP_RETRY_BACKOFF_MAX_MS,
   EMPTY_MANIFEST,
   type SetupManifest,
   type SetupStep,
@@ -522,6 +526,204 @@ test("runSetup does NOT retry on non-zero exit code (F-4)", async () => {
   );
   // Exactly one execFile call — no retry on exit-code errors.
   assert.equal(execCalls.length, 1);
+});
+
+// --- BOOP-202: the retry budget + backoff formula are the public
+// `.boop/setup.yaml` contract. One test per bound — the attempt
+// count, the backoff floor, and the backoff cap — plus one that
+// pins the sleeps the live retry loop actually awaits to the
+// formula, so the documented numbers and the running code cannot
+// drift apart.
+
+test("setup retry contract: the three bounds are fixed (BOOP-202)", () => {
+  assert.equal(SETUP_STEP_RETRY_ATTEMPTS, 3);
+  assert.equal(SETUP_STEP_RETRY_BACKOFF_MIN_MS, 500);
+  assert.equal(SETUP_STEP_RETRY_BACKOFF_MAX_MS, 8_000);
+});
+
+test("setupStepRetryBackoffMs floors at MIN and doubles per attempt (BOOP-202)", () => {
+  assert.equal(setupStepRetryBackoffMs(1), SETUP_STEP_RETRY_BACKOFF_MIN_MS);
+  assert.equal(setupStepRetryBackoffMs(1), 500);
+  assert.equal(setupStepRetryBackoffMs(2), 1_000);
+  assert.equal(setupStepRetryBackoffMs(3), 2_000);
+});
+
+test("setupStepRetryBackoffMs never exceeds MAX (BOOP-202)", () => {
+  assert.equal(setupStepRetryBackoffMs(4), 4_000);
+  assert.equal(setupStepRetryBackoffMs(5), SETUP_STEP_RETRY_BACKOFF_MAX_MS);
+  assert.equal(setupStepRetryBackoffMs(50), SETUP_STEP_RETRY_BACKOFF_MAX_MS);
+  // The cap holds for every attempt, not just the sampled ones.
+  for (let attempt = 1; attempt <= 100; attempt++) {
+    assert.ok(
+      setupStepRetryBackoffMs(attempt) <= SETUP_STEP_RETRY_BACKOFF_MAX_MS,
+      `attempt ${attempt} exceeded the backoff cap`,
+    );
+  }
+});
+
+test("runSetup awaits the backoff formula between attempts (BOOP-202)", async () => {
+  // The sleep resolves on a later macrotask, so an `await` that
+  // is dropped (fire-and-forget) would let the next attempt run
+  // before the sleep recorded itself — the event order pins the
+  // await, not just the values.
+  const events: string[] = [];
+  let callIdx = 0;
+  // Throw twice, succeed on the third attempt: the exact shape the
+  // F-4 finding describes (a transient spawn-layer blip).
+  const execFile: RunSetupDeps["execFile"] = (async () => {
+    events.push("exec");
+    const i = callIdx++;
+    if (i < 2) throw new Error("ECONNRESET");
+    return { stdout: "", stderr: "", exitCode: 0 };
+  }) as RunSetupDeps["execFile"];
+  const deps: RunSetupDeps = {
+    fs: {
+      readFile: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+      writeFile: async () => {},
+      mkdir: async () => {},
+      rm: async () => {},
+      unlink: async () => {},
+      stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    },
+    execFile,
+    stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    repoDir: REPO,
+    sleep: (ms) =>
+      new Promise<void>((resolve) => {
+        setTimeout(() => {
+          events.push(`sleep:${ms}`);
+          resolve();
+        }, 0);
+      }),
+  };
+  const manifest: SetupManifest = {
+    version: 1,
+    env: {},
+    setup: [{ name: "install", run: "pnpm install" }],
+    test: [],
+  };
+  await runSetup(manifest, deps);
+  assert.equal(callIdx, SETUP_STEP_RETRY_ATTEMPTS);
+  // 3 attempts → 2 inter-attempt sleeps, each awaited before the
+  // next exec; the values come from the formula, not a hardcode.
+  assert.deepEqual(events, [
+    "exec",
+    `sleep:${setupStepRetryBackoffMs(1)}`,
+    "exec",
+    `sleep:${setupStepRetryBackoffMs(2)}`,
+    "exec",
+  ]);
+});
+
+test("runSetup does NOT retry a non-zero exit delivered as an execFile rejection (BOOP-202)", async () => {
+  // Production wires `execFile = promisify(execFile)`, which
+  // REJECTS on a non-zero exit with a numeric `err.code` — not a
+  // resolved `{ exitCode }`. The no-retry contract must hold for
+  // that shape too (it did not before BOOP-202's follow-up: the
+  // catch retried every rejection, so a step exiting 1 ran 3x).
+  let calls = 0;
+  const execFile: RunSetupDeps["execFile"] = (async () => {
+    calls++;
+    throw Object.assign(new Error("Command failed: /bin/sh -lc pnpm install"), {
+      code: 1,
+      stdout: "",
+      stderr: "ERR_PNPM_BAD_MANIFEST",
+    });
+  }) as RunSetupDeps["execFile"];
+  const sleeps: number[] = [];
+  const deps: RunSetupDeps = {
+    fs: {
+      readFile: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+      writeFile: async () => {},
+      mkdir: async () => {},
+      rm: async () => {},
+      unlink: async () => {},
+      stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    },
+    execFile,
+    stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    repoDir: REPO,
+    sleep: async (ms) => { sleeps.push(ms); },
+  };
+  const manifest: SetupManifest = {
+    version: 1,
+    env: {},
+    setup: [{ name: "install", run: "pnpm install" }],
+    test: [],
+  };
+  await assert.rejects(() => runSetup(manifest, deps), /setup step 'install' exited 1/);
+  assert.equal(calls, 1, "must not retry a non-zero exit");
+  assert.deepEqual(sleeps, [], "no backoff sleep on a real failure");
+});
+
+test("runSetup does NOT retry a killed/timeout rejection (BOOP-202)", async () => {
+  // A step killed at its timeout (or by SIGTERM) already ran; it
+  // is not a spawn-layer blip and must not be retried.
+  let calls = 0;
+  const execFile: RunSetupDeps["execFile"] = (async () => {
+    calls++;
+    throw Object.assign(new Error("Command failed: timed out"), {
+      killed: true,
+      signal: "SIGTERM",
+      code: null,
+    });
+  }) as RunSetupDeps["execFile"];
+  const deps: RunSetupDeps = {
+    fs: {
+      readFile: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+      writeFile: async () => {},
+      mkdir: async () => {},
+      rm: async () => {},
+      unlink: async () => {},
+      stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    },
+    execFile,
+    stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    repoDir: REPO,
+    sleep: async () => {},
+  };
+  const manifest: SetupManifest = {
+    version: 1,
+    env: {},
+    setup: [{ name: "install", run: "pnpm install" }],
+    test: [],
+  };
+  await assert.rejects(() => runSetup(manifest, deps), /timed out/);
+  assert.equal(calls, 1, "must not retry a killed child");
+});
+
+test("runSetup does NOT retry an execFile maxBuffer overflow (BOOP-202)", async () => {
+  // A chatty-but-real step overruns maxBuffer deterministically;
+  // retrying it wastes the budget and misreports the cause.
+  let calls = 0;
+  const execFile: RunSetupDeps["execFile"] = (async () => {
+    calls++;
+    throw Object.assign(new Error("stdout maxBuffer length exceeded"), {
+      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+    });
+  }) as RunSetupDeps["execFile"];
+  const deps: RunSetupDeps = {
+    fs: {
+      readFile: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+      writeFile: async () => {},
+      mkdir: async () => {},
+      rm: async () => {},
+      unlink: async () => {},
+      stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    },
+    execFile,
+    stat: async () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    repoDir: REPO,
+    sleep: async () => {},
+  };
+  const manifest: SetupManifest = {
+    version: 1,
+    env: {},
+    setup: [{ name: "install", run: "pnpm install" }],
+    test: [],
+  };
+  await assert.rejects(() => runSetup(manifest, deps), /maxBuffer/);
+  assert.equal(calls, 1, "must not retry a maxBuffer overrun");
 });
 
 // --- cache invalidation -------------------------------------------------
