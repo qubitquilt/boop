@@ -40,19 +40,26 @@ const perfLensTemperature = (page: Page) =>
 /**
  * Land on the screen and wait for the SAVED lens to render.
  *
- * Waiting matters and is not incidental. The first cut of this spec
- * addressed the box positionally (`input[placeholder=...]`.first()),
- * which matched the add form's empty box until the config fetch
- * resolved — so the first keystrokes went into one input and the rest
- * into another. Asserting the stored value first proves the row is
- * bound to the fetched lens, which is what the rest of the test needs.
+ * Two waits, both load-bearing.
+ *
+ * 1. The shell appearing proves the route rendered. `/settings/*` is
+ *    heavier to first paint than its siblings: the tenant layout does
+ *    two server-side reads and the settings layout a third (the live
+ *    `/api/me/tenants` role check), all on a route Next compiles on
+ *    demand. Asserting the value alone, at the default 10s expect
+ *    budget, flaked on CI — the route simply was not up yet. Neighbours
+ *    in `30-tenant.spec.ts` wait for the shell for the same reason.
+ * 2. The stored value proves the row is bound to the fetched config.
+ *    Without it the first keystrokes can land in the add form's empty
+ *    box, which is how the first cut of this spec raced.
  */
 async function openLoaded(
   page: Page,
   tenant: Fixtures["tenant"],
 ): Promise<void> {
   await tenant.open({ slug: "acme", path: "/settings/skills" });
-  await expect(perfLensTemperature(page)).toHaveValue("0.25");
+  await expect(page.locator("[data-boop-shell]")).toBeVisible({ timeout: 30_000 });
+  await expect(perfLensTemperature(page)).toHaveValue("0.25", { timeout: 20_000 });
 }
 
 test.describe("custom lens editor", () => {
