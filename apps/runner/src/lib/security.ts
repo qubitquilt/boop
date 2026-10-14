@@ -81,7 +81,9 @@ export function assertSafeSha(name: string, value: unknown): string {
 //
 // On a re-review (reviewNumber > 1 with a previousHeadSha) the range is
 // `previousHeadSha...prHeadSha`; on a first review it is
-// `prBaseRef...prHeadSha`. Returns undefined without the coordinates.
+// `prBaseRef...prHeadSha`. Returns undefined when nothing is pinned and
+// the coordinates are absent; a non-empty caller-pinned
+// `ctx.diffRange` is returned on its own.
 export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | undefined {
   return reviewRangeCandidates(ctx)[0];
 }
