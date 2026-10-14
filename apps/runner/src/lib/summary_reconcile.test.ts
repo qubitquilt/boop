@@ -795,8 +795,10 @@ test("dropFindingsRows: drops the row an unanchorable comment owns, by id", () =
   ].join("\n");
   const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
-    [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
-    [{ path: "b.ts", line: 6, body: "kept" }],
+    {
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      anchored: [{ path: "b.ts", line: 6, body: "kept" }],
+    },
   );
   assert.equal(rowsDropped, 1);
   assert.equal(/\|\s*B1\s*\|/.test(out), false);
@@ -819,8 +821,10 @@ test("dropFindingsRows: refuses a row an anchored inline claims by id", () => {
   ].join("\n");
   const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
-    [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
-    [{ path: "a.ts", line: 5, body: "anchored", findingId: "B1" }],
+    {
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      anchored: [{ path: "a.ts", line: 5, body: "anchored", findingId: "B1" }],
+    },
   );
   assert.equal(rowsDropped, 0);
   assert.match(out, /\|\s*B1\s*\|/);
@@ -842,8 +846,10 @@ test("dropFindingsRows: an id-less comment is never a drop candidate", () => {
   ].join("\n");
   const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
-    [{ path: "b.ts", line: 0, body: "lost" }],
-    [{ path: "a.ts", line: 5, body: "kept" }],
+    {
+      unanchored: [{ path: "b.ts", line: 0, body: "lost" }],
+      anchored: [{ path: "a.ts", line: 5, body: "kept" }],
+    },
   );
   assert.equal(rowsDropped, 0);
   assert.match(out, /\|\s*B1\s*\|/);
@@ -869,8 +875,10 @@ test("dropFindingsRows: a lookalike row outside a Findings table is untouched", 
   ].join("\n");
   const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
-    [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
-    [],
+    {
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      anchored: [],
+    },
   );
   assert.equal(rowsDropped, 1);
   assert.match(out, /\| B1 \| x \| y \| z \|/);

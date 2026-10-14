@@ -486,40 +486,76 @@ export type DropResult = {
   rowsDropped: number;
 };
 
-// findingsRowLines returns the line indexes of genuine Findings data
-// rows: the tables reconcileSummary walks, introduced by ROW_HEADER_RE
-// and ended by a blank line, a heading, or a non-table line. It mirrors
-// that walk, so the two must stay in step. Scoping the scan matters: a
-// lookalike row in another section must never be deleted on an id match,
-// and a foreign row sharing a path must not suppress a legitimate drop.
-function findingsRowLines(summary: string): Set<number> {
+// FindingsTableSpan: one Findings table in a summary, as the shared walk
+// sees it. `headerIndex` is the ROW_HEADER_RE line; `separatorIndex` is
+// null when the flavor omitted the `|---|` row; `[rowStart, rowEnd)` are
+// the data-row indexes, `rowEnd` exclusive and pointing at the line that
+// broke the table (a blank line, a heading, or a non-table line).
+type FindingsTableSpan = {
+  headerIndex: number;
+  separatorIndex: number | null;
+  rowStart: number;
+  rowEnd: number;
+};
+
+// findingsTableSpanAt measures the table whose header sits at
+// `headerIndex`, or null when the header is not followed by a table.
+// Three shapes a header can take:
+//   1. Header + `|---|---|...|` separator + data rows
+//   2. Header + data rows (no separator; some markdown flavors omit it)
+//   3. Header only (empty next line — empty table, an empty row range)
+function findingsTableSpanAt(
+  lines: string[],
+  headerIndex: number,
+): FindingsTableSpan | null {
+  const next = lines[headerIndex + 1] ?? "";
+  const isSeparator = /^\|[\s-:|]+\|\s*$/.test(next);
+  const isDataLine = /^\|/.test(next) && !isSeparator;
+  const isTableStart = isSeparator || isDataLine || next.trim() === "";
+  if (!isTableStart) return null;
+  const rowStart = headerIndex + (isSeparator ? 2 : 1);
+  let rowEnd = rowStart;
+  // Data rows run until a blank line, a heading, or a non-table line
+  // breaks the table.
+  while (rowEnd < lines.length) {
+    const data = lines[rowEnd] ?? "";
+    if (!data.trim() || /^#{1,6}\s/.test(data) || !/^\|/.test(data)) break;
+    rowEnd += 1;
+  }
+  return {
+    headerIndex,
+    separatorIndex: isSeparator ? headerIndex + 1 : null,
+    rowStart,
+    rowEnd,
+  };
+}
+
+// findingsTableSpans locates every Findings table in a summary. Both
+// consumers — reconcileSummary's row walk and dropFindingsRows' drop
+// scan — derive their row sets from this locator, so the table grammar
+// lives in one place and a tweak cannot scope one walk differently from
+// the other. Scoping the drop scan matters: a lookalike row in another
+// section must never be deleted on an id match.
+function findingsTableSpans(summary: string): FindingsTableSpan[] {
   const lines = summary.split("\n");
-  const out = new Set<number>();
+  const spans: FindingsTableSpan[] = [];
   let i = 0;
   while (i < lines.length) {
-    const line = lines[i] ?? "";
-    if (!ROW_HEADER_RE.test(line)) {
+    if (!ROW_HEADER_RE.test(lines[i] ?? "")) {
       i += 1;
       continue;
     }
-    const next = lines[i + 1] ?? "";
-    const isSeparator = /^\|[\s-:|]+\|\s*$/.test(next);
-    const isDataLine = /^\|/.test(next) && !isSeparator;
-    const isTableStart = isSeparator || isDataLine || next.trim() === "";
-    if (!isTableStart) {
+    const span = findingsTableSpanAt(lines, i);
+    if (!span) {
       i += 1;
       continue;
     }
-    let j = i + (isSeparator ? 2 : 1);
-    while (j < lines.length) {
-      const data = lines[j] ?? "";
-      if (!data.trim() || /^#{1,6}\s/.test(data) || !/^\|/.test(data)) break;
-      if (ROW_RE.test(data)) out.add(j);
-      j += 1;
-    }
-    i = j;
+    spans.push(span);
+    // The row range swallows any `|`-led line, including a lookalike
+    // header, exactly as reconcileSummary's walk does.
+    i = span.rowEnd;
   }
-  return out;
+  return spans;
 }
 
 // dropFindingsRows removes the Findings-table row an unanchorable
@@ -544,23 +580,27 @@ function findingsRowLines(summary: string): Set<number> {
 // produces instead is recoverable; a deleted row is not.
 export function dropFindingsRows(
   summary: string,
-  unanchored: InlineProjection[],
-  anchored: InlineProjection[],
+  // The two lists are named at the call site: they share a type, so a
+  // positional signature would let a swap compile.
+  comments: { unanchored: InlineProjection[]; anchored: InlineProjection[] },
 ): DropResult {
   const anchoredIds = new Set(
-    anchored
+    comments.anchored
       .map((c) => c.findingId)
       .filter((id): id is string => typeof id === "string" && id.length > 0),
   );
   const ids = new Set(
-    unanchored
+    comments.unanchored
       .map((c) => c.findingId)
       .filter((id): id is string => typeof id === "string" && id.length > 0)
       .filter((id) => !anchoredIds.has(id)),
   );
   if (ids.size === 0) return { summary, rowsDropped: 0 };
   const lines = summary.split("\n");
-  const droppable = findingsRowLines(summary);
+  const droppable = new Set<number>();
+  for (const span of findingsTableSpans(summary)) {
+    for (let j = span.rowStart; j < span.rowEnd; j += 1) droppable.add(j);
+  }
   const kept = lines.filter((line, index) => {
     if (!droppable.has(index)) return true;
     const m = ROW_RE.exec(line);
@@ -612,7 +652,7 @@ export function reconcileSummary(
 
   const lines = summary.split("\n");
   const out: string[] = [];
-  let i = 0;
+  let cursor = 0;
   let rowsSeen = 0;
   let rowsPatched = 0;
   let rowsDropped = 0;
@@ -647,135 +687,107 @@ export function reconcileSummary(
   let firstEmptyTableInsertAt: number | null = null;
   let firstEmptyTableHadSeparator = false;
 
-  while (i < lines.length) {
-    const line = lines[i] ?? "";
-    // Look for the table header; if we find one, advance past the
-    // header + the separator row (|---|...|) so we land on the
-    // first data row.
-    if (ROW_HEADER_RE.test(line)) {
-      const headerLine = line;
-      const separatorLine = lines[i + 1] ?? "";
-      const nextLine = lines[i + 1] ?? "";
-      // Three shapes the table header can take:
-      //   1. Header + `|---|---|...|` separator + data rows
-      //   2. Header + data rows (no separator; some markdown
-      //      flavors omit the separator)
-      //   3. Header only (empty next line — empty table)
-      // All three walk the data rows the same way.
-      const isSeparatorLine = /^\|[\s-:|]+\|\s*$/.test(separatorLine);
-      const isDataLine = /^\|/.test(separatorLine) && !isSeparatorLine;
-      const isTableStart = isSeparatorLine || isDataLine || separatorLine.trim() === "";
-      if (isTableStart) {
-        out.push(headerLine);
-        if (isSeparatorLine) out.push(separatorLine);
-        const tableInsertAt = out.length;
-        let keptThisTable = 0;
-        let j = i + (isSeparatorLine ? 2 : 1);
-        // Walk data rows until a blank line, a heading, or a
-        // non-table line breaks the table.
-        while (j < lines.length) {
-          const dataLine = lines[j] ?? "";
-          if (!dataLine.trim() || /^#{1,6}\s/.test(dataLine) || !/^\|/.test(dataLine)) {
-            break;
-          }
-          rowsSeen += 1;
+  for (const span of findingsTableSpans(summary)) {
+    for (; cursor < span.headerIndex; cursor += 1) {
+      out.push(lines[cursor] ?? "");
+    }
+    out.push(lines[span.headerIndex] ?? "");
+    if (span.separatorIndex != null) out.push(lines[span.separatorIndex] ?? "");
+    const tableInsertAt = out.length;
+    let keptThisTable = 0;
+    for (let j = span.rowStart; j < span.rowEnd; j += 1) {
+      const dataLine = lines[j] ?? "";
+      rowsSeen += 1;
           const rowMatch = ROW_RE.exec(dataLine);
-          if (!rowMatch) {
-            out.push(dataLine);
-            keptThisTable += 1;
-            j += 1;
-            continue;
-          }
-          const [, idPrefix, idNum, tierText, pathText, lineText, summaryText] = rowMatch;
-          const id = `${idPrefix ?? ""}${idNum ?? ""}`;
-          const pathLine: string = lineText
-            ? `${pathText ?? ""}:${lineText}`
-            : (pathText ?? "");
-          const matched = idPrefix && idNum
-            ? lookupById(index, idPrefix, Number(idNum), inlineIndex.byId)
-            : undefined;
-          if (!matched) {
-            rowsDropped += 1;
-            // The dropped row's claimed anchor: if a canonical
-            // finding lives at this exact path:line and ends up
-            // unrepresented, the gap is the reconciler's drop,
-            // not a narrator fold (2026-09-16 review, F1).
-            droppedPathLines.add(pathLine);
-            if (droppedSamples.length < 5) {
-              droppedSamples.push({ id, pathLine });
-            }
-            j += 1;
-            continue;
-          }
-          const expectedTier = SEVERITY_TIER[matched.finding.severity];
-          if (
-            typeof matched.finding.path !== "string" ||
-            !Number.isInteger(matched.finding.line)
-          ) {
-            // Defensive: indexBySeverity already filtered these out,
-            // but a future caller might pass raw findings. Drop the
-            // row rather than emit `path:undefined`. The row DID
-            // resolve to a canonical finding, so the fold
-            // computation must attribute the gap to the reconciler.
-            rowsDropped += 1;
-            droppedPathLines.add(pathLine);
-            reconcilerDroppedIds.add(matched.finding.id);
-            j += 1;
-            continue;
-          }
-          // Prefer the inline's path:line over the expert's.
-          // The author sees the inline on the diff; the table
-          // must mirror that, otherwise postReview's placement
-          // check strips the cell (boop-210-5 incident).
-          // When no inline matches this row's position, fall
-          // back to the expert's pin (the canonical truth) but
-          // surface it in `rowsPatchedNoInline` so the run log
-          // makes the "table cell will be stripped" outcome
-          // visible.
-          const expectedPathLine =
-            matched.inlinePathLine ||
-            `${matched.finding.path}:${matched.finding.line}`;
-          const expectedId = matched.id;
-          const tierOk = (tierText ?? "").trim() === expectedTier;
-          const pathLineOk = pathLine === expectedPathLine;
-          const idOk = id === expectedId;
-          if (idOk && pathLineOk && tierOk) {
-            out.push(dataLine);
-            keptThisTable += 1;
-            keptRowList.push({ id: expectedId, path: matched.finding.path as string });
-            keptCanonicalIds.add(matched.finding.id);
-            j += 1;
-            continue;
-          }
-          rowsPatched += 1;
-          if (!matched.inlinePathLine) {
-            rowsPatchedNoInline += 1;
-            if (rowsPatchedNoInlineSamples.length < 5) {
-              rowsPatchedNoInlineSamples.push({
-                id: expectedId,
-                expected: expectedPathLine,
-              });
-            }
-          }
-          const newRow =
-            `| ${expectedId} | ${expectedTier} | ` +
-            `\`${expectedPathLine}\` | ${(summaryText ?? "").trim()} |`;
-          out.push(newRow);
-          keptThisTable += 1;
-          keptRowList.push({ id: expectedId, path: matched.finding.path as string });
-          keptCanonicalIds.add(matched.finding.id);
-          j += 1;
-        }
-        if (keptThisTable === 0 && firstEmptyTableInsertAt === null) {
-          firstEmptyTableInsertAt = tableInsertAt;
-          firstEmptyTableHadSeparator = isSeparatorLine;
-        }
-        i = j;
+      if (!rowMatch) {
+        out.push(dataLine);
+        keptThisTable += 1;
         continue;
       }
+      const [, idPrefix, idNum, tierText, pathText, lineText, summaryText] = rowMatch;
+      const id = `${idPrefix ?? ""}${idNum ?? ""}`;
+      const pathLine: string = lineText
+        ? `${pathText ?? ""}:${lineText}`
+        : (pathText ?? "");
+      const matched = idPrefix && idNum
+        ? lookupById(index, idPrefix, Number(idNum), inlineIndex.byId)
+        : undefined;
+      if (!matched) {
+        rowsDropped += 1;
+        // The dropped row's claimed anchor: if a canonical
+        // finding lives at this exact path:line and ends up
+        // unrepresented, the gap is the reconciler's drop,
+        // not a narrator fold (2026-09-16 review, F1).
+        droppedPathLines.add(pathLine);
+        if (droppedSamples.length < 5) {
+          droppedSamples.push({ id, pathLine });
+        }
+        continue;
+      }
+      const expectedTier = SEVERITY_TIER[matched.finding.severity];
+      if (
+        typeof matched.finding.path !== "string" ||
+        !Number.isInteger(matched.finding.line)
+      ) {
+        // Defensive: indexBySeverity already filtered these out,
+        // but a future caller might pass raw findings. Drop the
+        // row rather than emit `path:undefined`. The row DID
+        // resolve to a canonical finding, so the fold
+        // computation must attribute the gap to the reconciler.
+        rowsDropped += 1;
+        droppedPathLines.add(pathLine);
+        reconcilerDroppedIds.add(matched.finding.id);
+        continue;
+      }
+      // Prefer the inline's path:line over the expert's.
+      // The author sees the inline on the diff; the table
+      // must mirror that, otherwise postReview's placement
+      // check strips the cell (boop-210-5 incident).
+      // When no inline matches this row's position, fall
+      // back to the expert's pin (the canonical truth) but
+      // surface it in `rowsPatchedNoInline` so the run log
+      // makes the "table cell will be stripped" outcome
+      // visible.
+      const expectedPathLine =
+        matched.inlinePathLine ||
+        `${matched.finding.path}:${matched.finding.line}`;
+      const expectedId = matched.id;
+      const tierOk = (tierText ?? "").trim() === expectedTier;
+      const pathLineOk = pathLine === expectedPathLine;
+      const idOk = id === expectedId;
+      if (idOk && pathLineOk && tierOk) {
+        out.push(dataLine);
+        keptThisTable += 1;
+        keptRowList.push({ id: expectedId, path: matched.finding.path as string });
+        keptCanonicalIds.add(matched.finding.id);
+        continue;
+      }
+      rowsPatched += 1;
+      if (!matched.inlinePathLine) {
+        rowsPatchedNoInline += 1;
+        if (rowsPatchedNoInlineSamples.length < 5) {
+          rowsPatchedNoInlineSamples.push({
+            id: expectedId,
+            expected: expectedPathLine,
+          });
+        }
+      }
+      const newRow =
+        `| ${expectedId} | ${expectedTier} | ` +
+        `\`${expectedPathLine}\` | ${(summaryText ?? "").trim()} |`;
+      out.push(newRow);
+      keptThisTable += 1;
+      keptRowList.push({ id: expectedId, path: matched.finding.path as string });
+      keptCanonicalIds.add(matched.finding.id);
     }
-    out.push(line);
-    i += 1;
+    if (keptThisTable === 0 && firstEmptyTableInsertAt === null) {
+      firstEmptyTableInsertAt = tableInsertAt;
+      firstEmptyTableHadSeparator = span.separatorIndex != null;
+    }
+    cursor = span.rowEnd;
+  }
+  for (; cursor < lines.length; cursor += 1) {
+    out.push(lines[cursor] ?? "");
   }
 
   // Step 6: backfill from the inline comments when every walked

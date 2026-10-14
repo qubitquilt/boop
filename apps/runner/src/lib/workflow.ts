@@ -2573,8 +2573,10 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     // an empty array would silently drop that guard.
     const dropped = dropFindingsRows(
       state.review.summary || "",
-      anchoredReview.unanchored,
-      anchoredReview.review.inlineComments,
+      {
+        unanchored: anchoredReview.unanchored,
+        anchored: anchoredReview.review.inlineComments,
+      },
     );
     state.review = {
       ...state.review,
@@ -2714,9 +2716,12 @@ async function anchorReviewInlines(
 
 // foldUnanchoredIntoSummary appends the BOOP-438 unanchorable findings
 // to the summary so they are visible without ever being pinned to a
-// guessed line. The section is plain prose (no `path:line`), so
-// postReview's placement check leaves it intact; the bodies are capped
-// so a long comment cannot blow out the summary.
+// guessed line. Invariant `dropFindingsRows` relies on: every comment
+// passed here must land in the summary. The drop deletes a row only
+// because the caller folds that finding's body, so a body lost here is
+// a finding lost from the posted review. The section is plain prose
+// (no `path:line`), so postReview's placement check leaves it intact;
+// the bodies are capped so a long comment cannot blow out the summary.
 function foldUnanchoredIntoSummary(
   summary: string,
   unanchored: Review["inlineComments"],

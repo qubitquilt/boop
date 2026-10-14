@@ -4589,7 +4589,7 @@ function anchorBlock(rows: string[], inlines: string[]): string {
   );
 }
 
-function narrateReview(state: Record<string, unknown>): {
+function reviewAfterNarrate(state: Record<string, unknown>): {
   inlineComments: Array<{ path: string; line: number; findingId?: string }>;
   summary: string;
 } {
@@ -4627,7 +4627,7 @@ test("narrate keeps an id-less unanchorable comment's row and folds its body (BO
     { id: "B-1", expert: "stub-expert", severity: "blocking", title: "rename", body: "The rename hides a mutation the caller cannot see.", path: "src/foo.ts", line: 13 },
     { id: "F-1", expert: "stub-expert", severity: "follow-up", title: "lost", body: "The rename hides a mutation the caller cannot see.", path: "src/bar.ts", line: 5 },
   ]);
-  const review = narrateReview(state);
+  const review = reviewAfterNarrate(state);
   assert.match(review.summary, /\|\s*B1\s*\|/);
   // An id-less comment carries no ownership signal, so its row survives:
   // dropping by path can delete a finding whose own inline never
@@ -4664,7 +4664,7 @@ test("narrate refuses to drop a row an anchored inline claims by id (BOOP-438)",
   const state = await runNarrateFixture(diff, block, [
     { id: "B-1", expert: "stub-expert", severity: "blocking", title: "anchored", body: "The rename hides a mutation the caller cannot see.", path: "src/bar.ts", line: 5 },
   ]);
-  const review = narrateReview(state);
+  const review = reviewAfterNarrate(state);
   assert.match(review.summary, /\|\s*B1\s*\|/);
   assert.match(review.summary, /src\/bar\.ts:2/);
   assert.match(review.summary, /cannot anchor/);
@@ -4694,7 +4694,7 @@ test("narrate keeps an id-less unanchorable comment's row beside an anchored inl
   const state = await runNarrateFixture(diff, block, [
     { id: "B-1", expert: "stub-expert", severity: "blocking", title: "anchored", body: "The rename hides a mutation the caller cannot see.", path: "src/bar.ts", line: 5 },
   ]);
-  const review = narrateReview(state);
+  const review = reviewAfterNarrate(state);
   assert.match(review.summary, /\|\s*B1\s*\|/);
   assert.match(review.summary, /src\/bar\.ts:2/);
   assert.match(review.summary, /cannot anchor/);
