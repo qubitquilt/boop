@@ -389,12 +389,11 @@ function inlineCellSummary(body: string): string {
 // backfill (boop-210-5's rule in reverse: the table mirrors the
 // diff).
 //
-// Returns the canonical finding ids the synthesized rows
-// represent (plus their narrator id + path) alongside the rows:
-// a synthesized row IS a comment row for that finding, so the
-// fold computation must not record the finding as folded
-// (2026-09-16 review, F1). Unmapped inlines (I<n> fallbacks)
-// represent no canonical finding.
+// Returns the canonical findings (by object identity) the synthesized
+// rows represent, plus their narrator id + path, alongside the rows: a
+// synthesized row IS a comment row for that finding, so the fold
+// computation must not record the finding as folded (2026-09-16 review,
+// F1). Unmapped inlines (I<n> fallbacks) represent no canonical finding.
 function synthesizeRowsFromInlines(
   findings: Finding[],
   inlines: InlineProjection[],
@@ -621,12 +620,12 @@ export function dropFindingsRows(
 
 // ReconcileLedger: the mutable state the walk and the synthesis pass
 // accumulate and the fold computation reads. `keptRowList` /
-// `keptCanonicalIds` record what the posted table still represents;
+// `keptCanonicalFindings` record what the posted table still represents;
 // `droppedPathLines` / `reconcilerDroppedIds` attribute a gap to the
 // RECONCILER rather than to the narrator, so the ledger-vs-comment gap
 // names its cause (2026-09-16 review, F1).
 //
-// `keptCanonicalIds` holds Finding objects, not ids. A canonical id is
+// `keptCanonicalFindings` holds Finding objects, not ids. A canonical id is
 // minted by the expert model and nothing dedupes it, so two findings can
 // share one; keying by identity stops a duplicate from marking its twin
 // kept and dropping it from the fold record.
@@ -637,16 +636,16 @@ export function dropFindingsRows(
 // contract cannot be pinned through reconcileSummary.
 export type ReconcileLedger = {
   keptRowList: Array<{ id: string; path: string }>;
-  keptCanonicalIds: Set<Finding>;
+  keptCanonicalFindings: Set<Finding>;
   droppedPathLines: Set<string>;
   reconcilerDroppedIds: Set<string>;
 };
 
 // recordKept records a kept row and the canonical finding it represents,
 // so the fold computation does not count that finding as folded.
-function recordKept(ledger: ReconcileLedger, id: string, finding: Finding): void {
-  ledger.keptRowList.push({ id, path: finding.path as string });
-  ledger.keptCanonicalIds.add(finding);
+function recordKept(ledger: ReconcileLedger, narratorId: string, finding: Finding): void {
+  ledger.keptRowList.push({ id: narratorId, path: finding.path as string });
+  ledger.keptCanonicalFindings.add(finding);
 }
 
 // recordDropped records the reconciler's own drop of a row that resolved
@@ -667,29 +666,45 @@ type EmptyTableSlot = { insertAt: number; hadSeparator: boolean };
 // backfillFromInlines is step 6: when the walked table kept no row — every
 // row dropped — the inline comments become the posted Findings table. A
 // comment already carries the path:line it posts at, so the table mirrors
-// the diff. `keptRows` is seen-minus-dropped, so a copy-through
+// the diff. `keptRowCount` is seen-minus-dropped, so a copy-through
 // (unparseable) data line also suppresses the backfill even though the
 // ledger records no row for it. Inlines without a usable path:line are
 // skipped: the row must anchor to the diff to be worth anything.
 //
-// Returns the number of synthesized rows and records the canonical
-// findings they represent in the ledger — a synthesized row IS a comment
-// row for that finding, so the fold computation must not record it as
-// folded (2026-09-16 review, F1).
+// Returns the number of synthesized rows. The ledger is written only
+// after the rows are placed, so a kept row the comment does not actually
+// show can never enter it — a synthesized row IS a comment row for that
+// finding, and the fold computation must not record it as folded
+// (2026-09-16 review, F1).
 function backfillFromInlines(args: {
   findings: Finding[];
   inlineComments: InlineProjection[] | undefined;
-  keptRows: number;
+  keptRowCount: number;
   ledger: ReconcileLedger;
   out: string[];
   emptyTable: EmptyTableSlot | null;
 }): number {
-  const { findings, inlineComments, keptRows, ledger, out, emptyTable } = args;
-  if (keptRows !== 0 || !inlineComments || inlineComments.length === 0) return 0;
+  const { findings, inlineComments, keptRowCount, ledger, out, emptyTable } = args;
+  if (keptRowCount !== 0 || !inlineComments || inlineComments.length === 0) return 0;
   const synth = synthesizeRowsFromInlines(findings, inlineComments);
   if (synth.rows.length === 0) return 0;
-  for (const finding of synth.canonicalFindings) ledger.keptCanonicalIds.add(finding);
+  placeSynthesizedRows(out, synth.rows, emptyTable);
+  for (const finding of synth.canonicalFindings) ledger.keptCanonicalFindings.add(finding);
   ledger.keptRowList.push(...synth.keptRows);
+  return synth.rows.length;
+}
+
+// placeSynthesizedRows inserts the synthesized Findings rows into `out`:
+// at the slot of a walked table that kept no row, under an existing
+// `## Findings` heading, or as a fresh section. The caller records the
+// ledger only after this returns, so placement and bookkeeping stay 1:1
+// and a future placement change cannot leave the ledger ahead of the
+// comment.
+function placeSynthesizedRows(
+  out: string[],
+  rows: string[],
+  emptyTable: EmptyTableSlot | null,
+): void {
   if (emptyTable != null) {
     out.splice(
       emptyTable.insertAt,
@@ -698,9 +713,9 @@ function backfillFromInlines(args: {
       // data rows floating under a bare header — invalid GFM. Insert the
       // canonical separator with them.
       ...(emptyTable.hadSeparator ? [] : [SYNTH_TABLE_SEPARATOR]),
-      ...synth.rows,
+      ...rows,
     );
-    return synth.rows.length;
+    return;
   }
   const headingAt = out.findIndex((l) => /^##\s+Findings\s*$/.test(l.trim()));
   if (headingAt >= 0) {
@@ -715,9 +730,9 @@ function backfillFromInlines(args: {
       ...(needBlank ? [""] : []),
       SYNTH_TABLE_HEADER,
       SYNTH_TABLE_SEPARATOR,
-      ...synth.rows,
+      ...rows,
     );
-    return synth.rows.length;
+    return;
   }
   out.push(
     "",
@@ -725,9 +740,8 @@ function backfillFromInlines(args: {
     "",
     SYNTH_TABLE_HEADER,
     SYNTH_TABLE_SEPARATOR,
-    ...synth.rows,
+    ...rows,
   );
-  return synth.rows.length;
 }
 
 // computeCanonicalFolded derives the dedupe record: the canonical
@@ -746,15 +760,18 @@ function backfillFromInlines(args: {
 //                          unresolvable id) and the walk dropped it.
 //
 // Exported as the seam a direct ledger test uses; see ReconcileLedger.
+// It takes the findings and indexes them itself so a caller outside the
+// module does not need the module-private Severity buckets.
 export function computeCanonicalFolded(
-  index: Record<Severity, Finding[]>,
+  findings: Finding[],
   ledger: ReconcileLedger,
 ): DedupeRecordEntry[] {
+  const index = indexBySeverity(findings);
   const canonicalFolded: DedupeRecordEntry[] = [];
   const tierOrder: Severity[] = ["blocking", "follow-up", "optional", "info"];
   for (const tier of tierOrder) {
     for (const f of index[tier] || []) {
-      if (!f || ledger.keptCanonicalIds.has(f)) continue;
+      if (!f || ledger.keptCanonicalFindings.has(f)) continue;
       const siblingIds = new Set(
         ledger.keptRowList.filter((r) => r.path === f.path).map((r) => r.id),
       );
@@ -827,7 +844,7 @@ export function reconcileSummary(
   // dedupe record.
   const ledger: ReconcileLedger = {
     keptRowList: [],
-    keptCanonicalIds: new Set<Finding>(),
+    keptCanonicalFindings: new Set<Finding>(),
     droppedPathLines: new Set<string>(),
     reconcilerDroppedIds: new Set<string>(),
   };
@@ -944,18 +961,18 @@ export function reconcileSummary(
 
   // Step 6: backfill from the inline comments when the walked table kept
   // no row — see backfillFromInlines.
-  const keptRows = rowsSeen - rowsDropped;
+  const keptRowCount = rowsSeen - rowsDropped;
   const rowsSynthesized = backfillFromInlines({
     findings,
     inlineComments,
-    keptRows,
+    keptRowCount,
     ledger,
     out,
     emptyTable: firstEmptyTable,
   });
 
   // Canonical findings the summary folded away — see computeCanonicalFolded.
-  const canonicalFolded = computeCanonicalFolded(index, ledger);
+  const canonicalFolded = computeCanonicalFolded(findings, ledger);
 
   return {
     summary: out.join("\n"),
