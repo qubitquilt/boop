@@ -88,7 +88,7 @@ import {
   gitEnvNoLfs,
 } from "./repo-cache.ts";
 import { collectPreflight, formatPreflight } from "./status.ts";
-import { renderPreviewTable } from "../src/lib/selection.ts";
+import { previewExitCode, renderPreviewTable } from "../src/lib/selection.ts";
 import { runSelection } from "../src/lib/selection_collect.ts";
 import { reviewRangeCandidates } from "../src/lib/security.ts";
 import {
@@ -491,14 +491,14 @@ async function main() {
       errlog: (stage, msg, extra) =>
         console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
     });
-    if (!result.resolved) {
+    if (!result.rangeResolved) {
       console.error(
         `[review] git refused every candidate range (${ranges.join(", ")}); the clone may be missing both sides of the diff.`,
       );
-      process.exit(1);
+      process.exit(previewExitCode(result.rangeResolved));
     }
     console.log(renderPreviewTable(result));
-    process.exit(0);
+    process.exit(previewExitCode(result.rangeResolved));
   }
 
   // Copy the skill mount into place.

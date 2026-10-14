@@ -622,7 +622,7 @@ export type State = {
   // the summary stage renders it as the coverage note so a full-diff
   // run can never read as a full-coverage one. Empty when selection
   // ran, and when the diff was legitimately empty.
-  selectionDegraded?: string;
+  selectionDegradedReason?: string;
 
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher

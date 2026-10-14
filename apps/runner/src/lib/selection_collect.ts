@@ -8,7 +8,7 @@
 // so the dry run and the real run cannot drift.
 //
 // Failure contract: the collector never throws. When git rejects every
-// candidate range it returns `resolved: false`, and the callers treat
+// candidate range it returns `rangeResolved: false`, and the callers treat
 // that as a degraded run — the select stage records the degradation so
 // the posted review can say so, and the preview exits with an error
 // instead of printing an empty table.
@@ -62,7 +62,7 @@ export type CollectedDiff = {
    * "empty diff" outcome. False means every candidate failed, which the
    * callers must treat as a degraded run, never as "nothing changed".
    */
-  resolved: boolean;
+  rangeResolved: boolean;
 };
 
 /**
@@ -93,11 +93,11 @@ export async function collectSelectionInputs(
         { cwd: repoDir, timeout: 30_000, maxBuffer: SELECTION_OUTPUT_CAP },
       );
       if (typeof nameStatus?.exitCode === "number" && nameStatus.exitCode !== 0) continue;
-      const stats = parseNumstat(String(numstat?.stdout ?? ""));
-      const statuses = parseNameStatus(String(nameStatus?.stdout ?? ""));
+      const numstatByPath = parseNumstat(String(numstat?.stdout ?? ""));
+      const statusByPath = parseNameStatus(String(nameStatus?.stdout ?? ""));
       const inputs: SelectionInput[] = [];
-      for (const [p, status] of statuses) {
-        const s = stats.get(p);
+      for (const [p, status] of statusByPath) {
+        const s = numstatByPath.get(p);
         inputs.push({
           path: p,
           added: s?.added ?? 0,
@@ -115,8 +115,8 @@ export async function collectSelectionInputs(
       // operator. (git reports every ordinary change in both outputs;
       // this branch exists for the shapes it does not.)
       const unmeasured: string[] = [];
-      for (const p of statuses.keys()) {
-        if (!stats.has(p)) unmeasured.push(p);
+      for (const p of statusByPath.keys()) {
+        if (!numstatByPath.has(p)) unmeasured.push(p);
       }
       if (unmeasured.length > 0) {
         errlog?.("select", "changed file has no numstat entry; size unknown", {
@@ -126,23 +126,23 @@ export async function collectSelectionInputs(
       }
       // A path in numstat but not name-status is also unusual; include
       // it so the review never silently loses a changed file.
-      for (const [p, s] of stats) {
-        if (!statuses.has(p)) {
+      for (const [p, s] of numstatByPath) {
+        if (!statusByPath.has(p)) {
           inputs.push({ path: p, added: s.added, deleted: s.deleted, binary: s.binary, status: "M" });
         }
       }
-      return { range, inputs, resolved: true };
+      return { range, inputs, rangeResolved: true };
     } catch {
       continue;
     }
   }
-  return { range: candidates[candidates.length - 1] ?? "", inputs: [], resolved: false };
+  return { range: "", inputs: [], rangeResolved: false };
 }
 
 /**
  * runSelection is the one-shot convenience the stage and `--preview`
  * both call, so the two cannot drift. It never throws: a collector
- * failure yields `resolved: false` with no decisions, which the callers
+ * failure yields `rangeResolved: false` with no decisions, which the callers
  * read as "no selection this run; the whole diff was in scope".
  */
 export async function runSelection(opts: {
@@ -154,7 +154,7 @@ export async function runSelection(opts: {
   errlog?: LogFn;
 }): Promise<SelectionResult> {
   const rules = await loadReviewRules(opts.fs, opts.repoDir, opts.env, opts.errlog);
-  const { range, inputs, resolved } = await collectSelectionInputs(
+  const { range, inputs, rangeResolved } = await collectSelectionInputs(
     opts.execFile,
     opts.repoDir,
     opts.ranges,
@@ -164,7 +164,7 @@ export async function runSelection(opts: {
   return {
     range,
     decisions,
-    resolved,
+    rangeResolved,
     reviewedPaths: decisions.filter((d) => d.willReview).map((d) => d.path),
     excludedDecisions: decisions.filter((d) => !d.willReview),
   };

@@ -170,12 +170,12 @@ test("select sub-stage records decisions and renders the scope block (BOOP-297)"
     state.selection.excludedDecisions.map((d: { path: string }) => d.path),
     ["logo.png"],
   );
-  assert.equal(state.selectionDegraded, undefined);
+  assert.equal(state.selectionDegradedReason, undefined);
   assert.match(ctx.reviewScopeBlock, /## Review scope/);
   assert.match(ctx.reviewScopeBlock, /- src\/app\.ts/);
 });
 
-test("select sub-stage is fail-soft when the collector finds nothing (BOOP-297)", async () => {
+test("select sub-stage is fail-soft when git refuses every candidate range (BOOP-297)", async () => {
   const deps = recordingDeps({
     execFile: async () => ({ stdout: "", stderr: "boom", exitCode: 128 }),
   });
@@ -187,7 +187,40 @@ test("select sub-stage is fail-soft when the collector finds nothing (BOOP-297)"
   assert.equal(ctx.reviewScopeBlock, undefined);
   // PR review F3: a degraded run must be visible. The reason lands on
   // state so the summary stage can append the degraded coverage note.
-  assert.match(state.selectionDegraded, /git could not diff any candidate range/);
+  assert.match(state.selectionDegradedReason, /git could not diff any candidate range/);
+});
+
+test("select sub-stage derives the re-review range from previousHeadSha (BOOP-297, PR review 2 F4)", async () => {
+  // Pins the shared derivation at a non-first-review coordinate: a
+  // consumer that reverted to its own `base...head` logic would not hit
+  // this mock and would degrade instead of selecting.
+  const head = fakeCtx.prHeadSha;
+  const prev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const numstat = `git -c core.quotePath=false diff --no-renames --numstat ${prev}...${head}`;
+  const nameStatus = `git -c core.quotePath=false diff --no-renames --name-status ${prev}...${head}`;
+  const execFile = async (cmd: string, args: string[]) => {
+    const key = `${cmd} ${args.join(" ")}`;
+    if (key === numstat) return { stdout: "1\t0\tsrc/app.ts\n", stderr: "", exitCode: 0 };
+    if (key === nameStatus) return { stdout: "M\tsrc/app.ts\n", stderr: "", exitCode: 0 };
+    return { stdout: "", stderr: "not mocked", exitCode: 128 };
+  };
+  const deps = recordingDeps({
+    execFile,
+    fs: {
+      readFile: async () => {
+        const e = new Error("ENOENT") as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      },
+    },
+  });
+  const ctx: any = { ...fakeCtx, reviewNumber: 2, previousHeadSha: prev };
+  const state: any = { passed: [], sub: {} };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.deepEqual(state.selection.reviewedPaths, ["src/app.ts"]);
+  assert.equal(state.selection.range, `${prev}...${head}`);
+  assert.equal(state.selectionDegradedReason, undefined);
 });
 
 test("select sub-stage treats a healthy empty diff as a skip, not a degradation", async () => {
@@ -215,7 +248,7 @@ test("select sub-stage treats a healthy empty diff as a skip, not a degradation"
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
   await stage.run(ctx, deps as never, {} as never, state);
   assert.equal(state.selection, undefined);
-  assert.equal(state.selectionDegraded, undefined);
+  assert.equal(state.selectionDegradedReason, undefined);
   assert.equal(ctx.reviewScopeBlock, undefined);
 });
 
@@ -230,7 +263,7 @@ test("summary stage appends the deterministic coverage footer (BOOP-297)", async
     review: fakeReview(),
     selection: {
       range: "main...x",
-      resolved: true,
+      rangeResolved: true,
       decisions: [
         { path: "src/app.ts", willReview: true, reason: "review" },
         { path: "logo.png", willReview: false, reason: "binary" },
@@ -255,7 +288,7 @@ test("summary stage appends the degraded note when selection did not run (BOOP-2
     sub: {},
     octokit: octo,
     review: fakeReview(),
-    selectionDegraded: "git could not diff any candidate range (main...x)",
+    selectionDegradedReason: "git could not diff any candidate range (main...x)",
   };
   const stage = STAGES.find((s) => s.id === "summary")!;
   await stage.run(ctx, deps as never, {} as never, state);
@@ -279,7 +312,7 @@ test("summary stage never appends two coverage footers (BOOP-297)", async () => 
     },
     selection: {
       range: "main...x",
-      resolved: true,
+      rangeResolved: true,
       decisions: [
         { path: "src/app.ts", willReview: true, reason: "review" },
         { path: "logo.png", willReview: false, reason: "binary" },
@@ -294,6 +327,61 @@ test("summary stage never appends two coverage footers (BOOP-297)", async () => 
   const marks = body.split("**Coverage:**").length - 1;
   assert.equal(marks, 1, "the footer must not stack");
   assert.equal((deps.calls.log as Array<{ msg: string }>).some((l) => l.msg.includes("already present")), true);
+});
+
+test("summary stage appends the real footer even when narrator prose says 'Coverage:' (BOOP-297, PR review 2 F1)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      // Bare marker in prose, NOT the rendered blockquote line. The old
+      // substring guard let this suppress the real footer.
+      summary: "## TL;DR\nI checked **Coverage:** only for the changed lines.",
+    },
+    selection: {
+      range: "main...x",
+      rangeResolved: true,
+      decisions: [
+        { path: "src/app.ts", willReview: true, reason: "review" },
+        { path: "logo.png", willReview: false, reason: "binary" },
+      ],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [{ path: "logo.png", willReview: false, reason: "binary" }],
+    },
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /> \*\*Coverage:\*\* 1 of 2 changed files reviewed/);
+});
+
+test("summary stage skips the degraded note when one is already present (BOOP-297, PR review 2 F5)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: "## TL;DR\nLooks good.\n\n> **Coverage:** the deterministic file selector did not run (already stated).",
+    },
+    selectionDegradedReason: "git could not diff any candidate range (main...x)",
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.equal(body.split("**Coverage:**").length - 1, 1, "the degraded note must not stack");
+  assert.equal(
+    (deps.calls.log as Array<{ msg: string }>).some((l) => l.msg.includes("already present")),
+    true,
+  );
 });
 
 // --- BOOP-108: code-graph sub-stage --------------------------------------

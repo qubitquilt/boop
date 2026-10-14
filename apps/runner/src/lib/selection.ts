@@ -85,7 +85,8 @@ export type SelectionOptions = {
 };
 
 export type SelectionResult = {
-  /** The git range the decisions were computed over. */
+  /** The git range the decisions were computed over. "" when no
+   *  candidate range was accepted. */
   range: string;
   decisions: FileDecision[];
   /**
@@ -94,7 +95,7 @@ export type SelectionResult = {
    * selection happened, the whole diff was in scope, and the summary
    * says so instead of staying silent.
    */
-  resolved: boolean;
+  rangeResolved: boolean;
   /** Paths the review covers. Deliberately distinct from
    *  `excludedDecisions`: this is the flat list the prompt block
    *  renders, that one carries the per-file reason. */
@@ -297,7 +298,7 @@ const REASON_LABEL: Record<SelectionReason, string> = {
   too_large: "diff too large",
 };
 
-export function reasonLabel(reason: SelectionReason): string {
+function reasonLabel(reason: SelectionReason): string {
   return REASON_LABEL[reason] ?? reason;
 }
 
@@ -306,6 +307,18 @@ export function reasonLabel(reason: SelectionReason): string {
  * re-run (or a double append) cannot stack two coverage footers.
  */
 export const SELECTION_FOOTER_MARKER = "**Coverage:**";
+
+/**
+ * hasSelectionFooter reports whether a summary already carries a
+ * coverage footer or degraded note. The match is anchored to the
+ * rendered blockquote line (`> **Coverage:** …`), never the bare
+ * marker, so narrator prose that happens to contain "**Coverage:**"
+ * cannot suppress the real footer — and a degraded note is never
+ * swallowed either (PR review 2, F1).
+ */
+export function hasSelectionFooter(summary: string): boolean {
+  return /^\s*>\s*\*\*Coverage:\*\*/m.test(summary);
+}
 
 const FOOTER_MAX_FILES = 25;
 
@@ -403,6 +416,16 @@ export function renderSelectionBlock(result: SelectionResult): string {
     "If a finding genuinely requires an excluded file as context, read it, but keep the finding anchored to an in-scope file.",
   );
   return lines.join("\n");
+}
+
+/**
+ * previewExitCode is the `--preview` exit contract: 0 for a healthy
+ * range (including an empty diff), 1 only when git refused every
+ * candidate range. Extracted so the decision is testable without
+ * loading the script, which runs `main()` on import (PR review 2, F5).
+ */
+export function previewExitCode(rangeResolved: boolean): number {
+  return rangeResolved ? 0 : 1;
 }
 
 /**

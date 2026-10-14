@@ -1,4 +1,4 @@
-// Input validators and secret readers.
+// Input validators, secret readers, and diff-range derivation.
 //
 // All inputs that flow into `git` argv or a subprocess env must pass
 // through `assertSafeRef` / `assertSafeSha` first. CVE-2017-1000117
@@ -10,6 +10,11 @@
 // returns the trimmed contents. Errors are wrapped with a stable label
 // so log triage can distinguish "mount missing" from "permission
 // denied" from "empty file".
+//
+// `reviewRange` and `reviewRangeCandidates` derive the diff range every
+// consumer walks (BOOP-297 added the multi-range form). Keeping them
+// here, beside the ref asserts they call, is deliberate: this is the
+// single gate that keeps PR-controlled refs out of `git diff` argv.
 
 import type { Ctx, FsLike } from "../types.ts";
 

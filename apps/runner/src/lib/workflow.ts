@@ -115,6 +115,7 @@ import {
 import { walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
   SELECTION_FOOTER_MARKER,
+  hasSelectionFooter,
   renderSelectionBlock,
   renderSelectionDegradedNote,
   renderSelectionFooter,
@@ -1163,34 +1164,28 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   // available on every path, including the placeholder summary.
   // A degraded selection run (collector failed, no derivable range)
   // gets the degraded note instead, so a full-diff run can never
-  // masquerade as a full-coverage one (PR review F3).
+  // masquerade as a full-coverage one (PR review F3). The dedupe match
+  // is anchored to the rendered blockquote line (hasSelectionFooter), so
+  // narrator prose containing the bare marker cannot suppress the real
+  // footer (PR review 2, F1).
   if (state.review.summary) {
-    if (state.selection) {
-      const footer = renderSelectionFooter(state.selection);
-      if (footer) {
-        if (state.review.summary.includes(SELECTION_FOOTER_MARKER)) {
-          deps.log("summary", "coverage footer already present; append skipped", {
-            marker: SELECTION_FOOTER_MARKER,
-          });
-        } else {
-          state.review = {
-            ...state.review,
-            summary: `${state.review.summary}\n\n${footer}`,
-          };
-        }
-      }
-    } else if (state.selectionDegraded) {
-      const note = renderSelectionDegradedNote(state.selectionDegraded);
-      if (state.review.summary.includes(SELECTION_FOOTER_MARKER)) {
+    const appendCoverage = (block: string): void => {
+      if (hasSelectionFooter(state.review!.summary)) {
         deps.log("summary", "coverage footer already present; append skipped", {
           marker: SELECTION_FOOTER_MARKER,
         });
-      } else {
-        state.review = {
-          ...state.review,
-          summary: `${state.review.summary}\n\n${note}`,
-        };
+        return;
       }
+      state.review = {
+        ...state.review!,
+        summary: `${state.review!.summary}\n\n${block}`,
+      };
+    };
+    if (state.selection) {
+      const footer = renderSelectionFooter(state.selection);
+      if (footer) appendCoverage(footer);
+    } else if (state.selectionDegradedReason) {
+      appendCoverage(renderSelectionDegradedNote(state.selectionDegradedReason));
     }
   }
   // Compute the inline keys here so postReview can enforce
@@ -1336,7 +1331,7 @@ async function selectSubStage(
 ): Promise<void> {
   const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
   if (!repoDir) {
-    state.selectionDegraded = "no repo directory was available to diff";
+    state.selectionDegradedReason = "no repo directory was available to diff";
     return;
   }
   // BOOP-297 (PR review F2): one shared derivation. The select stage,
@@ -1345,7 +1340,7 @@ async function selectSubStage(
   // run about what was in scope.
   const ranges = reviewRangeCandidates(ctx);
   if (ranges.length === 0) {
-    state.selectionDegraded = "no diff range was derivable from the PR coordinates";
+    state.selectionDegradedReason = "no diff range was derivable from the PR coordinates";
     return;
   }
   try {
@@ -1359,11 +1354,11 @@ async function selectSubStage(
     });
     // An empty diff is a healthy outcome. A range git refused is not:
     // the run degrades to full coverage and the summary says so.
-    if (!result.resolved) {
+    if (!result.rangeResolved) {
       deps.errlog("select", "git refused every candidate range; selection degraded", {
         ranges,
       });
-      state.selectionDegraded = `git could not diff any candidate range (${ranges.join(", ")})`;
+      state.selectionDegradedReason = `git could not diff any candidate range (${ranges.join(", ")})`;
       return;
     }
     if (result.decisions.length === 0) {
@@ -1393,7 +1388,7 @@ async function selectSubStage(
     deps.errlog("select", "selection skipped (fail-soft)", {
       err: String(err instanceof Error ? err.message : err),
     });
-    state.selectionDegraded = `selection failed: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`;
+    state.selectionDegradedReason = `selection failed: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`;
   }
 }
 

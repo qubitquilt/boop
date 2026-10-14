@@ -18,6 +18,8 @@ import {
   expandBraces,
   globToRegExp,
   matchGlobs,
+  hasSelectionFooter,
+  previewExitCode,
   renderPreviewTable,
   renderSelectionBlock,
   renderSelectionDegradedNote,
@@ -201,9 +203,9 @@ test("collectSelectionInputs parses numstat + name-status and marks binary", asy
     [NUMSTAT_KEY]: "3\t1\tsrc/app.ts\n-\t-\tassets/logo.png\n0\t4\tsrc/old.ts\n",
     [NAMESTATUS_KEY]: "M\tsrc/app.ts\nM\tassets/logo.png\nD\tsrc/old.ts\n",
   });
-  const { range, inputs, resolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
+  const { range, inputs, rangeResolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
   assert.equal(range, "base...head");
-  assert.equal(resolved, true);
+  assert.equal(rangeResolved, true);
   const byPath = Object.fromEntries(inputs.map((i) => [i.path, i]));
   assert.deepEqual(byPath["src/app.ts"], {
     path: "src/app.ts", added: 3, deleted: 1, binary: false, status: "M",
@@ -220,23 +222,23 @@ test("collectSelectionInputs falls back to the next candidate range", async () =
     "git -c core.quotePath=false diff --no-renames --name-status base..head":
       "A\tsrc/a.ts\n",
   });
-  const { range, inputs, resolved } = await collectSelectionInputs(execFile, "/repo", [
+  const { range, inputs, rangeResolved } = await collectSelectionInputs(execFile, "/repo", [
     "base...head",
     "base..head",
   ]);
   assert.equal(range, "base..head");
-  assert.equal(resolved, true);
+  assert.equal(rangeResolved, true);
   assert.equal(inputs.length, 1);
 });
 
 test("collectSelectionInputs reports unresolved when every range fails", async () => {
   const execFile = execScript({});
-  const { inputs, resolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
+  const { inputs, rangeResolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
   assert.deepEqual(inputs, []);
   // PR review O3: "unresolved" is distinct from "empty diff". The stage
   // reads it as a degraded run; the preview exits 1 on it and 0 on an
   // empty diff.
-  assert.equal(resolved, false);
+  assert.equal(rangeResolved, false);
 });
 
 test("a changed file with no numstat entry is logged and stays in scope", async () => {
@@ -322,7 +324,7 @@ test("runSelection end-to-end classifies and separates reviewed from excluded", 
     ranges: "base...head",
     env: {},
   });
-  assert.equal(result.resolved, true);
+  assert.equal(result.rangeResolved, true);
   assert.deepEqual(result.reviewedPaths, ["src/app.ts"]);
   assert.deepEqual(
     result.excludedDecisions.map((d) => d.path).sort(),
@@ -338,7 +340,7 @@ test("runSelection reports unresolved when git refuses every range", async () =>
     ranges: "base...head",
     env: {},
   });
-  assert.equal(result.resolved, false);
+  assert.equal(result.rangeResolved, false);
   assert.deepEqual(result.decisions, []);
   assert.deepEqual(result.reviewedPaths, []);
 });
@@ -377,6 +379,20 @@ test("renderSelectionDegradedNote explains the degraded run", () => {
   assert.equal(renderSelectionDegradedNote("x").includes(SELECTION_FOOTER_MARKER), true);
 });
 
+test("hasSelectionFooter matches only the rendered blockquote line (PR review 2 F1)", () => {
+  assert.equal(hasSelectionFooter("> **Coverage:** 1 of 2 changed files reviewed."), true);
+  assert.equal(hasSelectionFooter("  > **Coverage:** indented blockquote"), true);
+  // Bare marker in narrator prose must NOT suppress the real footer.
+  assert.equal(hasSelectionFooter("I checked **Coverage:** only."), false);
+  assert.equal(hasSelectionFooter("**Coverage:** at line start, no blockquote"), false);
+  assert.equal(hasSelectionFooter(""), false);
+});
+
+test("previewExitCode: 0 for a healthy or empty range, 1 for unresolved (PR review 2 F5)", () => {
+  assert.equal(previewExitCode(true), 0);
+  assert.equal(previewExitCode(false), 1);
+});
+
 test("renderPreviewTable marks each file and summarises the count", async () => {
   const result = await runSelection({
     execFile: execScript({
@@ -399,7 +415,7 @@ test("renderPreviewTable renders a healthy empty range without erroring", async 
     }),
     fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
   });
-  assert.equal(result.resolved, true);
+  assert.equal(result.rangeResolved, true);
   assert.equal(renderPreviewTable(result), "(no changed files in range)");
 });
 
@@ -423,7 +439,7 @@ test("renderSelectionBlock tells the model when everything was excluded", () => 
   const result = {
     range: "r",
     decisions,
-    resolved: true,
+    rangeResolved: true,
     reviewedPaths: [],
     excludedDecisions: decisions,
   };

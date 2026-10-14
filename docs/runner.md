@@ -151,14 +151,14 @@ Three pieces shape the multi-expert dispatch:
 The `select` sub-stage decides, per changed file, whether the review
 covers it — before any LLM call. The surface is three modules:
 `lib/selection.ts` holds the pure `selectFiles(inputs, options)`
-function plus the renderers (prompt scope block, coverage footer,
-preview table); `lib/selection_rules.ts` holds the built-in gate lists
-and the `.boop/review.yaml` loader; `lib/selection_collect.ts` holds
-the git collector and the shared `runSelection` entry point. The stage
-and the local `bun run review --preview` dry run both call
-`runSelection` and both derive their range from
-`reviewRangeCandidates` (`lib/security.ts`, next to `reviewRange`), so
-the preview and the review cannot drift.
+function, the glob matcher it matches with, and the renderers (prompt
+scope block, coverage footer, preview table); `lib/selection_rules.ts`
+holds the built-in gate lists and the `.boop/review.yaml` loader;
+`lib/selection_collect.ts` holds the git collector and the shared
+`runSelection` entry point. The stage and the local
+`bun run review --preview` dry run both call `runSelection` and both
+derive their range from `reviewRangeCandidates` (`lib/security.ts`,
+next to `reviewRange`), so the preview and the review cannot drift.
 
 The reasons are ordered, first match wins:
 
@@ -226,7 +226,7 @@ apps/runner/
 │       ├── autofix.ts              # BOOP-160 the fixer agent loop (select → caches → edit/verify → bounds)
 │       ├── lfs.ts                  # BOOP-7 diff-scoped LFS pull (guarded path allowlist)
 │       ├── setup.ts                # BOOP-8 .boop/setup.yaml manifest load + run, <available-tests> renderer
-│       ├── selection.ts            # BOOP-297 pure file selector + renderers (scope block, coverage footer, preview table)
+│       ├── selection.ts            # BOOP-297 pure file selector + glob matcher + renderers (scope block, coverage footer, preview table)
 │       ├── selection_rules.ts      # BOOP-297 built-in gate lists (defaults, secrets, extensions) + .boop/review.yaml loader
 │       ├── selection_collect.ts    # BOOP-297 git collector + runSelection (the entry point the stage and --preview share)
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
