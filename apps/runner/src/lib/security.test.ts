@@ -137,6 +137,21 @@ test("reviewRange returns undefined without baseRef or prHeadSha", () => {
   assert.equal(reviewRange(null), undefined);
 });
 
+test("reviewRange and reviewRangeCandidates share diffRange precedence (PR review 3)", () => {
+  // The prompt builder calls reviewRange, the selection scope calls
+  // reviewRangeCandidates. A caller-pinned diffRange must win in both,
+  // or the prompt would quote a different range than selection scoped.
+  const ctx = {
+    reviewNumber: 2,
+    previousHeadSha: VALID_PREV,
+    prBaseRef: "main",
+    prHeadSha: VALID_HEAD,
+    diffRange: "pinned..range",
+  };
+  assert.equal(reviewRange(ctx), "pinned..range");
+  assert.equal(reviewRangeCandidates(ctx)[0], "pinned..range");
+});
+
 test("reviewRange rejects unsafe refs before they reach git argv", () => {
   assert.throws(
     () => reviewRange({ reviewNumber: 1, prBaseRef: "--upload-pack=evil", prHeadSha: VALID_HEAD }),

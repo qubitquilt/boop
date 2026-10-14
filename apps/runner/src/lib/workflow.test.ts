@@ -384,6 +384,31 @@ test("summary stage skips the degraded note when one is already present (BOOP-29
   );
 });
 
+test("summary stage appends the degraded note past bare-marker narrator prose (BOOP-297, PR review 3 F1)", async () => {
+  // Revert-failing for the degraded arm: the old substring guard would
+  // see the bare marker in prose and suppress the note. The anchored
+  // guard must append it, so the marker count rises from one (prose) to
+  // two (prose + the rendered blockquote note).
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: "## TL;DR\nI checked **Coverage:** only for the changed lines.",
+    },
+    selectionDegradedReason: "git could not diff any candidate range (main...x)",
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.equal(body.split("**Coverage:**").length - 1, 2);
+  assert.match(body, /> \*\*Coverage:\*\* the deterministic file selector did not run/);
+});
+
 // --- BOOP-108: code-graph sub-stage --------------------------------------
 //
 // The stage is optional by construction, which makes its

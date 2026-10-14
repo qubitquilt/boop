@@ -1,12 +1,18 @@
 // BOOP-297: the deterministic file-selection decision.
 //
-// This module is the pure half of the selection surface: `selectFiles`
-// is a pure function of (inputs, options) -> decisions, and the
-// renderers turn a decision list into the prompt block, the coverage
-// footer, and the preview table. The built-in gate lists and the
-// `.boop/review.yaml` loader live in `selection_rules.ts`; the git
-// collector and the shared `runSelection` entry point live in
-// `selection_collect.ts`.
+// This module is the pure half of the selection surface. It holds four
+// things, in order:
+//   - the glob matcher (expandBraces / globToRegExp / matchGlobs),
+//   - `selectFiles`, the pure function of (inputs, options) ->
+//     decisions,
+//   - the renderers: the prompt scope block, the coverage footer, and
+//     the preview table,
+//   - the summary helpers: `hasSelectionFooter` (the append dedupe) and
+//     `previewExitCode` (the dry run's exit contract).
+//
+// The built-in gate lists and the `.boop/review.yaml` loader live in
+// `selection_rules.ts`; the git collector and the shared `runSelection`
+// entry point live in `selection_collect.ts`.
 //
 // The selector runs before any LLM call, so the model never spends
 // tokens on a vendored bundle, a lockfile, a binary, or a secret path.
@@ -303,8 +309,9 @@ function reasonLabel(reason: SelectionReason): string {
 }
 
 /**
- * The footer's headline. The summary stage dedupes on this marker, so a
- * re-run (or a double append) cannot stack two coverage footers.
+ * The coverage footer's headline. Rendered as a blockquote line
+ * (`> **Coverage:** …`); the summary stage dedupes on that rendered
+ * line via `hasSelectionFooter`, NOT on this bare marker — see F1.
  */
 export const SELECTION_FOOTER_MARKER = "**Coverage:**";
 

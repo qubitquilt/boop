@@ -97,12 +97,12 @@ export async function collectSelectionInputs(
       const statusByPath = parseNameStatus(String(nameStatus?.stdout ?? ""));
       const inputs: SelectionInput[] = [];
       for (const [p, status] of statusByPath) {
-        const s = numstatByPath.get(p);
+        const numstat = numstatByPath.get(p);
         inputs.push({
           path: p,
-          added: s?.added ?? 0,
-          deleted: s?.deleted ?? 0,
-          binary: s?.binary ?? false,
+          added: numstat?.added ?? 0,
+          deleted: numstat?.deleted ?? 0,
+          binary: numstat?.binary ?? false,
           status,
         });
       }
@@ -126,9 +126,15 @@ export async function collectSelectionInputs(
       }
       // A path in numstat but not name-status is also unusual; include
       // it so the review never silently loses a changed file.
-      for (const [p, s] of numstatByPath) {
+      for (const [p, numstat] of numstatByPath) {
         if (!statusByPath.has(p)) {
-          inputs.push({ path: p, added: s.added, deleted: s.deleted, binary: s.binary, status: "M" });
+          inputs.push({
+            path: p,
+            added: numstat.added,
+            deleted: numstat.deleted,
+            binary: numstat.binary,
+            status: "M",
+          });
         }
       }
       return { range, inputs, rangeResolved: true };

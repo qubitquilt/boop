@@ -78,8 +78,18 @@ export function assertSafeSha(name: string, value: unknown): string {
 // `prBaseRef...prHeadSha`. Every component passes through the public
 // asserts — this is the single gate that keeps PR-controlled refs out
 // of `git diff` argv, shared by the prompt text and the git_diff tool.
+//
+// A caller-supplied `ctx.diffRange` leads, matching reviewRangeCandidates
+// (PR review 3): the prompt builder and the decisions fingerprint call
+// this function, and they must quote the same range the selection scope
+// and the preview derive. Without the shared precedence a differing
+// diffRange would have the prompt name one range while selection scoped
+// another.
 export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | undefined {
-  const { reviewNumber, previousHeadSha, prBaseRef, prHeadSha } = ctx ?? {};
+  const { diffRange, reviewNumber, previousHeadSha, prBaseRef, prHeadSha } = ctx ?? {};
+  if (typeof diffRange === "string" && diffRange) {
+    return diffRange;
+  }
   if (!prBaseRef || !prHeadSha) {
     return undefined;
   }
@@ -100,8 +110,8 @@ export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | unde
 // shape, and `bun run review --preview` all derive their range here, so
 // a dry run cannot disagree with the real run about what was in scope.
 //
-// A caller-supplied `ctx.diffRange` leads when set — it is the one
-// place a caller may pin the range explicitly.
+// A caller-supplied `ctx.diffRange` leads when set (the shared
+// precedence with reviewRange, PR review 3).
 export function reviewRangeCandidates(
   ctx: Partial<Ctx> | undefined | null,
 ): string[] {

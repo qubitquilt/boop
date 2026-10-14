@@ -233,12 +233,15 @@ test("collectSelectionInputs falls back to the next candidate range", async () =
 
 test("collectSelectionInputs reports unresolved when every range fails", async () => {
   const execFile = execScript({});
-  const { inputs, rangeResolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
+  const { range, inputs, rangeResolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
   assert.deepEqual(inputs, []);
   // PR review O3: "unresolved" is distinct from "empty diff". The stage
   // reads it as a degraded run; the preview exits 1 on it and 0 on an
   // empty diff.
   assert.equal(rangeResolved, false);
+  // PR review 3 F2: pin the empty-range contract the docs state, so a
+  // revert to returning the last refused candidate fails here.
+  assert.equal(range, "");
 });
 
 test("a changed file with no numstat entry is logged and stays in scope", async () => {
@@ -341,6 +344,7 @@ test("runSelection reports unresolved when git refuses every range", async () =>
     env: {},
   });
   assert.equal(result.rangeResolved, false);
+  assert.equal(result.range, "");
   assert.deepEqual(result.decisions, []);
   assert.deepEqual(result.reviewedPaths, []);
 });
