@@ -424,27 +424,29 @@ function synthesizeRowsFromInlines(
   for (const c of inlines || []) {
     if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
     const key = `${c.path}:${c.line}:${c.body}`;
-    let id = c.findingId || inlineKeyToId.get(key) || "";
-    if (!id) {
+    // `c.findingId` is the narrator's row label; the local carries the
+    // same name to the row cell and the ledger's `narratorId`.
+    let narratorId = c.findingId || inlineKeyToId.get(key) || "";
+    if (!narratorId) {
       fallbackCounter += 1;
-      id = `I${fallbackCounter}`;
+      narratorId = `I${fallbackCounter}`;
     }
-    if (seenIds.has(id)) continue;
-    seenIds.add(id);
+    if (seenIds.has(narratorId)) continue;
+    seenIds.add(narratorId);
 
     let tier: Severity = "info";
-    const idMatch = /^([A-Za-z]+)(\d+)$/.exec(id);
+    const idMatch = /^([A-Za-z]+)(\d+)$/.exec(narratorId);
     if (idMatch && idMatch[1] && idMatch[2]) {
       const matched = lookupById(index, idMatch[1], Number(idMatch[2]), byId);
       if (matched) {
         tier = matched.finding.severity;
         canonicalFindings.push(matched.finding);
-        keptRows.push({ narratorId: id, path: c.path });
+        keptRows.push({ narratorId, path: c.path });
       }
     }
     const pathLine = `${c.path}:${c.line}`;
     rows.push(
-      `| ${id} | ${SEVERITY_TIER[tier]} | \`${pathLine}\` | ${inlineCellSummary(c.body)} |`,
+      `| ${narratorId} | ${SEVERITY_TIER[tier]} | \`${pathLine}\` | ${inlineCellSummary(c.body)} |`,
     );
   }
   return { rows, canonicalFindings, keptRows };
@@ -652,9 +654,12 @@ function recordKept(ledger: ReconcileLedger, narratorId: string, finding: Findin
 // to a canonical finding, or claimed that finding's exact path:line with
 // an unresolvable id. The fold computation uses it to attribute the gap
 // to the reconciler rather than to the narrator's prose choice.
-function recordDropped(ledger: ReconcileLedger, pathLine: string, findingId: string): void {
+//
+// `canonicalId` is the finding's own id, not the narrator's row label
+// (`InlineProjection.findingId`).
+function recordDropped(ledger: ReconcileLedger, pathLine: string, canonicalId: string): void {
   ledger.droppedPathLines.add(pathLine);
-  ledger.reconcilerDroppedIds.add(findingId);
+  ledger.reconcilerDroppedIds.add(canonicalId);
 }
 
 // EmptyTableSlot: where a walked Findings table that kept no row ended,
