@@ -641,16 +641,19 @@ the same session manager.
 the generated skill index — `apps/receiver/skills/skill_seed.json`,
 written by the runner's `gen-skill-index.ts`; one source of truth,
 a catalog edit regenerates both) backs the dispatch menu.
-`ResolveSkills` bounds it per review: the tier's
-`tier_skill_quotas.max_skills_per_review` (3/5/8/12) → enabled +
+`ResolveSkills` produces the eligible menu per tenant: enabled +
 tier-eligible → intersect `tenant_config.default_skill_set` (null
-= classifier decides) → ordered by name, capped at the quota. The
-Job carries `BOOP_SKILLS_JSON` (resolved set),
-`BOOP_SKILL_QUOTA`, and `BOOP_SKILLS_TIER_MIN`; the runner's
-`selectSkills`/`pickExperts` filter and cap against it. An empty
-resolution (everything disabled or excluded) is a submit-time 422
-with the reason. Admin PATCHes audit `skill.<name>.update` /
-`tier.<tier>.update`.
+= the whole eligible set) → ordered by name. The tier's
+`tier_skill_quotas.max_skills_per_review` (3/5/8/12) is the
+dispatch **ceiling**, not a menu cap — the receiver returns every
+eligible skill and the runner's `selectSkills` caps the panel at
+the quota (BOOP-343 follow-up: the classifier ranks the full
+eligible set, so a confident pick is never silently dropped and
+the per-type fallback has coverage). The Job carries
+`BOOP_SKILLS_JSON` (eligible menu), `BOOP_SKILL_QUOTA`, and
+`BOOP_SKILLS_TIER_MIN`. An empty resolution (everything disabled
+or excluded) is a submit-time 422 with the reason. Admin PATCHes
+audit `skill.<name>.update` / `tier.<tier>.update`.
 
 **PR-type default pools (BOOP-292d).** The classifier's
 per-type fallback dispatch pools — previously the runner's static

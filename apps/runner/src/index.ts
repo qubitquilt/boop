@@ -271,7 +271,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   // DB-driven for this run; absent env keeps the static
   // catalog. The summary line surfaces the D7 numbers
   // (skills=<count> ceiling=<quota> tier=<plan>).
-  const resolvedSkills = configureResolvedSkills(ctx.skillsJson);
+  const resolvedSkills = configureResolvedSkills(ctx.skillsJson, ctx.skillQuota);
   if (resolvedSkills) {
     log.log("skill", "resolved skill set bound", {
       skills: resolvedSkills.count,
