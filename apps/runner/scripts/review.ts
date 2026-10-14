@@ -88,7 +88,9 @@ import {
   gitEnvNoLfs,
 } from "./repo-cache.ts";
 import { collectPreflight, formatPreflight } from "./status.ts";
-import { renderPreviewTable, runSelection } from "../src/lib/selection.ts";
+import { renderPreviewTable } from "../src/lib/selection.ts";
+import { runSelection } from "../src/lib/selection_collect.ts";
+import { reviewRangeCandidates } from "../src/lib/security.ts";
 import {
   inspectPreviousRun,
   applyResume,
@@ -460,13 +462,26 @@ async function main() {
   }
 
   // BOOP-297: `--preview` is a deterministic dry run. It reuses the
-  // exact selector the review pipeline runs (runSelection), so the
-  // preview and the real run cannot drift. No LLM call, no artifact,
-  // nothing posted — just the per-file will-review decision and reason.
+  // exact selector the review pipeline runs — the same
+  // reviewRangeCandidates derivation and the same runSelection entry
+  // point (PR review F2) — so the preview and the real run cannot
+  // drift. No LLM call, no artifact, nothing posted: just the per-file
+  // will-review decision and reason. Exit 0 on a healthy empty range;
+  // exit 1 only when git refused every candidate range (PR review O3),
+  // which is the one outcome an operator must not mistake for "this PR
+  // changes nothing reviewable".
   if (args.preview) {
-    const ranges = baseSha
-      ? [`${baseSha}...${headSha}`, `${baseSha}..${headSha}`]
-      : [`${baseRef}...${headSha}`, `${baseRef}..${headSha}`];
+    const ranges = reviewRangeCandidates({
+      prBaseRef: baseRef,
+      prHeadSha: headSha,
+      // The local review pins BOOP_REVIEW_NUMBER=1 (the env block below
+      // sets it unconditionally), so the real run's range is the base
+      // compare even on a re-run of the same PR. The preview derives
+      // from the same helper with the same coordinates; if the CLI ever
+      // starts pinning a higher review number, this call is the one
+      // place to update.
+      reviewNumber: 1,
+    });
     const result = await runSelection({
       execFile,
       fs: fs as unknown as import("../src/types.ts").FsLike,
@@ -476,9 +491,9 @@ async function main() {
       errlog: (stage, msg, extra) =>
         console.error(`[review:${stage}] ${msg}${extra ? ` ${JSON.stringify(extra)}` : ""}`),
     });
-    if (result.decisions.length === 0) {
+    if (!result.resolved) {
       console.error(
-        `[review] selection resolved no changed files over ${ranges.join(", ")}; check the clone.`,
+        `[review] git refused every candidate range (${ranges.join(", ")}); the clone may be missing both sides of the diff.`,
       );
       process.exit(1);
     }

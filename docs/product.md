@@ -131,9 +131,12 @@ deterministic coverage footer naming it and why:
 ```
 
 The footer is mechanical, not model-written, so it is present on every run
-including a degraded or placeholder summary. The same selection backs the
-`bun run review <PR> --preview` dry run, which prints one line per changed
-file with its will-review decision and reason and exits without an LLM call.
+including a degraded or placeholder summary. When the selector itself could
+not run (git refused the diff range), the summary says so in one line instead
+of staying silent — a full-diff run never masquerades as a full-coverage one.
+The same selection backs the `bun run review <PR> --preview` dry run, which
+prints one line per changed file with its will-review decision and reason and
+exits without an LLM call.
 
 The selector drops binary files, secret paths (never re-admitted, not even by
 an include rule), paths a repo excludes in `.boop/review.yaml` (or via

@@ -165,11 +165,12 @@ test("select sub-stage records decisions and renders the scope block (BOOP-297)"
   const state: any = { passed: [], sub: {} };
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
   await stage.run(ctx, deps as never, {} as never, state);
-  assert.deepEqual(state.selection.reviewed, ["src/app.ts"]);
+  assert.deepEqual(state.selection.reviewedPaths, ["src/app.ts"]);
   assert.deepEqual(
-    state.selection.excluded.map((d: { path: string }) => d.path),
+    state.selection.excludedDecisions.map((d: { path: string }) => d.path),
     ["logo.png"],
   );
+  assert.equal(state.selectionDegraded, undefined);
   assert.match(ctx.reviewScopeBlock, /## Review scope/);
   assert.match(ctx.reviewScopeBlock, /- src\/app\.ts/);
 });
@@ -184,6 +185,38 @@ test("select sub-stage is fail-soft when the collector finds nothing (BOOP-297)"
   await stage.run(ctx, deps as never, {} as never, state);
   assert.equal(state.selection, undefined);
   assert.equal(ctx.reviewScopeBlock, undefined);
+  // PR review F3: a degraded run must be visible. The reason lands on
+  // state so the summary stage can append the degraded coverage note.
+  assert.match(state.selectionDegraded, /git could not diff any candidate range/);
+});
+
+test("select sub-stage treats a healthy empty diff as a skip, not a degradation", async () => {
+  const sha = fakeCtx.prHeadSha;
+  const execFile = async (cmd: string, args: string[]) => {
+    const key = `${cmd} ${args.join(" ")}`;
+    if (key.includes("--numstat") || key.includes("--name-status")) {
+      return { stdout: "", stderr: "", exitCode: 0 };
+    }
+    return { stdout: "", stderr: "not mocked", exitCode: 128 };
+  };
+  void sha;
+  const deps = recordingDeps({
+    execFile,
+    fs: {
+      readFile: async () => {
+        const e = new Error("ENOENT") as Error & { code?: string };
+        e.code = "ENOENT";
+        throw e;
+      },
+    },
+  });
+  const ctx: any = { ...fakeCtx };
+  const state: any = { passed: [], sub: {} };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "select")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  assert.equal(state.selection, undefined);
+  assert.equal(state.selectionDegraded, undefined);
+  assert.equal(ctx.reviewScopeBlock, undefined);
 });
 
 test("summary stage appends the deterministic coverage footer (BOOP-297)", async () => {
@@ -197,12 +230,13 @@ test("summary stage appends the deterministic coverage footer (BOOP-297)", async
     review: fakeReview(),
     selection: {
       range: "main...x",
+      resolved: true,
       decisions: [
         { path: "src/app.ts", willReview: true, reason: "review" },
         { path: "logo.png", willReview: false, reason: "binary" },
       ],
-      reviewed: ["src/app.ts"],
-      excluded: [{ path: "logo.png", willReview: false, reason: "binary" }],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [{ path: "logo.png", willReview: false, reason: "binary" }],
     },
   };
   const stage = STAGES.find((s) => s.id === "summary")!;
@@ -210,6 +244,56 @@ test("summary stage appends the deterministic coverage footer (BOOP-297)", async
   const body = octo.calls.createComment[0]?.body as string;
   assert.match(body, /\*\*Coverage:\*\* 1 of 2 changed files reviewed/);
   assert.match(body, /`logo\.png` — binary file/);
+});
+
+test("summary stage appends the degraded note when selection did not run (BOOP-297)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: fakeReview(),
+    selectionDegraded: "git could not diff any candidate range (main...x)",
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  assert.match(body, /\*\*Coverage:\*\* the deterministic file selector did not run/);
+  assert.match(body, /git could not diff any candidate range/);
+  assert.match(body, /Every changed file was in scope/);
+});
+
+test("summary stage never appends two coverage footers (BOOP-297)", async () => {
+  const octo = fakeOctokit();
+  const deps = recordingDeps();
+  const ctx: any = { ...fakeCtx };
+  const state: any = {
+    passed: [],
+    sub: {},
+    octokit: octo,
+    review: {
+      ...fakeReview(),
+      summary: "## TL;DR\nLooks good.\n\n> **Coverage:** already stated.",
+    },
+    selection: {
+      range: "main...x",
+      resolved: true,
+      decisions: [
+        { path: "src/app.ts", willReview: true, reason: "review" },
+        { path: "logo.png", willReview: false, reason: "binary" },
+      ],
+      reviewedPaths: ["src/app.ts"],
+      excludedDecisions: [{ path: "logo.png", willReview: false, reason: "binary" }],
+    },
+  };
+  const stage = STAGES.find((s) => s.id === "summary")!;
+  await stage.run(ctx, deps as never, {} as never, state);
+  const body = octo.calls.createComment[0]?.body as string;
+  const marks = body.split("**Coverage:**").length - 1;
+  assert.equal(marks, 1, "the footer must not stack");
+  assert.equal((deps.calls.log as Array<{ msg: string }>).some((l) => l.msg.includes("already present")), true);
 });
 
 // --- BOOP-108: code-graph sub-stage --------------------------------------

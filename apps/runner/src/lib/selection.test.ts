@@ -6,24 +6,35 @@
 // deleted file is never dispatched. The collector and rule-loader
 // tests use the same fake-execFile / fake-fs shape the other lib tests
 // use, so no real git or disk is touched.
+//
+// Module layout (PR review F1): the pure decision + renderers live in
+// selection.ts, the built-in policy tables + rule loader in
+// selection_rules.ts, and the git collector + runSelection in
+// selection_collect.ts.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  DEFAULT_MAX_LINES_PER_FILE,
-  collectSelectionInputs,
   expandBraces,
   globToRegExp,
-  loadReviewRules,
   matchGlobs,
   renderPreviewTable,
   renderSelectionBlock,
+  renderSelectionDegradedNote,
   renderSelectionFooter,
-  runSelection,
+  SELECTION_FOOTER_MARKER,
   selectFiles,
   type SelectionInput,
   type SelectionOptions,
 } from "./selection.ts";
+import {
+  DEFAULT_MAX_LINES_PER_FILE,
+  loadReviewRules,
+} from "./selection_rules.ts";
+import {
+  collectSelectionInputs,
+  runSelection,
+} from "./selection_collect.ts";
 import type { ExecFileLike, FsLike } from "../types.ts";
 
 function input(path: string, extra: Partial<SelectionInput> = {}): SelectionInput {
@@ -190,8 +201,9 @@ test("collectSelectionInputs parses numstat + name-status and marks binary", asy
     [NUMSTAT_KEY]: "3\t1\tsrc/app.ts\n-\t-\tassets/logo.png\n0\t4\tsrc/old.ts\n",
     [NAMESTATUS_KEY]: "M\tsrc/app.ts\nM\tassets/logo.png\nD\tsrc/old.ts\n",
   });
-  const { range, inputs } = await collectSelectionInputs(execFile, "/repo", "base...head");
+  const { range, inputs, resolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
   assert.equal(range, "base...head");
+  assert.equal(resolved, true);
   const byPath = Object.fromEntries(inputs.map((i) => [i.path, i]));
   assert.deepEqual(byPath["src/app.ts"], {
     path: "src/app.ts", added: 3, deleted: 1, binary: false, status: "M",
@@ -208,18 +220,44 @@ test("collectSelectionInputs falls back to the next candidate range", async () =
     "git -c core.quotePath=false diff --no-renames --name-status base..head":
       "A\tsrc/a.ts\n",
   });
-  const { range, inputs } = await collectSelectionInputs(execFile, "/repo", [
+  const { range, inputs, resolved } = await collectSelectionInputs(execFile, "/repo", [
     "base...head",
     "base..head",
   ]);
   assert.equal(range, "base..head");
+  assert.equal(resolved, true);
   assert.equal(inputs.length, 1);
 });
 
-test("collectSelectionInputs returns [] when every range fails", async () => {
+test("collectSelectionInputs reports unresolved when every range fails", async () => {
   const execFile = execScript({});
-  const { inputs } = await collectSelectionInputs(execFile, "/repo", "base...head");
+  const { inputs, resolved } = await collectSelectionInputs(execFile, "/repo", "base...head");
   assert.deepEqual(inputs, []);
+  // PR review O3: "unresolved" is distinct from "empty diff". The stage
+  // reads it as a degraded run; the preview exits 1 on it and 0 on an
+  // empty diff.
+  assert.equal(resolved, false);
+});
+
+test("a changed file with no numstat entry is logged and stays in scope", async () => {
+  // PR review O2: zero is not a safe size default. The file must not
+  // sail past the too_large gate invisibly — it is logged, and the
+  // repo's "doubt reviews more, never less" invariant keeps it in
+  // scope.
+  const execFile = execScript({
+    [NUMSTAT_KEY]: "1\t0\tsrc/app.ts\n",
+    [NAMESTATUS_KEY]: "M\tsrc/app.ts\nM\tsrc/mystery.ts\n",
+  });
+  const errors: unknown[] = [];
+  const errlog = () => errors.push(1);
+  const { inputs } = await collectSelectionInputs(execFile, "/repo", "base...head", errlog);
+  assert.equal(inputs.length, 2);
+  assert.equal(errors.length, 1);
+  const [d] = selectFiles(
+    [inputs.find((i) => i.path === "src/mystery.ts")!],
+    NO_RULES,
+  );
+  assert.equal(d!.willReview, true);
 });
 
 // --- rule loading -------------------------------------------------------
@@ -271,50 +309,81 @@ test("loadReviewRules: a missing file is normal, a corrupt one is ignored", asyn
 
 // --- runSelection + rendering -------------------------------------------
 
+const RUN_EXEC = execScript({
+  [NUMSTAT_KEY]: "2\t0\tsrc/app.ts\n-\t-\tlogo.png\n3\t0\tdist/bundle.js\n",
+  [NAMESTATUS_KEY]: "M\tsrc/app.ts\nM\tlogo.png\nM\tdist/bundle.js\n",
+});
+
 test("runSelection end-to-end classifies and separates reviewed from excluded", async () => {
-  const execFile = execScript({
-    [NUMSTAT_KEY]: "2\t0\tsrc/app.ts\n-\t-\tlogo.png\n3\t0\tdist/bundle.js\n",
-    [NAMESTATUS_KEY]: "M\tsrc/app.ts\nM\tlogo.png\nM\tdist/bundle.js\n",
-  });
   const result = await runSelection({
-    execFile,
+    execFile: RUN_EXEC,
     fs: fsWithFiles({}),
     repoDir: "/repo",
     ranges: "base...head",
     env: {},
   });
-  assert.deepEqual(result.reviewed, ["src/app.ts"]);
-  assert.deepEqual(result.excluded.map((d) => d.path).sort(), ["dist/bundle.js", "logo.png"]);
+  assert.equal(result.resolved, true);
+  assert.deepEqual(result.reviewedPaths, ["src/app.ts"]);
+  assert.deepEqual(
+    result.excludedDecisions.map((d) => d.path).sort(),
+    ["dist/bundle.js", "logo.png"],
+  );
+});
+
+test("runSelection reports unresolved when git refuses every range", async () => {
+  const result = await runSelection({
+    execFile: execScript({}),
+    fs: fsWithFiles({}),
+    repoDir: "/repo",
+    ranges: "base...head",
+    env: {},
+  });
+  assert.equal(result.resolved, false);
+  assert.deepEqual(result.decisions, []);
+  assert.deepEqual(result.reviewedPaths, []);
 });
 
 test("renderSelectionFooter names skipped files and why, and is empty when nothing skipped", async () => {
-  const execFile = execScript({
-    [NUMSTAT_KEY]: "1\t0\tsrc/app.ts\n",
-    [NAMESTATUS_KEY]: "M\tsrc/app.ts\n",
-  });
   const result = await runSelection({
-    execFile, fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+    execFile: execScript({
+      [NUMSTAT_KEY]: "1\t0\tsrc/app.ts\n",
+      [NAMESTATUS_KEY]: "M\tsrc/app.ts\n",
+    }),
+    fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
   });
   assert.equal(renderSelectionFooter(result), "");
 
-  const withSkip = {
+  const withSkip: typeof result = {
     ...result,
-    decisions: [...result.decisions, selectFiles([input("dist/x.js")], NO_RULES)[0]!],
-    excluded: selectFiles([input("dist/x.js")], NO_RULES),
+    decisions: [
+      ...result.decisions,
+      ...selectFiles([input("dist/x.js")], NO_RULES),
+    ],
+    excludedDecisions: selectFiles([input("dist/x.js")], NO_RULES),
   };
   const footer = renderSelectionFooter(withSkip);
-  assert.match(footer, /Coverage:/);
+  assert.match(footer, new RegExp(SELECTION_FOOTER_MARKER.replace(/\*/g, "\\*")));
   assert.match(footer, /dist\/x\.js/);
   assert.match(footer, /default-excluded/);
 });
 
+test("renderSelectionDegradedNote explains the degraded run", () => {
+  const note = renderSelectionDegradedNote("git could not diff any candidate range (a...b)");
+  assert.match(note, new RegExp(SELECTION_FOOTER_MARKER.replace(/\*/g, "\\*")));
+  assert.match(note, /did not run/);
+  assert.match(note, /Every changed file was in scope/);
+  // The note and the footer share the marker, so the summary stage's
+  // dedupe guard covers both.
+  assert.equal(renderSelectionDegradedNote("x").includes(SELECTION_FOOTER_MARKER), true);
+});
+
 test("renderPreviewTable marks each file and summarises the count", async () => {
-  const execFile = execScript({
-    [NUMSTAT_KEY]: "1\t0\tsrc/a.ts\n-\t-\tbin.dat\n",
-    [NAMESTATUS_KEY]: "M\tsrc/a.ts\nM\tbin.dat\n",
-  });
   const result = await runSelection({
-    execFile, fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+    execFile: execScript({
+      [NUMSTAT_KEY]: "1\t0\tsrc/a.ts\n-\t-\tbin.dat\n",
+      [NAMESTATUS_KEY]: "M\tsrc/a.ts\nM\tbin.dat\n",
+    }),
+    fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
   });
   const out = renderPreviewTable(result);
   assert.match(out, /\[x\] src\/a\.ts/);
@@ -322,25 +391,43 @@ test("renderPreviewTable marks each file and summarises the count", async () => 
   assert.match(out, /1 of 2 files will be reviewed/);
 });
 
-test("renderSelectionBlock tells the model when everything was excluded", () => {
-  const decisions = selectFiles([input("dist/x.js"), input("bin.dat")], NO_RULES);
-  const result = { range: "r", decisions, reviewed: [], excluded: decisions };
-  const block = renderSelectionBlock(result);
-  assert.match(block, /All 2 changed files were skipped/);
-  assert.match(block, /Report no findings/);
+test("renderPreviewTable renders a healthy empty range without erroring", async () => {
+  const result = await runSelection({
+    execFile: execScript({
+      [NUMSTAT_KEY]: "",
+      [NAMESTATUS_KEY]: "",
+    }),
+    fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+  });
+  assert.equal(result.resolved, true);
+  assert.equal(renderPreviewTable(result), "(no changed files in range)");
 });
 
 test("renderSelectionBlock lists reviewed files and notes skipped ones", async () => {
-  const execFile = execScript({
-    [NUMSTAT_KEY]: "1\t0\tsrc/a.ts\n1\t0\tdist/x.js\n",
-    [NAMESTATUS_KEY]: "M\tsrc/a.ts\nM\tdist/x.js\n",
-  });
   const result = await runSelection({
-    execFile, fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
+    execFile: execScript({
+      [NUMSTAT_KEY]: "1\t0\tsrc/a.ts\n1\t0\tdist/x.js\n",
+      [NAMESTATUS_KEY]: "M\tsrc/a.ts\nM\tdist/x.js\n",
+    }),
+    fs: fsWithFiles({}), repoDir: "/repo", ranges: "base...head", env: {},
   });
   const block = renderSelectionBlock(result);
   assert.match(block, /## Review scope/);
   assert.match(block, /- src\/a\.ts/);
   assert.doesNotMatch(block, /- dist\/x\.js/);
   assert.match(block, /1 other changed file was skipped/);
+});
+
+test("renderSelectionBlock tells the model when everything was excluded", () => {
+  const decisions = selectFiles([input("dist/x.js"), input("bin.dat")], NO_RULES);
+  const result = {
+    range: "r",
+    decisions,
+    resolved: true,
+    reviewedPaths: [],
+    excludedDecisions: decisions,
+  };
+  const block = renderSelectionBlock(result);
+  assert.match(block, /All 2 changed files were skipped/);
+  assert.match(block, /Report no findings/);
 });

@@ -87,6 +87,37 @@ export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | unde
   return `${baseRef}...${prHeadSha}`;
 }
 
+// reviewRangeCandidates is the multi-range form of reviewRange, for the
+// consumers that CAN fall back. The first entry is the same range every
+// prompt and tool already quotes; the second is the two-dot direct
+// compare, which resolves without a merge base and so survives a
+// shallow clone. BOOP-297: the selection collector, the run-stats diff
+// shape, and `bun run review --preview` all derive their range here, so
+// a dry run cannot disagree with the real run about what was in scope.
+//
+// A caller-supplied `ctx.diffRange` leads when set — it is the one
+// place a caller may pin the range explicitly.
+export function reviewRangeCandidates(
+  ctx: Partial<Ctx> | undefined | null,
+): string[] {
+  const { diffRange, reviewNumber, previousHeadSha, prBaseRef, prHeadSha } = ctx ?? {};
+  const fromCoords: string[] = [];
+  if (prBaseRef && prHeadSha) {
+    const baseRef = assertSafeRef("PR_BASE_REF", prBaseRef);
+    assertSafeSha("PR_HEAD_SHA", prHeadSha);
+    if (typeof reviewNumber === "number" && reviewNumber > 1 && previousHeadSha) {
+      assertSafeSha("PR_PREVIOUS_HEAD_SHA", previousHeadSha);
+      fromCoords.push(`${previousHeadSha}...${prHeadSha}`, `${previousHeadSha}..${prHeadSha}`);
+    } else {
+      fromCoords.push(`${baseRef}...${prHeadSha}`, `${baseRef}..${prHeadSha}`);
+    }
+  }
+  if (typeof diffRange === "string" && diffRange && diffRange !== fromCoords[0]) {
+    return [diffRange, ...fromCoords];
+  }
+  return fromCoords;
+}
+
 export function shortSha(s: string | null | undefined): string {
   return s && s.length >= 7 ? s.slice(0, 7) : (s || "");
 }

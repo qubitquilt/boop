@@ -617,6 +617,13 @@ export type State = {
   // diff was in scope", the pre-ticket behaviour.
   selection?: import("./lib/selection.ts").SelectionResult;
 
+  // BOOP-297 (PR review F3): why a degraded selection run did not
+  // select. Set when the collector could not resolve a range or threw;
+  // the summary stage renders it as the coverage note so a full-diff
+  // run can never read as a full-coverage one. Empty when selection
+  // ran, and when the diff was legitimately empty.
+  selectionDegraded?: string;
+
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher
   // sub-stage iterates against it. iterations and finalDrift

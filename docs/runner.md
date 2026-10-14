@@ -149,11 +149,16 @@ Three pieces shape the multi-expert dispatch:
 ### Deterministic file selection (BOOP-297)
 
 The `select` sub-stage decides, per changed file, whether the review
-covers it — before any LLM call. `lib/selection.ts` holds the pure
-`selectFiles(inputs, options)` function; the stage collects the diff
-metadata and renders the result. The same function backs the local
-`bun run review --preview` dry run, so the preview and the review
-cannot drift.
+covers it — before any LLM call. The surface is three modules:
+`lib/selection.ts` holds the pure `selectFiles(inputs, options)`
+function plus the renderers (prompt scope block, coverage footer,
+preview table); `lib/selection_rules.ts` holds the built-in gate lists
+and the `.boop/review.yaml` loader; `lib/selection_collect.ts` holds
+the git collector and the shared `runSelection` entry point. The stage
+and the local `bun run review --preview` dry run both call
+`runSelection` and both derive their range from
+`reviewRangeCandidates` (`lib/security.ts`, next to `reviewRange`), so
+the preview and the review cannot drift.
 
 The reasons are ordered, first match wins:
 
@@ -185,12 +190,21 @@ experts, and narrator which files are in scope and that the rest were
 skipped; the `git_diff` tool can still read anything. The summary
 carries a mechanical **coverage footer** naming every skipped file and
 its reason, appended by the summary stage so it survives the
-placeholder and polisher paths.
+placeholder and polisher paths. The footer and the degraded note share
+one marker (`SELECTION_FOOTER_MARKER`), which is also what the summary
+stage dedupes on — a footer can never stack.
 
-The stage is **fail-soft**: a collector error, an empty diff, or a
-corrupt `review.yaml` leaves `state.selection` unset, which means the
-whole diff is in scope — the pre-BOOP-297 behaviour. A selector bug
-must never be able to erase a review.
+The stage is **fail-soft**, and the degradation is visible. A collector
+error, a range git refuses, or a corrupt `review.yaml` leaves
+`state.selection` unset — the whole diff is in scope, the pre-BOOP-297
+behaviour — and records the reason on `state.selectionDegraded`, which
+the summary stage renders as a one-line coverage note. An **empty diff
+is not a degradation**: git resolving a range that changes nothing is a
+healthy skip, and the summary stays clean. A changed file with no
+`--numstat` entry has no measured size; it is logged for the operator
+and kept in scope (doubt reviews more, never less) rather than silently
+passing the size gate. A selector bug must never be able to erase a
+review.
 
 ## File layout
 
@@ -212,7 +226,9 @@ apps/runner/
 │       ├── autofix.ts              # BOOP-160 the fixer agent loop (select → caches → edit/verify → bounds)
 │       ├── lfs.ts                  # BOOP-7 diff-scoped LFS pull (guarded path allowlist)
 │       ├── setup.ts                # BOOP-8 .boop/setup.yaml manifest load + run, <available-tests> renderer
-│       ├── selection.ts            # BOOP-297 pure file selector + collector + review.yaml rules + preview/footer renderers
+│       ├── selection.ts            # BOOP-297 pure file selector + renderers (scope block, coverage footer, preview table)
+│       ├── selection_rules.ts      # BOOP-297 built-in gate lists (defaults, secrets, extensions) + .boop/review.yaml loader
+│       ├── selection_collect.ts    # BOOP-297 git collector + runSelection (the entry point the stage and --preview share)
 │       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting

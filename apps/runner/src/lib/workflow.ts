@@ -95,7 +95,7 @@ import {
 } from "./decisions/new.ts";
 import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
-import { reviewRange } from "./security.ts";
+import { reviewRange, reviewRangeCandidates } from "./security.ts";
 import { escalateFindings } from "./rule_escalate.ts";
 import { reconcileSummary, extractSummaryRows, dropFindingsRows } from "./summary_reconcile.ts";
 import {
@@ -114,10 +114,12 @@ import {
 } from "./prior_findings.ts";
 import { walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
+  SELECTION_FOOTER_MARKER,
   renderSelectionBlock,
+  renderSelectionDegradedNote,
   renderSelectionFooter,
-  runSelection,
 } from "./selection.ts";
+import { runSelection } from "./selection_collect.ts";
 import {
   readNarrative,
   writeNarrative,
@@ -481,7 +483,7 @@ export function checklistUpdatesForStage(
       return {
         gather: {
           state: "in_progress",
-          detail: `reviewing ${s.reviewed.length} of ${s.decisions.length} changed file${s.decisions.length === 1 ? "" : "s"}`,
+          detail: `reviewing ${s.reviewedPaths.length} of ${s.decisions.length} changed file${s.decisions.length === 1 ? "" : "s"}`,
         },
       };
     }
@@ -1126,14 +1128,19 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
   });
   state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...repoShape };
   // Diff shape rides the same stage: one numstat exec over the
-  // range the run already reviews. When the range is unknown
-  // (no base ref) the field stays unset.
-  const statsRange = ctx.diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
-  const diffShape = await collectDiffShape(deps.execFile, deps.paths.repoDir, statsRange, {
-    log: deps.log,
-    errlog: deps.errlog,
-  });
-  state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...diffShape };
+  // range the run already reviews. BOOP-297 (PR review F2): the range
+  // comes from the same reviewRangeCandidates derivation the select
+  // stage and --preview use, so the stats measure the scope the
+  // review actually covers. When the range is unknown (no base ref)
+  // the field stays unset.
+  const statsRange = reviewRangeCandidates(ctx)[0];
+  if (statsRange) {
+    const diffShape = await collectDiffShape(deps.execFile, deps.paths.repoDir, statsRange, {
+      log: deps.log,
+      errlog: deps.errlog,
+    });
+    state.runStatsDraft = { ...(state.runStatsDraft ?? {}), ...diffShape };
+  }
 }
 
 async function sniffStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
@@ -1154,13 +1161,36 @@ async function summaryStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   // polisher have both run. Doing it here — rather than asking the
   // narrator to write it — makes the footer deterministic and
   // available on every path, including the placeholder summary.
-  if (state.selection && state.review.summary) {
-    const footer = renderSelectionFooter(state.selection);
-    if (footer && !state.review.summary.includes("**Coverage:**")) {
-      state.review = {
-        ...state.review,
-        summary: `${state.review.summary}\n\n${footer}`,
-      };
+  // A degraded selection run (collector failed, no derivable range)
+  // gets the degraded note instead, so a full-diff run can never
+  // masquerade as a full-coverage one (PR review F3).
+  if (state.review.summary) {
+    if (state.selection) {
+      const footer = renderSelectionFooter(state.selection);
+      if (footer) {
+        if (state.review.summary.includes(SELECTION_FOOTER_MARKER)) {
+          deps.log("summary", "coverage footer already present; append skipped", {
+            marker: SELECTION_FOOTER_MARKER,
+          });
+        } else {
+          state.review = {
+            ...state.review,
+            summary: `${state.review.summary}\n\n${footer}`,
+          };
+        }
+      }
+    } else if (state.selectionDegraded) {
+      const note = renderSelectionDegradedNote(state.selectionDegraded);
+      if (state.review.summary.includes(SELECTION_FOOTER_MARKER)) {
+        deps.log("summary", "coverage footer already present; append skipped", {
+          marker: SELECTION_FOOTER_MARKER,
+        });
+      } else {
+        state.review = {
+          ...state.review,
+          summary: `${state.review.summary}\n\n${note}`,
+        };
+      }
     }
   }
   // Compute the inline keys here so postReview can enforce
@@ -1305,17 +1335,19 @@ async function selectSubStage(
   state: State,
 ): Promise<void> {
   const repoDir = deps.paths?.repoDir || ctx.paths?.repoDir || ctx.repoDir;
-  if (!repoDir) return;
-  // Two candidate ranges: the review range the rest of the pipeline
-  // uses, then a two-dot direct compare that survives a shallow clone
-  // without a merge base. The collector takes the first git accepts.
-  const primary =
-    ctx.diffRange || reviewRange(ctx) || `${ctx.prBaseRef}...${ctx.prHeadSha}`;
-  const direct =
-    ctx.reviewNumber > 1 && ctx.previousHeadSha
-      ? `${ctx.previousHeadSha}..${ctx.prHeadSha}`
-      : `${ctx.prBaseRef}..${ctx.prHeadSha}`;
-  const ranges = primary === direct ? [primary] : [primary, direct];
+  if (!repoDir) {
+    state.selectionDegraded = "no repo directory was available to diff";
+    return;
+  }
+  // BOOP-297 (PR review F2): one shared derivation. The select stage,
+  // the run-stats diff shape, and `--preview` all read
+  // reviewRangeCandidates, so a dry run cannot disagree with the real
+  // run about what was in scope.
+  const ranges = reviewRangeCandidates(ctx);
+  if (ranges.length === 0) {
+    state.selectionDegraded = "no diff range was derivable from the PR coordinates";
+    return;
+  }
   try {
     const result = await runSelection({
       execFile: deps.execFile,
@@ -1325,8 +1357,17 @@ async function selectSubStage(
       env: deps.env,
       errlog: deps.errlog,
     });
+    // An empty diff is a healthy outcome. A range git refused is not:
+    // the run degrades to full coverage and the summary says so.
+    if (!result.resolved) {
+      deps.errlog("select", "git refused every candidate range; selection degraded", {
+        ranges,
+      });
+      state.selectionDegraded = `git could not diff any candidate range (${ranges.join(", ")})`;
+      return;
+    }
     if (result.decisions.length === 0) {
-      deps.log("select", "no changed files resolved; selection skipped", {
+      deps.log("select", "no changed files in range; selection skipped", {
         range: result.range,
       });
       return;
@@ -1334,23 +1375,25 @@ async function selectSubStage(
     state.selection = result;
     ctx.reviewScopeBlock = renderSelectionBlock(result);
     const byReason: Record<string, number> = {};
-    for (const d of result.excluded) {
+    for (const d of result.excludedDecisions) {
       byReason[d.reason] = (byReason[d.reason] || 0) + 1;
     }
     deps.log("select", "deterministic file selection complete", {
       range: result.range,
       total: result.decisions.length,
-      reviewed: result.reviewed.length,
-      excluded: result.excluded.length,
+      reviewed: result.reviewedPaths.length,
+      excluded: result.excludedDecisions.length,
       byReason,
     });
   } catch (err) {
     // Fail-soft by contract: a selector bug, a git error, or a corrupt
     // review.yaml must never erase a review. Without state.selection the
-    // whole diff is in scope — the pre-ticket behaviour.
+    // whole diff is in scope — the pre-ticket behaviour — and the
+    // summary carries the degraded note so the author can tell.
     deps.errlog("select", "selection skipped (fail-soft)", {
       err: String(err instanceof Error ? err.message : err),
     });
+    state.selectionDegraded = `selection failed: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`;
   }
 }
 
