@@ -30,9 +30,9 @@ import type { Page } from "@playwright/test";
 const LENS = "perf-lens";
 /**
  * The perf-lens row's temperature box, addressed by the label the
- * page sets. Named for the row it pins rather than a generic
- * `perfLensTemperature(page)` — a spec that adds a second lens row must not
- * reach for this and silently address the wrong one.
+ * page sets. Named for the row it pins rather than a row-generic
+ * `temperature(page)` (its earlier name) — a spec that adds a second
+ * lens row must not reach for this and silently address the wrong one.
  */
 const perfLensTemperature = (page: Page) =>
   page.getByRole("textbox", { name: `temperature for ${LENS}` });
