@@ -84,6 +84,9 @@ export function buildWalkthroughPrompt(ctx: Ctx, deps: Deps): string {
     : [];
   return [
     ...narrativeBlock,
+    // BOOP-297: constrain the walkthrough to the selected files so it
+    // does not spend the call describing vendored bundles or lockfiles.
+    ...(ctx.reviewScopeBlock ? [ctx.reviewScopeBlock, ""] : []),
     "# Task",
     "",
     "Read the diff at the range below and produce a short walkthrough.",

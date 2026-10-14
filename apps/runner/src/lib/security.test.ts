@@ -7,6 +7,7 @@ import {
   assertSafeRef,
   assertSafeSha,
   reviewRange,
+  reviewRangeCandidates,
   shortSha,
   readSecretFile,
 } from "./security.ts";
@@ -136,6 +137,44 @@ test("reviewRange returns undefined without baseRef or prHeadSha", () => {
   assert.equal(reviewRange(null), undefined);
 });
 
+test("reviewRange and reviewRangeCandidates share diffRange precedence", () => {
+  // The prompt builder calls reviewRange, the selection scope calls
+  // reviewRangeCandidates. A caller-pinned diffRange must win in both,
+  // or the prompt would quote a different range than selection scoped.
+  const ctx = {
+    reviewNumber: 2,
+    previousHeadSha: VALID_PREV,
+    prBaseRef: "main",
+    prHeadSha: VALID_HEAD,
+    diffRange: "pinned..range",
+  };
+  assert.equal(reviewRange(ctx), "pinned..range");
+  assert.equal(reviewRangeCandidates(ctx)[0], "pinned..range");
+
+  // Boundary: an empty-string diffRange is not a pin, so both fall
+  // through to the coordinate range. A refactor that dropped the
+  // truthiness check would return "" here and pass the suite without
+  // this case.
+  const empty = { reviewNumber: 1, prBaseRef: "main", prHeadSha: VALID_HEAD, diffRange: "" };
+  assert.equal(reviewRange(empty), `main...${VALID_HEAD}`);
+  assert.equal(reviewRangeCandidates(empty)[0], `main...${VALID_HEAD}`);
+});
+
+test("a pinned diffRange does not skip ref validation", () => {
+  // The gate must stay armed on the pinned path: a pinned range plus an
+  // unsafe base ref has to throw here exactly as it does for the
+  // selection collector, or the prompt builder would succeed on a
+  // context selection refuses.
+  assert.throws(
+    () => reviewRange({ prBaseRef: "--upload-pack=evil", prHeadSha: VALID_HEAD, diffRange: "pinned..range" }),
+    /unsafe PR_BASE_REF/,
+  );
+  assert.throws(
+    () => reviewRangeCandidates({ prBaseRef: "main", prHeadSha: "not-a-sha", diffRange: "pinned..range" }),
+    /unsafe PR_HEAD_SHA/,
+  );
+});
+
 test("reviewRange rejects unsafe refs before they reach git argv", () => {
   assert.throws(
     () => reviewRange({ reviewNumber: 1, prBaseRef: "--upload-pack=evil", prHeadSha: VALID_HEAD }),
@@ -148,6 +187,71 @@ test("reviewRange rejects unsafe refs before they reach git argv", () => {
   assert.throws(
     () => reviewRange({ reviewNumber: 2, previousHeadSha: "../etc/passwd", prBaseRef: "main", prHeadSha: VALID_HEAD }),
     /unsafe PR_PREVIOUS_HEAD_SHA/,
+  );
+});
+
+// --- reviewRangeCandidates (BOOP-297) --------------------
+// The shared derivation the select stage, run stats, and --preview all
+// read. Pinning the ORDER matters: the first entry is what the prompt
+// quotes, the second is the fallback that survives a shallow clone.
+
+test("reviewRangeCandidates: base-ref-first on a first review", () => {
+  assert.deepEqual(
+    reviewRangeCandidates({ reviewNumber: 1, prBaseRef: "main", prHeadSha: VALID_HEAD }),
+    [`main...${VALID_HEAD}`, `main..${VALID_HEAD}`],
+  );
+});
+
+test("reviewRangeCandidates: previous-head-first on a re-review", () => {
+  assert.deepEqual(
+    reviewRangeCandidates({
+      reviewNumber: 2,
+      previousHeadSha: VALID_PREV,
+      prBaseRef: "main",
+      prHeadSha: VALID_HEAD,
+    }),
+    [`${VALID_PREV}...${VALID_HEAD}`, `${VALID_PREV}..${VALID_HEAD}`],
+  );
+});
+
+test("reviewRangeCandidates: an explicit diffRange leads", () => {
+  assert.deepEqual(
+    reviewRangeCandidates({
+      reviewNumber: 1,
+      prBaseRef: "main",
+      prHeadSha: VALID_HEAD,
+      diffRange: `base..${VALID_HEAD}`,
+    }),
+    [`base..${VALID_HEAD}`, `main...${VALID_HEAD}`, `main..${VALID_HEAD}`],
+  );
+});
+
+test("reviewRangeCandidates: a diffRange equal to the coordinate range is not duplicated", () => {
+  assert.deepEqual(
+    reviewRangeCandidates({
+      reviewNumber: 1,
+      prBaseRef: "main",
+      prHeadSha: VALID_HEAD,
+      diffRange: `main...${VALID_HEAD}`,
+    }),
+    [`main...${VALID_HEAD}`, `main..${VALID_HEAD}`],
+  );
+});
+
+test("reviewRangeCandidates: empty without baseRef or prHeadSha", () => {
+  assert.deepEqual(reviewRangeCandidates({}), []);
+  assert.deepEqual(reviewRangeCandidates(undefined), []);
+  assert.deepEqual(reviewRangeCandidates(null), []);
+});
+
+test("reviewRangeCandidates rejects unsafe refs before they reach git argv", () => {
+  assert.throws(
+    () => reviewRangeCandidates({ prBaseRef: "--upload-pack=evil", prHeadSha: VALID_HEAD }),
+    /unsafe PR_BASE_REF/,
+  );
+  assert.throws(
+    () => reviewRangeCandidates({ prBaseRef: "main", prHeadSha: "not-a-sha" }),
+    /unsafe PR_HEAD_SHA/,
   );
 });
 

@@ -184,6 +184,11 @@ export type Ctx = {
   // builder passes them to the narrator so the TL;DR
   // leads with what was *not* covered.
   coverageGaps?: string[];
+  // BOOP-297: the deterministic file-selection scope, rendered as a
+  // prompt block. Like ctx.codeGraphBlock, it is written once by the
+  // select sub-stage and read by the walkthrough and narrator prompts.
+  // Empty when selection was skipped or selected nothing.
+  reviewScopeBlock?: string;
   // BOOP-73: sibling test-gap clusters the kill filter
   // flagged among the kept findings. The prompt builder
   // tells the narrator to render each cluster as ONE table
@@ -603,6 +608,21 @@ export type State = {
   // coverage.json was always empty because the writer held a
   // hard-coded `[]`; the runner already had the data).
   coverageGaps?: string[];
+
+  // BOOP-297: the deterministic file-selection result. Populated by
+  // the select sub-stage (the first sniff sub-stage). Read by the
+  // summary stage to append the coverage footer, and by the progress
+  // checklist's gather row. Absent when selection was skipped
+  // (collector failure or an empty diff) — absence means "the whole
+  // diff was in scope", the pre-ticket behaviour.
+  selection?: import("./lib/selection.ts").SelectionResult;
+
+  // BOOP-297 (PR review F3): why a degraded selection run did not
+  // select. Set when the collector could not resolve a range or threw;
+  // the summary stage renders it as the coverage note so a full-diff
+  // run can never read as a full-coverage one. Empty when selection
+  // ran, and when the diff was legitimately empty.
+  selectionDegradedReason?: string;
 
   // QUB-<ste-lint>: STE polisher state. Populated by the
   // ste-lint-mechanical sub-stage; the ste-lint-polisher

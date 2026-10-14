@@ -1,4 +1,4 @@
-// Input validators and secret readers.
+// Input validators, secret readers, and diff-range derivation.
 //
 // All inputs that flow into `git` argv or a subprocess env must pass
 // through `assertSafeRef` / `assertSafeSha` first. CVE-2017-1000117
@@ -10,6 +10,11 @@
 // returns the trimmed contents. Errors are wrapped with a stable label
 // so log triage can distinguish "mount missing" from "permission
 // denied" from "empty file".
+//
+// `reviewRange` and `reviewRangeCandidates` derive the diff range every
+// consumer walks (BOOP-297 added the multi-range form). Keeping them
+// here, beside the ref asserts they call, is deliberate: this is the
+// single gate that keeps PR-controlled refs out of `git diff` argv.
 
 import type { Ctx, FsLike } from "../types.ts";
 
@@ -66,25 +71,53 @@ export function assertSafeSha(name: string, value: unknown): string {
   return value;
 }
 
-// reviewRange resolves the git range every diff consumer walks. On a
-// re-review (reviewNumber > 1 with a previousHeadSha) the model sees
-// only the delta since the last review, so the range is
+// reviewRange is the single-range convenience over
+// reviewRangeCandidates: the first candidate, which is the range the
+// prompt text, the git_diff tool, and the decisions fingerprint all
+// quote. Defining it as the first candidate — rather than re-deriving
+// the coordinates — keeps precedence and ref validation structurally
+// identical between the two: a caller-pinned `ctx.diffRange` leads in
+// both, and an unsafe ref throws in both even on the pinned path.
+//
+// On a re-review (reviewNumber > 1 with a previousHeadSha) the range is
 // `previousHeadSha...prHeadSha`; on a first review it is
-// `prBaseRef...prHeadSha`. Every component passes through the public
-// asserts — this is the single gate that keeps PR-controlled refs out
-// of `git diff` argv, shared by the prompt text and the git_diff tool.
+// `prBaseRef...prHeadSha`. Returns undefined when nothing is pinned and
+// the coordinates are absent; a non-empty caller-pinned
+// `ctx.diffRange` is returned on its own.
 export function reviewRange(ctx: Partial<Ctx> | undefined | null): string | undefined {
-  const { reviewNumber, previousHeadSha, prBaseRef, prHeadSha } = ctx ?? {};
-  if (!prBaseRef || !prHeadSha) {
-    return undefined;
+  return reviewRangeCandidates(ctx)[0];
+}
+
+// reviewRangeCandidates is the multi-range form of reviewRange, for the
+// consumers that CAN fall back. The first entry is the same range every
+// prompt and tool already quotes; the second is the two-dot direct
+// compare, which resolves without a merge base and so survives a
+// shallow clone. BOOP-297: the selection collector, the run-stats diff
+// shape, and `bun run review --preview` all derive their range here, so
+// a dry run cannot disagree with the real run about what was in scope.
+// Every component passes through the public asserts — this is the
+// single gate that keeps PR-controlled refs out of `git diff` argv.
+//
+// A caller-supplied `ctx.diffRange` leads when set (and non-empty).
+export function reviewRangeCandidates(
+  ctx: Partial<Ctx> | undefined | null,
+): string[] {
+  const { diffRange, reviewNumber, previousHeadSha, prBaseRef, prHeadSha } = ctx ?? {};
+  const fromCoords: string[] = [];
+  if (prBaseRef && prHeadSha) {
+    const baseRef = assertSafeRef("PR_BASE_REF", prBaseRef);
+    assertSafeSha("PR_HEAD_SHA", prHeadSha);
+    if (typeof reviewNumber === "number" && reviewNumber > 1 && previousHeadSha) {
+      assertSafeSha("PR_PREVIOUS_HEAD_SHA", previousHeadSha);
+      fromCoords.push(`${previousHeadSha}...${prHeadSha}`, `${previousHeadSha}..${prHeadSha}`);
+    } else {
+      fromCoords.push(`${baseRef}...${prHeadSha}`, `${baseRef}..${prHeadSha}`);
+    }
   }
-  const baseRef = assertSafeRef("PR_BASE_REF", prBaseRef);
-  assertSafeSha("PR_HEAD_SHA", prHeadSha);
-  if (typeof reviewNumber === "number" && reviewNumber > 1 && previousHeadSha) {
-    assertSafeSha("PR_PREVIOUS_HEAD_SHA", previousHeadSha);
-    return `${previousHeadSha}...${prHeadSha}`;
+  if (typeof diffRange === "string" && diffRange && diffRange !== fromCoords[0]) {
+    return [diffRange, ...fromCoords];
   }
-  return `${baseRef}...${prHeadSha}`;
+  return fromCoords;
 }
 
 export function shortSha(s: string | null | undefined): string {

@@ -614,6 +614,10 @@ export async function buildBoopPrompt(ctx: Ctx, deps: Deps): Promise<string> {
     `diff_hint: ${diffHint}`,
     "```",
     "",
+    // BOOP-297: the deterministic selection scope. Tells the model which
+    // changed files to constrain findings to, and that the rest were
+    // skipped before any model call. Empty when selection was skipped.
+    ctx.reviewScopeBlock ? [ctx.reviewScopeBlock, ""].join("\n") : "",
     multiExpertMode
       ? [
           // When the walkthrough is the placeholder (LLM call failed,
