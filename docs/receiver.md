@@ -672,14 +672,25 @@ and a PATCH audits `pr_type_experts.<pr_type>.update`.
 **Tenant-authored lenses (BOOP-341).** `tenant_config.custom_skills`
 holds the tenant's own review lenses. The entry shape is
 `{name, prompt}` plus an optional `model` and `temperature`
-(in `[0, 2]`); `name` is capped at 64 chars, the array at 25
-entries, names are unique, and unknown keys are rejected —
-`skill_set`, accepted since BOOP-30 and read by nothing, is gone.
+(in `[0, 2]`); `name` is capped at 64 **code points** (not bytes —
+the zod mirror counts the same way), the array at 25 entries, names
+are unique, and unknown keys are rejected — `skill_set`, accepted
+since BOOP-30 and read by nothing, is gone.
+
 `prompt` is **required**: the runner has always skipped a
-prompt-less entry, so accepting one produced a lens the tenant
-saw saved that never dispatched. `validateCustomSkills` lives in
+prompt-less entry, so accepting one produced a lens the tenant saw
+saved that never dispatched. A stored `name` must also equal its
+trimmed form, because the name is the dispatch key and the telemetry
+`lens` value — a padded name would make the saved row disagree with
+the reported run. The console trims before sending, so only a direct
+API client reaches that rejection.
+
+`validateCustomSkills` lives in
 `internal/tenantconfig/fields.go`; the tenant console mirrors it
-in `apps/web-tenant/src/lib/config-schemas.ts`.
+in `apps/web-tenant/src/lib/config-schemas.ts`. The wire field and
+the DB column stay `custom_skills` for compatibility (renaming them
+would break every stored tenant); identifiers introduced by BOOP-341
+say "lens".
 
 Migration v34 normalizes stored documents to this shape before the
 validator enforces it — dropping prompt-less entries, collapsing

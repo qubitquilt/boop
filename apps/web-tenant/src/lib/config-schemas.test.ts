@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 
 import {
   customSkillsSchema,
-  MAX_CUSTOM_SKILLS,
-  MAX_CUSTOM_SKILL_NAME_CHARS,
+  MAX_CUSTOM_LENSES,
+  MAX_CUSTOM_LENS_NAME_CHARS,
 } from "./config-schemas";
 
 /**
@@ -70,26 +70,66 @@ test("customSkillsSchema: temperature stays in [0, 2]", () => {
 });
 
 test("customSkillsSchema: bounds the count and the name length", () => {
-  const many = Array.from({ length: MAX_CUSTOM_SKILLS }, (_, i) => ({ name: `lens-${i}`, prompt: "p" }));
+  const many = Array.from({ length: MAX_CUSTOM_LENSES }, (_, i) => ({ name: `lens-${i}`, prompt: "p" }));
   assert.equal(customSkillsSchema.safeParse(many).success, true, "the cap itself must pass");
   assert.equal(
     customSkillsSchema.safeParse([...many, { name: "one-too-many", prompt: "p" }]).success,
     false,
   );
 
-  const atCap = { name: "x".repeat(MAX_CUSTOM_SKILL_NAME_CHARS), prompt: "p" };
+  const atCap = { name: "x".repeat(MAX_CUSTOM_LENS_NAME_CHARS), prompt: "p" };
   assert.equal(customSkillsSchema.safeParse([atCap]).success, true);
   assert.equal(
-    customSkillsSchema.safeParse([{ ...atCap, name: "x".repeat(MAX_CUSTOM_SKILL_NAME_CHARS + 1) }]).success,
+    customSkillsSchema.safeParse([{ ...atCap, name: "x".repeat(MAX_CUSTOM_LENS_NAME_CHARS + 1) }]).success,
     false,
   );
 });
 
-test("customSkillsSchema: trims the name and prompt on the way through", () => {
-  // The UI trims before sending and the runner trims the name again;
-  // a lens that stored " perf " would be a lens that dispatched
-  // under a different key than it was listed under.
+/**
+ * The name cap counts code points, matching the receiver's
+ * utf8.RuneCountInString. A byte cap here (or a UTF-16 `.max()`)
+ * would accept a name the receiver rejects with a 422.
+ */
+test("customSkillsSchema: the name cap counts code points, not UTF-16 units", () => {
+  const cjk = "日".repeat(MAX_CUSTOM_LENS_NAME_CHARS);
+  assert.equal(
+    customSkillsSchema.safeParse([{ name: cjk, prompt: "p" }]).success,
+    true,
+    `${MAX_CUSTOM_LENS_NAME_CHARS} CJK chars is at the cap and must pass`,
+  );
+  assert.equal(
+    customSkillsSchema.safeParse([{ name: cjk + "日", prompt: "p" }]).success,
+    false,
+    "one past the cap must fail",
+  );
+  // An astral-plane char is two UTF-16 units but one code point, so
+  // a `.max()`-based cap would reject this a size early.
+  const astral = "𝔘".repeat(MAX_CUSTOM_LENS_NAME_CHARS);
+  assert.equal(customSkillsSchema.safeParse([{ name: astral, prompt: "p" }]).success, true);
+});
+
+/** `null` is not a number. The receiver guards it explicitly. */
+test("customSkillsSchema: rejects null temperature and model", () => {
+  assert.equal(
+    customSkillsSchema.safeParse([{ name: "a", prompt: "p", temperature: null }]).success,
+    false,
+  );
+  assert.equal(
+    customSkillsSchema.safeParse([{ name: "a", prompt: "p", model: null }]).success,
+    false,
+  );
+});
+
+test("customSkillsSchema: trims the name, keeps the prompt verbatim", () => {
+  // The name is the dispatch key, so the console trims it before
+  // sending — the receiver rejects a stored name that differs from
+  // its trimmed form. The prompt is prose and rides through as-is.
   const parsed = customSkillsSchema.safeParse([{ name: "  perf  ", prompt: "  body  " }]);
   assert.equal(parsed.success, true);
-  assert.deepEqual(parsed.data, [{ name: "perf", prompt: "body" }]);
+  assert.deepEqual(parsed.data, [{ name: "perf", prompt: "  body  " }]);
+});
+
+/** A whitespace-only prompt is not a prompt. */
+test("customSkillsSchema: rejects a whitespace-only prompt", () => {
+  assert.equal(customSkillsSchema.safeParse([{ name: "a", prompt: "   " }]).success, false);
 });

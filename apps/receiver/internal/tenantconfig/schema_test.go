@@ -157,7 +157,7 @@ func TestValidate_AllowedRepos(t *testing.T) {
 
 // The array-of-object fields: models and custom_skills
 // require element name keys. custom_skills' own rules are
-// covered by TestValidate_CustomSkillsV2.
+// covered by TestValidate_CustomLenses.
 func TestValidate_ArrayOfObject(t *testing.T) {
 	if err := ValidateField(FieldModels, raw(`[{"stage":"walkthrough"},{"stage":"narrate"}]`)); err != nil {
 		t.Errorf("models ok: %v", err)
@@ -179,7 +179,7 @@ func TestValidate_ArrayOfObject(t *testing.T) {
 // saw saved that never dispatched. Unknown keys are now rejected
 // like every other object field, duplicates collapse, and the
 // count is bounded.
-func TestValidate_CustomSkillsV2(t *testing.T) {
+func TestValidate_CustomLenses(t *testing.T) {
 	ok := []string{
 		`[]`,
 		`[{"name":"a","prompt":"p"}]`,
@@ -187,7 +187,9 @@ func TestValidate_CustomSkillsV2(t *testing.T) {
 		`[{"name":"a","prompt":"p","temperature":0}]`,
 		`[{"name":"a","prompt":"p","temperature":2}]`,
 		`[{"name":"a","prompt":"p","temperature":0.35}]`,
-		`[{"name":" trimmed ","prompt":"  p  "}]`,
+		// A padded prompt is fine — the prompt is prose, and the
+		// runner keeps it verbatim. Only the name is a key.
+		`[{"name":"a","prompt":"  p  "}]`,
 	}
 	for _, body := range ok {
 		if err := ValidateField(FieldCustomSkills, raw(body)); err != nil {
@@ -199,17 +201,29 @@ func TestValidate_CustomSkillsV2(t *testing.T) {
 		{`[{"name":"a"}]`, "prompt is required"},
 		{`[{"name":"a","prompt":""}]`, "blank prompt"},
 		{`[{"name":"a","prompt":"   "}]`, "whitespace prompt"},
+		{`[{"name":"a","prompt":null}]`, "null prompt"},
 		{`[{"name":"","prompt":"p"}]`, "blank name"},
+		{`[{"name":"   ","prompt":"p"}]`, "whitespace name"},
+		{`[{"name":null,"prompt":"p"}]`, "null name"},
 		{`[{"prompt":"p"}]`, "missing name"},
+		// A stored name must equal its trimmed form: the name is the
+		// dispatch key and the telemetry `lens` value, so padding
+		// would make the saved row disagree with the reported run.
+		{`[{"name":" a","prompt":"p"}]`, "leading whitespace in name"},
+		{`[{"name":"a ","prompt":"p"}]`, "trailing whitespace in name"},
 		{`[{"name":"a","prompt":"p","skill_set":["x"]}]`, "skill_set is gone"},
 		{`[{"name":"a","prompt":"p","path":"./x"}]`, "unknown key"},
 		{`[{"name":"a","prompt":"p"},{"name":"a","prompt":"q"}]`, "duplicate name"},
-		{`[{"name":" a","prompt":"p"},{"name":"a","prompt":"q"}]`, "duplicate after trim"},
 		{`[{"name":"a","prompt":"p","temperature":-0.1}]`, "temperature below 0"},
 		{`[{"name":"a","prompt":"p","temperature":2.1}]`, "temperature above 2"},
 		{`[{"name":"a","prompt":"p","temperature":"hot"}]`, "non-numeric temperature"},
+		// `null` decodes into a float64 with no error and leaves it
+		// zero, so without an explicit guard this would be a valid 0
+		// while the zod mirror rejected it.
+		{`[{"name":"a","prompt":"p","temperature":null}]`, "null temperature"},
 		{`[{"name":"a","prompt":"p","model":""}]`, "blank model"},
 		{`[{"name":"a","prompt":"p","model":42}]`, "non-string model"},
+		{`[{"name":"a","prompt":"p","model":null}]`, "null model"},
 	}
 	for _, tc := range bad {
 		err := ValidateField(FieldCustomSkills, raw(tc.body))
@@ -235,21 +249,32 @@ func TestValidate_CustomSkillsV2(t *testing.T) {
 		b.WriteByte(']')
 		return b.String()
 	}
-	if err := ValidateField(FieldCustomSkills, raw(mk(MaxCustomSkills))); err != nil {
-		t.Errorf("%d lenses should pass, got %v", MaxCustomSkills, err)
+	if err := ValidateField(FieldCustomSkills, raw(mk(MaxCustomLenses))); err != nil {
+		t.Errorf("%d lenses should pass, got %v", MaxCustomLenses, err)
 	}
-	if err := ValidateField(FieldCustomSkills, raw(mk(MaxCustomSkills+1))); err == nil {
-		t.Errorf("%d lenses should fail", MaxCustomSkills+1)
+	if err := ValidateField(FieldCustomSkills, raw(mk(MaxCustomLenses+1))); err == nil {
+		t.Errorf("%d lenses should fail", MaxCustomLenses+1)
 	}
 
-	// A name longer than the cap is a label, not a lens.
-	long := `{"name":"` + strings.Repeat("x", MaxCustomSkillNameChars+1) + `","prompt":"p"}`
-	if err := ValidateField(FieldCustomSkills, raw("["+long+"]")); err == nil {
-		t.Errorf("an over-long name should fail")
+	// The name cap counts code points, so a multi-byte name of the
+	// same visible length passes. Counting bytes here would reject a
+	// name the console accepts; the zod mirror counts the same way.
+	overLong := `{"name":"` + strings.Repeat("x", MaxCustomLensNameChars+1) + `","prompt":"p"}`
+	if err := ValidateField(FieldCustomSkills, raw("["+overLong+"]")); err == nil {
+		t.Error("an over-long name should fail")
 	}
-	exactly := `{"name":"` + strings.Repeat("x", MaxCustomSkillNameChars) + `","prompt":"p"}`
-	if err := ValidateField(FieldCustomSkills, raw("["+exactly+"]")); err != nil {
+	atCap := `{"name":"` + strings.Repeat("x", MaxCustomLensNameChars) + `","prompt":"p"}`
+	if err := ValidateField(FieldCustomSkills, raw("["+atCap+"]")); err != nil {
 		t.Errorf("a name at the cap should pass, got %v", err)
+	}
+	// Each CJK rune is 3 bytes, so a byte-based cap would reject
+	// this at 64 while a code-point cap accepts it.
+	cjk := strings.Repeat("日", MaxCustomLensNameChars)
+	if err := ValidateField(FieldCustomSkills, raw(`[{"name":"`+cjk+`","prompt":"p"}]`)); err != nil {
+		t.Errorf("%d CJK chars should pass (code points, not bytes), got %v", MaxCustomLensNameChars, err)
+	}
+	if err := ValidateField(FieldCustomSkills, raw(`[{"name":"`+cjk+"日"+`","prompt":"p"}]`)); err == nil {
+		t.Errorf("%d CJK chars should fail", MaxCustomLensNameChars+1)
 	}
 }
 

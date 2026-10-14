@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useState, use } from "react";
-import { customSkillsSchema, MAX_CUSTOM_SKILLS, type CustomSkillDoc, type CustomSkillsDoc } from "@/lib/config-schemas";
+import {
+  customSkillsSchema,
+  MAX_CUSTOM_LENSES,
+  type CustomLensDoc,
+  type CustomSkillsDoc,
+} from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
@@ -65,6 +70,13 @@ type Skill = {
   enabled: boolean;
 };
 
+/**
+ * BOOP-341: the raw text of one lens's override boxes. Kept as
+ * strings so a decimal point survives the keystroke that types it;
+ * the number is derived once at save.
+ */
+type LensDraft = { model: string; temperature: string };
+
 export default function SkillsSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
@@ -75,15 +87,19 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   const [plan, setPlan] = useState("solo");
   const [quota, setQuota] = useState(0);
   const [allowList, setAllowList] = useState<string[] | null>(null);
-  const [customs, setCustoms] = useState<CustomSkillsDoc>([]);
-  const [newName, setNewName] = useState("");
+  const [customs, setCustoms] = useState<CustomSkillsDoc>([]);  const [newName, setNewName] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
   // BOOP-341: blank means "inherit" — the lens falls back to the
   // tenant's models document and then the runner default.
   const [newModel, setNewModel] = useState("");
   const [newTemperature, setNewTemperature] = useState("");
-  // Per-lens edit buffer, keyed by lens name. Absent = no pending edit.
-  const [edits, setEdits] = useState<Record<string, CustomSkillDoc>>({});
+  // Per-lens edit buffer, keyed by lens name. Absent = no pending
+  // edit. These hold the RAW text of each box, never a parsed
+  // number: a numeric round-trip on every keystroke cannot hold a
+  // decimal point (typing "0.7" would render "0", then read the
+  // next digit as "07"), so the string is what the user sees and
+  // the number is derived once, at save.
+  const [drafts, setDrafts] = useState<Record<string, LensDraft>>({});
   const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -139,15 +155,29 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   }
 
   // BOOP-341: a lens is {name, prompt} plus an optional model /
-  // temperature. The blank model/temperature inputs mean "inherit",
-  // so they are omitted from the document rather than sent as "".
-  function lensFrom(name: string, prompt: string, model: string, temperature: string): CustomSkillDoc {
-    const lens: CustomSkillDoc = { name: name.trim(), prompt: prompt.trim() };
-    if (model.trim() !== "") lens.model = model.trim();
-    const t = Number(temperature);
-    if (temperature.trim() !== "" && Number.isFinite(t)) lens.temperature = t;
-    return lens;
-  }
+  // temperature. The model and temperature boxes hold raw strings;
+  // blank means "inherit", so the key is omitted rather than sent
+  // as "". A non-numeric temperature is an ERROR, not a silent
+  // omit — the add path used to drop it and still report a save,
+  // which is the same saved-but-never-applied shape the required
+  // prompt rule closes on the receiver.
+  const lensFromDraft = (
+    lens: CustomLensDoc,
+    draft: LensDraft,
+  ): { lens: CustomLensDoc; error: string | null } => {
+    const next: CustomLensDoc = { name: lens.name, prompt: lens.prompt };
+    const model = draft.model.trim();
+    if (model !== "") next.model = model;
+    const temperature = draft.temperature.trim();
+    if (temperature !== "") {
+      const t = Number(temperature);
+      if (!Number.isFinite(t)) {
+        return { lens: next, error: `${lens.name}: temperature must be a number between 0 and 2` };
+      }
+      next.temperature = t;
+    }
+    return { lens: next, error: null };
+  };
 
   // One PATCH path for every write below: validate the whole array
   // (a PATCH replaces it wholesale, so a bad row anywhere fails the
@@ -170,11 +200,51 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     }
   }
 
+  // The stored lens rendered into the same string shape the boxes
+  // hold, so "is this row dirty" is a string comparison and not a
+  // numeric one.
+  const renderedDraft = (lens: CustomLensDoc): LensDraft => ({
+    model: lens.model ?? "",
+    temperature: typeof lens.temperature === "number" ? String(lens.temperature) : "",
+  });
+
+  const draftFor = (lens: CustomLensDoc): LensDraft => drafts[lens.name] ?? renderedDraft(lens);
+  const isDirty = (lens: CustomLensDoc): boolean => {
+    const draft = draftFor(lens);
+    const rendered = renderedDraft(lens);
+    return draft.model !== rendered.model || draft.temperature !== rendered.temperature;
+  };
+
+  const setDraft = (name: string, patch: Partial<LensDraft>) => {
+    setDrafts((prev) => {
+      const current = prev[name];
+      if (!current) {
+        const lens = customs.find((c) => c.name === name);
+        if (!lens) return prev;
+        return { ...prev, [name]: { ...renderedDraft(lens), ...patch } };
+      }
+      return { ...prev, [name]: { ...current, ...patch } };
+    });
+  };
+
+  const clearDraft = (name: string) =>
+    setDrafts((prev) => {
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+
   async function addCustom() {
-    const ok = await saveLenses(
-      [...customs, lensFrom(newName, newPrompt, newModel, newTemperature)],
-      "Lens saved.",
+    const draft: LensDraft = { model: newModel, temperature: newTemperature };
+    const built = lensFromDraft(
+      { name: newName.trim(), prompt: newPrompt },
+      draft,
     );
+    if (built.error) {
+      setStatus({ kind: "err", text: built.error });
+      return;
+    }
+    const ok = await saveLenses([...customs, built.lens], "Lens saved.");
     if (!ok) return;
     setNewName("");
     setNewPrompt("");
@@ -184,39 +254,32 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
 
   async function removeCustom(name: string) {
     await saveLenses(customs.filter((c) => c.name !== name), `Removed ${name}.`);
-    setEdits((prev) => {
-      const next = { ...prev };
-      delete next[name];
-      return next;
-    });
+    clearDraft(name);
   }
 
-  async function saveEdit(name: string) {
-    const edit = edits[name];
-    if (!edit) return;
-    const next = customs.map((c) => (c.name === name ? edit : c));
-    if (await saveLenses(next, `Saved ${name}.`)) {
-      setEdits((prev) => {
-        const rest = { ...prev };
-        delete rest[name];
-        return rest;
-      });
+  async function saveEdit(lens: CustomLensDoc) {
+    const built = lensFromDraft(lens, draftFor(lens));
+    if (built.error) {
+      setStatus({ kind: "err", text: built.error });
+      return;
+    }
+    const next = customs.map((c) => (c.name === lens.name ? built.lens : c));
+    if (await saveLenses(next, `Saved ${lens.name}.`)) {
+      clearDraft(lens.name);
     }
   }
-
-  const editOf = (lens: CustomSkillDoc): CustomSkillDoc => edits[lens.name] ?? lens;
-  const temperatureText = (lens: CustomSkillDoc) =>
-    typeof lens.temperature === "number" ? String(lens.temperature) : "";
 
   const activeCount = allowList === null ? resolved.length : allowList.length;
   const isEnabled = (name: string) =>
     allowList === null ? true : allowList.includes(name);
   // BOOP-341: authored lenses share the tenant's dispatch quota
-  // with the catalog panel, and the runner dispatches the panel in
-  // order — defaults first, then lenses in the order listed. Say so
-  // plainly rather than letting a tenant wonder why their lens
-  // stopped running.
-  const overCeiling = quota > 0 && customs.length >= quota;
+  // with the catalog panel — the runner dispatches the panel in
+  // order, defaults first, then lenses in the order listed. This is
+  // a worst case, not a per-run prediction: the catalog panel only
+  // crowds lenses out when it fills the ceiling, so warn once the
+  // authored count reaches the quota rather than implying a
+  // specific lens will not run.
+  const nearCeiling = quota > 0 && customs.length >= quota;
 
   return (
     <div style={page}>
@@ -251,16 +314,17 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
           Your own review lenses. The prompt is the lens checklist and rides to the Job verbatim — it is required,
           because a lens with no prompt never runs. A model or temperature left blank inherits the runner default.
         </p>
-        {overCeiling ? (
+        {nearCeiling ? (
           <p style={{ ...warn, margin: "0 0 0.75rem" }}>
-            {plan} dispatches at most {quota} lenses per review. Your lenses share that ceiling with the catalog
-            skills above and are dispatched last, so lenses past position {quota} will not run.
+            {plan} dispatches at most {quota} lenses per review, and your lenses share that ceiling with the catalog
+            skills above. Lenses are dispatched last, so once the catalog panel fills the ceiling none of them run.
+            Keep the authored list short, or turn catalog skills off above.
           </p>
         ) : null}
         <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: 720 }}>
           {customs.map((c) => {
-            const draft = editOf(c);
-            const dirty = draft !== c;
+            const draft = draftFor(c);
+            const dirty = isDirty(c);
             return (
               <div
                 key={c.name}
@@ -276,7 +340,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
                   </span>
                   <div style={{ display: "flex", gap: "0.35rem", flexShrink: 0 }}>
                     {dirty ? (
-                      <button style={buttonPrimary} onClick={() => void saveEdit(c.name)}>
+                      <button style={buttonPrimary} onClick={() => void saveEdit(c)}>
                         Save
                       </button>
                     ) : null}
@@ -289,35 +353,15 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
                   <input
                     style={input}
                     placeholder="model (blank = inherit)"
-                    value={draft.model ?? ""}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setEdits((prev) => {
-                        const next = { ...prev };
-                        const base = prev[c.name] ?? c;
-                        next[c.name] = v.trim() === "" ? { ...base, model: undefined } : { ...base, model: v };
-                        return next;
-                      });
-                    }}
+                    value={draft.model}
+                    onChange={(e) => setDraft(c.name, { model: e.target.value })}
                   />
                   <input
                     style={input}
                     inputMode="decimal"
                     placeholder="temp 0–2"
-                    value={temperatureText(draft)}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setEdits((prev) => {
-                        const next = { ...prev };
-                        const base = prev[c.name] ?? c;
-                        const t = Number(raw);
-                        next[c.name] =
-                          raw.trim() === "" || !Number.isFinite(t)
-                            ? { ...base, temperature: undefined }
-                            : { ...base, temperature: t };
-                        return next;
-                      });
-                    }}
+                    value={draft.temperature}
+                    onChange={(e) => setDraft(c.name, { temperature: e.target.value })}
                   />
                 </div>
               </div>
@@ -346,7 +390,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
             </button>
           </div>
           <p style={muted}>
-            {customs.length} of {MAX_CUSTOM_SKILLS} lenses authored.
+            {customs.length} of {MAX_CUSTOM_LENSES} lenses authored.
           </p>
         </div>
       </div>

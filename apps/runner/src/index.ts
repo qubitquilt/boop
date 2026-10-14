@@ -304,10 +304,10 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   // ahead of the registry — tenant intent beats the shipped
   // catalog. A corrupt document logs through errlog and keeps the
   // run on the shipped catalog.
-  const customLenses = parseCustomSkillsDoc(ctx.customSkillsJson);
-  const customExpertOverrides = Object.keys(customLenses.lenses).length > 0
+  const parsedLensDoc = parseCustomSkillsDoc(ctx.customSkillsJson);
+  const customExpertOverrides = Object.keys(parsedLensDoc.lenses).length > 0
     ? Object.fromEntries(
-        Object.values(customLenses.lenses).map((lens) => [lens.name, makeCustomExpert(lens)]),
+        Object.values(parsedLensDoc.lenses).map((lens) => [lens.name, makeCustomExpert(lens)]),
       )
     : undefined;
 
@@ -453,17 +453,17 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   // corrupt-doc parse failure on the boot log (the parse itself
   // ran above the deps assembly so the expertOverrides seam could
   // carry them).
-  if (customLenses.error) {
+  if (parsedLensDoc.error) {
     log.errlog("skills", "parse failed", {
       source: "BOOP_CUSTOM_SKILLS_JSON",
-      reason: customLenses.error,
+      reason: parsedLensDoc.error,
     });
   }
-  if (Object.keys(customLenses.lenses).length > 0) {
-    ctx.customLenses = customLenses.lenses;
+  if (Object.keys(parsedLensDoc.lenses).length > 0) {
+    ctx.customLenses = parsedLensDoc.lenses;
     log.log("skills", "custom lenses registered", {
       source: "BOOP_CUSTOM_SKILLS_JSON",
-      names: Object.keys(customLenses.lenses),
+      names: Object.keys(parsedLensDoc.lenses),
     });
   }
 
