@@ -286,7 +286,7 @@ test("reconcileSummary: a line-0 inline never becomes a path:0 cell even when it
       path: "apps/receiver/internal/webhook/handler.go",
       line: 0,
       body: "unanchored",
-      findingId: "B1",
+      narratorId: "B1",
     },
   ];
   const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
@@ -328,7 +328,7 @@ test("reconcileSummary: line-0 inlines are never synthesized into rows (BOOP-438
     "",
   ].join("\n");
   const inlines = [
-    { path: "src/x.ts", line: 0, body: "unanchored", findingId: "X9" },
+    { path: "src/x.ts", line: 0, body: "unanchored", narratorId: "X9" },
   ];
   const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
   assert.equal(out.includes(":0"), false);
@@ -392,7 +392,7 @@ test("reconcileSummary: falls back to expert pin when no inlines supplied (back-
   assert.equal(report.rowsPatchedNoInlineSamples[0]?.id, "B1");
 });
 
-test("reconcileSummary: matches by findingId when narrator tags inlines (boop-210-5 contract)", () => {
+test("reconcileSummary: matches by narratorId when narrator tags inlines (boop-210-5 contract)", () => {
   // The new SKILL.md contract: each inline carries a finding
   // id (`B1: path:line: body`). The reconciler maps by id
   // directly, no positional ambiguity. The boop-210-5 fix.
@@ -406,9 +406,9 @@ test("reconcileSummary: matches by findingId when narrator tags inlines (boop-21
     "",
   ].join("\n");
   const inlines = [
-    { path: "apps/receiver/internal/webhook/handler.go", line: 1229, body: "B1 inline", findingId: "B1" },
-    { path: "apps/receiver/internal/webhook/handler.go", line: 508, body: "F1 inline", findingId: "F1" },
-    { path: "apps/receiver/internal/store/rate_limit.go", line: 101, body: "F2 inline", findingId: "F2" },
+    { path: "apps/receiver/internal/webhook/handler.go", line: 1229, body: "B1 inline", narratorId: "B1" },
+    { path: "apps/receiver/internal/webhook/handler.go", line: 508, body: "F1 inline", narratorId: "F1" },
+    { path: "apps/receiver/internal/store/rate_limit.go", line: 101, body: "F2 inline", narratorId: "F2" },
   ];
   const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
   assert.match(out, /\| B1 \| 🔴 Blocking \| `apps\/receiver\/internal\/webhook\/handler\.go:1229` \|/);
@@ -434,7 +434,7 @@ test("reconcileSummary: mixed (some inlines tagged, some positional) works", () 
   const inlines = [
     // First inline is id-tagged (F2 even though it appears first
     // in emit order — id-based matching routes it to F2).
-    { path: "apps/r2.go", line: 99, body: "x", findingId: "F2" },
+    { path: "apps/r2.go", line: 99, body: "x", narratorId: "F2" },
     // Untagged inlines walk in emit order: B1, F1.
     { path: "apps/r1.go", line: 1, body: "y" },
     { path: "apps/r1.go", line: 2, body: "z" },
@@ -471,7 +471,7 @@ test("reconcileSummary: synthesizes rows from inlines when every narrator row wa
       // The narrator's invented prefix carried onto the inline
       // (the boop-210-5 tagging contract). Q is not a canonical
       // prefix, so the row keeps the Q1 id with the Info tier.
-      findingId: "Q1",
+      narratorId: "Q1",
     },
   ];
   const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
@@ -486,7 +486,7 @@ test("reconcileSummary: synthesizes rows from inlines when every narrator row wa
 });
 
 test("reconcileSummary: synthesized row maps a tagged inline to its canonical tier", () => {
-  // A findingId-tagged inline resolves to the canonical
+  // A narratorId-tagged inline resolves to the canonical
   // finding's tier, not Info. The narrator row is out of
   // range (B9), so the table kept nothing and the backfill
   // runs; the inline's B1 tag maps to the canonical first
@@ -499,7 +499,7 @@ test("reconcileSummary: synthesized row maps a tagged inline to its canonical ti
     "",
   ].join("\n");
   const inlines = [
-    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "zero sentinel", findingId: "B1" },
+    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "zero sentinel", narratorId: "B1" },
   ];
   const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
   assert.match(
@@ -524,7 +524,7 @@ test("reconcileSummary: synthesizes a table under ## Findings when the narrator 
     "- Verified the hash covers every slot.",
   ].join("\n");
   const inlines = [
-    { path: "lib/cache/key.ts", line: 12, body: "hash input misses the locale field", findingId: "F1" },
+    { path: "lib/cache/key.ts", line: 12, body: "hash input misses the locale field", narratorId: "F1" },
     { path: "lib/cache/key.ts", line: 30, body: "Q: is the old key still read anywhere?" },
   ];
   const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
@@ -562,7 +562,7 @@ test("reconcileSummary: does not synthesize when the table kept at least one row
     "",
   ].join("\n");
   const inlines = [
-    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "magic number", findingId: "F1" },
+    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "magic number", narratorId: "F1" },
   ];
   const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
   assert.match(out, /\| F1 \| 🟡 Follow-up \| `apps\/receiver\/internal\/store\/installations\.go:184` \|/);
@@ -574,7 +574,7 @@ test("reconcileSummary: synthesis caps long inline bodies in the Summary cell", 
   const summary = ["## Findings", "", ...TABLE_HEADER].join("\n");
   const longBody = "x".repeat(300);
   const inlines = [
-    { path: "lib/a.ts", line: 1, body: longBody, findingId: "F1" },
+    { path: "lib/a.ts", line: 1, body: longBody, narratorId: "F1" },
   ];
   const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
   assert.match(out, /x{119}…/);
@@ -587,7 +587,7 @@ test("reconcileSummary: synthesis escapes pipes in inline bodies", () => {
   // so the row stays a valid 4-cell GFM row.
   const summary = ["## Findings", "", ...TABLE_HEADER].join("\n");
   const inlines = [
-    { path: "lib/a.ts", line: 1, body: "use `a | b` here", findingId: "F1" },
+    { path: "lib/a.ts", line: 1, body: "use `a | b` here", narratorId: "F1" },
   ];
   const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
   const rowLine = out.split("\n").find((l) => l.includes("lib/a.ts:1"));
@@ -617,7 +617,7 @@ test("reconcileSummary: separator-less empty table gets the separator synthesize
       path: "lib/jobs/ingest.go",
       line: 42,
       body: "Is the queue depth checked before the read?",
-      findingId: "Q1",
+      narratorId: "Q1",
     },
   ];
   const { summary: out } = reconcileSummary(summary, canonicalFindings(), inlines);
@@ -726,8 +726,8 @@ test("reconcileSummary: synthesized rows keep their canonical findings out of th
     "",
   ].join("\n");
   const inlines = [
-    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "zero sentinel", findingId: "B1" },
-    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "magic number", findingId: "F1" },
+    { path: "apps/receiver/internal/store/installations.go", line: 191, body: "zero sentinel", narratorId: "B1" },
+    { path: "apps/receiver/internal/store/installations.go", line: 184, body: "magic number", narratorId: "F1" },
   ];
   const { report } = reconcileSummary(summary, canonicalFindings(), inlines);
   assert.equal(report.rowsSynthesized, 2);
@@ -798,7 +798,7 @@ test("dropFindingsRows: drops the row an unanchorable comment owns, by id", () =
   const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
     {
-      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", narratorId: "B1" }],
       anchored: [{ path: "b.ts", line: 6, body: "kept" }],
     },
   );
@@ -824,8 +824,8 @@ test("dropFindingsRows: refuses a row an anchored inline claims by id", () => {
   const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
     {
-      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
-      anchored: [{ path: "a.ts", line: 5, body: "anchored", findingId: "B1" }],
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", narratorId: "B1" }],
+      anchored: [{ path: "a.ts", line: 5, body: "anchored", narratorId: "B1" }],
     },
   );
   assert.equal(rowsDropped, 0);
@@ -878,7 +878,7 @@ test("dropFindingsRows: a lookalike row outside a Findings table is untouched", 
   const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
     {
-      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", narratorId: "B1" }],
       anchored: [],
     },
   );
@@ -905,7 +905,7 @@ test("dropFindingsRows: a pipe-led line that is not a findings row survives insi
   const { summary: out, rowsDropped } = dropFindingsRows(
     summary,
     {
-      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", narratorId: "B1" }],
       anchored: [],
     },
   );
@@ -932,7 +932,7 @@ test("reconcileSummary: a pipe-led line that is not a findings row is copied thr
       path: "apps/receiver/internal/store/installations.go",
       line: 0,
       body: "unanchored",
-      findingId: "B1",
+      narratorId: "B1",
     },
   ];
   const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
@@ -1036,7 +1036,7 @@ test("reconcileSummary: a same-id twin on the kept row's path records foldedInto
 
 test("reconcileSummary: a backfill-kept twin's same-id sibling still reaches the fold record (BOOP-346)", () => {
   // The reachable masking shape on the backfill path: the same canonical
-  // id on two findings, one kept through a `findingId`-tagged inline (the
+  // id on two findings, one kept through a `narratorId`-tagged inline (the
   // synthesized row) while the narrator's own rows drop under an invented
   // prefix. Reverting the backfill identity write to id keying masks the
   // twin and empties the fold record; this pins that write.
@@ -1052,7 +1052,7 @@ test("reconcileSummary: a backfill-kept twin's same-id sibling still reaches the
     "",
   ].join("\n");
   const inlines = [
-    { path: "a.ts", line: 5, body: "anchor this", findingId: "B1" },
+    { path: "a.ts", line: 5, body: "anchor this", narratorId: "B1" },
   ];
   const { report } = reconcileSummary(summary, findings, inlines);
   assert.equal(report.rowsSynthesized, 1);

@@ -1607,7 +1607,7 @@ test("parseReviewOutput parses the JSON inline shape with existing_code (BOOP-43
       path: "src/foo.ts",
       line: 0,
       body: "rename this",
-      findingId: "B1",
+      narratorId: "B1",
       existingCode: "const c = 3;",
     },
   ]);
@@ -1626,10 +1626,10 @@ test("parseReviewOutput accepts existingCode camelCase and honours a line with n
       path: "src/foo.ts",
       line: 0,
       body: "snippet wins",
-      findingId: "B1",
+      narratorId: "B1",
       existingCode: "const c = 3;",
     },
-    { path: "src/bar.ts", line: 7, body: "legacy json", findingId: "B2" },
+    { path: "src/bar.ts", line: 7, body: "legacy json", narratorId: "B2" },
   ]);
 });
 
@@ -1647,7 +1647,7 @@ test("parseReviewOutput keeps legacy lines beside JSON lines", () => {
     path: "src/bar.ts",
     line: 7,
     body: "legacy",
-    findingId: "F2",
+    narratorId: "F2",
   });
 });
 
@@ -1664,7 +1664,7 @@ test("parseReviewOutput skips a malformed JSON line without dropping a valid sib
       path: "src/bar.ts",
       line: 0,
       body: "good",
-      findingId: "B2",
+      narratorId: "B2",
       existingCode: "const z = 1;",
     },
   ]);

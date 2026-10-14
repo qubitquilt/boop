@@ -66,7 +66,7 @@ export type ParsedFileDiff = {
 export type AnchorCandidate = Pick<InlineComment, "path" | "body"> & {
   line?: number;
   existingCode?: string;
-  findingId?: string;
+  narratorId?: string;
 };
 
 export type ResolvedAnchor = {

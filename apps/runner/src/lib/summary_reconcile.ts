@@ -65,16 +65,16 @@ import type { DedupeRecordEntry, Finding } from "../types.ts";
 // canonical source; we accept the minimal projection here
 // so the reconciler has no transitive deps on Review.
 //
-// `findingId` is the optional id tag the narrator emits on
-// each inline (`B1: path:line: body`). When present, the
-// reconciler uses id-based matching instead of position-based
-// matching — the boop-210-5 fix. When absent (older model
+// `narratorId` is the narrator's row label (`B1`, `F2`) for the finding
+// each inline belongs to; it is NOT the canonical `Finding.id` (`B-1`).
+// When present, the reconciler uses id-based matching instead of
+// position-based matching — the boop-210-5 fix. When absent (older model
 // output, pre-fix runs), fall back to position.
 export type InlineProjection = {
   path: string;
   line: number;
   body: string;
-  findingId?: string;
+  narratorId?: string;
 };
 
 type Severity = Finding["severity"];
@@ -214,7 +214,7 @@ function idFromFinding(index: Record<Severity, Finding[]>, f: Finding): string {
 // Returns the canonical Finding or undefined when (prefix, num)
 // is out of range or the prefix is unknown.
 //
-// When the narrator emitted inlines with `findingId` tags, the
+// When the narrator emitted inlines with `narratorId` tags, the
 // byId index maps the narrator's id (`B1`) directly to the
 // inline. When inlines are unflagged, byId is still populated
 // via the position-based fallback in buildInlineIndex. Either
@@ -230,7 +230,7 @@ function lookupById(
   prefix: string,
   num: number,
   inlineById: Map<string, InlineProjection>,
-): { finding: Finding; id: string; inlinePathLine?: string } | undefined {
+): { finding: Finding; narratorId: string; inlinePathLine?: string } | undefined {
   const tier = ID_PREFIX_TO_TIER[prefix];
   if (!tier) return undefined;
   const list = index[tier];
@@ -252,14 +252,14 @@ function lookupById(
   }
   return {
     finding,
-    id: narratorId,
+    narratorId,
     ...(inlinePathLine ? { inlinePathLine } : {}),
   };
 }
 
 // buildInlineIndex groups the inline comments by narrator id
 // (`B1`, `F2`, `O3`) for direct lookup. Inlines without a
-// findingId fall back to the position-based grouping so
+// narratorId fall back to the position-based grouping so
 // older model output still maps correctly.
 function buildInlineIndex(
   findings: Finding[],
@@ -273,15 +273,15 @@ function buildInlineIndex(
   if (!inlines || inlines.length === 0) return { byId, byPosition };
   const index = indexBySeverity(findings);
   // First pass: id-based matching. An inline carrying
-  // `findingId: "B1"` maps to the canonical first blocking
+  // `narratorId: "B1"` maps to the canonical first blocking
   // finding. This is the contract the SKILL.md now mandates.
   for (const c of inlines) {
     if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
-    if (!c.findingId) continue;
-    byId.set(c.findingId, c);
+    if (!c.narratorId) continue;
+    byId.set(c.narratorId, c);
   }
   // Second pass: position-based for inlines without a
-  // findingId. Walk the inlines in emitted order and map
+  // narratorId. Walk the inlines in emitted order and map
   // each to the next canonical finding in severity-tier
   // order (B-1, B-2, F-1, F-2, O-1, O-2, I-1, …). This is
   // the boop-210-5 fallback path: inlines arrive in the
@@ -293,7 +293,7 @@ function buildInlineIndex(
       typeof c.path === "string" &&
       Number.isInteger(c.line) &&
       c.line > 0 &&
-      !c.findingId,
+      !c.narratorId,
   );
   if (unflagged.length > 0) {
     const tierOrder: Severity[] = ["blocking", "follow-up", "optional", "info"];
@@ -309,9 +309,9 @@ function buildInlineIndex(
       const c = unflagged[cursor];
       const f = flat[k];
       if (!f) continue;
-      const id = idFromFinding(index, f);
+      const narratorId = idFromFinding(index, f);
       if (c) {
-        byId.set(id, c);
+        byId.set(narratorId, c);
       }
       cursor += 1;
     }
@@ -321,7 +321,7 @@ function buildInlineIndex(
 
 // groupInlinesByTableOrder was the original positional
 // fallback. buildInlineIndex now folds the positional
-// fallback in (inlines without a findingId are mapped by
+// fallback in (inlines without a narratorId are mapped by
 // emitted order), so this helper is no longer needed.
 // Kept commented for the audit trail; remove on the next
 // release after the boop-210-5 retro lands.
@@ -376,7 +376,7 @@ function inlineCellSummary(body: string): string {
 // synthesizeRowsFromInlines builds Findings-table data rows from
 // the inline comments when the narrator's table kept nothing.
 // Tier + id resolution per inline:
-//   - a `findingId` tag (or the position-based fallback in
+//   - a `narratorId` tag (or the position-based fallback in
 //     buildInlineIndex) that maps to a canonical finding gets the
 //     canonical id + tier;
 //   - anything else (invented prefix, out-of-range id, untagged
@@ -424,9 +424,9 @@ function synthesizeRowsFromInlines(
   for (const c of inlines || []) {
     if (!c || typeof c.path !== "string" || !Number.isInteger(c.line) || c.line <= 0) continue;
     const key = `${c.path}:${c.line}:${c.body}`;
-    // `c.findingId` is the narrator's row label; the local carries the
+    // `c.narratorId` is the narrator's row label; the local carries the
     // same name to the row cell and the ledger's `narratorId`.
-    let narratorId = c.findingId || inlineKeyToId.get(key) || "";
+    let narratorId = c.narratorId || inlineKeyToId.get(key) || "";
     if (!narratorId) {
       fallbackCounter += 1;
       narratorId = `I${fallbackCounter}`;
@@ -596,12 +596,12 @@ export function dropFindingsRows(
 ): DropResult {
   const anchoredIds = new Set(
     comments.anchored
-      .map((c) => c.findingId)
+      .map((c) => c.narratorId)
       .filter((id): id is string => typeof id === "string" && id.length > 0),
   );
   const ids = new Set(
     comments.unanchored
-      .map((c) => c.findingId)
+      .map((c) => c.narratorId)
       .filter((id): id is string => typeof id === "string" && id.length > 0)
       .filter((id) => !anchoredIds.has(id)),
   );
@@ -637,9 +637,20 @@ export function dropFindingsRows(
 // drop, which indexBySeverity currently makes unreachable, so its
 // contract cannot be pinned through reconcileSummary.
 export type ReconcileLedger = {
+  // Kept table rows, as (narrator row label, path) pairs.
   keptRowList: Array<{ narratorId: string; path: string }>;
+  // The Finding objects the posted table represents, by object identity
+  // (see the note above).
   keptCanonicalFindings: Set<Finding>;
+  // The path:line anchors a dropped row claimed. Values are the row's
+  // raw `path:line` string, the same space computeCanonicalFolded reads
+  // against a canonical finding's `${path}:${line}`.
   droppedPathLines: Set<string>;
+  // Canonical `Finding.id` values (e.g. "B-1"), NOT narrator row labels
+  // ("B1"). A narrator label here compiles cleanly but never matches the
+  // fold computation's canonical id, silently reclassifying a reconciler
+  // drop as a narrator fold. This set must hold canonical Finding.id
+  // values.
   reconcilerDroppedIds: Set<string>;
 };
 
@@ -656,7 +667,7 @@ function recordKept(ledger: ReconcileLedger, narratorId: string, finding: Findin
 // to the reconciler rather than to the narrator's prose choice.
 //
 // `canonicalId` is the finding's own id, not the narrator's row label
-// (`InlineProjection.findingId`).
+// (`InlineProjection.narratorId`).
 function recordDropped(ledger: ReconcileLedger, pathLine: string, canonicalId: string): void {
   ledger.droppedPathLines.add(pathLine);
   ledger.reconcilerDroppedIds.add(canonicalId);
@@ -881,7 +892,7 @@ export function reconcileSummary(
         continue;
       }
       const [, idPrefix, idNum, tierText, pathText, lineText, summaryText] = rowMatch;
-      const id = `${idPrefix ?? ""}${idNum ?? ""}`;
+      const rowNarratorId = `${idPrefix ?? ""}${idNum ?? ""}`;
       const pathLine: string = lineText
         ? `${pathText ?? ""}:${lineText}`
         : (pathText ?? "");
@@ -896,7 +907,7 @@ export function reconcileSummary(
         // not a narrator fold (2026-09-16 review, F1).
         ledger.droppedPathLines.add(pathLine);
         if (droppedSamples.length < 5) {
-          droppedSamples.push({ id, pathLine });
+          droppedSamples.push({ id: rowNarratorId, pathLine });
         }
         continue;
       }
@@ -926,14 +937,14 @@ export function reconcileSummary(
       const expectedPathLine =
         matched.inlinePathLine ||
         `${matched.finding.path}:${matched.finding.line}`;
-      const expectedId = matched.id;
+      const expectedNarratorId = matched.narratorId;
       const tierOk = (tierText ?? "").trim() === expectedTier;
       const pathLineOk = pathLine === expectedPathLine;
-      const idOk = id === expectedId;
+      const idOk = rowNarratorId === expectedNarratorId;
       if (idOk && pathLineOk && tierOk) {
         out.push(dataLine);
         keptThisTable += 1;
-        recordKept(ledger, expectedId, matched.finding);
+        recordKept(ledger, expectedNarratorId, matched.finding);
         continue;
       }
       rowsPatched += 1;
@@ -941,17 +952,17 @@ export function reconcileSummary(
         rowsPatchedNoInline += 1;
         if (rowsPatchedNoInlineSamples.length < 5) {
           rowsPatchedNoInlineSamples.push({
-            id: expectedId,
+            id: expectedNarratorId,
             expected: expectedPathLine,
           });
         }
       }
       const newRow =
-        `| ${expectedId} | ${expectedTier} | ` +
+        `| ${expectedNarratorId} | ${expectedTier} | ` +
         `\`${expectedPathLine}\` | ${(summaryText ?? "").trim()} |`;
       out.push(newRow);
       keptThisTable += 1;
-      recordKept(ledger, expectedId, matched.finding);
+      recordKept(ledger, expectedNarratorId, matched.finding);
     }
     if (keptThisTable === 0 && firstEmptyTable === null) {
       firstEmptyTable = {
