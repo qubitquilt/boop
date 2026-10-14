@@ -71,7 +71,12 @@ import {
   codeGraphStatus,
 } from "./codegraph.ts";
 import { collectRepoShape, collectDiffShape } from "./run-stats.ts";
-import { FLAG_AUTO_FIX, FLAG_CODE_GRAPH, isEnabled } from "./flags.ts";
+import {
+  FLAG_AUTO_FIX,
+  FLAG_CODE_GRAPH,
+  FLAG_LEARNINGS,
+  isEnabled,
+} from "./flags.ts";
 import {
   affectedTestsMessage,
   availableTestsMessage,
@@ -114,6 +119,12 @@ import {
 } from "./prior_findings.ts";
 import { walkthroughCoverageGaps } from "./walkthrough.ts";
 import {
+  buildLearningsBlock,
+  buildLearningsToc,
+  fetchRepoLearnings,
+} from "./learnings.ts";
+import { runReflection as defaultRunReflection } from "./reflection.ts";
+import {
   SELECTION_FOOTER_MARKER,
   hasSelectionFooter,
   renderSelectionBlock,
@@ -151,7 +162,7 @@ import { readSecretFile } from "./security.ts";
 import {
   generateWalkthrough as defaultGenerateWalkthrough,
 } from "./walkthrough.ts";
-import { postStage as defaultPostStage } from "./dashboard.ts";
+import { postStage as defaultPostStage, postRepoLearnings } from "./dashboard.ts";
 import {
   applyVerdicts,
   defaultValidateFindings,
@@ -188,6 +199,7 @@ type SubStageId =
   | "pr-narrative"
   | "walkthrough"
   | "code-graph"
+  | "learnings"
   | "classify"
   | "dispatch"
   | "gather"
@@ -196,7 +208,8 @@ type SubStageId =
   | "meta-review"
   | "narrate"
   | "ste-lint-mechanical"
-  | "ste-lint-polisher";
+  | "ste-lint-polisher"
+  | "reflection";
 
 export const STAGES: readonly Stage<MacroStageId>[] = [
   {
@@ -344,6 +357,18 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     run: codeGraphSubStage,
   },
   {
+    id: "learnings",
+    statusStage: null,
+    description:
+      "Read this repository's rolling learnings document from the receiver and render its heading TOC into ctx.learningsBlock. The body is NEVER inlined — the TOC is the whole point, because it keeps the context cost flat no matter how long the document grows. Gated on the `learnings` feature flag; silent no-op otherwise.",
+    input: "ctx.featureFlags, ctx.learningsFile, ctx.dashboardUrl, ctx.dashboardToken",
+    output: "state.learnings, ctx.learningsBlock",
+    idempotent: true,
+    retryable: false,
+    gate: learningsGate,
+    run: learningsSubStage,
+  },
+  {
     id: "classify",
     statusStage: null,
     description:
@@ -450,6 +475,18 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     retryable: true,
     gate: steLintPolisherGate,
     run: steLintPolisherSubStage,
+  },
+  {
+    id: "reflection",
+    statusStage: null,
+    description:
+      "Run the end-of-run reflection turn over the finished review: one LLM call whose only job is to edit the repository's learnings document in place through a path-pinned reader + writer. The runner compares the bytes against what it seeded and POSTs only when they differ, quoting the revision the read was taken at so a concurrent run's curation wins rather than being overwritten. Skipped entirely when the `learnings` flag is off or no document was seeded.",
+    input: "state.review, state.findings, state.learnings, ctx.learningsFile",
+    output: "state.reflectionTelemetry; the receiver's repo_learnings row",
+    idempotent: true,
+    retryable: false,
+    gate: reflectionGate,
+    run: reflectionSubStage,
   },
 ] as const satisfies readonly Stage[];
 
@@ -1670,6 +1707,65 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
     symbols: briefing.symbolCount,
     unresolved: briefing.unresolved,
     bytes: briefing.text.length,
+  });
+}
+
+// --- learnings sub-stage (BOOP-299) --------------------------------------
+
+// learningsGate is unconditional for the same reason codeGraphGate
+// is: a gate returning `ok: false` marks the whole run parseFailed
+// rather than skipping. "The tenant is not in the rollout" and
+// "this repo has no document yet" are both normal states of the
+// world, not failures, so they are decided in `run`.
+async function learningsGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function learningsSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  _overrides: Overrides,
+  state: State,
+): Promise<void> {
+  if (!isEnabled(ctx.featureFlags ?? {}, FLAG_LEARNINGS)) {
+    deps.log("learnings", "flag off; skipping the learnings document");
+    return;
+  }
+  const file = ctx.learningsFile;
+  if (!file) {
+    deps.log("learnings", "no learnings file path configured; skipping");
+    return;
+  }
+
+  // A missing document, an unreachable receiver, and a malformed
+  // body all resolve to null / an empty body. That is deliberate:
+  // the document is a side input, and a repository's first review
+  // is exactly the case where there is nothing to read yet.
+  const doc = await fetchRepoLearnings(ctx, deps);
+  const body = doc?.body ?? "";
+
+  // state.learnings is what the reflection turn needs — the
+  // revision in particular, because the write has to quote it or a
+  // concurrent run's curation gets clobbered.
+  state.learnings = { body, revision: doc?.revision ?? 0 };
+  const block = buildLearningsBlock({
+    body,
+    filePath: file,
+    // The block points at read_learnings, which buildAgentTools
+    // registers off this same ctx field. Keeping the two keyed on
+    // one value is what stops the prompt referencing a tool the
+    // model does not have.
+    canRead: ctx.toolsEnabled !== false && Boolean(deps.fs),
+  });
+  // A repo with nothing worth showing keeps the field unset
+  // rather than set to "": the prompt builders skip it either way,
+  // and buildAgentTools keys the reader off it, so an empty
+  // document must not leave a reader advertised.
+  if (block) ctx.learningsBlock = block;
+  deps.log("learnings", doc ? "document read" : "no document yet; seeding empty", {
+    bytes: body.length,
+    revision: doc?.revision ?? 0,
+    blockBytes: block.length,
   });
 }
 
@@ -3025,5 +3121,59 @@ async function steLintPolisherSubStage(
     finalDrift: result.finalDrift,
     threshold: ctx.steMaxDrift,
     telemetry: result.telemetry,
+  });
+}
+
+// --- reflection sub-stage (BOOP-299) -------------------------------------
+
+// reflectionGate is unconditional (see learningsGate): "nothing
+// worth remembering", "the turn failed", and "the curation was
+// empty" are all outcomes of a working run, and a gate reporting
+// any of them would fail a review that has already been posted.
+async function reflectionGate(): Promise<GateResult> {
+  return { ok: true };
+}
+
+async function reflectionSubStage(
+  ctx: Ctx,
+  deps: Deps,
+  overrides: Overrides,
+  state: State,
+): Promise<void> {
+  const doc = state.learnings;
+  const filePath = ctx.learningsFile;
+  if (!doc || !filePath) {
+    deps.log("reflection", "no seeded document; skipping");
+    return;
+  }
+  const runFn = overrides.runReflection || defaultRunReflection;
+  const result = await runFn(
+    {
+      summary: state.review?.summary || "",
+      findings: state.findings || [],
+      toc: buildLearningsToc(doc.body),
+      filePath,
+    },
+    doc,
+    ctx,
+    withStreamSink(deps, "reflection"),
+  );
+  state.reflectionTelemetry = result.telemetry;
+
+  // A run that learned nothing writes nothing. This is the common
+  // case — most PRs teach a repository nothing — and a POST that
+  // re-sends identical bytes would bump the revision and make the
+  // next run's optimistic write fail for no reason.
+  if (!result.ran || !result.changed) {
+    deps.log("reflection", result.ran ? "document unchanged; skipping the write" : "turn did not run; skipping the write", {
+      lines: result.lines,
+    });
+    return;
+  }
+  await postRepoLearnings(result.body, doc.revision, ctx, deps);
+  deps.log("reflection", "document written", {
+    lines: result.lines,
+    bytes: result.body.length,
+    baseRevision: doc.revision,
   });
 }

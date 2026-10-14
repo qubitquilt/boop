@@ -330,6 +330,74 @@ function buildTools(opts = {}) {
   return buildAgentTools(opts.ctx ?? { diffRange: "main...abc" }, deps);
 }
 
+// --- read_learnings (BOOP-299) ----------------------------------------
+
+test("read_learnings is absent when no document was seeded", () => {
+  // The prompt block and the tool are keyed on the same ctx field.
+  // `ctx.learningsFile` alone is not enough: loadConfig populates
+  // it at boot whether or not the `learnings` flag is on, so a
+  // flag-off run would advertise a tool pointed at a file that was
+  // never written.
+  assert.equal(hasTool(buildTools(), "read_learnings"), false);
+  assert.equal(
+    hasTool(
+      buildTools({
+        ctx: { diffRange: "main...abc", learningsFile: "/work/.boop/learnings.md" },
+      }),
+      "read_learnings",
+    ),
+    false,
+    "a configured path with no rendered block must not register the reader",
+  );
+});
+
+test("read_learnings is registered when the block promised it", () => {
+  const tools = buildTools({
+    ctx: {
+      diffRange: "main...abc",
+      learningsFile: "/work/.boop/learnings.md",
+      learningsBlock: "## What we already know about this repository\n\n- Build (L1-L3)\n",
+    },
+  });
+  assert.ok(hasTool(tools, "read_learnings"));
+  // No writer reaches the review path: only the reflection turn may
+  // edit the document.
+  assert.equal(hasTool(tools, "edit_learnings"), false);
+});
+
+test("read_learnings reads a 1-based inclusive line range", async () => {
+  const file = "/work/.boop/learnings.md";
+  const tools = buildTools({
+    ctx: {
+      diffRange: "main...abc",
+      learningsFile: file,
+      learningsBlock: "## What we already know about this repository\n\n- Build (L1-L5)\n",
+    },
+    fs: makeFsFake({ [file]: "l1\nl2\nl3\nl4\nl5" }),
+  });
+  const out = await findTool(tools, "read_learnings").execute({ from: 2, to: 4 });
+  assert.equal(out.lines, "l2\nl3\nl4");
+});
+
+test("read_learnings refuses a read wider than the cap", async () => {
+  // The document exists so a run pays only for the section it
+  // decides it needs. A tool that hands over everything turns that
+  // into a suggestion.
+  const file = "/work/.boop/learnings.md";
+  const tools = buildTools({
+    ctx: {
+      diffRange: "main...abc",
+      learningsFile: file,
+      learningsBlock: "## What we already know about this repository\n\n- Build (L1-L1)\n",
+    },
+    fs: makeFsFake({ [file]: "x" }),
+  });
+  await assert.rejects(
+    () => findTool(tools, "read_learnings").execute({ from: 1, to: 301 }),
+    /the cap is 300/,
+  );
+});
+
 // --- run_command execute --------------------------------------------
 
 test("run_command returns stdout/stderr + exitCode on success", async () => {

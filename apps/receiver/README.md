@@ -133,6 +133,7 @@ JWT mint. Unset, the admin surface 403s every caller.
 - `GET /api/runs` — paginated run history (data layer; platform-admin gated since BOOP-144)
 - `GET /api/stats` — stats aggregations (data layer; platform-admin gated since BOOP-144)
 - `POST /api/runs/{id}/telemetry` — runner reports final token + cost
+- `GET /api/runs/{id}/learnings` + `POST /api/runs/{id}/learnings` — the repo-scoped knowledge document (BOOP-299). One path, two methods; there is no `prior-findings` / `prior_findings` underscore trap here. Job-token gated, and the `(tenant, owner, repo)` key comes from the run row rather than the body. GET 404s until the repo has a document; POST takes `{body, base_revision}` and 409s on a stale revision so a concurrent run's curation wins instead of being overwritten.
 - `POST /api/runs/{id}/status` — runner reports lifecycle transitions
 
 The data-layer endpoints need `BOOP_DATABASE_URL` (a Postgres DSN;

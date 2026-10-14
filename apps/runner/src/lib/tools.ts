@@ -56,6 +56,7 @@ import { reviewRange } from "./security.ts";
 import { isSetupManifestPath } from "./setup.ts";
 import { codeGraphRelation } from "./codegraph.ts";
 import { FLAG_CODE_HISTORY, isEnabled } from "./flags.ts";
+import { buildReadLearningsTool } from "./learnings.ts";
 import { deniedFixPathReason } from "./autofix_select.ts";
 import type { Ctx, Deps, ExecFileLike, FsLike } from "../types.ts";
 
@@ -868,6 +869,16 @@ export function buildAgentTools(
     // other).
     ...(isEnabled((ctx?.featureFlags ?? {}) as Record<string, boolean>, FLAG_CODE_HISTORY)
       ? [gitLogTool(execFile, repoDir, caps.gitLog, deps)]
+      : []),
+    // BOOP-299: the reader half of the repo-learnings pair, from the
+    // same factory the reflection turn uses. Keyed on the prompt
+    // BLOCK, not on the configured path: `ctx.learningsFile` is
+    // populated at boot whether or not the flag is on, and a
+    // flag-off run would otherwise advertise a tool pointed at a
+    // file that was never written. The block is the promise the
+    // prompt makes, so the tool follows the promise.
+    ...(ctx?.learningsBlock && ctx?.learningsFile
+      ? [buildReadLearningsTool(fs, ctx.learningsFile)]
       : []),
   ];
 }

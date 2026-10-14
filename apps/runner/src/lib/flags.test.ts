@@ -14,6 +14,7 @@ import {
   FLAG_AUTO_FIX,
   FLAG_CODE_GRAPH,
   FLAG_CODE_HISTORY,
+  FLAG_LEARNINGS,
   RUNNER_FEATURE_FLAG_KEYS,
   isEnabled,
   parseFeatureFlags,
@@ -182,7 +183,7 @@ describe("runner feature-flag keys", () => {
         if (key === null) continue;
         assert.doesNotMatch(
           key,
-          /^["'](code_graph|code_history|auto_fix)["']$/,
+          /^["'](code_graph|code_history|auto_fix|learnings)["']$/,
           `${path}: isEnabled(${args.trim()}) uses a bare flag literal; ` +
             `use the declared FLAG_* constant`,
         );
@@ -263,11 +264,17 @@ describe("runner feature-flag keys", () => {
     // compare identifiers. The `declared` check below maps each
     // identifier to its value and confirms the value is a declared
     // key — which is the half that actually fails on drift.
-    const IDENTIFIERS = ["FLAG_CODE_GRAPH", "FLAG_CODE_HISTORY", "FLAG_AUTO_FIX"];
+    const IDENTIFIERS = [
+      "FLAG_CODE_GRAPH",
+      "FLAG_CODE_HISTORY",
+      "FLAG_AUTO_FIX",
+      "FLAG_LEARNINGS",
+    ];
     const IDENTIFIER_VALUE: Record<string, string> = {
       FLAG_CODE_GRAPH: FLAG_CODE_GRAPH,
       FLAG_CODE_HISTORY: FLAG_CODE_HISTORY,
       FLAG_AUTO_FIX: FLAG_AUTO_FIX,
+      FLAG_LEARNINGS: FLAG_LEARNINGS,
     };
     const declared = new Set(RUNNER_FEATURE_FLAG_KEYS);
     let gates = 0;
@@ -293,13 +300,13 @@ describe("runner feature-flag keys", () => {
     // future cleanup reads the two as redundant and drops this,
     // the scanner test above still passes while the walk silently
     // stops seeing the real gates.
-    assert.equal(gates, 5, "expected the five documented gate call sites");
+    assert.equal(gates, 6, "expected the six documented gate call sites");
   });
 
   it("declares every key exactly once in the key list", () => {
     assert.deepEqual(
       [...RUNNER_FEATURE_FLAG_KEYS].sort(),
-      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX].sort(),
+      [FLAG_CODE_GRAPH, FLAG_CODE_HISTORY, FLAG_AUTO_FIX, FLAG_LEARNINGS].sort(),
     );
     // No duplicates — a repeated entry would mean the list drifted.
     assert.equal(
@@ -317,6 +324,7 @@ describe("runner feature-flag keys", () => {
     assert.equal(FLAG_CODE_GRAPH, "code_graph");
     assert.equal(FLAG_CODE_HISTORY, "code_history");
     assert.equal(FLAG_AUTO_FIX, "auto_fix");
+    assert.equal(FLAG_LEARNINGS, "learnings");
   });
 
   it("each declared key survives the env -> flags -> isEnabled round trip", () => {

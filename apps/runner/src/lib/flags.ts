@@ -77,10 +77,18 @@ export const FLAG_CODE_HISTORY = "code_history";
 // commit + push all live behind it). Flag off → the stage logs one
 // skip line and the pipeline is byte-identical to pre-wave runs.
 export const FLAG_AUTO_FIX = "auto_fix";
+// BOOP-299: the repo-level learnings document. Flag on → the
+// `learnings` sub-stage seeds the repository's rolling markdown
+// document and hands every expert its heading TOC, and the
+// `reflection` sub-stage curates the document at the end of the
+// run. Flag off → both log one skip line and the pipeline is
+// byte-identical to pre-BOOP-299 runs.
+export const FLAG_LEARNINGS = "learnings";
 
 /** Every key the runner reads. Add new flags here. */
 export const RUNNER_FEATURE_FLAG_KEYS: readonly string[] = [
   FLAG_CODE_GRAPH,
   FLAG_CODE_HISTORY,
   FLAG_AUTO_FIX,
+  FLAG_LEARNINGS,
 ];

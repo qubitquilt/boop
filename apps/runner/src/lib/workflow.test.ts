@@ -115,6 +115,8 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //   - ste-lint-polisher: adaptive LLM loop that rewrites
   //     drift until the threshold is met (or the loop
   //     plateaus / exhausts the iteration budget).
+  //   - reflection (BOOP-299): the end-of-run turn that edits
+  //     the repository's learnings document in place.
   assert.deepEqual(
     REVIEW_SUB_STAGES.map((s) => s.id),
     [
@@ -122,6 +124,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "pr-narrative",
       "walkthrough",
       "code-graph",
+      "learnings",
       "classify",
       "dispatch",
       "gather",
@@ -131,6 +134,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
       "narrate",
       "ste-lint-mechanical",
       "ste-lint-polisher",
+      "reflection",
     ],
   );
 });
@@ -507,6 +511,166 @@ test("code-graph sub-stage gates open even when it cannot run", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "code-graph");
   const deps = codeGraphDeps({ present: false });
   const gate = await stage.gate({}, { ...fakeCtx, featureFlags: {} }, deps);
+  assert.equal(gate.ok, true, "gate must not fail on an optional stage");
+});
+
+// --- BOOP-299: learnings + reflection sub-stages -------------------------
+//
+// The stage-level contract is the exit criterion: the document is
+// injected as a TOC with the body never inlined, and a run that
+// changes nothing skips the write.
+
+const LEARNINGS_DOC = [
+  "# Build & test",
+  "",
+  "- the Go receiver suite needs Postgres at BOOP_TEST_DATABASE_URL",
+  "",
+  "## TypeScript",
+  "",
+  "- `bun test src/lib/*.test.ts`",
+].join("\n");
+
+/** Run only the `learnings` sub-stage. */
+async function runLearnings(ctxOverrides = {}, fetchBody: unknown = null) {
+  const deps = recordingDeps({
+    fetchImpl: async () => ({
+      ok: true,
+      status: fetchBody ? 200 : 404,
+      text: async () => (fetchBody ? JSON.stringify(fetchBody) : ""),
+    }),
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+    featureFlags: { learnings: true },
+    ...ctxOverrides,
+  };
+  const state = {};
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "learnings");
+  await stage.run(ctx, deps, {}, state);
+  return { ctx, state, deps };
+}
+
+/** Run only the `reflection` sub-stage, recording any POST. */
+async function runReflectionStage(stateOverrides = {}, resultOverrides = {}) {
+  const posts = [];
+  const deps = recordingDeps({
+    fetchImpl: async (url, init) => {
+      posts.push({ url, init });
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const ctx = {
+    ...fakeCtx,
+    learningsFile: "/work/.boop/learnings.md",
+    dashboardUrl: "http://boop-receiver:8080",
+    dashboardToken: "secret",
+    jobName: "boop-qubitquilt-boop-1-aaaaaaa",
+  };
+  const state = {
+    learnings: { body: LEARNINGS_DOC, revision: 4 },
+    review: fakeReview(),
+    ...stateOverrides,
+  };
+  // runReflection is an Overrides seam, not a Deps field — the
+  // sub-stage reads it off the third argument to stage.run.
+  const overrides = {
+    runReflection: async () => ({
+      ran: true,
+      changed: false,
+      lines: 8,
+      body: "",
+      telemetry: null,
+      ...resultOverrides,
+    }),
+  };
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  await stage.run(ctx, deps, overrides, state);
+  return { posts, deps, state };
+}
+
+test("learnings sub-stage gates open even when it cannot run", async () => {
+  // A gate failure short-circuits the run. "Flag off" and "no
+  // document yet" are states of the world, not failures.
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "learnings");
+  const gate = await stage.gate({}, { ...fakeCtx, featureFlags: {} }, recordingDeps());
+  assert.equal(gate.ok, true, "gate must not fail on an optional stage");
+});
+
+test("learnings injects a TOC and never the body", async () => {
+  const { ctx, state } = await runLearnings(
+    {},
+    { body: LEARNINGS_DOC, revision: 4 },
+  );
+  assert.match(ctx.learningsBlock, /- Build & test \(L1-L7\)/);
+  assert.match(ctx.learningsBlock, /  - TypeScript \(L5-L7\)/);
+  // The load-bearing assertion for the whole feature.
+  assert.doesNotMatch(ctx.learningsBlock, /BOOP_TEST_DATABASE_URL/);
+  assert.doesNotMatch(ctx.learningsBlock, /bun test src/);
+  assert.equal(state.learnings.revision, 4);
+  assert.equal(state.learnings.body, LEARNINGS_DOC);
+});
+
+test("learnings no-ops silently when the flag is off", async () => {
+  const { ctx, state } = await runLearnings({ featureFlags: {} });
+  assert.equal(ctx.learningsBlock, undefined);
+  assert.equal(state.learnings, undefined);
+});
+
+test("learnings seeds an empty document on a repo's first review", async () => {
+  // A 404 is the normal state of a repo nobody has reviewed yet.
+  // It must not become a failed run or a rendered placeholder.
+  const { ctx, state } = await runLearnings({}, null);
+  assert.equal(state.learnings.revision, 0);
+  assert.equal(state.learnings.body, "");
+  assert.equal(ctx.learningsBlock, undefined);
+});
+
+test("reflection writes the document back only when the turn changed it", async () => {
+  const { posts } = await runReflectionStage(
+    {},
+    { changed: true, body: "# Build & test\n\n- a new fact\n" },
+  );
+  assert.equal(posts.length, 1);
+  assert.equal(
+    posts[0].url,
+    "http://boop-receiver:8080/api/runs/boop-qubitquilt-boop-1-aaaaaaa/learnings",
+  );
+  assert.equal(posts[0].init.headers["X-BOOP-Runner-Token"], "secret");
+  // The revision the READ was taken at, so a concurrent run's
+  // curation wins rather than being overwritten.
+  assert.deepEqual(JSON.parse(posts[0].init.body), {
+    body: "# Build & test\n\n- a new fact\n",
+    base_revision: 4,
+  });
+});
+
+test("reflection skips the write when the turn changed nothing", async () => {
+  // The exit criterion: "a run that changes nothing skips the
+  // write". Most PRs teach a repository nothing.
+  const { posts } = await runReflectionStage({}, { changed: false, body: LEARNINGS_DOC });
+  assert.equal(posts.length, 0);
+});
+
+test("reflection skips the write when the turn did not run", async () => {
+  const { posts } = await runReflectionStage(
+    {},
+    { ran: false, changed: true, body: "# rewritten\n" },
+  );
+  assert.equal(posts.length, 0);
+});
+
+test("reflection no-ops when no document was seeded", async () => {
+  const { posts } = await runReflectionStage({ learnings: undefined });
+  assert.equal(posts.length, 0);
+});
+
+test("reflection sub-stage gates open even when it cannot run", async () => {
+  const stage = REVIEW_SUB_STAGES.find((s) => s.id === "reflection");
+  const gate = await stage.gate({}, { ...fakeCtx }, recordingDeps());
   assert.equal(gate.ok, true, "gate must not fail on an optional stage");
 });
 
@@ -2612,18 +2776,21 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-  // QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297: the
-  // sub-workflow now has thirteen sub-stages (select, pr-narrative,
-  // walkthrough, code-graph, classify, dispatch, gather,
-  // kill-filter, prior-findings, meta-review, narrate,
-  // ste-lint-mechanical, ste-lint-polisher). All thirteen are
-  // recorded in state.sub.sniff on a clean run.
+// QUB-96 + STE polish + BOOP-PR-META + BOOP-108 + BOOP-297 +
+  // BOOP-299: the sub-workflow now has fifteen sub-stages (select,
+  // pr-narrative, walkthrough, code-graph, learnings, classify,
+  // dispatch, gather, kill-filter, prior-findings, meta-review,
+  // narrate, ste-lint-mechanical, ste-lint-polisher, reflection).
+  // All fifteen are recorded in state.sub.sniff on a clean run —
+  // including `learnings` and `reflection`, both of which pass
+  // through as no-ops when the flag is off.
   assert.deepEqual(state.sub, {
     sniff: [
       "select",
       "pr-narrative",
       "walkthrough",
       "code-graph",
+      "learnings",
       "classify",
       "dispatch",
       "gather",
@@ -2633,6 +2800,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
       "narrate",
       "ste-lint-mechanical",
       "ste-lint-polisher",
+      "reflection",
     ],
   });
 });

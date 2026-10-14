@@ -1,0 +1,157 @@
+package webhook
+
+// Repo-learnings persistence (BOOP-299).
+//
+// The runner's learnings read and write. The document is
+// repo-scoped and outlives every PR, so the handler derives the
+// (tenant, owner, repo) key from the run row in the URL rather than
+// taking it from the body: the runner has no tenant id to send,
+// and the job token already proves which run is speaking.
+//
+// Like every other runner endpoint these are gated on
+// X-BOOP-Runner-Token, not on the session/admin RBAC chain — the
+// runner has no session. A GET that finds no document 404s, which
+// the runner reads as "seed an empty one"; the store's missing-row
+// sentinel is never surfaced as a 500 because "not yet" is the
+// normal state of a repo on its first review.
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/michaelruelas/boop-receiver/internal/store"
+)
+
+// repoLearningsMaxBytes caps the POST body. The runner already
+// truncates the document to a line boundary before writing it; this
+// is the receiver's independent ceiling so a caller cannot fill the
+// row with an unbounded blob.
+const repoLearningsMaxBytes = 1 << 20
+
+type repoLearningsRequest struct {
+	Body string `json:"body"`
+	// BaseRevision is the revision the runner read. Zero means the
+	// document did not exist yet, which is also a valid write: the
+	// insert path has nothing to conflict with.
+	BaseRevision int64 `json:"base_revision"`
+}
+
+// learningsScope resolves the run in the URL and returns the repo
+// key it addresses. The second return is false when the run is not
+// visible yet (the runner should retry on its next stage) or when
+// the run predates tenant scoping and cannot address a document.
+func (h *Handler) learningsScope(r *http.Request) (runID string, key [3]string, ok bool) {
+	id := r.PathValue("id")
+	if id == "" {
+		return "", key, false
+	}
+	run, err := h.store.GetRun(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRun) {
+			return "", key, false
+		}
+		h.logger.Warn("repo learnings: get run", "run", id, "err", err)
+		return "", key, false
+	}
+	return id, [3]string{run.TenantID, run.Owner, run.Repo}, true
+}
+
+// RepoLearningsGet handles GET /api/runs/:id/learnings — the
+// runner's read adapter.
+func (h *Handler) RepoLearningsGet(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	// BOOP-213: the HMAC anchors on the URL :id, so a token minted for Job A
+	// cannot read Job B's document.
+	if !h.checkJobToken(r, r.PathValue("id")) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	_, key, ok := h.learningsScope(r)
+	if !ok {
+		http.Error(w, "run not found", http.StatusNotFound)
+		return
+	}
+	doc, err := h.store.GetRepoLearnings(r.Context(), key[0], key[1], key[2])
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownRepoLearnings) {
+			http.Error(w, "no learnings document yet", http.StatusNotFound)
+			return
+		}
+		h.logger.Warn("get repo learnings", "repo", key[1]+"/"+key[2], "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+// RepoLearningsPost handles POST /api/runs/:id/learnings — the
+// reflection turn's write. The runner skips it when the document is
+// byte-identical, so a 204 here means the curation changed.
+func (h *Handler) RepoLearningsPost(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		http.Error(w, "missing run id", http.StatusBadRequest)
+		return
+	}
+	if !h.checkJobToken(r, id) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var body repoLearningsRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, repoLearningsMaxBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	runID, key, ok := h.learningsScope(r)
+	if !ok {
+		http.Error(w, "run not found", http.StatusNotFound)
+		return
+	}
+	if key[0] == "" {
+		// A run predating tenant scoping cannot address a repo
+		// document; failing loudly beats writing one tenant's
+		// knowledge into another tenant's key.
+		http.Error(w, "run has no tenant scope", http.StatusBadRequest)
+		return
+	}
+	if body.BaseRevision < 0 {
+		http.Error(w, "base_revision must not be negative", http.StatusBadRequest)
+		return
+	}
+	saved, err := h.store.UpsertRepoLearnings(r.Context(), store.RepoLearnings{
+		TenantID:     key[0],
+		Owner:        key[1],
+		Repo:         key[2],
+		Body:         body.Body,
+		Revision:     body.BaseRevision,
+		UpdatedRunID: runID,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrStaleLearnings) {
+			// Another run on this repo curated first. Its document
+			// stands; ours was derived from a body that no longer
+			// exists. 409, not 500 — retrying would not help.
+			h.logger.Info("repo learnings: revision conflict, keeping stored document",
+				"repo", key[1]+"/"+key[2], "run", runID)
+			http.Error(w, "learnings document was updated by another run", http.StatusConflict)
+			return
+		}
+		h.logger.Warn("upsert repo learnings", "repo", key[1]+"/"+key[2], "err", err)
+		http.Error(w, "store error", http.StatusInternalServerError)
+		return
+	}
+	h.logger.Info("repo learnings written",
+		"repo", key[1]+"/"+key[2], "run", runID,
+		"revision", saved.Revision, "bytes", len(saved.Body))
+	w.WriteHeader(http.StatusNoContent)
+}

@@ -733,7 +733,10 @@ function buildOrchestratorLensRow(state: State): import("./types.ts").LensTeleme
   const wt = state.walkthroughTelemetry;
   const ct = state.classificationTelemetry;
   const nt = state.review?.telemetry;
-  const sources = [wt, ct, nt].filter((t): t is NonNullable<typeof t> => !!t);
+  // BOOP-299: the reflection turn is an orchestrator stage of the
+  // same kind, so its cost belongs in the same aggregate.
+  const rt = state.reflectionTelemetry;
+  const sources = [wt, ct, nt, rt].filter((t): t is NonNullable<typeof t> => !!t);
   if (sources.length === 0) return null;
   const model = nt?.model ?? wt?.model ?? ct?.model ?? "";
   const provider = nt?.provider ?? wt?.provider ?? ct?.provider ?? "";

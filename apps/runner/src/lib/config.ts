@@ -1,5 +1,6 @@
 import type { ProviderPreferences } from "../types.ts";
 import { parseFeatureFlags } from "./flags.ts";
+import { LEARNINGS_DEFAULT_FILE } from "./learnings.ts";
 
 // Path constants, defaults, and `loadConfig` for the runner.
 //
@@ -361,6 +362,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   modelsJson: string | null;
   defaultSkillSetJson: string | null;
   customSkillsJson: string | null;
+  // BOOP-299: where the repo's learnings document is seeded for
+  // this run. Deliberately NOT inside repoDir — the document is a
+  // BoopPr artifact, not part of the PR, and a file under the
+  // clone would show up in the diff and be reachable by the
+  // auto-fixer's commit. Overridable so a local run can put it
+  // somewhere writable on a workstation.
+  learningsFile: string;
 } {
   const required = [
     "PR_OWNER",
@@ -621,6 +629,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     modelsJson: env.BOOP_MODELS_JSON || null,
     defaultSkillSetJson: env.BOOP_DEFAULT_SKILL_SET_JSON || null,
     customSkillsJson: env.BOOP_CUSTOM_SKILLS_JSON || null,
+    learningsFile: env.BOOP_LEARNINGS_FILE || LEARNINGS_DEFAULT_FILE,
   };
 }
 

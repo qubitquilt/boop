@@ -250,6 +250,34 @@ export async function postPriorFindings(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
+// postRepoLearnings (BOOP-299) writes the repository's learnings
+// document back after the reflection turn edited it.
+//
+// Unlike every other POST here, this one carries a concurrency
+// token. `baseRevision` is the revision the run read at the top of
+// the review; the receiver rejects a write derived from a body that
+// is no longer current with a 409, which postWithRetry logs and
+// drops. That is the right outcome rather than a retry: the stored
+// document is the one a sibling run curated from a newer read, and
+// this run's version was derived from a body that no longer
+// exists.
+//
+// The "nothing changed" case never reaches here — the reflection
+// sub-stage compares the bytes first — so a 204 means the
+// document really did move.
+export async function postRepoLearnings(
+  body: string,
+  baseRevision: number,
+  ctx: Ctx,
+  deps: DashboardDeps,
+): Promise<void> {
+  if (!ctx.dashboardUrl || !ctx.dashboardToken) return;
+  if (typeof body !== "string" || body.length === 0) return;
+  const url = runUrl(ctx, "learnings");
+  const payload = JSON.stringify({ body, base_revision: baseRevision });
+  await postWithRetry(url, payload, ctx.dashboardToken, deps);
+}
+
 // fetchPriorSummary (BOOP-124) reads the PR's latest structured
 // summary back from the receiver — the narrate stage's prior
 // context, and the production replacement for the local

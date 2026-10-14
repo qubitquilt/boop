@@ -179,6 +179,20 @@ export type Ctx = {
   // by the dispatch width. The graph says *where to look*;
   // read_file and the `code_graph` tool fetch the code.
   codeGraphBlock?: string;
+  // BOOP-299: the repo's learnings document, as a heading TOC with
+  // line ranges plus the path the model reads ranges out of. The
+  // body is NEVER inlined — the point of the TOC is that the
+  // context cost of the document stays flat as it grows, and a
+  // block carrying the body would multiply that cost by the
+  // dispatch width exactly like codeGraphBlock does. Set by the
+  // `learnings` sub-stage when the tenant has the flag on.
+  learningsBlock?: string;
+  // BOOP-299: absolute path of the seeded learnings document,
+  // from BOOP_LEARNINGS_FILE. This is NOT the switch for the
+  // `read_learnings` tool — buildAgentTools keys that off
+  // learningsBlock, because this field is populated at boot
+  // whether or not the `learnings` flag is on.
+  learningsFile?: string;
   // Coverage gaps the walkthrough surfaced (rtk disabled,
   // file too large, language unknown). The prompt
   // builder passes them to the narrator so the TL;DR
@@ -524,6 +538,22 @@ export type State = {
     unresolved: number;
   };
 
+  // BOOP-299: what the `learnings` sub-stage read off the
+  // receiver, and what the `reflection` sub-stage needs to decide
+  // whether to write. `revision` is the concurrency token the write
+  // must quote back; 0 means the repo had no document yet, which
+  // is a valid write (the insert path has nothing to conflict
+  // with). Absent when the fetch failed — a knowledge feature must
+  // never fail a review, so "no document" and "could not read the
+  // document" converge on seeding an empty one.
+  learnings?: import("./lib/learnings.ts").RepoLearningsDoc;
+  // BOOP-299: the reflection turn's token + cost. It is an
+  // orchestrator stage, not a lens, so it feeds
+  // buildOrchestratorLensRow alongside the walkthrough,
+  // classifier, and narrator. Without this the turn's cost is
+  // invisible on the dashboard.
+  reflectionTelemetry?: Telemetry | null;
+
   // BOOP-110: test files the code graph says this PR reaches,
   // computed from the diff's own file list. Populated by the
   // code-graph sub-stage, consumed by the narrate stage when
@@ -780,6 +810,19 @@ export type Overrides = {
       parseFailed: boolean;
     }>;
   }>;
+  // BOOP-299: the reflection turn's test seam. Tests inject a stub
+  // that returns a fixed result so they can drive the workflow's
+  // reflection sub-stage without an LLM call or a real fs. The
+  // seam covers the whole turn — prompt, tools, call, and the
+  // read-back comparison — because that comparison is the behavior
+  // under test ("a run that changes nothing skips the write"), and
+  // stubbing it lower down would not exercise it.
+  runReflection?: (
+    input: import("./lib/reflection.ts").ReflectionInput,
+    doc: import("./lib/learnings.ts").RepoLearningsDoc,
+    ctx: Ctx,
+    deps: Deps,
+  ) => Promise<import("./lib/reflection.ts").ReflectionResult>;
   // BOOP-157: the fix stage's test seam. Tests inject a stub so they
   // can drive the macro stage without the real fixer. Production
   // wires the default — lib/autofix.ts from BOOP-160 (selection →

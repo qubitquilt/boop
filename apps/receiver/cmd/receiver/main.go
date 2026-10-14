@@ -820,6 +820,8 @@ func main() {
 	// stage's prior context — the production replacement for the
 	// local prMetaDir narrative loop.
 	mux.HandleFunc("GET /api/runs/{id}/prior_summary", enforceJSONAccept(h.PriorSummaryGet))
+mux.HandleFunc("GET /api/runs/{id}/learnings", enforceJSONAccept(h.RepoLearningsGet))
+	mux.HandleFunc("POST /api/runs/{id}/learnings", h.RepoLearningsPost)
 	// BOOP-144 sweep: the per-run reads of the findings
 	// family carry cross-tenant data with no caller outside
 	// the admin surface (the runner's own read is the
