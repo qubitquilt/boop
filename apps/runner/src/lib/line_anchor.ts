@@ -333,7 +333,8 @@ function unanchorable(p: string): ResolvedAnchor {
 // unanchorable when that line is missing / non-positive). A comment
 // with a snippet resolves in this order: its own file (new-side hunks,
 // then a diff-constrained file-content match), then a unique cross-file
-// re-file.
+// re-file. A path with no diff entry, or a degraded (empty) diff list,
+// is unanchorable — never matched against raw file content.
 //
 // Own-file-first is a deliberate refinement over upstream's
 // relocate-first order: a snippet that matches the filed file is
@@ -376,24 +377,15 @@ export async function resolveInlineAnchor(
         relocated: false,
       };
     }
-  } else {
-    // No diff entry for this path: the file may still be in the
-    // working tree (an unchanged file the model commented on). Try
-    // its content directly before giving up.
-    const text = await opts.readFile(comment.path);
-    if (text != null) {
-      const m = matchFileContent(text, targets);
-      if (m) {
-        return {
-          path: comment.path,
-          line: m.start,
-          endLine: m.end,
-          anchored: true,
-          relocated: false,
-        };
-      }
-    }
   }
+  // No diff entry for this path (or the path's own hunks did not match):
+  // try a unique cross-file re-file, then give up. A path outside the
+  // diff is never matched against raw file content — GitHub rejects a
+  // comment on a line that is not in the diff (422), and the runner
+  // would swallow the failure and lose the finding. This is the same
+  // branch a degraded `git diff` takes (an empty diff list), so a failed
+  // fetch folds the snippet comments instead of posting out-of-diff
+  // lines.
 
   const relocated = await relocateAcrossFiles(comment, targets, opts.diffs, opts.readFile);
   if (relocated) {

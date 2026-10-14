@@ -266,6 +266,67 @@ test("reconcileSummary: an unanchored inline (line 0) is ignored, never a path:0
   assert.equal(report.rowsPatchedNoInline, 1);
 });
 
+test("reconcileSummary: an id-bearing line-0 inline is not a placement anchor (BOOP-438)", () => {
+  // The id-based index must also skip line 0, or the row is patched to
+  // `path:0` and postReview strips the cell.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/webhook/handler.go:1212` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "apps/receiver/internal/webhook/handler.go",
+      line: 0,
+      body: "unanchored",
+      findingId: "B1",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(out.includes(":0"), false);
+  assert.match(out, /installations\.go:191/);
+  assert.equal(report.rowsPatchedNoInline, 1);
+});
+
+test("reconcileSummary: a line-0 inline never rewrites a correct row via the positional fallback (BOOP-438)", () => {
+  // The unflagged positional pass must skip line 0 too; otherwise a
+  // correct row would be "patched" to the unanchored comment's location.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "apps/receiver/internal/webhook/handler.go", line: 0, body: "unanchored" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(out.includes(":0"), false);
+  assert.match(out, /installations\.go:191/);
+  assert.equal(report.rowsPatched, 0);
+});
+
+test("reconcileSummary: line-0 inlines are never synthesized into rows (BOOP-438)", () => {
+  // The step-6 backfill must skip line-0 inlines, or the table gets a
+  // `path:0` row.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| X9 | 🔴 Blocking | `src/x.ts:1` | invented |",
+    "",
+  ].join("\n");
+  const inlines = [
+    { path: "src/x.ts", line: 0, body: "unanchored", findingId: "X9" },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.equal(out.includes(":0"), false);
+  assert.equal(report.rowsSynthesized, 0);
+});
+
 test("reconcileSummary: surfaces rowsPatchedNoInline when row has no matching inline (boop-210-5)", () => {
   // 3 canonical findings (1 blocking, 2 follow-ups) but the
   // narrator only emitted 2 inlines. The 3rd row (F-2) falls

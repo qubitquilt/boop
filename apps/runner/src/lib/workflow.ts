@@ -565,8 +565,11 @@ export function checklistUpdatesForStage(
       // BOOP-438: unanchorable comments were stripped from the
       // review before the inlines stage, so they are not in
       // `attempted`. Surface them so a run that demoted findings to
-      // summary prose does not read as "none".
-      const unanchored = state.unanchoredInlineCount ?? 0;
+      // summary prose does not read as "none". The inlines stage
+      // copies the narrate-stage count into `inlinePostCounts`; fall
+      // back to the narrate field on a resumed pod where only that
+      // survived.
+      const unanchored = counts?.unanchored ?? state.unanchoredInlineCount ?? 0;
       if (attempted === 0 && unanchored === 0) {
         return { inlines: { state: "done", detail: "none" } };
       }
@@ -2563,12 +2566,9 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // same finding in prose. Drop that row and render the finding once,
   // in the "Findings without a resolved anchor" section.
   if (anchoredReview.unanchored.length > 0) {
-    const unanchoredIds = anchoredReview.unanchored
-      .map((c) => c.findingId)
-      .filter((id): id is string => typeof id === "string" && id.length > 0);
-    const withoutRows = dropFindingsRowsForIds(
+    const withoutRows = dropFindingsRowsForUnanchored(
       state.review.summary || "",
-      unanchoredIds,
+      anchoredReview.unanchored,
     );
     state.review = {
       ...state.review,
@@ -2576,7 +2576,6 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     };
     deps.log("narrate", "unanchored inline findings folded into the summary", {
       count: anchoredReview.unanchored.length,
-      rowsDropped: unanchoredIds.length,
     });
   }
   // Pin the folded-findings record (2026-09-16 retro, action
@@ -2705,18 +2704,62 @@ async function anchorReviewInlines(
   };
 }
 
-// dropFindingsRowsForIds removes Findings-table data rows whose id
-// cell matches one of `ids`. BOOP-438: a finding whose inline could
-// not be anchored must not keep a table row with a stripped File :
-// Line cell — it is rendered once, in the folded section instead. Only
-// a row whose first cell is exactly one of the ids is dropped.
-function dropFindingsRowsForIds(summary: string, ids: string[]): string {
-  if (ids.length === 0) return summary;
-  const escaped = ids.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const re = new RegExp(`^\\|\\s*(?:${escaped.join("|")})\\s*\\|`);
-  return summary
-    .split("\n")
-    .filter((line) => !re.test(line))
+// Findings-row leading cells: `| ID | Tier | File : Line | Summary |`.
+// The Summary cell may contain escaped pipes, so only the first three
+// cells are parsed.
+const FINDINGS_ROW_RE = /^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/;
+
+function rowId(line: string): string | null {
+  const m = FINDINGS_ROW_RE.exec(line);
+  return m?.[1]?.trim() || null;
+}
+
+function rowPath(line: string): string | null {
+  const m = FINDINGS_ROW_RE.exec(line);
+  const cell = m?.[3]?.replace(/`/g, "").trim();
+  if (!cell || cell === "File : Line") return null;
+  return cell.replace(/:\d+$/, "");
+}
+
+// dropFindingsRowsForUnanchored removes the Findings-table row that
+// belongs to each unanchorable comment so the finding is rendered once,
+// in the folded section. A row is matched by finding id when the
+// comment carries one. An id-less (legacy) comment falls back to its
+// path, but only when that path identifies exactly one row — a path
+// shared by several findings would drop the wrong one, and leaving a
+// duplicate is better than deleting a live finding.
+function dropFindingsRowsForUnanchored(
+  summary: string,
+  unanchored: Review["inlineComments"],
+): string {
+  if (unanchored.length === 0) return summary;
+  const ids = new Set(
+    unanchored
+      .map((c) => c.findingId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0),
+  );
+  const wantedPaths = new Set(
+    unanchored
+      .map((c) => c.path)
+      .filter((p): p is string => typeof p === "string" && p.length > 0),
+  );
+  const rows = summary.split("\n");
+  const pathCounts = new Map<string, number>();
+  for (const line of rows) {
+    const p = rowPath(line);
+    if (p != null) pathCounts.set(p, (pathCounts.get(p) ?? 0) + 1);
+  }
+  const dropPaths = new Set(
+    [...wantedPaths].filter((p) => pathCounts.get(p) === 1),
+  );
+  return rows
+    .filter((line) => {
+      const id = rowId(line);
+      if (id != null && ids.has(id)) return false;
+      const p = rowPath(line);
+      if (p != null && dropPaths.has(p)) return false;
+      return true;
+    })
     .join("\n");
 }
 

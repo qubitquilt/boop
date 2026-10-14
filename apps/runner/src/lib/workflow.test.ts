@@ -4508,6 +4508,23 @@ test("narrate resolves inline snippet anchors against the diff and folds the una
   assert.match(review!.summary, /Findings without a resolved anchor/);
   assert.match(review!.summary, /cannot anchor/);
   // The unanchored finding's table row is dropped, not left as an empty
-  // File : Line cell beside the same finding in prose.
+  // File : Line cell beside the same finding in prose; the anchored row
+  // survives (an over-broad drop would otherwise pass silently).
   assert.equal(/\|\s*F1\s*\|/.test(review!.summary), false);
+  assert.match(review!.summary, /\|\s*B1\s*\|/);
+  // The narrate-stage unanchored count is recorded for the inlines
+  // checklist row.
+  const unanchoredCount = (state as { unanchoredInlineCount?: number }).unanchoredInlineCount;
+  assert.equal(unanchoredCount, 1);
+  // Exercise the count chain as one flow: the state narrate produced
+  // renders the unanchored count in the inlines checklist detail.
+  const inlinesRow = checklistUpdatesForStage(
+    fakeCtx,
+    state as unknown as Parameters<typeof checklistUpdatesForStage>[1],
+    "inlines",
+  ).inlines;
+  assert.deepEqual(inlinesRow, {
+    state: "done",
+    detail: "1 posted, 1 unanchored (in summary)",
+  });
 });

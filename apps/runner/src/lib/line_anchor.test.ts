@@ -109,9 +109,11 @@ test("a multi-line snippet resolves to its first and last line", async () => {
   assert.equal(r.endLine, 13);
 });
 
-test("resolveInlineAnchor falls back to the file content when no hunk matches", async () => {
-  // A snippet on an unchanged line the diff does not carry, but the
-  // file does.
+test("a snippet on a path with no diff entry is unanchorable, not content-matched", async () => {
+  // The path is absent from every diff entry, so the snippet is never
+  // matched against raw file content — GitHub would reject a comment on
+  // a file outside the diff (422) and the finding would vanish. The
+  // same branch runs when a degraded fetch empties the diff list.
   const r = await resolveInlineAnchor(
     { path: "src/other.ts", body: "b", existingCode: "const untouched = 9;" },
     {
@@ -119,8 +121,23 @@ test("resolveInlineAnchor falls back to the file content when no hunk matches", 
       readFile: reader({ "src/other.ts": "a\n\nconst untouched = 9;\nb\n" }),
     },
   );
-  assert.equal(r.anchored, true);
-  assert.equal(r.line, 3);
+  assert.equal(r.anchored, false);
+  assert.equal(r.line, 0);
+});
+
+test("a degraded (empty) diff list folds every snippet comment", async () => {
+  // fetchDiffForAnchoring returns null on a git failure and the workflow
+  // passes an empty list; no snippet may anchor from file content alone.
+  const { anchored, unanchored } = await resolveReviewAnchors(
+    [{ path: "src/foo.ts", body: "b", existingCode: "const c = 3;" }],
+    {
+      diffs: [],
+      readFile: reader({ "src/foo.ts": "const c = 3;\n" }),
+    },
+  );
+  assert.equal(anchored.length, 0);
+  assert.equal(unanchored.length, 1);
+  assert.equal(unanchored[0]!.line, 0);
 });
 
 test("an unanchorable snippet gets the sentinel line 0, never a guess", async () => {
