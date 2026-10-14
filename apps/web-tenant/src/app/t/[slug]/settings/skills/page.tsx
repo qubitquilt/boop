@@ -81,18 +81,21 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   const [plan, setPlan] = useState("solo");
   const [quota, setQuota] = useState(0);
   const [allowList, setAllowList] = useState<string[] | null>(null);
-  const [customs, setCustoms] = useState<CustomSkillsDoc>([]);  const [newName, setNewName] = useState("");
+  const [customs, setCustoms] = useState<CustomSkillsDoc>([]);
+  // BOOP-341: the add form and the per-row editors hold their pending
+  // input in the SAME shape (LensDraft — raw text, not parsed
+  // numbers) so a new override field lands in one place rather than
+  // two. `newName` / `newPrompt` are the identity of the lens being
+  // authored; the overrides live in `newDraft`.
+  //
+  // Raw text is load-bearing, not cosmetic: a numeric round-trip on
+  // every keystroke cannot hold a decimal point (typing "0.7" would
+  // render "0", then read the next digit as "07"). The string is what
+  // the user sees; the number is derived once, at save.
+  const [newName, setNewName] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
-  // BOOP-341: blank means "inherit" — the lens falls back to the
-  // tenant's models document and then the runner default.
-  const [newModel, setNewModel] = useState("");
-  const [newTemperature, setNewTemperature] = useState("");
-  // Per-lens edit buffer, keyed by lens name. Absent = no pending
-  // edit. These hold the RAW text of each box, never a parsed
-  // number: a numeric round-trip on every keystroke cannot hold a
-  // decimal point (typing "0.7" would render "0", then read the
-  // next digit as "07"), so the string is what the user sees and
-  // the number is derived once, at save.
+  const [newDraft, setNewDraft] = useState<LensDraft>({ model: "", temperature: "" });
+  // Per-lens edit buffer, keyed by lens name. Absent = no pending edit.
   const [drafts, setDrafts] = useState<Record<string, LensDraft>>({});
   const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -196,10 +199,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     });
 
   async function addCustom() {
-    const built = lensFromDraft(
-      { name: newName.trim(), prompt: newPrompt },
-      { model: newModel, temperature: newTemperature },
-    );
+    const built = lensFromDraft({ name: newName.trim(), prompt: newPrompt }, newDraft);
     if (built.error) {
       setStatus({ kind: "err", text: built.error });
       return;
@@ -208,8 +208,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     if (!ok) return;
     setNewName("");
     setNewPrompt("");
-    setNewModel("");
-    setNewTemperature("");
+    setNewDraft({ model: "", temperature: "" });
   }
 
   async function removeCustom(name: string) {
@@ -232,14 +231,16 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
   const activeCount = allowList === null ? resolved.length : allowList.length;
   const isEnabled = (name: string) =>
     allowList === null ? true : allowList.includes(name);
-  // BOOP-341: authored lenses share the tenant's dispatch quota
-  // with the catalog panel — the runner dispatches the panel in
-  // order, defaults first, then lenses in the order listed. This is
-  // a worst case, not a per-run prediction: the catalog panel only
-  // crowds lenses out when it fills the ceiling, so warn once the
-  // authored count reaches the quota rather than implying a
-  // specific lens will not run.
-  const nearCeiling = quota > 0 && customs.length >= quota;
+  // BOOP-341: authored lenses share the tenant's dispatch quota with
+  // the catalog panel. The runner applies that in one place —
+  // `dispatchSubStage` in `apps/runner/src/lib/workflow.ts` caps the
+  // merged panel at `dispatchCeiling()` — so this boolean and the
+  // warning below are a restatement of that policy, not its source.
+  // If the dispatch order or the cap changes, change it there first
+  // and re-check this copy. Named for what it measures (the authored
+  // count reaching or passing the ceiling) rather than for the
+  // ambiguous "near", which would read as "approaching but under".
+  const lensesAtOrPastCeiling = quota > 0 && customs.length >= quota;
 
   return (
     <div style={page}>
@@ -274,7 +275,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
           Your own review lenses. The prompt is the lens checklist and rides to the Job verbatim — it is required,
           because a lens with no prompt never runs. A model or temperature left blank inherits the runner default.
         </p>
-        {nearCeiling ? (
+        {lensesAtOrPastCeiling ? (
           <p style={{ ...warn, margin: "0 0 0.75rem" }}>
             {plan} dispatches at most {quota} lenses per review, and your lenses share that ceiling with the catalog
             skills above. Lenses are dispatched last, so once the catalog panel fills the ceiling none of them run.
@@ -335,15 +336,15 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
             <input
               style={input}
               placeholder="model (blank = inherit)"
-              value={newModel}
-              onChange={(e) => setNewModel(e.target.value)}
+              value={newDraft.model}
+              onChange={(e) => setNewDraft((d) => ({ ...d, model: e.target.value }))}
             />
             <input
               style={input}
               inputMode="decimal"
               placeholder="temp 0–2"
-              value={newTemperature}
-              onChange={(e) => setNewTemperature(e.target.value)}
+              value={newDraft.temperature}
+              onChange={(e) => setNewDraft((d) => ({ ...d, temperature: e.target.value }))}
             />
             <button style={buttonPrimary} onClick={() => void addCustom()}>
               Add

@@ -98,6 +98,19 @@ export const runnerResourcesSchema = z.strictObject({
 });
 export type RunnerResourcesDoc = z.infer<typeof runnerResourcesSchema>;
 
+/**
+ * BOOP-341: the tenant-authored "custom lens" surface.
+ *
+ * Naming note — the two nouns are deliberate, not drift. The wire
+ * field and the DB column are `custom_skills` and stay that way
+ * (renaming them would break every stored tenant), which is what the
+ * plural exports below name: `customSkillsSchema` / `CustomSkillsDoc`
+ * are the whole document the settings page PATCHes, and `*skills*`
+ * there is the retained wire vocabulary. One entry is a *lens*, so
+ * `customLensSchema` / `CustomLensDoc` say lens. `docs/receiver.md`
+ * states the same mapping on the receiver side.
+ */
+
 /** Mirrors tenantconfig.MaxCustomLenses. */
 export const MAX_CUSTOM_LENSES = 25;
 /** Mirrors tenantconfig.MaxCustomLensNameChars. */

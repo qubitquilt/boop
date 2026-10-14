@@ -4,12 +4,20 @@ import assert from "node:assert/strict";
 import { isDraftDirty, lensFromDraft, renderedDraft, type LensDraft } from "./lens-draft";
 
 /**
- * BOOP-341, B1 — the blocking review finding. The temperature box
- * used to parse on every keystroke, so a decimal separator could not
- * survive being typed: the value re-rendered from the parsed number,
- * "0.7" showed "0" after the separator, and the next digit produced
- * "07". These tests pin the fix at the seam that was broken: the box
- * holds text, and the number is derived once, at save.
+ * BOOP-341, B1 — the blocking review finding.
+ *
+ * These tests cover the PURE half of the editor: given raw text, what
+ * number does it mean, and does the row count as edited. The other
+ * half — that the input renders that raw text back rather than a
+ * re-parsed number — lives in the React binding and is covered by
+ * `e2e/40-tenant-lenses.spec.ts`, which types a decimal one character
+ * at a time.
+ *
+ * The split is deliberate and was itself a review finding. A
+ * function-level test asserting "the text I put in the buffer is the
+ * text in the buffer" cannot fail and protects nothing; the real
+ * regression (a numeric round-trip in the component) leaves every
+ * test in this file green.
  */
 
 const LENS = { name: "perf", prompt: "body" };
@@ -18,16 +26,13 @@ function draft(temperature: string, model = ""): LensDraft {
   return { model, temperature };
 }
 
-test("keystrokes of a decimal survive the buffer", () => {
-  // The exact sequence the review described. Each prefix must render
-  // back as itself, which is what the box shows.
-  for (const prefix of ["0", "0.", "0.7", "1", "1.", "1.25"]) {
-    const edited = { ...draft(prefix) };
-    assert.equal(edited.temperature, prefix);
-  }
-  // And the final text derives the number it spells.
+test("decimal text derives the number it spells", () => {
+  // Falsifiable: a conversion that mishandled the separator
+  // (Number("0.7") is 0.7, but parseInt or a split-on-dot would not)
+  // fails here.
   assert.equal(lensFromDraft(LENS, draft("0.7")).lens.temperature, 0.7);
   assert.equal(lensFromDraft(LENS, draft("1.25")).lens.temperature, 1.25);
+  assert.equal(lensFromDraft(LENS, draft(".5")).lens.temperature, 0.5);
 });
 
 test("a non-numeric temperature is an error, not a silent omit", () => {
@@ -66,8 +71,10 @@ test("the prompt and name are carried, never rebuilt from the draft", () => {
 });
 
 test("zero and the band edges are numbers, not inherit", () => {
-  // 0 is falsy — the pre-fix code's `if (value)` shape would have
-  // treated it as "unset". It is a real temperature.
+  // 0 and the band edges are real temperatures, not "unset". The
+  // guard here is the `!== ""` blank test, not truthiness: rewriting
+  // it as `if (temperature)` would drop a stored 0 on the next save,
+  // silently turning "always deterministic" into "inherit".
   for (const [text, want] of [["0", 0], ["2", 2], ["0.0", 0]] as const) {
     const built = lensFromDraft(LENS, draft(text));
     assert.equal(built.error, null);
