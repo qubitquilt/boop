@@ -1,15 +1,16 @@
 # BoopPr — competitive feature comparison
 
-> A deep-dive comparison of BoopPr against three pull-request review
-> products: PullFrog, Alibaba's Open Code Review, and Qodo's PR-Agent.
-> This document is the expanded analysis behind the adoption backlog
-> tracked on the BOO Kaneo board (epic BOOP-436). It states mechanisms,
-> not marketing.
+> A deep-dive comparison of BoopPr against pull-request review
+> products: the open / self-hosted tools (PullFrog, Alibaba's Open
+> Code Review, Qodo's PR-Agent, Agent-Field's pr-af) and the
+> commercial platforms (Greptile, CodeRabbit, Qodo). This document is
+> the expanded analysis behind the adoption backlog tracked on the BOO
+> Kaneo board (epic BOOP-436). It states mechanisms, not marketing.
 
-Status: **working analysis.** Written 2026-10-13 (UTC) from the
-competitor repositories and docs, and from BoopPr's own documentation
-and source. Competitor products move; re-check the cited sources before
-acting on a mechanism.
+Status: **working analysis.** Written 2026-10-13, extended 2026-10-14
+(UTC) from the competitor repositories, docs, and public product
+pages, and from BoopPr's own documentation and source. Competitor
+products move; re-check the cited sources before acting on a mechanism.
 
 Scope: the review pipeline and the surfaces around it (execution,
 memory, security, pricing, extensibility). It does not cover unrelated
@@ -20,8 +21,9 @@ product categories.
 - BoopPr facts come from this repository.
 - Competitor facts come from the cited repositories and docs. Where a
   mechanism lives in a closed component (PullFrog's server-side router
-  and webhook dispatch, Qodo's hosted context engine), the document
-  says so and does not guess at the implementation.
+  and webhook dispatch; the hosted context engines of Greptile,
+  CodeRabbit, and Qodo), the document says so and does not guess at
+  the implementation.
 - An "employable idea" is a mechanism BoopPr could reimplement. It is
   not a commitment. Tier 3 items are product decisions and are settled
   with the maintainer before code (see the root `AGENTS.md`).
@@ -30,10 +32,11 @@ product categories.
 
 1. The one-line summary.
 2. System snapshots — what each product is.
-3. The feature matrix — the same dimensions across all four.
-4. Deep dives — PullFrog, Open Code Review, PR-Agent.
+3. Feature matrices — the same dimensions across all products.
+4. Deep dives — one section per product.
 5. What BoopPr leads on.
-6. Employment backlog — the ideas mapped to BoopPr, in three tiers.
+6. The commercial pricing models.
+7. Employment backlog — the ideas mapped to BoopPr, in three tiers.
 
 ---
 
@@ -45,7 +48,17 @@ deterministic, benchmark-driven local CLI with strong file selection,
 line anchoring, and a rules engine, but no auto-fix and no cross-PR
 memory until 2027. PR-Agent is a broad, multi-platform tool suite with
 a conservative chunk-merge and in-comment state, but no cross-PR
-memory in the OSS build.
+memory in the OSS build. pr-af is a self-hosted multi-agent node whose
+strength is grep-anchored evidence and an adversary pass — and whose
+total absence of memory is a gap a competitor can exploit.
+
+Among the commercial platforms, Greptile is closest to BoopPr's
+positioning: a review agent on an indexed codebase-intelligence
+platform with a multi-layer memory system. CodeRabbit is
+precision-first (ensemble + linters + verification scripts) with a
+"Learnings" preference store. Qodo has pivoted to a governance
+platform (mined rules, per-finding relevance, cross-repo contracts,
+pooled-credit pricing).
 
 BoopPr is a multi-tenant GitHub App that runs a staged, multi-expert
 review in a sandboxed Kubernetes Job per PR, with a persistent
@@ -100,22 +113,39 @@ tool-using agent, and emits structured, line-anchored comments.
 
 ### 2.3 PR-Agent (Qodo / The-PR-Agent)
 
-An MIT-licensed, multi-provider PR review agent. Runs commands against
-a PR from a comment, a GitHub Action, the CLI, Docker, or a self-hosted
-webhook server. The hosted commercial product (Qodo Merge) is separate
-and adds a "context engine"/"Wisdom Base".
+An MIT-licensed, multi-provider PR review agent, now community-owned.
+Runs commands against a PR from a comment, a GitHub Action, the CLI,
+Docker, or a self-hosted webhook server. The hosted commercial product
+is Qodo (see 2.7).
 
 - **Execution**: CLI, Action, Docker, self-hosted webhook/GitHub App;
   GitHub, GitLab, Bitbucket, Azure DevOps, Gitea, and more.
-- **Memory**: per-PR only in OSS — a persistent comment, a persisted
-  finding state stored in a hidden marker, and dedup fingerprints. The
-  docs state `/ask` has no memory; cross-PR intelligence is hosted-only.
-- **Security**: prompt-injection labels in every template; a
-  host-only config-key allowlist; strict pydantic validation.
-- **Pricing**: OSS free; hosted credit packs at $0.012/credit;
-  Enterprise custom.
+- **Memory**: per-PR only in OSS — a persistent comment, finding state
+  stored in a hidden marker, dedup fingerprints.
+- **Security**: prompt-injection labels in every template; a host-only
+  config-key allowlist; strict pydantic validation.
+- **Pricing**: OSS free; the hosted product uses pooled credits.
 
-### 2.4 BoopPr
+### 2.4 pr-af (Agent-Field)
+
+An Apache-2.0, self-hosted multi-agent review "node" on the AgentField
+control plane. It shells out to coding-agent CLIs (AForge, OpenCode,
+Claude Code, Codex) as subprocesses against a cloned repo. Not a GitHub
+App and not a CLI: one callable `review` function plus a webhook
+server (label `pr-af` or `@pr-af` mention).
+
+- **Execution**: your infrastructure (Docker Compose, Railway, or a CI
+  runner) — no hosted SaaS.
+- **Review**: three parallel "lens" agents author reviewer briefings →
+  parallel dimension reviewers → evidence extraction → an independent
+  verifier → an adversary → a deterministic obligations pass → scoring.
+- **Memory**: none. No ledger, no re-raise prevention, no repo
+  knowledge; each run starts cold.
+- **Auto-fix**: none; `suggestion` blocks only. Read-only beyond the
+  PR review event.
+- **Pricing**: free, BYOK; runtime cost is your model bill.
+
+### 2.5 BoopPr
 
 A multi-tenant GitHub App that reviews pull requests. A Go receiver
 (`boop-receiver`) validates webhooks and submits one Kubernetes Job per
@@ -138,33 +168,67 @@ posts the result. Each tenant onboards its own GitHub App.
 - **Pricing**: draft ladder Solo / Power Solo / Team / Enterprise
   (`docs/pricing.md`), metered by a daily review cap.
 
+### 2.6 The commercial SaaS landscape
+
+Three hosted platforms dominate the paid market. All three are
+closed-source; the snapshots below are from public docs and pricing
+pages and are marked where a claim is unverified.
+
+- **Greptile** — a review agent on top of an indexed codebase graph +
+  embeddings. Knowledge base (auto-generated wiki), TREX execution
+  sandbox, learning system (addressed detection, 👍/👎 training, risk
+  areas), review tiers (Base/Plus/Apex credits), auto-approve,
+  model inversion. Cloud on AWS/Azure; self-host on Enterprise.
+- **CodeRabbit** — precision-first review: sandboxed cloud run, 50+
+  linters/SAST, Codegraph, a model ensemble with a verification agent
+  that confirms each finding before posting ("comments come with
+  receipts"), Learnings, Autofix (commit or stacked PR), Triage, Change
+  Stack, Security, IDE/CLI. GitHub/GitLab/Azure/Bitbucket.
+- **Qodo** (formerly Codium / Qodo Merge) — a governance platform:
+  multi-agent review with a judge, PR-history indexing with per-finding
+  relevance stars, Rule Miner (rules from applied fixes), cross-repo
+  review across providers, Software Map, PR Triage, Agentic Toolbox for
+  other coding agents. Multi-tenant / single-tenant / on-prem /
+  air-gapped.
+
 ---
 
-## 3. Feature matrix
+## 3. Feature matrices
 
-| Dimension | PullFrog | Open Code Review | PR-Agent | BoopPr |
+### 3.1 Open and self-hosted tools
+
+| Dimension | PullFrog | Open Code Review | PR-Agent | pr-af | BoopPr |
+|---|---|---|---|---|---|
+| Form factor | GitHub bot wrapping agent CLIs | Go CLI (`ocr`) | Tool suite, many entrypoints | Self-hosted review node | Multi-tenant GitHub App → k8s Job |
+| Where the review runs | Customer's GitHub Actions | Local / CI / host agent | Self-hosted or Action | Customer's infra | Sandboxed k8s Job per PR |
+| Isolation | User namespaces, GHA runner | Local process | Host process | Docker container | Pod, non-root, read-only rootfs, NetworkPolicy |
+| Multi-tenancy | Single account/org | Single user | Single installation | Single deployment | Per-tenant GitHub App + RBAC + billing |
+| Triggers | Events + mention | Diffs / scan / CI | Comment / Action / webhook | Label / mention / API | PR opened + `@BoopPr review` (+ auto-fix trailer) |
+| Review shape | Single agent per event | Multi-round + plan | Chunked + self-reflection | 3 lens agents → N reviewers → verifier → adversary | Walkthrough → classify → 3 skills → filter → validate → narrate → STE |
+| Skill / rule system | Repo `AGENTS.md` + skills + MCP | 54 per-language rule docs | Conditional prompt sections | Runtime-authored dimensions | 28-skill catalog + shared contract |
+| Cross-PR memory | Repo + cross-repo learnings (text) | Roadmap H1 2027 | None (OSS) | None | CodeGraph + ledger + summaries |
+| Finding identity | Thread nodes | `path\|category\|snippet` | `path\|normalized-body` hash | title string | Fingerprints in `pr_findings` |
+| Re-review scope | `range-diff` synthetic commits | Fail-closed checkpoint gate | Incremental (Azure) | Full re-run | Delta via `boop-head-sha` marker |
+| Auto-fix | Reviews, CI, merge conflicts | None (by design) | Committable suggestions | None | Flagged fixer loop, bounded, depth-of-one |
+| Large-PR handling | Single agent context | Grouping + rounds + budget | Chunking + conservative merge | Per-dimension file scoping | None (single context) |
+| Model strategy | Coarse tier + effort position | Fixed provider/model | Routing by diff size | Single env model | Per-stage models + `openrouter/auto` |
+| License | MIT action; app proprietary | Apache-2.0 | MIT | Apache-2.0 | Proprietary |
+
+### 3.2 Commercial platforms
+
+| Dimension | Greptile | CodeRabbit | Qodo | BoopPr |
 |---|---|---|---|---|
-| Form factor | GitHub bot wrapping agent CLIs | Go CLI (`ocr`) | Tool suite, many entrypoints | Multi-tenant GitHub App → k8s Job |
-| Where the review runs | Customer's GitHub Actions | Local / CI / host agent | Self-hosted or Action / hosted | Sandboxed k8s Job per PR |
-| Isolation | User namespaces, GHA runner | Local process | Host process | Pod, non-root, read-only rootfs, NetworkPolicy |
-| Multi-tenancy | Single account/org | Single user | Single installation (OSS) | Per-tenant GitHub App + RBAC + billing |
-| Triggers | Events + `@pullfrog` mention | Diffs / scan / CI | Comment commands / Action / webhook | PR opened + `@BoopPr review` (+ auto-fix trailer) |
-| Review shape | Single agent per event | Multi-round (`--effort` 1–3) + plan | Chunked + self-reflection | Walkthrough → classify → 3 skills → filter → validate → narrate → STE |
-| Skill / rule system | Repo `AGENTS.md` + skills + MCP | 54 embedded per-language rule docs, glob-matched | Conditional prompt sections per flag | 28-skill catalog + shared contract + per-tenant skills |
-| Within-run memory | Agent context | Three-zone compression (frozen/compress/active) | Full diff + chunks | Bounded per-pod agent loop |
-| Per-PR memory | PR-level learnings file | Session JSONL + manifest | Hidden marker in the review comment | `pr_findings` ledger + `pr_summaries` (Postgres) |
-| Cross-PR memory | Repo + cross-repo learnings (text) | Roadmap H1 2027 | Hosted only | CodeGraph + ledger + summaries (durable) |
-| Finding identity | Thread nodes | `path\|category\|snippet`, line-independent | `path\|normalized-body` hash | Fingerprints in `pr_findings` |
-| Re-review scope | `range-diff` between synthetic squash commits | Fail-closed checkpoint gate in the summary comment | Incremental (Azure) | Delta diff via `boop-head-sha` marker |
-| Auto-fix | Reviews, CI, merge conflicts | None (by design) | Committable suggestions | Flagged fixer loop, bounded, depth-of-one |
-| Output | Review + status checks + auto-merge | Text/JSON/SARIF + local viewer | Comment / inline suggestions | Summary comment + inline review comments |
-| Voice / quality control | Agent prose | Conservative review-filter | Self-reflection scorer | Voice contract + mechanical + LLM STE polisher |
-| Large-PR handling | Single agent context | Grouping + rounds + budget | Chunking + "never less alarming" merge | None (single context) |
-| Model strategy | Coarse tier + effort position → provider ladders | Fixed provider/model config | Routing by diff size (hunks/files) | Per-stage models + `openrouter/auto` + fallbacks |
-| Security model | OIDC secrets, env allowlist, fs sandbox | Secret-path exclusion, local data | Config allowlist, injection labels | Mounted secrets, tool denylist, instruction hierarchy |
-| Multi-platform | GitHub only | VCS via CLI; many agent plugins | GitHub/GitLab/Bitbucket/Azure/Gitea/… | GitHub only |
-| Extensibility | MCP, hooks, skills | MCP client, plugins, delegate mode | Provider registry, tool plugins | Skill catalog (ConfigMap), tenant custom skills |
-| License | MIT action; app proprietary | Apache-2.0 | MIT | Proprietary |
+| Core framing | Review agent on a code-intelligence platform | Agentic change management | AI code quality & governance | Multi-tenant review platform + code intelligence |
+| Where it runs | Vendor cloud (self-host on Ent.) | Vendor cloud (self-host ≥500 seats) | SaaS / single-tenant / on-prem / air-gapped | Sandboxed k8s Job per PR |
+| Multi-tenancy | Org-scoped | Org-scoped | Org-scoped | Per-tenant GitHub App + RBAC + billing |
+| Indexing | Graph + embeddings, per-branch | Codegraph + semantic index | AST chunks, graph + vector DB | CodeGraph + Postgres ledger |
+| Cross-PR memory | Graph + KB + learning system + risk areas | Learnings + past-PR context | PR-history index + relevance + Rule Miner | Ledger + summaries + code graph |
+| Findings non-repetition | Addressed detection + suppress-after-ignores | Within-PR only (learnings otherwise) | Relevance stars + decay | `pr_findings` fingerprints |
+| Auto-fix | Never pushes; agent dispatch | Commits / stacked PR | Agent prompts / suggestion blocks | Flagged fixer loop |
+| Noise control | Review tiers, strictness, comment types | Verification agent, 50+ linters | Judge agent, relevance | kill-filter, meta-review, tier |
+| Pricing model | $30/seat + $1/credit | $24–72/dev + $0.25/file | Pooled credits ($0.012) | Flat tiers + BYOK (draft) |
+| Free tier | Yes (50 credits) | Yes (summaries / OSS) | No (trial + OSS program) | — |
+| Self-host | Enterprise | Enterprise (≥500 seats) | Enterprise (K8s / air-gapped) | Runs on our k8s; BYOK per tenant |
 
 ---
 
@@ -502,23 +566,335 @@ code from the model's bullet lists, so the verdict is reproducible.
 
 ---
 
-## 7. What BoopPr leads on
+## 7. Deep dive — pr-af (Agent-Field)
 
-| Capability | BoopPr | Closest competitor |
+### 7.1 Form factor and pipeline
+
+A self-hosted review node on the AgentField control plane. Two runtimes
+(a Python FastAPI service and a Go port with byte-parity prompts), one
+externally callable `review` function, and a webhook server triggered
+by the `pr-af` label or an `@pr-af` mention (text after the mention
+becomes `hints`). The LLM "agents" are subprocess coding-agent CLIs,
+each with a structured-output schema and a turn cap. Every internal
+phase is also registered as a control-plane reasoner, so a run renders
+as an inspectable DAG.
+
+Pipeline: **intake** (fetch PR; a cheap classifier; deterministic area
+and risk signals) → **anatomy** (deterministic diff parse, cluster by
+directory, Python-import blast radius; one agent writes the narrative
+and intent gaps) → **meta-selector lenses** (three parallel agents that
+browse the repo and author reviewer briefings) → **depth resolution**
+(auto from diff size, escalated by signals) → **parallel review** (one
+reviewer per dimension; may spawn bounded sub-reviews) → **review
+layer** (evidence extraction → independent verifier → adversary →
+compound analysis) → **coverage loop and consistency-verify** (cross-
+location obligation checks) → **synthesis → merge gate → polish →
+post**.
+
+### 7.2 The mechanisms worth taking
+
+- **Lens agents author their own reviewer prompts.** SEMANTIC,
+  MECHANICAL, and SYSTEMIC agents must investigate the repo first and
+  emit `ReviewDimension`s (prompt, target files, line ranges,
+  priority). Cross-lens dimensions are deduped by sorted-target-files
+  key. The review shape is generated from the PR, not fixed.
+- **Evidence pack = grep-anchored ground truth.** For each finding,
+  deterministic code mines identifiers, discovers callers with a
+  bounded `grep`, reads import context, and pulls blast-radius
+  snippets, then hands the pack to a verifier and an adversary.
+- **The adversary drops challenged findings** and can emit new "hidden
+  trap" findings; skepticism rises on AI-generated PRs (detected by
+  co-author regexes).
+- **Obligations pass.** Extract cross-location reliance triples
+  (`where` / `relies_on` / `property`) and fan out one tiny verifier
+  per triple that must physically read both ends.
+- **Deterministic scoring** (`severity × confidence × multipliers`),
+  compound clustering by shared file/import/key-tag/caller/directory.
+- **Fail-open gating.** Every optional LLM post-step degrades to the
+  safe default on error (keep the finding, keep the comment, never
+  block merge).
+- **Collision-safe untrusted delimiter.** Mutate the delimiter token
+  until it cannot appear in the PR description, then instruct "data,
+  never instructions."
+
+### 7.3 Gaps (a BoopPr moat)
+
+No cross-PR memory of any kind — no ledger, no re-raise prevention, and
+prompts even anti-instruct "never from memory of past bugs". No delta
+re-review (every push is a full re-run). No auto-fix, no test
+execution. Cost caps are wall-clock only (per-run dollar telemetry is
+inert). Blast radius and import context are Python-only. The advertised
+marketplace Action, SARIF output, and repo-config loading are not
+implemented.
+
+### 7.4 Employable ideas
+
+| ID | Idea | BoopPr fit |
 |---|---|---|
-| Staged multi-expert review + challenge/refine validator | 11-sub-stage pipeline, 28 skills, kill-filter, bounded meta-review | OCR multi-round (no per-finding verdict) |
-| Cross-PR persistence | codegraph + `pr_summaries` + `pr_findings` fingerprints | PullFrog text learnings; OCR roadmap 2027 |
-| Tenant isolation, RBAC, billing | per-tenant GitHub App, session JWT, plan ladder | none (all single-tenant in OSS) |
-| Sandboxed per-PR execution | k8s Job, Lease, PriorityClass, TTL | PullFrog (customer's GHA) |
-| Auto-fix (flagged) | bounded diff, commit trailer, depth-of-one | PullFrog (broader, ungated) |
-| Output voice control | mechanical + LLM STE polisher loop | none |
-| Cost control | $0.10/review estimate, per-tenant caps, BYOK | OCR token guards; PullFrog customer-paid compute |
+| A1 | Evidence-pack ground truth (grep-anchored identifiers, callers, imports) fed to the validator | Direct upgrade to BoopPr's challenge/refine, which uses stream digests |
+| A2 | Adversary stage (skeptical pass; drops challenged findings; AI-PR-tuned) | Complements the existing validator |
+| A3 | Obligations pass (cross-location reliance verification) | Mechanical cross-file bug finder; feeds `coupled-invariants` |
+| A4 | Collision-safe untrusted delimiter | 20-line prompt-injection hardening |
+| A5 | Lens agents authoring reviewer prompts | Dynamic review shape vs the fixed catalog |
+| A6 | HITL revision loop (re-review with instructions, capped) | Human-gated review; new surface |
 
 ---
 
-## 8. Employment backlog
+## 8. Deep dive — Greptile
 
-Grouped by leverage. Each item maps to a BOO ticket (epic BOOP-436).
+### 8.1 What it is
+
+An AI code-review agent sitting on a codebase-intelligence platform. A
+hosted API indexes repositories into a **graph + embeddings** and
+answers natural-language questions. Surfaces: PR review on
+GitHub/GitLab/Bitbucket/Gitea/Cursor/Perforce; TREX (execution sandbox,
+beta); Security Review; a per-repo **Knowledge Base**; a query/search
+API; CLI; MCP server; Claude Code/Codex plugins.
+
+### 8.2 Architecture
+
+Reviews run on their cloud (AWS/Azure; self-host on Enterprise).
+Microlith of services under a workflow engine (Hatchet): `webhook`,
+`indexer-chunker`, `indexer-summarizer`, `reviews`, `llmproxy`.
+**PostgreSQL + pgvector** for embeddings, Redis for state. LLM routing
+across three model classes (Smart / Fast / Embeddings). Ingestion builds
+a graph of files, functions, classes, and call/import edges; their own
+research argues for embedding **natural-language summaries at
+function granularity** rather than raw code. The review engine evolved
+to an agentic "detective" loop (v3), then a **swarm of hypothesis
+agents** run in parallel (v5). **Model inversion** routes review to a
+different model family than likely authored the code.
+
+### 8.3 Memory (the flagship)
+
+Five persistent layers:
+
+1. **Codebase graph index** — functions/classes/dependencies, per
+   branch, kept in sync; enables blast-radius analysis outside the diff.
+2. **Knowledge Base** — per-repo auto-generated wiki (`index.md` plus
+   per-subsystem docs) with a **reverts/incidents section**; editable;
+   served with immutable version IDs and explicit untrusted-content
+   labeling.
+3. **Learning system** — compares the **first and last commit** of a PR
+   to detect which comments were acted on; comment types **suppressed
+   after 3+ ignores**; a hard never-suppress list (security, memory
+   leaks, NPEs, missing validation); extracts preferences and
+   auto-generates rules from human review comments; 👍/👎 training;
+   **risk-area memory** (a PR patching a merged bug records that
+   location and re-checks future PRs there).
+4. **Custom context objects** — persistent, org-scoped instructions and
+   patterns with glob/repo scoping and usage telemetry.
+5. **Review history + analytics** — the full comment corpus, searchable
+   cross-PR.
+
+### 8.4 Pricing and auto-fix
+
+Free (50 credits/mo, 1 dev); **Pro $30/seat/mo** with 50 credits/seat
+and **$1 per extra credit**; Enterprise custom (self-host, SSO). Review
+**tiers**: Base (1 credit) / Plus (3) / Apex (10) / Auto. 14-day trial;
+50% off for pre-Series A; free for qualified OSS.
+
+Greptile **never writes code into the repo**. Fixes go through
+`suggestion` blocks or a "Fix with your Agent" dispatch to the user's
+coding agent; auto-approve approves (never merges) only on a clean 5/5.
+
+### 8.5 Employable ideas
+
+| ID | Idea | BoopPr fit |
+|---|---|---|
+| G1 | Addressed-detection loop (first vs last commit; suppress after N ignores; never-suppress list) | Turns the ledger into a learning signal; attacks noise |
+| G2 | Risk-area registry (patch-of-merged-bug locations re-checked) | Cheap, high-signal, builds on the ledger |
+| G3 | Review-depth tiers (Base/Plus/Apex/Auto) with auto-selection | Informs the pricing plan; a per-run cost lever |
+| G4 | Knowledge-base wiki artifact (per-repo docs + reverts section) | An onboarding/intelligence surface, not just review |
+| G5 | Model inversion (review with a different family than authored) | Cheap diversification of catch rate |
+| G6 | Publish a reproducible benchmark | Anchors positioning credibly |
+
+---
+
+## 9. Deep dive — CodeRabbit
+
+### 9.1 What it is
+
+An AI review agent plus a "change management" platform: PR review on
+open and every push (incremental), walkthroughs with diagrams, chat,
+issues (validation, enrichment, planning), Triage, Change Stack,
+Security (Deep Scan), Plan, a Slack/Discord agent, CLI + IDE
+pre-commit review, and a cloud Coding Agent that delivers commits or
+stacked PRs. GitHub/GHES, GitLab, Azure DevOps, Bitbucket.
+
+### 9.2 Architecture
+
+Sandboxed cloud execution with the full repo cloned (Google Cloud Run
++ Cloud Tasks; microVM + jailed processes). Per review: clone →
+**Codegraph** (definitions/references plus **files that co-change in
+commit history**) → semantic index retrieval → team rules → 50+
+linters/SAST signals → **LLM-generated shell/Python verification
+scripts** that confirm findings against the actual repo → teardown.
+A model ensemble: cheap models for context gathering, frontier models
+for reasoning, and a **verification agent** that validates each
+suggestion before it is shown ("comments come with receipts"). Memory
+lives in PostgreSQL + a LanceDB vector index.
+
+### 9.3 Memory
+
+**Learnings** — NL review preferences extracted from chat into
+per-org records with: scope `local`/`global`/`auto`, filename-pattern
+gating (a path learning applies only when a changed file matches),
+an **admin approval delay (0–30 days)** with a pending-queue,
+**source-PR-scoped application until the PR merges**, **credential
+redaction at write time**, usage/last-used telemetry, a CRUD API, and
+CSV export/import. Cross-PR context also pulls **past PRs** via the
+semantic index. The docs are explicit that learnings are injected
+prompt context, not hard constraints. (No public documentation of an
+automatic finding-level suppression ledger; learnings and security
+suppressions are the documented mechanisms.)
+
+### 9.4 Pricing and auto-fix
+
+Per **contributing developer**: Free (summaries only), OSS
+(star-scaled), Essentials $24/yr ($30/mo), Team $48 ($60), Advanced $72
+($90), Enterprise custom. Usage add-on **$1/credit = 4 files = $0.25
+per file** with consent modes and spend caps; the Agent is metered at
+**$0.40/agent-minute**. 14-day Advanced trial.
+
+**Autofix** commits to the branch or opens a stacked PR from a
+checkbox (Essentials+), fixes only unresolved CodeRabbit threads, and
+runs build verification (delivering even if verification fails).
+
+### 9.5 Employable ideas
+
+| ID | Idea | BoopPr fit |
+|---|---|---|
+| C1 | Verification-before-posting (LLM scripts confirm each finding in the repo) | Directly upgrades the validator; "receipts" |
+| C2 | Learnings store (approval queue, repo/org scope, path gating, redaction) | A governance layer over BoopPr's memory |
+| C3 | Fix instruction blocks in every finding (structured machine-readable fix prompt) | Feeds the flagged auto-fixer |
+| C4 | Codegraph co-change context (files that historically change together) | Cheap cross-file context beyond the diff |
+| C5 | Auto-review noise controls (pause after N commits, filters, superseded accounting) | Reduces redundant runs on push-heavy PRs |
+| C6 | One-click autofix delivered as a stacked PR with build verification | Safer auto-fix delivery than committing in place |
+
+---
+
+## 10. Deep dive — Qodo (hosted)
+
+### 10.1 What it is
+
+Qodo 3.0 (Oct 2026) is a code-quality and governance platform:
+multi-agent review with a **judge** that dedupes and drops low-signal
+findings (Critical Issue / Breaking Changes / Ticket Compliance /
+Duplicated Logic / Rules agents), PR chat, **Cross-Repo Review across
+providers**, **Software Map** (blast radius + quality-drift heat map),
+**PR Triage** (group an agent's PR flood into claimable work packages),
+and an **Agentic Toolbox** that injects review and rules into Claude
+Code/Codex/Kiro. There is no standalone coding agent; the strategy is
+governance inside other agents.
+
+### 10.2 Architecture
+
+AST-based chunking; a rigid knowledge layer (graph DB + vector DB +
+PR/commit history + auto-generated module summaries); code-specialized
+embedding models; MCP research agents behind a context-ranking/judge
+layer. Review agents get a **closed read-only tool registry** and a
+**hard step ceiling** that forces a structured answer. A context agent's
+walkthrough is **validated (every pointer must resolve) before findings
+agents consume it**. Per-PR model selection ships the best
+model+reasoning+harness combo.
+
+### 10.3 Memory
+
+- **PR history indexing** (Beta; GitHub/GitLab): up to ~1,000 merged
+  PRs per repo, updated on merge; indexes diffs, comments, discussions,
+  and **outcomes** (accepted fixes, dismissals).
+- **Relevance stars** per finding ("your team accepted/rejected this
+  pattern in PRs X, Y, Z", with provenance links).
+- **Rule Miner**: derives rules only from comments whose fix was
+  actually applied, **weighted by reviewer ownership** of the changed
+  paths, **decaying on repeated dismissal**; by design it can widen
+  scope but never narrow or rename an in-force rule.
+- **Cross-repo / Software Map**: relationship edges from dependency
+  manifests, production imports, submodules, OWNERS files, CI/infra
+  definitions, and interface contracts (OpenAPI, protobuf); resolution
+  is on demand, edges are filtered by **deterministic rules**, and kept
+  only when confirmed by analysis of both repos; contracts are
+  **re-derived on every PR**.
+
+"Wisdom Base / compounding memory" is the umbrella framing; the
+concrete substrate is history indexing + relevance + rule decay.
+
+### 10.4 Pricing and auto-fix
+
+**Pooled usage credits, no seats** — **$0.012/credit**; packs ≈
+$30 / $60 / $240 (~18 / 36 / 144 reviews); overage at the same rate
+against a spend cap; credits do not roll over; **no permanent free
+tier** (14-day unlimited trial + an OSS program); Enterprise adds BYOK,
+single-tenant, on-prem/air-gapped, and self-hosted open-weight models.
+
+Auto-fix is deliberately conservative: committable `suggestion` blocks,
+per-finding agent remediation prompts, "Fix with Chat Agent" (preview),
+and the Review Resolver skill where **your** agent fixes. No documented
+unattended branch writes from Qodo's infrastructure.
+
+### 10.5 Employable ideas
+
+| ID | Idea | BoopPr fit |
+|---|---|---|
+| Q1 | Rule Miner (rules from applied fixes, ownership-weighted, decaying) | Turns PR history into a self-pruning standards corpus |
+| Q2 | Per-finding relevance provenance ("team accepted/rejected before") | Attacks noise with evidence, not thresholds |
+| Q3 | Deterministic rule scoping with no shadowing (all matching rules run) | Leaves no "team exempts itself" hole |
+| Q4 | Verified context handoff (walkthrough pointers validated before use) | Small idea, large hallucination-kill |
+| Q5 | Closed tool registry + step budgets + mandatory structured output | Makes agentic review auditable and bounded |
+| Q6 | Cross-repo contract re-derivation (deterministic, both-repo-confirmed graph) | A multi-repo intelligence surface |
+| Q7 | Credit-pooled pricing (no seats) | Validates a no-seat direction for BoopPr |
+| Q8 | Work-package triage for agent PR floods | New surface; addresses the agentic-PR era |
+
+---
+
+## 11. What BoopPr leads on
+
+| Capability | BoopPr | Closest competitor |
+|---|---|---|
+| Staged multi-expert review + challenge/refine validator | 11-sub-stage pipeline, 28 skills, kill-filter, bounded meta-review | OCR multi-round; Qodo judge agent |
+| Cross-PR persistence | codegraph + `pr_summaries` + `pr_findings` fingerprints | Greptile graph + learning system; Qodo history index |
+| Tenant isolation, RBAC, billing | per-tenant GitHub App, session JWT, plan ladder | none at this granularity (all org-scoped) |
+| Sandboxed per-PR execution | k8s Job, Lease, PriorityClass, TTL | Greptile/CodeRabbit vendor cloud sandboxes |
+| Auto-fix (flagged) | bounded diff, commit trailer, depth-of-one | CodeRabbit autofix (broader, ungated by depth) |
+| Output voice control | mechanical + LLM STE polisher loop | none |
+| Cost control | $0.10/review estimate, per-tenant caps, BYOK | OCR token guards; Greptile/CodeRabbit metered usage |
+| BYOK | per-tenant OpenRouter key (BOOP-417) | Greptile BYO-LLM (self-host); Qodo BYOK (Enterprise) |
+
+BoopPr's structural advantage no competitor matches: a **per-tenant
+sandboxed job platform with BYOK**, so the economics of flat pricing
+are viable in a way they are not for vendors who pay their own model
+bills.
+
+---
+
+## 12. The commercial pricing models
+
+| | Seats? | Metered on | Free tier | Entry price |
+|---|---|---|---|---|
+| **Greptile** | $30/seat + $1/credit | review depth (1/3/10 credits) | yes (50 credits) | $30/seat |
+| **CodeRabbit** | $24–72/contributing dev | per-file usage add-on ($0.25/file) | yes (summaries / OSS) | $24/dev (annual) |
+| **Qodo** | none | pooled credits ($0.012/credit) | no (trial + OSS) | ~$30 pack |
+| **PullFrog** | none | nothing (flat) — BYOK | yes | $30/org |
+| **BoopPr (draft)** | none | daily cap + bundled allowance | proposed | draft ladder |
+
+The three commercial platforms solve the same cost problem three ways:
+seats plus credits (Greptile), per-developer plus usage (CodeRabbit),
+and pooled credits (Qodo). PullFrog solves it by making the customer
+pay the compute (BYOK / their runner).
+
+BoopPr's proposed **flat tier, no seats, BYOK-unlimited, plus a bundled
+platform-token allowance** is the one structure none of them can copy
+cheaply, because it depends on BoopPr's unique combination of tenant
+BYOK *and* hosted sandboxed jobs. Qodo's pooled-credit model is the
+closest existing precedent for "no seats, metered by usage," and it
+validates the no-seat direction (BOOP-436's pricing workstream).
+
+---
+
+## 13. Employment backlog
+
+Grouped by leverage. Each item maps to a BOO ticket under epic BOOP-436.
 
 ### Tier 1 — quality and cost plumbing
 
@@ -529,6 +905,8 @@ Grouped by leverage. Each item maps to a BOO ticket (epic BOOP-436).
 | BOOP-439 | Repo-level learnings document | P1 |
 | BOOP-440 | Large-PR chunking + conservative merge | R1 |
 | BOOP-441 | Fail-closed re-review checkpoint + location-independent finding key | O3, O4 |
+| BOOP-456 | Evidence-pack ground truth for the validator | A1 |
+| BOOP-457 | Adversary verification stage | A2 |
 
 ### Tier 2 — quality levers and parity gaps
 
@@ -543,58 +921,96 @@ Grouped by leverage. Each item maps to a BOO ticket (epic BOOP-436).
 | BOOP-448 | Reading-coverage pre-flight nudge | P5 |
 | BOOP-449 | Diff-size model routing | R5 |
 | BOOP-450 | Conservative review-filter framing | O6 |
+| BOOP-458 | Addressed-detection learning loop | G1, C2 |
+| BOOP-459 | Obligations pass (cross-location reliance verification) | A3 |
+| BOOP-460 | Verification scripts / "receipts" | C1 |
+| BOOP-461 | Fix instruction blocks in findings | C3, Q1 |
+| BOOP-462 | Collision-safe untrusted delimiter | A4 |
+| BOOP-463 | Codegraph co-change context | C4 |
 
 ### Tier 3 — new surfaces (product decisions)
 
 | Ticket | Idea | Source |
 |---|---|---|
-| BOOP-451 | Multi-platform provider registry + capability methods | PR-Agent §6.5 |
-| BOOP-452 | Status check for merge gating | PullFrog §4.5 |
-| BOOP-453 | SARIF output for GitHub Code Scanning | OCR §5.7 |
-| BOOP-454 | `/ask`, `/describe`, scan mode, issue triage | PR-Agent §6.1, OCR |
+| BOOP-451 | Multi-platform provider registry + capability methods | PR-Agent 6.5 |
+| BOOP-452 | Status check for merge gating | PullFrog 4.5 |
+| BOOP-453 | SARIF output for GitHub Code Scanning | OCR 5.7 |
+| BOOP-454 | Query, describe, scan, and issue surfaces | PR-Agent 6.1, OCR |
 | BOOP-455 | Ticket compliance (deterministic verdict) | R6 |
+| BOOP-464 | Rule Miner (rules from applied fixes, ownership, decay) | Q1, G1 |
+| BOOP-465 | Relevance provenance on findings | Q2 |
+| BOOP-466 | Risk-area registry | G2 |
+| BOOP-467 | Verified context handoff | Q4 |
+| BOOP-468 | Cross-repo contract re-derivation | Q6 |
+| BOOP-469 | Review-depth tiers (Base/Plus/Apex) | G3 |
+| BOOP-470 | HITL review gate / re-review with instructions | A6 |
 
 ---
 
-## 9. Product decisions required
+## 14. Product decisions required
 
 These cross the "settle with the maintainer before code" line in the
 root `AGENTS.md`. They are questions, not tickets.
 
 1. **Merge gating (BOOP-452).** BoopPr today deliberately does not
-   approve or block a merge (`docs/product.md`). A neutral "BoopPr
-   reviewed / failed" status check is a smaller step than gating on
-   approval. Which posture?
+   approve or block a merge. A neutral "BoopPr reviewed / failed"
+   status check is a smaller step than gating on approval. Which
+   posture?
 2. **Multi-platform (BOOP-451).** The provider registry is the
    structural key to GitLab/Bitbucket/Azure. Is multi-platform in
    scope, and on what horizon?
-3. **Output surfaces (BOOP-453/454).** SARIF → Code Scanning, a
-   `/ask`-style query surface, a full-file scan mode, and issue
-   triage each add a route or a surface. Which, if any, and in what
-   order?
-4. **Auto-fix interaction (BOOP-444).** In-comment fix triggers widen
-   who can cause a commit. Confirm the permission gate and the
-   `auto_fix` default.
+3. **Output surfaces (BOOP-453/454/468).** SARIF → Code Scanning, a
+   `/ask`-style query surface, a full-file scan mode, issue triage, and
+   cross-repo contracts each add a route or a surface. Which, if any,
+   and in what order?
+4. **Memory governance (BOOP-464/465/466).** Rule mining, relevance
+   provenance, and a risk-area registry make BoopPr learn from team
+   behavior. What are the retention, consent, and per-tenant isolation
+   rules?
+5. **Review depth and pricing (BOOP-469 + the pricing plan).** Whether
+   to expose depth tiers and how they map onto the flat/BYOK ladder.
+6. **Auto-fix interaction (BOOP-444/461/470).** In-comment fix
+   triggers, fix instruction blocks, and a human review gate widen who
+   can cause a commit. Confirm the permission gate and the `auto_fix`
+   default.
 
 ---
 
-## 10. Sources
+## 15. Sources
 
 PullFrog: `github.com/pullfrog/pullfrog`; `docs.pullfrog.com`
 (learnings, pr-reviews, security, tools, billing, model-access);
-`pullfrog.com` and its blog (`pricing-model-changes`,
-`free-for-open-source`).
+`pullfrog.com` and its blog.
 
 Open Code Review: `github.com/alibaba/open-code-review`; in-repo docs
-under `pages/src/content/docs/en/` (architecture, tools,
-review-rules, cli-reference, configuration, viewer, faq, telemetry);
-`ROADMAP.md`, `AGENTS.md`, `action.yml`; dataset
-`huggingface.co/datasets/Alibaba-Aone/aacr-bench`.
+under `pages/src/content/docs/en/`; `ROADMAP.md`, `AGENTS.md`,
+`action.yml`; dataset `huggingface.co/datasets/Alibaba-Aone/aacr-bench`.
 
 PR-Agent: `github.com/The-PR-Agent/pr-agent` (redirects from
-`qodo-ai/pr-agent`); `docs.pr-agent.ai` (tools, self-reflection,
-changing a model, supported platforms); `qodo.ai/pricing` and the Qodo
-context-engine/Wisdom-Base pages (hosted claims, unverified).
+`qodo-ai/pr-agent`); `docs.pr-agent.ai`.
+
+pr-af: `github.com/Agent-Field/pr-af`; in-repo `ARCHITECTURE.md`,
+`docs/DX.md`, `prompts/`, `go/`, `src/pr_af/`.
+
+Greptile: `greptile.com` (homepage, pricing, security, benchmarks,
+trex, knowledge-base, vs-coderabbit pages); `greptile.com/docs`
+(system-architecture, how-greptile-works/*, code-review/*, mcp-v2/*,
+security/selfhost); blog posts (seed, series-a, v3, v5, trex,
+model-inversion, semantic-codebase-search, automating-code-validation,
+how-to-build-a-code-review-agent).
+
+CodeRabbit: `coderabbit.ai` (pricing, privacy, dpa, security);
+`docs.coderabbit.ai` (overview/architecture, pr-reviews/*,
+knowledge-base/*, finishing-touches/*, cli, ide, management/*,
+security/*); Google Cloud blog on Cloud Run; LanceDB case study;
+`trust.coderabbit.ai`.
+
+Qodo: `qodo.ai` (homepage, pricing, features/qodo-git,
+features/qodo-context-engine, features/cross-repo-review,
+features/software-map, qodo-rules, solutions/enterprise);
+`docs.qodo.ai` (core-concepts, code-review/*, governance/*,
+agentic-toolbox/*, deployment-models, on-prem); blog posts (Qodo 2.0,
+Qodo 3.0, the context-engine parts 1 and 2, which-llm-should-review).
 
 BoopPr: this repository — `docs/README.md`, `docs/product.md`,
 `docs/runner.md`, `docs/skills.md`, `docs/pricing.md`,

@@ -46,3 +46,4 @@ commit-sized contract).
 | 2026-09-22 | 15 — Postgres everywhere | BOOP-290 | [2026-09-22-phase-15-boop-290-postgres.md](./2026-09-22-phase-15-boop-290-postgres.md) |
 | 2026-09-22 | 16 — Personas + addendum | BOOP-291 | [2026-09-22-phase-16-boop-291-personas.md](./2026-09-22-phase-16-boop-291-personas.md) |
 | 2026-09-22 | 17 — Experts + tier gating | BOOP-292 | [2026-09-22-phase-17-boop-292-experts.md](./2026-09-22-phase-17-boop-292-experts.md) |
+| 2026-10-14 | — competitive adoption (epic) | BOOP-436 | [2026-10-14-boop-436-competitive-adoption-plan.md](./2026-10-14-boop-436-competitive-adoption-plan.md) |
