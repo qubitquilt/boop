@@ -1,4 +1,4 @@
-# BOOP-276b/c/d: the API-spec drift + lint CI check.
+# BOOP-33/c/d: the API-spec drift + lint CI check.
 #
 # Runs on every PR: regenerates both codegen targets from
 # apps/api/openapi.yaml (the Go types on the receiver and
@@ -34,7 +34,7 @@ on:
       - 'packages/api-client/**'
       - '.github/workflows/api-drift.yaml'
 
-# BOOP-397: cancel superseded runs instead of queueing them — a
+# BOOP-146: cancel superseded runs instead of queueing them — a
 # pushed-over build produces a digest nothing will ever pin
 # (sync-image-digests opens a PR, it does not commit), so a
 # superseded run only burns a runner slot and cache entries.
@@ -67,19 +67,19 @@ jobs:
       # on diff. Regenerating in one job keeps the failure
       # message in one place ("run make api-gen and commit")
       # for whichever output drifted.
-      - name: Generate Go types from the spec (BOOP-276b)
+      - name: Generate Go types from the spec (BOOP-33)
         run: make api-gen
         working-directory: apps/receiver
       - name: Check Go types have not drifted
         run: git diff --exit-code -- apps/receiver/internal/api/types.gen.go
-      - name: Generate TS client types from the spec (BOOP-276c)
+      - name: Generate TS client types from the spec (BOOP-33)
         run: |
           cd packages/api-client
           bun install --frozen-lockfile
           make api-gen
       - name: Check TS types have not drifted
         run: git diff --exit-code -- packages/api-client/src/types.gen.ts
-      - name: Lint the spec (BOOP-276d)
+      - name: Lint the spec (BOOP-33)
         run: |
           cd packages/api-client
           make lint

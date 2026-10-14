@@ -19,7 +19,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store/storetest"
 )
 
-// BOOP-241: a canonical GitHub App install payload
+// BOOP-23: a canonical GitHub App install payload
 // (organisation, three repos, full credentials). Tests
 // build on top of this so a future schema tweak touches
 // one place; every payload field except `action` is
@@ -48,7 +48,7 @@ const sampleInstallationCreatedBody = `{
 	]
 }`
 
-// BOOP-241: a `created` install payload with a
+// BOOP-23: a `created` install payload with a
 // single repo. Used by the
 // `installation_repositories` follow-up tests so the
 // add / remove events land on a known starting state.
@@ -67,7 +67,7 @@ const sampleInstallationSingleRepoBody = `{
 	]
 }`
 
-// BOOP-241: parseInstallation accepts the
+// BOOP-23: parseInstallation accepts the
 // `installation.created` payload. The fields the handler
 // persists (account_login, sender, client_id, repos)
 // come through with the expected types.
@@ -122,7 +122,7 @@ func TestParseInstallation_Created(t *testing.T) {
 	}
 }
 
-// BOOP-241: `updated` lands on the same parse path and
+// BOOP-23: `updated` lands on the same parse path and
 // preserves the empty credentials (so the upsert does
 // not blank the existing encrypted blobs).
 func TestParseInstallation_UpdatedOmitsCredentials(t *testing.T) {
@@ -149,7 +149,7 @@ func TestParseInstallation_UpdatedOmitsCredentials(t *testing.T) {
 	}
 }
 
-// BOOP-241: `installation_repositories` events use the
+// BOOP-23: `installation_repositories` events use the
 // top-level `repositories_added` / `repositories_removed`
 // arrays and the actions `added` / `removed`.
 func TestParseInstallation_RepositoriesAdded(t *testing.T) {
@@ -180,7 +180,7 @@ func TestParseInstallation_RepositoriesAdded(t *testing.T) {
 	}
 }
 
-// BOOP-241: parse rejects the unhandled actions the
+// BOOP-23: parse rejects the unhandled actions the
 // receiver acks as ignored (deleted / suspend /
 // unsuspend). The handler returns (zero, false) and
 // the caller writes an ignored ack.
@@ -193,7 +193,7 @@ func TestParseInstallation_IgnoresDeleted(t *testing.T) {
 	}
 }
 
-// BOOP-241: parse rejects malformed JSON and missing
+// BOOP-23: parse rejects malformed JSON and missing
 // fields. Each failure mode returns an error so the
 // caller can 400.
 func TestParseInstallation_Malformed(t *testing.T) {
@@ -214,7 +214,7 @@ func TestParseInstallation_Malformed(t *testing.T) {
 	}
 }
 
-// BOOP-241: the full happy path — a `created` install
+// BOOP-23: the full happy path — a `created` install
 // drives the tenant row, encrypted credentials, the
 // admin membership, the per-repo K8s objects, and
 // returns a session JWT in the X-Boop-Session-Setup
@@ -318,7 +318,7 @@ func TestHandleInstallation_OnboardCreated(t *testing.T) {
 	}
 }
 
-// BOOP-241: a re-delivered `created` event finds the
+// BOOP-23: a re-delivered `created` event finds the
 // tenant row already present and re-upserts without
 // duplicating K8s objects. The full onboarding path
 // stays idempotent.
@@ -361,7 +361,7 @@ func TestHandleInstallation_OnboardIsIdempotent(t *testing.T) {
 	}
 }
 
-// BOOP-241: an `updated` action upserts the tenant
+// BOOP-23: an `updated` action upserts the tenant
 // without re-emitting the session JWT. The header
 // appears only on `created`.
 func TestHandleInstallation_UpdatedDoesNotEmitJWT(t *testing.T) {
@@ -395,7 +395,7 @@ func TestHandleInstallation_UpdatedDoesNotEmitJWT(t *testing.T) {
 	}
 }
 
-// BOOP-241: the slug in the URL and the
+// BOOP-23: the slug in the URL and the
 // account_login in the payload must agree. A mismatch
 // is rejected at the boundary — a misrouted delivery
 // cannot onboard the wrong tenant.
@@ -414,7 +414,7 @@ func TestHandleInstallation_RejectsSlugMismatch(t *testing.T) {
 	}
 }
 
-// BOOP-241: `installation_repositories` with
+// BOOP-23: `installation_repositories` with
 // action=added runs OnboardTenantRepo for each new
 // repo. The tenant + per-repo rows reflect the
 // additions.
@@ -460,7 +460,7 @@ func TestHandleInstallation_RepositoriesAdded(t *testing.T) {
 	}
 }
 
-// BOOP-365: a paused tenant's `installation_repositories` added
+// BOOP-114: a paused tenant's `installation_repositories` added
 // event records the repo without provisioning it — no PVC, Lease,
 // or init Job until an operator's resume runs the pass.
 func TestHandleInstallation_RepositoriesAddedToPausedTenant(t *testing.T) {
@@ -513,7 +513,7 @@ func TestHandleInstallation_RepositoriesAddedToPausedTenant(t *testing.T) {
 	}
 }
 
-// BOOP-241: `installation_repositories` with
+// BOOP-23: `installation_repositories` with
 // action=removed deletes the tenant_repo row. The
 // receiver does not delete the PVC synchronously; the
 // test asserts only the DB row was removed.
@@ -557,9 +557,9 @@ func TestHandleInstallation_RepositoriesRemoved(t *testing.T) {
 	}
 }
 
-// BOOP-241 / BOOP-250: mintSessionJWT emits a signed HS256
+// BOOP-23 / BOOP-24: mintSessionJWT emits a signed HS256
 // JWT with the right claim shape. The dashboard's auth
-// middleware (BOOP-250d) reads the same shape, so this
+// middleware (BOOP-24) reads the same shape, so this
 // is the wire contract.
 func TestMintSessionJWT(t *testing.T) {
 	h := &Handler{sessions: mustSessionManager(t, "the-secret")}
@@ -579,7 +579,7 @@ func TestMintSessionJWT(t *testing.T) {
 	}
 }
 
-// BOOP-241 / BOOP-250: the mint path rejects an empty
+// BOOP-23 / BOOP-24: the mint path rejects an empty
 // secret (the receiver refuses to start without one; this
 // is the boot guard's twin at handler time) plus the
 // empty-tenant / zero-user inputs.
@@ -596,7 +596,7 @@ func TestMintSessionJWT_RejectsEmptySecret(t *testing.T) {
 	}
 }
 
-// BOOP-241: handleInstallation with action=deleted
+// BOOP-23: handleInstallation with action=deleted
 // acks the delivery as ignored (the receiver does not
 // remove tenant rows on uninstall today; that follows
 // in BOOP-243 — uninstall is its own ticket).
@@ -621,7 +621,7 @@ func TestHandleInstallation_IgnoredDeleted(t *testing.T) {
 }
 
 // mustSessionManager builds the shared auth.SessionManager
-// the BOOP-250 refactor moved JWT minting into. Tests set
+// the BOOP-24 refactor moved JWT minting into. Tests set
 // h.sessions directly (the production wiring injects one
 // manager into both the webhook handler and the auth
 // routes).
@@ -660,7 +660,7 @@ func decodeSessionJWT(t *testing.T, raw, secret string) *SessionClaims {
 }
 
 // isErrUnknownRepo checks whether a tenant_repo lookup
-// failed because the row is gone (the BOOP-241f remove
+// failed because the row is gone (the BOOP-23 remove
 // path expects this exact sentinel).
 func isErrUnknownRepo(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), "unknown tenant_repo") || err == store.ErrUnknownTenantRepo)

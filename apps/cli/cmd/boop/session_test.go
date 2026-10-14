@@ -1,6 +1,6 @@
 package main
 
-// BOOP-289k: the session commands against a mocked receiver.
+// BOOP-46: the session commands against a mocked receiver.
 
 import (
 	"bytes"
@@ -124,7 +124,7 @@ func TestRunsList_MineSendsQueryParam(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
 		gotTenantPath = r.URL.Path
-		// BOOP-289 (D6): the tenant rides the path, NOT an
+		// BOOP-46 (D6): the tenant rides the path, NOT an
 		// X-Tenant-Id header — assert the header is absent.
 		gotTenantHeader = r.Header.Get("X-Tenant-Id")
 		if c, err := r.Cookie("boop_session"); err != nil || c.Value != "test-session-jwt" {

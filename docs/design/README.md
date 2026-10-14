@@ -5,7 +5,7 @@
 > funnel, the tenant app, and the super-admin app.
 
 Status: **active, and shipped.** The three surfaces were ticketed as
-BOOP-277 through BOOP-287 and the dark + lavender redesign landed
+BOOP-34 through BOOP-44 and the dark + lavender redesign landed
 across all of them in October 2026. `packages/ui` carries the tokens
 and the primitives; `apps/web-site`, `apps/web-tenant`, and
 `apps/web-admin` consume them. This directory is the design contract

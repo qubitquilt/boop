@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useAdminApi } from "./admin-api-client";
 
-// BOOP-286: fetch-on-mount plumbing for the client tabs.
+// BOOP-43: fetch-on-mount plumbing for the client tabs.
 // Each tab gets {data, error, loading, reload} around one
 // GET through the same-origin proxy.
 

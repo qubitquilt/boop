@@ -7,7 +7,7 @@ import { useAdminApi } from "../../lib/admin-api-client";
 import { useApiData, errorText } from "../../lib/use-api-data";
 import { SeriesChart } from "../../lib/charts";
 
-// BOOP-287b: the /metrics/series deep dive — the same
+// BOOP-44: the /metrics/series deep dive — the same
 // series endpoint with a custom TimeRangePicker.
 
 type TimeSeriesResponse = components["schemas"]["TimeSeriesResponse"];

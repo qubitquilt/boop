@@ -218,7 +218,7 @@ func (c *cli) cmdReviews(ctx context.Context, args []string) error {
 	if len(args) != 0 {
 		return errUsage("boop reviews: takes no arguments")
 	}
-	// BOOP-395: gated on the platform-admin middlewares.
+	// BOOP-144: gated on the platform-admin middlewares.
 	sc, err := c.loadSessionContext()
 	if err != nil {
 		return err
@@ -245,7 +245,7 @@ func (c *cli) cmdInstallations(ctx context.Context, args []string) error {
 	if len(args) != 0 {
 		return errUsage("boop installations: takes no arguments")
 	}
-	// BOOP-395: gated on the platform-admin middlewares.
+	// BOOP-144: gated on the platform-admin middlewares.
 	sc, err := c.loadSessionContext()
 	if err != nil {
 		return err
@@ -287,10 +287,10 @@ func (c *cli) cmdRuns(ctx context.Context, args []string) error {
 	}
 }
 
-// cmdRunsList is tenant-scoped since BOOP-289: it proxies
+// cmdRunsList is tenant-scoped since BOOP-46: it proxies
 // GET /api/tenants/<id>/runs (the same surface the runs
 // page uses). The legacy /api/runs proxy retired with the
-// dashboard (BOOP-288); rerun keeps the legacy POST path
+// dashboard (BOOP-45); rerun keeps the legacy POST path
 // through the 289e deprecation window.
 func (c *cli) cmdRunsList(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("runs list", flag.ContinueOnError)
@@ -378,7 +378,7 @@ func parseTime(label, s string, dst *time.Time) error {
 }
 
 // cmdRunsGet shows one run through the tenant surface
-// (GET /api/tenants/<id>/runs/<runID>, BOOP-281a shape).
+// (GET /api/tenants/<id>/runs/<runID>, BOOP-38 shape).
 func (c *cli) cmdRunsGet(ctx context.Context, args []string) error {
 	if len(args) != 1 {
 		return errUsage("boop runs get: expected exactly one run-id argument")
@@ -431,7 +431,7 @@ func (c *cli) cmdRunsRerun(ctx context.Context, args []string) error {
 		return errUsage("boop runs rerun: --reason is required")
 	}
 
-	// BOOP-395: rerun is a platform-admin session command —
+	// BOOP-144: rerun is a platform-admin session command —
 	// the receiver gates both rerun URLs on
 	// RequireSession(RequirePlatformAdmin), and the legacy
 	// RUNNER_TOKEN path is gone. A 403 says what the caller
@@ -509,7 +509,7 @@ func (c *cli) cmdStats(ctx context.Context, args []string) error {
 	}
 	o.Bucket = bucket
 
-	// BOOP-395: stats is a platform-admin session command —
+	// BOOP-144: stats is a platform-admin session command —
 	// the legacy ungated GET is gated now.
 	sc, err := c.loadSessionContext()
 	if err != nil {
@@ -576,7 +576,7 @@ func (c *cli) cmdConfigShow(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.stdout, "tenant_id:        %s\n", orNone(cfg.TenantID))
 	fmt.Fprintf(c.stdout, "tenant_role:      %s\n", orNone(cfg.TenantRole))
 	fmt.Fprintf(c.stdout, "oauth_client_id:  %s\n", cfg.OAuthClientID)
-	// BOOP-395: the runner-token line is gone — the CLI no
+	// BOOP-144: the runner-token line is gone — the CLI no
 	// longer has a runner-token field to show.
 	return nil
 }
@@ -701,7 +701,7 @@ Usage:
   boop <command> [flags]
 
 Commands:
-  auth login      Log in to a tenant via the browser (loopback OAuth; BOOP-289)
+  auth login      Log in to a tenant via the browser (loopback OAuth; BOOP-46)
   auth logout     Clear the local session
   tenant list     Show the logged-in user's memberships
   tenant use      Make a tenant active (boop tenant use <slug>)
@@ -763,6 +763,6 @@ Usage:
 
 Authentication lives in the session, not the config: run
 "boop auth login <tenant>". The legacy --runner-token flag
-is retired from the write surface (BOOP-289e).
+is retired from the write surface (BOOP-46).
 `)
 }

@@ -58,7 +58,7 @@ func newTenantPRResponse(p store.PR) TenantPRResponse {
 }
 
 // PRsResponse is the body of GET /api/tenants/<id>/prs
-// (BOOP-274c). The handler delegates to store.ListPRs
+// (BOOP-31). The handler delegates to store.ListPRs
 // and projects the rows onto TenantPRResponse.
 // next_cursor is the same opaque keyset token the runs list
 // returns.
@@ -67,8 +67,8 @@ type PRsResponse struct {
 	NextCursor string             `json:"next_cursor,omitempty"`
 }
 
-// TenantPRs serves GET /api/tenants/<id>/prs (BOOP-274c).
-// RBAC: tenant member (BOOP-251b matrix row 10). The
+// TenantPRs serves GET /api/tenants/<id>/prs (BOOP-31).
+// RBAC: tenant member (BOOP-25 matrix row 10). The
 // supported query parameters are `repo`, `status`,
 // `from`, `to`, `mine`, `triggered_by`, `cursor`,
 // and `limit`. A malformed from/to (non-RFC3339) is
@@ -157,7 +157,7 @@ type onDemandReviewResponse struct {
 
 // TenantOnDemandReview serves POST
 // /api/tenants/<id>/prs/<owner>/<repo>/<number>/review
-// (BOOP-274c). RBAC: tenant member.
+// (BOOP-31). RBAC: tenant member.
 //
 // The handler resolves the tenant from the path id
 // (RBAC middleware above has verified membership),
@@ -189,7 +189,7 @@ type onDemandReviewResponse struct {
 // cannot be reviewed on-demand — the handler returns
 // 404 so the dashboard can surface "this tenant has
 // not been onboarded yet" (the recovery path is
-// BOOP-241 re-onboarding). The same 404 is returned
+// BOOP-23 re-onboarding). The same 404 is returned
 // when the tenant is paused (409 here would imply
 // the tenant can be re-enabled by the user, which
 // only the admin can do).
@@ -349,7 +349,7 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 	// in flight (409, one run per SHA is the
 	// invariant that keeps the rerun lineage
 	// readable) or finished. A finished Job is what
-	// BOOP-377 exists for: the tenant deliberately
+	// BOOP-126 exists for: the tenant deliberately
 	// re-reviews the same SHA as a lineage re-run —
 	// a -r{N} Job name at CountRerunJobsForSHA + 1,
 	// parent_run_id anchored on the prior run. The
@@ -469,8 +469,8 @@ func (h *Handler) TenantOnDemandReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Audit row for the on-demand action. Same
-	// shape as BOOP-273 (actor + ip + payload);
-	// BOOP-377 adds the rerun flag + the prior run
+	// shape as BOOP-30 (actor + ip + payload);
+	// BOOP-126 adds the rerun flag + the prior run
 	// id when this was a deliberate re-review.
 	if h.store != nil {
 		details := map[string]any{

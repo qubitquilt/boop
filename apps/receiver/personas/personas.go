@@ -1,5 +1,5 @@
 // Package personas embeds the platform-authored persona
-// fixtures (BOOP-291b). The JSON bodies are versioned with
+// fixtures (BOOP-48). The JSON bodies are versioned with
 // the receiver image; the seed (internal/store) inserts them
 // idempotently on first start, and editing a persona is a
 // PATCH through the admin API — never a fixture edit.

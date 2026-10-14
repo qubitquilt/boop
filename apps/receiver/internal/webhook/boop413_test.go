@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-413: the synchronize carve-out for the auto-fix push. Every
+// BOOP-162: the synchronize carve-out for the auto-fix push. Every
 // non-opened pull_request action stays acked-ignored EXCEPT a
 // synchronize that is both bot-authored and carrying the
 // `Auto-fix: boop` trailer — the fix stage's own push, which is the

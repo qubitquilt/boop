@@ -11,17 +11,17 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// BOOP-250d: the RequireSession middleware. Reads the
+// BOOP-24: the RequireSession middleware. Reads the
 // boop_session cookie, verifies the JWT (signature, exp,
-// revocation list), runs the BOOP-250e refresh-on-use pass,
+// revocation list), runs the BOOP-24 refresh-on-use pass,
 // and attaches the claims to the request context. Handlers
 // reach the claims via auth.ClaimsFromContext(r.Context()).
 //
 // The middleware is the gate for the tenant + admin API
-// surfaces (BOOP-251 adds the per-tenant RBAC layer on
+// surfaces (BOOP-25 adds the per-tenant RBAC layer on
 // top). An unauthenticated or invalid request gets 401 —
 // mapping that to a redirect to /auth/tenant/<slug>/login
-// is the web tenant UI's job (BOOP-280), since the
+// is the web tenant UI's job (BOOP-37), since the
 // middleware itself is slug-agnostic (it also guards
 // admin + /api/me routes that have no slug).
 
@@ -34,7 +34,7 @@ type claimsContextKey struct{}
 // WHICH cookie the verified claims came from. Separate from
 // the claims themselves because the claims cannot carry it:
 // both surfaces mint a GitHub user id as the subject
-// (BOOP-337), so the subject's shape says nothing about the
+// (BOOP-87), so the subject's shape says nothing about the
 // surface. Audit attribution needs the real answer.
 type surfaceContextKey struct{}
 
@@ -71,9 +71,9 @@ func AdminSurfaceFromContext(ctx context.Context) bool {
 // success the handler sees the claims in its context; the
 // response may also carry a refreshed boop_session cookie
 // when the incoming token was inside the refresh window
-// (BOOP-250e).
+// (BOOP-24).
 //
-// BOOP-279a fallback: when the tenant cookie is absent or
+// BOOP-36 fallback: when the tenant cookie is absent or
 // fails to verify, the middleware tries the admin session
 // cookie (boop_admin_session, BOOP_ADMIN_SESSION_JWT_SECRET)
 // and admits the caller when it verifies with the
@@ -95,7 +95,7 @@ func (h *Handler) RequireSession(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		// BOOP-250e: refresh-on-use (tenant sessions only —
+		// BOOP-24: refresh-on-use (tenant sessions only —
 		// see the admin-cookie note above). A token inside
 		// the 6-hour window is re-signed with a fresh jti
 		// and re-set as the same cookie, so an active
@@ -115,7 +115,7 @@ func (h *Handler) RequireSession(next http.HandlerFunc) http.HandlerFunc {
 // sessionFromCookies resolves the request's identity: the
 // tenant cookie first (the historic behaviour — a caller
 // carrying both cookies acts as the tenant session), then
-// the admin cookie as the BOOP-279a fallback. ok=false when
+// the admin cookie as the BOOP-36 fallback. ok=false when
 // neither cookie verifies; the caller answers 401.
 func (h *Handler) sessionFromCookies(w http.ResponseWriter, r *http.Request) (SessionClaims, bool, bool) {
 	if cookie, err := r.Cookie(SessionCookieName); err == nil && cookie.Value != "" {
@@ -145,7 +145,7 @@ func (h *Handler) sessionFromCookies(w http.ResponseWriter, r *http.Request) (Se
 }
 
 // rbacCacheTTL bounds how stale an RBAC decision may be
-// (BOOP-251a). A revoked or demoted member keeps their
+// (BOOP-25). A revoked or demoted member keeps their
 // access for at most this long; a promoted member waits at
 // most this long for the upgrade. 60s is the ticket's
 // number: short enough for same-day revocation, long
@@ -178,7 +178,7 @@ type rbacEntry struct {
 	expiresAt time.Time
 }
 
-// rbacCache is the BOOP-251a in-memory LRU over membership
+// rbacCache is the BOOP-25 in-memory LRU over membership
 // lookups. Front of the list is the most recently used
 // entry; the back is evicted first once the map reaches
 // rbacCacheMax. Expired entries are dropped lazily on read
@@ -324,7 +324,7 @@ func (c *rbacCache) SetNow(f func() time.Time) {
 // member (1); anything unknown ranks 0 and grants nothing.
 // RequireTenantRole(RoleMember) therefore admits admins
 // too, while RequireTenantRole(RoleAdmin) is admin-only —
-// the BOOP-251b matrix ("member sees the tenant; only
+// the BOOP-25 matrix ("member sees the tenant; only
 // admin mutates it") is a floor check, not an equality
 // check.
 func roleRank(r store.Role) int {
@@ -339,7 +339,7 @@ func roleRank(r store.Role) int {
 }
 
 // tenantRole resolves the caller's role in tenantID: the
-// 60s LRU first (BOOP-251a), then the store. The store is
+// 60s LRU first (BOOP-25), then the store. The store is
 // the authority — the JWT's tenants claim is a mint-time
 // snapshot and would keep a demoted or removed member
 // authorised until expiry. ok=false means the role could
@@ -369,7 +369,7 @@ func (h *Handler) tenantRole(ctx context.Context, userID int64, tenantID string)
 }
 
 // userTenantCacheTTL is the freshness bound for the
-// /api/me/tenants membership list (BOOP-328). Same 60s
+// /api/me/tenants membership list (BOOP-78). Same 60s
 // number as rbacCacheTTL: short enough that a membership
 // change reaches the TenantSwitcher within the minute,
 // long enough that a page load firing the fetch on every
@@ -390,7 +390,7 @@ type userTenantEntry struct {
 	expiresAt time.Time
 }
 
-// userTenantCache is the BOOP-328 user-keyed cache. It is
+// userTenantCache is the BOOP-78 user-keyed cache. It is
 // a deliberately simpler structure than the (user, tenant)
 // LRU above: the value is the whole list for one user, so
 // there is no per-pair distinguishability to preserve and
@@ -495,7 +495,7 @@ func (c *userTenantCache) SetNow(f func() time.Time) {
 }
 
 // meTenantClaims resolves the caller's live tenant list
-// (BOOP-328): the user-keyed 60s cache first, then
+// (BOOP-78): the user-keyed 60s cache first, then
 // store.ListMemberships. The store is the authority — the
 // JWT's tenants claim is a mint-time snapshot and would
 // keep the TenantSwitcher blind to memberships minted
@@ -528,14 +528,14 @@ func (h *Handler) meTenantClaims(ctx context.Context, userID int64) ([]SessionTe
 	return tenants, nil
 }
 
-// rbacCache reuse note (BOOP-328): RequireTenantRole's
+// rbacCache reuse note (BOOP-78): RequireTenantRole's
 // (user_id, tenant_id) LRU continues to own per-route
 // authorization; this cache is read-side only. A role
 // change therefore surfaces in the switcher within
 // userTenantCacheTTL and on the tenant surface within
 // rbacCacheTTL — each stays consistent with its own TTL.
 
-// RequireTenantRole is the BOOP-251a middleware for every
+// RequireTenantRole is the BOOP-25 middleware for every
 // /api/tenants/<id>/* route. It must sit INSIDE
 // RequireSession (the claims come from the context the
 // session middleware attached). The tenant id is read from
@@ -594,7 +594,7 @@ func (h *Handler) RequireTenantRole(min store.Role, next http.HandlerFunc) http.
 	}
 }
 
-// RequirePlatformAdmin is the BOOP-251d middleware for the
+// RequirePlatformAdmin is the BOOP-25 middleware for the
 // /api/admin/* surface. The platform_admin claim is
 // mint-time state (BOOP_PLATFORM_ADMIN_IDS → Sign), so this
 // check is pure claims — no store round trip. It must sit

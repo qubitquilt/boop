@@ -1,6 +1,6 @@
 package store
 
-// BOOP-274: the tenant KPI block store.
+// BOOP-31: the tenant KPI block store.
 //
 // The home-page summary the tenant UI's KPI strip renders
 // is six numbers:
@@ -20,7 +20,7 @@ package store
 //                            for the tenant's runs in the
 //                            calendar month (UTC).
 //   - monthly_budget_usd   : the tenant's openrouter_monthly_budget_usd
-//                            column (the BOOP-260 soft cap
+//                            column (the BOOP-26 soft cap
 //                            the runner enforces). The
 //                            dashboard renders "spent / cap"
 //                            as a progress bar.
@@ -32,7 +32,7 @@ package store
 // only adds the wiring for the second half (success_rate,
 // cost_this_month, monthly_budget_usd,
 // active_members). CountTenantReviewsToday was added in
-// BOOP-231.
+// BOOP-21.
 
 import (
 	"context"
@@ -40,7 +40,7 @@ import (
 	"time"
 )
 
-// TenantKPI is the BOOP-274g response shape. Every field
+// TenantKPI is the BOOP-31 response shape. Every field
 // is a JSON-serialisable number the dashboard renders in
 // the KPI strip; zero values are deliberate (a tenant
 // without a budget shows 0 / 0, not "—" — the dashboard
@@ -55,7 +55,7 @@ type TenantKPI struct {
 }
 
 // TenantKPIBlock computes the six-number summary the
-// BOOP-274g endpoint returns. All six numbers come from
+// BOOP-31 endpoint returns. All six numbers come from
 // one tenant_id; the function issues the smallest set of
 // queries that can produce them (4 SELECTs: count
 // reviews today, succeeded/total over the last 30 days,
@@ -73,7 +73,7 @@ func (s *Store) TenantKPIBlock(ctx context.Context, tenantID string) (TenantKPI,
 	}
 	var out TenantKPI
 
-	// Reviews today: same call the BOOP-231 cap check
+	// Reviews today: same call the BOOP-21 cap check
 	// uses, computed against UTC midnight.
 	now := time.Now().UTC()
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -142,7 +142,7 @@ func (s *Store) tenantSummarySince(ctx context.Context, tenantID string, from, t
 		FROM runs
 		WHERE tenant_id = $1
 		  AND started_at >= $2 AND started_at <= $3
-		  -- BOOP-394: canceled runs are not outcomes; they
+		  -- BOOP-143: canceled runs are not outcomes; they
 		  -- stay out of every success-rate denominator.
 		  AND status != 'canceled'
 	`, tenantID, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(
@@ -156,7 +156,7 @@ func (s *Store) tenantSummarySince(ctx context.Context, tenantID string, from, t
 
 // TenantSpendSince sums telemetry.cost_usd for the tenant's
 // runs in the window (runs without telemetry contribute 0).
-// The BOOP-273e monthly-budget gate (webhook submit path) and
+// The BOOP-30 monthly-budget gate (webhook submit path) and
 // the KPI strip's cost_this_month share this aggregation, so
 // "spent / cap" on the dashboard and the pre-submit gate can
 // never disagree.

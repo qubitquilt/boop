@@ -202,13 +202,13 @@ test("writeArtifact: emits expert-failures.json when meta.expertFailures is non-
   }
 });
 
-// BOOP-313: expert-failures.json is the lightweight dashboard
+// BOOP-63: expert-failures.json is the lightweight dashboard
 // view (kept backward-compatible). The full structured payload
 // — statusCode, body, contentType, raw, durationMs, retryAfterMs,
 // stackDetail — lands in expert-failures-detail.json so an
 // operator chasing a 402/5xx failure can see the upstream
 // provider's actual error string.
-test("writeArtifact: emits expert-failures-detail.json with full SDK structured detail (BOOP-313)", async () => {
+test("writeArtifact: emits expert-failures-detail.json with full SDK structured detail (BOOP-63)", async () => {
   const outDir = await freshOutDir();
   try {
     const wrapped = Object.assign(
@@ -267,7 +267,7 @@ test("writeArtifact: emits expert-failures-detail.json with full SDK structured 
   }
 });
 
-test("writeArtifact: expert-failures-detail.json handles non-Error throws (BOOP-313)", async () => {
+test("writeArtifact: expert-failures-detail.json handles non-Error throws (BOOP-63)", async () => {
   // The dispatch code uses `instanceof Error` checks on thrown
   // values, but JS allows `throw "string"` and `throw { ... }`.
   // serializeExpertFailure must not throw on these — it
@@ -302,7 +302,7 @@ test("writeArtifact: expert-failures-detail.json handles non-Error throws (BOOP-
     assert.equal(detail[0].error.message, "just a string");
     // Non-Error objects serialize via JSON.stringify so the
     // shape survives into the artifact (was "[object Object]"
-    // pre-BOOP-313).
+    // pre-BOOP-63).
     assert.equal(detail[1].error.message, '{"reason":"no error class here"}');
     assert.equal(detail[2].error.message, "42");
     assert.equal(detail[3].error.message, "(unknown error)");
@@ -316,7 +316,7 @@ test("writeArtifact: expert-failures-detail.json handles non-Error throws (BOOP-
   }
 });
 
-test("writeArtifact: omits expert-failures-detail.json when meta.expertFailures is empty (BOOP-313)", async () => {
+test("writeArtifact: omits expert-failures-detail.json when meta.expertFailures is empty (BOOP-63)", async () => {
   const outDir = await freshOutDir();
   try {
     await writeArtifact(
@@ -624,7 +624,7 @@ test("verifyArtifact: names missing and empty core files", async () => {
     await fs.rm(outDir, { recursive: true, force: true });
   }
 });
-// --- BOOP-315: streams block in artifact.manifest.json -------------------
+// --- BOOP-65: streams block in artifact.manifest.json -------------------
 
 test("writeArtifact: manifest carries a streams block when stages streamed", async () => {
   const outDir = await freshOutDir();
@@ -762,7 +762,7 @@ test("writeArtifact: local-mode manifest records mode + deliveredToGithub=false"
     assert.equal(manifest.run.mode, "local-recorder");
     assert.equal(manifest.totals.deliveredToGithub, false);
     assert.equal(manifest.totals.findingFolded, 0);
-    // manifest.json is the one-release pointer (BOOP-324).
+    // manifest.json is the one-release pointer (BOOP-74).
     const pointer = JSON.parse(
       await fs.readFile(path.join(outDir, "manifest.json"), "utf8"),
     );
@@ -882,7 +882,7 @@ test("writeArtifact: findings.json omits `folded` when nothing was folded", asyn
   }
 });
 
-// --- BOOP-321: prometheus export aggregates by label set -----------------
+// --- BOOP-71: prometheus export aggregates by label set -----------------
 
 const perLensCostRow = (lens: string, costUsd: number) => ({
   lens,
@@ -899,7 +899,7 @@ const perLensCostRow = (lens: string, costUsd: number) => ({
 
 test("renderPrometheusSnapshot sums duplicated lens rows into one series (canon#5 replay)", () => {
   // The canon#5 artifact carried duplicate cost rows (the
-  // BOOP-319 telemetry duplication): scenario-walk and
+  // BOOP-69 telemetry duplication): scenario-walk and
   // cross-module-coupling each appeared twice. Prometheus's
   // text format defines one series per metric name + label
   // set; the export must aggregate (SUM) and report the fix.
@@ -932,7 +932,7 @@ test("renderPrometheusSnapshot sums duplicated lens rows into one series (canon#
 
 test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to today", () => {
   // No duplicates → no dedupe counter, and the output matches
-  // the pre-BOOP-321 rendering exactly.
+  // the pre-BOOP-71 rendering exactly.
   const snapshot = renderPrometheusSnapshot(
     fixtureMeta("/tmp/unused"),
     makeArtifactRecorder(),
@@ -959,13 +959,13 @@ test("renderPrometheusSnapshot renders a clean telemetry array byte-identical to
       `boop_artifact_inlines_posted 0`,
       "",
     ].join("\n"),
-    "a clean export must be byte-identical to the pre-BOOP-321 file",
+    "a clean export must be byte-identical to the pre-BOOP-71 file",
   );
 });
 
-// --- BOOP-324: artifact diet ----------------------------------------------
+// --- BOOP-74: artifact diet ----------------------------------------------
 
-test("isSnippetScoped scopes review-irrelevant paths (BOOP-324)", () => {
+test("isSnippetScoped scopes review-irrelevant paths (BOOP-74)", () => {
   // The canon#5 artifact materialized 15 evaluation fixtures +
   // 24 ticket docs the review never reads.
   assert.ok(isSnippetScoped("diff/snippets/fixtures/validation/clean-1.json"));
@@ -1001,7 +1001,7 @@ async function fakeRepoWith(filePath: string, content: string): Promise<{ dir: s
   return { dir, headSha };
 }
 
-test("writeArtifact scopes fixtures and ticket docs out of diff/snippets but keeps files-changed complete (BOOP-324)", async () => {
+test("writeArtifact scopes fixtures and ticket docs out of diff/snippets but keeps files-changed complete (BOOP-74)", async () => {
   const outDir = await freshOutDir();
   const { dir: repoDir, headSha } = await fakeRepoWith("internal/apiserver/server.go", "package main\n");
   try {
@@ -1082,7 +1082,7 @@ test("writeArtifact scopes fixtures and ticket docs out of diff/snippets but kee
   }
 });
 
-test("writeArtifact caps diff/snippets at the cap and notes the truncation in the manifest (BOOP-324)", async () => {
+test("writeArtifact caps diff/snippets at the cap and notes the truncation in the manifest (BOOP-74)", async () => {
   const outDir = await freshOutDir();
   // One real repo file so capture works; the rest are paths
   // git show will fail on (they record skipped-not-in-walk —
@@ -1149,7 +1149,7 @@ test("writeArtifact caps diff/snippets at the cap and notes the truncation in th
   }
 });
 
-test("writeArtifact's coverage.json carries the walkthrough sha + excerpt, not the full text (BOOP-324)", async () => {
+test("writeArtifact's coverage.json carries the walkthrough sha + excerpt, not the full text (BOOP-74)", async () => {
   const outDir = await freshOutDir();
   try {
     const walkthrough = "x".repeat(2000) + "TAIL-MARKER";

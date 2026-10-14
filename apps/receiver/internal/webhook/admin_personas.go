@@ -1,8 +1,8 @@
 package webhook
 
-// Admin persona API (BOOP-291h): platform-admin CRUD over
+// Admin persona API (BOOP-48): platform-admin CRUD over
 // the personas table plus the preview endpoint — the
-// receiver half of BOOP-287f. The preview composes a fake
+// receiver half of BOOP-44. The preview composes a fake
 // walkthrough under the proposed persona + addendum and asks
 // the configured model for one finding; the response is what
 // the web-admin preview pane renders. Rate-limited at
@@ -153,7 +153,7 @@ func adminActorFrom(r *http.Request) string {
 }
 
 // personaPreviewRate is the 10/hour/admin cap the ticket
-// sets (BOOP-291h): the preview spends LLM budget on the
+// sets (BOOP-48): the preview spends LLM budget on the
 // platform key.
 var personaPreviewRate = rate.Every(time.Hour / 10)
 
@@ -233,7 +233,7 @@ func (h *Handler) allowPersonaPreview(admin string) bool {
 var _ = sync.Mutex{}
 
 // TenantListPersonas serves GET /api/tenants/{id}/personas
-// (BOOP-291 D7): the persona picker's data. Member gated by
+// (BOOP-48 D7): the persona picker's data. Member gated by
 // the route wiring; the list is tier-filtered to the
 // tenant's plan so the picker never shows a persona the
 // PATCH would reject.

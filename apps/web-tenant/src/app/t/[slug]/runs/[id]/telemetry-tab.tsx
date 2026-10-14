@@ -10,7 +10,7 @@ import {
 import type { TenantRunTelemetry } from "@boop/api-client/tenant";
 
 /**
- * BOOP-281c: the telemetry tab — aggregate token counts,
+ * BOOP-38: the telemetry tab — aggregate token counts,
  * the prompt vs completion cost split, the cache-hit ratio,
  * and the per-skill rows.
  */
@@ -64,7 +64,7 @@ export function TelemetryTab({ telemetry }: { telemetry: TenantRunTelemetry }) {
             />
           }
         >
-          {/* BOOP-382: the run-totals layout. Nine cards in one
+          {/* BOOP-131: the run-totals layout. Nine cards in one
               auto-fit grid crammed two-value stats ("in / out",
               "prompt / completion") into card-sized boxes; the
               headline numbers get the cards and the compound

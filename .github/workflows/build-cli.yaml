@@ -25,7 +25,7 @@ on:
       - 'apps/api/**'
       - '.github/workflows/build-cli.yaml'
 
-# BOOP-397: cancel superseded runs instead of queueing them — a
+# BOOP-146: cancel superseded runs instead of queueing them — a
 # pushed-over build produces a digest nothing will ever pin
 # (sync-image-digests opens a PR, it does not commit), so a
 # superseded run only burns a runner slot and cache entries.

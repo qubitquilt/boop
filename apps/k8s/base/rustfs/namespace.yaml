@@ -1,5 +1,5 @@
 ---
-# BOOP-220: dedicated namespace for RustFS. Tenanting it
+# BOOP-17: dedicated namespace for RustFS. Tenanting it
 # off `dev-tools` means the NetworkPolicy rules below can
 # scope ingress tightly (only the receiver + runner pods in
 # `dev-tools` reach 9000) and the cluster-default deny does

@@ -1,6 +1,6 @@
 package store
 
-// BOOP-271: the review_feedback store tests. The exit
+// BOOP-28: the review_feedback store tests. The exit
 // criterion: a recorded row lands with the right finding_pks
 // linked, ListFeedbackByUser returns the user's history
 // newest-first, and FeedbackRollupByLens returns the per-lens
@@ -48,7 +48,7 @@ func seedFeedbackRun(t *testing.T, s *Store, tenantID, runID string) map[string]
 	return pks
 }
 
-// BOOP-271: a recorded row lands with a store-minted UUID id,
+// BOOP-28: a recorded row lands with a store-minted UUID id,
 // the stamped timestamp, and the finding links intact.
 func TestRecordFeedback_RoundTrip(t *testing.T) {
 	s := newTestStore(t)
@@ -176,7 +176,7 @@ func TestRecordFeedback_FKRejections(t *testing.T) {
 	}
 }
 
-// BOOP-271 exit criterion: ListFeedbackByUser returns the
+// BOOP-28 exit criterion: ListFeedbackByUser returns the
 // user's history newest-first, paginated, isolated per user.
 func TestListFeedbackByUser(t *testing.T) {
 	s := newTestStore(t)
@@ -257,7 +257,7 @@ func TestListFeedbackByUser(t *testing.T) {
 	}
 }
 
-// BOOP-271 exit criterion: FeedbackRollupByLens returns the
+// BOOP-28 exit criterion: FeedbackRollupByLens returns the
 // per-lens category counts over the window, joining through
 // the finding links. Distinct-event counting: one event
 // linking two findings of the same lens counts once for that

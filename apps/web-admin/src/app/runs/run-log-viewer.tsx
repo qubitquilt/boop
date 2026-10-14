@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { adminJson, type components } from "@boop/api-client/admin";
 
-// BOOP-390: the run log viewer. Two sources:
+// BOOP-139: the run log viewer. Two sources:
 //
 //   - terminal run -> adminRunGetLogs, download the artifact
 //     bytes from the presigned URL in-browser, parse JSONL
-//   - running run  -> EventSource on the BOOP-389 SSE stream;
+//   - running run  -> EventSource on the BOOP-138 SSE stream;
 //     `event: end` flips the UI to the artifact path without a
 //     manual reload. If EventSource errors twice (a proxy in
 //     the path that breaks SSE), fall back to polling the run
@@ -132,7 +132,7 @@ export function RunLogViewer({
     }
   }, [running, loadArtifact]);
 
-  // Live path: EventSource on the BOOP-389 stream.
+  // Live path: EventSource on the BOOP-138 stream.
   useEffect(() => {
     if (!running || mode !== "stream") return;
     let errors = 0;

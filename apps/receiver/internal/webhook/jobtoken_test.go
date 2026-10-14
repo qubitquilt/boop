@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// BOOP-213: mintJobToken / validateJobToken round-trip
+// BOOP-13: mintJobToken / validateJobToken round-trip
 // across the deadline boundary. The token shape is
 // base64url(hmac_sha256(serverSecret, jobName|deadlineUnix))
 // + "." + deadlineUnix; verify must reject everything
@@ -28,7 +28,7 @@ func TestJobToken_RoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-213: a token minted for Job A used against Job B
+// BOOP-13: a token minted for Job A used against Job B
 // is rejected even if the HMAC would otherwise match.
 // This is the load-bearing branch — a leaked token from
 // one Job cannot impersonate another.
@@ -44,7 +44,7 @@ func TestJobToken_JobNameMismatch(t *testing.T) {
 	}
 }
 
-// BOOP-213: a token whose deadlineUnix is in the past is
+// BOOP-13: a token whose deadlineUnix is in the past is
 // rejected regardless of HMAC correctness. The runner
 // has the full deadline + grace window; a post past
 // that is rejected with no exception.
@@ -63,7 +63,7 @@ func TestJobToken_DeadlineInPast(t *testing.T) {
 	}
 }
 
-// BOOP-213: a token minted with a different server secret
+// BOOP-13: a token minted with a different server secret
 // is rejected (HMAC mismatch). The compare is
 // constant-time on the digest, so a timing side-channel
 // cannot leak the secret.
@@ -81,7 +81,7 @@ func TestJobToken_SecretMismatch(t *testing.T) {
 	}
 }
 
-// BOOP-213: malformed tokens (missing dot, non-integer
+// BOOP-13: malformed tokens (missing dot, non-integer
 // deadline, non-base64url digest) all return false rather
 // than panic or error. The auth path runs on every
 // runner POST, so robustness is a load-bearing property.
@@ -109,7 +109,7 @@ func TestJobToken_Malformed(t *testing.T) {
 	}
 }
 
-// BOOP-213: empty inputs are rejected on both mint and
+// BOOP-13: empty inputs are rejected on both mint and
 // verify. The mint path's empty-input rejection is the
 // guard against a misconfigured deployment that forgot
 // to set BOOP_JOB_TOKEN_SECRET.
@@ -131,7 +131,7 @@ func TestMintJobToken_RejectsEmpty(t *testing.T) {
 	}
 }
 
-// BOOP-213: splitJobToken accepts only the
+// BOOP-13: splitJobToken accepts only the
 // "digest.deadline" shape. The dot is the load-bearing
 // separator — base64url does not include dots, and the
 // deadline is base-10, so a single dot is the unambiguous
@@ -167,7 +167,7 @@ func TestSplitJobToken(t *testing.T) {
 	}
 }
 
-// BOOP-213: checkJobToken is the HTTP-layer gate. Every
+// BOOP-13: checkJobToken is the HTTP-layer gate. Every
 // rejection branch lives in one place. The integration
 // path goes through httptest.NewRecorder so a future
 // refactor that drops the path-value extraction trips
@@ -236,7 +236,7 @@ func TestCheckJobToken(t *testing.T) {
 	}
 }
 
-// BOOP-213: jobTokenDeadline returns now + activeDeadline
+// BOOP-13: jobTokenDeadline returns now + activeDeadline
 // + grace. The grace is 5 minutes; the active deadline
 // is whatever the Job template passes. The math is
 // load-bearing because the runner relies on the deadline

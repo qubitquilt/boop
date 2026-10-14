@@ -1,6 +1,6 @@
 package store
 
-// BOOP-292j tests (translated): dispatch counts per tier
+// BOOP-49 tests (translated): dispatch counts per tier
 // (solo→3, power_solo→5, team→8, enterprise→12), disable-one-
 // removes-it, and the ceiling over the tenant allow-list.
 

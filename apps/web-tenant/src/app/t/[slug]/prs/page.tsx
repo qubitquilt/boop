@@ -16,12 +16,12 @@ import type {
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 
-// BOOP-379: the grid declares its columns once; the header row
+// BOOP-128: the grid declares its columns once; the header row
 // and every row template share the same constant.
 const PRS_GRID: string = "1.6fr 100px 110px 1fr 110px 120px";
 
 /**
- * BOOP-285b / D4: the PRs feed. Status badges via
+ * BOOP-42 / D4: the PRs feed. Status badges via
  * <PrStatusBadge>, filters (repo, status, mine,
  * triggered-by), cursor pagination, and the per-row
  * "Review now" button → triggerOnDemandReview.
@@ -292,7 +292,7 @@ export default function TenantPRsPage(props: {
                 }}
               >
                 <span>
-                  {/* BOOP-380: the row lands on the PR detail view,
+                  {/* BOOP-129: the row lands on the PR detail view,
                       not GitHub — the PR is the entity now. GitHub
                       stays one click away from the detail header. */}
                   <Link

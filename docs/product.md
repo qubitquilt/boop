@@ -14,9 +14,9 @@ BoopPr reviews in two ways:
    posts a status comment, and starts a review. Subsequent pushes
    (`synchronize`), reopens, and "ready for review" transitions do **not**
    re-trigger — a fresh review on every push would race with the
-   in-flight one. The one carve-out (BOOP-413): Boop's own auto-fix
+   in-flight one. The one carve-out (BOOP-162): Boop's own auto-fix
    push — a bot-authored commit carrying the `Auto-fix: boop` trailer,
-   gated on the tenant's `auto_fix` flag (BOOP-407–392) — triggers an
+   gated on the tenant's `auto_fix` flag (BOOP-156–BOOP-141) — triggers an
    automatic re-review whose delta is exactly the fix diff. The runner's
    depth-of-one check stops the chain there: a re-review of a fix commit
    can post findings but never commit again.
@@ -256,7 +256,7 @@ status thread instead.
 - Boop does not see CI results. The summary's "merge readiness" signal
   reflects code review only.
 - Boop does not see private comments, draft PRs, or PRs the App has not
-  been installed on. Each tenant onboards its own GitHub App (BOOP-241);
+  been installed on. Each tenant onboards its own GitHub App (BOOP-23);
   reviews only run in repos that tenant's App is installed on.
 
 ## If something goes wrong
@@ -274,7 +274,7 @@ status thread instead.
 - **Boop reviewed the wrong SHA / stale code.** Re-push or comment
   `@BoopPr review` on the latest head.
 
-## Persona picker + addendum editor (BOOP-291)
+## Persona picker + addendum editor (BOOP-48)
 
 The tenant settings persona page is two panels. The picker lists
 the platform voices tier-filtered to the tenant's plan, one
@@ -287,9 +287,9 @@ migration — old blobs live on as addendum notes.
 
 Admins preview a voice on the platform settings persona-preview
 page: a fake walkthrough + diff summary under the proposed
-persona, one model-produced finding back (BOOP-287f's pane).
+persona, one model-produced finding back (BOOP-44's pane).
 
-## Skills page rework (BOOP-292)
+## Skills page rework (BOOP-49)
 
 The tenant settings skills page reads the resolved list: each
 row shows the display name, description, and a tier badge for

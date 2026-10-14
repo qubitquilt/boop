@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// BOOP-212: the Noop provider round-trips identity. The
+// BOOP-12: the Noop provider round-trips identity. The
 // store layer's encrypted-blob column therefore holds
 // plaintext in dev / CI; the production deployment swaps
 // in a real provider at process start.
@@ -36,7 +36,7 @@ func TestNoop_EncryptDecryptRoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-212: empty input is rejected on both ends. A
+// BOOP-12: empty input is rejected on both ends. A
 // caller that round-trips a nil slice would write an
 // empty blob to the database; catching it at the
 // provider keeps the bug surface small.
@@ -57,7 +57,7 @@ func TestNoop_RejectsEmpty(t *testing.T) {
 	}
 }
 
-// BOOP-212: Noop returns a defensive copy so a caller
+// BOOP-12: Noop returns a defensive copy so a caller
 // mutating one side cannot mutate the other. The store
 // layer is the only mutation point today, but a future
 // "write through cache" pass should not be able to
@@ -91,7 +91,7 @@ func TestNoop_DefensiveCopyOnDecrypt(t *testing.T) {
 	}
 }
 
-// BOOP-212: Name() is stable so log aggregation can group
+// BOOP-12: Name() is stable so log aggregation can group
 // per-provider errors. A flaky name would break the
 // dashboard's "errors by KMS provider" panel before it
 // ever renders.
@@ -105,7 +105,7 @@ func TestNoop_NameStable(t *testing.T) {
 	}
 }
 
-// BOOP-212: NewFromEnv picks the noop provider when the
+// BOOP-12: NewFromEnv picks the noop provider when the
 // env var is unset or "noop". main.go's startup path
 // relies on this default to keep CI green.
 func TestNewFromEnv_DefaultsToNoop(t *testing.T) {
@@ -128,7 +128,7 @@ func TestNewFromEnv_DefaultsToNoop(t *testing.T) {
 	}
 }
 
-// BOOP-212: an unknown provider name fails fast with a
+// BOOP-12: an unknown provider name fails fast with a
 // wrapped ErrUnknownProvider. A typo in BOOP_KMS_PROVIDER
 // at the cluster level is a startup-blocking condition,
 // not a "fail first webhook" condition.

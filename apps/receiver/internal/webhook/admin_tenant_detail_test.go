@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-286: the admin tenant-detail surface tests. Covers
+// BOOP-43: the admin tenant-detail surface tests. Covers
 // the repos / members mirrors, the offboard endpoint (K8s
 // cleanup via the fake clientset, the in-flight refusal, the
 // offboarded-webhook ack), and the pause-ack split (tenant
@@ -31,7 +31,7 @@ import (
 
 // newDetailFixture wires a real store + kubefake handler +
 // admin-gated routes the way main.go does. The admin session
-// cookie authenticates through RequireSession's BOOP-279a
+// cookie authenticates through RequireSession's BOOP-36
 // fallback.
 type detailFixture struct {
 	h        *Handler
@@ -307,7 +307,7 @@ func TestOffboardedTenant_WebhookAcked(t *testing.T) {
 	}
 }
 
-// BOOP-286 D2: the tenant pause acks with the rate_limited
+// BOOP-43 D2: the tenant pause acks with the rate_limited
 // class on the webhook path (status tenant_paused, detail
 // naming rate_limited), matching the submitJob path.
 func TestPausedTenant_WebhookAckRateLimited(t *testing.T) {

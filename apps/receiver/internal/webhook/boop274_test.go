@@ -1,11 +1,11 @@
 package webhook
 
-// BOOP-274: the receiver-side tenant API endpoints
+// BOOP-31: the receiver-side tenant API endpoints
 // end-to-end, composed exactly the way main.go wires
 // them — RequireSession outermost, RequireTenantRole
 // inside. The middleware-level matrix lives in
 // internal/auth; these tests pin the HTTP surfaces the
-// BOOP-274 exit criterion names.
+// BOOP-31 exit criterion names.
 
 import (
 	"bytes"
@@ -27,7 +27,7 @@ import (
 )
 
 // newBOOP274Fixture wires the store + handler + auth
-// middlewares the BOOP-274 surface needs. Two tenants
+// middlewares the BOOP-31 surface needs. Two tenants
 // are seeded (acme + other); a single run row per
 // tenant; a PR row per tenant; a findings row on
 // acme's run so the feedback endpoint can validate
@@ -103,7 +103,7 @@ func newBOOP274Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 	}); err != nil {
 		t.Fatalf("seed acme pr: %v", err)
 	}
-	// BOOP-372: the fixture's UpsertRun auto-ensures the prs row
+	// BOOP-121: the fixture's UpsertRun auto-ensures the prs row
 	// before this upsert lands, so UpsertPR hits its conflict
 	// path — and triggered_by is deliberately insert-only there
 	// (a re-seen PR must not lose its attribution). Production
@@ -442,11 +442,11 @@ func TestBOOP274_TenantPRs(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		// Two rows since BOOP-372: the webhook-shaped PR #1 with
+		// Two rows since BOOP-121: the webhook-shaped PR #1 with
 		// facts, and the minimal row the runs FK's auto-ensure
 		// created for PR #2 (a review ran on it, so the PR entity
 		// exists even though no PR webhook ever carried its
-		// facts — BOOP-373's GitHub fetch fills them in).
+		// facts — BOOP-122's GitHub fetch fills them in).
 		if len(got.PRs) != 2 {
 			t.Errorf("prs = %d, want 2; body=%s", len(got.PRs), body)
 		}

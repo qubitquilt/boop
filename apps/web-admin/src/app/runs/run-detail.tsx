@@ -7,10 +7,10 @@ import type { CostRow } from "@boop/ui";
 import { useNow } from "../../lib/use-now";
 import { RunControls } from "./run-controls";
 
-// BOOP-384: the run-detail view. Static snapshot — the stage
+// BOOP-133: the run-detail view. Static snapshot — the stage
 // waterfall, the per-skill spend, the artifacts, and the
-// re-run lineage, all from BOOP-383's aggregation. BOOP-390
-// makes this page live; BOOP-393/394 add the controls.
+// re-run lineage, all from BOOP-132's aggregation. BOOP-139
+// makes this page live; BOOP-142/BOOP-143 add the controls.
 
 type RunStage = components["schemas"]["RunStage"];
 type LensTelemetryRow = components["schemas"]["LensTelemetryRow"];
@@ -33,7 +33,7 @@ function fmtBytes(n: number): string {
 // time axis: left edge = started_at, width = duration_ms. A
 // stage with no ended_at is "open" — rendered hatched to the
 // axis end; together with a stale heartbeat that is the stuck
-// signal (BOOP-390 makes it live).
+// signal (BOOP-139 makes it live).
 function StageWaterfall({ stages, run }: { stages: RunStage[]; run: AdminRunWithDiagnostics }) {
   if (stages.length === 0) {
     return <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }}>No stage rows recorded for this run.</p>;
@@ -162,7 +162,7 @@ function ArtifactRows({ artifacts }: { artifacts: Artifact[] }) {
   if (artifacts.length === 0) {
     return <p style={{ color: "var(--boop-fg-muted)", fontSize: "var(--boop-font-size-sm)" }}>No artifacts recorded for this run.</p>;
   }
-  // Metadata only: the by-id download route is BOOP-378
+  // Metadata only: the by-id download route is BOOP-127
   // (not landed), so there is nothing to link yet.
   return (
     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--boop-font-size-sm)" }}>
@@ -206,7 +206,7 @@ function navLink(router: ReturnType<typeof useRouter>, href: string, text: strin
 }
 
 // RunDetailSections is the presentational body the static
-// page (BOOP-384) and the live wrapper (BOOP-390) share.
+// page (BOOP-133) and the live wrapper (BOOP-139) share.
 export function RunDetailSections({
   run,
   polledError,

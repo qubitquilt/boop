@@ -24,36 +24,36 @@ See also: [README](../apps/receiver/README.md), [architecture](./architecture.md
 apps/receiver/
 ├── cmd/receiver/main.go          # entrypoint, boot checks, homelab seed, HTTP server
 ├── internal/
-│   ├── auth/                     # BOOP-250: OAuth login/callback, session JWTs, RBAC middleware
+│   ├── auth/                     # BOOP-24: OAuth login/callback, session JWTs, RBAC middleware
 │   │   ├── oauth.go              # login + callback, CSRF nonce, boop_session cookie
-│   │   ├── admin.go              # BOOP-337: admin sign-in over the GitHub OAuth flow, org-ownership gate, boop_admin_session cookie
+│   │   ├── admin.go              # BOOP-87: admin sign-in over the GitHub OAuth flow, org-ownership gate, boop_admin_session cookie
 │   │   ├── session.go            # HS256 mint/verify, 24h TTL, refresh-on-use <6h, jti revocation
 │   │   ├── logout.go             # POST /auth/logout
 │   │   └── middleware.go         # RequireSession / RequireTenantRole / RequirePlatformAdmin
-│   ├── kms/                      # BOOP-212: envelope-encryption boundary (noop provider today)
+│   ├── kms/                      # BOOP-12: envelope-encryption boundary (noop provider today)
 │   │   └── envelope.go           # Encrypt/Decrypt provider contract
-│   ├── artifacts/                # BOOP-221: presign request/response helpers + artifact kinds
-│   ├── tenantconfig/             # BOOP-273: tenant config schema, field validation, diffing
+│   ├── artifacts/                # BOOP-18: presign request/response helpers + artifact kinds
+│   ├── tenantconfig/             # BOOP-30: tenant config schema, field validation, diffing
 │   ├── store/                    # Postgres data layer (schema v20; pgx/v5 via database/sql)
 │   │   ├── migrations.go         # v1..v30 DDL
-│   │   ├── prs.go                # the PR entity (BOOP-272, promoted by BOOP-370)
-│   │   ├── pr_findings.go        # PR-scoped findings + summaries (BOOP-371)
+│   │   ├── prs.go                # the PR entity (BOOP-29, promoted by BOOP-119)
+│   │   ├── pr_findings.go        # PR-scoped findings + summaries (BOOP-120)
 │   │   ├── tenants.go            # tenant rows, KMS ciphertext columns
-│   │   ├── pricing.go            # BOOP-260: PlanSpec ladder
+│   │   ├── pricing.go            # BOOP-26: PlanSpec ladder
 │   │   ├── tokens.go, feedback.go, reports.go, runs.go, retention.go, backup.go …
 │   ├── github/                   # App creds, per-installation Client cache, App JWT mint
 │   │   ├── manager.go            # AppConfig, installation-token cache
 │   │   ├── client.go             # PR fetch, post/edit comment, react, CountPriorReviews
-│   │   └── graphql.go            # BOOP-376: the receiver's first GraphQL caller (thread list + resolve)
+│   │   └── graphql.go            # BOOP-125: the receiver's first GraphQL caller (thread list + resolve)
 │   └── webhook/
 │       ├── handler.go            # webhook pipeline: slug resolve, HMAC, dispatch, Job submit
-│       ├── jobbuilder.go         # BOOP-231: builds the review Job in Go (no go:embed template)
-│       ├── installation.go       # BOOP-241: installation/installation_repositories onboarding
-│       ├── lease.go              # BOOP-216: per-tenant-repo Lease acquire/release
-│       ├── onboarding.go         # BOOP-214: PVC + Lease + init Job provisioning
+│       ├── jobbuilder.go         # BOOP-21: builds the review Job in Go (no go:embed template)
+│       ├── installation.go       # BOOP-23: installation/installation_repositories onboarding
+│       ├── lease.go              # BOOP-16: per-tenant-repo Lease acquire/release
+│       ├── onboarding.go         # BOOP-14: PVC + Lease + init Job provisioning
 │       ├── k8s_reconcile.go      # terminal-Job pass: failure_class, Lease release, MarkOrphanedRuns
-│       ├── router_controller.go  # BOOP-240: Traefik IngressRoute controller (boop-webhook-<slug>)
-│       ├── jobtoken.go (BOOP-213 mint/verify), runs_get.go, runs_post.go, loops.go,
+│       ├── router_controller.go  # BOOP-22: Traefik IngressRoute controller (boop-webhook-<slug>)
+│       ├── jobtoken.go (BOOP-13 mint/verify), runs_get.go, runs_post.go, loops.go,
 │       │   tenant_api.go, artifacts.go, reviews.go, kube.go, metrics.go …
 │       └── *_test.go
 ├── go.mod                        # go 1.26.0
@@ -62,7 +62,7 @@ apps/receiver/
 ```
 
 There is no `job-template.yaml` and no `go:embed`. `jobbuilder.go`
-builds the K8s Job object in Go per request (BOOP-231); per-tenant
+builds the K8s Job object in Go per request (BOOP-21); per-tenant
 variation (PriorityClass, resources, deadline) is data, not template
 placeholders.
 
@@ -76,38 +76,38 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Webhook | POST | `/webhook/legacy` | Legacy single-App path for the migration window (`BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1`). A bare `/webhook` is a 404 (main.go:344-356). |
 | Health | GET | `/health` | Liveness/readiness. Returns `200 ok`. Used by the K8s probes. |
 | Health | GET | `/metrics` | Prometheus metrics. |
-| Auth (BOOP-250/336) | GET | `/auth/tenant/{slug}/login`, `/auth/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. The callback path is **static** — the tenant rides the `boop_oauth_tenant` cookie Login seeds, so one registered callback URL serves every tenant and a new tenant needs no new registration. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-289): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie. |
-| Auth (BOOP-289) | POST | `/auth/tenant/{slug}/cli-callback` | Trades the loopback exchange code (`{code, state}`) for `{session_jwt, tenant_id, role, expires_at}`. Single-use, 2 min TTL; re-checks the tenant's `allowed_cli_client_ids`. |
-| Skills (BOOP-292) | GET | `/api/tenants/{id}/skills` | The settings page's resolved skill list — tier-filtered, allow-listed, ceiling-stamped (member gated). |
-| Skills (BOOP-292) | GET/PATCH | `/api/admin/skills[/{name}]` | Skill catalog CRUD (platform-admin). PATCH audits `skill.<name>.update`. |
-| Skills (BOOP-292) | PATCH | `/api/admin/tiers/{tier}` | The tier's skills-per-review ceiling (`tier_skill_quotas`; review caps stay with the BOOP-210/231 gates). Audited `tier.<tier>.update`. |
-| Skills (BOOP-292d) | GET/PATCH | `/api/admin/pr_type_experts[/{pr_type}]` | The PR-type → default-skill-pool map (`pr_type_experts`, platform-admin). PATCH replaces one pool; every named skill must exist in the catalog. Audited `pr_type_experts.<pr_type>.update`. |
-| Personas (BOOP-291) | GET | `/api/tenants/{id}/personas` | The persona picker's data — personas whose `tier_min` the tenant's plan covers (member gated). |
-| Personas (BOOP-291) | GET/PATCH | `/api/admin/personas[/{id}]` | Platform persona CRUD (platform-admin). PATCH audits `persona.<id>.update` with the body diff. |
-| Personas (BOOP-291) | POST | `/api/admin/personas/{id}/preview` | One model-produced finding under the proposed persona + addendum (BOOP-287f's preview pane). 10 calls/hour/admin; the platform key pays. |
-| Auth (BOOP-289) | POST | `/auth/tenant/{slug}/refresh` | Session-gated refresh for the CLI; answers the fresh JWT in the body. The path slug must match the session's tenant claim. |
-| Auth (BOOP-250) | POST | `/auth/logout` | Revokes the session jti. |
-| Auth (BOOP-337) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin sign-in over the same GitHub OAuth flow the tenant surface uses, with the platform App's credentials. The `redirect_uri` comes from `BOOP_ADMIN_UI_URL` (`admin.booppr.com/auth/admin/callback`), **not** `PUBLIC_API_URL` — the admin console proxies `/auth/*` same-origin. The callback requires ownership of the `qubitquilt` org on the fresh access token, then issues the `boop_admin_session` cookie. No IdP, no `platform_admins` lookup; a signed-in non-owner gets a receiver-rendered 414 page and a GitHub lookup failure is a 502 (fails closed). |
-| Auth (BOOP-279) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
-| Auth (BOOP-250) | GET | `/api/me`, `/api/me/tenants` | Verified session claims (`/api/me`); live store memberships behind a 60s cache on `/api/me/tenants` (BOOP-328 landed — `RequireTenantRole` additionally re-resolves per route). |
-| Tenant API (BOOP-251) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/prs/{owner}/{repo}/{number}` (BOOP-373 detail), `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
-| Run detail (BOOP-281) | GET | `/api/tenants/{id}/runs/{runID}`, `.../findings`, `.../telemetry` | Member gated; plain store reads scoped via `assertRunInTenant` (cross-tenant run ids are 404, never 414). Telemetry is the aggregate row + per-skill lens rows. |
-| Models probe (BOOP-282) | POST | `/api/tenants/{id}/models/test` | Tenant-admin gated. Probes OpenRouter's models list with the platform key (`BOOP_OPENROUTER_API_KEY` on the receiver Deployment); unknown model is a 411 naming the field. |
-| Skill catalog (BOOP-282) | GET | `/api/skills` | Session gated (no tenant scope). The 28 review-skill ids derived from the same generated slice the Job builder mounts (`skillvolumes_gen.go`). |
-| Secrets (BOOP-283) | GET/PUT | `/api/tenants/{id}/secrets`, `/api/tenants/{id}/secrets/{kind}` | Tenant-admin gated. GET returns fingerprints + stamps only; PUT KMS-encrypts before the store sees bytes and audits `secret.update`. `kind: openrouter` first; the decrypted key rides a per-Job Secret the next Job mounts as a file (BOOP-417), with the platform key as the fallback. |
-| Tenant repos (BOOP-284) | GET/POST | `/api/tenants/{id}/repos`, `.../{owner}/{name}/resync`, `DELETE .../{owner}/{name}` | Tenant-admin gated. POST paths reuse the BOOP-214 onboarding core (no fork); DELETE removes the allowlist row audited as `repo.remove` (cluster cleanup is the offboard path's job). |
-| Tenant members (BOOP-284) | GET/POST | `/api/tenants/{id}/members`, `PATCH/DELETE .../members/{userID}` | Tenant-admin gated. Invite resolves the GitHub login through the tenant's App installation. The last-admin guard lives in the store (`store.ErrLastAdmin` → 409). |
-| Admin (BOOP-251/275) | GET | `/api/admin/metrics[/series|/by-tenant]`, `/api/admin/audit`, `/api/admin/billing`, `/api/admin/tenants` | Platform-admin gated (275: KPI block, time series, by-tenant leaderboard, bulk audit read, billing overview w/ stubbed Stripe, filtered tenant list). |
-| Admin config override (BOOP-275f) | GET/PATCH | `/api/admin/tenants/{id}/config[/{field}]` | Platform-admin gated. Same shapes as the tenant-side config API; the PATCH writes a distinct `admin.config.<field>.override` audit row carrying `override_reason`. |
-| Admin tenant pause (BOOP-275g) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. A tenant pause acks the WEBHOOK path with the rate_limited class (`status: tenant_paused`); an installation mute stays `ignored`. Resume provisions every repo whose `onboarding_state` is not `ready` before clearing the flag (BOOP-365) — for an already-live tenant that is a no-op. The provisioning pass holds the connection up to `activationTimeout` (60s); a proxy timeout in between aborts the request but leaves the tenant paused, and the retry is idempotent (review of #377 O1 — async return tracked as BOOP-370). |
-| Settings (BOOP-287) | GET/PUT | `/api/admin/settings/flags[/{tenantId}/{flagKey}]`, `/api/admin/settings/admins[/{sub}]`, `/api/admin/settings/secret-rotation` | Platform-admin gated. Flags upsert + list (audited `flag.update`; submitJob resolves the enabled rows into the runner's `BOOP_FEATURE_FLAGS_JSON`). Admins = the `platform_admins` managed surface (audited `admin.grant` / `admin.revoke`). Secret-rotation reports fingerprints only (never secret bytes). |
-| Model mix (BOOP-287) | GET | `/api/admin/metrics/models?from&to` | Per-model runs + cost aggregation (default window 30d); feeds the metrics page's mix bars. |
-| Admin runs (BOOP-383) | GET | `/api/admin/runs`, `/api/admin/runs/{id}` | Platform-admin gated. The cross-tenant runs list (same query grammar as the tenant list + `?tenant=`) and the run-detail aggregation: run + telemetry + stage waterfall + per-skill telemetry + artifacts + lineage + the `run_stats` block (BOOP-385). What the removed Go dashboard rendered, as JSON. |
-| Admin run logs (BOOP-388) | GET | `/api/admin/runs/{id}/logs` | Platform-admin gated. Presigned GET (5-min TTL) for the persisted `logs` artifact (BOOP-387). 404 when the run is unknown or has no uploaded log; 409 `{reason: run_still_running}` while it is in flight. |
-| Admin live log (BOOP-389) | GET | `/api/admin/runs/{id}/logs/stream` | Platform-admin gated. SSE relay of the running Job's container log (`follow`), keepalive comments, `event: end` with the fresh store status when the pod's log ends. Registered **without** `enforceJSONAccept` (the response is `text/event-stream`); the handler clears the server's 30s write deadline for the request (`http.ResponseController`); hard-capped at the Job's `activeDeadlineSeconds`. |
-| Admin system health (BOOP-391) | GET | `/api/admin/system/health` | Platform-admin gated. Now / performance (7d+30d `percentile_cont`, withheld under 10 completed samples) / analysis conditions (30d `run_stats` rollups) / fleet. The stuck definition is the reconciler's orphan grace. |
-| Admin rerun (BOOP-393) | POST | `/api/admin/runs/{id}/rerun` | Platform-admin gated. `{confirm: true, reason}` → 202 with the new run id; audited `rerun.create` with the admin sub as actor. The not-terminal 409 is JSON `{reason: run_not_terminal, status}` — the shape the sibling cancel/logs conflicts use. The GET preview lives at `/api/admin/runs/{id}/rerun-preview` (the CLI's preview-then-confirm flow reads it). The legacy `/api/runs/{id}/rerun[-preview]` URLs are aliases of the same handlers (BOOP-395). |
-| Admin cancel (BOOP-394) | POST | `/api/admin/runs/{id}/cancel` | Platform-admin gated. `{confirm: true, reason}` → 202 `{run_id, requested_by}`; deletes the K8s Job and records the cancel request — the RECONCILER transitions the run to `canceled` on its next tick (the handler never writes status). Audited `run.cancel`. 409 on a terminal run. A canceled run is cap-exempt and stays out of success-rate denominators (maintainer decision recorded in the ticket). |
+| Auth (BOOP-24/BOOP-86) | GET | `/auth/tenant/{slug}/login`, `/auth/callback` | Per-tenant GitHub OAuth; callback issues the `boop_session` cookie. The callback path is **static** — the tenant rides the `boop_oauth_tenant` cookie Login seeds, so one registered callback URL serves every tenant and a new tenant needs no new registration. `login?cli=1&client_id=&state=&port=` starts the CLI loopback flow (BOOP-46): the callback 302s to `http://127.0.0.1:<port>/callback` with a one-time code instead of a cookie. |
+| Auth (BOOP-46) | POST | `/auth/tenant/{slug}/cli-callback` | Trades the loopback exchange code (`{code, state}`) for `{session_jwt, tenant_id, role, expires_at}`. Single-use, 2 min TTL; re-checks the tenant's `allowed_cli_client_ids`. |
+| Skills (BOOP-49) | GET | `/api/tenants/{id}/skills` | The settings page's resolved skill list — tier-filtered, allow-listed, ceiling-stamped (member gated). |
+| Skills (BOOP-49) | GET/PATCH | `/api/admin/skills[/{name}]` | Skill catalog CRUD (platform-admin). PATCH audits `skill.<name>.update`. |
+| Skills (BOOP-49) | PATCH | `/api/admin/tiers/{tier}` | The tier's skills-per-review ceiling (`tier_skill_quotas`; review caps stay with the BOOP-10/BOOP-21 gates). Audited `tier.<tier>.update`. |
+| Skills (BOOP-49) | GET/PATCH | `/api/admin/pr_type_experts[/{pr_type}]` | The PR-type → default-skill-pool map (`pr_type_experts`, platform-admin). PATCH replaces one pool; every named skill must exist in the catalog. Audited `pr_type_experts.<pr_type>.update`. |
+| Personas (BOOP-48) | GET | `/api/tenants/{id}/personas` | The persona picker's data — personas whose `tier_min` the tenant's plan covers (member gated). |
+| Personas (BOOP-48) | GET/PATCH | `/api/admin/personas[/{id}]` | Platform persona CRUD (platform-admin). PATCH audits `persona.<id>.update` with the body diff. |
+| Personas (BOOP-48) | POST | `/api/admin/personas/{id}/preview` | One model-produced finding under the proposed persona + addendum (BOOP-44's preview pane). 10 calls/hour/admin; the platform key pays. |
+| Auth (BOOP-46) | POST | `/auth/tenant/{slug}/refresh` | Session-gated refresh for the CLI; answers the fresh JWT in the body. The path slug must match the session's tenant claim. |
+| Auth (BOOP-24) | POST | `/auth/logout` | Revokes the session jti. |
+| Auth (BOOP-87) | GET | `/auth/admin/login`, `/auth/admin/callback` | Platform-admin sign-in over the same GitHub OAuth flow the tenant surface uses, with the platform App's credentials. The `redirect_uri` comes from `BOOP_ADMIN_UI_URL` (`admin.booppr.com/auth/admin/callback`), **not** `PUBLIC_API_URL` — the admin console proxies `/auth/*` same-origin. The callback requires ownership of the `qubitquilt` org on the fresh access token, then issues the `boop_admin_session` cookie. No IdP, no `platform_admins` lookup; a signed-in non-owner gets a receiver-rendered 414 page and a GitHub lookup failure is a 502 (fails closed). |
+| Auth (BOOP-36) | POST | `/auth/admin/logout` | Revokes the admin session jti and clears the admin cookie. |
+| Auth (BOOP-24) | GET | `/api/me`, `/api/me/tenants` | Verified session claims (`/api/me`); live store memberships behind a 60s cache on `/api/me/tenants` (BOOP-78 landed — `RequireTenantRole` additionally re-resolves per route). |
+| Tenant API (BOOP-25) | GET/PATCH | `/api/tenants/{id}`, `/api/tenants/{id}/config[/{field}]`, `/api/tenants/{id}/runs`, `/api/tenants/{id}/prs`, `/api/tenants/{id}/prs/{owner}/{repo}/{number}` (BOOP-122 detail), `/api/tenants/{id}/runs/{runID}/feedback`, `/api/tenants/{id}/reports/{by-model,by-skill,by-user,by-repo}`, `/api/tenants/{id}/audit`, `/api/tenants/{id}/kpis`, `/api/tenants/{id}/runs/{runID}/artifacts[/…/download]` | Session + role gated (member or admin per route). Includes on-demand review `POST /api/tenants/{id}/prs/{owner}/{repo}/{number}/review`. |
+| Run detail (BOOP-38) | GET | `/api/tenants/{id}/runs/{runID}`, `.../findings`, `.../telemetry` | Member gated; plain store reads scoped via `assertRunInTenant` (cross-tenant run ids are 404, never 414). Telemetry is the aggregate row + per-skill lens rows. |
+| Models probe (BOOP-39) | POST | `/api/tenants/{id}/models/test` | Tenant-admin gated. Probes OpenRouter's models list with the platform key (`BOOP_OPENROUTER_API_KEY` on the receiver Deployment); unknown model is a 411 naming the field. |
+| Skill catalog (BOOP-39) | GET | `/api/skills` | Session gated (no tenant scope). The 28 review-skill ids derived from the same generated slice the Job builder mounts (`skillvolumes_gen.go`). |
+| Secrets (BOOP-40) | GET/PUT | `/api/tenants/{id}/secrets`, `/api/tenants/{id}/secrets/{kind}` | Tenant-admin gated. GET returns fingerprints + stamps only; PUT KMS-encrypts before the store sees bytes and audits `secret.update`. `kind: openrouter` first; the decrypted key rides a per-Job Secret the next Job mounts as a file (BOOP-293), with the platform key as the fallback. |
+| Tenant repos (BOOP-41) | GET/POST | `/api/tenants/{id}/repos`, `.../{owner}/{name}/resync`, `DELETE .../{owner}/{name}` | Tenant-admin gated. POST paths reuse the BOOP-14 onboarding core (no fork); DELETE removes the allowlist row audited as `repo.remove` (cluster cleanup is the offboard path's job). |
+| Tenant members (BOOP-41) | GET/POST | `/api/tenants/{id}/members`, `PATCH/DELETE .../members/{userID}` | Tenant-admin gated. Invite resolves the GitHub login through the tenant's App installation. The last-admin guard lives in the store (`store.ErrLastAdmin` → 409). |
+| Admin (BOOP-25/BOOP-32) | GET | `/api/admin/metrics[/series|/by-tenant]`, `/api/admin/audit`, `/api/admin/billing`, `/api/admin/tenants` | Platform-admin gated (275: KPI block, time series, by-tenant leaderboard, bulk audit read, billing overview w/ stubbed Stripe, filtered tenant list). |
+| Admin config override (BOOP-32) | GET/PATCH | `/api/admin/tenants/{id}/config[/{field}]` | Platform-admin gated. Same shapes as the tenant-side config API; the PATCH writes a distinct `admin.config.<field>.override` audit row carrying `override_reason`. |
+| Admin tenant pause (BOOP-32) | POST | `/api/admin/tenants/{id}/{pause,resume}` | Platform-admin gated; audited as `tenant.pause` / `tenant.resume`. A tenant pause acks the WEBHOOK path with the rate_limited class (`status: tenant_paused`); an installation mute stays `ignored`. Resume provisions every repo whose `onboarding_state` is not `ready` before clearing the flag (BOOP-114) — for an already-live tenant that is a no-op. The provisioning pass holds the connection up to `activationTimeout` (60s); a proxy timeout in between aborts the request but leaves the tenant paused, and the retry is idempotent (review of #377 O1 — async return tracked as BOOP-119). |
+| Settings (BOOP-44) | GET/PUT | `/api/admin/settings/flags[/{tenantId}/{flagKey}]`, `/api/admin/settings/admins[/{sub}]`, `/api/admin/settings/secret-rotation` | Platform-admin gated. Flags upsert + list (audited `flag.update`; submitJob resolves the enabled rows into the runner's `BOOP_FEATURE_FLAGS_JSON`). Admins = the `platform_admins` managed surface (audited `admin.grant` / `admin.revoke`). Secret-rotation reports fingerprints only (never secret bytes). |
+| Model mix (BOOP-44) | GET | `/api/admin/metrics/models?from&to` | Per-model runs + cost aggregation (default window 30d); feeds the metrics page's mix bars. |
+| Admin runs (BOOP-132) | GET | `/api/admin/runs`, `/api/admin/runs/{id}` | Platform-admin gated. The cross-tenant runs list (same query grammar as the tenant list + `?tenant=`) and the run-detail aggregation: run + telemetry + stage waterfall + per-skill telemetry + artifacts + lineage + the `run_stats` block (BOOP-134). What the removed Go dashboard rendered, as JSON. |
+| Admin run logs (BOOP-137) | GET | `/api/admin/runs/{id}/logs` | Platform-admin gated. Presigned GET (5-min TTL) for the persisted `logs` artifact (BOOP-136). 404 when the run is unknown or has no uploaded log; 409 `{reason: run_still_running}` while it is in flight. |
+| Admin live log (BOOP-138) | GET | `/api/admin/runs/{id}/logs/stream` | Platform-admin gated. SSE relay of the running Job's container log (`follow`), keepalive comments, `event: end` with the fresh store status when the pod's log ends. Registered **without** `enforceJSONAccept` (the response is `text/event-stream`); the handler clears the server's 30s write deadline for the request (`http.ResponseController`); hard-capped at the Job's `activeDeadlineSeconds`. |
+| Admin system health (BOOP-140) | GET | `/api/admin/system/health` | Platform-admin gated. Now / performance (7d+30d `percentile_cont`, withheld under 10 completed samples) / analysis conditions (30d `run_stats` rollups) / fleet. The stuck definition is the reconciler's orphan grace. |
+| Admin rerun (BOOP-142) | POST | `/api/admin/runs/{id}/rerun` | Platform-admin gated. `{confirm: true, reason}` → 202 with the new run id; audited `rerun.create` with the admin sub as actor. The not-terminal 409 is JSON `{reason: run_not_terminal, status}` — the shape the sibling cancel/logs conflicts use. The GET preview lives at `/api/admin/runs/{id}/rerun-preview` (the CLI's preview-then-confirm flow reads it). The legacy `/api/runs/{id}/rerun[-preview]` URLs are aliases of the same handlers (BOOP-144). |
+| Admin cancel (BOOP-143) | POST | `/api/admin/runs/{id}/cancel` | Platform-admin gated. `{confirm: true, reason}` → 202 `{run_id, requested_by}`; deletes the K8s Job and records the cancel request — the RECONCILER transitions the run to `canceled` on its next tick (the handler never writes status). Audited `run.cancel`. 409 on a terminal run. A canceled run is cap-exempt and stays out of success-rate denominators (maintainer decision recorded in the ticket). |
 
 KPI-semantics note (so the admin UI never re-derives them): the
 `mrr` figure in `GET /api/admin/metrics` is the plan ladder's list
@@ -118,27 +118,27 @@ Enterprise = 0 = custom pricing the receiver cannot know), and
 (empty window = full budget; clamped at 0 when over budget). Both
 live in `internal/store/admin.go`; change the numbers there, in one
 place.
-| Onboarding | POST | `/api/admin/tenants/{id}/repos` (BOOP-214e) | BOOP-214 provisioning. Platform-admin gated (session + `platform_admin` claim, BOOP-325). |
-| Onboarding | POST | `/api/internal/onboarding/{tenant}/{owner}/{name}/complete` | The init Job's completion callback. Per-Job token gated (BOOP-213) — machine caller, so it stays at `/api/internal/`. |
-| Legacy reads | GET | `/api/reviews`, `/api/installations`, `/api/runs`, `/api/runs/{id}`, `/api/stats` | Data-layer reads (Accept: application/json enforced). **Platform-admin gated since BOOP-395** (session + `platform_admin` claim) — these URLs are aliases of the BOOP-383 admin surface's auth model. |
-| Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/stats` (BOOP-385: the end-of-run analysis-conditions report), `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). |
-| Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. **Platform-admin gated since BOOP-395** (session + `platform_admin` claim); both URLs are aliases of `/api/admin/runs/{id}/rerun[-preview]`. The legacy aliases keep the plain-text not-terminal 409 (the wire shape callers built against); the admin pair speaks the JSON `{reason, status}` conflict. The legacy `RUNNER_TOKEN` gate is gone. |
+| Onboarding | POST | `/api/admin/tenants/{id}/repos` (BOOP-14) | BOOP-14 provisioning. Platform-admin gated (session + `platform_admin` claim, BOOP-75). |
+| Onboarding | POST | `/api/internal/onboarding/{tenant}/{owner}/{name}/complete` | The init Job's completion callback. Per-Job token gated (BOOP-13) — machine caller, so it stays at `/api/internal/`. |
+| Legacy reads | GET | `/api/reviews`, `/api/installations`, `/api/runs`, `/api/runs/{id}`, `/api/stats` | Data-layer reads (Accept: application/json enforced). **Platform-admin gated since BOOP-144** (session + `platform_admin` claim) — these URLs are aliases of the BOOP-132 admin surface's auth model. |
+| Runner instrumentation | POST | `/api/runs/{id}/{telemetry,status,stages,heartbeat,lens_telemetry,findings,reactions,bot_findings}`, `/api/runs/{id}/stats` (BOOP-134: the end-of-run analysis-conditions report), `/api/runs/{id}/artifacts/{presign,index}`, `GET /api/runs/{id}/artifacts/presign-get` | Per-Job HMAC token (`X-BOOP-Runner-Token`). |
+| Runner instrumentation | GET/POST | `/api/runs/{id}/rerun-preview` (GET), `/api/runs/{id}/rerun` (POST) | Re-run lineage. **Platform-admin gated since BOOP-144** (session + `platform_admin` claim); both URLs are aliases of `/api/admin/runs/{id}/rerun[-preview]`. The legacy aliases keep the plain-text not-terminal 409 (the wire shape callers built against); the admin pair speaks the JSON `{reason, status}` conflict. The legacy `RUNNER_TOKEN` gate is gone. |
 
 Note: the `/api/admin/` prefix spans one auth model —
 `/api/admin/tenants/{id}/repos` moved onto the same
 session + platform-admin gate as `/api/admin/metrics` in
-BOOP-325 (its callers were operator-driven; the per-Job
+BOOP-75 (its callers were operator-driven; the per-Job
 token there was a second, incompatible gate on the same
 prefix). The machine-called completion callback keeps its
 per-Job token and sits at `/api/internal/`, outside the
 prefix.
 
-See [BOOP-240](#webhook-routing-slug--legacy-boop-240) and
-[BOOP-250](#session-auth-boop-250) below for the routing and identity
+See [BOOP-22](#webhook-routing-slug--legacy-boop-240) and
+[BOOP-24](#session-auth-boop-250) below for the routing and identity
 layers.
 
 The OpenAPI 3.1 spec for the tenant + admin surface is
-`apps/api/openapi.yaml` (BOOP-276): it is regenerated into
+`apps/api/openapi.yaml` (BOOP-33): it is regenerated into
 `internal/api/types.gen.go` via `make api-gen` and served with a
 drift-check + `redocly lint` CI job (`.github/workflows/api-drift.yaml`).
 See `apps/api/README.md`.
@@ -156,7 +156,7 @@ Ack body shape (always JSON, status 202):
 
 `status` is one of: `accepted`, `duplicate`, `ignored`, or a
 rate-limit reason (`tenant_paused` / `daily_cap` — see
-[BOOP-231](#daily-cap--priorityclass-boop-231)). The
+[BOOP-21](#daily-cap--priorityclass-boop-231)). The
 `X-GitHub-Delivery` ID is logged for every event so GitHub's redelivery
 tool can be cross-referenced.
 
@@ -208,7 +208,7 @@ Response shape:
 ```
 
 The endpoint used to be unauthenticated ("open within the
-cluster"). Since BOOP-395 it is platform-admin gated — session +
+cluster"). Since BOOP-144 it is platform-admin gated — session +
 `platform_admin` claim — like every other cross-tenant read; the
 proxy in front no longer changes the answer. It reveals Job
 metadata only — no PR content, no secrets.
@@ -216,7 +216,7 @@ metadata only — no PR content, no secrets.
 ## Data layer
 
 The receiver persists every review (and the LLM telemetry that came
-with it) to a Postgres database (BOOP-290). The database is the
+with it) to a Postgres database (BOOP-47). The database is the
 source of truth for everything `/api/reviews` cannot show: runs
 older than the K8s Job TTL, per-model cost breakdowns, the list of
 repos the App is installed on, and the stats aggregations.
@@ -247,21 +247,21 @@ Schema v16 (auto-migrated on open). 19 tables:
 | `run_stages` | Per-stage waterfall rows, receiver-stamped. |
 | `refunds` | Cost rollback records for failed billed runs. |
 | `lens_telemetry` | Per-lens rows (the "lens is the row grain" rule). |
-| `audit_events` | BOOP-251/QUB-113 audit ledger (HMAC pass/fail, admin actions, reruns). |
+| `audit_events` | BOOP-25/QUB-113 audit ledger (HMAC pass/fail, admin actions, reruns). |
 | `findings` | Per-finding telemetry for precision@k. |
 | `reactions` | Per-finding author reactions. |
 | `bot_findings` | Other bots' findings for the cross-bot reconcile. |
 | `tenant_memberships` | (tenant, GitHub user, role) rows backing the RBAC middleware. |
-| `tenant_dashboard_tokens` | Legacy token rows (BOOP-211; table kept, no live writer). |
+| `tenant_dashboard_tokens` | Legacy token rows (BOOP-11; table kept, no live writer). |
 | `tenants` | Tenant rows: plan, KMS-encrypted webhook secret, priority class, quotas, pause flag. |
 | `tenant_repos` | Onboarded repos: PVC/Lease names, onboarding_state. |
-| `artifacts` | BOOP-221 artifact index (kind, key, retention). |
-| `tenant_config` | BOOP-273 per-tenant review config (persona, models, resources). |
-| `review_feedback` | Author feedback rows (BOOP-274). |
-| `prs` | BOOP-272 PR feed; one row per PR per tenant. Promoted from `tracked_prs` and widened by BOOP-370 (migration v28). BOOP-372 links every run to it (`runs_pr_fkey`, NOT VALID — the legacy NULL-tenant tail is exempt by MATCH SIMPLE and covered by the retention repair pass). |
-| `pr_findings` | BOOP-371 PR-scoped findings (one row per PR + fingerprint) that survive run retention. State open/resolved/not-verifiable; the fingerprint is the v1 candidate key, BOOP-374's classifier moves state. |
-| `pr_summaries` | BOOP-371 PR-scoped structured summaries (PK run_id) that survive run retention. |
-| `tenant_secrets` | BOOP-283 per-tenant secrets (kind + KMS-encrypted blob + fingerprint + rotation stamps). `openrouter` first. |
+| `artifacts` | BOOP-18 artifact index (kind, key, retention). |
+| `tenant_config` | BOOP-30 per-tenant review config (persona, models, resources). |
+| `review_feedback` | Author feedback rows (BOOP-31). |
+| `prs` | BOOP-29 PR feed; one row per PR per tenant. Promoted from `tracked_prs` and widened by BOOP-119 (migration v28). BOOP-121 links every run to it (`runs_pr_fkey`, NOT VALID — the legacy NULL-tenant tail is exempt by MATCH SIMPLE and covered by the retention repair pass). |
+| `pr_findings` | BOOP-120 PR-scoped findings (one row per PR + fingerprint) that survive run retention. State open/resolved/not-verifiable; the fingerprint is the v1 candidate key, BOOP-123's classifier moves state. |
+| `pr_summaries` | BOOP-120 PR-scoped structured summaries (PK run_id) that survive run retention. |
+| `tenant_secrets` | BOOP-40 per-tenant secrets (kind + KMS-encrypted blob + fingerprint + rotation stamps). `openrouter` first. |
 
 ### Endpoints
 
@@ -272,7 +272,7 @@ instrumentation POSTs require the `X-BOOP-Runner-Token` header —
 a per-Job HMAC token minted from `BOOP_JOB_TOKEN_SECRET` and
 scoped to the Job name plus an expiry (deadline + grace;
 `jobtoken.go mintJobToken`). The legacy `RUNNER_TOKEN` is
-gone (BOOP-395 removed the env read): rerun and the five
+gone (BOOP-144 removed the env read): rerun and the five
 legacy reads sit behind `RequireSession` +
 `RequirePlatformAdmin`, and the legacy URLs are aliases of
 the admin surface. The Go dashboard and
@@ -308,8 +308,8 @@ missing (main.go:202-216).
 | `WEBHOOK_SECRET` | HMAC secret for the legacy path + migration-window fallback. Must match the GitHub App webhook config. |
 | `GITHUB_APP_ID` | App ID (non-zero integer). |
 | `GITHUB_APP_PRIVATE_KEY` | PEM-encoded PKCS#1 RSA key. |
-| `BOOP_JOB_TOKEN_SECRET` | Per-Job HMAC secret (BOOP-213). Empty secret would 412 every runner POST. |
-| `BOOP_SESSION_JWT_SECRET` | HS256 secret for session JWTs (BOOP-241/250). NOTE: not yet wired into any manifest — see [secrets.md](./secrets.md). |
+| `BOOP_JOB_TOKEN_SECRET` | Per-Job HMAC secret (BOOP-13). Empty secret would 412 every runner POST. |
+| `BOOP_SESSION_JWT_SECRET` | HS256 secret for session JWTs (BOOP-23/BOOP-24). NOTE: not yet wired into any manifest — see [secrets.md](./secrets.md). |
 
 ### Optional
 
@@ -320,33 +320,33 @@ missing (main.go:202-216).
 | `TARGET_NAMESPACE` | `dev-tools` | Namespace to submit Jobs into. |
 | `BOT_LOGIN` | (empty) | Drops `issue_comment` events from this sender. |
 | `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error`. JSON to stdout. |
-| `BOOP_DATABASE_URL` | (empty) | Postgres DSN for the data layer (BOOP-290b). Empty disables it (data endpoints 503). In-cluster: the `boop-db-url` key of `boop-secrets`. |
+| `BOOP_DATABASE_URL` | (empty) | Postgres DSN for the data layer (BOOP-47). Empty disables it (data endpoints 503). In-cluster: the `boop-db-url` key of `boop-secrets`. |
 | `BOOP_PLATFORM_ADMIN_IDS` | (empty) | Comma-separated GitHub user IDs stamped with the `platform_admin` claim. Unset = `/api/admin/*` 403s everyone (warned at boot). |
 | `PUBLIC_API_URL` | (unset) | Advertised public surface; logged at startup. Unset = in-cluster only. |
 | `BOOP_GITHUB_BASE_URL` | (unset) | GitHub API host. Unset = real GitHub, which is the only supported value in production. Resolved once at boot into one `github.Endpoints` shared by the App client and the OAuth flow; an invalid value warns and falls back to real GitHub rather than failing boot. It exists so a local dev loop can point at a stub without a rebuild — it is NOT a mock switch and does not make any authz check pass. **GitHub Enterprise is not supported**: the browser flow is derived from the API base, so a GHE host like `https://ghe.example.com/api/v3` yields an authorize URL under `/api/v3` that 404s. |
 | `BOOP_KMS_PROVIDER` | `noop` | KMS provider. `noop` is the only supported value today — tenant webhook secrets are stored as plaintext. |
 | `BOOP_KEEP_LEGACY_WEBHOOK_SECRET` | (off) | `=1` keeps the legacy `WEBHOOK_SECRET` fallback for unknown tenants. Flip off after the homelab seed has run. |
-| `RUSTFS_ENDPOINT` / `RUSTFS_BUCKET` / `RUSTFS_BUCKET_RETENTION_DAYS` | `http://rustfs.rustfs.svc.cluster.local:9000` / `boop-artifacts` / `90` | BOOP-220 artifact store. |
-| `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | (empty) | BOOP-221 refuses to presign until both are set (503 on the artifacts endpoints). |
+| `RUSTFS_ENDPOINT` / `RUSTFS_BUCKET` / `RUSTFS_BUCKET_RETENTION_DAYS` | `http://rustfs.rustfs.svc.cluster.local:9000` / `boop-artifacts` / `90` | BOOP-17 artifact store. |
+| `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | (empty) | BOOP-18 refuses to presign until both are set (503 on the artifacts endpoints). |
 | `BOOP_HOMELAB_TENANT_ID` (+ `_INSTALLATION_ID`, `_DISPLAY_NAME`, `_PLAN`, `_PRIORITY_CLASS`) | (empty) | Seed the homelab tenant on a fresh DB; skipped when the tenants table is non-empty. |
 | `OPENROUTER_MODEL` | (empty) | Forwarded to every review Job. Empty = loud Warn + the runner's sniff-gate throw. |
 | `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES` | (empty) | App identity forwarded to the runner for OpenRouter attribution headers. |
 | `BOOP_USE_OPENROUTER_SDK` | `0` | Legacy SDK flag; the runner is SDK-only. |
-| `BOOP_OPENROUTER_API_KEY` | (empty) | BOOP-282/283: the platform-level OpenRouter key. The `models/test` probe authenticates with it (503 when unset); when a tenant stores its own BYOK key in `tenant_secrets`, that key takes precedence on the tenant's Jobs and this value is the fallback. Sourced from the `boop-secrets` Secret's `OPENROUTER_API_KEY` key in cluster manifests. |
+| `BOOP_OPENROUTER_API_KEY` | (empty) | BOOP-39/BOOP-40: the platform-level OpenRouter key. The `models/test` probe authenticates with it (503 when unset); when a tenant stores its own BYOK key in `tenant_secrets`, that key takes precedence on the tenant's Jobs and this value is the fallback. Sourced from the `boop-secrets` Secret's `OPENROUTER_API_KEY` key in cluster manifests. |
 | `DB_RETENTION` / `DB_CLEANUP_INTERVAL` / `DB_VACUUM_INTERVAL` | store defaults | QUB-101 retention knobs (Go durations). |
 | `BACKUP_DIR` / `BACKUP_EVERY` / `BACKUP_KEEP` | `/backups` / store default / store default | QUB-101 backup loop; empty dir disables. |
 | `RECONCILER_INTERVAL` | store default | QUB-108 Job reconciler cadence. |
-| `INGRESS_ROUTE_INTERVAL` | 30s | BOOP-240 IngressRoute controller cadence. |
-| `RETRO_SAMPLER_INTERVAL` | `0` | BOOP-350 retrospective sampler cadence. **`0`/empty/negative disables the loop entirely** — the feature's default state is off, so the tables and write path can sit in production with no producer. Floored at `1m`. |
-| `RETRO_REPO_ALLOWLIST` | `qubitquilt/boop` | BOOP-350: comma-separated `owner/name` entries the sampler may pick from. **This allowlist is the gate** — it is deliberately not a feature flag, because flags affect runner behaviour only, never receiver routing. |
-| `RETRO_MAX_PER_WINDOW` | `20` | BOOP-350: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one. |
-| `RETRO_MONTHLY_BUDGET_USD` | `5.00` | BOOP-356: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`. |
+| `INGRESS_ROUTE_INTERVAL` | 30s | BOOP-22 IngressRoute controller cadence. |
+| `RETRO_SAMPLER_INTERVAL` | `0` | BOOP-99 retrospective sampler cadence. **`0`/empty/negative disables the loop entirely** — the feature's default state is off, so the tables and write path can sit in production with no producer. Floored at `1m`. |
+| `RETRO_REPO_ALLOWLIST` | `qubitquilt/boop` | BOOP-99: comma-separated `owner/name` entries the sampler may pick from. **This allowlist is the gate** — it is deliberately not a feature flag, because flags affect runner behaviour only, never receiver routing. |
+| `RETRO_MAX_PER_WINDOW` | `20` | BOOP-99: hard per-window candidate cap. The five strata take a 60/15/10/10/5 split of it, each floored at one. |
+| `RETRO_MONTHLY_BUDGET_USD` | `5.00` | BOOP-105: monthly spend ceiling. Checked at the top of every tick, BEFORE any candidate is selected; at or over it the tick logs and dispatches nothing until the calendar month rolls. A parse error falls back to the default, never to `0`. |
 
 ## Event handling
 
 ### `pull_request`
 
-Reviewable actions: `opened`, plus the BOOP-413 auto-fix carve-out on
+Reviewable actions: `opened`, plus the BOOP-162 auto-fix carve-out on
 `synchronize` — a push that is both bot-authored (sender.login or the
 head commit's committer account matching the App's bot login) and
 carrying the whole-line `Auto-fix: boop` trailer submits the automatic
@@ -408,7 +408,7 @@ must not leave a stranded 👀.
 ## Review Job (`jobbuilder.go`)
 
 There is no YAML template. `internal/webhook/jobbuilder.go` builds
-the Job object in Go per request (BOOP-231); per-tenant variation
+the Job object in Go per request (BOOP-21); per-tenant variation
 is data, not `__PLACEHOLDER__` substitution. What a review Job
 carries:
 
@@ -421,14 +421,14 @@ carries:
   `BOOP_DASHBOARD_TOKEN`, `BOOP_JOB_NAME`; `OPENROUTER_MODEL`,
   `OPENROUTER_HTTP_REFERER`/`_APP_TITLE`/`_APP_CATEGORIES`;
   `BOOP_GITHUB_APP_PRIVATE_KEY_PATH`, `BOOP_OPENROUTER_API_KEY_PATH`;
-  `BOOP_DAILY_REVIEW_LIMIT`/`_USED` (BOOP-231); `BOOP_CONFIG_SRC`;
-  plus the BOOP-273d inline config JSONs and BOOP-215 PVC vars.
+  `BOOP_DAILY_REVIEW_LIMIT`/`_USED` (BOOP-21); `BOOP_CONFIG_SRC`;
+  plus the BOOP-30 inline config JSONs and BOOP-15 PVC vars.
 - **Secrets are file mounts, not env:** `GITHUB_APP_PRIVATE_KEY` and
   `OPENROUTER_API_KEY` mount from `boop-secrets` at `defaultMode 0400`;
   the runner reads them via the `BOOP_*_PATH` env vars. A
   prompt-injected LLM reading `/proc/self/environ` cannot exfiltrate
   them.
-- **The tenant's own BYOK key (BOOP-417)** is no different. When
+- **The tenant's own BYOK key (BOOP-293)** is no different. When
   `tenant_secrets` holds an `openrouter` row the submit path writes a
   per-Job Secret `<job-name>-byok` and the Job mounts it at
   `/secrets/tenant-openrouter-api-key`, `defaultMode 0400`;
@@ -444,18 +444,18 @@ carries:
   `activeDeadline + grace` (jobbuilder.go:899-903,
   `jobtoken.go mintJobToken`).
 - **PriorityClassName** stamped from the tenant's plan via the
-  `tenants.priority_class` column (BOOP-230; empty string omits the
+  `tenants.priority_class` column (BOOP-20; empty string omits the
   field).
 - **Resources:** parsed from the tenant config's `runner_resources`
   doc (`cpu_request`/`cpu_limit`/`memory_request`/`memory_limit`);
-  zero fields keep the built-in defaults (BOOP-273d).
+  zero fields keep the built-in defaults (BOOP-30).
 - **Lifecycle:** `backoffLimit: 0` (QUB-102 — a failed Job stays
   failed; re-run via `boop runs rerun` or a new SHA),
   `activeDeadlineSeconds: 1800`, `ttlSecondsAfterFinished: 3600`,
   `restartPolicy: Never`, `runAsUser=1000`/`runAsNonRoot`.
 - **Volumes:** `boop-runner-config` ConfigMap at
   `/home/runner/.config/runner` (read-only) and the per-tenant PVC
-  at the `subPath` `<tenant>/<owner>-<name>` (BOOP-215). The
+  at the `subPath` `<tenant>/<owner>-<name>` (BOOP-15). The
   ConfigMap's `items` list must stay in lockstep with
   `apps/k8s/base/kustomization.yaml` `configMapGenerator.files`.
 
@@ -502,23 +502,23 @@ Coverage by file:
 - `internal/webhook/handler_test.go` — `buildJobName`, `shortSHA`,
   `duplicateReviewReply`, and the slug/legacy webhook pipeline
   (including the unknown-slug 404 path).
-- `internal/webhook/prs_hook_test.go` — the BOOP-272
+- `internal/webhook/prs_hook_test.go` — the BOOP-29
   tracked-PR upsert-before-gates behavior
   (`TestHandlePullRequest_TracksPREGardlessOfAction`).
 - `internal/webhook/reviews_test.go` — `collectReviews` grouping +
   windowing, `reviewFromJob` with full and sparse labels,
   `humanStatus` table, end-to-end `ListReviews` via a fake clientset
   (label selector excludes non-boop Jobs), 503 path on K8s List error.
-- The BOOP-210–231/274 multi-tenant wave:
+- The BOOP-10–BOOP-21/BOOP-31 multi-tenant wave:
   `tenant_api_test.go` (tenant-API end-to-end),
   `tenant_config_test.go` (config API end-to-end + 422/input guards),
   `tenant_policy_gates_test.go` (allowed-repos and monthly-budget
-  gates), `boop274_test.go` (BOOP-274 tenant endpoints: runs filters,
-  feedback, PRs, run-scoped access), `lease_test.go` (BOOP-216
-  leases), `pvc_test.go` (BOOP-215 tenant PVC subpaths),
-  `jobtoken_test.go` (BOOP-213 per-Job HMAC tokens),
-  `onboarding_test.go` (BOOP-214 repo provisioning),
-  `router_controller_test.go` (BOOP-240 ingress host reconciliation).
+  gates), `boop274_test.go` (BOOP-31 tenant endpoints: runs filters,
+  feedback, PRs, run-scoped access), `lease_test.go` (BOOP-16
+  leases), `pvc_test.go` (BOOP-15 tenant PVC subpaths),
+  `jobtoken_test.go` (BOOP-13 per-Job HMAC tokens),
+  `onboarding_test.go` (BOOP-14 repo provisioning),
+  `router_controller_test.go` (BOOP-22 ingress host reconciliation).
 - `internal/github/review_header_test.go` — `ReviewSummaryHeader(n)` for
   `n=0,1,2,3,10`; `IsBoopReviewSummary` for the live format plus tolerant
   historical forms.
@@ -565,7 +565,7 @@ The image is multi-stage: `golang:1.26-alpine` builder (go.mod pins
   only plausible cause is a tenant row with malformed override data.
 - **Create job fails.** 500 + log. Most often RBAC drift.
 
-## Webhook routing: slug + legacy (BOOP-240)
+## Webhook routing: slug + legacy (BOOP-22)
 
 Two POST endpoints, one pipeline (`handleWebhookWithSlug`):
 
@@ -585,7 +585,7 @@ IngressRoute CR per tenant, named `boop-webhook-<slug>`, so Traefik
 forwards the prefix to the receiver Service. Already-exists is success;
 drift is corrected by delete + recreate.
 
-## GitHub App installation onboarding (BOOP-241 + BOOP-365)
+## GitHub App installation onboarding (BOOP-23 + BOOP-114)
 
 `installation` and `installation_repositories` events onboard a tenant:
 
@@ -596,7 +596,7 @@ drift is corrected by delete + recreate.
   `installation_repositories` (`added`/`removed`), one PVC + Lease +
   init Job per repo. Webhook secrets are stored KMS-encrypted
   (`tenants.webhook_secret_enc`); the plaintext never touches disk.
-- **A legacy-path signup provisions deactivated (BOOP-365).** A
+- **A legacy-path signup provisions deactivated (BOOP-114).** A
   platform-App install whose account has no tenant row yet upserts the
   row, stamps the installer's admin membership, writes one
   `tenant_repos` row per repo — and pauses the tenant. No PVC, Lease,
@@ -605,10 +605,10 @@ drift is corrected by delete + recreate.
   `OnboardTenantRepo` for every repo whose `onboarding_state` is not
   `ready` and then clears the flag. The admin tenant list is the
   signup queue. An install webhook never moves the paused state of a
-  tenant that already exists (BOOP-364 keeps `paused` writable only
+  tenant that already exists (BOOP-113 keeps `paused` writable only
   through `PauseTenant`), and pausing does not deprovision.
 
-## Session auth (BOOP-250)
+## Session auth (BOOP-24)
 
 `internal/auth` owns session identity: `GET /auth/tenant/{slug}/login`
 starts the tenant App's GitHub OAuth flow, `/auth/callback`
@@ -617,7 +617,7 @@ exchanges the code with a CSRF nonce, verifies the
 HS256 JWT, `auth/session.go SessionJWTTTL`). `POST /auth/logout`
 revokes the jti.
 
-**Static callback (BOOP-336).** The callback carries no tenant in
+**Static callback (BOOP-86).** The callback carries no tenant in
 its path. `Login` seeds two host-only cookies (`Path=/auth/`,
 `HttpOnly`, `Secure`, `SameSite=Lax`, 10 min): `boop_oauth_state`
 (the CSRF nonce) and `boop_oauth_tenant` (the slug). The callback
@@ -637,7 +637,7 @@ the state check is a constant-time compare against an unguessable
 `installation` flow's setup header and the OAuth callback mint through
 the same session manager.
 
-**Skill resolution (BOOP-292).** The `skills` table (seeded from
+**Skill resolution (BOOP-49).** The `skills` table (seeded from
 the generated skill index — `apps/receiver/skills/skill_seed.json`,
 written by the runner's `gen-skill-index.ts`; one source of truth,
 a catalog edit regenerates both) backs the dispatch menu.
@@ -655,7 +655,7 @@ the per-type fallback has coverage). The Job carries
 or excluded) is a submit-time 422 with the reason. Admin PATCHes
 audit `skill.<name>.update` / `tier.<tier>.update`.
 
-**PR-type default pools (BOOP-292d).** The classifier's
+**PR-type default pools (BOOP-49).** The classifier's
 per-type fallback dispatch pools — previously the runner's static
 `PR_TYPE_DEFAULT_POOLS` map — live in `pr_type_experts`,
 seeded at boot from the embedded
@@ -669,7 +669,7 @@ fallback when the classifier returns no ranked list. Admin
 override a pool — every named skill must exist in the catalog,
 and a PATCH audits `pr_type_experts.<pr_type>.update`.
 
-**Persona assembly (BOOP-291).** `internal/persona` resolves the
+**Persona assembly (BOOP-48).** `internal/persona` resolves the
 review voice: the `personas` row (seeded from the embedded
 `personas/*.json` fixtures — direct/lighthearted/formal — on first
 boot; edits go through the admin PATCH, never the fixtures) plus the
@@ -682,7 +682,7 @@ runner feeds them as the non-negotiable `<hard_rules>` block. The
 Job carries `BOOP_PERSONA_JSON` (resolved), `BOOP_PERSONA_ADDENDUM_JSON`
 (raw), and `BOOP_PERSONA_SLUG`.
 
-**CLI loopback flow (BOOP-289).** `login?cli=1&client_id=boop-cli&state=<csrf>&port=<port>`
+**CLI loopback flow (BOOP-46).** `login?cli=1&client_id=boop-cli&state=<csrf>&port=<port>`
 carries the CLI's loopback context through the OAuth dance; the
 callback mints a one-time exchange code (2 min TTL) and 302s the
 browser to `http://127.0.0.1:<port>/callback?code=..&state=..`. The
@@ -691,7 +691,7 @@ CLI trades it at `POST cli-callback` for the JWT in JSON. The tenant's
 `["boop-cli"]`) gates the flow at login and again at exchange.
 `POST /auth/tenant/{slug}/refresh` re-issues the session for the CLI.
 
-**Admin sign-in (BOOP-337).** `GET /auth/admin/login` +
+**Admin sign-in (BOOP-87).** `GET /auth/admin/login` +
 `/auth/admin/callback` run the platform-admin flow over the *same*
 GitHub OAuth surface the tenant flow uses (`githubOAuthAPI`), with the
 platform App's credentials (`BOOP_PLATFORM_OAUTH_CLIENT_ID` /
@@ -716,7 +716,7 @@ that is the tenant origin (`app.booppr.com`) and would send GitHub's
 callback to the wrong host. The admin UI proxies `/auth/*` to the
 receiver same-origin, so the UI origin is the registered callback
 origin. The registered App callback URLs are the tenant one above and
-this admin one (BOOP-335).
+this admin one (BOOP-85).
 
 On success `MintAdminSession(sub)` stamps `platform_admin`
 unconditionally, so the `/api/admin/*` gate needs no change. `sub` is
@@ -743,21 +743,21 @@ independently; an operator signing into both carries two cookies and
 the double sign-in is accepted. See [secrets.md](./secrets.md#admin-sso-surface-boop-279).
 
 **`platform_admins` is vestigial for login.** Nothing reads the table
-for admission any more — BOOP-337 replaced it with GitHub org
-ownership. It still backs the BOOP-287e settings UI
+for admission any more — BOOP-87 replaced it with GitHub org
+ownership. It still backs the BOOP-44 settings UI
 (`GET/POST/DELETE /api/admin/settings/admins`). Whether to delete it or
 keep it as an explicit deny-list is a separate decision.
 
-## RBAC middleware (BOOP-251)
+## RBAC middleware (BOOP-25)
 
 Composition is load-bearing: `RequireSession` outermost, then
 `RequireTenantRole(role)` or `RequirePlatformAdmin`. Role lookups are
-cached in a 60s in-memory LRU (BOOP-251a); membership changes take up
+cached in a 60s in-memory LRU (BOOP-25); membership changes take up
 to 60s to apply. The middleware fails closed — a store error denies.
 `BOOP_PLATFORM_ADMIN_IDS` stamps the `platform_admin` claim; an empty
 list 403s every `/api/admin/*` call.
 
-## Plans and quotas (BOOP-260)
+## Plans and quotas (BOOP-26)
 
 `internal/store/pricing.go` is the pricing ladder as code:
 `PlanSpecFor(plan)` resolves Solo / Power Solo / Team / Enterprise to
@@ -766,7 +766,7 @@ writer of the tenants table — onboarding, the homelab seed, the config
 API — stamps the same numbers. Unknown or empty plans fall back to
 Solo's limits, never to uncapped.
 
-## Lease + onboarding controller (BOOP-214/216)
+## Lease + onboarding controller (BOOP-14/BOOP-16)
 
 `OnboardTenantRepo` provisions a per-tenant-repo PVC (`RWX`), a Lease
 (`boop-<tenant>-<owner>-<name>-lock`), and a heavy-clone init Job, then
@@ -774,10 +774,10 @@ flips `tenant_repos.onboarding_state` from `provisioning` to `ready`
 via the internal complete endpoint. At submitJob time the Lease
 serializes concurrent reviews of the same repo; the reconciler's
 terminal-Job pass releases it with a compare-and-set on
-`holderIdentity`. A repo without a Lease (pre-BOOP-214) runs on the
+`holderIdentity`. A repo without a Lease (pre-BOOP-14) runs on the
 legacy EmptyDir work volume.
 
-## Daily cap + PriorityClass (BOOP-231)
+## Daily cap + PriorityClass (BOOP-21)
 
 Before submitting, the webhook checks the tenant's pause flag and
 `daily_review_limit` against `CountTenantReviewsToday` (UTC-midnight
@@ -787,7 +787,7 @@ midnight. The Job carries `BOOP_DAILY_REVIEW_LIMIT`/`_USED` and the
 tenant's `boop-low`/`boop-medium`/`boop-high` PriorityClass
 (`apps/k8s/base/priority-class.yaml`).
 
-## Artifact presign (BOOP-221)
+## Artifact presign (BOOP-18)
 
 Three endpoints: `POST /api/runs/{id}/artifacts/presign` mints a PUT
 URL with Object Lock retention (15 min TTL), `POST …/index` records
@@ -808,11 +808,11 @@ Started in main.go, all env-tunable:
 - **Job reconciler** (QUB-108): backfills `failure_class` on terminal
   Jobs, releases Leases, marks orphaned runs (`MarkOrphanedRuns`, 1h
   grace matching the Job TTL).
-- **IngressRoute controller** (BOOP-240): see
+- **IngressRoute controller** (BOOP-22): see
   [Webhook routing](#webhook-routing-slug--legacy-boop-240).
 - **Installations poller**: refreshes the `installations` cache.
 
-## Homelab tenant seed (BOOP-212e)
+## Homelab tenant seed (BOOP-12)
 
 On a fresh database (`BOOP_HOMELAB_TENANT_ID` set, tenants table
 empty) the receiver seeds the homelab tenant: `WEBHOOK_SECRET` is
@@ -829,7 +829,7 @@ row is written. Idempotent; a no-op on a non-empty tenants table.
 - [deployment.md](./deployment.md) — how this gets deployed.
 - [secrets.md](./secrets.md) — credential sourcing.
 
-## Tenant-detail admin mirrors (BOOP-286)
+## Tenant-detail admin mirrors (BOOP-43)
 
 `GET /api/admin/tenants/{id}` (summary), `/runs`, `/prs`,
 `/reports/by-{model,skill,user,repo}`, `/audit`, `/kpis`
@@ -837,7 +837,7 @@ reuse the tenant handlers VERBATIM behind
 RequirePlatformAdmin instead of RequireTenantRole — the
 admin session has no tenant membership, so the member gate
 cannot admit it (same handler, different gate; the thin-
-mirror rule keeps BOOP-290's Postgres move on one code
+mirror rule keeps BOOP-47's Postgres move on one code
 path). The audit mirror uses the widened store read
 (`ListAuditEventsForTenantAdmin`): events TARGETING the
 tenant (admin overrides, pause / offboard) render next to

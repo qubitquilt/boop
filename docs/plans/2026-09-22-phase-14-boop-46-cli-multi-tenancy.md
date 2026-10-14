@@ -1,13 +1,13 @@
-# Plan: BOOP-289 — cli: multi-tenancy refactor
+# Plan: BOOP-46 — cli: multi-tenancy refactor
 
 Date: 2026-09-22 · Status: draft · Phase 14 · Ticket:
-[BOOP-289](../tickets/BOOP-289-cli-multi-tenancy.md)
-(stack slot 42; sibling to BOOP-290 — both depend only on
-BOOP-288; the README's sequence is 289 → 290 → 291 → 292).
-Sibling plans: [288](./2026-09-22-phase-13-boop-288-remove-old-dashboard.md)
-· [290](./2026-09-22-phase-15-boop-290-postgres.md)
-· [291](./2026-09-22-phase-16-boop-291-personas.md)
-· [292](./2026-09-22-phase-17-boop-292-experts.md).
+[BOOP-46](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/zs5ol8royg8p9jtgnog9hy81)
+(stack slot 42; sibling to BOOP-47 — both depend only on
+BOOP-45; the README's sequence is 289 → 290 → 291 → 292).
+Sibling plans: [288](./2026-09-22-phase-13-boop-45-remove-old-dashboard.md)
+· [290](./2026-09-22-phase-15-boop-47-postgres.md)
+· [291](./2026-09-22-phase-16-boop-48-personas.md)
+· [292](./2026-09-22-phase-17-boop-49-experts.md).
 
 ## Goal (ticket, restated)
 
@@ -31,8 +31,8 @@ admin-only commands.
 - The receiver's tenant API is complete (spec: me,
   me/tenants, summary, config, runs, prs, review trigger,
   feedback, reports, audit, kpis). Session auth is the
-  BOOP-250 cookie; admin SSO exists (BOOP-279).
-- BOOP-288 removes the legacy dashboard reads the CLI used.
+  BOOP-24 cookie; admin SSO exists (BOOP-36).
+- BOOP-45 removes the legacy dashboard reads the CLI used.
 
 ## Decisions
 
@@ -40,7 +40,7 @@ D1 — Config schema (289a) as written: `api_url`,
 `session_file` (default `~/.config/boop/session.json`,
 0600), `tenant_id`, `tenant_role`, `oauth_client_id`.
 
-D2 — Migration **v20** (lands on SQLite; BOOP-290 ports it
+D2 — Migration **v20** (lands on SQLite; BOOP-47 ports it
 to Postgres with everything else):
 `tenants.allowed_cli_client_ids text[] not null default
 '{}'`. Seeded by the installation handler at install time
@@ -56,7 +56,7 @@ chain:
    loopback listener on `127.0.0.1:0`, and opens
    `<api_url>/auth/tenant/<slug>/login?cli=1&state=<csrf>&port=<port>`.
 2. The receiver runs the normal GitHub OAuth dance
-   (BOOP-250b), verifies membership, checks the CLI
+   (BOOP-24), verifies membership, checks the CLI
    client id against `allowed_cli_client_ids`, then **302s
    the browser to
    `http://127.0.0.1:<port>/callback?code=<...>&state=<csrf>`**
@@ -72,7 +72,7 @@ chain:
    unless `--no-switch`.
 
 New receiver file: `internal/auth/cli_callback.go` — a thin
-wrapper over the BOOP-250b mint path that returns the JWT
+wrapper over the BOOP-24 mint path that returns the JWT
 in JSON instead of a Set-Cookie, gated on the
 allowed-clients check.
 
@@ -84,12 +84,12 @@ refresh-on-use.
 D5 — Typed fetcher: **deviation from 289i** — the ticket's
 "`types.gen.ts` mirrored to Go" is a slip; the CLI is Go.
 Generate `internal/api/types.gen.go` with `oapi-codegen`
-(the BOOP-276b pattern the receiver already runs), add
+(the BOOP-33 pattern the receiver already runs), add
 `api-gen` + `api-drift` Makefile targets wired to the same
 spec, retire `internal/api/types.go`. No TS target.
 
 D6 — Client: session-aware per 289j, with the same
-correction the web made in BOOP-280 — **no `X-Tenant-Id`
+correction the web made in BOOP-37 — **no `X-Tenant-Id`
 header**; the spec carries the tenant in every path. The
 client sends `Cookie: boop_session=<jwt>` and auto-refreshes
 via `POST /auth/tenant/<slug>/refresh` (receiver addition
@@ -155,7 +155,7 @@ refusal is D8 + the receiver's own 403.
 - docs/operations.md: `#offline-vs-online-reviews`.
 - apps/cli/README.md: the same boundary note.
 - docs/receiver.md: cli-callback + refresh routes.
-- tickets README: land BOOP-289.
+- tickets README: land BOOP-46.
 
 ## Risks / open questions
 

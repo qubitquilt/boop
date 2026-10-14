@@ -1,11 +1,11 @@
 package webhook
 
-// BOOP-275: the admin API surface the platform-admin UI
-// (BOOP-287) calls. Read-only aggregations + a bulk audit
+// BOOP-32: the admin API surface the platform-admin UI
+// (BOOP-44) calls. Read-only aggregations + a bulk audit
 // read + the admin-side tenant config override. Every
 // handler composes behind
 // RequireSession(RequirePlatformAdmin(...)) in main.go —
-// one gate for the whole /api/admin/* prefix (BOOP-325) —
+// one gate for the whole /api/admin/* prefix (BOOP-75) —
 // so these files carry no per-handler auth checks.
 
 import (
@@ -20,7 +20,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/tenantconfig"
 )
 
-// AdminMetrics serves GET /api/admin/metrics (BOOP-275a).
+// AdminMetrics serves GET /api/admin/metrics (BOOP-32).
 // Returns the platform KPI block:
 // {active_tenants, runs_today, success_rate, cost_today,
 // mrr, error_budget_pct}.
@@ -41,7 +41,7 @@ func (h *Handler) AdminMetricsKpi(w http.ResponseWriter, r *http.Request) {
 }
 
 // AdminMetricsSeriesResponse is the body of
-// GET /api/admin/metrics/series (BOOP-275b).
+// GET /api/admin/metrics/series (BOOP-32).
 type AdminMetricsSeriesResponse struct {
 	BucketSize string                      `json:"bucket"`
 	From       time.Time                   `json:"from"`
@@ -50,7 +50,7 @@ type AdminMetricsSeriesResponse struct {
 }
 
 // AdminMetricsSeries serves GET /api/admin/metrics/series
-// (BOOP-275b). Filters: from, to (RFC3339), bucket
+// (BOOP-32). Filters: from, to (RFC3339), bucket
 // (hour|day|week; default day). A malformed bucket or
 // unparseable bound is a 400 — same field+reason shape the
 // tenant API's 400s use.
@@ -117,7 +117,7 @@ func (h *Handler) AdminMetricsSeries(w http.ResponseWriter, r *http.Request) {
 type AdminByTenantSort string
 
 // AdminMetricsByTenantResponse is the body of
-// GET /api/admin/metrics/by-tenant (BOOP-275c).
+// GET /api/admin/metrics/by-tenant (BOOP-32).
 type AdminMetricsByTenantResponse struct {
 	Window struct {
 		From time.Time `json:"from"`
@@ -127,7 +127,7 @@ type AdminMetricsByTenantResponse struct {
 }
 
 // AdminMetricsByTenant serves GET /api/admin/metrics/
-// by-tenant (BOOP-275c). Filters: from, to (RFC3339),
+// by-tenant (BOOP-32). Filters: from, to (RFC3339),
 // sort (runs|cost|errors; default runs).
 func (h *Handler) AdminMetricsByTenant(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
@@ -185,7 +185,7 @@ func (h *Handler) AdminMetricsByTenant(w http.ResponseWriter, r *http.Request) {
 }
 
 // AdminGetTenantConfig serves GET /api/admin/tenants/<id>/config
-// (BOOP-275f). Same shape as BOOP-273's tenant-side
+// (BOOP-32). Same shape as BOOP-30's tenant-side
 // endpoint — the admin UI's config tab renders the same
 // settings JSON the tenant sees.
 func (h *Handler) AdminGetTenantConfig(w http.ResponseWriter, r *http.Request) {
@@ -194,8 +194,8 @@ func (h *Handler) AdminGetTenantConfig(w http.ResponseWriter, r *http.Request) {
 
 // AdminPatchTenantConfigField serves
 // PATCH /api/admin/tenants/<id>/config/<field>
-// (BOOP-275f). Bodies and validation are the tenant-side
-// PATCH's (BOOP-273); the audit row carries the
+// (BOOP-32). Bodies and validation are the tenant-side
+// PATCH's (BOOP-30); the audit row carries the
 // `admin.config.<field>.override` action instead of
 // `config.<field>.update`, plus the required
 // `override_reason`. The reason is read from the JSON
@@ -273,7 +273,7 @@ func (h *Handler) AdminPatchTenantConfigField(w http.ResponseWriter, r *http.Req
 	defer cancel()
 	var cfg store.TenantConfig
 	if store.TenantConfigField(fieldName) == store.FieldPersona {
-		// BOOP-291: the persona override targets the new
+		// BOOP-48: the persona override targets the new
 		// columns via PatchTenantPersona (the audit action
 		// below stays the admin one), not the legacy blob.
 		var pick struct {

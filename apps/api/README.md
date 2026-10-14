@@ -1,17 +1,17 @@
-# BOOP-276: the OpenAPI spec + codegen pipeline.
+# BOOP-33: the OpenAPI spec + codegen pipeline.
 
 ## The spec
 
 `apps/api/openapi.yaml` is the authoritative OpenAPI 3.1
 description of every endpoint the admin + tenant UIs call:
 
-- the auth routes from BOOP-250 (`/auth/*`, `/api/me`,
-  `/api/me/tenants` — including the BOOP-328 live
+- the auth routes from BOOP-24 (`/auth/*`, `/api/me`,
+  `/api/me/tenants` — including the BOOP-78 live
   membership semantics),
-- every route from BOOP-273 (tenant config) through
-  BOOP-274 (runs / PRs / feedback / reports / audit /
+- every route from BOOP-30 (tenant config) through
+  BOOP-31 (runs / PRs / feedback / reports / audit /
   KPIs / artifacts / the on-demand review trigger),
-- every BOOP-275 admin route (metrics KPI block, series,
+- every BOOP-32 admin route (metrics KPI block, series,
   by-tenant, audit, billing, tenant list, config
   override, pause / resume, repos provisioning).
 
@@ -20,11 +20,11 @@ Conventions encoded in the spec:
 - Response shapes mirror the handlers' structs
   field-for-field (the Go json tags).
 - 400/422 bodies are the `{field, message}` shape the
-  tenant-config API established (BOOP-326 extended this
+  tenant-config API established (BOOP-76 extended this
   to the tenant runs list).
-- Auth is the `boop_session` cookie (BOOP-250); the
+- Auth is the `boop_session` cookie (BOOP-24); the
   `/auth/*` entry points declare `security: []`.
-- The spec lints clean with `redocly lint` (BOOP-276d):
+- The spec lints clean with `redocly lint` (BOOP-33):
   `apps/api/redocly.yaml` requires operationIds, security
   declarations, 2xx + 4xx responses, and forbids unused
   component schemas.
@@ -66,7 +66,7 @@ must be committed in the same change.
 2. `make api-gen` in `packages/api-client`, then
    `git diff --exit-code` on `src/types.gen.ts`.
 3. `redocly lint` (`make lint`) — the spec must lint with
-   zero errors (BOOP-276d).
+   zero errors (BOOP-33).
 
 Locally the same gates are `make api-drift` in each
 directory and `make lint` in `packages/api-client`.

@@ -7,7 +7,7 @@ import { usePolling } from "../../lib/use-polling";
 import { RunDetailSections } from "./run-detail";
 import { RunLogViewer } from "./run-log-viewer";
 
-// BOOP-390: the live run detail. While the run is
+// BOOP-139: the live run detail. While the run is
 // pending/running, usePolling refreshes the run detail every
 // 5s — the stage waterfall grows, cost ticks up, and a stale
 // heartbeat (older than 90s; the runner beats every 30s,

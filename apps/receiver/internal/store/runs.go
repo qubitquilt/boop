@@ -23,7 +23,7 @@ const (
 	StatusRunning   RunStatus = "running"
 	StatusSucceeded RunStatus = "succeeded"
 	StatusFailed    RunStatus = "failed"
-	// BOOP-394 (maintainer decision: new status, cap-exempt):
+	// BOOP-143 (maintainer decision: new status, cap-exempt):
 	// a deliberately canceled run. The reconciler owns the
 	// transition (the cancel handler only records the request);
 	// a canceled run does not count against the tenant's daily
@@ -69,9 +69,9 @@ type Run struct {
 	ReviewNumber   int    `json:"review_number"`
 	Reason         string `json:"reason,omitempty"`
 	InstallationID int64  `json:"installation_id"`
-	// BOOP-231: tenant-scoped run identity. Set at
+	// BOOP-21: tenant-scoped run identity. Set at
 	// UpsertRun time from the resolved tenant slug;
-	// nullable for legacy pre-BOOP-210 installs whose
+	// nullable for legacy pre-BOOP-10 installs whose
 	// installation_id does not resolve to a tenant.
 	// The daily-cap counter joins on this column (the
 	// `idx_runs_tenant_created` index), not
@@ -91,7 +91,7 @@ type Run struct {
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 
-	// BOOP-394: the cancel request. Deliberately json:"-" —
+	// BOOP-143: the cancel request. Deliberately json:"-" —
 	// the cancel state is visible through status + error; the
 	// who/when ride the run.cancel audit row. The columns
 	// exist so the reconciler can honor the request without a
@@ -111,7 +111,7 @@ type Run struct {
 // webhook time and should not drift if a re-delivery races the
 // runner's first status update.
 //
-// BOOP-372: the write runs in one transaction with ensurePR, so
+// BOOP-121: the write runs in one transaction with ensurePR, so
 // the run row and the prs row the runs_pr_fkey demands commit or
 // fail together — no caller can insert a run whose PR row is
 // missing, and a failed run insert cannot leave a stray PR row
@@ -406,7 +406,7 @@ func (s *Store) CreateRerun(ctx context.Context, next Run, priorID string) (Run,
 	}
 	next.UpdatedAt = now
 
-	// BOOP-372: the rerun and its PR row commit together, same
+	// BOOP-121: the rerun and its PR row commit together, same
 	// as UpsertRun. Reruns built by the webhook's CreateRerunJob
 	// carry no TenantID today (they land FK-exempt via MATCH
 	// SIMPLE), so this is belt-and-braces for a caller that
@@ -495,7 +495,7 @@ var ErrDuplicateRerunName = errors.New("store: duplicate rerun name (concurrent 
 // pgconn.PgError with that code. The SQLite-era
 // "UNIQUE constraint failed" substring stays as a
 // defensive fallback for driver-wrapped messages
-// (BOOP-290).
+// (BOOP-47).
 func isUniqueConstraintError(err error) bool {
 	if err == nil {
 		return false
@@ -578,7 +578,7 @@ func (s *Store) MarkOrphanedRuns(ctx context.Context, grace time.Duration) (int6
 		WHERE status = $5
 		  AND last_heartbeat_at IS NULL
 		  AND started_at < $6
-		  -- BOOP-394: a cancel-requested run is the cancel
+		  -- BOOP-143: a cancel-requested run is the cancel
 		  -- transition's row, not an orphan — MarkCanceledRuns
 		  -- (which runs first in the same tick) owns it.
 		  AND cancel_requested_at IS NULL
@@ -601,7 +601,7 @@ func (s *Store) MarkOrphanedRuns(ctx context.Context, grace time.Duration) (int6
 }
 
 // RequestRunCancel records a platform admin's cancel intent on
-// a pending/running run (BOOP-394). It deliberately does NOT
+// a pending/running run (BOOP-143). It deliberately does NOT
 // touch status: the reconciler owns terminal classification,
 // and a direct write here would race it. Idempotent — a
 // second request on the same run re-stamps the actor and
@@ -667,7 +667,7 @@ func (s *Store) RequestRunCancel(ctx context.Context, runID, actor string) (Run,
 var ErrNotCancelable = errors.New("store: run is not cancelable")
 
 // MarkCanceledRuns is the reconciler's cancel transition
-// (BOOP-394): every pending/running row with a recorded
+// (BOOP-143): every pending/running row with a recorded
 // cancel request becomes `canceled` — never `failed`, so the
 // failure-class backfill cannot label a deleted Job's run a
 // failure. Called by the reconciler's tick BEFORE
@@ -748,7 +748,7 @@ type ListRunsFilter struct {
 	To             time.Time
 	InstallationID int64
 	// TenantID scopes the page to one tenant's runs
-	// (BOOP-251: the tenant API's /api/tenants/<id>/runs
+	// (BOOP-25: the tenant API's /api/tenants/<id>/runs
 	// is the only caller — the RBAC middleware above it
 	// has already verified the caller belongs to the
 	// tenant, so the filter is a hard boundary, not a
@@ -758,13 +758,13 @@ type ListRunsFilter struct {
 	TenantID string
 	Cursor   string
 	Limit    int
-	// BOOP-373: the PR detail page's runs table. Zero means
-	// "no PR constraint"; set, the filter rides the BOOP-372
+	// BOOP-122: the PR detail page's runs table. Zero means
+	// "no PR constraint"; set, the filter rides the BOOP-121
 	// idx_runs_pr index.
 	PRNumber int
-	// BOOP-274a: the "mine" + "triggered_by" filters the
+	// BOOP-31: the "mine" + "triggered_by" filters the
 	// tenant runs list adds. Both are evaluated as joins
-	// against prs (the BOOP-272 projection of
+	// against prs (the BOOP-29 projection of
 	// every PR the tenant has seen). AuthorUserID matches
 	// the PR's author_user_id — the "I authored this PR"
 	// view. TriggeredByUserID matches prs's
@@ -825,7 +825,7 @@ func (s *Store) ListRunsWithTelemetry(ctx context.Context, f ListRunsFilter) (Li
 	if len(runsPage.Runs) == 0 {
 		return ListRunsWithTelemetryPage{NextCursor: runsPage.NextCursor}, nil
 	}
-	// BOOP-290: the condBuilder numbers the IN-list's $N
+	// BOOP-47: the condBuilder numbers the IN-list's $N
 	// markers positionally.
 	cb := newCondBuilder()
 	ph := cb.placeholders(len(runsPage.Runs))
@@ -940,7 +940,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 		limit = 200
 	}
 
-	// BOOP-290: Postgres numbers placeholders positionally;
+	// BOOP-47: Postgres numbers placeholders positionally;
 	// the condBuilder renumbers the optional filters' `?`
 	// markers into $N as they are appended.
 	cb := newCondBuilder()
@@ -962,12 +962,12 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	if f.TenantID != "" {
 		cb.add("tenant_id = ?", f.TenantID)
 	}
-	// BOOP-373: the PR detail page's runs table rides the
-	// BOOP-372 idx_runs_pr index — per-PR, newest-first.
+	// BOOP-122: the PR detail page's runs table rides the
+	// BOOP-121 idx_runs_pr index — per-PR, newest-first.
 	if f.PRNumber != 0 {
 		cb.add("pr_number = ?", f.PRNumber)
 	}
-	// BOOP-274a: the "mine" + "triggered_by" filters the
+	// BOOP-31: the "mine" + "triggered_by" filters the
 	// tenant runs list exposes. The "mine" filter joins
 	// against prs.author_user_id (the PR author),
 	// and the "triggered_by" filter joins against
@@ -981,7 +981,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListRunsFilter) (ListRunsResult,
 	// predates the prs table) drops out of the
 	// "mine" + "triggered_by" pages; the unfiltered page
 	// still returns it. The default behaviour for an
-	// unmapped run is preserved — the BOOP-274c "Review
+	// unmapped run is preserved — the BOOP-31 "Review
 	// now" POST is the recovery path (it creates the
 	// prs row as a side effect).
 	if f.AuthorUserID != 0 || f.TriggeredByUserID != 0 {
@@ -1216,7 +1216,7 @@ func nullFloat64Ptr(p *float64) any {
 }
 
 // CountTenantRunsInFlight returns the pending + running run
-// count for one tenant. The BOOP-286 offboard refusal is the
+// count for one tenant. The BOOP-43 offboard refusal is the
 // caller: a tenant with in-flight runs cannot have its repo
 // PVCs deleted under a live review.
 func (s *Store) CountTenantRunsInFlight(ctx context.Context, tenantID string) (int64, error) {

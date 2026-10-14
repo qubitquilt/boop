@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-287: the platform-settings surface.
+// BOOP-44: the platform-settings surface.
 //
 //	GET    /api/admin/settings/flags                          (all flag rows)
 //	PUT    /api/admin/settings/flags/{tenantId}/{flagKey}     (upsert, audited)
@@ -59,7 +59,7 @@ type AdminFlagsResponse struct {
 	Flags []store.FeatureFlag `json:"flags"`
 }
 
-// AdminFlagsList serves GET /api/admin/settings/flags (BOOP-287e).
+// AdminFlagsList serves GET /api/admin/settings/flags (BOOP-44).
 func (h *Handler) AdminFlagsList(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -83,7 +83,7 @@ type AdminFlagUpsertRequest struct {
 }
 
 // AdminFlagUpsert serves PUT /api/admin/settings/flags/{tenantId}/{flagKey}
-// (BOOP-287 D1). Upsert + `flag.update` audit row. The next
+// (BOOP-44 D1). Upsert + `flag.update` audit row. The next
 // Job the tenant submits resolves the new state — no
 // receiver restart.
 func (h *Handler) AdminFlagUpsert(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +151,7 @@ type AdminAdminsResponse struct {
 	Admins []store.PlatformAdmin `json:"admins"`
 }
 
-// AdminAdminsList serves GET /api/admin/settings/admins (BOOP-287e).
+// AdminAdminsList serves GET /api/admin/settings/admins (BOOP-44).
 func (h *Handler) AdminAdminsList(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -168,10 +168,10 @@ func (h *Handler) AdminAdminsList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, AdminAdminsResponse{Admins: admins})
 }
 
-// AdminAdminGrantRequest is the POST body. BOOP-337: nothing
+// AdminAdminGrantRequest is the POST body. BOOP-87: nothing
 // reads this table for login any more — admission is GitHub org
 // ownership — so a row here is a managed list entry, not a
-// grant. oidc_sub stays the primary key name (BOOP-287e
+// grant. oidc_sub stays the primary key name (BOOP-44
 // created it) and still accepts a GitHub user id.
 type AdminAdminGrantRequest struct {
 	OIDCSub     string `json:"oidc_sub,omitempty"`
@@ -180,8 +180,8 @@ type AdminAdminGrantRequest struct {
 }
 
 // AdminAdminGrant serves POST /api/admin/settings/admins
-// (BOOP-287 D2). Audited `admin.grant` (target_type
-// platform). BOOP-251d's env list stays the tenant-session
+// (BOOP-44 D2). Audited `admin.grant` (target_type
+// platform). BOOP-25's env list stays the tenant-session
 // claim stamp (bootstrap override, docs/secrets.md).
 func (h *Handler) AdminAdminGrant(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
@@ -201,7 +201,7 @@ func (h *Handler) AdminAdminGrant(w http.ResponseWriter, r *http.Request) {
 	if sub == "" {
 		// No subject given: keep the row keyed on the email so
 		// it stays distinct and addressable. Nothing adopts
-		// this key any more (BOOP-337 removed the login
+		// this key any more (BOOP-87 removed the login
 		// lookup), so it is a label, not a pending match.
 		sub = "email:" + req.Email
 	}
@@ -232,7 +232,7 @@ func (h *Handler) AdminAdminGrant(w http.ResponseWriter, r *http.Request) {
 }
 
 // AdminAdminRevoke serves DELETE /api/admin/settings/admins/{sub}
-// (BOOP-287 D2). Audited `admin.revoke`. The revoked admin's
+// (BOOP-44 D2). Audited `admin.revoke`. The revoked admin's
 // existing boop_admin_session cookie still verifies until
 // expiry (24h) or the next receiver restart; the runbook
 // documents the rotation cutoff.
@@ -271,7 +271,7 @@ func (h *Handler) AdminAdminRevoke(w http.ResponseWriter, r *http.Request) {
 // --- model mix (D3) -----------------------------------------
 
 // AdminModelMixResponse is the body of GET
-// /api/admin/metrics/models (BOOP-287 D3). Shape mirrors the
+// /api/admin/metrics/models (BOOP-44 D3). Shape mirrors the
 // reports' by-model bucket so the DonutChart consumers share
 // one shape.
 type AdminModelMixResponse struct {
@@ -282,7 +282,7 @@ type AdminModelMixResponse struct {
 }
 
 // AdminModelMix serves GET /api/admin/metrics/models?from&to
-// (BOOP-287 D3). Default window 30d (the reports' cap —
+// (BOOP-44 D3). Default window 30d (the reports' cap —
 // model-mix over long windows is a heavier aggregate).
 func (h *Handler) AdminModelMix(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
@@ -350,8 +350,8 @@ type SecretRotationEntry struct {
 	// (env / kms) so an operator can trust the row's meaning.
 	Source string `json:"source"`
 	// Deprecated marks a secret kept only for a migration
-	// window (BOOP-288 D2): RUNNER_TOKEN gates the rerun
-	// endpoint until the /webhook/legacy cutover (BOOP-241e)
+	// window (BOOP-45 D2): RUNNER_TOKEN gates the rerun
+	// endpoint until the /webhook/legacy cutover (BOOP-23)
 	// deletes it, so rotation dashboards can flag it as
 	// "stop rotating, retire instead".
 	Deprecated bool `json:"deprecated,omitempty"`
@@ -364,7 +364,7 @@ type AdminSecretRotationResponse struct {
 }
 
 // AdminSecretRotation serves GET
-// /api/admin/settings/secret-rotation (BOOP-287 D8).
+// /api/admin/settings/secret-rotation (BOOP-44 D8).
 // Read-only; reports what the receiver knows from its env +
 // KMS metadata. No secret bytes — fingerprints only.
 func (h *Handler) AdminSecretRotation(w http.ResponseWriter, r *http.Request) {
@@ -375,7 +375,7 @@ func (h *Handler) AdminSecretRotation(w http.ResponseWriter, r *http.Request) {
 		"WEBHOOK_SECRET":                os.Getenv("WEBHOOK_SECRET"),
 		"RUNNER_TOKEN":                  os.Getenv("RUNNER_TOKEN"),
 	}
-	// BOOP-288 D2: RUNNER_TOKEN stays listed while the
+	// BOOP-45 D2: RUNNER_TOKEN stays listed while the
 	// rerun endpoint still reads it (289e's deprecation
 	// window), but it is flagged deprecated so operators
 	// retire it instead of rotating it. The deleted

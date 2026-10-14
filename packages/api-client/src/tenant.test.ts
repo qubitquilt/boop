@@ -1,5 +1,5 @@
 /**
- * BOOP-280d / 281 / 283 / 284: the tenant-UI fetcher's
+ * BOOP-37 / 281 / 283 / 284: the tenant-UI fetcher's
  * unit tests. Same fake-fetch discipline as client.test.ts
  * — the new TenantApiClient routes hit the right paths with
  * the right methods + bodies, and errors surface through

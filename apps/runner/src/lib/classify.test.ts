@@ -20,7 +20,7 @@ import {
   configureResolvedSkills,
 } from "./experts/registry.ts";
 
-// BOOP-342: the classifier no longer calls a chat model, so the
+// BOOP-91: the classifier no longer calls a chat model, so the
 // fixtures inject `deps.decide` (the typed-answer seam) rather
 // than a `callOpenRouter` reply to be parsed.
 function makeCtx(over: Record<string, unknown> = {}) {
@@ -441,7 +441,7 @@ test("defaultClassify falls back to unknown/low when the recovery fetch itself f
   assert.equal(result.confidence, "low");
 });
 
-test("BOO-344: the merge-base recovery fetch carries the clone's git credential config", async () => {
+test("BOOP-344: the merge-base recovery fetch carries the clone's git credential config", async () => {
   // The stacked-PR case: the base ref is another branch, not in
   // the shallow clone, so `git diff` fails with the ambiguous
   // argument and the recovery fetch runs. That fetch must use the
@@ -500,7 +500,7 @@ test("every default ranking resolves to registry skills, capped at 3", () => {
 });
 
 test("parseClassifyReply extracts type + ranked skills from a JSON reply", () => {
-  // BOOP-342 replaced the JSON-reply path with typed choice
+  // BOOP-91 replaced the JSON-reply path with typed choice
   // answers. The shape this test pinned — a ranked list of
   // registry names — now arrives as a probability map, and
   // ranking is a pure sort.
@@ -671,7 +671,7 @@ test("the skills criteria are exactly the registry catalog", async () => {
   assert.deepEqual(Object.keys(criteria ?? {}).sort(), [...SKILL_NAMES].sort());
 });
 
-test("BOO-343: the skills criteria is the resolved tier menu, not the full catalog", async () => {
+test("BOOP-343: the skills criteria is the resolved tier menu, not the full catalog", async () => {
   // A pick outside the tenant's tier set used to be silently
   // filtered by the dispatch gate, which is how a confident
   // classification still ended in an empty panel. The menu is

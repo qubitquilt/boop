@@ -633,7 +633,7 @@ function readEnvNumber(v: string | undefined): number | null {
   return n;
 }
 
-// applyInlineModelsDoc merges the BOOP-273d per-tenant models
+// applyInlineModelsDoc merges the BOOP-30 per-tenant models
 // document into the file + env settings. The receiver's PATCH
 // validator (apps/receiver/internal/tenantconfig/fields.go)
 // accepts an array of `{stage, ...}` entries — one per stage —

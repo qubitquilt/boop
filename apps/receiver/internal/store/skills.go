@@ -1,6 +1,6 @@
 package store
 
-// Skills + tier quotas (BOOP-292): the review-skill catalog
+// Skills + tier quotas (BOOP-49): the review-skill catalog
 // lives in the DB (seeded from the generated index — see
 // apps/receiver/skills), tier_skill_quotas carries the
 // per-tier dispatch ceiling, and ResolveSkills produces the
@@ -204,7 +204,7 @@ func (s *Store) UpdateTierSkillQuota(ctx context.Context, tier TenantPlan, maxPe
 }
 
 // SeedSkills inserts the embedded fixture skills
-// (BOOP-292 D3). Idempotent: existing rows are never
+// (BOOP-49 D3). Idempotent: existing rows are never
 // overwritten — skill editing is the admin API's job, and a
 // re-seed must not clobber a patched prompt.
 func (s *Store) SeedSkills(ctx context.Context, fixtures []SkillSeedEntry) error {
@@ -270,7 +270,7 @@ type SkillSeedEntry struct {
 }
 
 // ResolvedSkills is the eligible skill menu the Job env carries
-// (BOOP-292 D4/D5). Skills is the full eligible set, NOT capped to
+// (BOOP-49 D4/D5). Skills is the full eligible set, NOT capped to
 // Quota — the runner's selectSkills caps the dispatched panel.
 type ResolvedSkills struct {
 	TenantID string `json:"tenant_id"`
@@ -290,7 +290,7 @@ type ResolvedSkills struct {
 // there) — it does NOT cap the menu. The classifier ranks the
 // full eligible set, so a confident pick is never silently
 // dropped by the dispatch filter and the per-type fallback has
-// coverage (BOO-343 follow-up).
+// coverage (BOOP-343 follow-up).
 func (s *Store) ResolveSkills(ctx context.Context, tenantID string) (ResolvedSkills, error) {
 	tenant, err := s.GetTenant(ctx, tenantID)
 	if err != nil {

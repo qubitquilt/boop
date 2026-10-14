@@ -1,4 +1,4 @@
-// BOOP-415: presigned-download helpers.
+// BOOP-164: presigned-download helpers.
 //
 // The receiver's GET presign carries a 5-minute TTL
 // (RustFSGetTTLSeconds, artifacts.go). A URL minted away from the

@@ -51,7 +51,7 @@ on:
     - cron: '0 2 * * *'
   workflow_dispatch:
 
-# BOOP-397: census completeness — the schedules never stack up on
+# BOOP-146: census completeness — the schedules never stack up on
 # a ref; cancel-in-progress also covers an overlapping manual
 # dispatch of the same workflow.
 concurrency:

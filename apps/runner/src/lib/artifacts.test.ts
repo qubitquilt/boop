@@ -1,7 +1,7 @@
 /**
- * BOOP-222: artifact module tests. The tests run without
+ * BOOP-19: artifact module tests. The tests run without
  * a network round-trip — a local FetchLike mock mimics
- * the BOOP-221 receiver.
+ * the BOOP-18 receiver.
  */
 
 import { test } from "node:test";
@@ -134,7 +134,7 @@ test("uploadArtifact skips when circuit-breaker open", async () => {
   assert.equal(calls.length, 0, "skipped while breaker is open");
 });
 
-// --- BOOP-222b-e: the per-Job runtime wiring -----------------------------
+// --- BOOP-19-e: the per-Job runtime wiring -----------------------------
 
 function mockRuntimeFetch() {
   const calls: { url: string; method: string; body?: string }[] = [];
@@ -271,7 +271,7 @@ test("runtime recordToolInvocation truncates oversized streams at 64 KB", async 
 });
 
 
-test("runtime recordSummary uploads summary.json with the payload inline on the index POST (BOOP-375)", async () => {
+test("runtime recordSummary uploads summary.json with the payload inline on the index POST (BOOP-124)", async () => {
   const { calls, deps } = mockRuntimeFetch();
   const rt: ArtifactsRuntime = createArtifactsRuntime(RT_CTX, deps);
   rt.recordSummary({ head_sha: "abc", verdict: "high", lenses: { run: [], failed: [], skipped: [] } });

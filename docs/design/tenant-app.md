@@ -1,8 +1,8 @@
 # Tenant app
 
 > `app.booppr.com` — `apps/web-tenant`. Where a tenant's members live:
-> runs, findings, reports, billing, and settings. Implements BOOP-280
-> through BOOP-285. Every screen consumes the
+> runs, findings, reports, billing, and settings. Implements BOOP-37
+> through BOOP-42. Every screen consumes the
 > [styleguide](./styleguide.md); only page-specific layout and flow
 > live here.
 >
@@ -84,7 +84,7 @@ disabled-menu teasing).
 
 Single centered card, 400px: the square brand mark,
 "Sign in to BoopPr", one `Continue with GitHub` button. `?return=`
-round-trips through OAuth (BOOP-280e). A signed-in user hitting
+round-trips through OAuth (BOOP-37). A signed-in user hitting
 `/login` redirects to their last tenant's home.
 
 `/login` sits outside `TenantShell` — no sidebar, no topbar. The
@@ -125,7 +125,7 @@ table's columns, plus:
 
 ## `/t/<slug>/runs/<id>` — run detail
 
-The deepest screen. Header + six tabs (BOOP-281).
+The deepest screen. Header + six tabs (BOOP-38).
 
 **Header bar:** repo#PR + title (link to GitHub), branch, author,
 `<RunStatusBadge>`, review number (`re-review #2`), model, cost in
@@ -153,7 +153,7 @@ rate-limited reply explains the daily cap when hit).
 Tracked PRs across the tenant's repos: status badge (`open`,
 `merged`, `closed`), repo#number, title, author, last Boop review
 (status + age), and a **`Review now`** button per open row
-(BOOP-285b). Clicking → inline spinner on the button → toast "Boop is
+(BOOP-42). Clicking → inline spinner on the button → toast "Boop is
 on the case 🐾" → the row's last-review cell updates to `running`.
 
 - Dedup reply ("Already sniffed `a1b2c3d`") renders as a neutral
@@ -171,7 +171,7 @@ styleguide semantic palette only — no chart-rainbow.
 
 - **Plan card:** tier name, price, priority, daily cap, storage; for
   the tenant admin a `Manage payment` link (Stripe portal stub →
-  "available soon" modal until BOOP-260).
+  "available soon" modal until BOOP-26).
 - **Usage MTD:** progress bar of reviews this month vs the planned
   volume; today's count vs the daily cap as a second, thinner bar.
   Bar turns `followup` at 80%, never red — the cap is a ceiling, not

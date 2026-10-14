@@ -1,4 +1,4 @@
-// Session-aware client surface (BOOP-289j).
+// Session-aware client surface (BOOP-46).
 //
 // client_session.go holds the methods the CLI's tenant
 // commands call and the auth flow that bootstraps them.
@@ -6,7 +6,7 @@
 // <jwt>` — the same gate the web UIs use — and NOT with the
 // legacy runner token, and NOT with an X-Tenant-Id header:
 // the spec carries the tenant in every path (the correction
-// BOOP-280 made for the web client applies here verbatim).
+// BOOP-37 made for the web client applies here verbatim).
 
 package client
 
@@ -34,7 +34,7 @@ func (ErrNoSession) Error() string {
 // WithSession returns a copy of the client that sends the
 // session JWT as the boop_session cookie. refresh, when
 // non-nil, is the auto-refresh callback fired once on a 401
-// before the request is retried (BOOP-289j).
+// before the request is retried (BOOP-46).
 func (c *Client) WithSession(jwt string, refresh func(ctx context.Context) (string, error)) *Client {
 	cc := *c
 	cc.sessionJWT = jwt
@@ -114,10 +114,10 @@ func (c *Client) authenticatedDo(ctx context.Context, method, path string, body 
 }
 
 // SessionCookieName matches the receiver's boop_session
-// cookie (BOOP-250d).
+// cookie (BOOP-24).
 const SessionCookieName = "boop_session"
 
-// --- auth flow (BOOP-289d) ---
+// --- auth flow (BOOP-46) ---
 
 // CLIExchange trades the loopback exchange code for a
 // session. Unauthenticated by design (the code is the
@@ -157,7 +157,7 @@ func (c *Client) RefreshSession(ctx context.Context, slug, jwt string) (*api.CLI
 	return &out, nil
 }
 
-// --- /api/me (BOOP-274h) ---
+// --- /api/me (BOOP-31) ---
 
 // MeTenants lists the user's live memberships. The CLI's
 // `boop tenant list` renders this directly.
@@ -169,7 +169,7 @@ func (c *Client) MeTenants(ctx context.Context) (*api.MeTenantsResponse, error) 
 	return &out, nil
 }
 
-// --- tenant-scoped surface (BOOP-289g) ---
+// --- tenant-scoped surface (BOOP-46) ---
 
 // TenantRunOpts mirrors the spec's query params on
 // GET /api/tenants/{id}/runs. Empty strings are omitted.
@@ -299,14 +299,14 @@ func (c *Client) PostFeedback(ctx context.Context, tenantID, runID string, req a
 }
 
 // tenantConfigPatchPath builds the config-field PATCH URL
-// the admin-only mirror command uses (BOOP-289h's refusal
+// the admin-only mirror command uses (BOOP-46's refusal
 // path keeps the receiver's RBAC authoritative).
 func tenantConfigPatchPath(tenantID, field string) string {
 	return "/api/tenants/" + url.PathEscape(tenantID) + "/config/" + url.PathEscape(field)
 }
 
 // PostLogout revokes the session jti via POST /auth/logout
-// (BOOP-250c) with the session attached as the cookie. The
+// (BOOP-24) with the session attached as the cookie. The
 // route is unauthenticated by design; an already-dead
 // session answers 400 and callers treat any error as
 // non-fatal (the local clear is the user-visible guarantee).
@@ -326,7 +326,7 @@ func (c *Client) PostLogout(ctx context.Context, jwt string) error {
 }
 
 // PatchTenantConfigField merge-patches one tenant config
-// field (BOOP-273; tenant admin). doc is the raw JSON
+// field (BOOP-30; tenant admin). doc is the raw JSON
 // document for the field — the CLI passes through whatever
 // the operator supplied (`boop tenant config set <field>
 // <json-value>`), and the receiver's 422 {field, message}

@@ -1517,7 +1517,7 @@ test("selectSkills takes fewer than three when the ranked list is short", () => 
   assert.deepEqual(selectSkills([]), []);
 });
 
-// --- BOOP-292: the resolved skill set (BOOP_SKILLS_JSON) ----
+// --- BOOP-49: the resolved skill set (BOOP_SKILLS_JSON) ----
 
 test("configureResolvedSkills: the tier ceiling caps the dispatch panel", () => {
   const raw = JSON.stringify({
@@ -1586,7 +1586,7 @@ test("configureResolvedSkills: BOOP_SKILL_QUOTA is the fallback when the doc omi
   configureResolvedSkills(null);
 });
 
-// --- BOO-343: the resolved menu is the dispatch fallback ------
+// --- BOOP-343: the resolved menu is the dispatch fallback ------
 
 test("resolvedMenu: the bound order is preserved, the full catalog when unbound", () => {
   configureResolvedSkills(null);
@@ -1601,7 +1601,7 @@ test("resolvedMenu: the bound order is preserved, the full catalog when unbound"
   configureResolvedSkills(null);
 });
 
-test("pickExperts: a resolved menu disjoint from the per-type pool still dispatches (BOO-343)", () => {
+test("pickExperts: a resolved menu disjoint from the per-type pool still dispatches (BOOP-343)", () => {
   // The live incident: a power_solo tenant's resolved menu was
   // the alphabetically-first five skills, and every per-type
   // pool referenced other names. The pre-fix fallback filtered
@@ -1643,7 +1643,7 @@ test("pickExperts: a resolved menu disjoint from the per-type pool still dispatc
   configureResolvedSkills(null);
 });
 
-test("pickExperts: a resolved name absent from the runner catalog is dropped (BOO-343)", () => {
+test("pickExperts: a resolved name absent from the runner catalog is dropped (BOOP-343)", () => {
   // A stale receiver row (a skill renamed on disk but still seeded)
   // must not reach the panel — defaultExpert would throw on it and
   // the classifier would see a bare-name criterion.
@@ -1658,7 +1658,7 @@ test("pickExperts: a resolved name absent from the runner catalog is dropped (BO
   configureResolvedSkills(null);
 });
 
-test("pickExperts: a short ranked list is backfilled from the menu to the ceiling (BOO-343)", () => {
+test("pickExperts: a short ranked list is backfilled from the menu to the ceiling (BOOP-343)", () => {
   // A partially-filtered ranked list (stale classification) must not
   // leave the panel below the ceiling.
   const menu = ["api-surface", "assertion-intent", "clarity-patterns", "composition-tests"];

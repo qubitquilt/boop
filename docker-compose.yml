@@ -1,4 +1,4 @@
-# BOOP-290d: local development database. `make dev-db` brings
+# BOOP-47: local development database. `make dev-db` brings
 # this up; the receiver connects with
 # BOOP_DATABASE_URL=postgres://boop:boop@localhost:5432/boop?sslmode=disable
 #

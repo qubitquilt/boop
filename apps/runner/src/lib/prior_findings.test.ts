@@ -201,7 +201,7 @@ test("classifyPriorFindings: seeded findings classify (not-verifiable without a 
   assert.equal(classified.findings[0].expert, "cross-module-coupling");
 });
 
-// --- BOOP-317: anchor-window fix credit -----------------------------------
+// --- BOOP-67: anchor-window fix credit -----------------------------------
 
 // makeGitDeps fakes the two `git show` reads the window
 // comparison makes plus the diff check, keyed by the refs the
@@ -229,7 +229,7 @@ function makeGitDeps(files: Record<string, { prev?: string; head: string }>, ove
   } as unknown as Parameters<typeof classifyPriorFindings>[2];
 }
 
-test("classifyOne: an in-place fix inside the ±5 window classifies fixed (BOOP-317)", async () => {
+test("classifyOne: an in-place fix inside the ±5 window classifies fixed (BOOP-67)", async () => {
   // The b96692f shape: the anchor line survives, the fix landed
   // beside it, and the old diff-window check read the unchanged
   // line as "still open". The window comparison is what credits
@@ -251,7 +251,7 @@ test("classifyOne: an in-place fix inside the ±5 window classifies fixed (BOOP-
   assert.equal(classified.summary.stillOpen, 0);
 });
 
-test("classifyOne: an identical ±5 window stays still-open (BOOP-317)", async () => {
+test("classifyOne: an identical ±5 window stays still-open (BOOP-67)", async () => {
   // The code shape at the anchor is genuinely untouched — the
   // window comparison must not manufacture a fix credit out of
   // an identical window.
@@ -268,7 +268,7 @@ test("classifyOne: an identical ±5 window stays still-open (BOOP-317)", async (
   assert.equal(classified.summary.fixed, 0);
 });
 
-test("classifyOne: no previousHeadSha skips the window step (BOOP-317)", async () => {
+test("classifyOne: no previousHeadSha skips the window step (BOOP-67)", async () => {
   // First review after this lands, or a caller that never had a
   // previous SHA: the window check is skipped and the old
   // behavior stands (diff untouched → still-open).
@@ -284,7 +284,7 @@ test("classifyOne: no previousHeadSha skips the window step (BOOP-317)", async (
   assert.equal(classified.findings[0].status, "still-open");
 });
 
-test("classifyOne: a file absent at the prior sha falls through (BOOP-317)", async () => {
+test("classifyOne: a file absent at the prior sha falls through (BOOP-67)", async () => {
   // git show <prev>:<path> failing (the finding's file did not
   // exist at the previous head — a renamed or new file) must not
   // classify anything; the step skips and the mechanical
@@ -301,7 +301,7 @@ test("classifyOne: a file absent at the prior sha falls through (BOOP-317)", asy
   assert.match(classified.findings[0].rationale, /unchanged in the new diff/);
 });
 
-test("classifyOne: a differing window near EOF still classifies fixed (BOOP-317)", async () => {
+test("classifyOne: a differing window near EOF still classifies fixed (BOOP-67)", async () => {
   // The anchor sits near the file's end, so both windows clamp —
   // the comparison must stay deterministic at the boundary and
   // credit the change.

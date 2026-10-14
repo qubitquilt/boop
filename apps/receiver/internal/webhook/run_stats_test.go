@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-385: the stats POST's wire behavior — job-token gate,
+// BOOP-134: the stats POST's wire behavior — job-token gate,
 // 404 for an unknown run (no 202: run rows pre-exist), 400 on
 // negatives and unknown fields, idempotent double POST — and
 // the admin detail surfacing the stored row.

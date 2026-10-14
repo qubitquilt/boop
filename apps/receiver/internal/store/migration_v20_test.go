@@ -1,8 +1,8 @@
 package store
 
-// BOOP-289: the v20 migration adds tenants.allowed_cli_client_ids
+// BOOP-46: the v20 migration adds tenants.allowed_cli_client_ids
 // and backfills the well-known CLI client id for existing rows.
-// BOOP-290 port: the rewind path deletes the column and the
+// BOOP-47 port: the rewind path deletes the column and the
 // schema_migrations row, then re-runs the migration inside the
 // same schema.
 

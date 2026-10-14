@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SQLite → Postgres history bridge for the boop receiver (BOOP-290e cutover).
+"""SQLite → Postgres history bridge for the boop receiver (BOOP-47 cutover).
 
 Source: the boop-receiver-data PVC's SQLite (pre-290e image), exported
 as CSV with headers (sqlite3 -csv -header per table — see the aux pod

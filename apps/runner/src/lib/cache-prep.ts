@@ -1,13 +1,13 @@
-// Writable per-language toolchain caches (BOOP-407).
+// Writable per-language toolchain caches (BOOP-156).
 //
-// BOOP-203 put go / python / jdk / rust on the review pod's PATH for
+// BOOP-9 put go / python / jdk / rust on the review pod's PATH for
 // run_command, but pinned every per-language cache home inside the
 // toolchain tree — /opt/toolchains/*/cache — which sits on the
 // container's read-only rootfs at runtime (ReadOnlyRootFilesystem,
 // containerSecurityContext in the receiver's jobbuilder). The first
 // `go test` died initializing its build cache; `cargo test` died on
 // the crate cache; pip and npm defaulted under $HOME/.cache, also
-// read-only. BOOP-203's acceptance ran --version smoke checks, which
+// read-only. BOOP-9's acceptance ran --version smoke checks, which
 // write nothing, so the gap was never exercised.
 //
 // The Dockerfile now points the five cache homes at the tenant PVC's

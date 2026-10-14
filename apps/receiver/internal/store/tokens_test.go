@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// BOOP-211: MintDashboardToken returns a 64-char hex
+// BOOP-11: MintDashboardToken returns a 64-char hex
 // string (32 raw bytes → 64 hex chars). Two mints produce
 // distinct values, and the raw token is never persisted
 // to the store — only its SHA-256 digest is on disk.
@@ -45,7 +45,7 @@ func TestMintDashboardToken_DistinctAndCorrectShape(t *testing.T) {
 	}
 }
 
-// BOOP-211: empty tenant_id and empty label are rejected.
+// BOOP-11: empty tenant_id and empty label are rejected.
 // The "mint" button on the dashboard sends both; a missing
 // field is a 400, not a SQL error.
 func TestMintDashboardToken_RejectsEmpty(t *testing.T) {
@@ -60,7 +60,7 @@ func TestMintDashboardToken_RejectsEmpty(t *testing.T) {
 	}
 }
 
-// BOOP-211: ValidateDashboardToken accepts a fresh mint,
+// BOOP-11: ValidateDashboardToken accepts a fresh mint,
 // rejects a wrong token, and stamps last_used_at on the
 // matching row. The store never returns the raw token on
 // read paths.
@@ -102,7 +102,7 @@ func TestValidateDashboardToken_AcceptsAndRejects(t *testing.T) {
 	}
 }
 
-// BOOP-211: ValidateDashboardToken returns false
+// BOOP-11: ValidateDashboardToken returns false
 // (without an error) for malformed input — the dashboard
 // auth middleware should treat a bogus Authorization
 // header as 401, not 500.
@@ -131,7 +131,7 @@ func TestValidateDashboardToken_MalformedInput(t *testing.T) {
 	}
 }
 
-// BOOP-211: RevokeDashboardToken removes the matching
+// BOOP-11: RevokeDashboardToken removes the matching
 // row and a subsequent Validate returns false. A
 // double-revoke is a no-op (the dashboard's revoke button
 // can race itself).
@@ -171,7 +171,7 @@ func TestRevokeDashboardToken(t *testing.T) {
 	}
 }
 
-// BOOP-211: ListDashboardTokens returns every row for the
+// BOOP-11: ListDashboardTokens returns every row for the
 // tenant, newest first. The raw token value is never
 // present in the returned struct (no field for it), so a
 // caller cannot accidentally surface it.
@@ -205,7 +205,7 @@ func TestListDashboardTokens_OrderedNewestFirst(t *testing.T) {
 	}
 }
 
-// BOOP-211: tenant isolation. A token minted for one
+// BOOP-11: tenant isolation. A token minted for one
 // tenant does not validate against another tenant, even
 // with the same raw value (the digest is per-row).
 func TestValidateDashboardToken_TenantIsolation(t *testing.T) {
@@ -227,7 +227,7 @@ func TestValidateDashboardToken_TenantIsolation(t *testing.T) {
 	}
 }
 
-// BOOP-211: removing a tenant cascades to delete every
+// BOOP-11: removing a tenant cascades to delete every
 // dashboard token for that tenant. The store must not
 // hold tokens for a deleted tenant — a leak of the
 // database should not leak usable credentials.

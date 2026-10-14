@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-284: the tenant-scoped repo management surface
+// BOOP-41: the tenant-scoped repo management surface
 // (admin role; main.go composes
 // RequireSession(RequireTenantRole(RoleAdmin))):
 //
@@ -10,12 +10,12 @@ package webhook
 //   - DELETE /api/tenants/{id}/repos/{owner}/{name}      → remove from the allowlist
 //
 // The POST paths deliberately do not fork the onboarding
-// core: h.OnboardTenantRepo (BOOP-214's controller) is
+// core: h.OnboardTenantRepo (BOOP-14's controller) is
 // idempotent and owns the PVC/Lease/init-Job dance.
 // DELETE is a row removal + audit row; the PVC/Lease
-// cleanup stays with the offboard/cleanup path (BOOP-286
+// cleanup stays with the offboard/cleanup path (BOOP-43
 // D2) — the API path never does an inline destructive k8s
-// delete (BOOP-284 D1).
+// delete (BOOP-41 D1).
 
 import (
 	"context"
@@ -28,13 +28,13 @@ import (
 )
 
 // repoStaleAfter is the "stale" derivation threshold
-// (BOOP-284 D1): a `ready` repo whose last successful sync
+// (BOOP-41 D1): a `ready` repo whose last successful sync
 // is older than this renders stale in the UI. Documented
 // here because the store keeps the raw state machine only.
 const repoStaleAfter = 7 * 24 * time.Hour
 
 // TenantRepo is the member-facing projection of one
-// tenant_repos row (BOOP-284 D1). `stale` is derived, not
+// tenant_repos row (BOOP-41 D1). `stale` is derived, not
 // stored: a ready row older than repoStaleAfter shows
 // stale so the resync button has a reason.
 type TenantRepoEntry struct {
@@ -104,7 +104,7 @@ func (h *Handler) TenantReposGet(w http.ResponseWriter, r *http.Request) {
 
 // TenantRepoAdd handles POST /api/tenants/{id}/repos —
 // the same onboarding core the platform-admin endpoint
-// uses, tenant-scoped (BOOP-284 D1). Audited as
+// uses, tenant-scoped (BOOP-41 D1). Audited as
 // `repo.add`.
 func (h *Handler) TenantRepoAdd(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {

@@ -1,14 +1,14 @@
 // Package artifacts wraps RustFS (S3-compatible) for the
 // receiver's artifact upload + presign endpoints.
 //
-// BOOP-220: durable artifact store. RustFS is a single
+// BOOP-17: durable artifact store. RustFS is a single
 // tenant-scoped S3-compatible endpoint; the receiver
 // mints presigned PUT / GET URLs that the runner uses to
 // upload per-call artifacts (prompts, responses, diff,
 // tool invocations, telemetry) without holding long-
 // lived credentials in the runner pod.
 //
-// BOOP-221: the package exposes the client + presigners
+// BOOP-18: the package exposes the client + presigners
 // only. HTTP handlers and store helpers live in the
 // webhook + store packages so the import graph keeps
 // the receiver's existing structure (the dashboard
@@ -99,7 +99,7 @@ type Client struct {
 
 // NewFromConfig returns a configured Client. The
 // credentials and endpoint live on the struct so a
-// future rotation (BOOP-301 signing story) can replace
+// future rotation (BOOP-51 signing story) can replace
 // the fields without touching callers.
 //
 // `endpoint` is normalised: trailing slashes are
@@ -221,7 +221,7 @@ func (c *Client) Configured() bool {
 // Bucket returns the configured bucket name. Defaults
 // to "boop-artifacts" when unset; main.go never calls
 // this with an empty value, but a defensive default
-// matches the BOOP-220 default-retention helper.
+// matches the BOOP-17 default-retention helper.
 func (c *Client) Bucket() string {
 	if c.cfg.Bucket == "" {
 		return "boop-artifacts"
@@ -230,7 +230,7 @@ func (c *Client) Bucket() string {
 }
 
 // Endpoint returns the configured RustFS endpoint URL.
-// Used by the BOOP-221 presign helpers to expose the
+// Used by the BOOP-18 presign helpers to expose the
 // host portion (returned *after* NewFromConfig's
 // normalisations, so callers do not have to re-parse).
 func (c *Client) Endpoint() string {
@@ -240,7 +240,7 @@ func (c *Client) Endpoint() string {
 // UseSSL returns whether the client is configured to
 // speak HTTPS to RustFS. The Traefik ingress terminates
 // TLS in production, so today the value is always
-// false; the field exists so a future BOOP-301-style
+// false; the field exists so a future BOOP-51-style
 // signing path can flip it without rewriting callers.
 func (c *Client) UseSSL() bool {
 	return c.cfg.UseSSL

@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-274e: the tenant reports endpoints.
+// BOOP-31: the tenant reports endpoints.
 //
 // One endpoint per dimension:
 //

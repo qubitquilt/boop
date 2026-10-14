@@ -1,9 +1,9 @@
 package persona
 
-// The admin persona preview (BOOP-291h): compose a fake
+// The admin persona preview (BOOP-48): compose a fake
 // review under the proposed persona + addendum and ask the
 // configured model for one finding. The response is what the
-// web-admin preview pane (BOOP-287f's other half) renders.
+// web-admin preview pane (BOOP-44's other half) renders.
 // The call spends the platform OpenRouter key; the endpoint
 // rate-limits at 10/hour/admin.
 

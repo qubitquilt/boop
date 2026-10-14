@@ -14,7 +14,7 @@
 // in apps/receiver/internal/store/tenants.go read and write
 // the encrypted-blob columns as opaque []byte, and the
 // caller (the webhook handler) owns the KMS round trip.
-// A future migration to per-tenant KMS keys (BOOP-302) only
+// A future migration to per-tenant KMS keys (BOOP-52) only
 // has to swap the provider, not the store API.
 package kms
 

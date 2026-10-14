@@ -24,7 +24,7 @@
 #                default). Body size cap protects against
 #                oversize requests.
 # 3. (removed) — the old /dashboard/* route went away with
-#                the Go dashboard (BOOP-288). The operator
+#                the Go dashboard (BOOP-45). The operator
 #                surfaces are the Next.js web UIs, which
 #                talk to /api/* with session cookies.
 #
@@ -59,7 +59,7 @@ spec:
     # verify; the receiver's own limiter (20 req/s) is the
     # inner guard if the Traefik limit is bypassed.
     #
-    # Dedicated webhook surface (BOOP-240): the route controller
+    # Dedicated webhook surface (BOOP-22): the route controller
     # stamps per-tenant CRs (PathPrefix /webhook/<slug>) against
     # BOOP_WEBHOOK_HOST; this static route fronts the whole
     # /webhook tree on the same host.

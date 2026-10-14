@@ -116,7 +116,7 @@ repo-wide ritual.
 - Preserve behavior established by callers and tests unless the request
   replaces it. Keep the diff scoped to the complete requested behavior.
 - Match the surrounding idiom. Boop's Go receiver uses interfaces for
-  injectable collaborators (`githubOAuthAPI`, which since BOOP-337
+  injectable collaborators (`githubOAuthAPI`, which since BOOP-87
   serves the admin flow as well as the tenant flow), an
   `http.HandlerFunc` middleware chain (`RequireSession` outermost), and
   sentinel errors (`store.ErrUnknownTenant`). Follow them.
@@ -163,7 +163,7 @@ per-Job HMAC the runner echoes back.
   `tenant_memberships`, admin checks `platform_admins` or org ownership.
 - A route under `/api/admin/*` gets `RequireSession(RequirePlatformAdmin(...))`.
   The bare-route exception is tracked in
-  [BOOP-325](../tickets/BOOP-325-receiver-admin-route-auth-model.md).
+  [BOOP-75](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/nd0ex1hclw3ic05v3nnzrnrq).
 
 ## Generated files
 

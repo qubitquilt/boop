@@ -50,7 +50,7 @@ func (s *Store) RecordReaction(ctx context.Context, r Reaction) (int64, error) {
 	if r.ReceivedAt.IsZero() {
 		r.ReceivedAt = time.Now().UTC()
 	}
-	// BOOP-290: RETURNING id replaces res.LastInsertId. A
+	// BOOP-47: RETURNING id replaces res.LastInsertId. A
 	// conflict (same comment+reactor+type) inserts nothing
 	// and returns no row — the existing id is not re-read;
 	// the caller treats 0 as "already counted".

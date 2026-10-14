@@ -1,5 +1,5 @@
 /**
- * BOOP-280d: the tenant-UI fetcher surface.
+ * BOOP-37: the tenant-UI fetcher surface.
  *
  * The runtime stays BoopApiClient (client.ts) — same-origin
  * relative URLs, cookie-forwarding auth, BoopApiError. This
@@ -55,7 +55,7 @@ export type TrackedPRReviewStatus = components["schemas"]["TrackedPRReviewStatus
 
 /**
  * tenantLoginURL builds the receiver OAuth entry point for
- * one tenant slug (BOOP-280a). The login page's GitHub
+ * one tenant slug (BOOP-37). The login page's GitHub
  * button links here; the receiver's callback issues the
  * boop_session cookie and redirects to /t/<slug>/home.
  */
@@ -77,7 +77,7 @@ export class TenantApiClient extends BoopApiClient {
     )) as TenantRun;
   }
 
-  /** GET /api/tenants/{id}/prs/{owner}/{repo}/{number} — the one-fetch PR detail (BOOP-373). */
+  /** GET /api/tenants/{id}/prs/{owner}/{repo}/{number} — the one-fetch PR detail (BOOP-122). */
   async getTenantPRDetail(id: string, owner: string, repo: string, number: number): Promise<TenantPRDetailResponse> {
     return (await this.dispatchJSON(
       "GET",
@@ -101,7 +101,7 @@ export class TenantApiClient extends BoopApiClient {
     )) as TenantRunTelemetry;
   }
 
-  /** POST .../runs/{runID}/feedback — record review feedback (BOOP-274b). */
+  /** POST .../runs/{runID}/feedback — record review feedback (BOOP-31). */
   async recordTenantFeedback(
     id: string,
     runId: string,
@@ -122,7 +122,7 @@ export class TenantApiClient extends BoopApiClient {
     )) as ArtifactDownload;
   }
 
-  /** GET .../runs/{runID}/artifacts/{artifactID}/download — the id-keyed presign (BOOP-378): resolves exactly the row named. */
+  /** GET .../runs/{runID}/artifacts/{artifactID}/download — the id-keyed presign (BOOP-127): resolves exactly the row named. */
   async presignArtifactDownloadByID(id: string, runId: string, artifactId: number): Promise<ArtifactDownload> {
     return (await this.dispatchJSON(
       "GET",
@@ -144,7 +144,7 @@ export class TenantApiClient extends BoopApiClient {
     return (await this.dispatchJSON("GET", "/api/skills")) as SkillsResponse;
   }
 
-  /** GET /api/tenants/{id}/skills — the BOOP-292 resolved skill list (tier-filtered + ceiling). */
+  /** GET /api/tenants/{id}/skills — the BOOP-49 resolved skill list (tier-filtered + ceiling). */
   async tenantSkills(id: string): Promise<TenantSkillsResponse> {
     return (await this.dispatchJSON("GET", `/api/tenants/${encodeURIComponent(id)}/skills`)) as TenantSkillsResponse;
   }

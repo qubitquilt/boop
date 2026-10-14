@@ -3,7 +3,7 @@ import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { adminApi } from "../../../lib/admin-api";
 import { SecretRotationTable } from "./secret-rotation-table";
 
-// BOOP-287e (D8): the secret-rotation status page.
+// BOOP-44 (D8): the secret-rotation status page.
 // Read-only; the receiver reports what it knows from its
 // env + KMS metadata — fingerprints only, never secret
 // bytes. last_rotated is null where the source cannot know;

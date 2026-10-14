@@ -1,6 +1,6 @@
-// BOOP-352: the online evidence builder.
+// BOOP-101: the online evidence builder.
 //
-// The sibling of BOOP-346's bundle reader. Both produce the same
+// The sibling of BOOP-95's bundle reader. Both produce the same
 // RetroEvidence, which is what lets analyzeRun stay a pure function and
 // lets the offline harness and the in-cluster Job share one code path.
 //
@@ -183,7 +183,7 @@ type IndexEntry = { name: string; kind: string; stage?: string; bytes?: number }
  *
  * `missingStages` is computed rather than inferred: a stage the run recorded
  * with no `prompt` entry in the index failed its upload. That distinction is
- * exactly what BOOP-346's autopsy pass is for, so the packet has to carry it
+ * exactly what BOOP-95's autopsy pass is for, so the packet has to carry it
  * rather than leave the analyzer to notice a short list.
  */
 async function fetchArtifacts(

@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-286: the admin tenant-detail surface.
+// BOOP-43: the admin tenant-detail surface.
 //
 //	GET    /api/admin/tenants/<id>/repos     (repo list)
 //	GET    /api/admin/tenants/<id>/members   (member list)
@@ -12,12 +12,12 @@ package webhook
 // RequirePlatformAdmin instead of RequireTenantRole (the
 // admin session has no tenant membership, so the member gate
 // cannot admit it). Same handler code, different gate — the
-// thin-mirror rule that keeps BOOP-290's Postgres move on
+// thin-mirror rule that keeps BOOP-47's Postgres move on
 // one code path.
 //
 // Offboard semantics: the endpoint deletes the tenant's
 // IngressRoute CR + repo PVCs/Leases (the RBAC role has
-// carried the delete verbs since BOOP-214/240 for exactly
+// carried the delete verbs since BOOP-14/BOOP-22 for exactly
 // this), pauses the tenant, stamps offboarded_at/by, and
 // audits `tenant.offboard`. The tenant row is NOT deleted —
 // the history (runs, audit) survives for the operator, and
@@ -42,7 +42,7 @@ import (
 )
 
 // AdminTenantRepos handles GET /api/admin/tenants/<id>/repos.
-// Same shape the tenant settings surface (BOOP-284) will
+// Same shape the tenant settings surface (BOOP-41) will
 // read; the admin view is read-only here.
 func (h *Handler) AdminTenantRepos(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
@@ -281,7 +281,7 @@ func (h *Handler) refuseInFlight(w http.ResponseWriter, ctx context.Context, id 
 
 // deleteTenantIngressRoute removes the tenant's
 // boop-webhook-<slug> CR through the dynamic client (the
-// same GVR the BOOP-240 controller reconciles). Returns the
+// same GVR the BOOP-22 controller reconciles). Returns the
 // deleted CR name ("" when there was nothing to delete).
 // The injected h.dyn (tests) wins; otherwise a client is
 // built per call — offboard is a rare operator action, so

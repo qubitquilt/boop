@@ -1,4 +1,4 @@
-// Tenant + session commands (BOOP-289f/g/h): `boop tenant`,
+// Tenant + session commands (BOOP-46/g/h): `boop tenant`,
 // the session-aware client helpers, the tenant-scoped
 // `boop prs` and `boop feedback`, and the role gate.
 
@@ -51,7 +51,7 @@ func (c *cli) loadSessionContext() (*sessionCtx, error) {
 
 // clientFor builds the session-aware client with the
 // auto-refresh callback wired to the session store
-// (BOOP-289j): on a 401 the client re-issues via
+// (BOOP-46): on a 401 the client re-issues via
 // POST /auth/tenant/<slug>/refresh once, then replays.
 func (sc *sessionCtx) clientFor() (*client.Client, error) {
 	cli := client.New(sc.cfg.APIURL)
@@ -96,7 +96,7 @@ func (sc *sessionCtx) role() string {
 
 // requireAdminRole is the 289h pre-check: refuse admin-only
 // commands from a member session with the ticket's message
-// instead of a confusing 403. Server RBAC (BOOP-251) stays
+// instead of a confusing 403. Server RBAC (BOOP-25) stays
 // the source of truth — this is purely UX.
 func (sc *sessionCtx) requireAdminRole() error {
 	if sc.role() == "admin" {

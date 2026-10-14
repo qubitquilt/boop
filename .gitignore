@@ -68,7 +68,7 @@ apps/cli/vendor/
 apps/cli/*.exe
 apps/cli/*.test
 
-# BOOP-290d: local Postgres data directory + scratch DB files
+# BOOP-47: local Postgres data directory + scratch DB files
 .docker-data/
 *.db
 *.db-journal

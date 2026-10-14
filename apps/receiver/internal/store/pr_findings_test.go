@@ -1,6 +1,6 @@
 package store
 
-// BOOP-371: the pr_findings + pr_summaries store tests. The
+// BOOP-120: the pr_findings + pr_summaries store tests. The
 // exit criteria: a create → list → resolve round trip against
 // real Postgres, a pr_findings row surviving PruneRuns
 // deleting the run that created it, an idempotent backfill,
@@ -413,7 +413,7 @@ func TestRepairMissingPRs(t *testing.T) {
 	}
 
 	// The second pass is a no-op, and a run with no tenant
-	// (NULL, the pre-BOOP-231 shape) is skipped — there is no
+	// (NULL, the pre-BOOP-21 shape) is skipped — there is no
 	// prs row to create without a tenant row to FK. (A run
 	// pointing at a deleted tenant cannot exist:
 	// runs.tenant_id carries an FK with ON DELETE CASCADE, so

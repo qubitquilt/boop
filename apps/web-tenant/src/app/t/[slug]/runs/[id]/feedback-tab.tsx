@@ -14,8 +14,8 @@ import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-281e / D5: the feedback tab. Lists existing rows and
- * hosts the BOOP-278 FeedbackForm; onSubmit maps to
+ * BOOP-38 / D5: the feedback tab. Lists existing rows and
+ * hosts the BOOP-35 FeedbackForm; onSubmit maps to
  * recordTenantFeedback, then prepends the created row.
  */
 

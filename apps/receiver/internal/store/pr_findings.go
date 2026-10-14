@@ -1,6 +1,6 @@
 package store
 
-// BOOP-371: the PR-scoped finding + summary store. One row per
+// BOOP-120: the PR-scoped finding + summary store. One row per
 // (PR, fingerprint) in pr_findings; one row per run that
 // produced a structured summary in pr_summaries. Both tables
 // are deliberately NOT cascaded from `runs` — `findings` is
@@ -39,7 +39,7 @@ var ErrUnknownPRSummary = errors.New("store: unknown pr_summary")
 // `resolved` means a later run classified the same fingerprint
 // as fixed; `not-verifiable` means the finding can no longer
 // be checked (file deleted, line gone). State is owned by
-// BOOP-374's classifier and MarkPRFindingResolved — the upsert
+// BOOP-123's classifier and MarkPRFindingResolved — the upsert
 // never writes it.
 type PRFindingState string
 
@@ -66,7 +66,7 @@ func validPRFindingState(s PRFindingState) bool {
 //
 // GitHubThreadNodeID / PostedCommentID / ResolveAttempts /
 // GitHubResolvedAt are the GraphQL thread-resolution
-// bookkeeping consumed by BOOP-376.
+// bookkeeping consumed by BOOP-125.
 type PRFinding struct {
 	TenantID    string         `json:"tenant_id"`
 	Owner       string         `json:"owner"`
@@ -113,7 +113,7 @@ const prFindingSelect = `
 // PRFindingFingerprint is the v1 candidate match key: a sha256
 // over (lens, path, line, headline), truncated to 32 hex
 // chars. It is deliberately NOT the final algorithm —
-// BOOP-374 owns the fingerprint decision and may widen it
+// BOOP-123 owns the fingerprint decision and may widen it
 // (a fingerprint miss leaves a finding open rather than
 // closing the wrong one). What v1 buys is stability: the same
 // finding re-reported by a later run with unchanged
@@ -346,7 +346,7 @@ func (s *Store) MarkPRFindingResolved(ctx context.Context, tenantID, owner, repo
 
 // SetPRFindingThreadNode records the GitHub side of a finding:
 // the review-thread node id the finding was posted as and the
-// inline comment id, so BOOP-376's resolver can find and
+// inline comment id, so BOOP-125's resolver can find and
 // resolve the thread without re-listing the PR's comments. An
 // empty nodeID clears the column. A missing row is
 // ErrUnknownPRFinding.
@@ -371,7 +371,7 @@ func (s *Store) SetPRFindingThreadNode(ctx context.Context, tenantID, owner, rep
 }
 
 // MarkPRFindingGitHubResolved stamps github_resolved_at the first
-// time the thread actually resolved on GitHub (BOOP-376). The
+// time the thread actually resolved on GitHub (BOOP-125). The
 // stamp is idempotent — a retry that finds the thread already
 // resolved re-stamps nothing — and it deliberately does not touch
 // resolve_attempts, which the state transition already bumped.
@@ -399,7 +399,7 @@ func (s *Store) MarkPRFindingGitHubResolved(ctx context.Context, tenantID, owner
 // PRSummary is one row of pr_summaries: the structured summary
 // a run produced, kept after the run itself is pruned. The
 // JSONB columns carry the artifact's parsed shape (what
-// BOOP-375 defines) as marshaled JSON; s3_key points at the
+// BOOP-124 defines) as marshaled JSON; s3_key points at the
 // full artifact in object storage.
 type PRSummary struct {
 	RunID          string `json:"run_id"`
@@ -537,7 +537,7 @@ func scanPRSummary(row rowScanner) (PRSummary, error) {
 }
 
 // LatestPRSummaryForRun returns the newest pr_summaries row for
-// the given run's PR, excluding the run itself (BOOP-375: the
+// the given run's PR, excluding the run itself (BOOP-124: the
 // narrate stage's prior context — the current run's own summary
 // does not exist yet at read time, but a resumed run's might).
 // ErrUnknownPRSummary when the PR has none.
@@ -590,7 +590,7 @@ func (s *Store) LatestPRSummaryForRun(ctx context.Context, runID string) (PRSumm
 }
 
 // OpenPRFindingsForRun returns the open pr_findings rows for the
-// given run's PR (BOOP-374: the classification input is the open
+// given run's PR (BOOP-123: the classification input is the open
 // set, so it shrinks as findings resolve instead of re-walking
 // the whole history every run). The second return says whether
 // the PR has pr_findings rows at all: false means the PR was
@@ -630,7 +630,7 @@ func (s *Store) OpenPRFindingsForRun(ctx context.Context, runID string) ([]PRFin
 }
 
 // BackfillPRFindings seeds pr_findings from the per-run
-// findings table (BOOP-371's operational backfill; the
+// findings table (BOOP-120's operational backfill; the
 // cmd/receiver BOOP_BACKFILL_PR_FINDINGS=1 subcommand calls
 // this). Every finding on a PR that has a prs row lands as
 // state = 'open' under the v1 fingerprint; findings whose PR

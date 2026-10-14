@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Start the per-tenant GitHub OAuth flow (BOOP-250a). Redirects to GitHub; the callback is the static GET /auth/callback below (BOOP-336). The BOOP-289 CLI appends cli=1 + client_id + state + port to route the flow through the loopback hand-off. */
+        /** Start the per-tenant GitHub OAuth flow (BOOP-24). Redirects to GitHub; the callback is the static GET /auth/callback below (BOOP-86). The BOOP-46 CLI appends cli=1 + client_id + state + port to route the flow through the loopback hand-off. */
         get: operations["startTenantLogin"];
         put?: never;
         post?: never;
@@ -30,7 +30,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Trade the one-time loopback exchange code for a session JWT (BOOP-289d). The code is minted by the OAuth callback in cli mode; single-use, 2 minute TTL, bound to the slug + the CLI's CSRF state. */
+        /** Trade the one-time loopback exchange code for a session JWT (BOOP-46). The code is minted by the OAuth callback in cli mode; single-use, 2 minute TTL, bound to the slug + the CLI's CSRF state. */
         post: operations["cliCallback"];
         delete?: never;
         options?: never;
@@ -47,7 +47,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Session-cookie gated refresh (BOOP-289j); answers the fresh JWT in the body for the CLI. The path slug must match the session's tenant claim. A token inside the refresh-on-use window is re-signed; otherwise the current token is returned as-is. */
+        /** Session-cookie gated refresh (BOOP-46); answers the fresh JWT in the body for the CLI. The path slug must match the session's tenant claim. A token inside the refresh-on-use window is re-signed; otherwise the current token is returned as-is. */
         post: operations["refreshTenantSession"];
         delete?: never;
         options?: never;
@@ -64,7 +64,7 @@ export interface paths {
         };
         /**
          * OAuth callback; verifies the tenant_memberships row and issues the boop_session cookie.
-         *     One static path serves every tenant (BOOP-336): the slug travels in the
+         *     One static path serves every tenant (BOOP-86): the slug travels in the
          *     host-only boop_oauth_tenant cookie the login step seeded, so the GitHub App
          *     needs one registered callback URL rather than one per tenant.
          */
@@ -86,7 +86,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke the session jti (BOOP-250c). The logout route is unauthenticated by design: a replayed/dead cookie still clears the browser's session. */
+        /** Revoke the session jti (BOOP-24). The logout route is unauthenticated by design: a replayed/dead cookie still clears the browser's session. */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -101,7 +101,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Start the platform-admin GitHub OAuth flow (BOOP-337). Redirects to github.com/login/oauth/authorize with the BoopPr App's client_id and the admin-origin redirect_uri; the callback is GET below. */
+        /** Start the platform-admin GitHub OAuth flow (BOOP-87). Redirects to github.com/login/oauth/authorize with the BoopPr App's client_id and the admin-origin redirect_uri; the callback is GET below. */
         get: operations["startAdminLogin"];
         put?: never;
         post?: never;
@@ -142,10 +142,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The verified session claims (BOOP-251c). /api/me stays
+         * The verified session claims (BOOP-25). /api/me stays
          *     the claims echo — the mint-time tenants[] snapshot is
          *     part of it; /api/me/tenants is the live lookup the
-         *     switcher uses (BOOP-328).
+         *     switcher uses (BOOP-78).
          */
         get: operations["getMe"];
         put?: never;
@@ -164,7 +164,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Live memberships for the caller (BOOP-328). Resolved
+         * Live memberships for the caller (BOOP-78). Resolved
          *     through the store behind a 60s cache; NOT the JWT's
          *     mint-time tenants[] claim. A user with no memberships
          *     gets a 200 with an empty array (the TenantSwitcher's
@@ -186,7 +186,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tenant summary (BOOP-251b row 1; member role). */
+        /** Tenant summary (BOOP-25 row 1; member role). */
         get: operations["getTenantSummary"];
         put?: never;
         post?: never;
@@ -203,7 +203,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The full tenant_config row (BOOP-273; tenant admin). */
+        /** The full tenant_config row (BOOP-30; tenant admin). */
         get: operations["getTenantConfig"];
         put?: never;
         post?: never;
@@ -227,7 +227,7 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Merge-patch one tenant config field (BOOP-273; tenant
+         * Merge-patch one tenant config field (BOOP-30; tenant
          *     admin). The body is the raw JSON document for the
          *     field. Validation failure is 422 {field, message};
          *     the write is audited as `config.<field>.update`.
@@ -245,7 +245,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Probe a model id against OpenRouter (BOOP-282; tenant
+         * Probe a model id against OpenRouter (BOOP-39; tenant
          *     admin). The receiver holds the platform key; the
          *     browser never does. Unknown model is 400 with the
          *     provider error text; 200 returns the model metadata.
@@ -265,7 +265,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The platform review-skill catalog (BOOP-282). Session
+         * The platform review-skill catalog (BOOP-39). Session
          *     gated, no tenant scope — the settings skill screen
          *     renders toggles from it.
          */
@@ -285,7 +285,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tenant's run page (BOOP-251b row 2; member; BOOP-274a filters). */
+        /** The tenant's run page (BOOP-25 row 2; member; BOOP-31 filters). */
         get: operations["listTenantRuns"];
         put?: never;
         post?: never;
@@ -302,7 +302,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One run with its telemetry (BOOP-281a; member). 404 when the run is outside the tenant. */
+        /** One run with its telemetry (BOOP-38; member). 404 when the run is outside the tenant. */
         get: operations["getTenantRun"];
         put?: never;
         post?: never;
@@ -319,7 +319,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The run's findings rows (BOOP-281b; member). */
+        /** The run's findings rows (BOOP-38; member). */
         get: operations["listTenantRunFindings"];
         put?: never;
         post?: never;
@@ -336,7 +336,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The run's token/cost telemetry + per-skill lens rows (BOOP-281c; member). */
+        /** The run's token/cost telemetry + per-skill lens rows (BOOP-38; member). */
         get: operations["getTenantRunTelemetry"];
         put?: never;
         post?: never;
@@ -353,7 +353,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tracked PRs feed (BOOP-274c; member). */
+        /** The tracked PRs feed (BOOP-31; member). */
         get: operations["listTenantPRs"];
         put?: never;
         post?: never;
@@ -371,7 +371,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The whole PR view in one fetch (BOOP-373; member): header
+         * The whole PR view in one fetch (BOOP-122; member): header
          *     facts, the PR's runs, findings + telemetry rollups, and
          *     the open findings. The live GitHub fetch is best-effort —
          *     github_fresh is false when the facts came from cache.
@@ -395,7 +395,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * On-demand review trigger (BOOP-274c; member). Rate
+         * On-demand review trigger (BOOP-31; member). Rate
          *     limited at 10 reviews/hour/tenant; the 10/hr token is
          *     consumed only when about to submit. Duplicate head SHA
          *     is 409.
@@ -414,7 +414,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The run's artifact index (BOOP-274d; member). */
+        /** The run's artifact index (BOOP-31; member). */
         get: operations["listTenantRunArtifacts"];
         put?: never;
         post?: never;
@@ -432,8 +432,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Mint a presigned GET URL (5-min TTL; BOOP-274d/378).
-         * @description One resolver with two behaviors, matching the receiver's single route. A numeric {ref} is an ARTIFACT ID — the download resolves exactly the row named, so two artifacts of the same kind return different bytes; an id that names no artifact in this run (or another run's) is 404. Any other value is a KIND — the original BOOP-274d lookup, which resolves the FIRST artifact matching the kind (kept for the summary tab; prefer the id form, the runner emits many artifacts per kind); a kind with no artifact on the run is 404. A ref that is neither a positive integer nor a whitelisted kind — including 0 and negative numbers — is 400 with the reason in a plain-text body.
+         * Mint a presigned GET URL (5-min TTL; BOOP-31/127).
+         * @description One resolver with two behaviors, matching the receiver's single route. A numeric {ref} is an ARTIFACT ID — the download resolves exactly the row named, so two artifacts of the same kind return different bytes; an id that names no artifact in this run (or another run's) is 404. Any other value is a KIND — the original BOOP-31 lookup, which resolves the FIRST artifact matching the kind (kept for the summary tab; prefer the id form, the runner emits many artifacts per kind); a kind with no artifact on the run is 404. A ref that is neither a positive integer nor a whitelisted kind — including 0 and negative numbers — is 400 with the reason in a plain-text body.
          */
         get: operations["presignTenantArtifactDownload"];
         put?: never;
@@ -451,10 +451,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The feedback the run has received (BOOP-274b; member). */
+        /** The feedback the run has received (BOOP-31; member). */
         get: operations["listTenantRunFeedback"];
         put?: never;
-        /** Record review feedback (BOOP-274b; member). Audit row: feedback.create. */
+        /** Record review feedback (BOOP-31; member). Audit row: feedback.create. */
         post: operations["recordTenantFeedback"];
         delete?: never;
         options?: never;
@@ -470,7 +470,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The tenant's stored secrets (BOOP-283; tenant admin).
+         * The tenant's stored secrets (BOOP-40; tenant admin).
          *     Fingerprints + stamps only — the encrypted bytes never
          *     leave the store.
          */
@@ -492,7 +492,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Encrypt + store one tenant secret (BOOP-283; tenant
+         * Encrypt + store one tenant secret (BOOP-40; tenant
          *     admin). Audited as `secret.update`. Returns the new
          *     fingerprint.
          */
@@ -511,12 +511,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tenant's onboarded repos + onboarding state (BOOP-284; tenant admin). */
+        /** The tenant's onboarded repos + onboarding state (BOOP-41; tenant admin). */
         get: operations["listTenantRepos"];
         put?: never;
         /**
          * Provision one repo's resources (PVC, Lease, init Job;
-         *     BOOP-284; tenant admin). Same path the admin endpoint
+         *     BOOP-41; tenant admin). Same path the admin endpoint
          *     uses, tenant-scoped. 202 with the assigned K8s names.
          */
         post: operations["onboardTenantScopedRepo"];
@@ -535,7 +535,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Re-run the repo's onboarding/sync step (BOOP-284; tenant admin). */
+        /** Re-run the repo's onboarding/sync step (BOOP-41; tenant admin). */
         post: operations["resyncTenantRepo"];
         delete?: never;
         options?: never;
@@ -555,7 +555,7 @@ export interface paths {
         post?: never;
         /**
          * Remove the repo from the tenant's allowlist and
-         *     schedule cleanup (BOOP-284; tenant admin). Audited as
+         *     schedule cleanup (BOOP-41; tenant admin). Audited as
          *     `repo.remove`.
          */
         delete: operations["removeTenantRepo"];
@@ -571,11 +571,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tenant's members (BOOP-284; tenant admin). */
+        /** The tenant's members (BOOP-41; tenant admin). */
         get: operations["listTenantMembers"];
         put?: never;
         /**
-         * Invite a member by GitHub login (BOOP-284; tenant
+         * Invite a member by GitHub login (BOOP-41; tenant
          *     admin). Resolves the login through the GitHub API,
          *     upserts the membership as `member`, and audits
          *     `member.invite`.
@@ -598,14 +598,14 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Remove a member (BOOP-284; tenant admin). Audited as
+         * Remove a member (BOOP-41; tenant admin). Audited as
          *     `member.remove`. 409 when the removal would leave the
          *     tenant with no admin (fail closed).
          */
         delete: operations["removeTenantMember"];
         options?: never;
         head?: never;
-        /** Change a member's role (BOOP-284; tenant admin). Audited as `member.role_update`. */
+        /** Change a member's role (BOOP-41; tenant admin). Audited as `member.role_update`. */
         patch: operations["updateTenantMemberRole"];
         trace?: never;
     };
@@ -616,7 +616,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The persona picker's data (BOOP-291) — personas whose tier_min the tenant's plan covers. */
+        /** The persona picker's data (BOOP-48) — personas whose tier_min the tenant's plan covers. */
         get: operations["listTenantPersonas"];
         put?: never;
         post?: never;
@@ -634,7 +634,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Per-dimension time series (BOOP-274e; member).
+         * Per-dimension time series (BOOP-31; member).
          *     dimension: by-model | by-skill | by-user | by-repo.
          *     Default window: 30 days, day-bucketed. Bad bucket /
          *     date is a 400.
@@ -655,7 +655,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tenant-scoped audit page (BOOP-274f; member). Ordered occurred_at desc. */
+        /** The tenant-scoped audit page (BOOP-31; member). Ordered occurred_at desc. */
         get: operations["listTenantAudit"];
         put?: never;
         post?: never;
@@ -672,7 +672,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The six-number tenant KPI block (BOOP-274g; member). */
+        /** The six-number tenant KPI block (BOOP-31; member). */
         get: operations["getTenantKPIs"];
         put?: never;
         post?: never;
@@ -690,7 +690,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The platform KPI block (BOOP-275a). Wrapped in
+         * The platform KPI block (BOOP-32). Wrapped in
          *     RequireSession(RequirePlatformAdmin(...)); every
          *     non-admin is 403.
          */
@@ -711,7 +711,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The bucketed platform time series (BOOP-275b):
+         * The bucketed platform time series (BOOP-32):
          *     {ts, runs, cost, errors, byok_pct} per bucket.
          *     Bucket: hour | day | week (default day).
          */
@@ -732,7 +732,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The per-tenant leaderboard (BOOP-275c). Sort:
+         * The per-tenant leaderboard (BOOP-32). Sort:
          *     runs | cost | errors (default runs, descending).
          */
         get: operations["getPlatformByTenant"];
@@ -752,7 +752,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The platform-wide audit read (BOOP-275d). Cursor-
+         * The platform-wide audit read (BOOP-32). Cursor-
          *     paginated, ordered created_at (occurred_at) desc.
          *     target_type is the action namespace (config, feedback,
          *     rerun, install, tenant, platform); unknown values 400.
@@ -774,7 +774,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The per-tenant billing overview (BOOP-275e). The
+         * The per-tenant billing overview (BOOP-32). The
          *     Stripe fields are stubbed (empty customer /
          *     subscription, status "stubbed"); the real integration
          *     lands in a follow-up.
@@ -796,7 +796,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The filtered tenant list (BOOP-275g). q matches
+         * The filtered tenant list (BOOP-32). q matches
          *     display-name or id substrings; created_at-ascending
          *     keyset cursor pagination.
          */
@@ -816,7 +816,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Admin view of one tenant's config — same shape as the tenant-side endpoint (BOOP-275f). */
+        /** Admin view of one tenant's config — same shape as the tenant-side endpoint (BOOP-32). */
         get: operations["getAdminTenantConfig"];
         put?: never;
         post?: never;
@@ -840,8 +840,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * The platform-side config override (BOOP-275f; used by
-         *     BOOP-286b's config tab). Body is
+         * The platform-side config override (BOOP-32; used by
+         *     BOOP-43's config tab). Body is
          *     {doc, override_reason} where doc is the same field
          *     document shape the tenant PATCH accepts. Audited as
          *     `admin.config.<field>.override` distinct from
@@ -860,7 +860,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Pause the tenant (BOOP-275g). Audited as tenant.pause. */
+        /** Pause the tenant (BOOP-32). Audited as tenant.pause. */
         post: operations["pauseTenant"];
         delete?: never;
         options?: never;
@@ -877,7 +877,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resume the tenant (BOOP-275g). Audited as tenant.resume. */
+        /** Resume the tenant (BOOP-32). Audited as tenant.resume. */
         post: operations["resumeTenant"];
         delete?: never;
         options?: never;
@@ -892,12 +892,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tenant's repo rows (owner, name, onboarding state, PVC/Lease names). Read-only admin mirror (BOOP-286). */
+        /** The tenant's repo rows (owner, name, onboarding state, PVC/Lease names). Read-only admin mirror (BOOP-43). */
         get: operations["listAdminTenantRepos"];
         put?: never;
         /**
          * Provision the tenant's repo resources (PVC, Lease,
-         *     init Job — BOOP-214e re-used by 275g; BOOP-325 moved
+         *     init Job — BOOP-14 re-used by 275g; BOOP-75 moved
          *     the gate onto the standard session + platform_admin
          *     model). 202 with the assigned K8s names.
          */
@@ -915,12 +915,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Admin view of one tenant — the same shape as GET /api/tenants/{id} (BOOP-286a overview tab). */
+        /** Admin view of one tenant — the same shape as GET /api/tenants/{id} (BOOP-43 overview tab). */
         get: operations["getAdminTenantSummary"];
         put?: never;
         post?: never;
         /**
-         * Offboard the tenant (BOOP-286d): deletes the tenant's
+         * Offboard the tenant (BOOP-43): deletes the tenant's
          *     IngressRoute CR + repo PVCs/Leases, pauses the tenant,
          *     stamps offboarded_at/offboarded_by, and audits
          *     `tenant.offboard`. Refused with 409 while runs are
@@ -1098,7 +1098,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every feature-flag row (BOOP-287e). The settings page renders + toggles these; submitJob resolves the tenant's enabled rows into the runner's BOOP_FEATURE_FLAGS_JSON at submit time. */
+        /** Every feature-flag row (BOOP-44). The settings page renders + toggles these; submitJob resolves the tenant's enabled rows into the runner's BOOP_FEATURE_FLAGS_JSON at submit time. */
         get: operations["listAdminFlags"];
         put?: never;
         post?: never;
@@ -1116,7 +1116,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Upsert one feature flag (BOOP-287 D1). Audited as `flag.update`. The next Job the tenant submits resolves the new state — no receiver restart. */
+        /** Upsert one feature flag (BOOP-44 D1). Audited as `flag.update`. The next Job the tenant submits resolves the new state — no receiver restart. */
         put: operations["upsertAdminFlag"];
         post?: never;
         delete?: never;
@@ -1133,14 +1133,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The platform_admins list (BOOP-287 D2; the BOOP-251d env list stays
-         *     the tenant-claim bootstrap). BOOP-337: this is not an admission
+         * The platform_admins list (BOOP-44 D2; the BOOP-25 env list stays
+         *     the tenant-claim bootstrap). BOOP-87: this is not an admission
          *     source — sign-in admits owners of the qubitquilt GitHub org, so no
          *     row here grants or revokes console access.
          */
         get: operations["listAdminAdmins"];
         put?: never;
-        /** Add a platform_admins list entry (BOOP-287 D2). A known oidc_sub wins; otherwise the row is keyed on the email. BOOP-337: this does NOT grant console access — admission is GitHub org ownership. Audited as `admin.grant`. */
+        /** Add a platform_admins list entry (BOOP-44 D2). A known oidc_sub wins; otherwise the row is keyed on the email. BOOP-87: this does NOT grant console access — admission is GitHub org ownership. Audited as `admin.grant`. */
         post: operations["grantPlatformAdmin"];
         delete?: never;
         options?: never;
@@ -1158,7 +1158,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove a platform_admins list entry by oidc_sub (BOOP-287 D2). BOOP-337: this does NOT revoke console access — remove org ownership on GitHub for that. Audited as `admin.revoke`. */
+        /** Remove a platform_admins list entry by oidc_sub (BOOP-44 D2). BOOP-87: this does NOT revoke console access — remove org ownership on GitHub for that. Audited as `admin.revoke`. */
         delete: operations["revokePlatformAdmin"];
         options?: never;
         head?: never;
@@ -1172,7 +1172,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** All platform personas (BOOP-291h; platform-admin). */
+        /** All platform personas (BOOP-48; platform-admin). */
         get: operations["listPersonas"];
         put?: never;
         post?: never;
@@ -1189,14 +1189,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One persona (BOOP-291h; platform-admin). */
+        /** One persona (BOOP-48; platform-admin). */
         get: operations["getPersona"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Update a persona's body/description/tier_min (BOOP-291h). Audited as persona.<id>.update with the old/new diff. */
+        /** Update a persona's body/description/tier_min (BOOP-48). Audited as persona.<id>.update with the old/new diff. */
         patch: operations["patchPersona"];
         trace?: never;
     };
@@ -1209,7 +1209,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Compose a fake review under the proposed persona + addendum and return one model-produced finding (BOOP-291h; the BOOP-287f preview pane's data). Rate-limited 10/hour/admin — the call spends the platform LLM key. */
+        /** Compose a fake review under the proposed persona + addendum and return one model-produced finding (BOOP-48; the BOOP-44 preview pane's data). Rate-limited 10/hour/admin — the call spends the platform LLM key. */
         post: operations["previewPersona"];
         delete?: never;
         options?: never;
@@ -1224,7 +1224,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The skill catalog (BOOP-292g; platform-admin). Filters: tier_min, enabled. */
+        /** The skill catalog (BOOP-49; platform-admin). Filters: tier_min, enabled. */
         get: operations["listAdminSkills"];
         put?: never;
         post?: never;
@@ -1241,14 +1241,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One skill (BOOP-292g). */
+        /** One skill (BOOP-49). */
         get: operations["getSkill"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Update a skill's prompt/model/tier/ceiling/enabled (BOOP-292g). Audited as skill.<name>.update. */
+        /** Update a skill's prompt/model/tier/ceiling/enabled (BOOP-49). Audited as skill.<name>.update. */
         patch: operations["patchSkill"];
         trace?: never;
     };
@@ -1265,7 +1265,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** The tier's skills-per-review ceiling (BOOP-292b/D2). Review caps stay with the BOOP-210/231 gates — this endpoint owns only the dispatch ceiling. Audited as tier.<tier>.update. */
+        /** The tier's skills-per-review ceiling (BOOP-49/D2). Review caps stay with the BOOP-10/BOOP-21 gates — this endpoint owns only the dispatch ceiling. Audited as tier.<tier>.update. */
         patch: operations["patchTier"];
         trace?: never;
     };
@@ -1276,7 +1276,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The PR-type → default-skill-pool map (BOOP-292d; platform-admin). The classifier's fallback dispatch pools, admin-overridable. */
+        /** The PR-type → default-skill-pool map (BOOP-49; platform-admin). The classifier's fallback dispatch pools, admin-overridable. */
         get: operations["listAdminPRTypeExperts"];
         put?: never;
         post?: never;
@@ -1299,7 +1299,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Replace one PR type's default skill pool (BOOP-292d; platform-admin). Every named skill must exist in the catalog. Audited as pr_type_experts.<pr_type>.update. */
+        /** Replace one PR type's default skill pool (BOOP-49; platform-admin). Every named skill must exist in the catalog. Audited as pr_type_experts.<pr_type>.update. */
         patch: operations["patchPRTypeExpert"];
         trace?: never;
     };
@@ -1310,7 +1310,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The settings page's resolved skill list (BOOP-292 D8) — the tenant's dispatch set + ceiling + the eligible count. */
+        /** The settings page's resolved skill list (BOOP-49 D8) — the tenant's dispatch set + ceiling + the eligible count. */
         get: operations["listTenantSkills"];
         put?: never;
         post?: never;
@@ -1327,7 +1327,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read-only platform-secret rotation status (BOOP-287 D8) — fingerprints only, never secret bytes. Last-rotated is null where the source cannot know (env-stamped values have no birthday; the docs/secrets.md runbook is the operator record). */
+        /** Read-only platform-secret rotation status (BOOP-44 D8) — fingerprints only, never secret bytes. Last-rotated is null where the source cannot know (env-stamped values have no birthday; the docs/secrets.md runbook is the operator record). */
         get: operations["getSecretRotation"];
         put?: never;
         post?: never;
@@ -1344,7 +1344,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Top models by runs + cost over the window (BOOP-287 D3). Default window 30d (the reports' cap). Feeds the model-mix chart. */
+        /** Top models by runs + cost over the window (BOOP-44 D3). Default window 30d (the reports' cap). Feeds the model-mix chart. */
         get: operations["getPlatformModelMix"];
         put?: never;
         post?: never;
@@ -1362,7 +1362,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The cross-tenant runs list (BOOP-383). Same query
+         * The cross-tenant runs list (BOOP-132). Same query
          *     grammar as the tenant runs list; every row carries
          *     its tenant_id. Keyset cursor on (started_at, id);
          *     status is pending|running|succeeded|failed.
@@ -1384,10 +1384,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * One run with its full diagnostics (BOOP-383): run +
+         * One run with its full diagnostics (BOOP-132): run +
          *     telemetry + stage waterfall + per-skill telemetry +
          *     artifacts + re-run lineage. What the removed Go
-         *     dashboard (BOOP-288) used to render, as JSON.
+         *     dashboard (BOOP-45) used to render, as JSON.
          */
         get: operations["getAdminRun"];
         put?: never;
@@ -1408,7 +1408,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Re-run a terminal run (BOOP-393). Same body, same 400s,
+         * Re-run a terminal run (BOOP-142). Same body, same 400s,
          *     same in-flight 409 as the legacy token route — one code
          *     path, two gates. The audit row records the admin's
          *     session sub as the actor.
@@ -1430,7 +1430,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * The legacy rerun alias (BOOP-395 kept it as a URL alias
+         * The legacy rerun alias (BOOP-144 kept it as a URL alias
          *     for callers still migrating; the first-party CLI moved to
          *     the admin URL in the same change that spec'd it). Same
          *     body, same 202 — and the not-terminal 409 stays plain
@@ -1477,7 +1477,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The legacy preview alias (BOOP-395 kept it as a URL alias
+         * The legacy preview alias (BOOP-144 kept it as a URL alias
          *     for callers still migrating; the first-party CLI moved to
          *     the admin URL in the same change that spec'd it). Identical
          *     200 body to the admin route — and the not-terminal 409
@@ -1504,7 +1504,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel a pending/running review (BOOP-394). Deletes the
+         * Cancel a pending/running review (BOOP-143). Deletes the
          *     K8s Job and records the cancel request; the reconciler
          *     owns the status transition (the run shows `canceled`
          *     within one tick). 409 on a terminal run — refresh
@@ -1527,7 +1527,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The system-health aggregation (BOOP-391): what is in
+         * The system-health aggregation (BOOP-140): what is in
          *     flight now, review-duration percentiles over 7d/30d,
          *     the failure-class split, analysis conditions from
          *     run_stats (sparse-tolerant), and the per-tenant fleet
@@ -1551,11 +1551,11 @@ export interface paths {
         };
         /**
          * A presigned GET for the run's persisted log artifact
-         *     (BOOP-388; kind `logs`, BOOP-387). 404 when the run is
+         *     (BOOP-137; kind `logs`, BOOP-136). 404 when the run is
          *     unknown or has no uploaded logs artifact; 409 with
          *     {reason: "run_still_running"} while the run is still
          *     pending/running — the UI switches to the live stream
-         *     (BOOP-389) instead.
+         *     (BOOP-138) instead.
          */
         get: operations["getAdminRunLogs"];
         put?: never;
@@ -1574,7 +1574,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The live tail (BOOP-389): an SSE relay of the running
+         * The live tail (BOOP-138): an SSE relay of the running
          *     Job's container log. Read this while the run is
          *     pending/running; the persisted log artifact
          *     (/api/admin/runs/{id}/logs) is the read path once it
@@ -1598,7 +1598,7 @@ export interface components {
     schemas: {
         /** @enum {string} */
         TenantConfigField: "persona" | "models" | "default_skill_set" | "budget" | "runner_image" | "runner_resources" | "setup_manifest" | "retention" | "allowed_repos" | "custom_skills";
-        /** @description The verified /api/me claims (BOOP-250). Tenants stay the mint-time snapshot here; /api/me/tenants is the live lookup. */
+        /** @description The verified /api/me claims (BOOP-24). Tenants stay the mint-time snapshot here; /api/me/tenants is the live lookup. */
         SessionMe: {
             /** @description The GitHub user id (the JWT sub). */
             sub?: string;
@@ -1618,7 +1618,7 @@ export interface components {
             role?: "admin" | "member";
         };
         MeTenantsResponse: {
-            /** @description Live memberships (BOOP-328), ordered tenant_id asc. */
+            /** @description Live memberships (BOOP-78), ordered tenant_id asc. */
             tenants: components["schemas"]["SessionTenantClaim"][];
         };
         SkillRecord: {
@@ -1748,7 +1748,7 @@ export interface components {
             runs: components["schemas"]["TenantRun"][];
             next_cursor?: string;
         };
-        /** @description One findings row (BOOP-281b). Columns mirror the findings store table. */
+        /** @description One findings row (BOOP-38). Columns mirror the findings store table. */
         TenantFinding: {
             pk: number;
             id: string;
@@ -1828,8 +1828,8 @@ export interface components {
             next_cursor?: string;
         };
         /**
-         * @description The detail header's projection of one prs row (BOOP-373):
-         *     the feed's fields plus the BOOP-370 GitHub facts. A fact
+         * @description The detail header's projection of one prs row (BOOP-122):
+         *     the feed's fields plus the BOOP-119 GitHub facts. A fact
          *     the handler could not observe is OMITTED from the object
          *     rather than sent as null — an absent key means "not
          *     fetched yet", present means "observed".
@@ -1927,7 +1927,7 @@ export interface components {
         };
         OnDemandReviewResponse: {
             run_id?: string;
-            /** @description queued (first review accepted), rerun (BOOP-377: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429. */
+            /** @description queued (first review accepted), rerun (BOOP-126: a completed SHA deliberately re-reviewed as a lineage re-run), duplicate (409 body: the SHA already has a run), or the reset reason on 429. */
             status?: string;
         };
         ArtifactMeta: {
@@ -2270,7 +2270,7 @@ export interface components {
             run_id?: string;
             /** @description One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling. */
             subsystem: string;
-            /** @description The aggregation key. Free-form by design; BOOP-346's exit criterion is that ≤15 distinct signatures appear across a corpus, which is a rubric-tuning signal rather than a schema constraint. */
+            /** @description The aggregation key. Free-form by design; BOOP-95's exit criterion is that ≤15 distinct signatures appear across a corpus, which is a rubric-tuning signal rather than a schema constraint. */
             signature: string;
             /** @description One of: low, medium, high. */
             severity: string;
@@ -2345,14 +2345,14 @@ export interface components {
             added_by: string;
         };
         /**
-         * @description The platform_admins list. BOOP-337: NOT an admission source —
+         * @description The platform_admins list. BOOP-87: NOT an admission source —
          *     sign-in admits owners of the qubitquilt GitHub org, and no
          *     row here grants or revokes access.
          */
         AdminAdminsResponse: {
             admins: components["schemas"]["PlatformAdmin"][];
         };
-        /** @description Adds a managed list entry. BOOP-337: this does not grant sign-in access. */
+        /** @description Adds a managed list entry. BOOP-87: this does not grant sign-in access. */
         AdminAdminGrantRequest: {
             /** @description The subject key. Now holds a GitHub user id; when empty the row is keyed on the email. */
             oidc_sub?: string;
@@ -2386,7 +2386,7 @@ export interface components {
             /** @description The OpenRouter model id (for example anthropic/claude-3.5-sonnet). */
             model: string;
         };
-        /** @description The OpenRouter model metadata (BOOP-282 D3), pass-through. */
+        /** @description The OpenRouter model metadata (BOOP-39 D3), pass-through. */
         ModelTestResponse: {
             id: string;
             name: string;
@@ -2418,7 +2418,7 @@ export interface components {
             /** @description The plaintext secret; encrypted server-side (KMS envelope), never echoed back. */
             value: string;
         };
-        /** @description One tenant_repos row + onboarding state (BOOP-284). */
+        /** @description One tenant_repos row + onboarding state (BOOP-41). */
         TenantRepo: {
             owner: string;
             name: string;
@@ -2433,7 +2433,7 @@ export interface components {
         TenantReposResponse: {
             repos: components["schemas"]["TenantRepo"][];
         };
-        /** @description One tenant_memberships row (BOOP-284). */
+        /** @description One tenant_memberships row (BOOP-41). */
         TenantMember: {
             user_id: number;
             login: string;
@@ -2464,7 +2464,7 @@ export interface components {
          * @description One run row (the runs store table). status is
          *     pending | running | succeeded | failed | canceled —
          *     the values the runs table persists. A canceled run
-         *     (BOOP-394) does not count against the tenant's daily
+         *     (BOOP-143) does not count against the tenant's daily
          *     cap and stays out of every success-rate denominator.
          */
         AdminRun: {
@@ -2479,7 +2479,7 @@ export interface components {
             reason?: string;
             /** Format: int64 */
             installation_id: number;
-            /** @description Absent on legacy pre-BOOP-210 rows. */
+            /** @description Absent on legacy pre-BOOP-10 rows. */
             tenant_id?: string;
             status: components["schemas"]["RunStatus"];
             /** Format: date-time */
@@ -2550,7 +2550,7 @@ export interface components {
             reason?: string;
             /** Format: int64 */
             installation_id: number;
-            /** @description Absent on legacy pre-BOOP-210 rows. */
+            /** @description Absent on legacy pre-BOOP-10 rows. */
             tenant_id?: string;
             status: components["schemas"]["RunStatus"];
             /** Format: date-time */
@@ -2576,7 +2576,7 @@ export interface components {
             next_cursor?: string;
         };
         /**
-         * @description The run-detail aggregation (BOOP-383). parent_run /
+         * @description The run-detail aggregation (BOOP-132). parent_run /
          *     superseded_by carry the linked run rows when the
          *     lineage ids are set — one hop each, never a walk.
          */
@@ -2592,7 +2592,7 @@ export interface components {
             reason?: string;
             /** Format: int64 */
             installation_id: number;
-            /** @description Absent on legacy pre-BOOP-210 rows. */
+            /** @description Absent on legacy pre-BOOP-10 rows. */
             tenant_id?: string;
             status: components["schemas"]["RunStatus"];
             /** Format: date-time */
@@ -2660,7 +2660,7 @@ export interface components {
             /** Format: date-time */
             recorded_at: string;
         };
-        /** @description One artifacts row (BOOP-221). The download flow is BOOP-378's by-id shape; this lists only. */
+        /** @description One artifacts row (BOOP-18). The download flow is BOOP-127's by-id shape; this lists only. */
         Artifact: {
             /** Format: int64 */
             id: number;
@@ -2674,7 +2674,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
-        /** @description The confirm + reason discipline (BOOP-394). The reason is what the audit row records. */
+        /** @description The confirm + reason discipline (BOOP-143). The reason is what the audit row records. */
         AdminCancelRequest: {
             /** @description Must be true. */
             confirm: boolean;
@@ -2685,7 +2685,7 @@ export interface components {
             /** @description The admin session sub that requested the cancel — also the audit row's actor. */
             requested_by: string;
         };
-        /** @description The confirm + reason discipline (BOOP-393). The reason is load-bearing — the audit row records it. */
+        /** @description The confirm + reason discipline (BOOP-142). The reason is load-bearing — the audit row records it. */
         AdminRerunRequest: {
             /** @description Must be true — defense against a CSRF or a stale tab. */
             confirm: boolean;
@@ -2723,7 +2723,7 @@ export interface components {
             prior: components["schemas"]["RerunPreviewRun"];
             new: components["schemas"]["RerunPreviewRun"];
         };
-        /** @description The presigned GET (5-minute TTL) for the run's persisted log artifact (BOOP-387). */
+        /** @description The presigned GET (5-minute TTL) for the run's persisted log artifact (BOOP-136). */
         AdminRunLogsResponse: {
             run_id: string;
             /** @description The presigned GET URL. A presign failure is a 500, so a 200 always carries one. */
@@ -2739,7 +2739,7 @@ export interface components {
             /** @enum {string} */
             reason: "run_still_running";
         };
-        /** @description The /system page's data (BOOP-391). All sections computed live; nothing persisted. */
+        /** @description The /system page's data (BOOP-140). All sections computed live; nothing persisted. */
         AdminSystemHealthResponse: {
             now: components["schemas"]["SystemHealthNow"];
             performance: components["schemas"]["SystemHealthPerformance"];
@@ -2787,7 +2787,7 @@ export interface components {
             /** @description Currently-stuck regardless of the 24h window. */
             stuck: number;
         };
-        /** @description Analysis conditions from run_stats over 30d (BOOP-385); zero-valued when nothing has reported. */
+        /** @description Analysis conditions from run_stats over 30d (BOOP-134); zero-valued when nothing has reported. */
         SystemHealthAnalysis: {
             sampled_runs: number;
             codegraph_initialized_rate: number;
@@ -2795,7 +2795,7 @@ export interface components {
             median_repo_size_bytes?: number;
         };
         /**
-         * @description One run's analysis-conditions row (BOOP-385), the
+         * @description One run's analysis-conditions row (BOOP-134), the
          *     `stats` member of the run-detail response. Nullable
          *     figures stay absent when the runner never reported
          *     them — absence is information, never backfilled. The
@@ -2867,7 +2867,7 @@ export interface components {
                 "text/plain": string;
             };
         };
-        /** @description A malformed query parameter. Body names the offending field + reason (BOOP-326). */
+        /** @description A malformed query parameter. Body names the offending field + reason (BOOP-76). */
         BadParam: {
             headers: {
                 [name: string]: unknown;
@@ -2914,7 +2914,7 @@ export interface operations {
     startTenantLogin: {
         parameters: {
             query?: {
-                /** @description When 1, the login is a CLI loopback flow (BOOP-289): the callback 302s to http://127.0.0.1:<port>/callback with a one-time exchange code instead of setting the session cookie. */
+                /** @description When 1, the login is a CLI loopback flow (BOOP-46): the callback 302s to http://127.0.0.1:<port>/callback with a one-time exchange code instead of setting the session cookie. */
                 cli?: "1";
                 /** @description The CLI's public OAuth client id (checked against tenants.allowed_cli_client_ids). Required when cli=1. */
                 client_id?: string;
@@ -3294,7 +3294,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Store failure (fail closed, BOOP-328). */
+            /** @description Store failure (fail closed, BOOP-78). */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -3461,7 +3461,7 @@ export interface operations {
                 owner?: string;
                 repo?: string;
                 status?: components["schemas"]["RunStatus"];
-                /** @description Unparseable or <=0 is a 400 with the field named (BOOP-326). */
+                /** @description Unparseable or <=0 is a 400 with the field named (BOOP-76). */
                 limit?: number;
                 /** @description RFC3339; unparseable is 400. */
                 from?: string;

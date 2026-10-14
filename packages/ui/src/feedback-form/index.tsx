@@ -3,7 +3,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 
 /**
- * FeedbackForm — the run-feedback primitive (BOOP-278 278h).
+ * FeedbackForm — the run-feedback primitive (BOOP-35 278h).
  *
  * The shape of the finding rows and the submit payload is
  * deliberately generic so the package stays free of api-client

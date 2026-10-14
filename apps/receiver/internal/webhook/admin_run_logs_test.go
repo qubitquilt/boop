@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-388: the admin run-logs endpoint end to end. Admin
+// BOOP-137: the admin run-logs endpoint end to end. Admin
 // session + a terminal run with an uploaded `logs` artifact
 // mints a presigned GET; an unknown run and a run without the
 // artifact are 404 (never 403 — no run-id probing); a

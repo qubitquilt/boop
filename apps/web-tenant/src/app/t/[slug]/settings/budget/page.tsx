@@ -11,7 +11,7 @@ import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 import type { TenantKpi } from "@boop/api-client/tenant";
 
 /**
- * BOOP-283a / D1: the budget screen. Monthly USD cap,
+ * BOOP-40 / D1: the budget screen. Monthly USD cap,
  * alert-threshold percentage, and the on-cap behavior enum,
  * through a zod-mirrored form → PATCH budget.
  */

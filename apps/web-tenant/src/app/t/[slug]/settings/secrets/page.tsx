@@ -6,7 +6,7 @@ import type { TenantAuditResponse, TenantSecretStamp } from "@boop/api-client/te
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-283d / D4-D5: the secrets screen. The OpenRouter
+ * BOOP-40 / D4-D5: the secrets screen. The OpenRouter
  * key replaces through <SecretInput> → PUT (fingerprint +
  * stamp only ever render; the value never comes back).
  * Rotation suggestions are generated client-side (D4 — no
@@ -113,7 +113,7 @@ export default function SecretsSettingsPage(props: { params: Promise<{ slug: str
       <section style={block}>
         <h3 style={{ margin: 0, fontSize: "1rem" }}>GitHub App credentials</h3>
         <p style={{ ...muted, margin: 0 }}>
-          Provisioned at install time (BOOP-212) and encrypted with the same KMS envelope. Read-only here — rotating the
+          Provisioned at install time (BOOP-12) and encrypted with the same KMS envelope. Read-only here — rotating the
           App secret is an operator action, not a tenant one.
         </p>
       </section>

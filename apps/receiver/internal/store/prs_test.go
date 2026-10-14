@@ -1,6 +1,6 @@
 package store
 
-// BOOP-272: the prs store tests. The exit criterion:
+// BOOP-29: the prs store tests. The exit criterion:
 // the review-status lifecycle (none → in_flight →
 // reviewed/failed) lands on the right row, and the feed's
 // filters + cursor pagination return the tenant's PRs
@@ -252,7 +252,7 @@ func TestPR_MarkByRun(t *testing.T) {
 	}
 }
 
-// BOOP-272 exit criterion: the feed's filters + cursor
+// BOOP-29 exit criterion: the feed's filters + cursor
 // pagination, newest-first by (last_seen_at, pr_number).
 func TestPR_ListFiltersAndCursor(t *testing.T) {
 	s := newTestStore(t)

@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-273 handler tests. The ticket exit criterion:
+// BOOP-30 handler tests. The ticket exit criterion:
 // an admin PATCHes the persona, gets 200, the audit log
 // records the actor + diff; a member PATCHing the same
 // path gets 403; an invalid budget.on_cap_behavior returns
@@ -29,12 +29,12 @@ import (
 // Handler + a real webhook Handler with a fake kube clientset.
 // Tests register the API mux exactly as main.go does —
 // RequireSession outermost, RequireTenantRole(admin) inside
-// — so the RBAC matrix BOOP-251 pins is exercised for the
+// — so the RBAC matrix BOOP-25 pins is exercised for the
 // config surface too.
 func newTenantConfigAPIFixture(t *testing.T) (*httptest.Server, *store.Store, *auth.SessionManager, *auth.SessionManager, *auth.Handler) {
 	t.Helper()
 	st := openTestStore(t)
-	// BOOP-291b: the persona PATCH validates persona_id
+	// BOOP-48: the persona PATCH validates persona_id
 	// against the personas table, so the fixture seeds it.
 	if err := st.SeedPersonas(context.Background(), map[string][]byte{
 		"direct":       []byte(`{"name":"Boop","hard_rules":["cite a why"],"addendum_slots":{"notes":true}}`),
@@ -49,7 +49,7 @@ func newTenantConfigAPIFixture(t *testing.T) (*httptest.Server, *store.Store, *a
 		t.Fatalf("session manager: %v", err)
 	}
 	sessions.SetPlatformAdminIDs([]int64{9090})
-	// BOOP-337: the admin surface authenticates on its own
+	// BOOP-87: the admin surface authenticates on its own
 	// cookie + secret, signed by a second manager.
 	adminSessions, err := auth.NewSessionManager("test-admin-session-jwt-secret")
 	if err != nil {
@@ -107,7 +107,7 @@ func doTenantReq(t *testing.T, srv *httptest.Server, method, path, tok string, b
 }
 
 // doAdminReqAs issues the request against the ADMIN cookie, so
-// the audit actor is stamped with the admin: prefix. BOOP-337:
+// the audit actor is stamped with the admin: prefix. BOOP-87:
 // both surfaces mint a GitHub user id as the subject, so the
 // prefix can only come from which cookie verified.
 func doAdminReq(t *testing.T, srv *httptest.Server, method, path, tok string, body string) *http.Response {
@@ -117,7 +117,7 @@ func doAdminReq(t *testing.T, srv *httptest.Server, method, path, tok string, bo
 
 // issueAdminCookie mints a boop_admin_session token. The
 // subject is a GitHub user id, the same shape a tenant session
-// carries (BOOP-337) — only the cookie and the secret differ.
+// carries (BOOP-87) — only the cookie and the secret differ.
 func issueAdminCookie(t *testing.T, adminSessions *auth.SessionManager, userID string) string {
 	t.Helper()
 	tok, err := adminSessions.MintAdminSession(userID)
@@ -128,7 +128,7 @@ func issueAdminCookie(t *testing.T, adminSessions *auth.SessionManager, userID s
 }
 
 // TestConfigPatch_AuditActorPrefixFollowsTheCookie pins the
-// rule BOOP-337 nearly broke: sessionActor used to pick the
+// rule BOOP-87 nearly broke: sessionActor used to pick the
 // audit prefix by testing whether the subject parsed as an
 // integer, which was a proxy for "tenant cookie" only because
 // OIDC subjects were strings. Both surfaces now mint a GitHub
@@ -203,10 +203,10 @@ func doTenantReqAs(t *testing.T, srv *httptest.Server, method, path, tok string,
 	return resp
 }
 
-// BOOP-273 exit criterion: admin PATCHes the persona
+// BOOP-30 exit criterion: admin PATCHes the persona
 // (200 + new value + audit row with actor + RFC 6902 diff);
 // a member PATCHing the same path gets 403 (RBAC from
-// BOOP-251); a non-member 403 too.
+// BOOP-25); a non-member 403 too.
 func TestTenantConfig_APIEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	srv, st, sessions, _, _ := newTenantConfigAPIFixture(t)
@@ -251,7 +251,7 @@ func TestTenantConfig_APIEndToEnd(t *testing.T) {
 	}
 
 	// 2. Admin PATCH persona → 200, response carries the
-	// new document, store reflects it. BOOP-291: the
+	// new document, store reflects it. BOOP-48: the
 	// combined {persona_id, persona_addendum} shape.
 	patch := `{"persona_id":"direct","persona_addendum":{"notes":"deadpan terrier voice"}}`
 	resp = doTenantReq(t, srv, http.MethodPatch, "/api/tenants/acme/config/persona", adminTok, patch)
@@ -321,8 +321,8 @@ func TestTenantConfig_APIEndToEnd(t *testing.T) {
 	}
 }
 
-// BOOP-280c regression: a tenant with NO config row (the
-// signup path never seeds one) gets the BOOP-270c defaults
+// BOOP-37 regression: a tenant with NO config row (the
+// signup path never seeds one) gets the BOOP-27 defaults
 // on GET instead of a 404 the dashboard folds into a page
 // 404. GET stays read-only — the store row is still absent
 // after the read.
@@ -360,7 +360,7 @@ func TestTenantConfig_GetServesDefaultsForFreshTenant(t *testing.T) {
 		t.Errorf("tenant_id = %q, want fresh", got.TenantID)
 	}
 	if len(got.Persona) == 0 {
-		t.Errorf("persona = empty, want the BOOP-270c default document")
+		t.Errorf("persona = empty, want the BOOP-27 default document")
 	}
 	if len(got.AllowedRepos) != 1 || got.AllowedRepos[0] != "*" {
 		t.Errorf("allowed_repos = %v, want [\"*\"]", got.AllowedRepos)
@@ -374,7 +374,7 @@ func TestTenantConfig_GetServesDefaultsForFreshTenant(t *testing.T) {
 	}
 }
 
-// BOOP-273: invalid budget.on_cap_behavior returns 422
+// BOOP-30: invalid budget.on_cap_behavior returns 422
 // with the field + reason, and the store row is untouched.
 func TestTenantConfig_PatchInvalidBudgetReturns422(t *testing.T) {
 	ctx := context.Background()
@@ -393,7 +393,7 @@ func TestTenantConfig_PatchInvalidBudgetReturns422(t *testing.T) {
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
-	// BOOP-291b: the assembly needs the persona rows seeded.
+	// BOOP-48: the assembly needs the persona rows seeded.
 	if err := st.SeedPersonas(ctx, map[string][]byte{
 		"direct": []byte(`{"name":"Boop","voice":"terse","hard_rules":["cite a why"],"soft_rules":["short sentences"],"addendum_slots":{"naming_conventions":true,"notes":true}}`),
 	}); err != nil {
@@ -468,7 +468,7 @@ func TestTenantConfig_PatchInputGuards(t *testing.T) {
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
-	// BOOP-291b: the assembly needs the persona rows seeded.
+	// BOOP-48: the assembly needs the persona rows seeded.
 	if err := st.SeedPersonas(ctx, map[string][]byte{
 		"direct": []byte(`{"name":"Boop","voice":"terse","hard_rules":["cite a why"],"soft_rules":["short sentences"],"addendum_slots":{"naming_conventions":true,"notes":true}}`),
 	}); err != nil {
@@ -492,7 +492,7 @@ func TestTenantConfig_PatchInputGuards(t *testing.T) {
 	}
 }
 
-// BOOP-273 exit criterion: the next Job picks up the new
+// BOOP-30 exit criterion: the next Job picks up the new
 // persona. We drive submitJob end to end with the same
 // fixtures the QUB-99 tests use, then read the Job's env
 // var from the fake clientset and assert BOOP_PERSONA_JSON
@@ -516,7 +516,7 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
-	// BOOP-291b: the assembly needs the persona rows seeded.
+	// BOOP-48: the assembly needs the persona rows seeded.
 	if err := st.SeedPersonas(ctx, map[string][]byte{
 		"direct": []byte(`{"name":"Boop","voice":"terse","hard_rules":["cite a why"],"soft_rules":["short sentences"],"addendum_slots":{"naming_conventions":true,"notes":true}}`),
 	}); err != nil {
@@ -524,7 +524,7 @@ func TestTenantConfig_NextJobPropagatesPatchedPersona(t *testing.T) {
 	}
 	adminTok := issueCookie(t, sessions, "acme", 4242, store.RoleAdmin)
 
-	// BOOP-291: the persona field is the combined
+	// BOOP-48: the persona field is the combined
 	// {persona_id, persona_addendum} shape; the legacy blob
 	// editor retired with the v21 data migration.
 	patch := `{"persona_id":"direct","persona_addendum":{"notes":"deadpan terrier voice"}}`
@@ -642,7 +642,7 @@ func TestTenantConfig_WireKeysMatchFieldEnum(t *testing.T) {
 	if _, err := st.UpsertTenantConfig(ctx, store.DefaultTenantConfig("acme")); err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
-	// BOOP-291b: the assembly needs the persona rows seeded.
+	// BOOP-48: the assembly needs the persona rows seeded.
 	if err := st.SeedPersonas(ctx, map[string][]byte{
 		"direct": []byte(`{"name":"Boop","voice":"terse","hard_rules":["cite a why"],"soft_rules":["short sentences"],"addendum_slots":{"naming_conventions":true,"notes":true}}`),
 	}); err != nil {

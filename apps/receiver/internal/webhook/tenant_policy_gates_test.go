@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-273e: the tenant-config policy gates + the pod-spec
+// BOOP-30: the tenant-config policy gates + the pod-spec
 // overrides — the wiring that makes the allowed_repos, budget,
 // runner_image, and runner_resources PATCH surfaces real
 // (2026-09-16 review, B1: the surface shipped end to end but

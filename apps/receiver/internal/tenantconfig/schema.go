@@ -1,4 +1,4 @@
-// Package tenantconfig is the BOOP-273 per-field schema
+// Package tenantconfig is the BOOP-30 per-field schema
 // for the tenant_config store. Every PATCH target — the
 // UI's "save this section" gesture — validates against a
 // per-field shape here; an invalid value returns 422 with
@@ -89,7 +89,7 @@ func Schema() map[FieldName]FieldSchema {
 		FieldBudget:          {Name: FieldBudget, Kind: KindObject, Doc: "{monthly_usd_cap, period_start, alert_threshold_pct, on_cap_behavior}."},
 		FieldRunnerImage:     {Name: FieldRunnerImage, Kind: KindObject, Doc: "{repository, tag, digest}."},
 		FieldRunnerResources: {Name: FieldRunnerResources, Kind: KindObject, Doc: "{cpu_request, cpu_limit, memory_request, memory_limit, active_deadline_seconds, per_stage_timeouts}."},
-		FieldSetupManifest:   {Name: FieldSetupManifest, Kind: KindFreeJSON, Doc: "Parsed .boop/setup.yaml content (BOOP-202)."},
+		FieldSetupManifest:   {Name: FieldSetupManifest, Kind: KindFreeJSON, Doc: "Parsed .boop/setup.yaml content (BOOP-8)."},
 		FieldRetention:       {Name: FieldRetention, Kind: KindObject, Doc: "{artifact_days, log_days, finding_days}."},
 		FieldAllowedRepos:    {Name: FieldAllowedRepos, Kind: KindArrayOfString, Doc: "Explicit allowlist of owner/name pairs (or \"*\")."},
 		FieldCustomSkills:    {Name: FieldCustomSkills, Kind: KindArrayOfObject, Doc: "Overrides: [{name, prompt, skill_set}]."},

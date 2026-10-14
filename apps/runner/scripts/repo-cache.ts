@@ -19,7 +19,7 @@
 //     registration; `worktree prune` before `add` clears it
 //
 // LFS is untouched: local reviews never registered smudge
-// filters (production's scoped pull is BOOP-201), so LFS paths
+// filters (production's scoped pull is BOOP-7), so LFS paths
 // stay pointer files exactly as before.
 //
 // Concurrency: `git worktree add` and `git fetch` take locks in
@@ -43,7 +43,7 @@ export type SharedRepoResult = "created" | "existing";
 // so an unguarded checkout smudges every LFS-tracked file — a
 // 15 GB LFS monorepo materializes ~10 GB per review worktree.
 // Local reviews read diffs + source; LFS paths stay as pointer
-// files (production's scoped pull is BOOP-201, K8s path only).
+// files (production's scoped pull is BOOP-7, K8s path only).
 // BOOP_LFS_SKIP_SMUDGE=0 restores smudging for the rare case an
 // operator wants real binaries in the worktree.
 export function gitEnvNoLfs(): NodeJS.ProcessEnv {

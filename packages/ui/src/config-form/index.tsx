@@ -10,7 +10,7 @@ import { useState, type CSSProperties, type FormEvent, type ReactNode } from "re
  * non-field rejections. Optional `reason` field for admin overrides.
  * Save button at the bottom. Optional `preview` slot on the right.
  *
- * Validation is entirely server-side (BOOP-279 D5): the caller's
+ * Validation is entirely server-side (BOOP-36 D5): the caller's
  * onSubmit receives the raw values and throws on rejection.
  *
  * Rejection contract: throw ServerFieldError[] to render per-field
@@ -34,7 +34,7 @@ export type ConfigFormProps<T> = {
   values: T;
   fields: ConfigFormField<T>[];
   onSubmit(values: T, reason: string | null): Promise<void> | void;
-  /** Field name for the "override reason" textarea (BOOP-279 D5). */
+  /** Field name for the "override reason" textarea (BOOP-36 D5). */
   reasonFieldName?: string;
   /** Per-field errors (server). */
   serverErrors?: ServerFieldError[];
@@ -123,7 +123,7 @@ function toErrors(e: unknown): { fieldErrors: ServerFieldError[]; formError: str
 }
 
 /**
- * ConfigForm — the BOOP-279 D5 primitive. Stacked fields, server-validates,
+ * ConfigForm — the BOOP-36 D5 primitive. Stacked fields, server-validates,
  * renders per-field errors, optional reason field, optional preview pane.
  */
 export function ConfigForm<T extends Record<string, unknown>>({

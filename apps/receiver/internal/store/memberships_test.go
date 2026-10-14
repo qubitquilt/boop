@@ -50,7 +50,7 @@ func itoa(n int64) string {
 // seedTenantForMembership upserts the tenant FK target
 // so membership tests do not trip the foreign_keys=ON
 // pragma. The membership helper does not auto-create the
-// parent — a real caller (BOOP-241 onboarding) creates
+// parent — a real caller (BOOP-23 onboarding) creates
 // the tenant first via a separate API call.
 func seedTenantForMembership(t *testing.T, s *Store, ctx context.Context, id string) {
 	t.Helper()
@@ -59,7 +59,7 @@ func seedTenantForMembership(t *testing.T, s *Store, ctx context.Context, id str
 	}
 }
 
-// BOOP-211: UpsertMembership + GetMembership round-trip.
+// BOOP-11: UpsertMembership + GetMembership round-trip.
 // avatar_url is nullable; an empty input lands as a NULL
 // column and reads back as an empty string (the helper
 // coalesces the nullable TEXT to "").
@@ -103,7 +103,7 @@ func TestUpsertMembership_RoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-211: UpsertMembership preserves created_at on a
+// BOOP-11: UpsertMembership preserves created_at on a
 // re-upsert but updates role / login / avatar. The role
 // promotion path ("alice is now admin") is exactly this.
 func TestUpsertMembership_PromoteRolePreservesCreatedAt(t *testing.T) {
@@ -140,7 +140,7 @@ func TestUpsertMembership_PromoteRolePreservesCreatedAt(t *testing.T) {
 	}
 }
 
-// BOOP-211: empty key fields and an invalid role are
+// BOOP-11: empty key fields and an invalid role are
 // rejected. RoleMember and RoleAdmin are the only legal
 // values; a typo (e.g. "administrator") must surface as a
 // clean error rather than a SQLite CHECK failure if a
@@ -167,8 +167,8 @@ func TestUpsertMembership_RejectsInvalidInput(t *testing.T) {
 	}
 }
 
-// BOOP-211: GetMembership returns ErrUnknownMembership
-// for a missing row. The RBAC middleware (BOOP-251)
+// BOOP-11: GetMembership returns ErrUnknownMembership
+// for a missing row. The RBAC middleware (BOOP-25)
 // matches the sentinel to map to 403.
 func TestGetMembership_UnknownReturnsErrUnknownMembership(t *testing.T) {
 	s := newTestStore(t)
@@ -178,7 +178,7 @@ func TestGetMembership_UnknownReturnsErrUnknownMembership(t *testing.T) {
 	}
 }
 
-// BOOP-211: ListMemberships returns every tenant the
+// BOOP-11: ListMemberships returns every tenant the
 // user is a member of, ordered by tenant_id ascending.
 // The user_id index is the hot path; this test pins the
 // query shape the middleware relies on.
@@ -231,7 +231,7 @@ func TestListMemberships_EmptyReturnsEmpty(t *testing.T) {
 	}
 }
 
-// BOOP-211: RemoveMembership deletes the row; a missing
+// BOOP-11: RemoveMembership deletes the row; a missing
 // row is a silent no-op (the dashboard's remove button
 // can race the user leaving).
 func TestRemoveMembership_DeletesAndIsIdempotent(t *testing.T) {
@@ -253,7 +253,7 @@ func TestRemoveMembership_DeletesAndIsIdempotent(t *testing.T) {
 	}
 }
 
-// BOOP-211: TouchMembershipLastSeen stamps the column
+// BOOP-11: TouchMembershipLastSeen stamps the column
 // and a missing row is a no-op (the auth middleware
 // runs on every request and can race the OAuth callback).
 func TestTouchMembershipLastSeen(t *testing.T) {
@@ -289,9 +289,9 @@ func TestTouchMembershipLastSeen(t *testing.T) {
 	}
 }
 
-// BOOP-211: removing a tenant cascades to delete every
+// BOOP-11: removing a tenant cascades to delete every
 // membership row for that tenant. The receiver's
-// "delete tenant" admin action (BOOP-275) relies on this.
+// "delete tenant" admin action (BOOP-32) relies on this.
 func TestRemoveTenant_CascadesToMemberships(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

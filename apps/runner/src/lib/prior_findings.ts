@@ -13,7 +13,7 @@
 // git history at HEAD is the source of truth — a finding
 // at path:line in the prior review is "fixed" if the line
 // no longer exists in HEAD or the code inside the anchor's
-// ±5-line window changed since the previous head (BOOP-317 —
+// ±5-line window changed since the previous head (BOOP-67 —
 // the window comparison is what credits in-place fixes the
 // old diff-only check read as "still open"), "still open" if
 // the window is identical, and "not verifiable" if the line
@@ -41,7 +41,7 @@ const STATUS_PRIORITY: Record<PriorFindingStatus, number> = {
 export type PriorFinding = Finding & {
   status: PriorFindingStatus;
   rationale: string;
-  // BOOP-374: the pr_findings fingerprint the row was matched
+  // BOOP-123: the pr_findings fingerprint the row was matched
   // against, when the classification input came from the open
   // set. Present on the wire of the prior_findings POST so the
   // receiver can drive pr_findings.state; absent on legacy
@@ -68,7 +68,7 @@ export type PriorFindingInput = {
   rationale: string;
   severity: string;
   lens: string;
-  // BOOP-374: present when the input row came from the receiver's
+  // BOOP-123: present when the input row came from the receiver's
   // open pr_findings set; the classification POST echoes it so
   // the receiver can address pr_findings.state by fingerprint.
   fingerprint?: string;
@@ -324,7 +324,7 @@ export async function classifyPriorFindings(
       line: p.line,
       status,
       rationale,
-      // BOOP-374: thread the pr_findings fingerprint through so
+      // BOOP-123: thread the pr_findings fingerprint through so
       // the classification POST can address the state machine.
       ...(p.fingerprint ? { fingerprint: p.fingerprint } : {}),
     });
@@ -333,7 +333,7 @@ export async function classifyPriorFindings(
     else summary.notVerifiable += 1;
   }
 
-  // BOOP-345 decision 5: the `not-verifiable` bucket is the honest
+  // BOOP-94 decision 5: the `not-verifiable` bucket is the honest
   // answer to "I cannot tell from git alone" — which is also the
   // answer to "this fix does not address the finding it claims to
   // fix". Only those rows are re-asked; `fixed` and `still-open`
@@ -406,7 +406,7 @@ async function classifyOne(
     };
   }
 
-  // 2.5 (BOOP-317) Anchor-window comparison. When the file and
+  // 2.5 (BOOP-67) Anchor-window comparison. When the file and
   //     line still exist at HEAD, compare the ±5-line window
   //     around the anchor between the previous head SHA and
   //     HEAD. Windows differ → the code at the anchor changed
@@ -490,7 +490,7 @@ function ctxPreviousSha(deps: Deps): string | null {
 }
 
 // anchorWindow is the ±5-line window the classifier compares
-// between the previous head and HEAD (BOOP-317): lines
+// between the previous head and HEAD (BOOP-67): lines
 // [line-5, line+5], 1-based and clamped to the file's bounds.
 // Both windows clamp the same way, so a window that runs off
 // either edge of the file still compares deterministically.

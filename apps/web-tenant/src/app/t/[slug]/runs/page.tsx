@@ -23,12 +23,12 @@ import {
 } from "@/lib/client-api";
 
 /**
- * BOOP-280d / D6: the cursor-paginated runs list. Filters
+ * BOOP-37 / D6: the cursor-paginated runs list. Filters
  * mirror the spec's query params (repo text, status select,
  * "mine" + "triggered by me" toggles); pagination is the
  * load-more pattern over next_cursor.
  *
- * BOOP-381: the PR column carries the PR's title with
+ * BOOP-130: the PR column carries the PR's title with
  * owner/repo#N beneath it (titles joined from the PRs feed,
  * best-effort — an unseen PR falls back to the bare key), the
  * dead Duration column renders from runDurationMs instead of
@@ -36,9 +36,9 @@ import {
  * clickable into the run detail page.
  */
 
-// BOOP-379: the grid declares its columns once; the header row
+// BOOP-128: the grid declares its columns once; the header row
 // and every row template share the same constant. Six columns
-// since BOOP-381 folded the Title column into the PR's.
+// since BOOP-130 folded the Title column into the PR's.
 const RUNS_GRID: string = "1.7fr 100px 1fr 90px 90px 1.1fr";
 const STATUSES: (RunStatus | "")[] = [
   "",
@@ -80,7 +80,7 @@ export default function TenantRunsPage(props: {
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  // BOOP-381: PR titles joined from the PRs feed, keyed
+  // BOOP-130: PR titles joined from the PRs feed, keyed
   // owner/repo#N. Best-effort: a failed or paginated-away feed
   // leaves the map thin and the cell falls back to the bare key.
   const [prTitles, setPrTitles] = useState<Record<string, string>>({});
@@ -286,7 +286,7 @@ export default function TenantRunsPage(props: {
               }}
             >
               <span style={{ minWidth: 0 }}>
-                {/* BOOP-380: the title links to the PR detail view;
+                {/* BOOP-129: the title links to the PR detail view;
                     owner/repo#N rides beneath as the subtitle. */}
                 <span
                   style={{

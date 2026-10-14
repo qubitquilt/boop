@@ -82,7 +82,7 @@ func (h *Handler) createJob(ctx context.Context, job *batchv1.Job) error {
 
 // createTenantKeySecret writes the tenant's decrypted BYOK
 // OpenRouter key into a per-Job Secret so the Job can mount it
-// as a file (BOOP-417).
+// as a file (BOOP-293).
 //
 // Called after createJob, not before, because the ownerReference
 // needs the Job's UID — which the API server only assigns once

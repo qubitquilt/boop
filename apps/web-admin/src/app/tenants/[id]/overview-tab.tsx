@@ -8,7 +8,7 @@ import type {
 } from "@boop/api-client/admin-tenant";
 import { useApiData } from "../../../lib/use-api-data";
 
-// BOOP-286a: the overview tab — KPI cards + the most recent
+// BOOP-43: the overview tab — KPI cards + the most recent
 // runs (the activity feed; the full table is the runs tab).
 
 export function OverviewTab({ tenantId }: { tenantId: string }) {

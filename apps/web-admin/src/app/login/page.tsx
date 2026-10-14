@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
 
-// BOOP-337: the admin sign-in entry page. The receiver owns
+// BOOP-87: the admin sign-in entry page. The receiver owns
 // the GitHub OAuth flow (no Next auth callback here): this
 // button hits /auth/admin/login through the same-origin
 // proxy, which seeds the state cookie and redirects to

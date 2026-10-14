@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-378: the download keyed on the artifact id. Two artifacts
+// BOOP-127: the download keyed on the artifact id. Two artifacts
 // of the same kind must resolve different keys; a cross-tenant
 // artifact id reads as 404, never 403; the kind route keeps
 // working for the summary tab.

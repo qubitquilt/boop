@@ -1,16 +1,16 @@
-# Plan: BOOP-281 — web-tenant: run detail
+# Plan: BOOP-38 — web-tenant: run detail
 
 Date: 2026-09-21 · Status: draft · Phase 12 · Ticket:
-[BOOP-281](../tickets/BOOP-281-web-tenant-run-detail.md)
-(stack slot 33; depends on BOOP-280, BOOP-278). Wave plans:
-[279](./2026-09-21-phase-11-boop-279-admin-auth-tenants.md)
-· [280](./2026-09-21-phase-12-boop-280-tenant-auth-home-runs.md)
-· [282](./2026-09-21-phase-12-boop-282-tenant-settings-config.md)
-· [283](./2026-09-21-phase-12-boop-283-tenant-settings-infra.md)
-· [284](./2026-09-21-phase-12-boop-284-tenant-settings-mgmt.md)
-· [285](./2026-09-21-phase-12-boop-285-tenant-reports-prs-billing.md)
-· [286](./2026-09-21-phase-11-boop-286-admin-tenant-detail.md)
-· [287](./2026-09-21-phase-11-boop-287-admin-platform-views.md).
+[BOOP-38](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/uvmtwzf7sbqjx79eusa35zj3)
+(stack slot 33; depends on BOOP-37, BOOP-35). Wave plans:
+[279](./2026-09-21-phase-11-boop-36-admin-auth-tenants.md)
+· [280](./2026-09-21-phase-12-boop-37-tenant-auth-home-runs.md)
+· [282](./2026-09-21-phase-12-boop-39-tenant-settings-config.md)
+· [283](./2026-09-21-phase-12-boop-40-tenant-settings-infra.md)
+· [284](./2026-09-21-phase-12-boop-41-tenant-settings-mgmt.md)
+· [285](./2026-09-21-phase-12-boop-42-tenant-reports-prs-billing.md)
+· [286](./2026-09-21-phase-11-boop-43-admin-tenant-detail.md)
+· [287](./2026-09-21-phase-11-boop-44-admin-platform-views.md).
 
 ## Goal (ticket, restated)
 
@@ -54,7 +54,7 @@ ticket (all member-gated, all store reads):
   `RunTelemetryResponse`: per-stage token counts, prompt vs
   completion split, cache-hit ratio — mirroring the
   aggregation the runner POSTs (see the telemetry store
-  helpers landed with BOOP-222/274).
+  helpers landed with BOOP-19/BOOP-31).
 
 D2 — History tab derives from the runs list, no new
 endpoint: fetch `listTenantRuns?owner=&repo=` for the same
@@ -75,7 +75,7 @@ state. Click → `presignTenantArtifactDownload` → open the
 URL (5-min TTL noted in the UI). No streaming proxy; the
 presigned URL hits RustFS directly.
 
-D5 — Feedback tab: `listTenantRunFeedback` + the BOOP-278
+D5 — Feedback tab: `listTenantRunFeedback` + the BOOP-35
 `<FeedbackForm>`; `onSubmit` maps to `recordTenantFeedback`
 (`FeedbackRequest`), then prepends the created row. Server
 422s (cross-run finding_pk) surface through
@@ -127,7 +127,7 @@ pnpm --filter @boop/web-tenant dev
 - docs/receiver.md: the three new read endpoints.
 - docs/product.md: run-detail screen mention (if the
   screen inventory lives there).
-- tickets README: land BOOP-281.
+- tickets README: land BOOP-38.
 
 ## Risks / open questions
 

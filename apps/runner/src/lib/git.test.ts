@@ -81,7 +81,7 @@ function makeCtx(overrides = {}) {
     previousHeadSha: null,
     installationToken: "ghs_testtoken",
     home: "/home/runner",
-    // BOOP-215: legacy path (single-tenant cluster).
+    // BOOP-15: legacy path (single-tenant cluster).
     // Cached tests override these.
     tenantRepo: null,
     repoMountPath: null,
@@ -101,11 +101,11 @@ function makeDeps(overrides = {}) {
   };
 }
 
-test("cloneRepo runs clone, lfs install, fetch, and checkout (BOOP-201: scoped pull skipped when no diff paths)", async () => {
+test("cloneRepo runs clone, lfs install, fetch, and checkout (BOOP-7: scoped pull skipped when no diff paths)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  // BOOP-200 added `git lfs install --local` at index 1. BOOP-201
+  // BOOP-6 added `git lfs install --local` at index 1. BOOP-7
   // replaced the unconditional `git lfs pull` with a scoped pull:
   // first `git diff --name-only <range>` enumerates the diff
   // paths; if that returns empty, the runner skips the pull
@@ -134,7 +134,7 @@ test("cloneRepo uses `git fetch origin -- <refs>` (positional refs after `--`)",
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  // BOOP-200 inserted `git lfs install --local` at index 1, so
+  // BOOP-6 inserted `git lfs install --local` at index 1, so
   // the fetch moved from 1 to 2.
   const fetchArgs = deps.execFile.calls[2][1];
   const sepIdx = fetchArgs.indexOf("--");
@@ -146,7 +146,7 @@ test("cloneRepo includes previousHeadSHA in fetch when set", async () => {
   const deps = makeDeps();
   const ctx = makeCtx({ previousHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
   await cloneRepo(ctx.installationToken, ctx, deps);
-  // BOOP-200 inserted `git lfs install --local` at index 1, so
+  // BOOP-6 inserted `git lfs install --local` at index 1, so
   // the fetch moved from 1 to 2.
   const fetchArgs = deps.execFile.calls[2][1];
   const sepIdx = fetchArgs.indexOf("--");
@@ -160,7 +160,7 @@ test("cloneRepo checks out the head SHA", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
-  // BOOP-200 inserted `git lfs install --local` at index 1 and
+  // BOOP-6 inserted `git lfs install --local` at index 1 and
   // moved `git lfs pull` to index 4, so the checkout moved from
   // 2 to 3.
   const checkoutArgs = deps.execFile.calls[3][1];
@@ -249,7 +249,7 @@ test("cloneRepo registers netrc + gitconfig + repoDir cleanup hooks", async () =
   assert.deepEqual(unlinkCalls.map((c) => c[0]).sort(), [PATHS.gitconfig, PATHS.netrc]);
 });
 
-test("cloneRepo clones at REVIEW_CLONE_DEPTH and matches the fetch depth (BOOP-362)", async () => {
+test("cloneRepo clones at REVIEW_CLONE_DEPTH and matches the fetch depth (BOOP-111)", async () => {
   // The depth was 50, which is enough to diff but not enough to
   // answer "why is this here". REVIEW_CLONE_DEPTH carries the
   // measurements behind the value.
@@ -292,9 +292,9 @@ test("cloneRepo rejects unsafe head SHA", async () => {
   );
 });
 
-// --- BOOP-200: LFS install + pull after checkout -------------------------
+// --- BOOP-6: LFS install + pull after checkout -------------------------
 
-test("cloneRepo runs `git lfs install --local` after the clone (BOOP-200)", async () => {
+test("cloneRepo runs `git lfs install --local` after the clone (BOOP-6)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
@@ -306,7 +306,7 @@ test("cloneRepo runs `git lfs install --local` after the clone (BOOP-200)", asyn
   assert.deepEqual(installArgs, ["lfs", "install", "--local"]);
 });
 
-test("cloneRepo runs `git lfs install --local` with cwd locked to repoDir (BOOP-200)", async () => {
+test("cloneRepo runs `git lfs install --local` with cwd locked to repoDir (BOOP-6)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
@@ -314,7 +314,7 @@ test("cloneRepo runs `git lfs install --local` with cwd locked to repoDir (BOOP-
   assert.equal(installOpts.cwd, PATHS.repoDir, "lfs install must run inside repoDir so .git/config is the target");
 });
 
-test("cloneRepo runs `git lfs install --local` with the same env as the clone (BOOP-200)", async () => {
+test("cloneRepo runs `git lfs install --local` with the same env as the clone (BOOP-6)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
@@ -324,13 +324,13 @@ test("cloneRepo runs `git lfs install --local` with the same env as the clone (B
   assert.equal(installOpts.env.HOME, ctx.home);
 });
 
-test("cloneRepo runs `git diff --name-only <range>` to enumerate LFS paths (BOOP-201)", async () => {
+test("cloneRepo runs `git diff --name-only <range>` to enumerate LFS paths (BOOP-7)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
   // The diff enumeration call sits after the checkout at index 4
   // (clone=0, lfs install=1, fetch=2, checkout=3, diff=4). It is
-  // the first step of the BOOP-201 scoped pull: without enumerating
+  // the first step of the BOOP-7 scoped pull: without enumerating
   // the diff paths, the runner cannot decide which LFS objects to
   // fetch.
   const diffArgs = deps.execFile.calls[4][1];
@@ -341,7 +341,7 @@ test("cloneRepo runs `git diff --name-only <range>` to enumerate LFS paths (BOOP
   ]);
 });
 
-test("cloneRepo runs the LFS diff enumeration with cwd locked to repoDir (BOOP-201)", async () => {
+test("cloneRepo runs the LFS diff enumeration with cwd locked to repoDir (BOOP-7)", async () => {
   const deps = makeDeps();
   const ctx = makeCtx();
   await cloneRepo(ctx.installationToken, ctx, deps);
@@ -349,7 +349,7 @@ test("cloneRepo runs the LFS diff enumeration with cwd locked to repoDir (BOOP-2
   assert.equal(diffOpts.cwd, PATHS.repoDir);
 });
 
-test("cloneRepo skips the LFS pull when the diff has no paths (BOOP-201)", async () => {
+test("cloneRepo skips the LFS pull when the diff has no paths (BOOP-7)", async () => {
   // Default mock execFile returns stdout="" for every call, so
   // `git diff --name-only` enumerates zero paths and the runner
   // skips the LFS pull entirely. The contract is "zero LFS network
@@ -368,7 +368,7 @@ test("cloneRepo skips the LFS pull when the diff has no paths (BOOP-201)", async
   assert.deepEqual(lfsCalls[0][1], ["lfs", "install", "--local"]);
 });
 
-test("cloneRepo falls back to full `git lfs pull` when the diff enumeration throws (BOOP-201)", async () => {
+test("cloneRepo falls back to full `git lfs pull` when the diff enumeration throws (BOOP-7)", async () => {
   // When the diff call itself throws (e.g. the diff range is
   // unreachable, which is rare but possible on a partial-clone
   // failure), the runner must NOT abort. It falls back to a full
@@ -408,7 +408,7 @@ test("cloneRepo falls back to full `git lfs pull` when the diff enumeration thro
 // the clone. On the runtime image (no git-lfs package) it exits
 // with `git: 'lfs' is not a git command` and throws. The pre-fix
 // code let the throw propagate out of cloneRepo, aborting every
-// review before the BOOP-201 fallback path could fire. The fix
+// review before the BOOP-7 fallback path could fire. The fix
 // wraps the call in a try/catch that logs and proceeds; the
 // subsequent lfsPathsFromDiff call decides whether to do a full
 // pull or skip entirely.
@@ -543,10 +543,10 @@ test("credential.helper from gitconfig is active without -c override (regression
   );
 });
 
-// --- BOOP-215: tenant PVC cached path ---------------------------
+// --- BOOP-15: tenant PVC cached path ---------------------------
 
 test("cloneRepo takes the cached path when ctx.tenantRepo is set", async () => {
-  // The receiver's BOOP-214 onboarding controller
+  // The receiver's BOOP-14 onboarding controller
   // populated the .git/ in the tenant PVC. The
   // runner's cached path: rev-parse (cache-hit
   // probe), set-url (refresh auth header), fetch,
@@ -587,8 +587,8 @@ test("cloneRepo takes the cached path when ctx.tenantRepo is set", async () => {
 });
 
 test("cloneRepo falls back to clone when the tenant PVC is empty", async () => {
-  // BOOP-215c: the .git/ directory is missing because
-  // BOOP-214's init Job has not yet populated the PVC.
+  // BOOP-15: the .git/ directory is missing because
+  // BOOP-14's init Job has not yet populated the PVC.
   // rev-parse --git-dir throws; the cached branch
   // falls through to a single clone --no-checkout +
   // lfs install --local, then the LFS scoped pull.
@@ -632,7 +632,7 @@ test("cloneRepo falls back to clone when the tenant PVC is empty", async () => {
 });
 
 test("cloneRepo skips lfs install --local on the empty-PVC fallback when git-lfs is missing", async () => {
-  // The BOOP-200 B-1 fallback applies to the empty-PVC
+  // The BOOP-6 B-1 fallback applies to the empty-PVC
   // path too: a missing git-lfs binary does not abort
   // the init. The LFS scoped pull also catches the
   // missing-binary case (its own try/catch falls back

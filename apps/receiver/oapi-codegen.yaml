@@ -1,4 +1,4 @@
-# BOOP-276b: oapi-codegen v2 configuration.
+# BOOP-33: oapi-codegen v2 configuration.
 # Invoked by `make api-gen` (see apps/receiver/Makefile):
 #   go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.4.1 \
 #     -config oapi-codegen.yaml ../api/openapi.yaml

@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-216: lease_test.go covers the AcquireLease +
+// BOOP-16: lease_test.go covers the AcquireLease +
 // ReleaseLease helpers. The fake clientset's
 // CoordinationV1().Leases() tracker covers Create /
 // Get / Update with resourceVersion-based optimistic
@@ -42,7 +42,7 @@ func newLeaseTestHandler(t *testing.T, objs ...runtime.Object) (*Handler, *fake.
 	}, kube
 }
 
-// emptyLeaseIn returns the BOOP-214 onboarding helper's
+// emptyLeaseIn returns the BOOP-14 onboarding helper's
 // empty Lease (no spec fields set) for seeding the fake
 // clientset. The tests above pass these as the
 // initial-state object so AcquireLease's first GET
@@ -56,7 +56,7 @@ func emptyLeaseIn(name string) *coordinationv1.Lease {
 	}
 }
 
-// BOOP-216: AcquireLease on a free Lease stamps the
+// BOOP-16: AcquireLease on a free Lease stamps the
 // holderIdentity, acquireTime, and renewTime.
 func TestAcquireLease_Free(t *testing.T) {
 	kube := fake.NewSimpleClientset(emptyLeaseIn("boop-acme-alpha-boop-lock"))
@@ -86,7 +86,7 @@ func TestAcquireLease_Free(t *testing.T) {
 	}
 }
 
-// BOOP-216: AcquireLease on a Lease with a non-matching
+// BOOP-16: AcquireLease on a Lease with a non-matching
 // holderIdentity blocks until the holder releases. The
 // test drives the release from a goroutine after a short
 // delay so the second poll finds the Lease free.
@@ -124,7 +124,7 @@ func TestAcquireLease_WaitsThenAcquires(t *testing.T) {
 	}
 }
 
-// BOOP-216: AcquireLease with the same holder as the
+// BOOP-16: AcquireLease with the same holder as the
 // existing holder (a webhook redelivery that retries
 // the acquire for the same Job) refreshes the Lease
 // without bumping leaseTransitions.
@@ -159,10 +159,10 @@ func TestAcquireLease_AlreadyHeldBySame(t *testing.T) {
 	}
 }
 
-// BOOP-216: AcquireLease when no Lease exists returns
+// BOOP-16: AcquireLease when no Lease exists returns
 // errLeaseNotProvisioned so submitJob can fall back to
 // the legacy EmptyDir work-volume path. A repo
-// onboarded before BOOP-214 is the canonical case.
+// onboarded before BOOP-14 is the canonical case.
 func TestAcquireLease_NotProvisioned(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	_, err := AcquireLease(context.Background(), kube, "dev-tools", "boop-acme-alpha-boop-lock", "boop-acme-alpha-boop-1-abc1234")
@@ -171,7 +171,7 @@ func TestAcquireLease_NotProvisioned(t *testing.T) {
 	}
 }
 
-// BOOP-216: AcquireLease with an already-cancelled
+// BOOP-16: AcquireLease with an already-cancelled
 // context returns ctx.Err() without spinning forever.
 // The Lease stays held by the original holder.
 func TestAcquireLease_ContextCancelled(t *testing.T) {
@@ -202,7 +202,7 @@ func TestAcquireLease_ContextCancelled(t *testing.T) {
 	}
 }
 
-// BOOP-216: ReleaseLease with a matching holder clears
+// BOOP-16: ReleaseLease with a matching holder clears
 // the holderIdentity. The compare-and-set branch.
 func TestReleaseLease_MatchingHolder(t *testing.T) {
 	holder := "boop-acme-alpha-boop-1-abc1234"
@@ -228,7 +228,7 @@ func TestReleaseLease_MatchingHolder(t *testing.T) {
 	}
 }
 
-// BOOP-216: ReleaseLease with a non-matching holder
+// BOOP-16: ReleaseLease with a non-matching holder
 // returns an error and does NOT mutate the Lease. The
 // load-bearing guard for "stale release from a crashed
 // receiver cannot drop the lock out from under a live
@@ -261,7 +261,7 @@ func TestReleaseLease_StaleRelease(t *testing.T) {
 	}
 }
 
-// BOOP-216: ReleaseLease on a Lease that's already free
+// BOOP-16: ReleaseLease on a Lease that's already free
 // is a no-op (the reconciler sees this on a re-processed
 // terminal Job; the contract is "release is idempotent").
 func TestReleaseLease_AlreadyFree(t *testing.T) {
@@ -271,7 +271,7 @@ func TestReleaseLease_AlreadyFree(t *testing.T) {
 	}
 }
 
-// BOOP-216: ReleaseLease on a missing Lease returns
+// BOOP-16: ReleaseLease on a missing Lease returns
 // errLeaseNotProvisioned so the reconciler can
 // distinguish "repo was offboarded" from "Lease held by
 // another runner".
@@ -283,7 +283,7 @@ func TestReleaseLease_NotProvisioned(t *testing.T) {
 	}
 }
 
-// BOOP-216: input validation. The helpers reject empty
+// BOOP-16: input validation. The helpers reject empty
 // args so a misconfigured caller surfaces loudly instead
 // of acquiring/releasing against an empty Lease name
 // (which would silently no-op against the right Lease).
@@ -307,7 +307,7 @@ func TestAcquireReleaseLease_RejectsEmpty(t *testing.T) {
 	}
 }
 
-// BOOP-216: full round-trip. Holder A holds the Lease;
+// BOOP-16: full round-trip. Holder A holds the Lease;
 // B's acquire blocks, A releases, B acquires, B
 // releases. Asserts the chain stays consistent so a
 // future refactor that drops the wait or skips the
@@ -358,7 +358,7 @@ func TestAcquireReleaseRoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-216: the lease helper's sentinel error uses
+// BOOP-16: the lease helper's sentinel error uses
 // errors.Is semantics so a future caller can wrap it
 // (errors.Join) and still identify "no Lease" without
 // string-matching. The test pins that contract.

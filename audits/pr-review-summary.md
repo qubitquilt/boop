@@ -42,4 +42,4 @@ a types-only patch bump. **Verdict: both approved and merged (squash) on 2026-09
 - The bun.lock + package-lock.json dual-contract in `apps/runner/Dockerfile:356` is documented
   and enforced by `--frozen-lockfile`, so lockfile drift fails the build loudly.
 - Toolchain pins in the runner image use the verify-then-unpack pattern with per-arch sha256
-  pins and fail the build on mismatch (BOOP-203).
+  pins and fail the build on mismatch (BOOP-9).

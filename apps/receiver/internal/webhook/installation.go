@@ -1,27 +1,27 @@
 package webhook
 
-// BOOP-241: per-tenant GitHub App onboarding.
+// BOOP-23: per-tenant GitHub App onboarding.
 //
 // When a tenant installs the BoopPr GitHub App on their
 // org, GitHub fires the `installation` event to the App's
-// webhook URL. For BOOP-241 the receiver reads the same
+// webhook URL. For BOOP-23 the receiver reads the same
 // event at the per-tenant /webhook/{slug} path the
-// BOOP-240 router created for that slug. The HMAC verify
+// BOOP-22 router created for that slug. The HMAC verify
 // runs against the tenant's encrypted webhook secret
-// (decrypted via BOOP-212's KMS provider), the same flow
+// (decrypted via BOOP-12's KMS provider), the same flow
 // a pull_request webhook lands in. The handler is what
 // turns a fresh install into a usable tenant row, a
-// per-repo PVC + Lease + init Job (BOOP-214), an admin
-// tenant_memberships row (BOOP-211), and a 24-hour
+// per-repo PVC + Lease + init Job (BOOP-14), an admin
+// tenant_memberships row (BOOP-11), and a 24-hour
 // session JWT in the X-Boop-Session-Setup response
 // header so the installer's browser lands on
 // /t/<slug>/home authenticated without a second login.
 //
 // The shared (homelab) App's install event keeps landing
-// at /webhook/legacy (BOOP-240d); the legacy handler
+// at /webhook/legacy (BOOP-22); the legacy handler
 // verifies against cfg.WebhookSecret and acks the
 // delivery, never triggering onboarding. Two coexisting
-// webhook paths is the BOOP-241e migration window — the
+// webhook paths is the BOOP-23 migration window — the
 // legacy path drops in a follow-up once every homelab
 // install has been migrated to a per-tenant App.
 
@@ -54,14 +54,14 @@ const reservedTenantSlugLegacy = "legacy"
 // installationMeta is the slice of the installation
 // payload the onboarding handler needs. The fields are
 // deliberately narrow: the receiver persists only what
-// later tickets (BOOP-273 tenant config, BOOP-274 PRs /
-// reports, BOOP-275 admin) read. The full payload is on
+// later tickets (BOOP-30 tenant config, BOOP-31 PRs /
+// reports, BOOP-32 admin) read. The full payload is on
 // the wire but storing the rest is wasted bytes and a
 // slow SELECT on every dashboard refresh.
 //
 // account_login is the GitHub login (org slug for an
 // Organisation install, user login for a User install)
-// and is the load-bearing tenant id — the BOOP-240
+// and is the load-bearing tenant id — the BOOP-22
 // webhook router keys the per-tenant URL on the same
 // string.
 type installationMeta struct {
@@ -233,9 +233,9 @@ func reposFromPayload(rs []*installationPayloadRep) []installationRepo {
 	return out
 }
 
-// handleInstallation is the BOOP-241 entry point for the
+// handleInstallation is the BOOP-23 entry point for the
 // per-tenant webhook when the event is `installation`.
-// The slug argument is the BOOP-240 routing result; the
+// The slug argument is the BOOP-22 routing result; the
 // HMAC verify above this call already matched the
 // slug's tenant row, so we know which tenant to onboard.
 //
@@ -252,7 +252,7 @@ func reposFromPayload(rs []*installationPayloadRep) []installationRepo {
 //     need to refresh credentials and metadata).
 //   - action == "added" / "removed" (the
 //     installation_repositories event's actions):
-//     add / remove each repo via BOOP-214 / BOOP-215.
+//     add / remove each repo via BOOP-14 / BOOP-15.
 //     No JWT reply.
 //
 // All three flows ack the delivery on success. A
@@ -329,18 +329,18 @@ func (h *Handler) handleInstallation(ctx context.Context, w http.ResponseWriter,
 	}
 }
 
-// onboardTenantFromInstallation is the BOOP-241b/c/d
+// onboardTenantFromInstallation is the BOOP-23/c/d
 // core: encrypt the per-tenant credentials, upsert the
 // tenants row, run OnboardTenantRepo for each repo,
 // upsert the admin tenant_memberships row.
 //
-// newTenantOnly (BOOP-365) provisions a NEW tenant deactivated:
+// newTenantOnly (BOOP-114) provisions a NEW tenant deactivated:
 // the caller passes true only when the delivery revealed an
 // account with no prior row (the legacy signup path), and the
 // tenant lands paused right after the upsert — visible in the
 // admin queue, running nothing until an operator resumes it.
 // Existing rows pass false: an install webhook never touches
-// the paused state of a tenant that already exists (BOOP-364
+// the paused state of a tenant that already exists (BOOP-113
 // made the upsert respect that; this parameter must not
 // undo it). The name is the precondition, not the effect
 // (review of #377 F1): true is safe only for an account with
@@ -393,7 +393,7 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	meta.ClientSecret = firstNotEmpty(meta.ClientSecret, cred.ClientSecret)
 	meta.WebhookSecret = firstNotEmpty(meta.WebhookSecret, cred.WebhookSecret)
 
-	// BOOP-241b: encrypt the credentials GitHub
+	// BOOP-23: encrypt the credentials GitHub
 	// delivered. Empty values are preserved as nil bytes
 	// (the upsert path treats them as "no change for
 	// this column") so a re-delivered `updated` payload
@@ -416,14 +416,14 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	}
 
 	appID := meta.InstallationID
-	// BOOP-260: the new tenant's limits come from the plan
+	// BOOP-26: the new tenant's limits come from the plan
 	// ladder (internal/store/pricing.go) — the same table
 	// docs/pricing.md publishes — instead of the
 	// hardcoded solo/boop-low/10GB/uncapped shape this
 	// path carried before the ladder existed. New installs
 	// land on Solo (1 GB PVC per repo, 5 reviews/day,
 	// boop-low); a plan upgrade is the operator's move
-	// (BOOP-260's billing page surfaces the limits the
+	// (BOOP-26's billing page surfaces the limits the
 	// tier buys).
 	spec := store.PlanSpecFor(store.PlanSolo)
 	tenant := store.Tenant{
@@ -434,13 +434,13 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 		GitHubAppClientID:        meta.ClientID,
 		GitHubAppClientSecretEnc: clientSecretEnc,
 		WebhookSecretEnc:         webhookSecretEnc,
-		// BOOP-289: the well-known CLI client id rides onto
+		// BOOP-46: the well-known CLI client id rides onto
 		// the row at install time so `boop auth login` works
 		// against the tenant from day one. The allow-list is
 		// operator-editable (public client ids, not secrets).
 		AllowedCLIClientIDs: []string{store.WellKnownCLIClientID},
 		// The spec's numbers ride onto the row so the
-		// BOOP-231 daily cap and the BOOP-214 PVC sizing
+		// BOOP-21 daily cap and the BOOP-14 PVC sizing
 		// enforce what the tier advertises. The display
 		// name defaults to the account login so the
 		// dashboard's tenant list shows something useful
@@ -455,11 +455,11 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 		return fmt.Errorf("onboard: upsert tenant: %w", err)
 	}
 
-	// BOOP-365: a new signup connects but does not run. The row
+	// BOOP-114: a new signup connects but does not run. The row
 	// lands paused so the admin tenant list is the queue; the
 	// Info line names the tenant and the installer so the queue
 	// is greppable. PauseTenant — not the upsert's paused column
-	// — is the writer (BOOP-364).
+	// — is the writer (BOOP-113).
 	if newTenantOnly {
 		if err := h.store.PauseTenant(ctx, meta.AccountLogin, true); err != nil {
 			return fmt.Errorf("onboard: pause new tenant: %w", err)
@@ -469,13 +469,13 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 			"tenant", meta.AccountLogin, "installer", meta.SenderLogin, "installation", meta.InstallationID)
 	}
 
-	// BOOP-241d: admin membership for the installing
+	// BOOP-23: admin membership for the installing
 	// user. UpsertMembership is idempotent on
 	// (tenant_id, user_id); a re-delivered `created`
 	// event lands on the same row. github_login is the
 	// sender's GitHub login so the dashboard's members
 	// list renders even before the user logs in via
-	// OAuth (BOOP-250).
+	// OAuth (BOOP-24).
 	if meta.SenderID != 0 && meta.SenderLogin != "" {
 		m := store.Membership{
 			TenantID:    meta.AccountLogin,
@@ -488,8 +488,8 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 		}
 	}
 
-	// BOOP-241c: per-repo onboarding. The
-	// OnboardTenantRepo helper is the BOOP-214b entry
+	// BOOP-23: per-repo onboarding. The
+	// OnboardTenantRepo helper is the BOOP-14 entry
 	// point; it creates the PVC, Lease, and init Job
 	// and writes the tenant_repos row. We call it once
 	// per repo in the install payload. A repo that
@@ -497,7 +497,7 @@ func (h *Handler) onboardTenantFromInstallation(ctx context.Context, meta instal
 	// the helper's already-exists-tolerant path so a
 	// re-delivery does not duplicate K8s objects.
 	//
-	// BOOP-365: a paused tenant gets the tenant_repos row only
+	// BOOP-114: a paused tenant gets the tenant_repos row only
 	// (no PVC, Lease, or init Job) — the resume endpoint
 	// provisions anything whose onboarding_state is not ready.
 	// The row is written only when missing so a paused LIVE
@@ -550,7 +550,7 @@ func (h *Handler) ensureTenantRepoRow(ctx context.Context, tenantID, owner, name
 
 // handleLegacyInstallation is the free-signup PoC branch:
 // an `installation` event delivered to /webhook/legacy by
-// the PLATFORM App (BOOP-240d route). The per-tenant path
+// the PLATFORM App (BOOP-22 route). The per-tenant path
 // above assumes the per-tenant App's own webhook secret
 // fired the delivery, which stock GitHub still does not
 // provide — a fresh signup's installation arrives through
@@ -560,7 +560,7 @@ func (h *Handler) ensureTenantRepoRow(ctx context.Context, tenantID, owner, name
 // credentials supplied by the platform App: when the payload
 // carries no client_id / client_secret (stock GitHub's
 // shape), the platform App's values ride an explicit
-// credentials override so the tenant's login leg (BOOP-250)
+// credentials override so the tenant's login leg (BOOP-24)
 // resolves immediately, and a fresh row also carries
 // WEBHOOK_SECRET as its webhook secret so its first PR event
 // HMAC-verifies instead of landing in the 503-retry limb.
@@ -601,7 +601,7 @@ func (h *Handler) handleLegacyInstallation(ctx context.Context, w http.ResponseW
 	}
 	// Secret-presence probe: does this account already carry a
 	// webhook blob? A missing blob on a fresh row is stamped from
-	// WEBHOOK_SECRET below (the B1 contract), and — BOOP-365 —
+	// WEBHOOK_SECRET below (the B1 contract), and — BOOP-114 —
 	// "no row yet" is what marks the install as a NEW signup the
 	// deactivation below applies to. An existing row (the homelab
 	// seed, a queued signup, a resumed tenant) is never re-gated:
@@ -699,7 +699,7 @@ func (h *Handler) syncRepositoriesEvent(ctx context.Context, w http.ResponseWrit
 	writeAck(w, "accepted", "repositories synced", deliveryID)
 }
 
-// syncInstallationRepositories handles the BOOP-241f
+// syncInstallationRepositories handles the BOOP-23
 // `installation_repositories` event: for each added
 // repo, OnboardTenantRepo (PVC + Lease + init Job); for
 // each removed repo, delete the tenant_repos row. The
@@ -716,7 +716,7 @@ func (h *Handler) syncRepositoriesEvent(ctx context.Context, w http.ResponseWrit
 // a transient K8s API hiccup on the first repo does not
 // strand the rest of the add/remove list.
 func (h *Handler) syncInstallationRepositories(ctx context.Context, tenantID string, meta installationMeta) error {
-	// BOOP-365: a paused tenant records added repos without
+	// BOOP-114: a paused tenant records added repos without
 	// provisioning them — the resume endpoint provisions
 	// everything not yet ready at activation, so nothing runs
 	// (no PVC, Lease, or init Job) until an operator says so.
@@ -759,9 +759,9 @@ func (h *Handler) syncInstallationRepositories(ctx context.Context, tenantID str
 	return nil
 }
 
-// SessionClaims and SessionTenantClaim are the BOOP-241 /
-// BOOP-250 session JWT shapes. The implementation moved to
-// internal/auth (BOOP-250) — the webhook package mints
+// SessionClaims and SessionTenantClaim are the BOOP-23 /
+// BOOP-24 session JWT shapes. The implementation moved to
+// internal/auth (BOOP-24) — the webhook package mints
 // through auth.SessionManager so the install header and the
 // OAuth callback produce byte-identical tokens — and the
 // aliases keep this package's public surface (and the
@@ -773,7 +773,7 @@ type (
 
 // mintSessionJWT delegates to the shared auth.SessionManager.
 // See internal/auth/session.go for the claim shape, the 24h
-// TTL, and the jti semantics the revocation list (BOOP-250c)
+// TTL, and the jti semantics the revocation list (BOOP-24)
 // keys on.
 func (h *Handler) mintSessionJWT(tenantID string, userID int64, role store.Role) (string, error) {
 	if h.sessions == nil {

@@ -1,6 +1,6 @@
 "use client";
 
-// BOOP-379: the tag primitive. Severity and lens were table
+// BOOP-128: the tag primitive. Severity and lens were table
 // columns that repeated the same two values down the page and
 // could not be filtered; as tags they become the filter
 // dimensions the findings and PR-detail views want.

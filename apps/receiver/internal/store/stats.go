@@ -485,7 +485,7 @@ func (s *Store) PerModel(ctx context.Context, from, to time.Time) ([]ModelRollup
 //	     supported by SQLite and rolling our own is not worth
 //	     the test surface).
 //
-// bucketFormat returns the to_char pattern (BOOP-290h:
+// bucketFormat returns the to_char pattern (BOOP-47:
 // SQLite's strftime is gone) whose output matches
 // bucketFormatForParse exactly — hour buckets render as
 // "<date>T<hour>:00:00Z", day buckets as "<date>T00:00:00Z",

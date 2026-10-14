@@ -8,11 +8,11 @@ See also: [receiver.md](./receiver.md), [product.md](./product.md),
 
 ## Endpoint
 
-- `POST /webhook/{slug}` — per-tenant entry point (BOOP-240). The slug
+- `POST /webhook/{slug}` — per-tenant entry point (BOOP-22). The slug
   is the tenant id; the HMAC verifies against that tenant's
   KMS-decrypted webhook secret (`tenants.webhook_secret_enc`). Unknown
   slug → 404.
-- `POST /webhook/legacy` — the pre-BOOP-240 path. Resolves the tenant
+- `POST /webhook/legacy` — the pre-BOOP-22 path. Resolves the tenant
   from the body's `installation.id`; `WEBHOOK_SECRET` is only a
   fallback for unknown tenants and only while
   `BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1` (main.go:146). Once that flag is
@@ -38,31 +38,31 @@ Body is read up to 1 MiB (`1<<20`); over that → 411.
 | Event | Action filter | Effect |
 |---|---|---|
 | `pull_request` | `opened` | Submit a Job, post 🐾 |
-| `pull_request` | `synchronize` AND the push is bot-authored (sender.login == the App's bot login, with the head commit's committer account as the fallback) AND the head commit carries the whole-line `Auto-fix: boop` trailer (BOOP-413) | Submit a Job — this is the auto-fix wave's automatic re-review. The commit fetch happens with the installation token; a fetch error is treated as not-matching (fail closed). Everything downstream is the standard machinery: dedupe on the new SHA, Lease serialization, `PR_PREVIOUS_HEAD_SHA` resolving to the original review's sha because the fix summary carries no head-sha marker. |
+| `pull_request` | `synchronize` AND the push is bot-authored (sender.login == the App's bot login, with the head commit's committer account as the fallback) AND the head commit carries the whole-line `Auto-fix: boop` trailer (BOOP-162) | Submit a Job — this is the auto-fix wave's automatic re-review. The commit fetch happens with the installation token; a fetch error is treated as not-matching (fail closed). Everything downstream is the standard machinery: dedupe on the new SHA, Lease serialization, `PR_PREVIOUS_HEAD_SHA` resolving to the original review's sha because the fix summary carries no head-sha marker. |
 | `pull_request` | any other (`reopened`, plain `synchronize`, `ready_for_review`, `closed`, `edited`, `assigned`, `labeled`, `unlabeled`, `review_requested`, `review_request_removed`, …) | Ack `ignored`, no Job (but the PR row is still upserted — see below) |
 | `issue_comment` | `created` on a PR (`issue.pull_request` set) + comment body matches the request grammar | Submit a Job, react 👀 (QUB-114 reaction mode); no status comment |
 | `issue_comment` | `created` on a plain issue | Ack `ignored` |
 | `issue_comment` | `created` from a sender matching `BOT_LOGIN` (when set) | Ack `ignored` (self-mention) |
 | `issue_comment` | `created` on a PR but body does not match the request grammar | Ack `ignored` |
 | `issue_comment` | any action other than `created` | Ack `ignored` |
-| `installation` | `created` / `updated` (BOOP-241) | Onboard/refresh the tenant: upsert tenant row (KMS-encrypted credentials), run `OnboardTenantRepo`, upsert the installer's admin membership; `created` only sets the 24h `X-Boop-Session-Setup` JWT (`installation.go:291`) |
+| `installation` | `created` / `updated` (BOOP-23) | Onboard/refresh the tenant: upsert tenant row (KMS-encrypted credentials), run `OnboardTenantRepo`, upsert the installer's admin membership; `created` only sets the 24h `X-Boop-Session-Setup` JWT (`installation.go:291`) |
 | `installation` | `deleted`/`suspend`/`unsuspend` | Ack `ignored` (not onboarding flows) |
 | `installation_repositories` | `added`/`removed` | Sync repos: `OnboardTenantRepo` per added repo (PVC + Lease + init Job), tenant-repo row removed for removed repos |
 | anything else | — | Ack `ignored` (logged at debug) |
 
 ## Receiver-side behavior notes
 
-### Tracked-PR upsert before gates (BOOP-272)
+### Tracked-PR upsert before gates (BOOP-29)
 
 Every `pull_request` event upserts the `prs` row (named
-`tracked_prs` until BOOP-370's v28 rename) **before** any
+`tracked_prs` until BOOP-119's v28 rename) **before** any
 review gate (handler.go:870-897) — action, `skip-review` label, and
 tenant pause do not suppress the row (the tenant PRs feed wants it).
 The upsert never touches `review_status` (that is
 `MarkPRReviewStatus`'s column). Unknown-tenant deliveries (legacy path,
 no slug match) stay untracked.
 
-### `rate_limited` ack (BOOP-231)
+### `rate_limited` ack (BOOP-21)
 
 A paused tenant or a reached `daily_review_limit` acks `rate_limited`
 (handler.go:1334, 2261-2311) with the reason code in the status

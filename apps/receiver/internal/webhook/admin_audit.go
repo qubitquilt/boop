@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-275d: the platform-wide audit read.
+// BOOP-32: the platform-wide audit read.
 //
 //	GET /api/admin/audit
 //
@@ -19,12 +19,12 @@ import (
 )
 
 // AdminAuditResponse is the body of GET /api/admin/audit
-// (BOOP-275d). The store's projection carries target_type
+// (BOOP-32). The store's projection carries target_type
 // (the action's first dotted segment) so the admin UI can
 // group without re-parsing the action.
 type AdminAuditResponse = store.PlatformAuditPage
 
-// AdminAudit serves GET /api/admin/audit (BOOP-275d).
+// AdminAudit serves GET /api/admin/audit (BOOP-32).
 func (h *Handler) AdminAudit(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)

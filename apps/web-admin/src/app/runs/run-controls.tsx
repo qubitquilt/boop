@@ -4,13 +4,13 @@ import { useState } from "react";
 import { Button, Input } from "@boop/ui";
 import { adminJson, adminFetch, BoopApiError, type components } from "@boop/api-client/admin";
 
-// BOOP-393: the run-detail rerun control. Two-step inline
+// BOOP-142: the run-detail rerun control. Two-step inline
 // confirm (the danger-zone pattern) + a required reason — the
 // empty-reason input disables the confirm button, mirroring
 // the offboard type-to-confirm discipline. A 409 surfaces the
 // receiver's reason text, not a generic failure.
 //
-// BOOP-394: the cancel control beside it — pending/running
+// BOOP-143: the cancel control beside it — pending/running
 // runs only; on 409 (already terminal) the parent's live
 // polling refreshes the page, so the control re-renders to
 // the rerun-only state instead of erroring.

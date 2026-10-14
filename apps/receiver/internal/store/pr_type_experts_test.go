@@ -1,6 +1,6 @@
 package store
 
-// BOOP-292d tests: the pr_type_experts default-pool table —
+// BOOP-49 tests: the pr_type_experts default-pool table —
 // seed idempotence, list/get ordering, the admin PATCH, the
 // unknown-type sentinel, and the Job-env marshalling.
 

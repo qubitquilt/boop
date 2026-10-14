@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-347 handler tests: the prior_findings write path.
+// BOOP-96 handler tests: the prior_findings write path.
 //
 // The properties worth pinning are the ones the runner's delivery contract
 // depends on — a token minted for Job A cannot write Job B, a re-POST does

@@ -3,7 +3,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { adminFetch, adminJson } from "@boop/api-client/admin";
 
-// BOOP-279 D8: the client-component execution mode. The
+// BOOP-36 D8: the client-component execution mode. The
 // provider carries the same-origin admin surface through
 // the /api/* proxy rewrites — the browser's
 // boop_admin_session cookie rides automatically, so the

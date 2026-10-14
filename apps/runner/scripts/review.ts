@@ -462,7 +462,7 @@ async function main() {
   // the App-required fields when the gate sees local mode).
   const headShort = headSha.slice(0, 7);
   const outDir = outputDir;
-  // BOOP-315: mint the run id here (not inside run()) so the
+  // BOOP-65: mint the run id here (not inside run()) so the
   // artifact manifest, the runner's ctx.reviewId, and the
   // streams dir all reference the same id.
   const reviewId = randomUUID();
@@ -548,7 +548,7 @@ async function main() {
     // fresh review override via BOOP_DISPATCH_SNAPSHOT_PATH=
     // or by changing --workdir.
     BOOP_DISPATCH_SNAPSHOT_PATH: path.join(workdir, "expert-progress.json"),
-    // BOOP-315: stream sinks. Every dispatch stage's SDK call
+    // BOOP-65: stream sinks. Every dispatch stage's SDK call
     // appends its raw event stream + summary digest under
     // <outDir>/streams/<reviewId>/<stage>/.
     BOOP_REVIEW_ID: reviewId,

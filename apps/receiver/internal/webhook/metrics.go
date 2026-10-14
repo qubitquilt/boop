@@ -295,7 +295,7 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 		h.metrics = newMetricsCounters()
 	}
 	h.metrics.WriteProm(w)
-	// BOOP-356: the retrospective series are store-derived, so they are
+	// BOOP-105: the retrospective series are store-derived, so they are
 	// written AFTER the in-memory counters rather than inside WriteProm —
 	// the counters struct knows nothing about the store.
 	h.writeRetroProm(r.Context(), w)
@@ -375,7 +375,7 @@ func (h *Handler) MetricsFromStore(ctx context.Context) {
 // /api/stats/kill-filter.
 var _ = (*Handler)(nil) // keep imports in sync
 
-// --- BOOP-356: the retrospective series --------------------------------
+// --- BOOP-105: the retrospective series --------------------------------
 //
 // These are read from the STORE at scrape time rather than accumulated in
 // memory like the review counters. The retro's own state lives in Postgres
@@ -390,7 +390,7 @@ var _ = (*Handler)(nil) // keep imports in sync
 
 const retroBudgetCeilingUSD = 5.00
 
-// writeRetroProm emits the five BOOP-356 series. Best-effort: a store error
+// writeRetroProm emits the five BOOP-105 series. Best-effort: a store error
 // emits nothing rather than failing the scrape, because a broken
 // /metrics is worse than a missing retrospective series.
 func (h *Handler) writeRetroProm(ctx context.Context, w io.Writer) {
@@ -451,7 +451,7 @@ func (h *Handler) writeRetroProm(ctx context.Context, w io.Writer) {
 	}
 	fmt.Fprintf(w, "boop_retro_budget_remaining_usd %.6f\n", remaining)
 
-	fmt.Fprintln(w, "# HELP boop_retro_scope_violations_total Observations dropped by the scope gate (BOOP-356)")
+	fmt.Fprintln(w, "# HELP boop_retro_scope_violations_total Observations dropped by the scope gate (BOOP-105)")
 	fmt.Fprintln(w, "# TYPE boop_retro_scope_violations_total counter")
 	fmt.Fprintf(w, "boop_retro_scope_violations_total %d\n", violations)
 }

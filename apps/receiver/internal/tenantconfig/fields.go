@@ -144,7 +144,7 @@ func validateRunnerResources(value json.RawMessage) error {
 }
 
 // validateSetupManifest: the parsed .boop/setup.yaml
-// content. Shape is owned by the runner (BOOP-202); the
+// content. Shape is owned by the runner (BOOP-8); the
 // receiver only requires a non-null object.
 func validateSetupManifest(value json.RawMessage) error {
 	return validateFreeJSONObject(FieldSetupManifest, value)

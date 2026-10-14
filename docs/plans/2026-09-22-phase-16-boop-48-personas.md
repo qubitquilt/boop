@@ -1,12 +1,12 @@
-# Plan: BOOP-291 — store: personas table + seeds + tenant addendum
+# Plan: BOOP-48 — store: personas table + seeds + tenant addendum
 
 Date: 2026-09-22 · Status: draft · Phase 16 · Ticket:
-[BOOP-291](../tickets/BOOP-291-store-personas.md)
-(stack slot 43; depends on BOOP-290). Sibling plans:
-[288](./2026-09-22-phase-13-boop-288-remove-old-dashboard.md)
-· [289](./2026-09-22-phase-14-boop-289-cli-multi-tenancy.md)
-· [290](./2026-09-22-phase-15-boop-290-postgres.md)
-· [292](./2026-09-22-phase-17-boop-292-experts.md).
+[BOOP-48](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/xb26pzmxv1qlue776vjjvybi)
+(stack slot 43; depends on BOOP-47). Sibling plans:
+[288](./2026-09-22-phase-13-boop-45-remove-old-dashboard.md)
+· [289](./2026-09-22-phase-14-boop-46-cli-multi-tenancy.md)
+· [290](./2026-09-22-phase-15-boop-47-postgres.md)
+· [292](./2026-09-22-phase-17-boop-49-experts.md).
 
 ## Goal (ticket, restated)
 
@@ -24,16 +24,16 @@ criterion: seed-on-start, the lighthearted PATCH with
 
 - Persona today: `jobbuilder.go` stamps
   `BOOP_PERSONA_JSON` from the tenant's `PersonaConfig`
-  (the BOOP-270 `tenant_config.persona` FieldDocument);
+  (the BOOP-27 `tenant_config.persona` FieldDocument);
   the runner reads it in `config.ts` and assembles prompts
   in `prompt_parts.ts`; the persona flourishes live in
   `skills/boop/resources/persona.md`.
-- BOOP-282's landed persona screen edits the legacy
+- BOOP-39's landed persona screen edits the legacy
   `{name, voice, signature, vocabulary, sample_lines}`
   shape — 291 migrates that blob and reworks the screen
   (the ticket's UI-extensions section).
 - The admin preview endpoint (291h) is the receiver half
-  of BOOP-287f's forward reference — this ticket ships the
+  of BOOP-44's forward reference — this ticket ships the
   endpoint; the web-admin preview pane ships with it
   (settings/personas page is absent today, per 287 D9).
 
@@ -74,7 +74,7 @@ line (291f). `config.ts` + `prompt_parts.ts` updates per
 D5 — Tenant pick endpoint: `PATCH
 /api/tenants/<id>/config/persona` accepts the combined
 `{persona_id, persona_addendum}` body — the 291h extension
-of the BOOP-273 patch surface, with
+of the BOOP-30 patch surface, with
 `internal/tenantconfig/persona.go` validators reworked to
 the new shape (422s per 291i: notes ≤ 2000 chars,
 forbidden_terms ≤ 200, slider ranges, tier-gated persona_id).
@@ -86,7 +86,7 @@ D6 — Admin CRUD per 291h: `GET /api/admin/personas[/<id>]`,
 tier_min, audited `persona.<id>.update`), and `POST
 /api/admin/personas/<id>/preview` (fake walkthrough + diff
 → one finding under the proposed persona + addendum,
-rate-limited 10/h/admin). **The BOOP-287f preview pane in
+rate-limited 10/h/admin). **The BOOP-44 preview pane in
 web-admin lands with this ticket** — the endpoint without
 the pane is the half the evaluation flagged; close both
 halves here.
@@ -100,7 +100,7 @@ persona freeform editor retires with the data migration.
 
 D8 — Tier gate: `persona_id` PATCH rejects a persona whose
 `tier_min` exceeds the tenant's plan — same gate shape
-BOOP-292 reuses for skills.
+BOOP-49 reuses for skills.
 
 ## Work plan
 
@@ -142,7 +142,7 @@ row + the data migration's NULL-persona_id fallback.
 - docs/pricing.md: persona `tier_min` note (pre-gate for
   292's full ladder).
 - docs/product.md: the picker + addendum editor.
-- tickets README: land BOOP-291 (and BOOP-287f's pane).
+- tickets README: land BOOP-48 (and BOOP-44's pane).
 
 ## Risks / open questions
 
@@ -153,7 +153,7 @@ row + the data migration's NULL-persona_id fallback.
   customization — the round-trip test (blob → notes →
   read-back) is part of 291j.
 - The addendum editor's chip/slider UX should reuse the
-  BOOP-278 primitives (ConfigForm generic + a small
+  BOOP-35 primitives (ConfigForm generic + a small
   `ChipInput` if needed) — no new framework.
 
 ## Effort

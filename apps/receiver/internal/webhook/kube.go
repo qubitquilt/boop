@@ -24,7 +24,7 @@ func newInClusterClient() (kubernetes.Interface, error) {
 // back to KUBECONFIG when running out-of-cluster (tests
 // and a developer's local setup). Used by both the typed
 // client (newInClusterClient) and the dynamic client
-// (BOOP-240, the IngressRoute controller). Centralising the
+// (BOOP-22, the IngressRoute controller). Centralising the
 // fallback keeps both code paths agreeing on the same source
 // of truth — a developer running the receiver against a
 // local kubeconfig gets the same CRs that the cluster

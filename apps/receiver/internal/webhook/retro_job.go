@@ -1,6 +1,6 @@
 package webhook
 
-// The retrospective Job (BOOP-351).
+// The retrospective Job (BOOP-100).
 //
 // buildJob cannot be reused. Its first 22 lines are five mandatory
 // validations that all assume a PR exists (validateBaseRef,
@@ -43,7 +43,7 @@ const retroJobDeadlineSeconds = int64(600)
 
 // retroJobLabel is the label that keeps a retro Job out of both other
 // surfaces: /api/reviews (which selects app=boop and would report a failed
-// retro as a failed customer review) and the reconciler (BOOP-351 narrowed
+// retro as a failed customer review) and the reconciler (BOOP-100 narrowed
 // its list to app=boop).
 const retroJobLabel = "boop-retrospective"
 
@@ -186,7 +186,7 @@ func buildRetrospectiveJob(v templateVars, namespace string, c store.RetroCandid
 							VolumeSource: corev1.VolumeSource{
 								ConfigMap: &corev1.ConfigMapVolumeSource{
 									LocalObjectReference: corev1.LocalObjectReference{Name: boopRunnerConfigConfigMap},
-									// The rubric (BOOP-355) is a
+									// The rubric (BOOP-104) is a
 									// hand-written prefix entry, not a
 									// generated one: the retro is not a
 									// dispatchable skill, so gen-skill-index

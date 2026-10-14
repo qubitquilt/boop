@@ -1,6 +1,6 @@
 package store
 
-// BOOP-270: the tenant_config store tests. The exit
+// BOOP-27: the tenant_config store tests. The exit
 // criterion lives here: the seed row reads back, a
 // single-field patch replaces its subtree without touching
 // the rest of the row, and the audit trail records the
@@ -24,7 +24,7 @@ func seedConfigTenant(t *testing.T, s *Store, id string) {
 	}
 }
 
-// BOOP-270: a missing row is the unknown sentinel, not an
+// BOOP-27: a missing row is the unknown sentinel, not an
 // error-shaped default — callers decide whether to build
 // one via DefaultTenantConfig.
 func TestTenantConfig_GetUnknown(t *testing.T) {
@@ -34,7 +34,7 @@ func TestTenantConfig_GetUnknown(t *testing.T) {
 	}
 }
 
-// BOOP-270: the default row round-trips — the Boop persona
+// BOOP-27: the default row round-trips — the Boop persona
 // parses, the allowlist is the wildcard, and every override
 // document is present-but-empty so the runner's built-ins
 // win.
@@ -87,7 +87,7 @@ func TestTenantConfig_DefaultRoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-270 exit criterion: a patch on one field replaces
+// BOOP-27 exit criterion: a patch on one field replaces
 // that subtree and nothing else, and the audit row records
 // the actor + the old/new diff.
 func TestTenantConfig_PatchField(t *testing.T) {
@@ -195,7 +195,7 @@ func TestTenantConfig_PatchField(t *testing.T) {
 	}
 }
 
-// BOOP-270: object fields MERGE — a patch that names one
+// BOOP-27: object fields MERGE — a patch that names one
 // key keeps the rest of the document. (The full-replace
 // gesture is UpsertTenantConfig; the patch is a merge.)
 func TestTenantConfig_PatchMergesObjects(t *testing.T) {
@@ -278,7 +278,7 @@ func TestTenantConfig_PatchCreatesMissingRow(t *testing.T) {
 	}
 }
 
-// BOOP-270: the PATCH path's guards — unknown fields,
+// BOOP-27: the PATCH path's guards — unknown fields,
 // malformed JSON, non-array writes to array fields, missing
 // actors, unknown tenants.
 func TestTenantConfig_PatchRejects(t *testing.T) {

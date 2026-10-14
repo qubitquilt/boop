@@ -1,6 +1,6 @@
-// New decisions, all default-off (BOOP-345).
+// New decisions, all default-off (BOOP-94).
 //
-// BOOP-341 through BOOP-344 replace parsing — like-for-like, the
+// BOOP-90 through BOOP-93 replace parsing — like-for-like, the
 // same questions asked through a cheaper transport. These six are
 // different: each adds behaviour that did not exist, and each has
 // a new failure mode. So each ships dark behind its own
@@ -15,7 +15,7 @@
 //   - Meaning drift is the real risk of a text-rewriting
 //     polisher, and nothing checked it. The 2026-09-17 canon#5 run
 //     shipped a two-iteration small-drift loop that ended where it
-//     started; BOOP-322 capped the budget but did not look at what
+//     started; BOOP-72 capped the budget but did not look at what
 //     the rewrite said.
 //   - `classifyPriorFindings` is mechanical by design and says so;
 //     its `not-verifiable` bucket is the honest answer to "I

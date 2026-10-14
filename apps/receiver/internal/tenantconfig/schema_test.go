@@ -1,6 +1,6 @@
 package tenantconfig
 
-// BOOP-273 schema + diff unit tests. The validators are
+// BOOP-30 schema + diff unit tests. The validators are
 // load-bearing for the API handlers' 422 responses; each
 // per-field validator gets a "valid baseline" test plus
 // the ticket's named failure cases.
@@ -15,7 +15,7 @@ import (
 // to keep the table-driven tests readable.
 func raw(s string) json.RawMessage { return json.RawMessage(s) }
 
-// BOOP-273: the ticket names budget.on_cap_behavior
+// BOOP-30: the ticket names budget.on_cap_behavior
 // validation specifically.
 func TestValidate_BudgetOnCapBehavior(t *testing.T) {
 	cases := []struct {
@@ -52,7 +52,7 @@ func TestValidate_BudgetOnCapBehavior(t *testing.T) {
 	}
 }
 
-// BOOP-273: persona.name is required; extras are rejected
+// BOOP-30: persona.name is required; extras are rejected
 // (the UI's typo defense).
 func TestValidate_PersonaShape(t *testing.T) {
 	cases := []struct {
@@ -61,7 +61,7 @@ func TestValidate_PersonaShape(t *testing.T) {
 		wantErr bool
 		errMsg  string
 	}{
-		// BOOP-291: the persona field is the combined
+		// BOOP-48: the persona field is the combined
 		// {persona_id, persona_addendum} shape.
 		{"combined shape", `{"persona_id":"lighthearted","persona_addendum":{"notes":"x"}}`, false, ""},
 		{"pick only", `{"persona_id":"direct"}`, false, ""},

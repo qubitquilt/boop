@@ -1,8 +1,8 @@
-# BOOP-339: the syntax frontend comes from mirror.gcr.io too —
+# BOOP-89: the syntax frontend comes from mirror.gcr.io too —
 # `docker/dockerfile` is itself a Docker Hub image, and BuildKit
 # fetches it before it reads anything else in this file.
 # syntax=mirror.gcr.io/docker/dockerfile:1.7
-# BOOP-290i: the base moves from distroless/static to
+# BOOP-47: the base moves from distroless/static to
 # distroless/base-debian12 — the pgx driver is pure Go
 # (CGO_ENABLED=0 still), but the backup loop shells out to
 # pg_dump, which needs libc + libpq + CA certs the static

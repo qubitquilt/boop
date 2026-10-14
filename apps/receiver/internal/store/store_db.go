@@ -11,7 +11,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// Open returns a Store backed by Postgres at dsn (BOOP-290b).
+// Open returns a Store backed by Postgres at dsn (BOOP-47).
 // The DSN is the standard
 // postgres://user:pass@host:port/dbname?sslmode=disable form.
 //
@@ -79,7 +79,7 @@ func OpenFromEnv(ctx context.Context) (*Store, error) {
 }
 
 // EnvDatabaseURL is the environment variable carrying the
-// Postgres DSN (BOOP-290b/290e).
+// Postgres DSN (BOOP-47).
 const EnvDatabaseURL = "BOOP_DATABASE_URL"
 
 // DatabaseURLFromEnv reads the DSN env var.

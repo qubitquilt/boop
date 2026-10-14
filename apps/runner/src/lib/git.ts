@@ -58,7 +58,7 @@ export function createCleanupRegistry(opts: { errlog: (stage: string, msg: strin
 // pre-existing QUB-116 regression test in git.test.ts already
 // encodes the URL format; this function finally agrees with it.
 //
-// Exported so the BOOP-214 init mode (lib/init_mode.ts) can share
+// Exported so the BOOP-14 init mode (lib/init_mode.ts) can share
 // the credential dance with cloneRepo.
 export async function writeCredentialFile(
   token: string,
@@ -77,7 +77,7 @@ export async function writeCredentialFile(
   });
 }
 
-// writeGitconfig is exported so the BOOP-214 init mode
+// writeGitconfig is exported so the BOOP-14 init mode
 // (lib/init_mode.ts) can share the credential + gitconfig
 // dance with cloneRepo. The function lives here so a
 // future change to the runner's git plumbing (e.g.
@@ -106,7 +106,7 @@ export async function writeGitconfig(
 }
 
 /**
- * BOOP-362: how much history the review-path clone keeps.
+ * BOOP-111: how much history the review-path clone keeps.
  *
  * The clone was `--depth 50`, which is enough to diff and not
  * enough to answer "why is this code shaped like this". Measured
@@ -161,12 +161,12 @@ export async function cloneRepo(
   const baseRef = assertSafeRef("PR_BASE_REF", ctx.prBaseRef);
   const headSha = assertSafeSha("PR_HEAD_SHA", ctx.prHeadSha);
 
-  // BOOP-215: tenant-PVC checkout. When the receiver has
-  // provisioned a per-tenant PVC (BOOP-214), the .git/
+  // BOOP-15: tenant-PVC checkout. When the receiver has
+  // provisioned a per-tenant PVC (BOOP-14), the .git/
   // directory already exists; skip the clone and run a
   // scoped fetch + checkout instead. The first review of
   // a freshly onboarded PVC hits the empty-PVC fallback
-  // (the BOOP-214 init Job ran but the receiver's
+  // (the BOOP-14 init Job ran but the receiver's
   // onboarding helper did not write the .git into the
   // PVC yet — the init Job does; the runner's checkout
   // runs after the next review's clone, which is
@@ -191,7 +191,7 @@ export async function cloneRepo(
     [
       "-c", "protocol.version=2",
       "clone",
-      // BOOP-362: was 50. Enough to diff, not enough to explain.
+      // BOOP-111: was 50. Enough to diff, not enough to explain.
       // See REVIEW_CLONE_DEPTH for the measurements behind 200.
       "--depth", String(REVIEW_CLONE_DEPTH),
       "--no-single-branch",
@@ -205,7 +205,7 @@ export async function cloneRepo(
     await postStatus("clone");
   }
 
-  // BOOP-200: register LFS smudge / clean filters scoped to this
+  // BOOP-6: register LFS smudge / clean filters scoped to this
   // clone. `--local` writes to .git/config (the repo-local config)
   // instead of touching the system or global gitconfig, so the
   // filters cannot leak into the next Job's clone or the runner
@@ -217,7 +217,7 @@ export async function cloneRepo(
   // libssl3 zlib1g` in apps/runner/Dockerfile:397), so
   // `git lfs install --local` exits with `git: 'lfs' is not a git
   // command`. The throw propagates out of cloneRepo and aborts
-  // every review before the BOOP-201 fallback path can fire. The
+  // every review before the BOOP-7 fallback path can fire. The
   // scoped pull's catch block already anticipates "git lfs is not
   // installed" — the install call must reach that fallback rather
   // than abort the clone. We catch ENOENT-style failures and any
@@ -264,10 +264,10 @@ export async function cloneRepo(
   await runLfsScopedPull(paths.repoDir, ctx, baseRef, headSha, gitEnv, execFile, log);
 }
 
-// tenantPVCFetchAndCheckout is the BOOP-215 cached path.
+// tenantPVCFetchAndCheckout is the BOOP-15 cached path.
 // Skits the rm + mkdir + clone + lfs-install, then runs:
 //   1. `git rev-parse --git-dir` to detect the empty-PVC
-//      case (the BOOP-214 init Job did not populate the
+//      case (the BOOP-14 init Job did not populate the
 //      PVC for this exact (tenant, owner, name) yet —
 //      e.g. a fresh-onboard race).
 //   2. `git remote set-url origin <tokenized-url>` to
@@ -293,7 +293,7 @@ async function tenantPVCFetchAndCheckout(
 ): Promise<void> {
   // Empty-PVC detection. `git rev-parse --git-dir` is the
   // cheapest probe — it succeeds when .git exists (the
-  // BOOP-214 init Job populated the PVC) and throws when
+  // BOOP-14 init Job populated the PVC) and throws when
   // the directory is empty (the init Job has not yet
   // landed). The catch block falls back to the legacy
   // clone path: `git clone --no-checkout` materialises
@@ -331,7 +331,7 @@ async function tenantPVCFetchAndCheckout(
         { env: gitEnv, cwd: repoDir, timeout: 60_000 },
       );
     } catch {
-      // BOOP-200 B-1 fallback: missing git-lfs is a
+      // BOOP-6 B-1 fallback: missing git-lfs is a
       // non-fatal condition; the LFS scoped pull has
       // its own try/catch for the same reason.
     }
@@ -402,7 +402,7 @@ async function tenantPVCFetchAndCheckout(
   );
 }
 
-// runLfsScopedPull is the shared BOOP-201 scoped-pull
+// runLfsScopedPull is the shared BOOP-7 scoped-pull
 // path; both the clone and cached branches call into it.
 // The function is extracted so the cached-path
 // branch does not duplicate the diff enumeration +
@@ -416,8 +416,8 @@ async function runLfsScopedPull(
   execFile: ExecFileLike,
   log: (stage: string, msg: string, extra?: Record<string, unknown>) => void,
 ): Promise<void> {
-  // BOOP-201: scope the LFS pull to the diff's LFS paths. The
-  // full pull from BOOP-200 wastes bandwidth on every review —
+  // BOOP-7: scope the LFS pull to the diff's LFS paths. The
+  // full pull from BOOP-6 wastes bandwidth on every review —
   // a 15 GB LFS monorepo transferred its full object set even
   // when the diff only touched ten paths.
   //

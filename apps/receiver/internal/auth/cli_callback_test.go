@@ -1,6 +1,6 @@
 package auth
 
-// Tests for the BOOP-289 CLI loopback flow: the cli=1 login
+// Tests for the BOOP-46 CLI loopback flow: the cli=1 login
 // params, the allow-list gate, the one-time exchange code,
 // the cli-callback trade, and the session refresh endpoint.
 
@@ -40,7 +40,7 @@ func seedCLITenant(t *testing.T, st *store.Store, slug string, withCLI bool) {
 
 // runCLILogin drives GET /auth/tenant/<slug>/login with the
 // cli=1 query set and returns the recorder plus the three
-// cookies Login seeds: the OAuth state, the BOOP-336 tenant
+// cookies Login seeds: the OAuth state, the BOOP-86 tenant
 // slug, and the CLI flow context.
 func runCLILogin(t *testing.T, f *fixture, slug, clientID, cliState string, port int) (*httptest.ResponseRecorder, *http.Cookie, *http.Cookie, *http.Cookie) {
 	t.Helper()
@@ -57,7 +57,7 @@ func runCLILogin(t *testing.T, f *fixture, slug, clientID, cliState string, port
 
 // runCLICallback drives the static OAuth callback carrying
 // every cookie Login set, as the browser would after the
-// GitHub hop. BOOP-336 moved the callback off the tenant
+// GitHub hop. BOOP-86 moved the callback off the tenant
 // path, so the slug travels in the tenant cookie — the CLI
 // leg rides this same route and must keep working through it.
 func runCLICallback(t *testing.T, f *fixture, state, tenant, cliFlow *http.Cookie) *httptest.ResponseRecorder {
@@ -77,7 +77,7 @@ func itoa(i int) string {
 // cli-callback trades {code, state} for a JWT. No session
 // cookie is ever set on the browser leg.
 //
-// BOOP-336 moved the OAuth callback to the static
+// BOOP-86 moved the OAuth callback to the static
 // /auth/callback and the slug into a cookie. The CLI leg
 // rides that same route, so this test is the regression
 // cover for the collapse: the tenant resolves from the

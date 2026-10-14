@@ -1,4 +1,4 @@
-// BOOP-287 D1: lib/flags.ts accessor tests. The env stamp
+// BOOP-44 D1: lib/flags.ts accessor tests. The env stamp
 // contract: BOOP_FEATURE_FLAGS_JSON carries the receiver's
 // RESOLVED map (key → true); absent / empty / malformed
 // resolve to an empty set and never fail a review.
@@ -58,7 +58,7 @@ describe("isEnabled", () => {
   });
 });
 
-// BOOP-360 / BOOP-362: the flag keys are a cross-app contract —
+// BOOP-109 / BOOP-111: the flag keys are a cross-app contract —
 // the receiver resolves the tenant's `feature_flags` rows into
 // BOOP_FEATURE_FLAGS_JSON, an admin types the key into the
 // settings UI, and this runner compares it at four call sites in

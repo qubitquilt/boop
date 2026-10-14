@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { adminFetch } from "@boop/api-client/admin";
 
-// BOOP-390: the polling hook web-admin previously lacked
+// BOOP-139: the polling hook web-admin previously lacked
 // entirely. Ported from web-tenant's self-scheduling tick
 // pattern (signup/done/page.tsx) — the repo's proven shape:
 //

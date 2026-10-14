@@ -1,6 +1,6 @@
 package auth
 
-// BOOP-250d/e + 250c: the RequireSession middleware, the
+// BOOP-24/e + 250c: the RequireSession middleware, the
 // refresh-on-use pass, /api/me, and logout.
 
 import (
@@ -48,7 +48,7 @@ func mintCookie(method, token string) *http.Request {
 	return req
 }
 
-// BOOP-250d: missing / invalid / revoked cookies are all
+// BOOP-24: missing / invalid / revoked cookies are all
 // 401 and never reach the wrapped handler.
 func TestRequireSession_GatesAccess(t *testing.T) {
 	h, sessions, _ := newMiddlewareFixture(t)
@@ -101,7 +101,7 @@ func TestRequireSession_GatesAccess(t *testing.T) {
 	}
 }
 
-// BOOP-250d: a valid session attaches the verified claims
+// BOOP-24: a valid session attaches the verified claims
 // to the request context.
 func TestRequireSession_AttachesClaims(t *testing.T) {
 	h, sessions, _ := newMiddlewareFixture(t)
@@ -136,7 +136,7 @@ func TestRequireSession_AttachesClaims(t *testing.T) {
 	}
 }
 
-// BOOP-337: the surface flag records WHICH cookie verified, not
+// BOOP-87: the surface flag records WHICH cookie verified, not
 // the subject's shape. Both surfaces mint a GitHub user id, so
 // an audit reader must be able to tell an admin action from a
 // tenant action even though the subject is numeric in both
@@ -190,7 +190,7 @@ func TestRequireSession_RecordsAdminSurface(t *testing.T) {
 	}
 }
 
-// BOOP-250e: a token inside the refresh window gets a fresh
+// BOOP-24: a token inside the refresh window gets a fresh
 // cookie with a fresh jti; a token outside the window gets
 // none.
 func TestRequireSession_RefreshOnUse(t *testing.T) {
@@ -237,7 +237,7 @@ func TestRequireSession_RefreshOnUse(t *testing.T) {
 	}
 }
 
-// BOOP-250 exit criterion: /api/me returns the JWT claims.
+// BOOP-24 exit criterion: /api/me returns the JWT claims.
 func TestMe_ReturnsClaims(t *testing.T) {
 	h, sessions, _ := newMiddlewareFixture(t)
 	tok, err := sessions.Mint("qubitquilt", 4242, store.RoleAdmin)
@@ -282,7 +282,7 @@ func TestMe_ReturnsClaims(t *testing.T) {
 	}
 }
 
-// BOOP-250c: logout revokes the jti and clears the cookie;
+// BOOP-24: logout revokes the jti and clears the cookie;
 // the same token cannot be replayed afterwards.
 func TestLogout_RevokesAndClears(t *testing.T) {
 	h, sessions, _ := newMiddlewareFixture(t)
@@ -336,7 +336,7 @@ func TestLogout_PostOnly(t *testing.T) {
 	}
 }
 
-// --- BOOP-251: RBAC middleware, membership cache, platform
+// --- BOOP-25: RBAC middleware, membership cache, platform
 // --- admin claim. The RBAC fixture reuses the session
 // --- fixture's manager and adds a real store.
 
@@ -372,11 +372,11 @@ func newRBACFixture(t *testing.T) (*Handler, *SessionManager, *store.Store) {
 	return h, sessions, st
 }
 
-// rbacMatrix is the BOOP-251b matrix verbatim: every
+// rbacMatrix is the BOOP-25 matrix verbatim: every
 // /api/tenants/<id>/* shape and the minimum role it
 // admits. The middleware under test is the same one
 // main.go wraps the real endpoints in; the next handler is
-// a 200 stub because the payloads belong to BOOP-273/274.
+// a 200 stub because the payloads belong to BOOP-30/BOOP-31.
 var rbacMatrix = []struct {
 	method  string
 	pattern string
@@ -397,7 +397,7 @@ var rbacMatrix = []struct {
 	{http.MethodGet, "/api/tenants/{id}/audit", store.RoleMember},
 }
 
-// BOOP-251 exit criterion, row by row: a member sees the
+// BOOP-25 exit criterion, row by row: a member sees the
 // tenant; only an admin mutates it; a non-member gets 403
 // everywhere; an unauthenticated caller gets 401 (from the
 // outer RequireSession the matrix test composes).
@@ -471,7 +471,7 @@ func TestRequireTenantRole_RBACMatrix(t *testing.T) {
 	}
 }
 
-// BOOP-251a: the 60s cache keeps an RBAC decision stable
+// BOOP-25: the 60s cache keeps an RBAC decision stable
 // across TTL — in both directions. A removed member keeps
 // access until expiry; a newly added member is rejected
 // until expiry. This is the documented trade, not a bug.
@@ -582,7 +582,7 @@ func TestRequireTenantRole_StoreFailureFailsClosed(t *testing.T) {
 	}
 }
 
-// BOOP-251a: the LRU evicts the least recently used entry
+// BOOP-25: the LRU evicts the least recently used entry
 // once the map is at capacity, and a recently used entry
 // survives.
 func TestRBACCache_LRUEviction(t *testing.T) {
@@ -636,7 +636,7 @@ func TestRBACCache_Expiry(t *testing.T) {
 	}
 }
 
-// BOOP-251d: the platform_admin claim rides on the allow
+// BOOP-25: the platform_admin claim rides on the allow
 // list, and a user removed from the list loses the claim at
 // the next sign or refresh — not at expiry.
 func TestPlatformAdminClaim(t *testing.T) {
@@ -684,7 +684,7 @@ func TestPlatformAdminClaim(t *testing.T) {
 	}
 }
 
-// BOOP-251d: /api/admin/* admits only platform admins; a
+// BOOP-25: /api/admin/* admits only platform admins; a
 // tenant member gets 403 and an unauthenticated caller gets
 // 401 from the outer RequireSession.
 func TestRequirePlatformAdmin(t *testing.T) {
@@ -726,7 +726,7 @@ func TestRequirePlatformAdmin(t *testing.T) {
 	}
 }
 
-// BOOP-251d: /api/me surfaces the claim, and BOOP-251c's
+// BOOP-25: /api/me surfaces the claim, and BOOP-25's
 // no-tenant-filter rule holds: a session whose claims have
 // no tenants gets 200 with an empty tenants array (not
 // null) and platform_admin stays visible.

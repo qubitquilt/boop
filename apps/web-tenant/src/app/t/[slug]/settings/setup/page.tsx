@@ -5,7 +5,7 @@ import { validateSetupManifestYAML, type SetupIssue } from "@/lib/setup-manifest
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-283c / D3: the .boop/setup.yaml editor. The parse +
+ * BOOP-40 / D3: the .boop/setup.yaml editor. The parse +
  * validation run in the browser against the extracted
  * schema (setup-manifest.schema.json, mirrored from the
  * runner's validator) — no endpoint. The "Test on a sample

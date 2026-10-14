@@ -17,7 +17,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// BOOP-240: ingressRouteHost normalises a PUBLIC_API_URL
+// BOOP-22: ingressRouteHost normalises a PUBLIC_API_URL
 // into the bare hostname an IngressRoute's Host() matcher
 // expects. Empty input falls back to a placeholder; URL
 // inputs lose the scheme and path.
@@ -40,7 +40,7 @@ func TestIngressRouteHost(t *testing.T) {
 	}
 }
 
-// BOOP-240: the webhook host is where per-tenant IngressRoutes are
+// BOOP-22: the webhook host is where per-tenant IngressRoutes are
 // stamped. BOOP_WEBHOOK_HOST splits the webhook surface onto its own
 // subdomain; without it the controller falls back to PUBLIC_API_URL.
 func TestWebhookHostFromEnv(t *testing.T) {
@@ -73,7 +73,7 @@ func TestWebhookHostFromEnv(t *testing.T) {
 	}
 }
 
-// BOOP-240: the IngressRoute CR the controller emits
+// BOOP-22: the IngressRoute CR the controller emits
 // matches the static ingressroute.yaml shape. Lock the
 // host, path, service, and middleware fields so a refactor
 // does not silently break the routing contract.
@@ -146,7 +146,7 @@ func TestIngressRouteResource_Shape(t *testing.T) {
 	}
 }
 
-// BOOP-240: reconcileOnce applies an IngressRoute for every
+// BOOP-22: reconcileOnce applies an IngressRoute for every
 // tenant in the store. Empty store → no CRs created.
 func TestReconcileOnce_AppliesPerTenant(t *testing.T) {
 	ctx := context.Background()
@@ -185,7 +185,7 @@ func TestReconcileOnce_AppliesPerTenant(t *testing.T) {
 	}
 }
 
-// BOOP-240: reconcileOnce is idempotent — running it twice
+// BOOP-22: reconcileOnce is idempotent — running it twice
 // does not duplicate CRs (already-exists is treated as
 // success on the second pass).
 func TestReconcileOnce_Idempotent(t *testing.T) {
@@ -216,7 +216,7 @@ func TestReconcileOnce_Idempotent(t *testing.T) {
 	}
 }
 
-// BOOP-240: garbageCollect removes the CR whose tenant no
+// BOOP-22: garbageCollect removes the CR whose tenant no
 // longer exists. A static (un-managed) IngressRoute is left
 // alone — the controller's label selector filters it out.
 func TestReconcileOnce_GarbageCollectsDeletedTenant(t *testing.T) {
@@ -258,7 +258,7 @@ func TestReconcileOnce_GarbageCollectsDeletedTenant(t *testing.T) {
 	}
 }
 
-// BOOP-240: the controller's label selector is scoped to
+// BOOP-22: the controller's label selector is scoped to
 // its own CRs. A static IngressRoute the cluster operator
 // owns (no managed-by=boop-receiver label) is never
 // listed, so the GC pass never deletes it.
@@ -342,7 +342,7 @@ func sampleTenant(id, displayName string, plan store.TenantPlan) store.Tenant {
 	}
 }
 
-// BOOP-286 (review fix): an OFFBOARDED tenant's route is
+// BOOP-43 (review fix): an OFFBOARDED tenant's route is
 // deleted by the offboard endpoint; the reconciler must not
 // re-apply it on the next tick, and the GC pass must remove
 // a CR that still exists (e.g. the offboard endpoint's own

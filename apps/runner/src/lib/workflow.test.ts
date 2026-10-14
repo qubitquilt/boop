@@ -26,7 +26,7 @@ import type { Finding } from "../types.ts";
 test("STAGES lists the seven macro stages in order", () => {
   // Pinned by the QUB-89 spike. The seven macro stages are:
   // handshake, fetch, sniff, summary, inlines, fix, cleanup. The
-  // `sniff` macro-stage wraps a sub-workflow; `fix` (BOOP-408) is
+  // `sniff` macro-stage wraps a sub-workflow; `fix` (BOOP-157) is
   // the auto-fix pass, gated on its feature flag. Any change to the
   // macro order or identity is a breaking change for the gate
   // (QUB-90), retry (QUB-91), and resume (QUB-92) PRs.
@@ -60,7 +60,7 @@ test("status stage labels match the user-visible surface (QUB-93)", () => {
   //   - sniff     -> "review"   (👃 sniffing)
   //   - summary   -> null       (silent — done is posted after)
   //   - inlines   -> null       (silent — done is posted after)
-  //   - fix       -> null       (silent — BOOP-408: no new status
+  //   - fix       -> null       (silent — BOOP-157: no new status
   //                              emoji in v1; the STATUS contract
   //                              between receiver and runner stays
   //                              untouched)
@@ -89,7 +89,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   //   - walkthrough: independent LLM call that produces
   //     a human-readable summary of the PR; every expert
   //     consumes it as shared context.
-  //   - code-graph (BOOP-359): render structural context
+  //   - code-graph (BOOP-108): render structural context
   //     (callers / callees / blast radius) for the changed
   //     symbols from the CodeGraph index. Flag-gated and a
   //     silent no-op when the repo has no index, so the
@@ -131,7 +131,7 @@ test("REVIEW_SUB_STAGES is the review sub-workflow (walkthrough, classify, dispa
   );
 });
 
-// --- BOOP-359: code-graph sub-stage --------------------------------------
+// --- BOOP-108: code-graph sub-stage --------------------------------------
 //
 // The stage is optional by construction, which makes its
 // failure modes the interesting part: flag off, no index, and no
@@ -370,7 +370,7 @@ test("affectedTests is computed even when the briefing cannot resolve (F1)", asy
   assert.deepEqual(state.affectedTests, ["src/index.test.ts"]);
 });
 
-test("the code-graph stage populates affectedTests from the diff (BOOP-361)", async () => {
+test("the code-graph stage populates affectedTests from the diff (BOOP-110)", async () => {
   const symbols = {
     ...GIT_SYMBOLS,
     affected: {
@@ -477,7 +477,7 @@ test("the graph is synced before either query runs (O1)", async () => {
 });
 
 test("no index means no graph subprocesses at all (F2)", async () => {
-  // The stage promises a repo onboarded before BOOP-358 never gets
+  // The stage promises a repo onboarded before BOOP-107 never gets
   // an index built mid-review. Verified against v1.6.2 that
   // `codegraph sync` refuses on an uninitialized repo and does not
   // create `.codegraph/` — so the promise holds today. This pins
@@ -932,7 +932,7 @@ const fakeReview = () => ({
   telemetry: null,
 });
 
-// BOOP-417: the OpenRouter key arrives as a mounted file and
+// BOOP-293: the OpenRouter key arrives as a mounted file and
 // nothing else. The receiver picks which file — the tenant's
 // BYOK Secret or the platform one — and BOOP_OPENROUTER_API_KEY_PATH
 // is the pointer. A BOOP_OPENROUTER_API_KEY env shortcut used to
@@ -942,7 +942,7 @@ const fakeReview = () => ({
 // Setting it here is the point: the handshake must ignore it and
 // read the mount, so a receiver that regressed to the env shape
 // would fail loudly here rather than quietly use the platform key.
-test("handshake reads the OpenRouter key from the mount, ignoring any env value (BOOP-417)", async () => {
+test("handshake reads the OpenRouter key from the mount, ignoring any env value (BOOP-293)", async () => {
   const readPaths: string[] = [];
   const deps = recordingDeps({
     // The fixture default returns "fake" for every path; only the
@@ -2334,7 +2334,7 @@ test("runSubWorkflow records passed sub-stages in state.sub[macroId] (QUB-92)", 
     },
     state,
   );
-  // QUB-96 + STE polish + BOOP-PR-META + BOOP-359: the
+  // QUB-96 + STE polish + BOOP-PR-META + BOOP-108: the
   // sub-workflow now has twelve sub-stages (pr-narrative,
   // walkthrough, code-graph, classify, dispatch, gather,
   // kill-filter, prior-findings, meta-review, narrate,
@@ -2554,9 +2554,9 @@ test("QUB-130: narrate uses placeholder even when walkthrough is real but findin
   assert.ok(placeholderLog.extra.walkthrough_chars > 200);
 });
 
-// --- BOO-342: degraded routing is visible, empty dispatch is not a pass ---
+// --- BOOP-342: degraded routing is visible, empty dispatch is not a pass ---
 
-test("BOO-342: a degraded classification adds a visible footer to the summary", async () => {
+test("BOOP-342: a degraded classification adds a visible footer to the summary", async () => {
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -2588,7 +2588,7 @@ test("BOO-342: a degraded classification adds a visible footer to the summary", 
   assert.equal(state.review.confidence, "medium");
 });
 
-test("BOO-342: an empty dispatch posts the partial-failure narrative, not a clean pass", async () => {
+test("BOOP-342: an empty dispatch posts the partial-failure narrative, not a clean pass", async () => {
   const deps = recordingDeps();
   const state = {
     passed: [],
@@ -3630,7 +3630,7 @@ test("prior-findings sub-stage seeds from the local run index on a local first r
 });
 
 test("dispatch applies the tenant default skill set + custom skills", async () => {
-  // BOOP-273d (2026-09-16 review, B1): the tenant's configured
+  // BOOP-30 (2026-09-16 review, B1): the tenant's configured
   // default skill set IS the panel (it replaces the classifier
   // pick); custom tenant skills join after it. Unknown names are
   // dropped with an errlog, and with no configured set the
@@ -3741,7 +3741,7 @@ test("prior-findings sub-stage still skips cleanly without a meta dir (productio
   assert.equal(summary.block, "");
 });
 
-// --- meta-review refine merge + loop stop (BOOP-319 / BOOP-320) -----------
+// --- meta-review refine merge + loop stop (BOOP-69 / BOOP-70) -----------
 
 // The canon#5 replay: three experts, three telemetry rows, one
 // revised finding, and a refine re-pass whose every affected
@@ -3798,7 +3798,7 @@ function canon5Telemetry() {
   ];
 }
 
-test("refine re-pass with a snapshot-skipped expert merges nothing and stops the loop (BOOP-319/320)", async () => {
+test("refine re-pass with a snapshot-skipped expert merges nothing and stops the loop (BOOP-69/BOOP-70)", async () => {
   // canon#5 replay (run 059ba278): the refine re-pass dispatched
   // the affected expert, the dispatch snapshot marked it
   // completed → zero fresh work — yet the old merge re-appended
@@ -3902,7 +3902,7 @@ test("refine re-pass with a snapshot-skipped expert merges nothing and stops the
   assert.deepEqual((state.metaReviewSummary as { reDispatched: string[] }).reDispatched, ["scenario-walk"]);
 });
 
-test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP-319)", async () => {
+test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP-69)", async () => {
   // The affected expert re-runs FRESH (no dispatch snapshot →
   // the re-pass is not snapshot-skipped; the all-skipped shape
   // is the canon#5 replay test above) and returns a mix: an
@@ -4008,7 +4008,7 @@ test("refine re-pass merge re-gates fresh findings through the kill filter (BOOP
   assert.deepEqual(lenses, ["scenario-walk"]);
 });
 
-test("after a refine merge the ledger reconciles: posted − unanchored == comment rows + folded (BOOP-319)", async () => {
+test("after a refine merge the ledger reconciles: posted − unanchored == comment rows + folded (BOOP-69)", async () => {
   // Invariant (d), the canon#5 failure: the re-admitted pathless
   // finding sat in findings.json's posted list, could never get a
   // comment row, and the ledger (6 posted) stopped explaining the
@@ -4108,7 +4108,7 @@ test("after a refine merge the ledger reconciles: posted − unanchored == comme
   assert.deepEqual(rejectedIds, ["old-1", "fresh-bad"]);
 });
 
-test("a validator repeating the same revision stops the loop (BOOP-320)", async () => {
+test("a validator repeating the same revision stops the loop (BOOP-70)", async () => {
   // canon#5's wasted pass: the validator revised the same
   // finding the same way every pass while the refine re-pass
   // kept re-producing the finding at its original severity.
@@ -4160,7 +4160,7 @@ test("a validator repeating the same revision stops the loop (BOOP-320)", async 
   assert.equal(annotations.length, 1, "the revision annotation is replace, not append");
 });
 
-test("kill-filter flags sibling test-gap findings as one cluster for the narrator (BOOP-323)", async () => {
+test("kill-filter flags sibling test-gap findings as one cluster for the narrator (BOOP-73)", async () => {
   // canon#5: 3 of the 5 posted findings were the same
   // "isolation/coverage matrix is untested" theme at different
   // anchors in one package. The kill filter must flag the
@@ -4225,7 +4225,7 @@ test("kill-filter flags sibling test-gap findings as one cluster for the narrato
   assert.equal((state.rejectedFindings as unknown[]).length, 0);
 });
 
-test("two test-gap siblings do not cluster (BOOP-323)", async () => {
+test("two test-gap siblings do not cluster (BOOP-73)", async () => {
   // Three is the mechanical bar; two siblings is noise, not a
   // theme — no log line, no narrator marking.
   const deps = recordingDeps();
@@ -4259,7 +4259,7 @@ test("two test-gap siblings do not cluster (BOOP-323)", async () => {
   assert.equal(state.testGapClusters, undefined);
 });
 
-test("a genuinely new revision in pass 2 still loops (BOOP-320)", async () => {
+test("a genuinely new revision in pass 2 still loops (BOOP-70)", async () => {
   // The other direction: each pass revises the finding to a
   // different severity — a real state change — so the loop must
   // keep going until the pass budget is spent (existing
@@ -4311,7 +4311,7 @@ test("a genuinely new revision in pass 2 still loops (BOOP-320)", async () => {
   assert.equal(annotations.length, 1);
 });
 
-// --- BOOP-375: the pr-narrative stage's production source ----
+// --- BOOP-124: the pr-narrative stage's production source ----
 
 function prNarrativeDeps(fetchImpl: unknown, over: Record<string, unknown> = {}) {
   return {
@@ -4335,7 +4335,7 @@ const PRIOR_SUMMARY_OK = {
     }),
 };
 
-test("pr-narrative production branch reuses the prior summary when the head SHA is unchanged (BOOP-375)", async () => {
+test("pr-narrative production branch reuses the prior summary when the head SHA is unchanged (BOOP-124)", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
   const ctx = { ...fakeCtx, dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
   const state: Record<string, unknown> = {};
@@ -4348,7 +4348,7 @@ test("pr-narrative production branch reuses the prior summary when the head SHA 
   assert.match((ctx as { prNarrativeBlock?: string }).prNarrativeBlock || "", /Grounded\./);
 });
 
-test("pr-narrative production branch proceeds without narrative when the PR has no summary (BOOP-375)", async () => {
+test("pr-narrative production branch proceeds without narrative when the PR has no summary (BOOP-124)", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
   const ctx = { ...fakeCtx, dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
   const state: Record<string, unknown> = {};
@@ -4362,7 +4362,7 @@ test("pr-narrative production branch proceeds without narrative when the PR has 
   assert.equal((ctx as { prNarrativeBlock?: string }).prNarrativeBlock, undefined);
 });
 
-test("pr-narrative production branch degrades cleanly when the receiver is unreachable (BOOP-375)", async () => {
+test("pr-narrative production branch degrades cleanly when the receiver is unreachable (BOOP-124)", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
   const ctx = { ...fakeCtx, dashboardUrl: "http://boop-receiver:8080", dashboardToken: "tok" };
   const state: Record<string, unknown> = {};
@@ -4370,14 +4370,14 @@ test("pr-narrative production branch degrades cleanly when the receiver is unrea
   assert.equal(state.prNarrative, undefined);
 });
 
-test("pr-narrative production branch leaves the state empty without dashboard wiring (BOOP-375)", async () => {
+test("pr-narrative production branch leaves the state empty without dashboard wiring (BOOP-124)", async () => {
   const stage = REVIEW_SUB_STAGES.find((s) => s.id === "pr-narrative")!;
   const state: Record<string, unknown> = {};
   await stage.run({ ...fakeCtx }, prNarrativeDeps(async () => { throw new Error("must not fetch"); }), {}, state);
   assert.equal(state.prNarrative, undefined);
 });
 
-// --- fix macro-stage (BOOP-408) -----------------------------------------
+// --- fix macro-stage (BOOP-157) -----------------------------------------
 
 const FIX_STAGE = STAGES.find((s) => s.id === "fix")!;
 

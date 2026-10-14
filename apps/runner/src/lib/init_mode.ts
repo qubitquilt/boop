@@ -1,4 +1,4 @@
-// BOOP-214: tenant-repo onboarding init mode.
+// BOOP-14: tenant-repo onboarding init mode.
 //
 // When the runner is invoked with BOOP_INIT_MODE=1, the
 // orchestrator (index.ts's main entry point) skips every
@@ -10,11 +10,11 @@
 //
 // with the head SHA the init path resolved. The receiver
 // flips tenant_repos.onboarding_state from "provisioning"
-// to "ready" so the runner (BOOP-215) can mount the PVC
+// to "ready" so the runner (BOOP-15) can mount the PVC
 // for subsequent reviews.
 //
 // The init path deliberately reuses the same runner image
-// as a review so a toolchain bump (BOOP-203) rolls the
+// as a review so a toolchain bump (BOOP-9) rolls the
 // init path along with the review path. The differences
 // from a review Job are:
 //
@@ -30,7 +30,7 @@
 // primitives: writeCredentialFile, writeGitconfig, the
 // `git clone` + `git lfs install --local` + `git fetch` +
 // `git checkout` sequence. The scoped LFS pull
-// (BOOP-201) is skipped because the init path has no diff
+// (BOOP-7) is skipped because the init path has no diff
 // to enumerate — it does a full `git lfs fetch && git lfs
 // checkout` so the working tree holds every LFS object
 // the first review would otherwise pull per-PR.
@@ -40,7 +40,7 @@
 //   boop-init-<tenant>-<owner>-<name>
 //
 // and the receiver's internal route anchors the per-Job
-// token (BOOP-213) against that name. A leaked init Job
+// token (BOOP-13) against that name. A leaked init Job
 // token is scoped to one tenant-repo.
 
 import { writeCredentialFile, writeGitconfig, createCleanupRegistry } from "./git.ts";
@@ -72,7 +72,7 @@ export interface InitModeOpts {
   errlog: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 }
 
-// runInitMode is the BOOP-214 init Job entry point. The
+// runInitMode is the BOOP-14 init Job entry point. The
 // orchestrator (index.ts) calls this when BOOP_INIT_MODE=1
 // is set; the function never returns to the LLM path.
 //
@@ -140,10 +140,10 @@ export async function runInitMode(opts: InitModeOpts): Promise<void> {
     { env: gitEnv, timeout: 5 * 60 * 1000 },
   );
 
-  // BOOP-200: register LFS smudge / clean filters scoped
+  // BOOP-6: register LFS smudge / clean filters scoped
   // to this clone. `--local` writes to .git/config so the
   // filters cannot leak into the next Job's clone. The
-  // B-1 fallback (BOOP-200 review feedback) catches the
+  // B-1 fallback (BOOP-6 review feedback) catches the
   // "git-lfs not installed" failure and proceeds without
   // LFS filters — the init path can still complete
   // (non-LFS repos) and the receiver's /complete endpoint
@@ -190,7 +190,7 @@ export async function runInitMode(opts: InitModeOpts): Promise<void> {
 
   // Full LFS pull: every LFS object lives in the PVC so
   // future review Jobs do not pay the LFS fetch cost
-  // again. The review path's scoped pull (BOOP-201) is
+  // again. The review path's scoped pull (BOOP-7) is
   // per-PR and only fetches objects in the diff range;
   // the init path has no diff range, so the full pull is
   // the right shape.
@@ -212,14 +212,14 @@ export async function runInitMode(opts: InitModeOpts): Promise<void> {
     // The receiver's complete endpoint will still
     // flip state and future review Jobs that need LFS
     // objects will pay the fetch cost themselves
-    // (matching the BOOP-200 B-1 fallback).
+    // (matching the BOOP-6 B-1 fallback).
     log("init", "git lfs fetch/checkout failed; proceeding without LFS objects", {
       dir: paths.repoDir,
       err: String(err instanceof Error ? err.message : err),
     });
   }
 
-  // BOOP-358: build the CodeGraph index against the checked-out
+  // BOOP-107: build the CodeGraph index against the checked-out
   // default branch, so every later review of this repo finds a
   // graph instead of building one.
   //
@@ -242,7 +242,7 @@ export async function runInitMode(opts: InitModeOpts): Promise<void> {
   //
   // The logged stats are the first real measurement of index
   // size and build cost on a tenant PVC — both were unknown, and
-  // BOOP-357's WAL valve and BOOP-362's depth choice are sized
+  // BOOP-106's WAL valve and BOOP-111's depth choice are sized
   // against them.
   const graph = await buildCodeGraphIndex(execFile, paths.repoDir);
   if (!graph.built) {
@@ -278,7 +278,7 @@ export async function runInitMode(opts: InitModeOpts): Promise<void> {
 
   // POST the receiver's complete route. The token is
   // the per-Job token minted for this init Job's name
-  // (BOOP-213), so the receiver's checkJobToken anchor
+  // (BOOP-13), so the receiver's checkJobToken anchor
   // matches.
   if (!dashboardUrl || !dashboardToken) {
     throw new Error(

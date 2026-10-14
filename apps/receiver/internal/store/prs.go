@@ -1,7 +1,7 @@
 package store
 
-// BOOP-272: the PR store (promoted from `prs` by
-// BOOP-370). One row per PR the
+// BOOP-29: the PR store (promoted from `prs` by
+// BOOP-119). One row per PR the
 // receiver has seen for a tenant, whether or not a review
 // was triggered. The webhook upsert owns the descriptive
 // columns (SHAs, author, title, state, last_seen_at); the
@@ -72,7 +72,7 @@ func validPRReviewStatus(s PRReviewStatus) bool {
 }
 
 // ValidPRReviewStatus is the exported mirror of
-// validPRReviewStatus. The BOOP-274c PR feed
+// validPRReviewStatus. The BOOP-31 PR feed
 // handler uses it to short-circuit a 400 on an invalid
 // status before the store round-trip.
 func ValidPRReviewStatus(s PRReviewStatus) bool {
@@ -85,15 +85,15 @@ func ValidPRReviewStatus(s PRReviewStatus) bool {
 // overwrites them on the next sighting rather than
 // preserving stale values.
 //
-// TriggeredByUserID / TriggeredLogin (BOOP-274) carry the
+// TriggeredByUserID / TriggeredLogin (BOOP-31) carry the
 // GitHub user id / login of the user who triggered the
 // most recent review on this PR. The webhook path stamps
-// them on every successful submitJob; the BOOP-274c
+// them on every successful submitJob; the BOOP-31
 // on-demand review POST stamps them on every accept. The
 // "triggered_by" filter on the tenant runs list joins
 // against triggered_by_user_id.
 //
-// The BOOP-370 columns (Body through FirstReviewedAt) are
+// The BOOP-119 columns (Body through FirstReviewedAt) are
 // the GitHub facts a PR detail header reads. They are
 // populated by a live fetch (StampPRGitHubFacts), never by
 // the webhook upsert — a payload that lacks them must not
@@ -138,7 +138,7 @@ type PR struct {
 // tenant UI's feed passes repo / ReviewStatus / From / To;
 // the "mine" toggle is AuthorUserID (zero = everyone);
 // the "triggered_by" toggle is TriggeredByUserID (zero =
-// no filter). BOOP-274 adds the triggered_by column on
+// no filter). BOOP-31 adds the triggered_by column on
 // the prs table.
 type PRFilter struct {
 	Repo              string
@@ -156,7 +156,7 @@ type PRFilter struct {
 // webhook path leaves it zero and gets "now"). The review
 // columns are deliberately NOT touched — they belong to
 // MarkPRReviewStatus. The triggered_by_* columns (v15,
-// BOOP-274) are written only on insert; an empty value
+// BOOP-31) are written only on insert; an empty value
 // from the caller preserves the prior row's columns (a
 // re-seen PR after the initial trigger should not lose
 // its attribution).
@@ -214,7 +214,7 @@ func zeroToNil(id int64) *int64 {
 
 // prSelect is the shared projection for the one-row and list
 // reads. The COALESCEs turn nullable columns into the struct's
-// zero-value conventions; the BOOP-370 fact columns scan into
+// zero-value conventions; the BOOP-119 fact columns scan into
 // pointers so NULL stays "not fetched yet".
 const prSelect = `
 		SELECT tenant_id, owner, repo, pr_number,
@@ -310,7 +310,7 @@ func decodeStringArray(raw sql.NullString) []string {
 // webhook upsert did not run for this PR.
 //
 // The first transition to `reviewed` stamps first_reviewed_at
-// (BOOP-370) — the one-time fact the detail header renders,
+// (BOOP-119) — the one-time fact the detail header renders,
 // owned by the review pipeline like review_status itself.
 func (s *Store) MarkPRReviewStatus(ctx context.Context, tenantID, owner, repo string, prNumber int, status PRReviewStatus, runID string) error {
 	if !validPRReviewStatus(status) {
@@ -366,7 +366,7 @@ func (s *Store) MarkPRReviewStatusByRun(ctx context.Context, runID string, statu
 
 // MarkPRTriggeredBy stamps the (user_id, login) pair that
 // triggered the most recent review on this PR. Called from
-// the BOOP-274c on-demand review POST and from the
+// the BOOP-31 on-demand review POST and from the
 // webhook's submitJob path (issue_comment sender on
 // @BoopPr review, PR author on the pull_request that
 // opened the PR). The PR row must exist (the upsert ran
@@ -374,7 +374,7 @@ func (s *Store) MarkPRReviewStatusByRun(ctx context.Context, runID string, statu
 // caller can decide whether to retry on a fresh
 // webhook-driven upsert or surface the error.
 //
-// A zero userID clears the columns (the BOOP-274c POST
+// A zero userID clears the columns (the BOOP-31 POST
 // might be anonymous if the GitHub OAuth flow lands the
 // sender without a verified id; treating that as "no
 // attribution" is the right shape for the dashboard's
@@ -416,7 +416,7 @@ func (s *Store) ListPRs(ctx context.Context, tenantID string, f PRFilter, cursor
 	if limit > 200 {
 		limit = 200
 	}
-	// BOOP-290: the condBuilder renumbers the dynamic
+	// BOOP-47: the condBuilder renumbers the dynamic
 	// filters' `?` markers into $N positionals.
 	cb := newCondBuilder()
 	cb.add("tenant_id = ?", tenantID)
@@ -426,7 +426,7 @@ func (s *Store) ListPRs(ctx context.Context, tenantID string, f PRFilter, cursor
 	if f.AuthorUserID != 0 {
 		cb.add("author_user_id = ?", f.AuthorUserID)
 	}
-	// BOOP-274: the "triggered_by" filter joins on
+	// BOOP-31: the "triggered_by" filter joins on
 	// triggered_by_user_id. The handler maps the
 	// JWT subject through this filter so the
 	// dashboard's "runs I asked for" view is a

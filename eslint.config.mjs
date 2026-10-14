@@ -1,5 +1,5 @@
 // Workspace-wide ESLint for packages/* (typescript-eslint). The Next.js apps
-// lint through their own .eslintrc.json (next/core-web-vitals) — see BOOP-277 D3.
+// lint through their own .eslintrc.json (next/core-web-vitals) — see BOOP-34 D3.
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(

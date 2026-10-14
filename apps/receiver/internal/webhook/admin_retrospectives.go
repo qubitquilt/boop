@@ -1,6 +1,6 @@
 package webhook
 
-// The retrospective admin read surface (BOOP-354).
+// The retrospective admin read surface (BOOP-103).
 //
 // Read-only by construction — no POST/PATCH/DELETE on retrospectives. The
 // runner-path Job is the only producer, and the runbook's decision checklist

@@ -3,7 +3,7 @@
 import { DataTable } from "@boop/ui";
 import type { components } from "@boop/api-client";
 
-// BOOP-287a: the per-tenant leaderboard. Client component —
+// BOOP-44: the per-tenant leaderboard. Client component —
 // the DataTable columns are functions, which cannot cross
 // the server→client boundary (the same split the tenants
 // list uses).

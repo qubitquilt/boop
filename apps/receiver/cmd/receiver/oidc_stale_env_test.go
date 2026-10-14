@@ -2,7 +2,7 @@ package main
 
 // O2: the retired BOOP_ADMIN_OIDC_* env vars.
 //
-// BOOP-337 dropped the OIDC admin login. An operator upgrading
+// BOOP-87 dropped the OIDC admin login. An operator upgrading
 // with those variables still set in their Secret gets no signal
 // from anywhere else — the receiver ignores them, the admin login
 // route 503s, and the boot log says only that admin SSO is

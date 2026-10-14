@@ -1,6 +1,6 @@
 import { AdminsPage } from "./admins-inner";
 
-// BOOP-287e: the admins management page.
+// BOOP-44: the admins management page.
 
 export default function Page() {
   return <AdminsPage />;

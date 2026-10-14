@@ -1,4 +1,4 @@
-// Decision policy (BOOP-341).
+// Decision policy (BOOP-90).
 //
 // Two things live here and nowhere else:
 //
@@ -33,19 +33,19 @@
  * namespace: `BOOP_DECISION_<NAME>` overrides the default below.
  */
 export type DecisionName =
-  // BOOP-342 — classify. `pr_type` gates the whole request; the
+  // BOOP-91 — classify. `pr_type` gates the whole request; the
   // `skills` question rides in that same request, so it has no
   // switch of its own.
   | "pr_type"
-  // BOOP-343 — validator.
+  // BOOP-92 — validator.
   | "verdict"
   | "evidence"
-  // BOOP-344 — decisions behind prose stages.
+  // BOOP-93 — decisions behind prose stages.
   | "narrator_confidence"
   | "expert_severity"
   | "unparsed_finding"
   | "kill_borderline"
-  // BOOP-345 — new decisions. All default-off.
+  // BOOP-94 — new decisions. All default-off.
   | "complexity"
   | "bot_bump"
   | "secret_guardrail"
@@ -67,8 +67,8 @@ export type DecisionPolicy = {
 /**
  * Per-decision defaults.
  *
- * BOOP-341 through BOOP-344 are like-for-like swaps of an existing
- * LLM question, so they default on; BOOP-345 adds behaviour that did
+ * BOOP-90 through BOOP-93 are like-for-like swaps of an existing
+ * LLM question, so they default on; BOOP-94 adds behaviour that did
  * not exist and defaults off, matching `BOOP_VALIDATE_ENABLED` /
  * `BOOP_STE_LINT_ENABLED`.
  *
@@ -107,8 +107,8 @@ export function decisionEnvKey(name: DecisionName): string {
  * Job without a code change.
  *
  * The brake means "issue no request", which is a FAILURE for the
- * like-for-like swaps (BOOP-342/338 return their unknown /
- * fail-forward answer) and a no-op for the backstops in BOOP-344,
+ * like-for-like swaps (BOOP-91/BOOP-88 return their unknown /
+ * fail-forward answer) and a no-op for the backstops in BOOP-93,
  * which already fall back to today's behaviour. Flipping it during
  * an incident degrades routing loudly — every classification goes
  * `unknown` — rather than silently. That is the intended posture:

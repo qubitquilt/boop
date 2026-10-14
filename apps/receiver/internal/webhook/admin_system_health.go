@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-391: the system-health endpoint. One read-only response
+// BOOP-140: the system-health endpoint. One read-only response
 // that answers "is the review system healthy right now, and how
 // fast is it?" — assembled from data the store already holds.
 // The stuck-run definition is the reconciler's own orphan grace
@@ -17,7 +17,7 @@ import (
 
 // AdminSystemHealthResponse is the body of
 // GET /api/admin/system/health. Sections mirror the /system
-// page's panels (BOOP-392).
+// page's panels (BOOP-141).
 type AdminSystemHealthResponse struct {
 	Now     store.SystemHealthNow `json:"now"`
 	Perf    struct {
@@ -26,7 +26,7 @@ type AdminSystemHealthResponse struct {
 		FailureClasses []store.SystemHealthFailureClass `json:"failure_classes"`
 	} `json:"performance"`
 	// AnalysisConditions is NULL-tolerant: run_stats is sparse
-	// until the runner reports (BOOP-386); an empty window is
+	// until the runner reports (BOOP-135); an empty window is
 	// zero-valued, which the UI greys out with a reason.
 	AnalysisConditions store.RunStatsRollups        `json:"analysis_conditions"`
 	Fleet              []store.SystemHealthFleetRow `json:"fleet"`
@@ -35,7 +35,7 @@ type AdminSystemHealthResponse struct {
 }
 
 // AdminSystemHealth serves GET /api/admin/system/health
-// (BOOP-391).
+// (BOOP-140).
 func (h *Handler) AdminSystemHealth(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)

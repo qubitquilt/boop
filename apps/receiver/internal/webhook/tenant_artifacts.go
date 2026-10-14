@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-274d: the tenant-scoped artifacts surface.
+// BOOP-31: the tenant-scoped artifacts surface.
 //
 // Two endpoints:
 //
@@ -50,7 +50,7 @@ type TenantArtifactsResponse struct {
 
 // TenantArtifacts serves
 // GET /api/tenants/<id>/runs/<runID>/artifacts
-// (BOOP-274d). RBAC: tenant member. The handler
+// (BOOP-31). RBAC: tenant member. The handler
 // resolves the run row, verifies its tenant_id matches
 // the {id} segment, then delegates to the store's
 // ListArtifacts. A run row owned by a different tenant
@@ -96,10 +96,10 @@ func (h *Handler) TenantArtifacts(w http.ResponseWriter, r *http.Request) {
 // TenantArtifactsDownload serves
 // GET /api/tenants/<id>/runs/<runID>/artifacts/{ref}/download.
 // RBAC: tenant member. One mux pattern serves two resolvers
-// (BOOP-378): a numeric {ref} is an artifact id — the id-keyed
+// (BOOP-127): a numeric {ref} is an artifact id — the id-keyed
 // download that lets two artifacts of the same kind download
 // different bytes — and anything else is a kind, the original
-// BOOP-274d route the summary tab still uses (marked deprecated
+// BOOP-31 route the summary tab still uses (marked deprecated
 // in openapi.yaml). The dispatch is unambiguous because no
 // whitelisted kind is numeric and ids are positive integers; a
 // numeric ref that names no artifact in this run 404s exactly
@@ -166,7 +166,7 @@ func (h *Handler) tenantArtifactDownloadByID(w http.ResponseWriter, r *http.Requ
 	h.presignArtifactDownload(w, r, tenantID, runID, art.S3Key, "artifact", artifactID)
 }
 
-// tenantArtifactDownloadByKind is the original BOOP-274d route's
+// tenantArtifactDownloadByKind is the original BOOP-31 route's
 // body: the FIRST artifact matching the kind is presigned. Kept
 // for the summary tab's kind lookup; the multi-artifact-per-kind
 // limitation it carries is why the id-keyed resolver exists.

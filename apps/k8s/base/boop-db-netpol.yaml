@@ -8,7 +8,7 @@ spec:
     matchLabels:
       app: boop-receiver
   egress:
-    - # BOOP-290e: the receiver's data layer is Postgres
+    - # BOOP-47: the receiver's data layer is Postgres
       # (boop-db, same namespace, chart/boop-db). default-deny
       # means the explicit egress rule is what keeps the
       # store reachable; without it every API surface

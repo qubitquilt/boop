@@ -376,7 +376,7 @@ test("a complexity tier sets the dispatch ceiling when no tenant quota is bound"
 });
 
 test("a tenant quota still wins over the complexity ceiling", async () => {
-  // The contract BOOP-345 promises: the complexity score never
+  // The contract BOOP-94 promises: the complexity score never
   // overrides BOOP_SKILLS_JSON.
   configureResolvedSkills(JSON.stringify({ quota: 2, skills: [{ name: "naming-clarity" }] }));
   configureDispatchCeiling(COMPLEXITY_CEILINGS[4]);
@@ -387,7 +387,7 @@ test("a tenant quota still wins over the complexity ceiling", async () => {
 
 test("the mid-range complexity tiers reproduce today's static ceiling", async () => {
   // MAX_DISPATCH_SKILLS is 3; a mid-range change must not change
-  // the panel size relative to the pre-BOOP-345 default.
+  // the panel size relative to the pre-BOOP-94 default.
   assert.equal(COMPLEXITY_CEILINGS[2], MAX_DISPATCH_SKILLS);
 });
 
@@ -400,7 +400,7 @@ test("a null ceiling restores the static default", async () => {
 
 // --- the switch contract -------------------------------------------------
 
-test("every BOOP-345 decision defaults off in the policy table", () => {
+test("every BOOP-94 decision defaults off in the policy table", () => {
   for (const name of [
     "complexity",    "bot_bump",
     "secret_guardrail",
@@ -412,7 +412,7 @@ test("every BOOP-345 decision defaults off in the policy table", () => {
   }
 });
 
-test("with every switch unset, a run issues no BOOP-345 request", async () => {
+test("with every switch unset, a run issues no BOOP-94 request", async () => {
   let called = 0;
   const deps = depsWith({
     decide: async () => {
@@ -430,7 +430,7 @@ test("with every switch unset, a run issues no BOOP-345 request", async () => {
 });
 
 test("a throwing decision degrades to today's behaviour rather than failing the run", async () => {
-  // Every BOOP-345 entry returns its pre-decision value on a throw:
+  // Every BOOP-94 entry returns its pre-decision value on a throw:
   // null, the input unchanged, or the "unknown" verdict.
   const deps = depsWith({
     env: {

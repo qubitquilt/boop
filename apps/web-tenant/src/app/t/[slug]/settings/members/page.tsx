@@ -13,7 +13,7 @@ import type { TenantMember } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-284b / D3/D5: the members screen. Table (avatar,
+ * BOOP-41 / D3/D5: the members screen. Table (avatar,
  * login, role, added-at, last-seen), invite-by-login,
  * role select, remove with confirmation.
  */

@@ -185,7 +185,7 @@ func (s *Store) RevokeDashboardToken(ctx context.Context, tenantID, raw string) 
 // for the given tenant, ordered by created_at descending.
 // The raw token values are never returned — only label /
 // created_at / last_used_at. The dashboard renders this
-// on the tokens management page (BOOP-282).
+// on the tokens management page (BOOP-39).
 func (s *Store) ListDashboardTokens(ctx context.Context, tenantID string) ([]DashboardToken, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT tenant_id, label, created_at, last_used_at

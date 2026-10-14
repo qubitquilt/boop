@@ -4,9 +4,9 @@ import { adminRunGet, BoopApiError } from "@boop/api-client/admin";
 import { adminApi } from "../../../lib/admin-api";
 import { RunDetailLive } from "../run-detail-live";
 
-// BOOP-384 (static detail) + BOOP-390 (live wrapper): the
-// diagnostics the removed Go dashboard (BOOP-288) used to
-// render, back as JSON over BOOP-383's aggregation. Server
+// BOOP-133 (static detail) + BOOP-139 (live wrapper): the
+// diagnostics the removed Go dashboard (BOOP-45) used to
+// render, back as JSON over BOOP-132's aggregation. Server
 // fetch of the first paint; the client keeps it live.
 
 export const dynamic = "force-dynamic";

@@ -73,7 +73,7 @@ func TestJSONErrorEnvelope(t *testing.T) {
 }
 
 func TestJSONFlagInAnyPosition(t *testing.T) {
-	// BOOP-395: reviews is a platform-admin session command.
+	// BOOP-144: reviews is a platform-admin session command.
 	newSessionFixture(t, "acme", "admin")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -95,7 +95,7 @@ func TestJSONFlagInAnyPosition(t *testing.T) {
 }
 
 func TestJSONFlagBeforeCommand(t *testing.T) {
-	// BOOP-395: reviews is a platform-admin session command.
+	// BOOP-144: reviews is a platform-admin session command.
 	newSessionFixture(t, "acme", "admin")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -168,7 +168,7 @@ func TestConfigSetValidURL(t *testing.T) {
 	}
 }
 
-// BOOP-289e: the write surface no longer accepts the legacy
+// BOOP-46: the write surface no longer accepts the legacy
 // token flags.
 func TestConfigSet_RejectsTokenFlags(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -180,7 +180,7 @@ func TestConfigSet_RejectsTokenFlags(t *testing.T) {
 	}
 }
 
-// BOOP-289: `runs get` is tenant-scoped — the session
+// BOOP-46: `runs get` is tenant-scoped — the session
 // cookie + the tenant path, not the legacy open endpoint.
 func TestRunsGetUsesNewEndpoint(t *testing.T) {
 	var seenPath string

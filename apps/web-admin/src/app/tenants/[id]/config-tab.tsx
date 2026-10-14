@@ -6,7 +6,7 @@ import { Button, Input, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { useAdminApi } from "../../../lib/admin-api-client";
 import { useApiData } from "../../../lib/use-api-data";
 
-// BOOP-286b: the config tab. The receiver keeps ONE config
+// BOOP-43: the config tab. The receiver keeps ONE config
 // row per tenant (the admin override is the same merge-patch
 // with a distinct `admin.config.<field>.override` audit
 // action), so the "platform override" badge is derived from

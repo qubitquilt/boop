@@ -3,9 +3,9 @@
 Date: 2026-09-22 · Evaluator: session review · Subject: the
 wave landings
 
-- `164a283` (#265) — Phase 10: BOOP-277, BOOP-278
-- `43d5da9` (#267) — Phase 11 admin wave: BOOP-279, 286, 287
-- `641ba67` (#268) — Phase 12 tenant wave: BOOP-280..285,
+- `164a283` (#265) — Phase 10: BOOP-34, BOOP-35
+- `43d5da9` (#267) — Phase 11 admin wave: BOOP-36, 286, 287
+- `641ba67` (#268) — Phase 12 tenant wave: BOOP-37..42,
   plus a Boop-review fix-up commit (B1, B2, F1–F6)
 
 Method: commit-message review plus code-level spot checks
@@ -30,7 +30,7 @@ re-verifies the code-level claims only.
 
 ## Per-ticket detail
 
-### BOOP-279 (admin SSO + tenants list)
+### BOOP-36 (admin SSO + tenants list)
 
 Everything the plan named landed: migration v16
 (`platform_admins`), `internal/auth/admin.go` with the
@@ -49,7 +49,7 @@ suggested might happen. The 287 admins endpoints
 resolved D2's interim (env stamp stays bootstrap; the
 table is now store-first managed).
 
-### BOOP-286 (admin tenant detail)
+### BOOP-43 (admin tenant detail)
 
 D3 landed as written: the mirrors mount the tenant handlers
 verbatim behind `RequirePlatformAdmin`. Two real
@@ -72,7 +72,7 @@ pause now acks the webhook path with the `rate_limited`
 class (the verify-or-wire from D2 got wired, with a
 `pausedReason` split), and 409 while runs are in flight.
 
-### BOOP-287 (metrics + audit + billing + settings)
+### BOOP-44 (metrics + audit + billing + settings)
 
 Followed D1–D8 nearly line for line: v18 `feature_flags`
 ((tenant_id, flag_key) PK, enabled, rollout_pct) with the
@@ -80,7 +80,7 @@ homelab `sample` seed; GET/PUT flags audited `flag.update`;
 admins GET/POST/DELETE audited `admin.grant`/`admin.revoke`
 (store-first email seeding); `GET
 /api/admin/settings/secret-rotation` — fingerprints only,
-and the spec description literally cites "BOOP-287 D8";
+and the spec description literally cites "BOOP-44 D8";
 model-mix `GET /api/admin/metrics/models` (30d default,
 D3); `submitJob` resolves flags via a `user % 100` bucket
 after the cap gates and before the spec build, stamping
@@ -89,11 +89,11 @@ accessor with malformed-stamp-fails-empty semantics and
 bun tests. `/metrics`, `/metrics/series`, `/metrics/errors`,
 `/audit`, `/billing`, `/settings/{admins,feature-flags,
 secret-rotation}` all landed. 287f (persona preview)
-absent — deferred to BOOP-291 per D9.
+absent — deferred to BOOP-48 per D9.
 
-### BOOP-280 (tenant auth + home + runs)
+### BOOP-37 (tenant auth + home + runs)
 
-Receiver-side 280a stayed landed-only (BOOP-250), as the
+Receiver-side 280a stayed landed-only (BOOP-24), as the
 plan asserted. Middleware verifies with the shared
 `BOOP_SESSION_JWT_SECRET` (claim snapshot + live
 `/api/me/tenants` fallback — D2). The ticket's
@@ -106,7 +106,7 @@ repo/status/mine/triggered_by filters all match D3–D7.
 No `auth/[slug]` routes in web-tenant — the receiver owns
 the flow, matching the 279 precedent.
 
-### BOOP-281 (run detail)
+### BOOP-38 (run detail)
 
 The three receiver additions landed as planned (D1): single
 run GET, `.../findings`, `.../telemetry`, all member-gated
@@ -118,7 +118,7 @@ zeroed. History-from-runs-list (D2), summary deep-link +
 narrate artifact (D3), click-to-presign artifacts (D4),
 feedback tab over the 278 form (D5) all landed.
 
-### BOOP-282 (persona, models, skills)
+### BOOP-39 (persona, models, skills)
 
 Built against the spec vocabulary (`default_skill_set`,
 `custom_skills` — D1). `POST .../models/test` probes with
@@ -131,7 +131,7 @@ sketch. Client-side persona preview (D5). The landing
 commit carries the lens→skill wording note for the tickets
 README.
 
-### BOOP-283 (budget, runner, setup, secrets)
+### BOOP-40 (budget, runner, setup, secrets)
 
 Migration v19 adds `tenant_secrets` (KMS envelope bytes +
 fingerprint + rotation stamps) — the v16 the plan wanted
@@ -150,10 +150,10 @@ the extracted JSON Schema with one fixture pinned against
 the runner's validator (D3's anti-fork requirement).
 "Test on a sample PR" deferred as planned.
 
-### BOOP-284 (repos, members, audit)
+### BOOP-41 (repos, members, audit)
 
 The six tenant-scoped endpoints landed per D1/D2 — repos
-reusing the BOOP-214 onboarding core (list with stale
+reusing the BOOP-14 onboarding core (list with stale
 derivation, onboard, resync, DELETE audited `repo.remove`),
 members list/invite/role/remove with the store-enforced
 last-admin guard (`store.ErrLastAdmin` → 409, mirrored in
@@ -163,7 +163,7 @@ the receiver's platform GitHub client — better isolation,
 worth adopting as the pattern. The audit screen landed
 with `<TimeRangePicker>` + CSV.
 
-### BOOP-285 (reports, PRs, billing)
+### BOOP-42 (reports, PRs, billing)
 
 Chart primitives landed in `packages/ui` as planned
 (`TimeSeriesChart`, `BarSeriesChart`, `DonutChart`) plus
@@ -202,8 +202,8 @@ with the invoices empty-state and Stripe stub (D5).
   the tenant screens own their forms; the admin config tab
   uses per-field JSON editing + audit-derived override
   badges. Revisit if 282's forms get a second consumer.
-- Persona LLM preview (287f) — waits for BOOP-291.
-- Stripe invoices/portal — stub remains (BOOP-260
+- Persona LLM preview (287f) — waits for BOOP-48.
+- Stripe invoices/portal — stub remains (BOOP-26
   follow-up).
 - CostTable's real cost-shaped consumer (run-level cost
   data) — still unowned; the admin billing page uses
@@ -211,7 +211,7 @@ with the invoices empty-state and Stripe stub (D5).
 - Install-session handoff (`X-Boop-Session-Setup` →
   cookie) — receiver-side mint confirmed; the browser-side
   conversion path was not re-verified in the landings —
-  keep on the BOOP-288 checklist.
+  keep on the BOOP-45 checklist.
 
 ## Index
 

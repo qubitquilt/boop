@@ -1,4 +1,4 @@
-// Typed decisions behind prose stages (BOOP-344).
+// Typed decisions behind prose stages (BOOP-93).
 //
 // Four decisions the pipeline already makes, currently carried as
 // strings and recovered with regexes or silent defaults:
@@ -28,7 +28,7 @@
 //
 // Two structural rules from the ticket:
 //   - `parser.ts` stays a pure function. The narrator decision
-//     lives at the call site in `runNarrator`, so the BOOP-322
+//     lives at the call site in `runNarrator`, so the BOOP-72
 //     polisher — which calls `parseReviewOutput` directly on its
 //     re-parsed draft — is untouched.
 //   - `killFilter` keeps its synchronous signature. The

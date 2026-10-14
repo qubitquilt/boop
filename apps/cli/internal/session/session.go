@@ -1,5 +1,5 @@
 // Package session holds the boop CLI's per-user session
-// (BOOP-289c): the session JWT the receiver minted during
+// (BOOP-46): the session JWT the receiver minted during
 // the loopback OAuth flow, plus the tenant context the CLI
 // acts in.
 //
@@ -14,7 +14,7 @@
 //
 // The session is short-lived (24h, matching the receiver
 // cookie); the CLI refreshes on use through
-// POST /auth/tenant/<slug>/refresh (BOOP-289j) rather than
+// POST /auth/tenant/<slug>/refresh (BOOP-46) rather than
 // re-running the OAuth dance.
 package session
 

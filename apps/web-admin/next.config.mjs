@@ -1,6 +1,6 @@
 /** @type {import('next').NextConfig} */
 
-// BOOP-279 D4: same-origin proxy. /api/* and /auth/* are
+// BOOP-36 D4: same-origin proxy. /api/* and /auth/* are
 // rewritten to the receiver so the boop_admin_session cookie
 // is same-origin for both the middleware (which verifies it)
 // and the browser fetches (which ride it). Prod keeps one

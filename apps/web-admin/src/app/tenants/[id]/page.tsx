@@ -2,7 +2,7 @@ import { getAdminTenantSummary, type TenantSummary } from "@boop/api-client/admi
 import { adminApi } from "../../../lib/admin-api";
 import { TenantDetail } from "./tenant-detail";
 
-// BOOP-286: the tenant-detail route. The server component
+// BOOP-43: the tenant-detail route. The server component
 // fetches the summary once (the header's plan/paused
 // state); the tabs are client components fetching through
 // the same-origin /api/* proxy on demand.

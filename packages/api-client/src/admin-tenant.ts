@@ -1,5 +1,5 @@
 /**
- * BOOP-286: the per-tenant admin fetchers. The
+ * BOOP-43: the per-tenant admin fetchers. The
  * /api/admin/tenants/<id>/* mirrors reuse the tenant-side
  * response shapes (same handlers, platform-admin gate), so
  * the types come straight off the generated components.

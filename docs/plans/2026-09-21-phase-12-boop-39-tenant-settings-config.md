@@ -1,17 +1,17 @@
-# Plan: BOOP-282 — web-tenant: settings (persona, models, skills)
+# Plan: BOOP-39 — web-tenant: settings (persona, models, skills)
 
 Date: 2026-09-21 · Status: draft · Phase 12 · Ticket:
-[BOOP-282](../tickets/BOOP-282-web-tenant-settings-config.md)
-(stack slot 34; depends on BOOP-273 (landed), BOOP-280,
-BOOP-278). Wave plans:
-[279](./2026-09-21-phase-11-boop-279-admin-auth-tenants.md)
-· [280](./2026-09-21-phase-12-boop-280-tenant-auth-home-runs.md)
-· [281](./2026-09-21-phase-12-boop-281-tenant-run-detail.md)
-· [283](./2026-09-21-phase-12-boop-283-tenant-settings-infra.md)
-· [284](./2026-09-21-phase-12-boop-284-tenant-settings-mgmt.md)
-· [285](./2026-09-21-phase-12-boop-285-tenant-reports-prs-billing.md)
-· [286](./2026-09-21-phase-11-boop-286-admin-tenant-detail.md)
-· [287](./2026-09-21-phase-11-boop-287-admin-platform-views.md).
+[BOOP-39](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/dyulelpqxv089x884m3c7fym)
+(stack slot 34; depends on BOOP-30 (landed), BOOP-37,
+BOOP-35). Wave plans:
+[279](./2026-09-21-phase-11-boop-36-admin-auth-tenants.md)
+· [280](./2026-09-21-phase-12-boop-37-tenant-auth-home-runs.md)
+· [281](./2026-09-21-phase-12-boop-38-tenant-run-detail.md)
+· [283](./2026-09-21-phase-12-boop-40-tenant-settings-infra.md)
+· [284](./2026-09-21-phase-12-boop-41-tenant-settings-mgmt.md)
+· [285](./2026-09-21-phase-12-boop-42-tenant-reports-prs-billing.md)
+· [286](./2026-09-21-phase-11-boop-43-admin-tenant-detail.md)
+· [287](./2026-09-21-phase-11-boop-44-admin-platform-views.md).
 
 ## Goal (ticket, restated)
 
@@ -25,13 +25,13 @@ the next Job skip it.
 ## Current state
 
 - `GET /api/tenants/{id}/config` + `PATCH
-  /api/tenants/{id}/config/{field}` are landed (BOOP-273),
+  /api/tenants/{id}/config/{field}` are landed (BOOP-30),
   behind `RequireTenantRole(admin)`, with per-field
   validators in `internal/tenantconfig` (`persona.go`,
   `fields.go`, `schema.go`) and 422 field+reason errors.
 - `submitJob` already inlines persona / models / budget /
   runner image as `BOOP_*_JSON` env on the next Job
-  (BOOP-273d) — the "next Job picks it up" half of the exit
+  (BOOP-30) — the "next Job picks it up" half of the exit
   criterion is receiver-complete.
 - Spec field enum (TenantConfigField): `persona, models,
   default_skill_set, budget, runner_image,
@@ -62,7 +62,7 @@ browser must not hold any OpenRouter key). Add `POST
 OpenRouter's models endpoint using the receiver's
 platform-level `BOOP_OPENROUTER_API_KEY` and returns
 model metadata or a 400 with the provider error. The
-per-tenant BYOK variant arrives with BOOP-283's secrets
+per-tenant BYOK variant arrives with BOOP-40's secrets
 work. Spec + receiver addition in this ticket.
 
 D4 — The skill catalog is static; expose it once: `GET
@@ -76,7 +76,7 @@ config/custom_skills` carries the custom-prompt documents.
 D5 — Persona preview is client-side template composition
 (name + voice + sample lines over a canned "good catch"
 diff snippet) — no LLM call. The LLM-backed preview is
-BOOP-287f's forward reference (needs BOOP-291).
+BOOP-44's forward reference (needs BOOP-48).
 
 D6 — Models screen rows mirror the validator's stage keys
 (walkthrough, classify, experts:code-quality …
@@ -86,7 +86,7 @@ model dropdown (fed by the test-connection metadata list),
 temperature slider, max-tokens input; "use defaults" row
 reset; per-row "test connection" (D3).
 
-D7 — Every screen is `ConfigForm`-driven (BOOP-278 278d):
+D7 — Every screen is `ConfigForm`-driven (BOOP-35 278d):
 zod schema (D2) + `onSave` → `patchTenantConfigField(field,
 doc)`; server 422 field+reason errors merge into field
 errors; admin-role gate enforced by `RequireGate`-style
@@ -99,7 +99,7 @@ role for the admin-only nav).
 1. Receiver: `POST .../models/test` (D3), `GET /api/skills`
    (D4), spec additions, api-drift clean.
 2. web-tenant: `settings/layout.tsx` nav (persona, models,
-   skills + BOOP-283/284 entries as links).
+   skills + BOOP-40/BOOP-41 entries as links).
 3. Persona screen: ConfigForm + preview pane (D5) →
    PATCH `persona`.
 4. Models screen: per-stage rows (D6) + test-connection
@@ -124,7 +124,7 @@ pnpm --filter @boop/web-tenant dev
 
 - Persona edit reaches the next Job → PATCH lands in
   `tenant_config`; `submitJob` inlining is landed
-  (BOOP-273d) — verify via the audit row + Job env.
+  (BOOP-30) — verify via the audit row + Job env.
 - Test-connection 200 → D3.
 - Disabled skill skipped by the next Job →
   `default_skill_set` PATCH + the runner's existing
@@ -135,7 +135,7 @@ pnpm --filter @boop/web-tenant dev
 - docs/receiver.md: the two new endpoints.
 - docs/development.md: settings screens local verification
   (how to read the next Job's `BOOP_*_JSON` env).
-- tickets README: land BOOP-282 (with the lens→skill
+- tickets README: land BOOP-39 (with the lens→skill
   wording note).
 
 ## Risks / open questions

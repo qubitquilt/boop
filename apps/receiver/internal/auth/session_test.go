@@ -1,8 +1,8 @@
 package auth
 
-// BOOP-250b/c/e: the SessionManager unit tests. The mint /
+// BOOP-24/c/e: the SessionManager unit tests. The mint /
 // verify / revoke / refresh contract is the wire shape the
-// BOOP-241 install header and the BOOP-280 tenant UI both
+// BOOP-23 install header and the BOOP-37 tenant UI both
 // depend on, so each rule gets its own named failure.
 
 import (
@@ -35,7 +35,7 @@ func newTestManager(t *testing.T) (*SessionManager, time.Time) {
 	return m, now
 }
 
-// BOOP-250b: mint → verify round trip restores the exact
+// BOOP-24: mint → verify round trip restores the exact
 // claim shape (sub, tenants, jti, 24h window).
 func TestSessionMintVerifyRoundTrip(t *testing.T) {
 	m, now := newTestManager(t)
@@ -67,7 +67,7 @@ func TestSessionMintVerifyRoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-250b: every mint produces a fresh jti — the
+// BOOP-24: every mint produces a fresh jti — the
 // revocation list keys on it, so collisions would let a
 // logout kill an unrelated session.
 func TestSessionMintFreshJTI(t *testing.T) {
@@ -89,7 +89,7 @@ func TestSessionMintFreshJTI(t *testing.T) {
 	}
 }
 
-// BOOP-250b: an empty secret is refused at construction
+// BOOP-24: an empty secret is refused at construction
 // (the boot guard) and at sign time (nil-receiver guard).
 func TestSessionManagerRejectsEmptySecret(t *testing.T) {
 	if _, err := NewSessionManager(""); err == nil {
@@ -196,7 +196,7 @@ func TestSessionVerifyRejectsAlgSwap(t *testing.T) {
 	}
 }
 
-// BOOP-250c: logout's Revoke makes the token unusable
+// BOOP-24: logout's Revoke makes the token unusable
 // before its exp, and the revocation is keyed on jti.
 func TestSessionRevokeBlocksVerify(t *testing.T) {
 	m, now := newTestManager(t)
@@ -245,7 +245,7 @@ func TestSessionRevokePrunesExpired(t *testing.T) {
 	}
 }
 
-// BOOP-250e: refresh fires only inside the 6-hour window,
+// BOOP-24: refresh fires only inside the 6-hour window,
 // and the refreshed token gets a fresh jti + fresh 24h
 // window while the old jti stays valid (a lost refresh
 // response must not log the user out).
@@ -288,7 +288,7 @@ func TestSessionRefreshIfDue(t *testing.T) {
 	}
 }
 
-// BOOP-250: the cookie helpers write the contract
+// BOOP-24: the cookie helpers write the contract
 // attributes (HttpOnly, Secure, SameSite=Strict, Path=/,
 // 24h MaxAge) and ClearCookie kills the cookie.
 func TestSessionCookieAttributes(t *testing.T) {
@@ -339,7 +339,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 	}
 }
 
-// BOOP-241: randomHex produces 2n chars of hex (moved from
+// BOOP-23: randomHex produces 2n chars of hex (moved from
 // the webhook package with the implementation).
 func TestRandomHex(t *testing.T) {
 	for _, n := range []int{1, 8, 16, 32} {

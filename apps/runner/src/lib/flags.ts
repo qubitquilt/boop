@@ -1,4 +1,4 @@
-// Feature-flag accessor (BOOP-287 D1).
+// Feature-flag accessor (BOOP-44 D1).
 //
 // The receiver resolves the tenant's feature_flags rows at
 // submit time — enabled AND rollout_pct > the run's bucketed
@@ -47,7 +47,7 @@ export function isEnabled(flags: FeatureFlags, key: string): boolean {
 }
 
 /**
- * BOOP-359 / BOOP-360 / BOOP-362: the flag keys this runner
+ * BOOP-108 / BOOP-109 / BOOP-111: the flag keys this runner
  * consumes, as constants.
  *
  * These are a cross-app contract. The receiver resolves the
@@ -72,7 +72,7 @@ export function isEnabled(flags: FeatureFlags, key: string): boolean {
  */
 export const FLAG_CODE_GRAPH = "code_graph";
 export const FLAG_CODE_HISTORY = "code_history";
-// BOOP-408: the auto-fix wave's gate. Flag on → the `fix` macro
+// BOOP-157: the auto-fix wave's gate. Flag on → the `fix` macro
 // stage runs after the review posts (selection, bounds, agent loop,
 // commit + push all live behind it). Flag off → the stage logs one
 // skip line and the pipeline is byte-identical to pre-wave runs.

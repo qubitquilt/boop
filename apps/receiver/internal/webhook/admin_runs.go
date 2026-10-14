@@ -1,7 +1,7 @@
 package webhook
 
-// BOOP-383: the cross-tenant admin runs surface — the read
-// half of what the removed Go dashboard (BOOP-288) used to
+// BOOP-132: the cross-tenant admin runs surface — the read
+// half of what the removed Go dashboard (BOOP-45) used to
 // render, as JSON behind RequireSession(RequirePlatformAdmin).
 //
 // AdminRunsList mirrors the tenant runs list's query grammar
@@ -33,7 +33,7 @@ type AdminRunsResponse struct {
 // ?tenant= narrows to one tenant's runs and never matches a
 // legacy run (tenant_id IS NULL — `tenant_id = ?` is NULL,
 // not true, for those rows). Param parsing is strict (400 with
-// field + reason), the BOOP-326 shape the other run lists use.
+// field + reason), the BOOP-76 shape the other run lists use.
 func (h *Handler) AdminRunsList(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -120,7 +120,7 @@ type AdminRunWithDiagnostics struct {
 	Stages        []store.RunStage      `json:"stages"`
 	LensTelemetry []store.LensTelemetry `json:"lens_telemetry"`
 	Artifacts     []store.Artifact      `json:"artifacts"`
-	// Stats is the run's analysis-conditions row (BOOP-385),
+	// Stats is the run's analysis-conditions row (BOOP-134),
 	// when the runner posted one — absent (never null)
 	// otherwise.
 	Stats        *store.RunStats `json:"stats,omitempty"`

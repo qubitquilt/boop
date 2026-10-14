@@ -1,4 +1,4 @@
-// BOOP-221: artifact upload + presign endpoints.
+// BOOP-18: artifact upload + presign endpoints.
 //
 // Three endpoints, all gated on checkJobToken:
 //
@@ -12,18 +12,18 @@
 //                                              a presigned GET URL
 //                                              for the web UIs
 //                                              run-detail page
-//                                              (BOOP-281d).
+//                                              (BOOP-38).
 //
 // Key naming convention:
 //
 //   <tenantID>/<owner>-<name>/<jobName>/<artifactKind>/<filename>
 //
-// The tenantID segment is the BOOP-210 tenant slug, not
+// The tenantID segment is the BOOP-10 tenant slug, not
 // the GitHub installation id — the admin platform views group
 // artifacts by tenant and a tenant's slug is stable
 // across installs. artifactKind is one of: prompt,
 // response, diff, tool_invocation, telemetry, index, logs,
-// summary (BOOP-375, whose parsed payload upserts
+// summary (BOOP-124, whose parsed payload upserts
 // pr_summaries).
 
 package webhook
@@ -40,11 +40,11 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// artifactKind whitelists the artifact kinds BOOP-221
-// defines (BOOP-222e added `index` for the end-of-run
-// artifact-index bundle the runner flushes; BOOP-375 added
+// artifactKind whitelists the artifact kinds BOOP-18
+// defines (BOOP-19 added `index` for the end-of-run
+// artifact-index bundle the runner flushes; BOOP-124 added
 // `summary` for the end-of-run structured summary whose
-// parsed payload upserts pr_summaries; BOOP-387 added `logs`
+// parsed payload upserts pr_summaries; BOOP-136 added `logs`
 // for the persisted run.jsonl). Anything else is rejected at
 // handler time so a future BOOP-X adding another kind is a
 // one-line edit here and a one-line edit in the runner.
@@ -128,9 +128,9 @@ type artifactsPresignRequest struct {
 // artifactsIndexRequest is what the runner POSTs
 // after the PUT completes. The receiver records the
 // row in the artifacts table (v11); the run detail
-// page (BOOP-281d) lists them.
+// page (BOOP-38) lists them.
 //
-// BOOP-375: a `summary` artifact carries its parsed
+// BOOP-124: a `summary` artifact carries its parsed
 // payload inline — the receiver cannot read bytes out of
 // object storage, so the structured summary rides the
 // index POST and lands in pr_summaries in the same
@@ -164,7 +164,7 @@ func artifactKey(tenantID, owner, name, jobName, kind, filename string) string {
 	if tenantID == "" {
 		// Legacy single-tenant path. Use the same
 		// shape minus the tenant segment so a
-		// pre-BOOP-210 install's keys still line up
+		// pre-BOOP-10 install's keys still line up
 		// with what a multi-tenant upgrade would
 		// expect. The first segment stays "<owner>"
 		// so the key stays parseable on read.
@@ -289,7 +289,7 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "record: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// BOOP-375: a summary artifact persists its parsed payload
+	// BOOP-124: a summary artifact persists its parsed payload
 	// into pr_summaries in the same request. Best-effort: the
 	// artifact row is the source of truth and already recorded;
 	// an unparsable payload or a store failure degrades to a log
@@ -305,7 +305,7 @@ func (h *Handler) IndexArtifact(w http.ResponseWriter, r *http.Request) {
 
 // persistPRSummary parses the runner's structured summary
 // payload and upserts the pr_summaries row for the run's PR.
-// The payload is the runner's SummaryArtifact shape (BOOP-375):
+// The payload is the runner's SummaryArtifact shape (BOOP-124):
 // verdict, classification, narrative, lenses, findings by
 // severity, files touched, coverage gaps, failed experts.
 func (h *Handler) persistPRSummary(ctx context.Context, runID, s3Key string, raw json.RawMessage) error {
@@ -387,7 +387,7 @@ type priorSummaryResponse struct {
 }
 
 // PriorSummaryGet serves GET /api/runs/{id}/prior_summary
-// (BOOP-375): the latest pr_summaries row for the run's PR,
+// (BOOP-124): the latest pr_summaries row for the run's PR,
 // excluding the run itself, as the narrate stage's prior
 // context — the production replacement for the local
 // prMetaDir narrative loop.
@@ -419,7 +419,7 @@ func (h *Handler) PriorSummaryGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // PresignGet mints a presigned GET URL for the
-// run-detail page in the web UIs (BOOP-281d). The key is
+// run-detail page in the web UIs (BOOP-38). The key is
 // supplied by the client; the receiver does not
 // re-derive it.
 func (h *Handler) PresignGet(w http.ResponseWriter, r *http.Request) {

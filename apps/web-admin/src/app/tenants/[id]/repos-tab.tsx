@@ -4,7 +4,7 @@ import { DataTable, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { AdminTenantReposResponse } from "@boop/api-client/admin-tenant";
 import { useApiData } from "../../../lib/use-api-data";
 
-// BOOP-286c: the repos tab (read-only admin mirror; writes
+// BOOP-43: the repos tab (read-only admin mirror; writes
 // go through the onboard endpoint which lands in the danger
 // zone's follow-ups).
 

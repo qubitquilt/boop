@@ -1,8 +1,8 @@
-// BOOP-348: the validator's verdict survives to disk.
+// BOOP-97: the validator's verdict survives to disk.
 //
 // The runner's half of the contract: stamp a verdict that says whether a
 // confirmation was earned, and never record the fallback sentinel as a
-// rationale (it describes the validator, not the finding — BOOP-316).
+// rationale (it describes the validator, not the finding — BOOP-66).
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -45,7 +45,7 @@ describe("applyVerdicts stamps validatorVerdict", () => {
     assert.strictEqual(out.kept[0]?.validatorVerdict, "unavailable");
   });
 
-  // BOOP-316's rule still holds: the fallback reason is never recorded as a
+  // BOOP-66's rule still holds: the fallback reason is never recorded as a
   // rationale, because it describes the validator rather than the finding.
   test("the fallback reason is never recorded as the rationale", () => {
     const out = applyVerdicts(

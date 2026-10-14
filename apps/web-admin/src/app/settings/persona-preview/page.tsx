@@ -1,7 +1,7 @@
 import { AdminApiProvider } from "../../../lib/admin-api-client";
 import { PersonaPreviewInner } from "./persona-preview-inner";
 
-// BOOP-287f / BOOP-291h: the persona preview pane. Server
+// BOOP-44 / BOOP-48: the persona preview pane. Server
 // wrapper mounting AdminApiProvider — the inner client
 // component fetches through the same-origin /api/* proxy and
 // the browser's boop_admin_session cookie.

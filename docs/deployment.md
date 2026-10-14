@@ -51,9 +51,9 @@ push to main / v* tag
     │ ConfigMap      │ boop-config, boop-runner-config
     │ Secret         │ boop-secrets (synced from OpenBao)
     │ RBAC           │ Role, RoleBinding, ServiceAccounts
-    │ PriorityClass  │ boop-low / boop-medium / boop-high (BOOP-230)
+    │ PriorityClass  │ boop-low / boop-medium / boop-high (BOOP-20)
     │ NetworkPolicy  │ default-deny + allow rules (base/network-policy.yaml)
-    │ RustFS         │ StatefulSet + PVC + bootstrap-bucket Job in the rustfs namespace (BOOP-220)
+    │ RustFS         │ StatefulSet + PVC + bootstrap-bucket Job in the rustfs namespace (BOOP-17)
     └────────────────┘
 ```
 
@@ -142,7 +142,7 @@ build before `docker login` would fail.
 CI jobs run on the ARC `boop-runner-set` Actions runner — an
 AutoscalingRunnerSet owned by `homelab-infra`
 (`apps/dev-tools/github-runner/overlays/pugquilt/`), not by this
-repo. As of BOOP-407 it is sized `minRunners: 1` / `maxRunners: 8`,
+repo. As of BOOP-156 it is sized `minRunners: 1` / `maxRunners: 8`,
 and each runner pod requests 1 CPU / 2 Gi with a 4 Gi memory cap
 and no CPU limit, so a parallel build step can burst. The
 family-picnic scale set in the same overlay carries the same
@@ -151,12 +151,12 @@ requests and limits but no ceiling of its own.
 The 2026-10-12 audit measured 84% of self-hosted CI
 wall-clock spent queued at the old `maxRunners: 3`; if queue waits
 creep back up, check that overlay first. The audit and the
-closeout ledger that tracks it moved to Kaneo as BOO-179 when the
+closeout ledger that tracks it moved to Kaneo as BOOP-179 when the
 ticket files were retired in `08fcd3d`. The audit text is still
 readable at
 [`docs/tickets/CI-AUDIT-2026-10-12.md`](https://github.com/qubitquilt/boop/blob/d4c51f3/docs/tickets/CI-AUDIT-2026-10-12.md).
 The web build workflows gate their image build on a
-workspace `checks` job (lint, typecheck, unit tests — BOOP-410),
+workspace `checks` job (lint, typecheck, unit tests — BOOP-159),
 which also runs on this set.
 
 ### Sibling-wait short-circuit on single-subtree pushes (QUB-125)
@@ -361,11 +361,11 @@ Two GitHub Actions workflows, one per image. Each runs on the
 [Deployment lifecycle](#deployment-lifecycle) for the full trigger
 table and the order of operations.
 
-Since BOOP-413 the builds drive one persistent, resource-bounded
+Since BOOP-162 the builds drive one persistent, resource-bounded
 `buildkitd` — a StatefulSet in `homelab-infra`
 (`apps/dev-tools/github-runner/overlays/pugquilt/buildkit-builder.yaml`,
 namespace `buildx-builder`) — through buildx's remote driver,
-replacing the per-job ephemeral builder pod. Since BOOP-414 the
+replacing the per-job ephemeral builder pod. Since BOOP-163 the
 BuildKit cache lives on an in-cluster registry
 (`buildcache.buildx-builder.svc:5000`, same overlay), with the GHA
 cache kept read-only as a fallback; nothing is exported to the GHA
@@ -424,7 +424,7 @@ apps/k8s/
 │   ├── serviceaccount.yaml        SA: boop-receiver, boop-job
 │   ├── role.yaml                  Role + RoleBinding for boop-receiver
 │   ├── network-policy.yaml        default-deny + allow-{dns,receiver,runner} (base)
-│   ├── priority-class.yaml        boop-low / boop-medium / boop-high (BOOP-230)
+│   ├── priority-class.yaml        boop-low / boop-medium / boop-high (BOOP-20)
 │   ├── deployment.yaml            Deployment + Service + PVCs for boop-receiver
 │   ├── config.yaml                ConfigMap: boop-config (JOB_IMAGE digest-pinned)
 │   ├── kustomization.yaml         configMapGenerator, resources
@@ -432,7 +432,7 @@ apps/k8s/
 │   │                              resources — the receiver's built-in backup loop
 │   │                              (deployment.yaml) is the default; the CronJob is
 │   │                              an alternative referenced from deployment.yaml
-│   ├── rustfs/                    BOOP-220: RustFS in its own namespace —
+│   ├── rustfs/                    BOOP-17: RustFS in its own namespace —
 │   │                              StatefulSet, PVC, bootstrap-bucket Job,
 │   │                              namespace, network policy, configmap
 │   └── runner-config/             packed into boop-runner-config ConfigMap
@@ -451,10 +451,10 @@ apps/k8s/
   (per-Job pod). Both reference `imagePullSecrets: ghcr-pull`.
 - **Role:** `boop-receiver` can `create/delete/get/list/watch` `jobs`
   (batch), `get/list` `pods` + `pods/log` (core), full lifecycle on
-  `leases` (coordination.k8s.io) and `persistentvolumeclaims` (BOOP-214),
+  `leases` (coordination.k8s.io) and `persistentvolumeclaims` (BOOP-14),
   `get/list/watch` on `configmaps` (JOB_IMAGE runtime read), and
   `create/delete/get/list/watch` on `traefik.io/ingressroutes`
-  (BOOP-240 router controller). Enough to dedupe by Job name, read pod
+  (BOOP-22 router controller). Enough to dedupe by Job name, read pod
   logs, and own the per-tenant webhook routing. The `boop-job` SA needs
   no extra RBAC (the runner does not call the K8s API).
 - **Deployment:** 1 replica, ports `8080/http`, env from
@@ -505,7 +505,7 @@ and `chart/README.md`.
 
 ## GitHub App setup
 
-Each tenant onboards its own GitHub App (BOOP-241). Required
+Each tenant onboards its own GitHub App (BOOP-23). Required
 configuration per App:
 
 - **Webhook URL:** per-tenant — `https://hooks.booppr.com/webhook/<slug>`
@@ -520,17 +520,17 @@ configuration per App:
   - `Pull requests`: read & write (post comments, post review
     comments, react).
   - `Issues`: read & write (the status thread is an issue comment).
-  - `Contents`: read & write (BOOP-414: clone + the auto-fix fix
+  - `Contents`: read & write (BOOP-163: clone + the auto-fix fix
     commit's push; read-only before that wave). Write expands what a
     prompt injection can do from read-the-repo to push-to-the-branch;
-    the mitigations are structural (BOOP-409's bounds, one commit,
-    BOOP-410's read-only git for the fixer agent, no force-push) and
+    the mitigations are structural (BOOP-158's bounds, one commit,
+    BOOP-159's read-only git for the fixer agent, no force-push) and
     the commit itself is the audit record. The push path fails soft
     (a 414 becomes a skip comment, never a failed review), so a
     tenant whose App still reads only is unaffected.
   - `Metadata`: read (default).
   - Organization `Members`: **read & write is not needed — read
-    only**. Required by the BOOP-337 admin admission check
+    only**. Required by the BOOP-87 admin admission check
     (`GET /orgs/{org}/memberships/{user}`). Without it every admin
     sign-in fails with a 502 — see
     [issue #371](https://github.com/qubitquilt/boop/issues/371).
@@ -540,14 +540,14 @@ configuration per App:
   `https://app.booppr.com/signup/done`. GitHub appends
   `?installation_id=<n>&setup_action=install`; the page polls
   `GET /api/signup/status` until the tenant row lands. Set it —
-  every install provisions a tenant row (BOOP-365), so the
+  every install provisions a tenant row (BOOP-114), so the
   landing always has somewhere to go.
   Leave **Redirect on update** off (see
   [secrets.md](./secrets.md#github-app-setup-walkthrough)). The
   `installation_id` is not trusted for identity — the endpoint
   only names a tenant, and the OAuth membership check is what
   admits anyone.
-- **Callback URLs** (the platform App; BOOP-335): exactly
+- **Callback URLs** (the platform App; BOOP-85): exactly
   `https://app.booppr.com/auth/callback` and
   `https://admin.booppr.com/auth/admin/callback`, wildcard
   matching off on both. The admin one keeps `/auth/admin/` — both

@@ -1,7 +1,7 @@
 package webhook
 
 // Background loops (RF-007 split; file renamed off the
-// old dashboard* name by BOOP-288).
+// old dashboard* name by BOOP-45).
 //
 // loops.go owns the three best-effort goroutines main
 // starts after the handler is up: the installations

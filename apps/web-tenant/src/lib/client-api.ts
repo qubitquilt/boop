@@ -28,7 +28,7 @@ export function fmtDuration(ms: number): string {
 
 /**
  * runDurationMs is the one duration derivation both list pages
- * share (BOOP-381): prefer the stamped duration_ms, fall back to
+ * share (BOOP-130): prefer the stamped duration_ms, fall back to
  * ended_at - started_at. The fallback is the shape
  * runs_post.go's comment documents and expects — the receiver
  * deliberately refuses to stamp duration_ms (QUB-113 / EH-003),

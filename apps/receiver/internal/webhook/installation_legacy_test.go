@@ -74,7 +74,7 @@ func legacyHandlerWithKube(t *testing.T, platformClientID, platformSecret string
 	return h, kube
 }
 
-// BOOP-365: an install from an unknown sender provisions a full
+// BOOP-114: an install from an unknown sender provisions a full
 // tenant row — tenant, membership, one tenant_repos row per repo —
 // but deactivated: paused = true and NO PVC, Lease, or init Job.
 // The admin tenant list is the signup queue; provisioning happens
@@ -121,10 +121,10 @@ func TestHandleLegacyInstallation_ProvisionsDeactivatedTenant(t *testing.T) {
 	assertNoK8sObjects(t, kube)
 }
 
-// BOOP-365: an installation.updated against a deactivated tenant
+// BOOP-114: an installation.updated against a deactivated tenant
 // leaves it deactivated and does not reprovision — the new repo
 // lands as a tenant_repos row only, and the paused flag survives
-// (BOOP-364 keeps the upsert off the column; the webhook path
+// (BOOP-113 keeps the upsert off the column; the webhook path
 // never calls PauseTenant for an existing row).
 func TestHandleLegacyInstallation_UpdatedKeepsDeactivated(t *testing.T) {
 	ctx := context.Background()
@@ -194,7 +194,7 @@ func assertNoK8sObjects(t *testing.T, kube *fake.Clientset) {
 	}
 }
 
-// BOOP-365: activation provisions. Resuming a deactivated tenant
+// BOOP-114: activation provisions. Resuming a deactivated tenant
 // runs OnboardTenantRepo for every not-ready repo and clears the
 // flag; a second resume is a no-op; pausing the now-live tenant
 // leaves its repos alone (pause never deprovisions).
@@ -590,7 +590,7 @@ func TestComposition_InstallWebhookToTenantLogin(t *testing.T) {
 	if q.Get("client_id") != "Iv23li-platform-client" {
 		t.Errorf("authorize client_id = %q, want the stamped platform value", q.Get("client_id"))
 	}
-	// BOOP-336: the callback path is the static /auth/callback;
+	// BOOP-86: the callback path is the static /auth/callback;
 	// the slug rides a cookie instead.
 	if got := q.Get("redirect_uri"); got != "http://boop.local/auth/callback" {
 		t.Errorf("redirect_uri = %q, want the request-host derivation", got)
@@ -615,7 +615,7 @@ func TestComposition_InstallWebhookToTenantLogin(t *testing.T) {
 	}
 }
 
-// BOOP-363: the legacy-secret fallback is opt-in now. With
+// BOOP-112: the legacy-secret fallback is opt-in now. With
 // BOOP_KEEP_LEGACY_WEBHOOK_SECRET unset the fallback is closed,
 // so a legacy-path delivery for an unknown installation fails
 // closed (401) even though WEBHOOK_SECRET is set — before the
@@ -641,7 +641,7 @@ func TestHandleWebhook_LegacyFallbackClosedWithoutFlag(t *testing.T) {
 	}
 }
 
-// BOOP-365: a pull_request delivery for a deactivated tenant acks
+// BOOP-114: a pull_request delivery for a deactivated tenant acks
 // the pause class (rate_limited) and creates no Job — the queued
 // tenant is inert until an operator resumes it. The delivery
 // verifies (the row carries its stamped webhook secret), so this

@@ -5,7 +5,7 @@ import { modelsSchema, MODEL_STAGES, type ModelsDoc } from "@/lib/config-schemas
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-282b / D6: the per-stage models screen. One row per
+ * BOOP-39 / D6: the per-stage models screen. One row per
  * stage key (mirroring the receiver's stage vocabulary —
  * the validator accepts any non-empty stage; this list is
  * the wired set), each with a model id, temperature slider

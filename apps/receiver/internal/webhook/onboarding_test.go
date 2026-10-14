@@ -53,7 +53,7 @@ func seedTenant(t *testing.T, s *store.Store, id string) {
 	}
 }
 
-// BOOP-214: newTenantRepoResourceNames follows the
+// BOOP-14: newTenantRepoResourceNames follows the
 // load-bearing naming convention. The receiver, runner,
 // and dashboard all reference these names; a future
 // change touches one place.
@@ -72,7 +72,7 @@ func TestNewTenantRepoResourceNames(t *testing.T) {
 	}
 }
 
-// BOOP-214: empty segments are rejected so a
+// BOOP-14: empty segments are rejected so a
 // misconfigured caller cannot produce "boop--" or
 // collide across tenants.
 func TestNewTenantRepoResourceNames_RejectsEmpty(t *testing.T) {
@@ -87,7 +87,7 @@ func TestNewTenantRepoResourceNames_RejectsEmpty(t *testing.T) {
 	}
 }
 
-// BOOP-214: storageQuotaGi normalises the per-tenant
+// BOOP-14: storageQuotaGi normalises the per-tenant
 // quota into a Kubernetes resource.Quantity. Non-positive
 // values fall back to 1 GiB so a misconfigured tenant
 // still gets a usable PVC.
@@ -110,7 +110,7 @@ func TestStorageQuotaGi(t *testing.T) {
 	}
 }
 
-// BOOP-214: extractTenantLabel derives the tenant slug
+// BOOP-14: extractTenantLabel derives the tenant slug
 // from a PVC or Lease name. Used for the
 // `boop.qubit/tenant=acme` filter on `kubectl get pvc -l`.
 func TestExtractTenantLabel(t *testing.T) {
@@ -130,7 +130,7 @@ func TestExtractTenantLabel(t *testing.T) {
 	}
 }
 
-// BOOP-214: OnboardTenantRepo creates PVC + Lease +
+// BOOP-14: OnboardTenantRepo creates PVC + Lease +
 // init Job + tenant_repos row. Re-call is idempotent
 // (already-exists is treated as success).
 func TestOnboardTenantRepo_HappyPath(t *testing.T) {
@@ -169,7 +169,7 @@ func TestOnboardTenantRepo_HappyPath(t *testing.T) {
 	}
 }
 
-// BOOP-214: re-call is idempotent. An already-existing
+// BOOP-14: re-call is idempotent. An already-existing
 // PVC / Lease / Job does not produce an error.
 func TestOnboardTenantRepo_Idempotent(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
@@ -189,7 +189,7 @@ func TestOnboardTenantRepo_Idempotent(t *testing.T) {
 	}
 }
 
-// BOOP-214: the PVC's storage request matches the
+// BOOP-14: the PVC's storage request matches the
 // tenant's storage_quota_gb. A future change to the
 // conversion (e.g. base-10 units) is one place.
 func TestOnboardTenantRepo_PVCMatchesQuota(t *testing.T) {
@@ -215,7 +215,7 @@ func TestOnboardTenantRepo_PVCMatchesQuota(t *testing.T) {
 	}
 }
 
-// BOOP-214: the PVC is RWX so multiple runner pods can
+// BOOP-14: the PVC is RWX so multiple runner pods can
 // attach. Required even with Lease serialization because
 // the LFS cache lives alongside the working tree.
 func TestOnboardTenantRepo_PVCAccessMode(t *testing.T) {
@@ -233,7 +233,7 @@ func TestOnboardTenantRepo_PVCAccessMode(t *testing.T) {
 	}
 }
 
-// BOOP-214: the init Job's env carries the BOOP_INIT_MODE
+// BOOP-14: the init Job's env carries the BOOP_INIT_MODE
 // gate + the per-Job token. A future change to the env
 // shape (e.g. adding more BOOP_* knobs) is one place.
 func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
@@ -282,7 +282,7 @@ func TestOnboardTenantRepo_InitJobEnv(t *testing.T) {
 	t.Error("BOOP_DASHBOARD_TOKEN not in env")
 }
 
-// BOOP-358: the init Job must mount the tenant PVC at the
+// BOOP-107: the init Job must mount the tenant PVC at the
 // same subPath the review Job mounts, so both see one
 // working tree.
 //
@@ -341,7 +341,7 @@ func TestOnboardTenantRepo_InitJobSharesSubPathWithReviewJob(t *testing.T) {
 	}
 }
 
-// BOOP-214: CompleteTenantRepoOnboarding flips the
+// BOOP-14: CompleteTenantRepoOnboarding flips the
 // tenant_repo row to "ready" and stamps last_synced_at.
 func TestCompleteTenantRepoOnboarding(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
@@ -369,7 +369,7 @@ func TestCompleteTenantRepoOnboarding(t *testing.T) {
 }
 
 // adminOnboardSessionToken mints a session JWT carrying the
-// platform_admin claim (BOOP-325: the onboarding repos route
+// platform_admin claim (BOOP-75: the onboarding repos route
 // gates on a platform admin, not the per-Job token).
 func adminOnboardSessionToken(t *testing.T, secret string) string {
 	t.Helper()
@@ -386,12 +386,12 @@ func adminOnboardSessionToken(t *testing.T, secret string) string {
 	return tok
 }
 
-// BOOP-214: AdminOnboardTenantRepo returns the assigned
+// BOOP-14: AdminOnboardTenantRepo returns the assigned
 // names in the JSON response. The dashboard's admin UI
 // reads this body to show "PVC created, Lease created,
 // init Job submitted".
 //
-// BOOP-325: the route is registered under the session +
+// BOOP-75: the route is registered under the session +
 // platform-admin gate the rest of /api/admin/* uses; the
 // test composes the middleware like main.go and
 // authenticates with a session cookie.
@@ -439,7 +439,7 @@ func TestAdminOnboardTenantRepo_HappyPath(t *testing.T) {
 	}
 }
 
-// BOOP-325: a non-platform-admin session is 403 on the
+// BOOP-75: a non-platform-admin session is 403 on the
 // onboarding route — the former per-Job-token callers were
 // operator-driven, and a dashboard session without the
 // platform_admin claim never had admin privileges anywhere
@@ -477,7 +477,7 @@ func TestAdminOnboardTenantRepo_NonAdminForbidden(t *testing.T) {
 	}
 }
 
-// BOOP-214: AdminOnboardTenantRepo rejects missing
+// BOOP-14: AdminOnboardTenantRepo rejects missing
 // owner/name in the body. The admin UI's form validation
 // is client-side, but a CLI caller might bypass that.
 func TestAdminOnboardTenantRepo_RejectsEmptyFields(t *testing.T) {
@@ -502,7 +502,7 @@ func TestAdminOnboardTenantRepo_RejectsEmptyFields(t *testing.T) {
 	}
 }
 
-// BOOP-214: InternalOnboardingComplete flips state to
+// BOOP-14: InternalOnboardingComplete flips state to
 // ready via the init Job's per-Job token. A wrong token
 // is a 401.
 func TestInternalOnboardingComplete_HappyPath(t *testing.T) {
@@ -537,7 +537,7 @@ func TestInternalOnboardingComplete_HappyPath(t *testing.T) {
 	}
 }
 
-// BOOP-214: a token minted for a different init Job is
+// BOOP-14: a token minted for a different init Job is
 // rejected — the gate's URL-segment :id anchor matches
 // only the right Job's token.
 func TestInternalOnboardingComplete_WrongTokenRejected(t *testing.T) {
@@ -587,7 +587,7 @@ type readEOF struct{}
 
 func (readEOF) Error() string { return "EOF" }
 
-// BOOP-325: every route under /api/admin/* now runs the same
+// BOOP-75: every route under /api/admin/* now runs the same
 // dashboard-session + platform-admin gate. main.go wires
 // RequireSession(RequirePlatformAdmin(h.AdminOnboardTenantRepo));
 // these pin that composition: a platform-admin session is

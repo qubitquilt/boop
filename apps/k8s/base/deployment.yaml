@@ -98,7 +98,7 @@ spec:
         app: boop-receiver
     spec:
       serviceAccountName: boop-receiver
-      # BOOP-290e: the Postgres client image runs a
+      # BOOP-47: the Postgres client image runs a
       # reachability + schema probe before the receiver
       # starts — a dangling BOOP_DATABASE_URL fails the pod
       # here (visible in kubectl events) instead of as a
@@ -117,7 +117,7 @@ spec:
             - /bin/sh
             - -c
             - |
-              # BOOP-290e deployment note: probe REACHABILITY, not
+              # BOOP-47 deployment note: probe REACHABILITY, not
               # migration state. schema_migrations only exists after
               # the receiver's boot-driven migrations (applyMigrations
               # runs 0→N inside an advisory lock at boot) — probing it
@@ -166,7 +166,7 @@ spec:
                 secretKeyRef:
                   name: boop-secrets
                   key: WEBHOOK_SECRET
-            # BOOP-363 wires BOOP_KEEP_LEGACY_WEBHOOK_SECRET for
+            # BOOP-112 wires BOOP_KEEP_LEGACY_WEBHOOK_SECRET for
             # real: unset now closes the legacy-secret fallback,
             # so it must be explicitly =1 while the platform App
             # onboards new signups through /webhook/legacy — an
@@ -190,7 +190,7 @@ spec:
                   key: GITHUB_APP_PRIVATE_KEY
             - name: BOT_LOGIN
               value: "BoopPr[bot]"
-            # Data layer (BOOP-290e): the Postgres DSN. The
+            # Data layer (BOOP-47): the Postgres DSN. The
             # value rides the boop-secrets ExternalSecret
             # (key boop-db-url); the init container below
             # confirms the database answers before the
@@ -223,7 +223,7 @@ spec:
               value: "24h"
             - name: BACKUP_KEEP
               value: "30"
-            # BOOP-213: per-Job HMAC secret. The receiver
+            # BOOP-13: per-Job HMAC secret. The receiver
             # mints a fresh BOOP_DASHBOARD_TOKEN for each Job
             # (telemetry/status/findings gates anchor on the
             # Job name from the URL path). Required — the
@@ -239,7 +239,7 @@ spec:
                   name: boop-secrets
                   key: BOOP_JOB_TOKEN_SECRET
                   optional: false
-            # BOOP-241/250: HS256 secret for session JWTs.
+            # BOOP-23/BOOP-24: HS256 secret for session JWTs.
             # Boot-required (main.go exits 1 without it). Sourced from
             # boop-secrets via the ExternalSecret in the cluster repo;
             # generate with `openssl rand -hex 32`.
@@ -249,19 +249,19 @@ spec:
                   name: boop-secrets
                   key: BOOP_SESSION_JWT_SECRET
                   optional: false
-            # BOOP-279a: admin session secret. When set, the receiver
+            # BOOP-36: admin session secret. When set, the receiver
             # builds the admin session manager and mints
             # boop_admin_session cookies; the web-admin app's
             # middleware verifies with the same value. optional so a
             # fresh deployment can boot before the key lands in
-            # OpenBao — unset = admin SSO disabled (BOOP-279a).
+            # OpenBao — unset = admin SSO disabled (BOOP-36).
             - name: BOOP_ADMIN_SESSION_JWT_SECRET
               valueFrom:
                 secretKeyRef:
                   name: boop-secrets
                   key: BOOP_ADMIN_SESSION_JWT_SECRET
                   optional: true
-            # BOOP-337: the admin UI origin. Two things derive from
+            # BOOP-87: the admin UI origin. Two things derive from
             # it — the post-login landing (<base>/tenants) and the
             # admin OAuth redirect_uri (<base>/auth/admin/callback).
             # The admin console proxies /auth/* to the receiver
@@ -278,7 +278,7 @@ spec:
             # same-origin proxy.
             - name: BOOP_ADMIN_UI_URL
               value: "https://admin.booppr.com"
-            # BOOP-210→212: seed the homelab tenant row at boot so
+            # BOOP-10→BOOP-12: seed the homelab tenant row at boot so
             # the legacy /webhook path (the GitHub App's current
             # webhook URL) resolves a tenant by installation id
             # instead of 401ing every delivery. The seed is a no-op
@@ -296,16 +296,16 @@ spec:
               value: "Qubit Quilt"
             - name: BOOP_HOMELAB_INSTALLATION_ID
               value: "149974124"
-            # BOOP-213 legacy: RUNNER_TOKEN gates only the
+            # BOOP-13 legacy: RUNNER_TOKEN gates only the
             # /api/runs/{id}/rerun API surface (the only
             # runner-side endpoint that cannot anchor on a
             # jobName because it creates one). Telemetry /
             # status / findings all use the per-Job token
             # above. Kept optional so a fresh deployment can
             # be staged without it; the receiver's rerun
-            # endpoint 401s in that mode. BOOP-288 D1 keeps
+            # endpoint 401s in that mode. BOOP-45 D1 keeps
             # this read through 289e's deprecation window;
-            # the /webhook/legacy cutover (BOOP-241e) removes
+            # the /webhook/legacy cutover (BOOP-23) removes
             # the endpoint and this env entry together. The
             # old BOOP_DASHBOARD_TOKEN receiver env (which
             # aliased this key for the deleted /dashboard/*
@@ -340,10 +340,10 @@ spec:
             - name: PUBLIC_API_URL
               value: "https://app.booppr.com"
             # The platform App's OAuth surface. Two consumers:
-            # the free-signup onboarding flow (BOOP-241 legacy,
+            # the free-signup onboarding flow (BOOP-23 legacy,
             # stamps this pair onto every tenant onboarded
             # through /webhook/legacy) and the platform-admin
-            # sign-in flow (BOOP-337), which uses the same
+            # sign-in flow (BOOP-87), which uses the same
             # credentials — there is no IdP and no per-tenant
             # admin App. The client_id is not secret; the client
             # secret is a boop-secrets key sourced from OpenBao
@@ -365,7 +365,7 @@ spec:
                   name: boop-secrets
                   key: PLATFORM_OAUTH_CLIENT_SECRET
                   optional: true
-            # BOOP-240: dedicated webhook surface. The ingress
+            # BOOP-22: dedicated webhook surface. The ingress
             # route controller stamps per-tenant IngressRoutes
             # (PathPrefix /webhook/<slug>) against this host, and
             # each tenant's GitHub App webhook URL points here.
@@ -417,7 +417,7 @@ spec:
                   name: boop-config
                   key: OPENROUTER_APP_CATEGORIES
                   optional: true
-            # BOOP-220: RustFS endpoint + admin credentials.
+            # BOOP-17: RustFS endpoint + admin credentials.
             # The bucket is provisioned by the standalone
             # `bootstrap-bucket` Job in the rustfs namespace
             # (apps/k8s/base/rustfs/bootstrap-bucket-job.yaml);
@@ -425,7 +425,7 @@ spec:
             # env vars at startup. Empty values fall back to
             # the preset defaults inside main.go so a fresh
             # deployment can be staged before the Secret is
-            # populated; BOOP-221 (artifact presign endpoints)
+            # populated; BOOP-18 (artifact presign endpoints)
             # refuses to issue a presigned URL when any of
             # the three is unset at handler time.
             - name: RUSTFS_ENDPOINT
@@ -461,9 +461,9 @@ spec:
                   name: rustfs-admin
                   key: RUSTFS_SECRET_KEY
                   optional: true
-            # BOOP-220: per-bucket default retention window.
+            # BOOP-17: per-bucket default retention window.
             # The receiver surfaces this as
-            # `RUSTFS_BUCKET_RETENTION_DAYS`; BOOP-221 attaches
+            # `RUSTFS_BUCKET_RETENTION_DAYS`; BOOP-18 attaches
             # the value to every presigned PUT URL unless an
             # explicit per-artifact override is supplied. Range
             # validation lives at the bootstrap-bucket Job

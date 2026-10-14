@@ -9,7 +9,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// BOOP-215: tenantRepoSubPath is the load-bearing link
+// BOOP-15: tenantRepoSubPath is the load-bearing link
 // between the tenant_repo row's natural key and the K8s
 // VolumeMount subPath. A future change to the on-PVC
 // layout (e.g. different naming convention) lands here.
@@ -29,7 +29,7 @@ func TestTenantRepoSubPath(t *testing.T) {
 	}
 }
 
-// BOOP-215: PVCName empty → legacy EmptyDir mount; PVCName
+// BOOP-15: PVCName empty → legacy EmptyDir mount; PVCName
 // non-empty → PVC-backed mount with subPath. The VolumeMount's
 // Name field has to match the Volume's Name field; the helper
 // returns both halves that buildJob stitches together.
@@ -56,7 +56,7 @@ func TestPVCWorkMount(t *testing.T) {
 	}
 }
 
-// BOOP-215: the Volume helper matches the mount helper. Empty
+// BOOP-15: the Volume helper matches the mount helper. Empty
 // PVCName → EmptyDir (legacy single-tenant); non-empty →
 // PVC-backed with the same Name as the mount.
 func TestPVCWorkVolume(t *testing.T) {
@@ -79,7 +79,7 @@ func TestPVCWorkVolume(t *testing.T) {
 	}
 }
 
-// BOOP-215: empty PVCName produces empty env vars so the
+// BOOP-15: empty PVCName produces empty env vars so the
 // runner's Ctx sees tenantRepo=null and falls into the
 // legacy clone-only branch. Non-empty PVCName produces
 // BOOP_TENANT_REPO + BOOP_REPO_MOUNT_PATH with the
@@ -110,7 +110,7 @@ func TestTenantPVCJobEnvVars(t *testing.T) {
 	}
 }
 
-// BOOP-215: buildJob wires the PVC into the Job spec when
+// BOOP-15: buildJob wires the PVC into the Job spec when
 // templateVars.PVCName is set. The VolumeMount at /work
 // uses the subPath; the Volume declares the PVC claim.
 func TestBuildJob_TenantPVC(t *testing.T) {
@@ -196,7 +196,7 @@ func TestBuildJob_TenantPVC(t *testing.T) {
 	}
 }
 
-// BOOP-215: legacy single-tenant path (no PVC) keeps the
+// BOOP-15: legacy single-tenant path (no PVC) keeps the
 // EmptyDir work volume and emits empty BOOP_TENANT_REPO
 // / BOOP_REPO_MOUNT_PATH env vars.
 func TestBuildJob_LegacyEmptyDir(t *testing.T) {
@@ -252,8 +252,8 @@ func TestBuildJob_LegacyEmptyDir(t *testing.T) {
 	}
 }
 
-// BOOP-215: resolveTenantPVCLease happy path — tenant
-// + repo row present + ready. BOOP-216 widened the
+// BOOP-15: resolveTenantPVCLease happy path — tenant
+// + repo row present + ready. BOOP-16 widened the
 // return shape to also carry the Lease name; the PVC +
 // subPath fields stay the same.
 func TestResolveTenantPVC_HappyPath(t *testing.T) {
@@ -287,7 +287,7 @@ func TestResolveTenantPVC_HappyPath(t *testing.T) {
 	}
 }
 
-// BOOP-215: a tenant_repo row exists but onboarding_state
+// BOOP-15: a tenant_repo row exists but onboarding_state
 // is not "ready". resolveTenantPVCLease returns empty
 // strings.
 func TestResolveTenantPVC_NotReady(t *testing.T) {
@@ -314,7 +314,7 @@ func TestResolveTenantPVC_NotReady(t *testing.T) {
 	}
 }
 
-// BOOP-215: missing tenant_repo row (the per-repo "not
+// BOOP-15: missing tenant_repo row (the per-repo "not
 // onboarded" case). The receiver falls back to the legacy
 // clone path.
 func TestResolveTenantPVC_TenantRepoMissing(t *testing.T) {
@@ -338,7 +338,7 @@ func TestResolveTenantPVC_TenantRepoMissing(t *testing.T) {
 	}
 }
 
-// BOOP-215: unknown installation_id (no tenant row).
+// BOOP-15: unknown installation_id (no tenant row).
 func TestResolveTenantPVC_UnknownInstallation(t *testing.T) {
 	h, _ := newOnboardingHandler(t)
 	ctx := context.Background()
@@ -348,7 +348,7 @@ func TestResolveTenantPVC_UnknownInstallation(t *testing.T) {
 	}
 }
 
-// BOOP-215: store disabled (DBPath empty) returns empty.
+// BOOP-15: store disabled (DBPath empty) returns empty.
 func TestResolveTenantPVC_StoreDisabled(t *testing.T) {
 	h := &Handler{
 		cfg:    Config{WebhookSecret: "x", JobTokenSecret: "x"},

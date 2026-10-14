@@ -40,7 +40,7 @@ updates:
       - dependencies
       - skip-review
 
-  # The Next.js web apps entered the workspace with BOOP-277/279/280.
+  # The Next.js web apps entered the workspace with BOOP-34/BOOP-36/BOOP-37.
   # next + react + eslint-config-next must move in lockstep (the
   # eslint plugin is pinned to the next version), so the apps group
   # their minor/patch bumps into one PR. Major bumps stay

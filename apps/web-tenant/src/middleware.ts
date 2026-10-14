@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 
-// BOOP-280e / D2: the tenant session gate. Every /t/*
+// BOOP-37 / D2: the tenant session gate. Every /t/*
 // request must carry a verifiable boop_session (HS256, the
 // shared BOOP_SESSION_JWT_SECRET the receiver mints with),
 // and the caller must be a member of the requested tenant
@@ -42,7 +42,7 @@ async function claimHasTenant(token: string, slug: string): Promise<boolean> {
   }
 }
 
-// liveHasTenant is the BOOP-328 fallback: a 60s-cached live
+// liveHasTenant is the BOOP-78 fallback: a 60s-cached live
 // membership lookup through the app's own /api proxy, so a
 // freshly granted membership works without re-login.
 // Review F3: the answer branches on status — 401/403 is a

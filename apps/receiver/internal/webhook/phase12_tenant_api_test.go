@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-281 / 282 / 283 / 284: the phase-12 tenant API
+// BOOP-38 / 282 / 283 / 284: the phase-12 tenant API
 // endpoints end-to-end, composed the way main.go wires
 // them. Follows the tenant_api_test.go fixture discipline
 // (acme / other tenants; alice admin, bob member) and adds
@@ -174,7 +174,7 @@ func phase12Token(t *testing.T, sessions *auth.SessionManager, tenantID string, 
 	return sessionToken(t, sessions, tenantID, userID, role)
 }
 
-// TestTenantRunDetailReads is BOOP-281's surface: one run,
+// TestTenantRunDetailReads is BOOP-38's surface: one run,
 // its findings, and its telemetry — member-gated,
 // tenant-scoped (cross-tenant run ids are 404).
 func TestTenantRunDetailReads(t *testing.T) {
@@ -317,7 +317,7 @@ func TestTenantRunDetail_TelemetryStoreFailure(t *testing.T) {
 	_ = sessions
 }
 
-// TestTenantSkillsCatalog is BOOP-282 D4: the catalog the
+// TestTenantSkillsCatalog is BOOP-39 D4: the catalog the
 // runner mounts is what the API returns.
 func TestTenantSkillsCatalog(t *testing.T) {
 	srv, _, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
@@ -356,7 +356,7 @@ func TestTenantSkillsCatalog(t *testing.T) {
 	}
 }
 
-// TestTenantModelTest is BOOP-282 D3: the probe uses the
+// TestTenantModelTest is BOOP-39 D3: the probe uses the
 // receiver-held platform key; unknown models are 400s.
 func TestTenantModelTest(t *testing.T) {
 	orig := openRouterModelsFetch
@@ -446,7 +446,7 @@ func TestTenantModelTest(t *testing.T) {
 	})
 }
 
-// TestTenantSecretsEndpoints is BOOP-283: PUT stores
+// TestTenantSecretsEndpoints is BOOP-40: PUT stores
 // ciphertext + fingerprint, GET returns stamps only.
 func TestTenantSecretsEndpoints(t *testing.T) {
 	srv, st, sessions := newPhase12Fixture(t, phase12FixtureOpts{})
@@ -521,7 +521,7 @@ func TestTenantSecretsEndpoints(t *testing.T) {
 	})
 }
 
-// TestTenantMembersEndpoints is BOOP-284 D2/D3: list,
+// TestTenantMembersEndpoints is BOOP-41 D2/D3: list,
 // invite-by-login (fake GitHub), role change, and the
 // last-admin guard.
 func TestTenantMembersEndpoints(t *testing.T) {
@@ -680,7 +680,7 @@ func TestTenantMembersEndpoints(t *testing.T) {
 	})
 }
 
-// TestTenantReposEndpoints is BOOP-284 D1: list + remove.
+// TestTenantReposEndpoints is BOOP-41 D1: list + remove.
 // (The onboarding POST paths need a kube client; their
 // core is exercised by the onboarding controller tests.)
 func TestTenantReposEndpoints(t *testing.T) {
@@ -727,9 +727,9 @@ func TestTenantReposEndpoints(t *testing.T) {
 	})
 }
 
-// TestTenantOpenRouterKeyDecrypt is BOOP-283 D4's submitJob
+// TestTenantOpenRouterKeyDecrypt is BOOP-40 D4's submitJob
 // half: the handler decrypts the stored key that the submit
-// path writes into the per-Job Secret (BOOP-417; it was a
+// path writes into the per-Job Secret (BOOP-293; it was a
 // Job env Value before). The three outcomes are the review-B1
 // contract: no row →
 // ("", nil), stored + decryptable → the key, stored +
@@ -789,9 +789,9 @@ func (failingKMS) Decrypt(context.Context, []byte) ([]byte, error) {
 func (failingKMS) Name() string { return "failing" }
 
 // TestJobEnvTenantOpenRouterKey pins the jobbuilder half of
-// BOOP-417: the BYOK key never appears as an env value, and
+// BOOP-293: the BYOK key never appears as an env value, and
 // the pointer moves to the per-Job mount when the tenant
-// stored a key. Before BOOP-417 this was a plaintext
+// stored a key. Before BOOP-293 this was a plaintext
 // BOOP_OPENROUTER_API_KEY Value in the Job spec.
 func TestJobEnvTenantOpenRouterKey(t *testing.T) {
 	const key = "sk-or-byok"

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 /**
- * BOOP-279 D3: server-side role gate. Renders `null` if claims
+ * BOOP-36 D3: server-side role gate. Renders `null` if claims
  * are insufficient, `children` otherwise. No visual output; the
  * gate is invisible to the page chrome.
  *

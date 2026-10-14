@@ -1,4 +1,4 @@
-// CLI login flow (BOOP-289).
+// CLI login flow (BOOP-46).
 //
 // cli_callback.go owns the loopback OAuth leg the boop CLI
 // uses: the browser never talks to the CLI directly — the
@@ -187,7 +187,7 @@ func clearCLIFlowCookie(w http.ResponseWriter) {
 }
 
 // CLICallback serves POST /auth/tenant/{slug}/cli-callback
-// (BOOP-289d). Body: {code, state}. Response:
+// (BOOP-46). Body: {code, state}. Response:
 // {session_jwt, tenant_id, role, expires_at}. The handler
 // re-checks the tenant's allow-list at exchange time so a
 // revoked client cannot ride a code minted before the
@@ -295,7 +295,7 @@ func (h *Handler) startCLIExchange(slug string, userID int64, role store.Role, c
 }
 
 // Refresh serves POST /auth/tenant/{slug}/refresh
-// (BOOP-289j): the CLI's auto-refresh when the session JWT
+// (BOOP-46): the CLI's auto-refresh when the session JWT
 // is at (or past) the refresh-on-use window. Session-cookie
 // gated — the same middleware the /api/me surface uses —
 // and answers the fresh JWT in the body so a CLI (no cookie

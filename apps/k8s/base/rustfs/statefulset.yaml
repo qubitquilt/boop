@@ -1,9 +1,9 @@
 ---
-# BOOP-220: RustFS StatefulSet. Three replicas for HA; each
+# BOOP-17: RustFS StatefulSet. Three replicas for HA; each
 # pod claims a numbered PVC via volumeClaimTemplates. The
 # image tag is pinned to the LTS release the operator
-# resolved at BOOP-220 implementation time; a future
-# image-signing ticket (BOOP-301) replaces the bare tag
+# resolved at BOOP-17 implementation time; a future
+# image-signing ticket (BOOP-51) replaces the bare tag
 # with a digest + cosign signature verification on the
 # kubelet side.
 #
@@ -52,7 +52,7 @@ spec:
           # the Helm path. A drift-detection check (compare
           # the running image digest against the value the
           # workflow tracks) is out of scope here — covered
-          # by BOOP-301's image-signing ticket.
+          # by BOOP-51's image-signing ticket.
           image: rustfs/rustfs:1.0.0
           imagePullPolicy: IfNotPresent
           ports:

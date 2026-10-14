@@ -1,6 +1,6 @@
 "use client";
 
-// BOOP-279 D7: the generic sortable table primitive. The
+// BOOP-36 D7: the generic sortable table primitive. The
 // tenants list (AdminTenantEntry), the metrics leaderboard
 // (TenantRollup), the audit page, and the billing page all
 // render plan- or entry-shaped rows — none of them are
@@ -20,7 +20,7 @@ export type DataTableColumn<T> = {
   render?: (row: T) => React.ReactNode;
   align?: "left" | "right";
   /**
-   * BOOP-379: the column is a filter dimension, not a rendered
+   * BOOP-128: the column is a filter dimension, not a rendered
    * cell — no header, no cells; its distinct values drive a tag
    * filter bar above the table. The CSV export keeps emitting
    * the underlying value: the export is the full record, the
@@ -64,7 +64,7 @@ export function DataTable<T>({
   const [sortKey, setSortKey] = useState<string>(columns[0]?.key ?? "");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(0);
-  // BOOP-379: one selection set per filter dimension; a missing
+  // BOOP-128: one selection set per filter dimension; a missing
   // or empty entry means "no filter on that dimension".
   const [filters, setFilters] = useState<Record<string, string[]>>({});
 

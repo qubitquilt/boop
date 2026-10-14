@@ -17,7 +17,7 @@ resources:
   - config.yaml
   - priority-class.yaml
 
-# rustfs is NOT part of this build. The rustfs stack (BOOP-220) lives
+# rustfs is NOT part of this build. The rustfs stack (BOOP-17) lives
 # in its own namespace, and a single kustomize build cannot mix
 # namespaces: the pugquilt overlay's global `namespace: dev-tools`
 # transform would rename the rustfs Namespace into dev-tools and
@@ -31,12 +31,12 @@ configMapGenerator:
     files:
       - skill-boop=runner-config/skills/boop/SKILL.md
       - skill-boop-agent-ste-polisher=runner-config/skills/boop/agents/ste-polisher.md
-      # BOOP-411: the auto-fixer agent. HAND-WRITTEN like the two
+      # BOOP-160: the auto-fixer agent. HAND-WRITTEN like the two
       # agents above — the generator scans skills/boop/review/ only,
       # so it will never recreate this line. Keep it outside the
       # generated block below.
       - skill-boop-agent-auto-fixer=runner-config/skills/boop/agents/auto-fixer.md
-      # BOOP-355: the retrospective rubric. This line is HAND-WRITTEN and
+      # BOOP-104: the retrospective rubric. This line is HAND-WRITTEN and
       # must stay OUTSIDE the generated block below.
       #
       # The generator rewrites everything between the BEGIN/END markers

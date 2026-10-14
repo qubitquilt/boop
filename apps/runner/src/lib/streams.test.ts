@@ -1,4 +1,4 @@
-// Tests for the BOOP-315 stream sinks: the JSONL written by
+// Tests for the BOOP-65 stream sinks: the JSONL written by
 // callOpenRouter when deps.streamSink is set, the partial stream
 // that survives a thrown / aborted call, the summary digest, and
 // the no-sink no-op path.

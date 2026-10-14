@@ -1,5 +1,5 @@
 ---
-# BOOP-220: bootstrap-bucket Job. Provisions the
+# BOOP-17: bootstrap-bucket Job. Provisions the
 # `boop-artifacts` bucket with Object Lock in Compliance
 # mode and a default retention window, applied per-bucket.
 # This Job is intentionally separate from the receiver
@@ -22,7 +22,7 @@
 # verified to carry linux/arm64 (the cluster is arm64
 # only). The Job is one-shot; if it fails, ArgoCD /
 # kubectl retry semantics apply on the next `kubectl
-# apply`, which matches the BOOP-220 ticket's
+# apply`, which matches the BOOP-17 ticket's
 # "delete job and rerun" exit-criterion step.
 apiVersion: batch/v1
 kind: Job
@@ -116,7 +116,7 @@ spec:
               # Object Lock default retention: the bucket's
               # default applies to objects that do not
               # carry an explicit retention header at PUT
-              # time. Per-artifact overrides (BOOP-221b)
+              # time. Per-artifact overrides (BOOP-18)
               # attach the per-PUT headers and bypass the
               # bucket default. This mc release requires the
               # mode with --default (usage: mc retention set

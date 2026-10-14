@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "boop-setup-manifest.schema.json",
   "title": "boop setup.yaml manifest",
-  "description": "Client-side mirror of the runner's .boop/setup.yaml validator (apps/runner/src/lib/setup.ts, BOOP-202). The runner clamps timeout to [1s, 30min] and defaults missing name/run steps out with an error log; this schema pins the accepted shape so the settings editor can reject typos before a Job ever runs. One fixture is pinned against both sides in src/lib/setup-manifest.test.ts.",
+  "description": "Client-side mirror of the runner's .boop/setup.yaml validator (apps/runner/src/lib/setup.ts, BOOP-8). The runner clamps timeout to [1s, 30min] and defaults missing name/run steps out with an error log; this schema pins the accepted shape so the settings editor can reject typos before a Job ever runs. One fixture is pinned against both sides in src/lib/setup-manifest.test.ts.",
   "type": "object",
   "additionalProperties": true,
   "required": ["version", "setup"],

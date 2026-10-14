@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-275: the admin API surface end-to-end, composed the
+// BOOP-32: the admin API surface end-to-end, composed the
 // way main.go wires it — RequireSession outermost,
 // RequirePlatformAdmin inside. A non-admin GET gets 403;
 // the audit endpoint returns rows ordered by occurred_at
@@ -34,7 +34,7 @@ func newAdminAPIFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	st := storetest.Open(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	// BOOP-291: the persona override FKs persona_id, so the
+	// BOOP-48: the persona override FKs persona_id, so the
 	// fixture seeds the persona rows.
 	if err := st.SeedPersonas(ctx, map[string][]byte{
 		"direct": []byte(`{"name":"Boop","addendum_slots":{"notes":true}}`),
@@ -424,7 +424,7 @@ func TestAdminAPI_ConfigOverride(t *testing.T) {
 		t.Errorf("config tenant = %q, want acme", cfg.TenantID)
 	}
 
-	// Happy path: {doc, override_reason}. BOOP-291: the
+	// Happy path: {doc, override_reason}. BOOP-48: the
 	// persona doc is the combined {persona_id, persona_addendum}.
 	good := `{"doc":{"persona_id":"direct","persona_addendum":{"notes":"operator override"}},"override_reason":"emergency restore"}`
 	code, body = adminAPIPatchConfig(t, srv, pa, "acme", "persona", good)

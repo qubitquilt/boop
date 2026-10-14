@@ -11,7 +11,7 @@ import (
 // ErrLastAdmin is the sentinel returned by the member
 // mutation helpers (SetTenantMemberRole,
 // RemoveTenantMember) when the change would leave the
-// tenant with no admin. BOOP-284's last-admin guard:
+// tenant with no admin. BOOP-41's last-admin guard:
 // fail closed — the API maps this to 409, never 500.
 var ErrLastAdmin = errors.New("store: would remove the tenant's last admin")
 
@@ -34,7 +34,7 @@ func (s *Store) CountTenantAdmins(ctx context.Context, tenantID string) (int, er
 }
 
 // ListTenantMembers returns the full membership rows for
-// one tenant (BOOP-284's members screen): login, avatar,
+// one tenant (BOOP-41's members screen): login, avatar,
 // role, added-at, last-seen. Ordered by created_at then
 // user_id for a stable render.
 func (s *Store) ListTenantMembers(ctx context.Context, tenantID string) ([]Membership, error) {

@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-292d: admin pr_type_experts read + override tests. The
+// BOOP-49: admin pr_type_experts read + override tests. The
 // PATCH validates every named skill against the catalog so a typo
 // cannot thread a pool the runner silently drops.
 
@@ -151,7 +151,7 @@ func TestAdminPRTypeExperts_RejectsUnknownSkillAndType(t *testing.T) {
 	}
 }
 
-// BOOP-292d: the Job env carries the resolvable pools and omits
+// BOOP-49: the Job env carries the resolvable pools and omits
 // the var entirely when there is nothing to thread (the runner's
 // static fallback applies). No store needed — buildJob is pure.
 func TestBuildJob_EmitsPRTypeExpertsEnv(t *testing.T) {

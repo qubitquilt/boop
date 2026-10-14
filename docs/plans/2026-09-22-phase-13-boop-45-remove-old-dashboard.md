@@ -1,12 +1,12 @@
-# Plan: BOOP-288 — receiver: remove old Go-rendered dashboard
+# Plan: BOOP-45 — receiver: remove old Go-rendered dashboard
 
 Date: 2026-09-22 · Status: draft · Phase 13 · Ticket:
-[BOOP-288](../tickets/BOOP-288-receiver-remove-old-dashboard.md)
-(stack slot 40; depends on BOOP-285/286/287 — all landed).
-Follow-on plans: [289](./2026-09-22-phase-14-boop-289-cli-multi-tenancy.md)
-· [290](./2026-09-22-phase-15-boop-290-postgres.md)
-· [291](./2026-09-22-phase-16-boop-291-personas.md)
-· [292](./2026-09-22-phase-17-boop-292-experts.md).
+[BOOP-45](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/qtsscbk36elshceilf1ztysl)
+(stack slot 40; depends on BOOP-42/BOOP-43/BOOP-44 — all landed).
+Follow-on plans: [289](./2026-09-22-phase-14-boop-46-cli-multi-tenancy.md)
+· [290](./2026-09-22-phase-15-boop-47-postgres.md)
+· [291](./2026-09-22-phase-16-boop-48-personas.md)
+· [292](./2026-09-22-phase-17-boop-49-experts.md).
 
 ## Goal (ticket, restated)
 
@@ -27,7 +27,7 @@ served.
   `views_ops.go`, `views_runs.go`.
 - `cmd/receiver/main.go` still reads `RUNNER_TOKEN`
   (gates `/api/runs/{id}/rerun`, warns when unset) — the
-  BOOP-213 per-Job token took over every other runner POST.
+  BOOP-13 per-Job token took over every other runner POST.
 - `admin_settings.go`'s secret-rotation status lists
   `RUNNER_TOKEN`; `findings.go`/`handler.go` reference the
   dashboard in comments and store reads.
@@ -46,7 +46,7 @@ served.
 D1 — Sequencing conflict with 289e, resolved here: 288
 removes the dashboard package and routes but **keeps the
 `RUNNER_TOKEN` read on `/api/runs/{id}/rerun`** until the
-`/webhook/legacy` cutover (BOOP-241e, post-stack). 289e's
+`/webhook/legacy` cutover (BOOP-23, post-stack). 289e's
 deprecation window depends on that endpoint staying
 token-gated. Removing the env read now would kill the CLI's
 legacy path before its replacement exists. 288 therefore
@@ -59,7 +59,7 @@ reporting `RUNNER_TOKEN`'s presence while it exists (D1);
 it gains a `deprecated: true` marker and drops off the list
 at cutover.
 
-D3 — The per-Job token + artifact endpoints (BOOP-213/221)
+D3 — The per-Job token + artifact endpoints (BOOP-13/BOOP-18)
 absorb into `internal/webhook/jobs.go` exactly as the
 ticket says — verify their current home (they may already
 be in `webhook/`) and move only what the dashboard package
@@ -121,7 +121,7 @@ make -C apps/receiver test
   API surface also uses — delete the package, not the
   helpers; confirm with `go build ./...` after each
   deletion batch.
-- The `/webhook/legacy` cutover ticket (BOOP-241e) is
+- The `/webhook/legacy` cutover ticket (BOOP-23) is
   post-stack — D1 leaves it a documented TODO.
 
 ## Effort

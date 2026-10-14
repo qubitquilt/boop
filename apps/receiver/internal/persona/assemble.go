@@ -1,5 +1,5 @@
 // Package persona assembles the persona bundle a review Job
-// runs under (BOOP-291d): the platform persona body plus the
+// runs under (BOOP-48): the platform persona body plus the
 // tenant's organization-specific addendum, resolved into the
 // final prompt document the runner consumes via
 // BOOP_PERSONA_JSON.
@@ -35,7 +35,7 @@ import (
 const DefaultPersonaSlug = "direct"
 
 // Addendum is the tenant-side persona_addendum document
-// (BOOP-291i's validation lives in ValidateAddendum).
+// (BOOP-48's validation lives in ValidateAddendum).
 type Addendum struct {
 	VocabularyOverrides []map[string]string `json:"vocabulary_overrides,omitempty"`
 	ForbiddenTerms      []string            `json:"forbidden_terms,omitempty"`

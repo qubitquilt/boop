@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-272c: the receiver hooks. A pull_request webhook of
+// BOOP-29: the receiver hooks. A pull_request webhook of
 // ANY action tracks the PR (the review gates run after the
 // upsert), submitJob marks the row in_flight with the Job
 // name, and the reconciler's terminal-Job pass completes the
@@ -163,7 +163,7 @@ func TestHandlePullRequest_UnknownTenantSkipsTracking(t *testing.T) {
 	}
 }
 
-// BOOP-272 exit criterion, end to end: the webhook writes
+// BOOP-29 exit criterion, end to end: the webhook writes
 // the prs row with review_status=none, and the Job
 // submission flips it to in_flight anchored on the Job name.
 // The full pull_request path runs through the same fakes the
@@ -172,7 +172,7 @@ func TestHandlePullRequest_ReviewMarksInFlight(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 	upsertSeedTenantForHooks(t, st, "acme")
-	// submitJob resolves the tenant through the BOOP-212
+	// submitJob resolves the tenant through the BOOP-12
 	// installation lookup; anchor the tenant to the App id
 	// the webhook payload carries.
 	appID := int64(12345)
@@ -382,7 +382,7 @@ func newSubmitCoreTestHandler(st *store.Store, kube *kubefake.Clientset) *Handle
 	}
 }
 
-// BOOP-363: a legacy-path delivery (no verified tenant) whose
+// BOOP-112: a legacy-path delivery (no verified tenant) whose
 // installation.id resolves to no tenant row is refused with
 // no_tenant — not run unattributed. The old ("", "") fall-through
 // meant no daily cap, the platform OpenRouter key paying, and a
@@ -433,7 +433,7 @@ func TestSubmitJobCore_UnresolvedTenantIsRefused(t *testing.T) {
 	}
 }
 
-// BOOP-363 at the webhook layer: the same delivery walks
+// BOOP-112 at the webhook layer: the same delivery walks
 // handlePullRequest end to end and acks the refusal. GitHub gets
 // a 2xx (no retry storm) carrying the no_tenant status.
 func TestHandlePullRequest_UnresolvedTenantAcksNoTenant(t *testing.T) {

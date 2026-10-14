@@ -4,7 +4,7 @@ import { DataTable, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui
 import type { TenantFinding, TenantRun } from "@boop/api-client/tenant";
 
 /**
- * BOOP-281b: the findings tab. One row per finding — lens,
+ * BOOP-38: the findings tab. One row per finding — lens,
  * severity, path:line, rationale, posted/rejected state.
  * Posted rows link to the inline GitHub comment when the
  * comment anchor is derivable.
@@ -44,9 +44,9 @@ export function FindingsTab({
     >
       <DataTable<FindingRow>
         columns={[
-          // BOOP-382: lens and severity are filter dimensions, not
+          // BOOP-131: lens and severity are filter dimensions, not
           // columns — the same two values stopped repeating down
-          // every row the moment they became BOOP-379 tags.
+          // every row the moment they became BOOP-128 tags.
           { key: "lens", header: "Lens", asFilter: true },
           { key: "severity", header: "Severity", asFilter: true },
           {

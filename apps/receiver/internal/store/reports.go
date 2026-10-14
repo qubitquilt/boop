@@ -1,6 +1,6 @@
 package store
 
-// BOOP-274: the tenant-scoped reports store.
+// BOOP-31: the tenant-scoped reports store.
 //
 // The four "by-dimension" rollups (by-model, by-skill,
 // by-user, by-repo) the tenant reports endpoint surfaces
@@ -19,7 +19,7 @@ package store
 //
 // All four share the (tenant_id, from, to, bucket) shape
 // the dashboard already uses for /api/stats. The
-// per-bucket rollup matches BOOP-285b's "Reports" page
+// per-bucket rollup matches BOOP-42's "Reports" page
 // rendering contract: one row per dimension key, with
 // (bucket_start, runs, cost) per row.
 
@@ -30,7 +30,7 @@ import (
 	"time"
 )
 
-// ReportBucket is the BOOP-274e granularity knob. Same
+// ReportBucket is the BOOP-31 granularity knob. Same
 // shape as StatsBucket (hour/day/week) so the dashboard
 // reuses its time-series component.
 type ReportBucket = StatsBucket
@@ -49,7 +49,7 @@ type TenantReportByModel struct {
 // key is the lens_telemetry.lens column (the row grain the
 // runner has always written); the wire name is "skill" so the
 // member-facing reports surface speaks the renamed vocabulary
-// (BOOP-285b's Reports page reads it).
+// (BOOP-42's Reports page reads it).
 type TenantReportBySkill struct {
 	BucketStart time.Time `json:"bucket_start"`
 	Skill       string    `json:"skill"`

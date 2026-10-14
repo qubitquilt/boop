@@ -5,7 +5,7 @@ import { personaAddendumSchema, type PersonaAddendumDoc } from "@/lib/config-sch
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-291 D7: the persona screen rework. The legacy
+ * BOOP-48 D7: the persona screen rework. The legacy
  * freeform blob editor is gone (the v21 data migration
  * folded it into persona_addendum.notes); the page is now
  * the persona picker (tier-filtered, description under each

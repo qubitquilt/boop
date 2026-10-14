@@ -217,7 +217,7 @@ test("skillvolumes_gen.go matches review/*.md", () => {
   );
 });
 
-// BOOP-292d: the receiver's pr_type_experts seed is generated
+// BOOP-49: the receiver's pr_type_experts seed is generated
 // from the runner's static PR_TYPE_DEFAULT_POOLS map — one
 // source of truth. An edit to the map without a regeneration
 // leaves the receiver seeding the old pools.

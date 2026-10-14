@@ -28,8 +28,8 @@ import (
 //	initJob    = boop-init-<tenant>-<owner>-<name>
 //
 // Centralised so the receiver-side handler tests, the
-// runner-side Lease acquire (BOOP-216), and the dashboard
-// (BOOP-282) all reference the same string. A future
+// runner-side Lease acquire (BOOP-16), and the dashboard
+// (BOOP-39) all reference the same string. A future
 // change to the convention touches one place.
 //
 // The receiver rejects empty / missing fields because
@@ -60,7 +60,7 @@ func newTenantRepoResourceNames(tenantID, owner, name string) (tenantRepoResourc
 // storageQuotaGi converts a tenant storage_quota_gb
 // value to a Kubernetes resource.Quantity. The receiver
 // uses GiB for consistency with the dashboard's quota
-// knob (BOOP-260) and the per-tenant display; a future
+// knob (BOOP-26) and the per-tenant display; a future
 // change to base-10 units would be a one-place edit
 // here.
 //
@@ -79,7 +79,7 @@ func storageQuotaGi(storageQuotaGB int) resource.Quantity {
 // createPVCForTenantRepo creates the per-tenant-repo
 // persistent volume claim. The access mode is RWX so
 // multiple runner pods can attach — required even with
-// Lease serialization (BOOP-216) because the LFS cache
+// Lease serialization (BOOP-16) because the LFS cache
 // lives alongside the working tree and the controller
 // may schedule review Jobs on different nodes.
 //
@@ -120,7 +120,7 @@ func createPVCForTenantRepo(ctx context.Context, kube kubernetes.Interface, name
 
 // createLeaseForTenantRepo creates the per-tenant-repo
 // Lease object. The Lease is empty at creation time;
-// the runner acquires it (BOOP-216) before reading the
+// the runner acquires it (BOOP-16) before reading the
 // working tree and releases it after.
 //
 // We initialise holderIdentity to an empty string and
@@ -171,7 +171,7 @@ func createLeaseForTenantRepo(ctx context.Context, kube kubernetes.Interface, na
 // the review Job uses, so the runner's working-tree code
 // paths do not branch between init and review modes.
 //
-// BOOP-358: "same path" now also means the same thing on the
+// BOOP-107: "same path" now also means the same thing on the
 // PVC. The mount carries SubPath tenantRepoSubPath(...), so
 // /work in this pod and /work in a review pod resolve to the
 // same directory (<pvc>/<tenant>/<owner>-<name>). Without the
@@ -184,7 +184,7 @@ func buildInitJobForTenantRepo(
 	storageQuotaGB int,
 ) (*batchv1.Job, error) {
 	if dashboardToken == "" {
-		return nil, errors.New("build init job: empty dashboard token (BOOP-213 wiring gap)")
+		return nil, errors.New("build init job: empty dashboard token (BOOP-13 wiring gap)")
 	}
 	if image == "" {
 		return nil, errors.New("build init job: empty image")
@@ -303,7 +303,7 @@ func buildInitJobForTenantRepo(
 								{
 									Name:      tenantRepoVolume,
 									MountPath: workMountPath,
-									// BOOP-358: scope the mount to the
+									// BOOP-107: scope the mount to the
 									// same on-PVC subdirectory the review
 									// Job mounts (tenantRepoSubPath).
 									//
@@ -325,7 +325,7 @@ func buildInitJobForTenantRepo(
 									// review Job uses" — true of the mount
 									// path, false of what it resolves to on
 									// the PVC. The fix is one SubPath, and
-									// it is also what makes the BOOP-358
+									// it is also what makes the BOOP-107
 									// code graph (written to .codegraph/
 									// inside the repo) visible to reviews.
 									SubPath: tenantRepoSubPath(tenantID, owner, name),
@@ -583,14 +583,14 @@ type OnboardTenantRepoResponse struct {
 
 // AdminOnboardTenantRepo handles POST
 // /api/admin/tenants/{id}/repos. The route is the
-// platform-admin path: until BOOP-241 lands the
+// platform-admin path: until BOOP-23 lands the
 // per-tenant GitHub App onboarding, an admin onboard
 // repos by hand.
 //
-// BOOP-325: the auth gate is the dashboard session + the
+// BOOP-75: the auth gate is the dashboard session + the
 // platform_admin claim (RequireSession(RequirePlatformAdmin
 // in main.go), the same model every other /api/admin/*
-// route uses. The per-Job token gate BOOP-214 originally
+// route uses. The per-Job token gate BOOP-14 originally
 // shipped here is gone — its callers were operator-driven
 // (the admin UI / CLI), so the in-handler checkJobToken
 // was the second auth model on the /api/admin/ prefix;

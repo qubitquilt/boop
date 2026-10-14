@@ -11,13 +11,13 @@ import (
 
 // WellKnownCLIClientID is the public OAuth client id the
 // boop CLI presents during the loopback login flow
-// (BOOP-289). It is not a secret (public client); the
+// (BOOP-46). It is not a secret (public client); the
 // allow-list exists so an operator can revoke CLI access
 // per tenant without touching the web OAuth surface.
 const WellKnownCLIClientID = "boop-cli"
 
 // TenantPlan is the pricing-tier a tenant is on. The values are
-// the same as the BOOP-260 plan ladder (solo / power_solo /
+// the same as the BOOP-26 plan ladder (solo / power_solo /
 // team / enterprise); the receiver and the dashboard both
 // index them as strings, so the set is fixed for the lifetime
 // of v8. A future pricing change that adds a tier is its own
@@ -32,10 +32,10 @@ const (
 )
 
 // OnboardingState is the state machine the onboarding
-// controller (BOOP-214) drives a tenant_repo through. The
+// controller (BOOP-14) drives a tenant_repo through. The
 // values are the load-bearing control-flow constants; the
 // runner's webhook path treats anything other than `ready`
-// as "do not dispatch a Job for this repo" (BOOP-215).
+// as "do not dispatch a Job for this repo" (BOOP-15).
 type OnboardingState string
 
 const (
@@ -57,14 +57,14 @@ var ErrUnknownTenant = errors.New("store: unknown tenant")
 var ErrUnknownTenantRepo = errors.New("store: unknown tenant_repo")
 
 // Tenant is one row in the tenants table. The JSON tags are
-// added so the future tenant API (BOOP-273) can serialise
-// the row directly. Today's shape mirrors the BOOP-210
+// added so the future tenant API (BOOP-30) can serialise
+// the row directly. Today's shape mirrors the BOOP-10
 // design doc; a future column added to the table gets a
 // matching field here with omitempty so old clients can
 // ignore it.
 //
 // Encrypted fields are []byte today (raw KMS envelope bytes
-// once BOOP-212 lands). The slice is nullable in the
+// once BOOP-12 lands). The slice is nullable in the
 // database; a nil/empty slice is the zero value the helpers
 // write when the column is unset, and the read path leaves
 // a nil slice when the column is NULL.
@@ -83,17 +83,17 @@ type Tenant struct {
 	PriorityClass            string
 	StorageQuotaGB           int
 	Paused                   bool
-	// OffboardedAt / OffboardedBy are the BOOP-286
+	// OffboardedAt / OffboardedBy are the BOOP-43
 	// offboarding stamp (migration v17). OffboardedAt nil =
 	// live tenant; non-nil = offboarded (webhooks ack
 	// "ignored / tenant offboarded", the tenants list
 	// renders the state).
 	OffboardedAt *time.Time
 	OffboardedBy string
-	// AllowedCLIClientIDs is the BOOP-289 allow-list checked
+	// AllowedCLIClientIDs is the BOOP-46 allow-list checked
 	// before /auth/tenant/<slug>/cli-callback mints a CLI
 	// session. Stored as a JSON array TEXT (migration v20;
-	// BOOP-290 ports it to a real text[]). Seeded with
+	// BOOP-47 ports it to a real text[]). Seeded with
 	// WellKnownCLIClientID at install time and backfilled
 	// for existing tenants by the migration.
 	AllowedCLIClientIDs []string
@@ -103,7 +103,7 @@ type Tenant struct {
 
 // TenantRepo is one row in the tenant_repos table. The
 // receiver webhook path joins (tenant_id, owner, name) to
-// find the PVC and Lease for the Job (BOOP-215); the
+// find the PVC and Lease for the Job (BOOP-15); the
 // onboarding controller's poll loop joins
 // onboarding_state to find rows to advance.
 type TenantRepo struct {
@@ -126,7 +126,7 @@ type TenantRepo struct {
 // timestamp of first sight are facts; everything else is
 // operator or system input.
 //
-// paused is NOT in the conflict clause (BOOP-364): it is a
+// paused is NOT in the conflict clause (BOOP-113): it is a
 // gate, not a setting, and the only writer is PauseTenant.
 // Installation onboarding never sets the field, so an
 // unguarded rewrite would reset every operator pause to
@@ -174,7 +174,7 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			-- "empty means no change" contract the
 			-- installation onboarding documents: a
 			-- payload (or an upsert built without
-			-- credentials, e.g. the BOOP-290 smoke
+			-- credentials, e.g. the BOOP-47 smoke
 			-- tenant) must not blank the secret a
 			-- previous write stored. Stock GitHub's
 			-- "updated" install events arrive with no
@@ -195,7 +195,7 @@ func (s *Store) UpsertTenant(ctx context.Context, t Tenant) (Tenant, error) {
 			monthly_review_limit        = excluded.monthly_review_limit,
 			priority_class              = excluded.priority_class,
 			storage_quota_gb            = excluded.storage_quota_gb,
-			-- paused is deliberately absent (BOOP-364): it is
+			-- paused is deliberately absent (BOOP-113): it is
 			-- a gate, not a setting, and PauseTenant is its
 			-- only writer. See the doc comment above.
 			allowed_cli_client_ids      = excluded.allowed_cli_client_ids,
@@ -351,7 +351,7 @@ func unmarshalCLIClientIDs(s string) ([]string, error) {
 
 // ListTenants returns every tenant row, ordered by id
 // ascending. The dashboard's admin tenants-list view
-// (BOOP-279) renders this directly. A future BOOP-275
+// (BOOP-36) renders this directly. A future BOOP-32
 // admin metrics endpoint may want a paginated variant; the
 // current unfiltered form is enough for the v8 surface.
 func (s *Store) ListTenants(ctx context.Context) ([]Tenant, error) {
@@ -386,9 +386,9 @@ func (s *Store) ListTenants(ctx context.Context) ([]Tenant, error) {
 
 // PauseTenant sets the paused column on the matching tenant
 // and stamps updated_at. Used by the dashboard's tenant
-// detail page (BOOP-282) and by the receiver's webhook
+// detail page (BOOP-39) and by the receiver's webhook
 // path (the inverse of the legacy IsInstallationPaused
-// check; BOOP-212 replaces the installations lookup with
+// check; BOOP-12 replaces the installations lookup with
 // this).
 //
 // A missing tenant is a no-op: the dashboard's pause toggle
@@ -413,7 +413,7 @@ func (s *Store) PauseTenant(ctx context.Context, id string, paused bool) error {
 
 // LookupTenantBySlug returns the tenant whose id matches the
 // given slug, or ErrUnknownTenant if no such row exists.
-// BOOP-240 wires the receiver's webhook routing to the
+// BOOP-22 wires the receiver's webhook routing to the
 // tenant id: the receiver's Traefik IngressRoute CR names
 // its prefix after the slug, so the slug is the primary key
 // for resolving a webhook before HMAC verify. The id column
@@ -591,8 +591,8 @@ func (s *Store) GetTenantRepo(ctx context.Context, tenantID, owner, name string)
 
 // ListTenantRepos returns every tenant_repo row for the
 // given tenant, ordered by (owner, name). Used by the
-// tenant detail page (BOOP-282) and by the onboarding
-// controller's poll loop (BOOP-214) — the controller
+// tenant detail page (BOOP-39) and by the onboarding
+// controller's poll loop (BOOP-14) — the controller
 // further filters by onboarding_state in SQL, but the
 // unfiltered list is the right surface for the dashboard.
 func (s *Store) ListTenantRepos(ctx context.Context, tenantID string) ([]TenantRepo, error) {
@@ -634,7 +634,7 @@ func (s *Store) ListTenantRepos(ctx context.Context, tenantID string) ([]TenantR
 }
 
 // RemoveTenantRepo deletes the tenant_repo row matching the
-// composite (tenant_id, owner, name) triple. BOOP-241's
+// composite (tenant_id, owner, name) triple. BOOP-23's
 // `installation.repositories` removed-list path; a missing
 // row is a no-op (the operator may have already deleted
 // the row directly via the dashboard).
@@ -653,7 +653,7 @@ func (s *Store) RemoveTenantRepo(ctx context.Context, tenantID, owner, name stri
 
 // MarkOnboardingState advances the onboarding_state column
 // for the matching tenant_repo. Used by the onboarding
-// controller (BOOP-214) to record its state-machine
+// controller (BOOP-14) to record its state-machine
 // transitions. The other columns are untouched — the
 // controller's full UpsertTenantRepo call is the path for
 // setting PVC name, lease name, and last-synced fields.
@@ -679,7 +679,7 @@ func (s *Store) MarkOnboardingState(ctx context.Context, tenantID, owner, name s
 // CountTenantReviewsToday returns the number of run
 // rows for a tenant created since the given UTC
 // midnight. The query joins on `runs.tenant_id`
-// (the BOOP-231 column) and filters by `created_at`,
+// (the BOOP-21 column) and filters by `created_at`,
 // not `started_at`, because the cap fires before
 // submitJob — a webhook that lands at 23:59 UTC and
 // gets rate_limited never inserts a row, so it does
@@ -689,7 +689,7 @@ func (s *Store) MarkOnboardingState(ctx context.Context, tenantID, owner, name s
 // The query uses `idx_runs_tenant_created` (added in
 // migration v10) so the lookup is O(log n) as the
 // runs table grows. `tenant_id IS NOT NULL` keeps the
-// backfill window clean: pre-BOOP-210 rows do not
+// backfill window clean: pre-BOOP-10 rows do not
 // resolve, and a tenant-scoped counter that silently
 // counted them would either over-count or under-count
 // depending on which side of the join the backfill
@@ -706,7 +706,7 @@ func (s *Store) CountTenantReviewsToday(ctx context.Context, tenantID string, mi
 		SELECT COUNT(*) FROM runs
 		WHERE tenant_id = $1
 		  AND created_at >= $2
-		  -- BOOP-394 (maintainer decision): a canceled run does
+		  -- BOOP-143 (maintainer decision): a canceled run does
 		  -- not count against the daily cap — a tenant who
 		  -- cancels a runaway should not pay for it twice.
 		  -- The row still exists (it was created at submit);
@@ -718,7 +718,7 @@ func (s *Store) CountTenantReviewsToday(ctx context.Context, tenantID string, mi
 	return count, nil
 }
 
-// OffboardTenant stamps the BOOP-286 offboarding columns.
+// OffboardTenant stamps the BOOP-43 offboarding columns.
 // The offboard endpoint deletes the tenant's IngressRoute CR
 // + repo PVCs/Leases FIRST and calls this last, so a failed
 // K8s cleanup leaves the tenant live and retryable.

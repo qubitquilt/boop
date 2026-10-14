@@ -1,14 +1,14 @@
 package store
 
-// BOOP-260: the pricing ladder as code. The four tiers and
+// BOOP-26: the pricing ladder as code. The four tiers and
 // their per-plan limits live in one table so every writer
-// of the tenants table — the BOOP-241 onboarding path, the
-// BOOP-212e homelab seed, and the future BOOP-273 config
+// of the tenants table — the BOOP-23 onboarding path, the
+// BOOP-12 homelab seed, and the future BOOP-30 config
 // API — stamps the same numbers the public pricing page
 // (docs/pricing.md) advertises. Before this table the
 // onboarding path hardcoded plan=solo / boop-low / 10 GB /
 // no cap, and a tenant the operator never tuned ran with
-// no daily limit at all (BOOP-231 treats <=0 as uncapped).
+// no daily limit at all (BOOP-21 treats <=0 as uncapped).
 //
 // The money side of the ladder ($/mo, break-even volumes,
 // the $0.10 per-review compute cost and the 50% gross-
@@ -23,7 +23,7 @@ type PlanSpec struct {
 	// Plan is the tenants.plan value this spec describes.
 	Plan TenantPlan
 	// DisplayName is the human tier name for the billing
-	// surface (BOOP-285c).
+	// surface (BOOP-42).
 	DisplayName string
 	// MonthlyPriceUSD is the list price. 0 means custom
 	// pricing (Enterprise) — the doc says "contact us",
@@ -31,35 +31,35 @@ type PlanSpec struct {
 	MonthlyPriceUSD int
 	// PriorityClass is stamped onto tenants.priority_class
 	// and from there onto every review Job
-	// (BOOP-230 / BOOP-231). The names must exist in the
+	// (BOOP-20 / BOOP-21). The names must exist in the
 	// cluster (apps/k8s/base/priority-class.yaml).
 	PriorityClass string
 	// StorageQuotaGB is tenants.storage_quota_gb — the PVC
 	// size the onboarding controller requests per repo
-	// (BOOP-214). 0 means custom (Enterprise): the
+	// (BOOP-14). 0 means custom (Enterprise): the
 	// operator sets the column by hand; nothing in this
 	// package may auto-apply a 0 quota to a PVC.
 	StorageQuotaGB int
 	// DailyReviewLimit is tenants.daily_review_limit, the
-	// BOOP-231 cap. 0 means uncapped in the enforcement
+	// BOOP-21 cap. 0 means uncapped in the enforcement
 	// path — legitimate only for Enterprise, whose caps
 	// are negotiated. Solo / Power Solo / Team must never
 	// ship a 0 here (a silent uncapped tier is the exact
-	// bug BOOP-260 closes); pricing_test.go pins that.
+	// bug BOOP-26 closes); pricing_test.go pins that.
 	DailyReviewLimit int
 	// MonthlyReviewLimit is tenants.monthly_review_limit.
 	// The enforcement path only implements the daily cap
 	// today; the monthly column is surfaced on the billing
-	// page (BOOP-285c) and reserved for a future
+	// page (BOOP-42) and reserved for a future
 	// enforcement pass. 0 = not set.
 	MonthlyReviewLimit int
 	// MultiUser marks the tiers whose dashboard is built
-	// for several members (BOOP-284 members page). Solo
+	// for several members (BOOP-41 members page). Solo
 	// tiers are single-seat; Team and up get invites.
 	MultiUser bool
 }
 
-// planLadder is the BOOP-260 tier table. The numbers are
+// planLadder is the BOOP-26 tier table. The numbers are
 // the ones docs/pricing.md publishes; pricing_test.go
 // pins them so a doc change and a code change land in the
 // same commit.

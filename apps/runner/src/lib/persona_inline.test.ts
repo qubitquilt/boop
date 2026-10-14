@@ -1,4 +1,4 @@
-// Tests for the BOOP-273d per-tenant inline config wiring
+// Tests for the BOOP-30 per-tenant inline config wiring
 // (2026-09-16 review, B1): the receiver inlines the tenant's
 // persona / models / default_skill_set / custom_skills docs as
 // Job env vars; the runner consumes each at its seam.
@@ -154,7 +154,7 @@ test("loadConfig: the four inline docs land as raw strings", () => {
   assert.equal(bare.customSkillsJson, null);
 });
 
-test("BOOP-291f: the persona bundle siblings ride the env", () => {
+test("BOOP-48: the persona bundle siblings ride the env", () => {
   const cfg = loadConfig({
     PR_OWNER: "a", PR_REPO: "b", PR_NUMBER: "1",
     PR_HEAD_SHA: "s", PR_BASE_REF: "main",

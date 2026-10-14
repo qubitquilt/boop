@@ -1,16 +1,16 @@
-# Plan: BOOP-280 — web-tenant: GitHub OAuth + tenant home + runs list
+# Plan: BOOP-37 — web-tenant: GitHub OAuth + tenant home + runs list
 
 Date: 2026-09-21 · Status: draft · Phase 12 · Ticket:
-[BOOP-280](../tickets/BOOP-280-web-tenant-auth-home-runs.md)
-(stack slot 32; depends on BOOP-273/274 (landed), BOOP-277,
-BOOP-278). Wave plans: [279](./2026-09-21-phase-11-boop-279-admin-auth-tenants.md)
-· [281](./2026-09-21-phase-12-boop-281-tenant-run-detail.md)
-· [282](./2026-09-21-phase-12-boop-282-tenant-settings-config.md)
-· [283](./2026-09-21-phase-12-boop-283-tenant-settings-infra.md)
-· [284](./2026-09-21-phase-12-boop-284-tenant-settings-mgmt.md)
-· [285](./2026-09-21-phase-12-boop-285-tenant-reports-prs-billing.md)
-· [286](./2026-09-21-phase-11-boop-286-admin-tenant-detail.md)
-· [287](./2026-09-21-phase-11-boop-287-admin-platform-views.md).
+[BOOP-37](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/mr123cabvezdpxz0a606al5t)
+(stack slot 32; depends on BOOP-30/BOOP-31 (landed), BOOP-34,
+BOOP-35). Wave plans: [279](./2026-09-21-phase-11-boop-36-admin-auth-tenants.md)
+· [281](./2026-09-21-phase-12-boop-38-tenant-run-detail.md)
+· [282](./2026-09-21-phase-12-boop-39-tenant-settings-config.md)
+· [283](./2026-09-21-phase-12-boop-40-tenant-settings-infra.md)
+· [284](./2026-09-21-phase-12-boop-41-tenant-settings-mgmt.md)
+· [285](./2026-09-21-phase-12-boop-42-tenant-reports-prs-billing.md)
+· [286](./2026-09-21-phase-11-boop-43-admin-tenant-detail.md)
+· [287](./2026-09-21-phase-11-boop-44-admin-platform-views.md).
 
 ## Goal (ticket, restated)
 
@@ -25,7 +25,7 @@ in no tenant sees a "no tenants" message; unauthenticated
 ## Current state
 
 - The receiver already implements the whole tenant OAuth
-  flow (BOOP-250): `/auth/tenant/{slug}/login` +
+  flow (BOOP-24): `/auth/tenant/{slug}/login` +
   `/auth/tenant/{slug}/callback`, CSRF nonce cookie,
   membership gate with a 403 "not a member" page, the
   `boop_session` cookie (24h HS256,
@@ -35,12 +35,12 @@ in no tenant sees a "no tenants" message; unauthenticated
   the landed flow; the plan treats them as a verification
   checklist.
 - Spec paths for everything this ticket reads exist:
-  `getMe`, `listMeTenants` (live memberships, BOOP-328),
+  `getMe`, `listMeTenants` (live memberships, BOOP-78),
   `getTenantSummary`, `getTenantConfig`, `getTenantKPIs`
   (TenantKpi), `listTenantRuns` (filters: owner, repo,
   status, mine, triggered_by, from, to, limit, cursor).
-- web-tenant exists as BOOP-277 shells.
-- Install handoff (BOOP-241): the receiver mints
+- web-tenant exists as BOOP-34 shells.
+- Install handoff (BOOP-23): the receiver mints
   `X-Boop-Session-Setup` on installation events
   (`installation.go:317`). Verify at implementation how the
   installer's browser converts that into a `boop_session`
@@ -50,7 +50,7 @@ in no tenant sees a "no tenants" message; unauthenticated
 
 ## Decisions
 
-D1 — Same-origin proxy (carries over from BOOP-279 D4):
+D1 — Same-origin proxy (carries over from BOOP-36 D4):
 `/api/*` and `/auth/*` rewrite to the receiver;
 `middleware.ts` verifies the JWT locally.
 
@@ -59,7 +59,7 @@ signature + exp with the shared `BOOP_SESSION_JWT_SECRET`
 env. Gate every `/t/*` path. Membership check for the
 requested slug: fast path reads the claim's `tenants[]`
 snapshot; when the slug is absent, fall back to a live
-`listMeTenants` call (BOOP-328) before bouncing. Redirect
+`listMeTenants` call (BOOP-78) before bouncing. Redirect
 to `/login?return=<path>` per the exit criterion.
 
 D3 — Deviation from 280b's `X-Tenant-Id` header: the spec
@@ -81,7 +81,7 @@ signature for the header), `getTenantKPIs` (four
 `<KpiCard>`s: reviews-today vs daily limit, success rate,
 cost-this-month vs budget, active members), and
 `listTenantRuns?limit=10` (recent activity, `<RunStatusBadge>`
-per row, link to the run — the detail page is BOOP-281).
+per row, link to the run — the detail page is BOOP-38).
 
 D6 — Runs page (`/t/[slug]/runs`): filter bar (repo text,
 status select from the RunStatus enum, "mine" +
@@ -89,7 +89,7 @@ status select from the RunStatus enum, "mine" +
 pagination via a "load more" button using `next_cursor`.
 Row: PR title, repo, status badge, model, cost, duration;
 click-through to `/t/[slug]/runs/[id]` (placeholder until
-BOOP-281).
+BOOP-38).
 
 D7 — "No tenants" state: after OAuth, `getMe` with an empty
 live `tenants[]` renders the login page variant with the
@@ -132,14 +132,14 @@ pnpm typecheck && pnpm lint && pnpm test
 - docs/development.md: tenant UI local dev (GitHub OAuth
   app for local, callback URL note).
 - docs/receiver.md: unchanged (receiver already landed);
-  cross-link the BOOP-250 section from the new web docs.
-- tickets README: land BOOP-280.
+  cross-link the BOOP-24 section from the new web docs.
+- tickets README: land BOOP-37.
 
 ## Risks / open questions
 
 - The install-session handoff mechanism (header → cookie)
   lives receiver-side; confirm it survives the old
-  dashboard until BOOP-288 removes it.
+  dashboard until BOOP-45 removes it.
 - The claim snapshot vs live-membership fallback (D2) adds
   one API call on the cold path; acceptable.
 - The homelab tenant's slug must match what the seeded

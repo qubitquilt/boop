@@ -1,9 +1,9 @@
-// run-stats tests (BOOP-386): the collection execs parse real
+// run-stats tests (BOOP-135): the collection execs parse real
 // command output shapes, the wire body maps the collected draft
 // field-by-field, and a codegraph-disabled run reports
 // codegraph_initialized:false with NULL graph fields — not zeros.
 // The body validates against the mirrored zod schema, which pins
-// the runner's side of the BOOP-385 struct.
+// the runner's side of the BOOP-134 struct.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -111,7 +111,7 @@ test("buildRunStatsBody maps codegraph status field-by-field", () => {
   assert.ok(runStatsWireSchema.safeParse(body).success);
 });
 
-test("buildRunStatsBody parses against the mirrored BOOP-385 schema", () => {
+test("buildRunStatsBody parses against the mirrored BOOP-134 schema", () => {
   const body = buildRunStatsBody(
     { repoSizeBytes: 12_288, fileCount: 495 },
     {

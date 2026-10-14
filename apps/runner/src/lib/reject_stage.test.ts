@@ -1,4 +1,4 @@
-// BOOP-347: the reject_stage join key and the prior-findings POST.
+// BOOP-96: the reject_stage join key and the prior-findings POST.
 //
 // The load-bearing property here is that the runner's stage strings and the
 // receiver's prefix map stay in step. They are in two languages and two
@@ -59,7 +59,7 @@ describe("validator stamps reject_stage", () => {
   test("a mechanical 'path not in diff' rejection is its own stage", () => {
     // The mechanical pass answers "is this path in the diff", which is a
     // different defect from "this finding is weak". Conflating them is the
-    // exact conflation BOOP-347 exists to remove.
+    // exact conflation BOOP-96 exists to remove.
     const out = applyVerdicts(
       [finding()],
       [{ id: "B-1", verdict: "rejected", reason: "path not in diff" }],

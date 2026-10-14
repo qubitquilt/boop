@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-282: the two settings-screen read helpers the
+// BOOP-39: the two settings-screen read helpers the
 // config screens need over the API:
 //
 //   - GET /api/skills — the 28-skill review catalog
@@ -71,7 +71,7 @@ type SkillsResponse struct {
 	Skills []SkillEntry `json:"skills"`
 }
 
-// TenantSkills handles GET /api/skills (BOOP-282 D4).
+// TenantSkills handles GET /api/skills (BOOP-39 D4).
 // Session-gated only — the catalog is platform-wide, no
 // tenant scope. main.go wraps it in RequireSession.
 func (h *Handler) TenantSkills(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +84,7 @@ type ModelTestRequest struct {
 }
 
 // ModelTestResponse is the metadata echo for a known
-// model (BOOP-282 D3): the fields the models screen
+// model (BOOP-39 D3): the fields the models screen
 // renders beside the dropdown.
 type ModelTestResponse struct {
 	ID                       string  `json:"id"`
@@ -107,7 +107,7 @@ func writeParamError(w http.ResponseWriter, field, message string) {
 }
 
 // TenantModelTest handles POST /api/tenants/{id}/models/test
-// (BOOP-282 D3). Admin-gated (main.go). Probes OpenRouter's
+// (BOOP-39 D3). Admin-gated (main.go). Probes OpenRouter's
 // public models list with the platform key; an unknown id
 // is a 400 naming the field, a probe transport failure is a
 // 502 with the provider error.

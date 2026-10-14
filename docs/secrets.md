@@ -12,8 +12,8 @@ Credentials Boop needs and where they live. See also
 | `installation-id` | integer | OpenBao `secret/dev-tools/boop` | Nothing consumes it from the Secret today. The receiver no longer reads `GITHUB_APP_INSTALLATION_ID`; the review Job's value comes from the webhook delivery (`X-GitHub-Installation-ID`/body) via `jobbuilder.go`. |
 | `private-key` | PEM (PKCS#1 RSA) | OpenBao `secret/dev-tools/boop` | Receiver + runner (env `GITHUB_APP_PRIVATE_KEY`) |
 | `openrouter-api-key` | opaque string | OpenBao `secret/dev-tools/boop` | Runner (mounted 0400 file, env `BOOP_OPENROUTER_API_KEY_PATH`) |
-| `runner-token` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` | **REMOVED (BOOP-395): the receiver no longer reads `RUNNER_TOKEN`** — rerun moved behind the platform-admin session middlewares, the env read is gone, and this row survives as a deprecation note until the ExternalSecret side (homelab-infra) stops exporting the key. Anything still setting it is ignored. The old `BOOP_DASHBOARD_TOKEN` receiver alias went away with the Go dashboard. |
-| `boop-db-url` | Postgres DSN (`postgres://user:pass@host:5432/db?sslmode=disable`) | OpenBao → `boop-secrets` key `boop-db-url` (BOOP-290e) | The receiver's data layer. The init container probes it before boot; the in-cluster option is `chart/boop-db`. Rotate with a Postgres-side credential change + receiver restart. |
+| `runner-token` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` | **REMOVED (BOOP-144): the receiver no longer reads `RUNNER_TOKEN`** — rerun moved behind the platform-admin session middlewares, the env read is gone, and this row survives as a deprecation note until the ExternalSecret side (homelab-infra) stops exporting the key. Anything still setting it is ignored. The old `BOOP_DASHBOARD_TOKEN` receiver alias went away with the Go dashboard. |
+| `boop-db-url` | Postgres DSN (`postgres://user:pass@host:5432/db?sslmode=disable`) | OpenBao → `boop-secrets` key `boop-db-url` (BOOP-47) | The receiver's data layer. The init container probes it before boot; the in-cluster option is `chart/boop-db`. Rotate with a Postgres-side credential change + receiver restart. |
 | `job-token-secret` | opaque string (32-byte hex recommended) | OpenBao `secret/dev-tools/boop` → `boop-secrets` key `BOOP_JOB_TOKEN_SECRET` (deployment.yaml:182-187) | Receiver mints per-Job HMAC tokens from it; those tokens gate every runner instrumentation POST. |
 
 The GitHub App login (`BoopPr[bot]`) is **not** a secret; it is
@@ -23,7 +23,7 @@ The runner POST endpoints no longer use `RUNNER_TOKEN` directly.
 The receiver mints a per-Job HMAC token from `BOOP_JOB_TOKEN_SECRET`,
 scoped to `BOOP_JOB_NAME` and expiring at the Job's
 `activeDeadlineSeconds` + grace; the runner carries it as
-`BOOP_DASHBOARD_TOKEN` in the Job env (the per-Job token's env name on the runner side; the receiver-side alias is gone since BOOP-288). Generate both secrets once
+`BOOP_DASHBOARD_TOKEN` in the Job env (the per-Job token's env name on the runner side; the receiver-side alias is gone since BOOP-45). Generate both secrets once
 with `openssl rand -hex 32` and store them alongside the other
 credentials.
 
@@ -42,7 +42,7 @@ OpenBao path: secret/dev-tools/boop
   ├─ installation-id        → K8s Secret key GITHUB_APP_INSTALLATION_ID (legacy; nothing wires it today)
   ├─ private-key            → K8s Secret key GITHUB_APP_PRIVATE_KEY
   ├─ openrouter-api-key     → K8s Secret key OPENROUTER_API_KEY (runner Job only)
-  ├─ runner-token           → K8s Secret key RUNNER_TOKEN (REMOVED by BOOP-395; receiver ignores it — coordinate removal with homelab-infra)
+  ├─ runner-token           → K8s Secret key RUNNER_TOKEN (REMOVED by BOOP-144; receiver ignores it — coordinate removal with homelab-infra)
   └─ job-token-secret       → K8s Secret key BOOP_JOB_TOKEN_SECRET
 ```
 
@@ -53,14 +53,14 @@ The receiver exits(1) at boot without these (main.go:202-216):
 - `BOOP_JOB_TOKEN_SECRET` — wired: `boop-secrets` key of the same
   name (deployment.yaml:182-187).
 - `BOOP_SESSION_JWT_SECRET` — HS256 secret for session JWTs
-  (BOOP-241/250). Wired: `boop-secrets` key of the same
+  (BOOP-23/BOOP-24). Wired: `boop-secrets` key of the same
   name (deployment.yaml) and the ExternalSecret in the cluster repo
   (homelab-infra `apps/dev-tools/boop`), populated from the
   `session-jwt-secret` OpenBao key.
 - `BOOP_PLATFORM_ADMIN_IDS` — comma-separated GitHub user IDs;
   unset = `/api/admin/*` 403s every caller (warned at boot).
 
-### Admin SSO surface (BOOP-279, BOOP-337)
+### Admin SSO surface (BOOP-36, BOOP-87)
 
 The platform-admin sign-in flow adds one secret of its own and
 reuses two the receiver already reads. It follows the same OpenBao →
@@ -78,7 +78,7 @@ ESO → `boop-secrets` path as the session secret:
   `BOOP_PLATFORM_OAUTH_CLIENT_SECRET` — the BoopPr GitHub
   App's OAuth credentials (Secret keys `PLATFORM_OAUTH_*` on
   the OpenBao path). The same pair the free-signup install
-  flow stamps onto newly onboarded tenants. **BOOP-337** moved
+  flow stamps onto newly onboarded tenants. **BOOP-87** moved
   the admin flow onto GitHub OAuth, so these are what
   `/auth/admin/login` uses; there is no IdP and no
   OIDC IdP block any more. GitHub is not an OIDC
@@ -102,7 +102,7 @@ ESO → `boop-secrets` path as the session secret:
 | `BOOP_PLATFORM_OAUTH_CLIENT_SECRET` | yes (`boop-secrets`) | Same as above. |
 | `BOOP_ADMIN_UI_URL` | no | Landing and admin `redirect_uri` fall back to the request host. |
 
-**Registered GitHub App callback URLs (BOOP-335).** Two, and no
+**Registered GitHub App callback URLs (BOOP-85).** Two, and no
 others. Wildcard matching is **off** on both — GitHub's own warning
 is that a wildcard "allows an attacker to send authorization codes to
 any subdomain or subdirectory", and an authorization code is a
@@ -113,7 +113,7 @@ single-use credential the callback trades for an access token.
 | Tenant console (`app.booppr.com`) | `https://app.booppr.com/auth/callback` |
 | Admin console (`admin.booppr.com`) | `https://admin.booppr.com/auth/admin/callback` |
 
-The tenant callback is **static** (BOOP-336): the slug rides the
+The tenant callback is **static** (BOOP-86): the slug rides the
 `boop_oauth_tenant` cookie instead of the path, so a tenant onboarded
 after this change signs in with no new registration. The old
 `https://app.booppr.com/auth/tenant/<slug>/callback` is removed.
@@ -125,23 +125,23 @@ tenant callback may have had wildcards on, which would have let
 `https://app.booppr.com/<anything>` receive codes. Disabling it is
 safe — the tenant callback was always exactly
 `https://app.booppr.com/auth/tenant/<slug>/callback` — and is a
-follow-up if you want it separated from BOOP-335.
+follow-up if you want it separated from BOOP-85.
 
 **Admission is GitHub org ownership.** The callback calls
 `GET /orgs/qubitquilt/memberships/{user}` on the caller's own access
 token and requires `role == "admin"`. Nothing reads the
 `platform_admins` table for login any more, and there is no row to
-seed. The table still backs the BOOP-287e settings UI
+seed. The table still backs the BOOP-44 settings UI
 (`GET/POST/DELETE /api/admin/settings/admins`, audited `admin.grant`
 / `admin.revoke`); whether to delete it or keep it as an explicit
 deny-list is tracked separately.
 
-Precedence note (BOOP-279 D2, unchanged): `BOOP_PLATFORM_ADMIN_IDS`
+Precedence note (BOOP-36 D2, unchanged): `BOOP_PLATFORM_ADMIN_IDS`
 stays the claim-stamp source for the tenant `boop_session` JWTs,
 which is a different surface from the admin cookie's
 `platform_admin` claim (stamped unconditionally by
 `MintAdminSession`). The rotation-status page (GET
-`/api/admin/settings/secret-rotation`, BOOP-287 D8) reports each
+`/api/admin/settings/secret-rotation`, BOOP-44 D8) reports each
 platform secret as a SHA-256-prefix fingerprint — never a secret byte
 — with `last_rotated` null where the source cannot know: env-stamped
 values have no birthday, and the rotation runbooks below are the
@@ -199,7 +199,7 @@ If you are creating a new App (or rotating the existing one's key):
    path only.
 3. **Permissions:** as listed in [deployment.md](./deployment.md#github-app-setup).
    **Member permissions (OAuth scopes): leave all unchecked.**
-   The admin sign-in flow (BOOP-337) requests no OAuth
+   The admin sign-in flow (BOOP-87) requests no OAuth
    scope (GitHub Apps take no `scope` param), but it does need one
    **organization** permission, under Permissions →
    Organization permissions:
@@ -226,7 +226,7 @@ If you are creating a new App (or rotating the existing one's key):
    and the 502 persists.
 
    Tenants see the `Members` prompt on their own install too.
-   That is the cost of org-ownership admission, and BOOP-337
+   That is the cost of org-ownership admission, and BOOP-87
    takes it deliberately.
 4. **Subscribe to events:** `Pull request`, `Issue comment`,
    `Installation`, `Installation repositories`.
@@ -243,7 +243,7 @@ If you are creating a new App (or rotating the existing one's key):
    `/auth/tenant/<slug>/login`. The path is `/signup/done` — the
    design doc's `/signup/provisioning` was never built.
 
-   Set it. Since BOOP-365 every install provisions a tenant row
+   Set it. Since BOOP-114 every install provisions a tenant row
    (deactivated until an operator resumes it), so the
    `/signup/done` landing always has somewhere to go — a blank
    Setup URL would drop the installer on GitHub's generic
@@ -266,7 +266,7 @@ If you are creating a new App (or rotating the existing one's key):
    `internal/webhook/signup_status.go` for why the endpoint
    must never become one that grants access on the strength of
    the query param.
-6. **Callback URLs** (BOOP-335). Under Settings → General → Callback
+6. **Callback URLs** (BOOP-85). Under Settings → General → Callback
    URLs, register exactly these two, with wildcard matching **off**
    on both:
 
@@ -274,7 +274,7 @@ If you are creating a new App (or rotating the existing one's key):
    - `https://admin.booppr.com/auth/admin/callback` (admin console)
 
    No others. Do not register a per-tenant callback: the tenant
-   callback is static (BOOP-336) — the slug travels in a cookie — so
+   callback is static (BOOP-86) — the slug travels in a cookie — so
    one URL serves every tenant. If the App predates 2026-08-03, its
    old single callback may still have wildcard matching enabled;
    turn it off.
@@ -284,7 +284,7 @@ If you are creating a new App (or rotating the existing one's key):
    the `boop-secrets` key the receiver Deployment reads as
    `BOOP_PLATFORM_OAUTH_CLIENT_SECRET`. The client id is public and
    rides the same Secret as `PLATFORM_OAUTH_CLIENT_ID`. Both drive
-   the signup install path and, since BOOP-337, the admin sign-in
+   the signup install path and, since BOOP-87, the admin sign-in
    flow. Rotating this secret invalidates in-flight OAuth codes
    (they live 10 minutes) but no session cookie.
 8. **Create.** Capture the App ID — it becomes `app-id` (and the
@@ -292,7 +292,7 @@ If you are creating a new App (or rotating the existing one's key):
 9. **Generate a private key.** Download the `.pem`. That is the
    `private-key` value in OpenBao.
 10. **Install the App** on the tenant's org. The install event
-    onboards the tenant (BOOP-241); the `installation-id` OpenBao key
+    onboards the tenant (BOOP-23); the `installation-id` OpenBao key
     is legacy and nothing consumes it from the Secret today.
 
 After installation, the App is ready to receive webhooks. Test by
@@ -345,7 +345,7 @@ provider. OpenRouter does its own rate limiting and per-key accounting.
 | `private-key` | on suspicion of leak (yearly recommended) | Generate new key in App settings; revoke old in App settings; update OpenBao. Old key stops working immediately on revoke. |
 | `openrouter-api-key` | on suspicion of leak; OpenBao key per environment | Generate in OpenRouter dashboard; update OpenBao. |
 
-### Per-tenant secrets (BOOP-283)
+### Per-tenant secrets (BOOP-40)
 
 Tenants can also store their own OpenRouter key. The store keeps it in
 the `tenant_secrets` table (kind + `enc` blob + `fingerprint` +
@@ -361,7 +361,7 @@ review Job mounts it as a 0400 file at
 `/secrets/tenant-openrouter-api-key`. The runner reaches it through
 `BOOP_OPENROUTER_API_KEY_PATH`, which the receiver repoints at that
 mount — the env var is always a pointer, never a value. Before
-BOOP-417 the key rode the Job as a plaintext `BOOP_OPENROUTER_API_KEY`
+BOOP-293 the key rode the Job as a plaintext `BOOP_OPENROUTER_API_KEY`
 env Value, which is stored unencrypted in etcd and readable by anyone
 who can `kubectl get job -o yaml`; the tenant key now has the same
 posture as the platform key. A KMS decrypt failure at submit time

@@ -1,11 +1,11 @@
 package webhook
 
-// BOOP-273: the per-tenant config API. GET returns the
+// BOOP-30: the per-tenant config API. GET returns the
 // full tenant_config row; PATCH on /<field> applies a
 // schema-validated, merge-patched update to that one
 // field, audited with actor + IP + RFC 6902 diff.
 //
-// The composable RBAC surface from BOOP-251 wraps both
+// The composable RBAC surface from BOOP-25 wraps both
 // handlers in RequireSession + RequireTenantRole(admin).
 // Validation lives in apps/receiver/internal/tenantconfig
 // so a future JSON-Schema generation can replace the Go
@@ -35,12 +35,12 @@ import (
 type TenantConfigResponse = store.TenantConfig
 
 // GetTenantConfig serves GET /api/tenants/<id>/config.
-// RBAC: tenant admin (BOOP-251b matrix row: any admin).
+// RBAC: tenant admin (BOOP-25 matrix row: any admin).
 //
 // A tenant without a config row is legal, not an error:
-// BOOP-210 tenants predate the table and the product
+// BOOP-10 tenants predate the table and the product
 // signup path never seeds one (only the homelab bootstrap
-// writes its BOOP-270c row). The dashboard home (BOOP-280c)
+// writes its BOOP-27 row). The dashboard home (BOOP-37)
 // reads this endpoint raw and folds any 404/403 into
 // notFound() — a fresh tenant's /t/<slug>/home thus 404'd
 // on its first visit (2026-10-06: every /t/<signup-slug>/
@@ -64,7 +64,7 @@ func (h *Handler) GetTenantConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := h.store.GetTenantConfig(ctx, tenantID)
 	if err != nil {
 		if errors.Is(err, store.ErrUnknownTenantConfig) {
-			h.logger.Info("tenant config absent — serving BOOP-270c defaults", "tenant", tenantID)
+			h.logger.Info("tenant config absent — serving BOOP-27 defaults", "tenant", tenantID)
 			cfg = store.DefaultTenantConfig(tenantID)
 		} else {
 			h.logger.Warn("get tenant config", "tenant", tenantID, "err", err)
@@ -135,7 +135,7 @@ func (h *Handler) PatchTenantConfigField(w http.ResponseWriter, r *http.Request)
 	ip := clientIP(r)
 	ctx, cancel := context.WithTimeout(r.Context(), storeQueryTimeout)
 	defer cancel()
-	// BOOP-291i: the persona field's deep checks — the
+	// BOOP-48: the persona field's deep checks — the
 	// addendum's caps/slider ranges (422s) and the tier gate
 	// (a solo tenant cannot pick a team persona). The
 	// tenantconfig validator already checked the shape.
@@ -156,7 +156,7 @@ func (h *Handler) PatchTenantConfigField(w http.ResponseWriter, r *http.Request)
 	// desync a parallel enum.
 	var cfg store.TenantConfig
 	if tenantconfig.FieldName(fieldName) == tenantconfig.FieldPersona {
-		// BOOP-291: the persona pick writes its own columns
+		// BOOP-48: the persona pick writes its own columns
 		// (see PatchTenantPersona) — the persona
 		// FieldDocument column is display-only now.
 		var pick struct {
@@ -233,9 +233,9 @@ func writeValidationError(w http.ResponseWriter, field tenantconfig.FieldName, m
 //
 // The surface comes from the cookie RequireSession verified
 // (auth.AdminSurfaceFromContext), NOT from the subject's
-// shape. BOOP-250's OIDC subjects were non-numeric strings, so
+// shape. BOOP-24's OIDC subjects were non-numeric strings, so
 // "parses as an int" used to be a usable proxy for "tenant
-// cookie"; BOOP-337 made both subjects GitHub user ids, and
+// cookie"; BOOP-87 made both subjects GitHub user ids, and
 // that proxy would have filed every admin action as a tenant
 // action.
 func sessionActor(r *http.Request) string {
@@ -285,11 +285,11 @@ func clientIP(r *http.Request) string {
 //   - custom_skills      → BOOP_CUSTOM_SKILLS_JSON (dispatch pool)
 //
 // Fields enforced / applied on the receiver instead (never env
-// vars): budget (the BOOP-273e monthly gate in handler.go),
+// vars): budget (the BOOP-30 monthly gate in handler.go),
 // runner_image + runner_resources (the Job's pod spec in
-// jobbuilder.go), allowed_repos (the BOOP-273e refusal gate).
+// jobbuilder.go), allowed_repos (the BOOP-30 refusal gate).
 // Fields stored-only, consumed by a later ticket: setup_manifest
-// (BOOP-202 runner semantics make a tenant-level override a
+// (BOOP-8 runner semantics make a tenant-level override a
 // design decision), retention (the artifact GC wiring).
 //
 // Each document column carries an empty JSON object ("{}")
@@ -300,7 +300,7 @@ func clientIP(r *http.Request) string {
 // would be wasteful as an env var payload of "{}" or
 // "[]").
 //
-// Called by submitJob AFTER the BOOP-231 daily-cap + BOOP-273e
+// Called by submitJob AFTER the BOOP-21 daily-cap + BOOP-30
 // policy gates, so a refused or rate-limited review never
 // reaches the config read.
 func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string) *tenantInline {
@@ -323,7 +323,7 @@ func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string
 		RunnerImage:     skipTableDefault(cfg.RunnerImage),
 		RunnerResources: skipTableDefault(cfg.RunnerResources),
 	}
-	// BOOP-292 D4/D7: the resolved skill set. Resolution
+	// BOOP-49 D4/D7: the resolved skill set. Resolution
 	// failure is a 422 at the gate the caller runs; here a
 	// failure degrades to "no inline" (the runner's static
 	// catalog applies) so a transient store blip cannot
@@ -340,7 +340,7 @@ func (h *Handler) resolveTenantConfigInline(ctx context.Context, tenantID string
 			"tenant", tenantID, "err", serr)
 	}
 
-	// BOOP-291e: the persona bundle replaces the raw blob.
+	// BOOP-48: the persona bundle replaces the raw blob.
 	// The assembly resolves persona_id (default: direct) +
 	// the addendum into the final prompt document; the
 	// legacy blob stays the fallback so a missing persona
@@ -388,7 +388,7 @@ func skipTableDefault(raw json.RawMessage) string {
 	return string(raw)
 }
 
-// tenantInline is the BOOP-273d payload jobbuilder reads.
+// tenantInline is the BOOP-30 payload jobbuilder reads.
 // A field is "" when the tenant's config row has the table
 // default for that column (or the row is missing) — the
 // Job builder omits the env var and the runner uses its
@@ -399,7 +399,7 @@ type tenantInline struct {
 	Persona         string
 	PersonaAddendum string
 	PersonaSlug     string
-	// BOOP-292 D5: the resolved skill set.
+	// BOOP-49 D5: the resolved skill set.
 	SkillsJSON string
 	SkillQuota string
 	SkillsTier string
@@ -423,7 +423,7 @@ func inlinePersona(in *tenantInline) string {
 }
 
 // inlinePersonaAddendum / inlinePersonaSlug unwrap the
-// BOOP-291 persona bundle fields (nil-safe like their
+// BOOP-48 persona bundle fields (nil-safe like their
 // siblings).
 func inlinePersonaAddendum(in *tenantInline) string {
 	if in == nil {
@@ -474,7 +474,7 @@ func inlineRunnerResources(in *tenantInline) string {
 	return in.RunnerResources
 }
 
-// validatePersonaPatch runs the BOOP-291i deep checks on a
+// validatePersonaPatch runs the BOOP-48 deep checks on a
 // PATCH config/persona body: the addendum's caps and slider
 // ranges, and the tier gate against the tenant's plan. body
 // is the combined {persona_id, persona_addendum} document
@@ -512,7 +512,7 @@ func (h *Handler) validatePersonaPatch(ctx context.Context, tenantID string, bod
 }
 
 // inlineSkillsJSON / inlineSkillQuota / inlineSkillsTier
-// unwrap the BOOP-292 resolved-skill fields (nil-safe like
+// unwrap the BOOP-49 resolved-skill fields (nil-safe like
 // their persona siblings).
 func inlineSkillsJSON(in *tenantInline) string {
 	if in == nil {

@@ -1,6 +1,6 @@
 package store
 
-// BOOP-275: the platform-admin store surface — the
+// BOOP-32: the platform-admin store surface — the
 // aggregations the /api/admin/* endpoints read. Read-only
 // plus the config-override PATCH (which delegates to the
 // tenant_config PATCH with a distinct audit action).
@@ -15,7 +15,7 @@ import (
 )
 
 // PlatformKPIBlock is the GET /api/admin/metrics response
-// body (BOOP-275a). Every number is platform-wide:
+// body (BOOP-32). Every number is platform-wide:
 //
 //   - active_tenants   : tenants whose paused column is 0
 //   - runs_today       : runs created today (UTC midnight
@@ -101,7 +101,7 @@ func (s *Store) PlatformKPIs(ctx context.Context) (PlatformKPIBlock, error) {
 			COALESCE(SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END), 0)
 		FROM runs
 		WHERE started_at >= $1 AND started_at <= $2
-		  -- BOOP-394: a canceled run is not an outcome —
+		  -- BOOP-143: a canceled run is not an outcome —
 		  -- counting it as a failure would lie in every
 		  -- success-rate metric forever (the reason the
 		  -- status exists at all).
@@ -160,7 +160,7 @@ func (s *Store) PlatformSpendSince(ctx context.Context, from, to time.Time) (flo
 }
 
 // PlatformSeriesPoint is one row of the
-// /api/admin/metrics/series response (BOOP-275b):
+// /api/admin/metrics/series response (BOOP-32):
 //
 //   - ts         the bucket start (UTC)
 //   - runs       run count in the bucket
@@ -179,7 +179,7 @@ type PlatformSeriesPoint struct {
 }
 
 // PlatformSeries is the bucketed platform time series
-// (BOOP-275b). The bucket vocabulary is the store's usual
+// (BOOP-32). The bucket vocabulary is the store's usual
 // hour/day/week (StatsBucket), the same granularity the
 // dashboard's time-series component reuses.
 func (s *Store) PlatformSeries(ctx context.Context, from, to time.Time, bucket StatsBucket) ([]PlatformSeriesPoint, error) {
@@ -234,7 +234,7 @@ func (s *Store) PlatformSeries(ctx context.Context, from, to time.Time, bucket S
 }
 
 // PlatformTenantRollup is one row of the
-// /api/admin/metrics/by-tenant leaderboard (BOOP-275c).
+// /api/admin/metrics/by-tenant leaderboard (BOOP-32).
 // SortKey picks the leaderboard ordering at the store so
 // the handler cannot re-order half-way.
 type PlatformTenantRollup struct {
@@ -258,7 +258,7 @@ const (
 )
 
 // PlatformByTenant returns the per-tenant leaderboard in
-// [from, to] (BOOP-275c), descending on the chosen key.
+// [from, to] (BOOP-32), descending on the chosen key.
 // The tenants LEFT JOIN keeps paused and idle tenants on
 // the board (a paused tenant's zero row is the reason the
 // operator paused it — dropping the row hides the pause).
@@ -352,7 +352,7 @@ func sortRows(rows []PlatformTenantRollup, sort PlatformByTenantSort) {
 }
 
 // PlatformBillingRow is one tenant's row of GET
-// /api/admin/billing (BOOP-275e). The Stripe fields are the
+// /api/admin/billing (BOOP-32). The Stripe fields are the
 // stubbed shape the real integration will populate; today
 // they flow through empty (the stub is the contract — the
 // admin UI renders the plan whose ladder price the receiver
@@ -375,7 +375,7 @@ type PlatformBillingRow struct {
 }
 
 // PlatformBilling returns the per-tenant billing overview
-// (BOOP-275e). Reviews.today reuses the cap-check counter;
+// (BOOP-32). Reviews.today reuses the cap-check counter;
 // spend rides the TenantSpendSince aggregation so the
 // admin billing page and the tenant billing page can never
 // disagree.
@@ -426,7 +426,7 @@ func (s *Store) PlatformBilling(ctx context.Context) ([]PlatformBillingRow, erro
 }
 
 // PlatformTenantPage is one page of GET /api/admin/tenants
-// (BOOP-275g). The cursor is the same keyset token the runs
+// (BOOP-32). The cursor is the same keyset token the runs
 // list returns, on the tenants table's created_at.
 type PlatformTenantPage struct {
 	Tenants    []PlatformTenantEntry `json:"tenants"`
@@ -548,7 +548,7 @@ func joinConds(conds []string) string {
 	return out
 }
 
-// AuditTargetTypeFilter is the BOOP-275d target_type filter
+// AuditTargetTypeFilter is the BOOP-32 target_type filter
 // vocabulary: config, feedback, rerun, install, tenant,
 // platform. The audit_events table carries no target_type
 // column (BOOP-261's split never landed); the type is the
@@ -569,7 +569,7 @@ func ValidAuditTargetType(t AuditTargetType) bool {
 }
 
 // PlatformAuditEvent is the wire projection of one audit
-// row for GET /api/admin/audit (BOOP-275d). TargetType is
+// row for GET /api/admin/audit (BOOP-32). TargetType is
 // the action's first dotted segment (see
 // AuditTargetTypeFilter); TargetID is the touched entity.
 type PlatformAuditEvent struct {
@@ -589,7 +589,7 @@ type PlatformAuditPage struct {
 }
 
 // PlatformListAuditEvents is the global audit read with the
-// BOOP-275d filter set: actor substring, action exact,
+// BOOP-32 filter set: actor substring, action exact,
 // target_type (the action prefix; see ValidAuditTargetType),
 // target_id exact, from/to bounds. Ordered occurred_at
 // desc, keyset cursor. Limit default 50, max 500.
@@ -694,7 +694,7 @@ func actionTargetType(action string) string {
 }
 
 // PlatformModelMixRow is one row of the model-mix
-// aggregation (BOOP-287 D3): runs + cost per model.
+// aggregation (BOOP-44 D3): runs + cost per model.
 type PlatformModelMixRow struct {
 	Model string  `json:"model"`
 	Runs  int64   `json:"runs"`
@@ -739,14 +739,14 @@ func (s *Store) PlatformModelMix(ctx context.Context, from, to time.Time) ([]Pla
 	return out, nil
 }
 
-// RunStatsRollups is the BOOP-385 aggregation the system
-// page's analysis-conditions panel (BOOP-391) consumes:
+// RunStatsRollups is the BOOP-134 aggregation the system
+// page's analysis-conditions panel (BOOP-140) consumes:
 // over a window, how many runs reported stats, how often
 // the codegraph index was live, and the median index time
 // / repo size. One query — no per-tenant loop.
 //
 // Medians ride percentile_cont (Postgres is universal since
-// BOOP-290). A NULL figure drops out of its own aggregate
+// BOOP-47). A NULL figure drops out of its own aggregate
 // only: a run that reported repo size but no index time
 // still contributes to the other median. A window with no
 // non-NULL values for a figure yields nil, not zero.

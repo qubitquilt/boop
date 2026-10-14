@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-394: the cancel endpoint end to end through the same
+// BOOP-143: the cancel endpoint end to end through the same
 // middleware composition main.go wires. The happy path deletes
 // the Job through the injectable K8s client (fake clientset),
 // records the cancel request, and lands the run.cancel audit

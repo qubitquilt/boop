@@ -61,7 +61,7 @@ const GO_OUT = join(
   "webhook",
   "skillvolumes_gen.go",
 );
-// BOOP-292 D3: the skill seed the receiver embeds. One
+// BOOP-49 D3: the skill seed the receiver embeds. One
 // source of truth — a catalog edit regenerates the index
 // AND the seed; a catalog edit without a re-seed fails the
 // seed's drift test.
@@ -72,7 +72,7 @@ const SEED_OUT = join(
   "skills",
   "skill_seed.json",
 );
-// BOOP-292d: the pr_type_experts seed. Same one-source rule — the
+// BOOP-49: the pr_type_experts seed. Same one-source rule — the
 // runner's static PR_TYPE_DEFAULT_POOLS is the source; this script
 // emits the receiver's embedded fixture from it.
 const PR_TYPE_SEED_OUT = join(
@@ -235,7 +235,7 @@ ${goEntries}
 `;
 writeFileSync(GO_OUT, goBody);
 
-// --- BOOP-292 D3: the receiver's skill seed ---------------
+// --- BOOP-49 D3: the receiver's skill seed ---------------
 
 // The seed carries one row per catalog skill. The skill's
 // markdown (frontmatter stripped) becomes the
@@ -270,7 +270,7 @@ const seed = index.map((s) => {
 writeFileSync(SEED_OUT, JSON.stringify({ skills: seed }, null, 2) + "\n");
 console.log(`wrote skill_seed.json (${seed.length} skills)`);
 
-// --- BOOP-292d: the receiver's pr_type_experts seed ---------
+// --- BOOP-49: the receiver's pr_type_experts seed ---------
 
 // The runner's static PR_TYPE_DEFAULT_POOLS is the source; the
 // receiver seeds its pr_type_experts table from this fixture at

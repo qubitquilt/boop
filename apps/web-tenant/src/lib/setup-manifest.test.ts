@@ -5,7 +5,7 @@ import { validateSetupManifestYAML } from "./setup-manifest";
 import schema from "./setup-manifest.schema.json";
 
 /**
- * BOOP-283 D3's fixture pin: one manifest checked against
+ * BOOP-40 D3's fixture pin: one manifest checked against
  * the web editor's validator AND the schema's rules, so
  * the two sides cannot fork silently (the plan's risk
  * note). The runner's TS validator (apps/runner/src/lib/

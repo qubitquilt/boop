@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-375: the summary artifact lands as an artifact row AND a
+// BOOP-124: the summary artifact lands as an artifact row AND a
 // pr_summaries row (the parsed payload rides the index POST),
 // and the prior_summary read serves the PR's latest summary for
 // the narrate stage's prior context.

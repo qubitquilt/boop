@@ -6,7 +6,7 @@ import { adminApi } from "../../lib/admin-api";
 import { BudgetBar } from "../../lib/charts";
 import { FailureClassTable } from "./failure-class-table";
 
-// BOOP-392: the system-health page over BOOP-391's endpoint.
+// BOOP-141: the system-health page over BOOP-140's endpoint.
 // Five panels: Now (what is in flight), stuck runs (the
 // reconciler's orphan-grace definition), performance
 // (7d/30d percentiles), analysis conditions (run_stats,
@@ -195,7 +195,7 @@ export default async function SystemPage() {
             subtitle={
               analysis && analysis.sampled_runs > 0
                 ? `${analysis.sampled_runs} runs reported stats`
-                : "No run has reported analysis stats yet (BOOP-386)"
+                : "No run has reported analysis stats yet (BOOP-135)"
             }
           />
         }

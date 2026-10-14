@@ -13,10 +13,10 @@ const pageMeta: Record<string, { eyebrow: string; title: string }> = {
   "/": { eyebrow: "Platform", title: "Welcome" },
   "/tenants": { eyebrow: "Platform", title: "Tenants" },
   "/tenants/[id]": { eyebrow: "Tenants", title: "Tenant detail" },
-  // BOOP-384: the global runs surface.
+  // BOOP-133: the global runs surface.
   "/runs": { eyebrow: "Platform", title: "Runs" },
   "/runs/[id]": { eyebrow: "Runs", title: "Run detail" },
-  // BOOP-392: the system-health page.
+  // BOOP-141: the system-health page.
   "/system": { eyebrow: "Platform", title: "System" },
   "/metrics": { eyebrow: "Platform", title: "Metrics" },
   "/metrics/series": { eyebrow: "Metrics", title: "Series explorer" },
@@ -28,7 +28,7 @@ const pageMeta: Record<string, { eyebrow: string; title: string }> = {
   "/settings/feature-flags": { eyebrow: "Settings", title: "Feature flags" },
   "/settings/secret-rotation": { eyebrow: "Settings", title: "Secret rotation" },
   "/settings/persona-preview": { eyebrow: "Settings", title: "Persona preview" },
-  // BOOP-354. "Platform", not "Settings": retrospectives are platform data
+  // BOOP-103. "Platform", not "Settings": retrospectives are platform data
   // and the tenant console never reads them.
   "/retrospectives": { eyebrow: "Platform", title: "Retrospectives" },
 };

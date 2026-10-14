@@ -59,11 +59,11 @@ hold the detail. Component internals live in
 | Review pods | Job (`app=boop`), 1 per PR | `dev-tools` | The review pipeline | [runner.md](./runner.md) |
 | `boop-receiver` / `boop-job` | ServiceAccounts | `dev-tools` | Receiver RBAC (jobs/leases/pvcs/configmaps/ingressroutes); Job SA needs nothing | [deployment.md](./deployment.md#base) |
 | `default-deny-all` + `allow-{dns,receiver,runner}` | NetworkPolicies | `dev-tools` | Egress allowlist; IMDS blocked for runners | Below |
-| `boop-low` / `boop-medium` / `boop-high` | PriorityClasses | cluster | Tenant tier → preemption class (BOOP-230) | [pricing.md](./pricing.md) |
-| Postgres (`boop-db`) + backups | StatefulSet + in-process loop | `dev-tools` | Store of record (BOOP-290); daily `pg_dump` snapshots, keep 30 | [receiver.md](./receiver.md#retention-backup-and-background-loops) |
+| `boop-low` / `boop-medium` / `boop-high` | PriorityClasses | cluster | Tenant tier → preemption class (BOOP-20) | [pricing.md](./pricing.md) |
+| Postgres (`boop-db`) + backups | StatefulSet + in-process loop | `dev-tools` | Store of record (BOOP-47); daily `pg_dump` snapshots, keep 30 | [receiver.md](./receiver.md#retention-backup-and-background-loops) |
 | `boop-runner-config` | ConfigMap | `dev-tools` | SKILL.md + 28-skill catalog + persona (≤1 MB) | [skills.md](./skills.md) |
-| RustFS | StatefulSet + PVC + bootstrap-bucket Job | `rustfs` | S3-compatible artifact store (BOOP-220) | [operations.md](./operations.md) |
-| `boop-webhook-<slug>` | Traefik IngressRoute CRs | `dev-tools` (managed) | Per-tenant webhook routing, created by the receiver's controller (BOOP-240) | [receiver.md](./receiver.md) |
+| RustFS | StatefulSet + PVC + bootstrap-bucket Job | `rustfs` | S3-compatible artifact store (BOOP-17) | [operations.md](./operations.md) |
+| `boop-webhook-<slug>` | Traefik IngressRoute CRs | `dev-tools` (managed) | Per-tenant webhook routing, created by the receiver's controller (BOOP-22) | [receiver.md](./receiver.md) |
 | Traefik middlewares | Middleware CRs | overlay | Rate limit + body cap on the webhook edge | [deployment.md](./deployment.md#overlayspugquilt) |
 | `backup-cronjob.yaml` | CronJob (not scheduled) | `dev-tools` | Alternative to the built-in backup loop; present in `base/` but **not** in `kustomization.yaml` resources | [deployment.md](./deployment.md#base) |
 
@@ -98,7 +98,7 @@ in the tenants table (documented risk in [secrets.md](./secrets.md)).
 
 ## Storage and lifecycle
 
-- **Postgres (BOOP-290)** (`BOOP_DATABASE_URL`) — schema v20, the
+- **Postgres (BOOP-47)** (`BOOP_DATABASE_URL`) — schema v20, the
   store of record. In-cluster: the `chart/boop-db` StatefulSet.
   Retention: runs pruned by `started_at` after 365 days
   (`DefaultRetention`, env `DB_RETENTION`), 5-min cleanup tick,
@@ -109,10 +109,10 @@ in the tenants table (documented risk in [secrets.md](./secrets.md)).
   overrides come from `tenant_config`.
 - **RustFS artifacts** — object retention via
   `RUSTFS_BUCKET_RETENTION_DAYS` (default 90). The runner-side upload
-  module exists (`apps/runner/src/lib/artifacts.ts`, BOOP-222) but is
+  module exists (`apps/runner/src/lib/artifacts.ts`, BOOP-19) but is
   not yet wired into the workflow call path — see "Known gaps".
 - **Runner streams** — per-stage LLM streams under
-  `<outDir>/streams/<runId>/<stage>/` (BOOP-315); lifetime = the Job
+  `<outDir>/streams/<runId>/<stage>/` (BOOP-65); lifetime = the Job
   pod's (TTL 1 h after finish). Not uploaded anywhere. Local-mode
   only today: the sinks enable only when `BOOP_STREAMS_DIR` is set
   (`index.ts`), and the workflow force-disables them whenever a
@@ -156,10 +156,10 @@ Full inventory + rotation: [secrets.md](./secrets.md).
    [secrets.md](./secrets.md); needs an ExternalSecret key + Deployment env.
 2. `backup-cronjob.yaml` is not in `kustomization.yaml` resources —
    only the receiver's in-process backup loop runs.
-3. The runner artifact-upload module (BOOP-222) is not wired into the
+3. The runner artifact-upload module (BOOP-19) is not wired into the
    workflow; RustFS + presign endpoints are live but unused end-to-end.
 4. `GET /metrics` is exposed but nothing scrapes it — no
-   ServiceMonitor, dashboards, or alerts exist yet (BOOP-321 covers
+   ServiceMonitor, dashboards, or alerts exist yet (BOOP-71 covers
    export dedupe only).
 
 ## See also

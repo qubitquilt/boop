@@ -1,13 +1,13 @@
-# Plan: BOOP-292 — store: skills table + dynamic registry + tier gating
+# Plan: BOOP-49 — store: skills table + dynamic registry + tier gating
 
 Date: 2026-09-22 · Status: draft · Phase 17 · Ticket:
-[BOOP-292](../tickets/BOOP-292-store-experts.md)
-(stack slot 44, terminal; depends on BOOP-290; lands after
+[BOOP-49](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/cdccxxd10ybor2lgpalgwjar)
+(stack slot 44, terminal; depends on BOOP-47; lands after
 291). Sibling plans:
-[288](./2026-09-22-phase-13-boop-288-remove-old-dashboard.md)
-· [289](./2026-09-22-phase-14-boop-289-cli-multi-tenancy.md)
-· [290](./2026-09-22-phase-15-boop-290-postgres.md)
-· [291](./2026-09-22-phase-16-boop-291-personas.md).
+[288](./2026-09-22-phase-13-boop-45-remove-old-dashboard.md)
+· [289](./2026-09-22-phase-14-boop-46-cli-multi-tenancy.md)
+· [290](./2026-09-22-phase-15-boop-47-postgres.md)
+· [291](./2026-09-22-phase-16-boop-48-personas.md).
 
 ## Goal (ticket, restated)
 
@@ -58,7 +58,7 @@ authored new only if the catalog lacks one.
 - `experts.ts`: `EXPERT_POOL` runtime lookup +
   `pickExperts` (two-source dispatch: env overrides then
   classification rank) — the functions 292f reworks.
-- Tier vocabulary: BOOP-260's `solo | power_solo | team |
+- Tier vocabulary: BOOP-26's `solo | power_solo | team |
   enterprise` via `PlanSpec`.
 
 ## Decisions
@@ -80,7 +80,7 @@ metadata; the DB row carries `file text` for the body read.
 D2 — `tier_skill_quotas` per 292b: tier PK +
 `max_skills_per_review` (seeded 3 / 5 / 8 / 12 per the
 ticket's quota table) + description. Review caps are NOT
-duplicated (BOOP-210/231 stay authoritative). The ticket's
+duplicated (BOOP-10/BOOP-21 stay authoritative). The ticket's
 `PATCH /api/admin/tiers/<tier>` gains
 `max_skills_per_review` only — its `daily_review_cap` /
 `monthly_review_cap` mention contradicts the ticket's own
@@ -125,7 +125,7 @@ summary surfaces `expert_count`-equivalent (`skills=5
 ceiling=5`).
 
 D8 — Tenant settings per 292i + the ticket's UI
-extensions: the BOOP-282c skills page becomes the resolved
+extensions: the BOOP-39 skills page becomes the resolved
 skills list (name, display_name, description, tier badge,
 toggle; header `N of M enabled · ceiling C for <Tier>`);
 "Add custom lens" removed (custom skills stay
@@ -177,7 +177,7 @@ checklist (homelab = power_solo → five-skill dispatch).
   registry's RF-008 doc gains the DB chapter.
 - docs/pricing.md: the tier → expert ceiling table.
 - docs/product.md: the reworked skills page.
-- tickets README: land BOOP-292, mark the stack complete.
+- tickets README: land BOOP-49, mark the stack complete.
 
 ## Risks / open questions
 

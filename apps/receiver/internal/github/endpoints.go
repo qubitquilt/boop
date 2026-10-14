@@ -144,7 +144,7 @@ func (e Endpoints) AccessTokenURL() string { return e.WebBase() + "/login/oauth/
 func (e Endpoints) UserURL() string { return e.apiBase() + "user" }
 
 // OrgMembershipURL answers the platform-admin admission question
-// (BOOP-337): the caller's role in an org. The caller's own
+// (BOOP-87): the caller's role in an org. The caller's own
 // access token answers it, bounded by the App's granted
 // permissions — this endpoint needs the org Members permission.
 func (e Endpoints) OrgMembershipURL(org, username string) string {
@@ -174,7 +174,7 @@ func (e Endpoints) APIClientBase() *url.URL {
 	return u
 }
 
-// GraphQLURL is the GraphQL endpoint (BOOP-376). Real GitHub
+// GraphQLURL is the GraphQL endpoint (BOOP-125). Real GitHub
 // serves /graphql off the same API host as REST, and a local
 // stub serves the whole surface from one host — the same rule
 // every other URL on this type follows: derived from Base,

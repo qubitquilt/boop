@@ -4,7 +4,7 @@ export default function Page() {
       <h1>boop tenant</h1>
       <p>
         Phase 10 scaffold home — route shells only, no business logic
-        (BOOP-277).
+        (BOOP-34).
       </p>
     </div>
   );

@@ -66,7 +66,7 @@ test("killFilter: tallies emitted = kept + rejected", () => {
   assert.equal(out.rejectedCount, 2);
 });
 
-// --- BOOP-323: sibling test-gap consolidation signal ---------------------
+// --- BOOP-73: sibling test-gap consolidation signal ---------------------
 
 test("isTestGapTitle: gap-class titles match, topic-only titles do not", () => {
   // Gap class: topic (test/coverage) + a lack cue.

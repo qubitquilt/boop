@@ -17,7 +17,7 @@
 // The run posts a review rather than nothing — a possibly-
 // imperfect review beats no review.
 //
-// BOOP-343: the challenge is now one Decisions request carrying
+// BOOP-92: the challenge is now one Decisions request carrying
 // three questions per surviving finding — `v_<id>` (the verdict),
 // `s_<id>` (the severity, applied only when the verdict is
 // `revised`), and `e_<id>` (is there enough evidence to judge it
@@ -70,8 +70,8 @@ function stripRevisionAnnotation(body: string): string {
 const VALIDATE_MAX_FINDINGS = 40;
 const VALIDATE_MAX_BODY_CHARS = 500;
 
-// BOOP-316: per-expert stream-digest evidence caps. The digests
-// live at <streamsDir>/<expert>/<expert>.summary.md (BOOP-315);
+// BOOP-66: per-expert stream-digest evidence caps. The digests
+// live at <streamsDir>/<expert>/<expert>.summary.md (BOOP-65);
 // the validator gets the head of each (tool calls + their results)
 // so its verdicts ground in the expert's actual tool results
 // instead of rubber-stamping well-written bodies. The 2026-09-09
@@ -148,10 +148,10 @@ async function mechanicalPass(
 }
 
 // loadExpertEvidence reads the dispatched experts' stream digests
-// (BOOP-315 artifacts) for the challenge prompt. Best-effort: any
+// (BOOP-65 artifacts) for the challenge prompt. Best-effort: any
 // read failure (streams disabled, missing file, corrupt bytes)
 // contributes nothing — the challenge runs on bodies alone, the
-// pre-BOOP-316 behaviour.
+// pre-BOOP-66 behaviour.
 async function loadExpertEvidence(
   experts: readonly string[],
   deps: Deps,
@@ -302,7 +302,7 @@ async function llmPass(
   }));
   const env = deps.env ?? {};
   if (!isDecisionEnabled("verdict", env)) return confirmed;
-  // BOOP-316: ground the challenge in the experts' own tool
+  // BOOP-66: ground the challenge in the experts' own tool
   // results when their stream digests are on disk.
   const experts = [...new Set(findings.map((f) => f.expert).filter(Boolean))];
   const evidence = await loadExpertEvidence(experts, deps);
@@ -452,12 +452,12 @@ export function applyVerdicts(
     const f = raw as Finding;
     const v = byId.get(f.id);
     if (!v || v.verdict === "confirmed") {
-      // BOOP-316: record the challenge pass's own rationale on
+      // BOOP-66: record the challenge pass's own rationale on
       // confirmed findings so findings.json shows WHY each one
       // survived. The fallback reason describes the validator
       // (unavailable), not the finding — never record it.
       //
-      // BOOP-348: the verdict is the part that survives that rule. A
+      // BOOP-97: the verdict is the part that survives that rule. A
       // fallback confirmation is real evidence — "unavailable" — and
       // without it the finding looks exactly like an earned
       // confirmation, which is the conflation this column exists to
@@ -473,7 +473,7 @@ export function applyVerdicts(
       continue;
     }
     if (v.verdict === "rejected") {
-      // BOOP-347: the mechanical pass and the LLM challenge pass both
+      // BOOP-96: the mechanical pass and the LLM challenge pass both
       // reject, and a retrospective needs to tell them apart — a path
       // outside the diff is a different defect from a weak finding.
       const mechanical = v.reason === "path not in diff";
@@ -498,7 +498,7 @@ export function applyVerdicts(
         ...f,
         severity: v.severity,
         body: `${stripRevisionAnnotation(f.body)}\n\n(severity revised by challenge pass: ${f.severity} → ${v.severity}${v.reason ? ` — ${v.reason}` : ""})`,
-        // Same BOOP-348 rule as the confirmed branch: a fallback revision
+        // Same BOOP-97 rule as the confirmed branch: a fallback revision
         // did not happen, so the verdict says unavailable.
         validatorVerdict: revisedUnavailable ? "unavailable" : "revised",
         ...(v.reason && !revisedUnavailable ? { validatorReason: v.reason } : {}),

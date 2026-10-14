@@ -13,7 +13,7 @@ import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtUSD, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-285a / D3: the reports page. Four dimension cards
+ * BOOP-42 / D3: the reports page. Four dimension cards
  * over the spec's report shapes (by-model | by-skill |
  * by-user | by-repo). One page + dimension switcher
  * instead of the [dimension] dynamic route.

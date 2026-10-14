@@ -1,13 +1,13 @@
 package webhook
 
-// BOOP-222e: the runner flushes one end-of-run artifact
+// BOOP-19: the runner flushes one end-of-run artifact
 // index bundle through the same presign→PUT→index path, so
 // the kind whitelist carries `index` alongside the five
-// artifact kinds BOOP-221 defined. A run index wearing the
+// artifact kinds BOOP-18 defined. A run index wearing the
 // `telemetry` label would be indistinguishable from real
-// telemetry in the dashboard's artifact list (BOOP-281d).
+// telemetry in the dashboard's artifact list (BOOP-38).
 //
-// BOOP-387: the persisted run log lands as kind `logs` —
+// BOOP-136: the persisted run log lands as kind `logs` —
 // the whitelist covers it on the presign / index / tenant
 // download paths alike (one map, one validateArtifactKind).
 //
@@ -21,7 +21,7 @@ func TestArtifactKind_IndexAccepted(t *testing.T) {
 		t.Fatalf("kind \"index\": %v", err)
 	}
 	if err := validateArtifactKind("logs"); err != nil {
-		t.Fatalf("kind \"logs\" (BOOP-387): %v", err)
+		t.Fatalf("kind \"logs\" (BOOP-136): %v", err)
 	}
 	for _, k := range []string{"prompt", "response", "diff", "tool_invocation", "telemetry"} {
 		if err := validateArtifactKind(k); err != nil {

@@ -1,12 +1,12 @@
 package store
 
-// BOOP-260: the ladder is a contract between the public
+// BOOP-26: the ladder is a contract between the public
 // pricing page (docs/pricing.md) and the enforcement code.
 // These tests pin the contract so the two can only drift
 // together, and guard the two failure modes that would be
 // expensive in production: a paid tier that silently ships
 // uncapped (DailyReviewLimit 0 reads as "no cap" in
-// BOOP-231) and a priority class the API server does not
+// BOOP-21) and a priority class the API server does not
 // recognise.
 
 import (
@@ -109,7 +109,7 @@ func TestPlanLadder_UnknownPlanFallsBackToSolo(t *testing.T) {
 }
 
 // TestPlanLadder_PaidTiersAreCapped: the enforcement path
-// treats DailyReviewLimit <= 0 as uncapped (BOOP-231), so
+// treats DailyReviewLimit <= 0 as uncapped (BOOP-21), so
 // the self-serve tiers must never ship a zero cap — that
 // would silently un-limit every new tenant on the plan.
 // Enterprise is the deliberate exception: its caps are

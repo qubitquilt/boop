@@ -5,7 +5,7 @@ import { customSkillsSchema, type CustomSkillsDoc } from "@/lib/config-schemas";
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-282c / D4: the skills screen. The ticket's "lenses /
+ * BOOP-39 / D4: the skills screen. The ticket's "lenses /
   * default_lens_set / custom_lenses" wording predates the
  * skills rename — the spec's names are default_skill_set +
  * custom_skills (D1). Catalog rows come from /api/skills
@@ -60,7 +60,7 @@ type Skill = {
 export default function SkillsSettingsPage(props: { params: Promise<{ slug: string }> }) {
   const params = use(props.params);
   const slug = decodeURIComponent(params.slug);
-  // BOOP-292 D8: the resolved skill list — tier-filtered +
+  // BOOP-49 D8: the resolved skill list — tier-filtered +
   // capped, with the ceiling surfaced in the header.
   const [resolved, setResolved] = useState<Skill[]>([]);
   const [eligible, setEligible] = useState(0);
@@ -107,7 +107,7 @@ export default function SkillsSettingsPage(props: { params: Promise<{ slug: stri
     }
   }
 
-  // BOOP-292 D8: toggling PATCHes default_skill_set with
+  // BOOP-49 D8: toggling PATCHes default_skill_set with
   // skill names. A null allow-list means "the classifier
   // decides"; the first toggle materializes the full
   // eligible set minus the toggled one.

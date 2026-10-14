@@ -1,9 +1,9 @@
-// The fixer agent loop (BOOP-411).
+// The fixer agent loop (BOOP-160).
 //
 // The fix stage's engine: select findings → prep caches → one
 // tool-using agent edits the tree and runs the repo's test suite →
 // failures fed back → iterate inside the budget slice → hand a
-// bounded working tree to BOOP-412. Every stop path returns the best
+// bounded working tree to BOOP-161. Every stop path returns the best
 // effort; the review already posted and must never pay for the
 // fixer's failure.
 //
@@ -42,7 +42,7 @@ import type { Ctx, Deps, State } from "../types.ts";
 /** The commit trailer that marks a commit as Boop's own auto-fix. */
 export const AUTOFIX_TRAILER = "Auto-fix: boop";
 
-/** The lens name the fixer's telemetry rides (BOOP-411). */
+/** The lens name the fixer's telemetry rides (BOOP-160). */
 export const AUTOFIX_LENS = "autofix";
 
 /** The fence tag the fixer's final reply must carry. */
@@ -76,7 +76,7 @@ export type AutofixReport = {
   verified: boolean;
   testCommand: string | null;
   bounds: ReturnType<typeof enforceDiffBounds> | null;
-  // BOOP-412: what the ship step did with the bounded tree. Absent
+  // BOOP-161: what the ship step did with the bounded tree. Absent
   // when the pass never ran; `skip` carries the reason on every
   // non-shipping exit (race / bounds / permission / unverified).
   commitSha?: string;
@@ -293,10 +293,10 @@ function capText(s: string, cap: number): string {
 }
 
 /**
- * The fix stage's engine (BOOP-411). Fail-forward by contract: any
+ * The fix stage's engine (BOOP-160). Fail-forward by contract: any
  * throw becomes an errlog + the best report so far, and the run's
  * exit state is untouched — `postDashboardStatus` stays `done`.
- * The report lands on `state.autofixReport` for BOOP-412 (commit +
+ * The report lands on `state.autofixReport` for BOOP-161 (commit +
  * push + fix summary) to consume.
  */
 export async function runAutoFixStage(ctx: Ctx, deps: Deps, state: State): Promise<void> {
@@ -354,7 +354,7 @@ export async function runAutoFixStage(ctx: Ctx, deps: Deps, state: State): Promi
       return;
     }
 
-    // Selection (BOOP-409). Empty selection is a correct silence:
+    // Selection (BOOP-158). Empty selection is a correct silence:
     // the review already spoke.
     const selection = selectFixableFindings(state.findings ?? []);
     for (const s of selection.skipped) {
@@ -367,7 +367,7 @@ export async function runAutoFixStage(ctx: Ctx, deps: Deps, state: State): Promi
       return;
     }
 
-    // Writable toolchain caches (BOOP-407) — the suite run is the
+    // Writable toolchain caches (BOOP-156) — the suite run is the
     // first heavy consumer; a cold cache here is a slow review.
     await prepareToolchainCaches({
       fs: deps.fs as unknown as CacheFs,
@@ -479,9 +479,9 @@ export async function runAutoFixStage(ctx: Ctx, deps: Deps, state: State): Promi
     }
     report.ran = true;
 
-    // Bounds (BOOP-409) over the resulting diff. The numstat is the
+    // Bounds (BOOP-158) over the resulting diff. The numstat is the
     // working tree vs HEAD — unstaged by construction, because the
-    // agent cannot stage (BOOP-410).
+    // agent cannot stage (BOOP-159).
     const numstatOut = await gitStdout(deps, repoDir, ["diff", "--numstat"], 60_000);
     report.bounds = enforceDiffBounds(
       numstatOut === null ? [] : parseNumstat(numstatOut),
@@ -498,7 +498,7 @@ export async function runAutoFixStage(ctx: Ctx, deps: Deps, state: State): Promi
       changedLines: report.bounds.changedLines,
     });
 
-    // Ship the bounded tree (BOOP-412): commit + push + fix summary
+    // Ship the bounded tree (BOOP-161): commit + push + fix summary
     // when verified and in bounds; skip comments (or silence) and a
     // clean tree on every other exit. Never throws — the ship is
     // fail-soft internally.

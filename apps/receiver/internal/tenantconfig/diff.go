@@ -1,6 +1,6 @@
 package tenantconfig
 
-// BOOP-273c: RFC 6902 JSON Patch diff. The PATCH handler
+// BOOP-30: RFC 6902 JSON Patch diff. The PATCH handler
 // records the patch applied into the audit log so a
 // compliance view can replay what the UI wrote without
 // re-running the validator.

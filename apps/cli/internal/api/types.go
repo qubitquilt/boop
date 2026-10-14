@@ -61,7 +61,7 @@ type InstallationsResponse struct {
 	FetchedAt     time.Time      `json:"fetched_at"`
 }
 
-// RunStatus is defined in types.gen.go (BOOP-289: the spec's
+// RunStatus is defined in types.gen.go (BOOP-46: the spec's
 // RunStatus enum is the single source of truth; the legacy
 // endpoints reuse it). The hand-written consts
 // (StatusPending etc.) retired with 289i — use the
@@ -84,10 +84,10 @@ type RunTelemetry struct {
 	RecordedAt       time.Time `json:"recorded_at"`
 }
 
-// LensTelemetry is defined in types.gen.go (BOOP-289: the
+// LensTelemetry is defined in types.gen.go (BOOP-46: the
 // spec's shape wins; the legacy hand-written variant
 // retired with 289i). The legacy run rows do not embed it.
-// RunStage is likewise generated-only since the BOOP-383
+// RunStage is likewise generated-only since the BOOP-132
 // wave added the stage rows to the spec.
 
 // Run is one review row. Mirrors store.Run.
@@ -198,12 +198,12 @@ type StatsResponse struct {
 // The rerun shapes are generated-only since the review round
 // spec'd the preview (RerunPreviewRun / RerunPreviewResponse in
 // types.gen.go) and the POST body/response reuse the
-// AdminRerun* components — the spec's shape wins, per BOOP-289.
+// AdminRerun* components — the spec's shape wins, per BOOP-46.
 
-// --- BOOP-354: the retrospective admin surface -------------------------
+// --- BOOP-103: the retrospective admin surface -------------------------
 //
 // The retro shapes are generated-only (internal/api/types.gen.go,
 // regenerated when the operations-visibility wave refreshed the
 // spec): AdminRetrospective, RetroObservation, RetroTheme, and the
 // three response wrappers. The hand-written mirrors retired with
-// that regeneration — the spec's shape wins, per BOOP-289.
+// that regeneration — the spec's shape wins, per BOOP-46.

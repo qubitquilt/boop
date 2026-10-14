@@ -1,6 +1,6 @@
 package store
 
-// BOOP-350 tests: the deterministic stratified sampler.
+// BOOP-99 tests: the deterministic stratified sampler.
 //
 // The acceptance list's hard requirement is #3: the same
 // (windowSeed, allowlist, since) returns the IDENTICAL candidate list. That
@@ -17,7 +17,7 @@ func seedSamplerRun(t *testing.T, s *Store, runID, owner, repo string, status st
 	t.Helper()
 	seedConfigTenant(t, s, "tenant-1")
 	now := time.Now().UTC()
-	// BOOP-372: the runs FK demands a prs row per seeded run.
+	// BOOP-121: the runs FK demands a prs row per seeded run.
 	if err := s.EnsurePR(context.Background(), "tenant-1", owner, repo, 1); err != nil {
 		t.Fatalf("ensure pr: %v", err)
 	}
@@ -368,7 +368,7 @@ func TestBOOP344_SignalStrataClassification(t *testing.T) {
 	}
 }
 
-// BOOP-347's signal: fixed = 0 AND still_open >= 1.
+// BOOP-96's signal: fixed = 0 AND still_open >= 1.
 func TestBOOP344_PriorStillOpenStratum(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

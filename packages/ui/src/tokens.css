@@ -137,7 +137,7 @@
   --boop-tabbar-height: 40px;
   --boop-gutter: 24px;
 
-  /* ───── Legacy aliases (BOOP-278 rev 3 migration) ───────── */
+  /* ───── Legacy aliases (BOOP-35 rev 3 migration) ───────── */
   /* The pre-redesign light theme named its tokens --boop-color-*.
    * Pages that have not ported to the dark vocabulary yet (the
    * tenant settings sub-pages, signup, the admin charts lib) still

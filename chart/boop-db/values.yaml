@@ -1,4 +1,4 @@
-# BOOP-290: the in-cluster Postgres for non-cloud deployments.
+# BOOP-47: the in-cluster Postgres for non-cloud deployments.
 # Cloud deployments point BOOP_DATABASE_URL at a managed
 # instance instead (the ExternalSecret's boop-db-url key is
 # the only thing that changes — the receiver Deployment is

@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-376: the join and the act, end to end. The findings POST
+// BOOP-125: the join and the act, end to end. The findings POST
 // maps posted comment ids to review-thread node ids (one GraphQL
 // query), and the prior_findings POST resolves the thread behind
 // every finding it just resolved. A GraphQL failure degrades to

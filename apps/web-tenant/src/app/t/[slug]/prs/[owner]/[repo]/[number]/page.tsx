@@ -5,9 +5,9 @@ import type { TenantPRDetailResponse } from "@boop/api-client/tenant";
 import { PRDetailTables } from "./_pr-tables";
 
 /**
- * BOOP-380: the PR detail view — the product's answer to "what
+ * BOOP-129: the PR detail view — the product's answer to "what
  * has Boop found on this PR?" without opening GitHub. One fetch
- * of the BOOP-373 aggregate endpoint answers the whole page: the
+ * of the BOOP-122 aggregate endpoint answers the whole page: the
  * header facts, every run on the PR, the findings lifecycle
  * (open and resolved), and the telemetry consolidated across
  * those runs.

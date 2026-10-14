@@ -5,7 +5,7 @@
 > Code Review, Qodo's PR-Agent, Agent-Field's pr-af) and the
 > commercial platforms (Greptile, CodeRabbit, Qodo). This document is
 > the expanded analysis behind the adoption backlog tracked on the BOO
-> Kaneo board (epic BOOP-436). It states mechanisms, not marketing.
+> Kaneo board (epic BOOP-296). It states mechanisms, not marketing.
 
 Status: **working analysis.** Written 2026-10-13, extended 2026-10-14
 (UTC) from the competitor repositories, docs, and public product
@@ -859,7 +859,7 @@ unattended branch writes from Qodo's infrastructure.
 | Auto-fix (flagged) | bounded diff, commit trailer, depth-of-one | CodeRabbit autofix (broader, ungated by depth) |
 | Output voice control | mechanical + LLM STE polisher loop | none |
 | Cost control | $0.10/review estimate, per-tenant caps, BYOK | OCR token guards; Greptile/CodeRabbit metered usage |
-| BYOK | per-tenant OpenRouter key (BOOP-417) | Greptile BYO-LLM (self-host); Qodo BYOK (Enterprise) |
+| BYOK | per-tenant OpenRouter key (BOOP-293) | Greptile BYO-LLM (self-host); Qodo BYOK (Enterprise) |
 
 BoopPr's structural advantage no competitor matches: a **per-tenant
 sandboxed job platform with BYOK**, so the economics of flat pricing
@@ -888,62 +888,62 @@ platform-token allowance** is the one structure none of them can copy
 cheaply, because it depends on BoopPr's unique combination of tenant
 BYOK *and* hosted sandboxed jobs. Qodo's pooled-credit model is the
 closest existing precedent for "no seats, metered by usage," and it
-validates the no-seat direction (BOOP-436's pricing workstream).
+validates the no-seat direction (BOOP-296's pricing workstream).
 
 ---
 
 ## 13. Employment backlog
 
-Grouped by leverage. Each item maps to a BOO ticket under epic BOOP-436.
+Grouped by leverage. Each item maps to a BOO ticket under epic BOOP-296.
 
 ### Tier 1 — quality and cost plumbing
 
 | Ticket | Idea | Source |
 |---|---|---|
-| BOOP-437 | Deterministic file selection + `--preview` + coverage footer | O1, O7 |
-| BOOP-438 | Snippet-anchored inline comments | O2 |
-| BOOP-439 | Repo-level learnings document | P1 |
-| BOOP-440 | Large-PR chunking + conservative merge | R1 |
-| BOOP-441 | Fail-closed re-review checkpoint + location-independent finding key | O3, O4 |
-| BOOP-456 | Evidence-pack ground truth for the validator | A1 |
-| BOOP-457 | Adversary verification stage | A2 |
+| BOOP-297 | Deterministic file selection + `--preview` + coverage footer | O1, O7 |
+| BOOP-298 | Snippet-anchored inline comments | O2 |
+| BOOP-299 | Repo-level learnings document | P1 |
+| BOOP-300 | Large-PR chunking + conservative merge | R1 |
+| BOOP-301 | Fail-closed re-review checkpoint + location-independent finding key | O3, O4 |
+| BOOP-316 | Evidence-pack ground truth for the validator | A1 |
+| BOOP-317 | Adversary verification stage | A2 |
 
 ### Tier 2 — quality levers and parity gaps
 
 | Ticket | Idea | Source |
 |---|---|---|
-| BOOP-442 | `range-diff` between synthetic squash commits | P2 |
-| BOOP-443 | Coalesce commits that arrive mid-run | P3 |
-| BOOP-444 | In-comment fix triggers (`Fix B1`, `Fix 👍`) | P4 |
-| BOOP-445 | Per-language rule layer + `boop rules check` | O5 |
-| BOOP-446 | Repo-context injection (`AGENTS.md`) + skills loader | R2 |
-| BOOP-447 | CI-artifact injection as untrusted data | R3 |
-| BOOP-448 | Reading-coverage pre-flight nudge | P5 |
-| BOOP-449 | Diff-size model routing | R5 |
-| BOOP-450 | Conservative review-filter framing | O6 |
-| BOOP-458 | Addressed-detection learning loop | G1, C2 |
-| BOOP-459 | Obligations pass (cross-location reliance verification) | A3 |
-| BOOP-460 | Verification scripts / "receipts" | C1 |
-| BOOP-461 | Fix instruction blocks in findings | C3, Q1 |
-| BOOP-462 | Collision-safe untrusted delimiter | A4 |
-| BOOP-463 | Codegraph co-change context | C4 |
+| BOOP-302 | `range-diff` between synthetic squash commits | P2 |
+| BOOP-303 | Coalesce commits that arrive mid-run | P3 |
+| BOOP-304 | In-comment fix triggers (`Fix B1`, `Fix 👍`) | P4 |
+| BOOP-305 | Per-language rule layer + `boop rules check` | O5 |
+| BOOP-306 | Repo-context injection (`AGENTS.md`) + skills loader | R2 |
+| BOOP-307 | CI-artifact injection as untrusted data | R3 |
+| BOOP-308 | Reading-coverage pre-flight nudge | P5 |
+| BOOP-309 | Diff-size model routing | R5 |
+| BOOP-310 | Conservative review-filter framing | O6 |
+| BOOP-318 | Addressed-detection learning loop | G1, C2 |
+| BOOP-319 | Obligations pass (cross-location reliance verification) | A3 |
+| BOOP-320 | Verification scripts / "receipts" | C1 |
+| BOOP-321 | Fix instruction blocks in findings | C3, Q1 |
+| BOOP-322 | Collision-safe untrusted delimiter | A4 |
+| BOOP-323 | Codegraph co-change context | C4 |
 
 ### Tier 3 — new surfaces (product decisions)
 
 | Ticket | Idea | Source |
 |---|---|---|
-| BOOP-451 | Multi-platform provider registry + capability methods | PR-Agent 6.5 |
-| BOOP-452 | Status check for merge gating | PullFrog 4.5 |
-| BOOP-453 | SARIF output for GitHub Code Scanning | OCR 5.7 |
-| BOOP-454 | Query, describe, scan, and issue surfaces | PR-Agent 6.1, OCR |
-| BOOP-455 | Ticket compliance (deterministic verdict) | R6 |
-| BOOP-464 | Rule Miner (rules from applied fixes, ownership, decay) | Q1, G1 |
-| BOOP-465 | Relevance provenance on findings | Q2 |
-| BOOP-466 | Risk-area registry | G2 |
-| BOOP-467 | Verified context handoff | Q4 |
-| BOOP-468 | Cross-repo contract re-derivation | Q6 |
-| BOOP-469 | Review-depth tiers (Base/Plus/Apex) | G3 |
-| BOOP-470 | HITL review gate / re-review with instructions | A6 |
+| BOOP-311 | Multi-platform provider registry + capability methods | PR-Agent 6.5 |
+| BOOP-312 | Status check for merge gating | PullFrog 4.5 |
+| BOOP-313 | SARIF output for GitHub Code Scanning | OCR 5.7 |
+| BOOP-314 | Query, describe, scan, and issue surfaces | PR-Agent 6.1, OCR |
+| BOOP-315 | Ticket compliance (deterministic verdict) | R6 |
+| BOOP-324 | Rule Miner (rules from applied fixes, ownership, decay) | Q1, G1 |
+| BOOP-325 | Relevance provenance on findings | Q2 |
+| BOOP-326 | Risk-area registry | G2 |
+| BOOP-327 | Verified context handoff | Q4 |
+| BOOP-328 | Cross-repo contract re-derivation | Q6 |
+| BOOP-329 | Review-depth tiers (Base/Plus/Apex) | G3 |
+| BOOP-330 | HITL review gate / re-review with instructions | A6 |
 
 ---
 
@@ -951,27 +951,27 @@ Grouped by leverage. Each item maps to a BOO ticket under epic BOOP-436.
 
 These cross the "settle with the maintainer before code" line in the
 root `AGENTS.md`. They are questions, not tickets. Decisions for the
-current wave were recorded 2026-10-14 on epic BOO-296 (decision-log
+current wave were recorded 2026-10-14 on epic BOOP-296 (decision-log
 comment); see that log for the resolved posture.
 
-1. **Merge gating (BOOP-452).** BoopPr today deliberately does not
+1. **Merge gating (BOOP-312).** BoopPr today deliberately does not
    approve or block a merge. A neutral "BoopPr reviewed / failed"
    status check is a smaller step than gating on approval. Which
    posture?
-2. **Multi-platform (BOOP-451).** The provider registry is the
+2. **Multi-platform (BOOP-311).** The provider registry is the
    structural key to GitLab/Bitbucket/Azure. Is multi-platform in
    scope, and on what horizon?
-3. **Output surfaces (BOOP-453/454/468).** SARIF → Code Scanning, a
+3. **Output surfaces (BOOP-313/BOOP-314/BOOP-328).** SARIF → Code Scanning, a
    `/ask`-style query surface, a full-file scan mode, issue triage, and
    cross-repo contracts each add a route or a surface. Which, if any,
    and in what order?
-4. **Memory governance (BOOP-464/465/466).** Rule mining, relevance
+4. **Memory governance (BOOP-324/BOOP-325/BOOP-326).** Rule mining, relevance
    provenance, and a risk-area registry make BoopPr learn from team
    behavior. What are the retention, consent, and per-tenant isolation
    rules?
-5. **Review depth and pricing (BOOP-469 + the pricing plan).** Whether
+5. **Review depth and pricing (BOOP-329 + the pricing plan).** Whether
    to expose depth tiers and how they map onto the flat/BYOK ladder.
-6. **Auto-fix interaction (BOOP-444/461/470).** In-comment fix
+6. **Auto-fix interaction (BOOP-304/BOOP-321/BOOP-330).** In-comment fix
    triggers, fix instruction blocks, and a human review gate widen who
    can cause a commit. Confirm the permission gate and the `auto_fix`
    default.

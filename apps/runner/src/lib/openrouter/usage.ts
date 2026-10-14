@@ -21,7 +21,7 @@ export type { AggregateUsage };
  * serverToolUseDetails) lives here. The runner merges the
  * per-round detail from `extractUsage(response)` on top.
  *
- * BOOP-306: replaces the final-round-only `extractUsage` source
+ * BOOP-56: replaces the final-round-only `extractUsage` source
  * for the token/cost totals so multi-turn tool loops report
  * every turn's spend, not just the last.
  */

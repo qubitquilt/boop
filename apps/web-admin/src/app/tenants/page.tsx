@@ -3,12 +3,12 @@ import { adminApi } from "../../lib/admin-api";
 import { TenantsTable } from "./tenants-table";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
-// BOOP-279c: the tenants list. Server component over
+// BOOP-36: the tenants list. Server component over
 // GET /api/admin/tenants (the middleware has already proven
 // the boop_admin_session cookie; the fetch forwards it to
 // the receiver). Rows link through to /tenants/[id] (the
-// BOOP-286 detail page); filters + bulk actions land with
-// BOOP-287.
+// BOOP-43 detail page); filters + bulk actions land with
+// BOOP-44.
 
 export const dynamic = "force-dynamic";
 

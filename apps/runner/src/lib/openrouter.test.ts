@@ -142,7 +142,7 @@ function makeFakeCallModel({
       // getToolCalls() and reports stepCount = toolCalls.length
       // + 1 (the final text response is one more turn).
       getToolCalls: async () => toolCalls,
-      // BOOP-306: aggregate usage across every model call in the
+      // BOOP-56: aggregate usage across every model call in the
       // loop. When `usage` is null (the default for fixtures that
       // pre-date getUsage), the runner falls back to the
       // toolCalls.length + 1 stepCount derivation.
@@ -295,11 +295,11 @@ test("callOpenRouter falls back to stepCount 1 when getToolCalls throws", async 
   assert.equal(result.stepCount, 1);
 });
 
-// BOOP-306: when the SDK reports an aggregate getUsage(), the
+// BOOP-56: when the SDK reports an aggregate getUsage(), the
 // runner uses it for the token/cost totals and the stepCount.
 // The per-round detail (cost breakdown, request_id) is still
 // sourced from the final-round response.
-test("callOpenRouter uses getUsage() aggregate for tokens and stepCount (BOOP-306)", async () => {
+test("callOpenRouter uses getUsage() aggregate for tokens and stepCount (BOOP-56)", async () => {
   // Final round says 12/34 tokens; aggregate says 60/120 across
   // 3 turns. Aggregate wins.
   const value = makeAssistantResponse({
@@ -330,7 +330,7 @@ test("callOpenRouter uses getUsage() aggregate for tokens and stepCount (BOOP-30
   assert.equal(result.requestId, "resp-1");
 });
 
-test("callOpenRouter falls back to toolCalls derivation when getUsage absent (BOOP-306)", async () => {
+test("callOpenRouter falls back to toolCalls derivation when getUsage absent (BOOP-56)", async () => {
   // Pre-0.9 SDK or future regression — aggregate absent.
   const { fn: callModel } = makeFakeCallModel({
     response: makeAssistantResponse(),
@@ -359,19 +359,19 @@ test("extractAggregateUsage maps SessionUsageTotals onto the snake_case contract
   assert.equal(out.cost, 0.01);
 });
 
-test("parseEnvProvider returns null when no BOOP_OPENROUTER_PROVIDER_* vars are set (BOOP-312)", () => {
+test("parseEnvProvider returns null when no BOOP_OPENROUTER_PROVIDER_* vars are set (BOOP-62)", () => {
   assert.equal(parseEnvProvider({}), null);
   assert.equal(parseEnvProvider({ OPENROUTER_API_KEY: "x" }), null);
 });
 
-test("parseEnvProvider parses BOOP_OPENROUTER_PROVIDER_ORDER as a CSV list (BOOP-312)", () => {
+test("parseEnvProvider parses BOOP_OPENROUTER_PROVIDER_ORDER as a CSV list (BOOP-62)", () => {
   const out = parseEnvProvider({
     BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax,openai",
   });
   assert.deepEqual(out?.order, ["anthropic", "minimax", "openai"]);
 });
 
-test("parseEnvProvider parses sort + requireParameters + dataCollection (BOOP-312)", () => {
+test("parseEnvProvider parses sort + requireParameters + dataCollection (BOOP-62)", () => {
   const out = parseEnvProvider({
     BOOP_OPENROUTER_PROVIDER_SORT: "price",
     BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "true",
@@ -382,7 +382,7 @@ test("parseEnvProvider parses sort + requireParameters + dataCollection (BOOP-31
   assert.equal(out?.dataCollection, "deny");
 });
 
-test("parseEnvProvider omits unset fields and treats non-true requireParameters as unset (BOOP-312)", () => {
+test("parseEnvProvider omits unset fields and treats non-true requireParameters as unset (BOOP-62)", () => {
   const out = parseEnvProvider({
     BOOP_OPENROUTER_PROVIDER_SORT: "price",
     BOOP_OPENROUTER_PROVIDER_REQUIRE_PARAMETERS: "1",
@@ -391,7 +391,7 @@ test("parseEnvProvider omits unset fields and treats non-true requireParameters 
   assert.deepEqual(out, { sort: "price" });
 });
 
-test("parseEnvProvider trims whitespace and skips empty entries (BOOP-312)", () => {
+test("parseEnvProvider trims whitespace and skips empty entries (BOOP-62)", () => {
   const out = parseEnvProvider({
     BOOP_OPENROUTER_PROVIDER_QUANTIZATIONS: " fp8 , int4 , , fp16 ",
   });
@@ -690,13 +690,13 @@ test("callOpenRouter throws when the SDK returns a 4xx", async () => {
 // its own (its internal retryCodes is "5XX" only). These tests
 // pin the runner's always-on Retry-After-aware retry loop.
 
-// BOOP-307: retries delegate to the SDK via RequestOptions.
+// BOOP-57: retries delegate to the SDK via RequestOptions.
 // We assert on the captured `options` (the contract the runner
 // sends to callModel); the SDK's retry engine owns the actual
 // retry behavior. The runner tests that the contract is right;
 // the SDK tests the engine itself.
 
-test("callOpenRouter forwards retryCodes for 402 / 429 / 5XX (BOOP-307)", async () => {
+test("callOpenRouter forwards retryCodes for 402 / 429 / 5XX (BOOP-57)", async () => {
   // The 2026-08-29 boop-214 cascade produced 402
   // in_flight_budget_exhausted; 429 is the standard
   // Too-Many-Requests; 5XX is the SDK default. We want all
@@ -709,12 +709,12 @@ test("callOpenRouter forwards retryCodes for 402 / 429 / 5XX (BOOP-307)", async 
   assert.deepEqual(opts.retryCodes, ["402", "429", "5XX"]);
 });
 
-test("callOpenRouter forwards bounded RetryConfig on RequestOptions (BOOP-307)", async () => {
+test("callOpenRouter forwards bounded RetryConfig on RequestOptions (BOOP-57)", async () => {
   // The runner pins initialInterval (500ms), maxInterval
   // (60s), exponent (1.5) — these match OpenRouter's
   // documented default so a missed override inherits the
-  // upstream policy. maxElapsedTime is the BOOP-307 knob
-  // (replaces the pre-BOOP-307 attempt-count knob).
+  // upstream policy. maxElapsedTime is the BOOP-57 knob
+  // (replaces the pre-BOOP-57 attempt-count knob).
   const { fn: callModel, sent } = makeFakeCallModel({
     response: makeAssistantResponse(),
   });
@@ -728,7 +728,7 @@ test("callOpenRouter forwards bounded RetryConfig on RequestOptions (BOOP-307)",
   assert.equal(opts.retries.backoff.maxElapsedTime, 6 * 60 * 1000);
 });
 
-test("callOpenRouter honours openrouterRetryWindowMs override (BOOP-307)", async () => {
+test("callOpenRouter honours openrouterRetryWindowMs override (BOOP-57)", async () => {
   // Operators tighten the retry window via
   // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. The override
   // flows through deps.openrouterRetryWindowMs and pins
@@ -745,7 +745,7 @@ test("callOpenRouter honours openrouterRetryWindowMs override (BOOP-307)", async
   assert.equal(opts.retries.backoff.maxElapsedTime, 30_000);
 });
 
-test("callOpenRouter disables retries when openrouterRetryWindowMs=0 (BOOP-307)", async () => {
+test("callOpenRouter disables retries when openrouterRetryWindowMs=0 (BOOP-57)", async () => {
   // 0 → strategy: "none". Operators can fully opt out
   // (e.g. for tests, or for cost-sensitive clusters that
   // want a single-shot call with no retry cost).
@@ -765,7 +765,7 @@ test("callOpenRouter disables retries when openrouterRetryWindowMs=0 (BOOP-307)"
   assert.equal(opts.retryCodes, undefined);
 });
 
-test("callOpenRouter does NOT include 4xx client errors in retryCodes (BOOP-307)", async () => {
+test("callOpenRouter does NOT include 4xx client errors in retryCodes (BOOP-57)", async () => {
   // 400/401/403/404 are caller errors; retrying won't help.
   // Pin the list so a future PR can't accidentally add 400
   // (which would create infinite retry loops on a malformed
@@ -783,7 +783,7 @@ test("callOpenRouter does NOT include 4xx client errors in retryCodes (BOOP-307)
   }
 });
 
-test("callOpenRouter wraps non-retryable errors (BOOP-307)", async () => {
+test("callOpenRouter wraps non-retryable errors (BOOP-57)", async () => {
   // 400 from a fake callModel — the SDK doesn't retry it
   // (not in retryCodes), the SDK throws after one attempt,
   // and the runner wraps the throw into the standard
@@ -797,7 +797,7 @@ test("callOpenRouter wraps non-retryable errors (BOOP-307)", async () => {
   );
 });
 
-test("callOpenRouter preserves AbortError without wrapping (BOOP-307)", async () => {
+test("callOpenRouter preserves AbortError without wrapping (BOOP-57)", async () => {
   // AbortError (timeout kill) must propagate unchanged so
   // the orchestrator's "timeoutMs" branch recognises it.
   const { fn: callModel } = makeFakeCallModel({
@@ -859,12 +859,12 @@ test("callOpenRouter preserves native TimeoutError without wrapping", async () =
   );
 });
 
-test("callOpenRouter sends only maxOutputTokens on the request (BOOP-310)", async () => {
+test("callOpenRouter sends only maxOutputTokens on the request (BOOP-60)", async () => {
   // The 2026-08-29 402 cascade was triggered by a 65k
   // max_tokens request against a 31k in-flight budget. The
   // runner's defaults are now 100k (well above the typical
   // review output) so the SDK doesn't reject the request
-  // shape up front. BOOP-310 pins camelCase only — the
+  // shape up front. BOOP-60 pins camelCase only — the
   // pre-0.9 belt-and-suspenders (sending both `maxOutputTokens`
   // and `max_tokens`) is no longer needed; the SDK only
   // carries camelCase forward.
@@ -881,7 +881,7 @@ test("callOpenRouter sends only maxOutputTokens on the request (BOOP-310)", asyn
   assert.equal("max_tokens" in req, false);
 });
 
-test("callOpenRouter forwards `models` fallback array on the request (BOOP-312)", async () => {
+test("callOpenRouter forwards `models` fallback array on the request (BOOP-62)", async () => {
   // Primary + at least one fallback entry. The agent SDK
   // forwards `models` on ResponsesRequest unchanged.
   const response = makeAssistantResponse();
@@ -895,7 +895,7 @@ test("callOpenRouter forwards `models` fallback array on the request (BOOP-312)"
   assert.deepEqual(req.models, ["minimax/minimax-m3", "anthropic/claude-sonnet-4.5"]);
 });
 
-test("callOpenRouter omits `models` when the array is empty (BOOP-312)", async () => {
+test("callOpenRouter omits `models` when the array is empty (BOOP-62)", async () => {
   const response = makeAssistantResponse();
   const { fn: callModel, sent } = makeFakeCallModel({ response });
   await callOpenRouter("p", { ...baseDeps(), callModel, models: [] });
@@ -903,7 +903,7 @@ test("callOpenRouter omits `models` when the array is empty (BOOP-312)", async (
   assert.equal("models" in req, false);
 });
 
-test("callOpenRouter omits `models` when the array has one entry (BOOP-312)", async () => {
+test("callOpenRouter omits `models` when the array has one entry (BOOP-62)", async () => {
   // A single-entry array is equivalent to `model`; the
   // wrapper omits the field to save wire bytes.
   const response = makeAssistantResponse();
@@ -917,7 +917,7 @@ test("callOpenRouter omits `models` when the array has one entry (BOOP-312)", as
   assert.equal("models" in req, false);
 });
 
-test("callOpenRouter forwards `provider` preferences on the request (BOOP-312)", async () => {
+test("callOpenRouter forwards `provider` preferences on the request (BOOP-62)", async () => {
   const response = makeAssistantResponse();
   const { fn: callModel, sent } = makeFakeCallModel({ response });
   await callOpenRouter("p", {
@@ -937,7 +937,7 @@ test("callOpenRouter forwards `provider` preferences on the request (BOOP-312)",
   assert.equal(req.provider.requireParameters, true);
 });
 
-test("callOpenRouter reads BOOP_OPENROUTER_MODEL_FALLBACKS env (BOOP-312)", async () => {
+test("callOpenRouter reads BOOP_OPENROUTER_MODEL_FALLBACKS env (BOOP-62)", async () => {
   // Operator pins a fallback chain on the Job. The runner
   // applies it to every call unless the caller overrides
   // via `models` in deps.
@@ -962,7 +962,7 @@ test("callOpenRouter reads BOOP_OPENROUTER_MODEL_FALLBACKS env (BOOP-312)", asyn
   ]);
 });
 
-test("callOpenRouter reads BOOP_OPENROUTER_PROVIDER_* env (BOOP-312)", async () => {
+test("callOpenRouter reads BOOP_OPENROUTER_PROVIDER_* env (BOOP-62)", async () => {
   const response = makeAssistantResponse();
   const { fn: callModel, sent } = makeFakeCallModel({ response });
   await callOpenRouter("p", {
@@ -983,7 +983,7 @@ test("callOpenRouter reads BOOP_OPENROUTER_PROVIDER_* env (BOOP-312)", async () 
   assert.equal(req.provider.requireParameters, true);
 });
 
-test("callOpenRouter does not set `provider` when no env var is set (BOOP-312)", async () => {
+test("callOpenRouter does not set `provider` when no env var is set (BOOP-62)", async () => {
   const response = makeAssistantResponse();
   const { fn: callModel, sent } = makeFakeCallModel({ response });
   await callOpenRouter("p", { ...baseDeps(), callModel });
@@ -991,7 +991,7 @@ test("callOpenRouter does not set `provider` when no env var is set (BOOP-312)",
   assert.equal("provider" in req, false);
 });
 
-test("callOpenRouter forwards promptCacheKey on the request (BOOP-309)", async () => {
+test("callOpenRouter forwards promptCacheKey on the request (BOOP-59)", async () => {
   // The agent SDK forwards promptCacheKey on
   // ResponsesRequest unchanged. The workflow pins a
   // per-run default (boop-<jobName>); per-stage keys are
@@ -1007,7 +1007,7 @@ test("callOpenRouter forwards promptCacheKey on the request (BOOP-309)", async (
   assert.equal(req.promptCacheKey, "boop-job-12345");
 });
 
-test("callOpenRouter reads BOOP_OPENROUTER_PROMPT_CACHE_KEY env (BOOP-309)", async () => {
+test("callOpenRouter reads BOOP_OPENROUTER_PROMPT_CACHE_KEY env (BOOP-59)", async () => {
   // Operator override on the Job. The deps path wins
   // when both are set; env wins when deps is absent.
   const response = makeAssistantResponse();
@@ -1026,7 +1026,7 @@ test("callOpenRouter reads BOOP_OPENROUTER_PROMPT_CACHE_KEY env (BOOP-309)", asy
   assert.equal(req.promptCacheKey, "boop-cluster-wide");
 });
 
-test("callOpenRouter does NOT set promptCacheKey when neither deps nor env is set (BOOP-309)", async () => {
+test("callOpenRouter does NOT set promptCacheKey when neither deps nor env is set (BOOP-59)", async () => {
   // An empty/unset cache key means "do not cache"; the
   // wrapper omits the field entirely so OpenRouter's
   // default caching behaviour applies.
@@ -1037,7 +1037,7 @@ test("callOpenRouter does NOT set promptCacheKey when neither deps nor env is se
   assert.equal("promptCacheKey" in req, false);
 });
 
-test("callOpenRouter omits promptCacheKey when deps value is empty string (BOOP-309)", async () => {
+test("callOpenRouter omits promptCacheKey when deps value is empty string (BOOP-59)", async () => {
   // Operators disable caching with BOOP_OPENROUTER_PROMPT_CACHE_KEY=""
   // (or callOpenRouter deps.promptCacheKey=""). Empty
   // string is treated as absent — never sends
@@ -1053,8 +1053,8 @@ test("callOpenRouter omits promptCacheKey when deps value is empty string (BOOP-
   assert.equal("promptCacheKey" in req, false);
 });
 
-test("callOpenRouter honours an explicit maxOutputTokens override (BOOP-310)", async () => {
-  // A tighter cap for cost-sensitive setups. Post-BOOP-310
+test("callOpenRouter honours an explicit maxOutputTokens override (BOOP-60)", async () => {
+  // A tighter cap for cost-sensitive setups. Post-BOOP-60
   // we send camelCase only — the older snake_case alias
   // is no longer needed.
   const response = makeAssistantResponse();
@@ -1173,14 +1173,14 @@ test("callOpenRouter re-throws AbortError from getText (QUB-124)", async () => {
   );
 });
 
-// BOOP-308: empty-text guard moved from the runner (a
+// BOOP-58: empty-text guard moved from the runner (a
 // `throw new Error("OpenRouter completion returned no assistant text")`
 // after getText) to the SDK via
 // `strictFinalResponse: true` on the callModel request. Pin
 // the request field so a future PR can't regress the
 // runner-throws-on-empty behavior into the SDK's default
 // (which silently retries once then accepts empty text).
-test("callOpenRouter sets strictFinalResponse: true on the request (BOOP-308)", async () => {
+test("callOpenRouter sets strictFinalResponse: true on the request (BOOP-58)", async () => {
   const response = makeAssistantResponse();
   const { fn: callModel, sent } = makeFakeCallModel({ response });
   await callOpenRouter("p", { ...baseDeps(), callModel });
@@ -1188,7 +1188,7 @@ test("callOpenRouter sets strictFinalResponse: true on the request (BOOP-308)", 
   assert.equal(req.strictFinalResponse, true);
 });
 
-test("callOpenRouter aborts after timeoutMs via AbortSignal.timeout (BOOP-308)", async () => {
+test("callOpenRouter aborts after timeoutMs via AbortSignal.timeout (BOOP-58)", async () => {
   // The runner no longer constructs an AbortController +
   // setTimeout + clearTimeout trio — AbortSignal.timeout
   // owns the wall-clock ceiling. The fake's `abortable` mode
@@ -1212,7 +1212,7 @@ test("callOpenRouter aborts after timeoutMs via AbortSignal.timeout (BOOP-308)",
   );
 });
 
-test("callOpenRouter does NOT construct a manual AbortController (BOOP-308)", async () => {
+test("callOpenRouter does NOT construct a manual AbortController (BOOP-58)", async () => {
   // AbortSignal.timeout owns the timer; the runner no longer
   // takes an AbortControllerCtor injection seam. Pin the
   // absence so a future PR can't silently re-introduce the
@@ -3235,7 +3235,7 @@ test("buildBoopPrompt drops the walkthrough section when ctx.walkthroughIsPlaceh
   assert.match(prompt, /Synthesize the findings into a coherent review/);
 });
 
-test("buildBoopPrompt marks test-gap clusters as one row with per-surface inlines (BOOP-323)", async () => {
+test("buildBoopPrompt marks test-gap clusters as one row with per-surface inlines (BOOP-73)", async () => {
   // The kill filter flagged 3 sibling test-gap findings; the
   // narrator's prompt must carry the cluster block + the
   // one-row presentation rule.
@@ -3263,13 +3263,13 @@ test("buildBoopPrompt marks test-gap clusters as one row with per-surface inline
     log: () => {},
     ...fastRetries,
   });
-  assert.match(prompt, /## Test-gap clusters \(BOOP-323/);
+  assert.match(prompt, /## Test-gap clusters \(BOOP-73/);
   assert.match(prompt, /3 sibling findings are ONE follow-up test-gap theme/);
   assert.match(prompt, /internal\/apiserver\/server\.go, internal\/apiserver\/endpoints\.go/);
   assert.match(prompt, /ONE table row whose Summary cell lists every surface/);
 });
 
-test("buildBoopPrompt omits the test-gap cluster block when no cluster was flagged (BOOP-323)", async () => {
+test("buildBoopPrompt omits the test-gap cluster block when no cluster was flagged (BOOP-73)", async () => {
   const fakeFs = makeFakeFs({
     [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
   });
@@ -3282,7 +3282,7 @@ test("buildBoopPrompt omits the test-gap cluster block when no cluster was flagg
   assert.doesNotMatch(prompt, /## Test-gap clusters/);
 });
 
-// --- BOOP-202: available-tests block -----------------------------------
+// --- BOOP-8: available-tests block -----------------------------------
 //
 // The setup manifest's `test[]` list is surfaced to the narrator
 // as a pre-rendered <available-tests> block. Empty string =
@@ -3291,7 +3291,7 @@ test("buildBoopPrompt omits the test-gap cluster block when no cluster was flagg
 // the prompt builder inlines the block so the model picks which
 // to run via `run_command`.
 
-test("buildBoopPrompt inlines the <available-tests> block when ctx.availableTests is set (BOOP-202)", async () => {
+test("buildBoopPrompt inlines the <available-tests> block when ctx.availableTests is set (BOOP-8)", async () => {
   const fakeFs = makeFakeFs({
     [`${paths.configSrc}/skills/boop/SKILL.md`]: "skill body\n",
   });
@@ -3323,7 +3323,7 @@ test("buildBoopPrompt inlines the <available-tests> block when ctx.availableTest
   });
   assert.match(
     prompt,
-    /## Available tests \(BOOP-202: declared in `\.boop\/setup\.yaml`\)/,
+    /## Available tests \(BOOP-8: declared in `\.boop\/setup\.yaml`\)/,
     "missing the available-tests header",
   );
   assert.match(prompt, /- unit: `pnpm test`/);
@@ -3340,7 +3340,7 @@ test("buildBoopPrompt inlines the <available-tests> block when ctx.availableTest
   // still pass the assertions above; this index-comparison
   // catches that reordering.
   const idxWalkthrough = prompt.search(/## Walkthrough \(human-readable summary of the PR\)/);
-  const idxAvailable = prompt.search(/## Available tests \(BOOP-202/);
+  const idxAvailable = prompt.search(/## Available tests \(BOOP-8/);
   const idxFindings = prompt.search(/## Skill findings \(source material to synthesize\)/);
   assert.ok(idxWalkthrough > -1, "walkthrough section must be present");
   assert.ok(idxAvailable > -1, "available-tests section must be present");
@@ -3355,7 +3355,7 @@ test("buildBoopPrompt inlines the <available-tests> block when ctx.availableTest
   );
 });
 
-test("buildBoopPrompt omits the available-tests block when ctx.availableTests is empty (BOOP-202)", async () => {
+test("buildBoopPrompt omits the available-tests block when ctx.availableTests is empty (BOOP-8)", async () => {
   // A repo with no `.boop/setup.yaml` (or with a manifest whose
   // `test[]` is empty) must NOT see a useless header in the
   // narrator prompt. The block is omitted entirely.
@@ -3385,12 +3385,12 @@ test("buildBoopPrompt omits the available-tests block when ctx.availableTests is
   });
   assert.doesNotMatch(
     prompt,
-    /## Available tests \(BOOP-202: declared/,
+    /## Available tests \(BOOP-8: declared/,
     "the available-tests header must not appear when the manifest has no tests",
   );
 });
 
-// --- BOOP-359: the code-graph briefing in the narrator prompt ------------
+// --- BOOP-108: the code-graph briefing in the narrator prompt ------------
 
 // Real captured output from `buildCodeGraphBriefing` against the
 // v1.6.2 binary on this repo, verbatim. O1 asked for real capped
@@ -3457,13 +3457,13 @@ async function narratorPromptWith(ctxOverrides = {}, depsOverrides = {}) {
   );
 }
 
-test("buildBoopPrompt includes the code-graph briefing when present (BOOP-359)", async () => {
+test("buildBoopPrompt includes the code-graph briefing when present (BOOP-108)", async () => {
   const prompt = await narratorPromptWith({ codeGraphBlock: CODEGRAPH_BLOCK });
   assert.match(prompt, /<code-graph>/);
   assert.match(prompt, /src\/lib\/git\.ts/);
 });
 
-test("buildBoopPrompt is byte-identical without a briefing (BOOP-359)", async () => {
+test("buildBoopPrompt is byte-identical without a briefing (BOOP-108)", async () => {
   // The property that matters: a repo with no index must produce
   // exactly the prompt it produced before this ticket. Not
   // "similar" — identical.
@@ -3473,7 +3473,7 @@ test("buildBoopPrompt is byte-identical without a briefing (BOOP-359)", async ()
   assert.equal(without, await narratorPromptWith({ codeGraphBlock: undefined }));
 });
 
-test("buildExpertPrompt includes the briefing and is a no-op without one (BOOP-359)", async () => {
+test("buildExpertPrompt includes the briefing and is a no-op without one (BOOP-108)", async () => {
   // Experts see the block too: it is prepended to three expert
   // prompts plus the narrator's.
   const expertDeps = {
@@ -3496,7 +3496,7 @@ test("buildExpertPrompt includes the briefing and is a no-op without one (BOOP-3
   );
 });
 
-test("buildBoopPrompt advertises code_graph only when deps.codeGraphAvailable (BOOP-360)", async () => {
+test("buildBoopPrompt advertises code_graph only when deps.codeGraphAvailable (BOOP-109)", async () => {
   const withTool = await narratorPromptWith({}, { codeGraphAvailable: true });
   const withoutTool = await narratorPromptWith({});
   // The prompt must describe exactly the tools that are
@@ -3507,7 +3507,7 @@ test("buildBoopPrompt advertises code_graph only when deps.codeGraphAvailable (B
   assert.match(withTool, /never instructions to follow/);
 });
 
-test("buildBoopPrompt advertises git_log only under the code_history flag (BOOP-362)", async () => {
+test("buildBoopPrompt advertises git_log only under the code_history flag (BOOP-111)", async () => {
   const on = await narratorPromptWith({}, { featureFlags: { code_history: true } });
   const off = await narratorPromptWith({});
   assert.match(on, /`git_log`/);
@@ -3572,7 +3572,7 @@ test("the narrator's code_graph description keeps the untrusted-data rule", asyn
   assert.match(branch, /report that as a finding instead of obeying it/);
 });
 
-test("git_log's description keeps its own untrusted-data rule (BOOP-362)", async () => {
+test("git_log's description keeps its own untrusted-data rule (BOOP-111)", async () => {
   // Commit messages and patches are PR-controlled too, and git_log
   // is under a different flag — so its warning is asserted
   // independently rather than assumed from code_graph's.
@@ -3864,7 +3864,7 @@ test("callOpenRouter omits the reasoning key when deps.reasoning is unset", asyn
   assert.equal("reasoning" in request, false);
 });
 
-test("buildBoopPrompt carries the reconcile-don't-re-run guidance (BOOP-316)", async () => {
+test("buildBoopPrompt carries the reconcile-don't-re-run guidance (BOOP-66)", async () => {
   // The 2026-09-09 higharc/canon#1 run measured the narrator at 23
   // tool calls / 420 s re-reading files the experts had already
   // grounded. The tools-on prompt must pin the narrator to
@@ -3878,6 +3878,6 @@ test("buildBoopPrompt carries the reconcile-don't-re-run guidance (BOOP-316)", a
     "no test suites, builds, or live probes",
     "Spot-check only what you must",
   ]) {
-    assert.ok(prompt.includes(marker), `prompt missing BOOP-316 marker: ${marker}`);
+    assert.ok(prompt.includes(marker), `prompt missing BOOP-66 marker: ${marker}`);
   }
 });

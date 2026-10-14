@@ -1,6 +1,6 @@
 "use client";
 
-// BOOP-354: the retrospective console page.
+// BOOP-103: the retrospective console page.
 //
 // The refusal is the feature. With a 60/15/10/10/5 sampling quota, an
 // unweighted average across all retrospectives is meaningless: `run_failed`
@@ -363,7 +363,7 @@ function chipStyle(active: boolean): React.CSSProperties {
 }
 
 export function RetrospectivesPage() {
-  // BOOP-354: AdminApiProvider must be mounted by the page component.
+  // BOOP-103: AdminApiProvider must be mounted by the page component.
   // RetroInner calls useAdminApi(), which throws by design when it is not
   // inside the provider — the same wiring settings/feature-flags uses. Next
   // prerenders /retrospectives at build time, so a missing provider fails

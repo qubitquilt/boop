@@ -10,18 +10,18 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "pods/log"]
     verbs: ["get", "list"]
-  # BOOP-214: per-tenant repo Lease objects. Each tenant-repo
+  # BOOP-14: per-tenant repo Lease objects. Each tenant-repo
   # gets a Lease (boop-<tenant>-<owner>-<name>-lock) the
   # runner acquires before reading the working tree; the
   # Lease serializes concurrent reviews of the same repo
-  # until BOOP-300's CoW-clone strategy replaces this. The
+  # until BOOP-50's CoW-clone strategy replaces this. The
   # verbs cover the receiver's full lifecycle: create at
   # onboarding, get/list to verify state, update/patch on
   # runner acquire/release, delete at offboarding.
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["create", "delete", "get", "list", "watch", "update", "patch"]
-  # BOOP-214: persistent volume claims per tenant-repo.
+  # BOOP-14: persistent volume claims per tenant-repo.
   # The receiver creates the PVC at onboarding (RWX so
   # multiple runner pods can attach — required even with
   # Lease serialization because the LFS cache lives
@@ -42,7 +42,7 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "watch"]
-  # BOOP-240: Traefik IngressRoute CRs. The router controller
+  # BOOP-22: Traefik IngressRoute CRs. The router controller
   # inside the receiver emits one IngressRoute per tenant
   # (boop-webhook-<slug>) so the Traefik Ingress forwards the
   # /webhook/<slug> prefix to the receiver Service. The
@@ -57,7 +57,7 @@ rules:
   - apiGroups: ["traefik.io"]
     resources: ["ingressroutes"]
     verbs: ["create", "delete", "get", "list", "watch"]
-  # BOOP-417: the per-Job Secret carrying a tenant's own BYOK
+  # BOOP-293: the per-Job Secret carrying a tenant's own BYOK
   # OpenRouter key. The receiver decrypts the key from
   # tenant_secrets at submit time and writes it into
   # <job-name>-byok, which the review Job mounts as a 0400

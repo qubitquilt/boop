@@ -1,4 +1,4 @@
-// Package storetest wires tests to Postgres (BOOP-290k).
+// Package storetest wires tests to Postgres (BOOP-47).
 //
 // Every test gets a uniquely-named schema
 // (`test_<random>_<name>`) inside the database

@@ -16,8 +16,8 @@ import {
 } from "@/lib/presign-download";
 
 /**
- * BOOP-281d / D4, reshaped by BOOP-382, download mechanics by
- * BOOP-415: every download mints its presign at click time and hands
+ * BOOP-38 / D4, reshaped by BOOP-131, download mechanics by
+ * BOOP-164: every download mints its presign at click time and hands
  * the bytes to the browser as a Blob — the presigned URL (5-minute
  * TTL) never reaches the address bar, and nothing expires between
  * mint and click. "Download selected / all" runs the same helper per
@@ -72,7 +72,7 @@ export function ArtifactsTab({
     setBusy(label);
     setError(null);
     try {
-      // BOOP-415: sequential awaited blob downloads — one presign
+      // BOOP-164: sequential awaited blob downloads — one presign
       // per artifact, minted at the moment of its own download.
       const outcomes = await downloadMany(
         ids.map((id) => ({
@@ -175,7 +175,7 @@ export function ArtifactsTab({
                   />
                 ) : null,
             },
-            // Kind is a filter dimension, not a column (BOOP-379):
+            // Kind is a filter dimension, not a column (BOOP-128):
             // with `response` appearing once per LLM call stage the
             // column repeated the same value dozens of times.
             { key: "kind", header: "Kind", asFilter: true },

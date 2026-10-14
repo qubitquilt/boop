@@ -120,14 +120,14 @@ export const REVIEW_SKILLS_DIR = "review" as const;
 // context.
 export const STE_POLISHER_FILE = "agents/ste-polisher.md" as const;
 
-// BOOP-346: the retrospective rubric. Loaded the same way — read from the
-// runner-config ConfigMap mount (BOOP-355 wires the mount) — and used as the
+// BOOP-95: the retrospective rubric. Loaded the same way — read from the
+// runner-config ConfigMap mount (BOOP-104 wires the mount) — and used as the
 // system prompt for all three retro passes. Not a review skill and not
 // dispatchable, exactly like the polisher: it must not reach
 // skill_index.gen.ts or the 28-skill catalog.
 export const RETRO_RUBRIC_FILE = "agents/retro.md" as const;
 
-// BOOP-411: the auto-fixer agent. Same loading shape as the polisher
+// BOOP-160: the auto-fixer agent. Same loading shape as the polisher
 // and the rubric — a ConfigMap key the jobbuilder's hand-written
 // prefix mounts, read at runtime from configSrc.
 export const AUTO_FIXER_FILE = "agents/auto-fixer.md" as const;
@@ -138,28 +138,28 @@ export const AUTO_FIXER_FILE = "agents/auto-fixer.md" as const;
 export const DEFAULT_STE_MAX_DRIFT = 0;
 export const DEFAULT_STE_MAX_ITERATIONS = 5;
 
-// BOOP-408: the auto-fix wave's budget slice. The fix stage is the
+// BOOP-157: the auto-fix wave's budget slice. The fix stage is the
 // Job's tail, so its wall clock is bounded by its own knobs, not by
 // inflating the review ceiling: BOOP_AUTOFIX_DEADLINE_MS bounds the
 // whole edit → run tests → read failures loop; MAX_ITERATIONS bounds
 // the agent calls; MAX_FILES / MAX_LINES bound the diff the runner
-// will commit (BOOP-409's enforceDiffBounds reads the last two). The
+// will commit (BOOP-158's enforceDiffBounds reads the last two). The
 // deadline is advisory against the tenant's
 // runner_resources.active_deadline_seconds — a longer slice holds
-// the repo Lease longer (BOOP-216), which docs/operations.md
+// the repo Lease longer (BOOP-16), which docs/operations.md
 // documents.
 export const DEFAULT_AUTOFIX_DEADLINE_MS = 1_200_000; // 20 min
 export const DEFAULT_AUTOFIX_MAX_ITERATIONS = 4;
 export const DEFAULT_AUTOFIX_MAX_FILES = 10;
 export const DEFAULT_AUTOFIX_MAX_LINES = 200;
 
-// BOOP-408: the posting headroom the boot budget assumes after the
+// BOOP-157: the posting headroom the boot budget assumes after the
 // review + fix slice (status PATCHes, summary, inlines, the fix
 // summary comment).
 export const AUTOFIX_POSTING_HEADROOM_MS = 5 * 60 * 1000;
 
 /**
- * BOOP-408: the worst-case wall clock the boot log prints — review
+ * BOOP-157: the worst-case wall clock the boot log prints — review
  * ceiling + fixer slice + posting headroom. The caller checks it
  * against the tenant's runner_resources.active_deadline_seconds;
  * the Job deadline itself is not visible to the runner process.
@@ -194,7 +194,7 @@ export const STE_POLISHER_TIMEOUT_MS = 60 * 1000;
 // cost-sensitive setups or relax further when budget allows.
 export const DEFAULT_MAX_OUTPUT_TOKENS = 100_000;
 
-// BOOP-307: total retry window for `RequestOptions.retries`.
+// BOOP-57: total retry window for `RequestOptions.retries`.
 // The client SDK bounds its retry loop by elapsed time, not
 // attempt count. 6 minutes is enough to ride out a transient
 // 413 in_flight_budget_exhausted (OpenRouter has been seen to
@@ -204,7 +204,7 @@ export const DEFAULT_MAX_OUTPUT_TOKENS = 100_000;
 // retries entirely (`strategy: "none"`).
 export const DEFAULT_OPENROUTER_RETRY_WINDOW_MS = 6 * 60 * 1000;
 
-// BOOP-312: provider-routing defaults. Operators pin them
+// BOOP-62: provider-routing defaults. Operators pin them
 // without code changes by setting BOOP_OPENROUTER_*
 // env vars on the Job. The runner forwards them on every
 // callModel request as the `provider` field, where OpenRouter
@@ -250,7 +250,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   botLogin: string | null;
   triggeredBy: string | null;
   skipSkill: boolean;
-  // BOOP-287 D1: the receiver's resolved flag set. Parsed once
+  // BOOP-44 D1: the receiver's resolved flag set. Parsed once
   // here so a malformed stamp is visible at config load rather
   // than silently varying mid-run. Empty = every flag off.
   featureFlags: import("./flags.ts").FeatureFlags;
@@ -270,7 +270,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
-  // BOOP-408: the auto-fix budget slice. The fix stage reads these
+  // BOOP-157: the auto-fix budget slice. The fix stage reads these
   // off ctx (never re-parsing env); 409's bounds and 411's loop are
   // the consumers.
   autofixDeadlineMs: number;
@@ -282,12 +282,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // caps the challenge→refine iterations (default 2).
   validateEnabled: boolean;
   metaReviewPasses: number;
-  // BOOP-341: the Decisions API (Jev) model pin. The module brake
+  // BOOP-90: the Decisions API (Jev) model pin. The module brake
   // and the per-decision switches live in policy.ts, which reads
   // `Deps.env` at the gate rather than a field here.
   decisionModel: string | null;
-  // BOOP-215: when the receiver has provisioned a tenant
-  // PVC for this repo (BOOP-214), tenantRepo is the
+  // BOOP-15: when the receiver has provisioned a tenant
+  // PVC for this repo (BOOP-14), tenantRepo is the
   // "(tenant_id, owner, name)" triple and repoMountPath is
   // the on-PVC subpath (e.g. "acme/alpha/boop"). The
   // runner uses the PVC as a working-tree cache: the
@@ -295,7 +295,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // fallback), every subsequent review pays only the
   // fetch + scoped LFS pull. Empty tenantRepo means the
   // legacy clone-only path (a single-tenant cluster
-  // without BOOP-214 onboarded repos).
+  // without BOOP-14 onboarded repos).
   tenantRepo: string | null;
   repoMountPath: string | null;
   // Per-call timeout overrides (Q1 2026 "let it fly"): the
@@ -316,22 +316,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // 3 (initial attempt + 3 retries = 4 attempts total). The
   // loop honours Retry-After from 413/429/5xx responses, so
   // most of these retries resolve in under a minute each.
-  // BOOP-307: total retry window for `RequestOptions.retries`.
+  // BOOP-57: total retry window for `RequestOptions.retries`.
   // Default 6 min (DEFAULT_OPENROUTER_RETRY_WINDOW_MS) — enough
   // to ride out a transient 413 in_flight_budget_exhausted
   // without exceeding the 25-min call ceiling. Operators tighten
   // via BOOP_OPENROUTER_RETRY_WINDOW_MS; setting 0 disables
   // retries entirely (`strategy: "none"`).
   openrouterRetryWindowMs: number;
-  // BOOP-312: model fallback list forwarded to the SDK
+  // BOOP-62: model fallback list forwarded to the SDK
   // wrapper. Empty when the operator hasn't pinned a
   // chain via BOOP_OPENROUTER_MODEL_FALLBACKS.
   openrouterModelFallbacks: string[];
-  // BOOP-312: provider-routing preferences forwarded to
+  // BOOP-62: provider-routing preferences forwarded to
   // the SDK wrapper. Null when every field is unset
   // (OpenRouter uses its own defaults in that case).
   openrouterProvider: ProviderPreferences | null;
-  // BOOP-273d: per-tenant config docs, delivered by the
+  // BOOP-30: per-tenant config docs, delivered by the
   // receiver as inline Job env vars. Raw document strings —
   // the consumers (persona renderer, agents-config merge,
   // dispatch panel) parse + validate at their seam and log
@@ -339,12 +339,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   // Null when the env var is absent (the tenant has not
   // tuned anything; built-in defaults apply).
   personaJson: string | null;
-  // BOOP-291f: the persona bundle siblings. The addendum is
+  // BOOP-48: the persona bundle siblings. The addendum is
   // logged (never re-parsed for decisions); the slug is what
   // the Job-start log line shows.
   personaAddendumJson: string | null;
   personaSlug: string | null;
-  // BOOP-292 D5: the resolved skill set. skillsJson carries
+  // BOOP-49 D5: the resolved skill set. skillsJson carries
   // {tenant_id, plan, quota, skills:[...]} — the dispatch
   // menu the receiver resolved (tier-filtered + capped);
   // skillQuota is the tier ceiling; skillsTier mirrors the
@@ -353,7 +353,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   skillsJson: string | null;
   skillQuota: string | null;
   skillsTier: string | null;
-  // BOOP-292d: the pr_type_experts table, threaded as
+  // BOOP-49: the pr_type_experts table, threaded as
   // {"<pr-type>": ["skill", ...]}. The classifier's per-type
   // fallback pools become DB-driven (admin editable); null = no
   // BOOP_PR_TYPE_EXPERTS_JSON (the static map applies).
@@ -432,10 +432,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     // runs.
     triggeredBy: env.BOOP_SENDER_LOGIN || null,
     skipSkill: env.BOOP_SKIP_SKILL === "1",
-    // BOOP-287 D1: the receiver resolves the tenant's flags at
+    // BOOP-44 D1: the receiver resolves the tenant's flags at
     // submit time and stamps them here as JSON. Parsed once at
     // config load (not per stage) so a malformed stamp cannot
-    // vary mid-run. BOOP-359's graph briefing and BOOP-362's
+    // vary mid-run. BOOP-108's graph briefing and BOOP-111's
     // history depth are the first consumers.
     featureFlags: parseFeatureFlags(env.BOOP_FEATURE_FLAGS_JSON),
     debug: !!env.BOOP_DEBUG,
@@ -463,7 +463,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     dashboardToken: env.BOOP_DASHBOARD_TOKEN || null,
     runUrl: env.BOOP_RUN_URL || null,
     jobName: env.BOOP_JOB_NAME || null,
-    // BOOP-215: tenantRepo + repoMountPath. Empty when
+    // BOOP-15: tenantRepo + repoMountPath. Empty when
     // the receiver does not provision a tenant PVC (the
     // single-tenant / dev-cluster path). A present
     // tenantRepo switches cloneRepo to the cached
@@ -509,7 +509,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_STE_MAX_ITERATIONS,
       DEFAULT_STE_MAX_ITERATIONS,
     ),
-    // BOOP-408: the auto-fix budget slice. Unset → defaults; garbage
+    // BOOP-157: the auto-fix budget slice. Unset → defaults; garbage
     // → defaults (the same parse helpers every other knob uses).
     autofixDeadlineMs: parsePositiveIntWithDefault(
       env.BOOP_AUTOFIX_DEADLINE_MS,
@@ -541,7 +541,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
         DEFAULT_META_REVIEW_PASSES,
       ),
     ),
-    // BOOP-341: the Decisions API (Jev) model pin. The module-wide
+    // BOOP-90: the Decisions API (Jev) model pin. The module-wide
     // brake (BOOP_DECISIONS_ENABLED) and the per-decision switches
     // and thresholds are NOT parsed here: policy.ts reads
     // `Deps.env` at the gate, so the env map stays the single
@@ -585,7 +585,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_MAX_OUTPUT_TOKENS,
       DEFAULT_MAX_OUTPUT_TOKENS,
     ),
-    // BOOP-307: retry window for `RequestOptions.retries`. The
+    // BOOP-57: retry window for `RequestOptions.retries`. The
     // SDK's retry engine bounds its loop by elapsed time
     // (default 1 hour — far too long for the runner's 25-min
     // call ceiling, so we pin a 6-min default). Setting 0
@@ -594,7 +594,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
       env.BOOP_OPENROUTER_RETRY_WINDOW_MS,
       DEFAULT_OPENROUTER_RETRY_WINDOW_MS,
     ),
-    // BOOP-312: model fallback list. Operators pin a fallback
+    // BOOP-62: model fallback list. Operators pin a fallback
     // chain on the Job via BOOP_OPENROUTER_MODEL_FALLBACKS
     // (comma-separated full model ids, e.g.
     // "anthropic/claude-sonnet-4.5,openai/gpt-5-mini").
@@ -603,12 +603,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     openrouterModelFallbacks: parseCsvList(
       env.BOOP_OPENROUTER_MODEL_FALLBACKS,
     ),
-    // BOOP-312: provider-routing preferences. Operators pin
+    // BOOP-62: provider-routing preferences. Operators pin
     // them on the Job via BOOP_OPENROUTER_PROVIDER_*. Each
     // field is independent; unset means "use OpenRouter's
     // default". See openrouter.ai/docs/guides/routing/provider-selection.
     openrouterProvider: parseProviderPreferences(env),
-    // BOOP-273d: per-tenant config inline. Raw JSON documents;
+    // BOOP-30: per-tenant config inline. Raw JSON documents;
     // consumers parse + validate at their seam. Absent env var
     // → null → built-in defaults apply.
     personaJson: env.BOOP_PERSONA_JSON || null,
@@ -628,7 +628,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
  * Parse a comma-separated list of non-empty strings. Empty
  * input (undefined / "" / ",") yields an empty array. Whitespace
  * around each entry is trimmed. Used for model fallback lists
- * and provider quantization lists (BOOP-312).
+ * and provider quantization lists (BOOP-62).
  */
 export function parseCsvList(v: string | undefined | null): string[] {
   if (typeof v !== "string" || v === "") return [];

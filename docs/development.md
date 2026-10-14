@@ -5,7 +5,7 @@ Local dev workflow for the receiver, runner, and skill edits.
 See also: [receiver.md](./receiver.md), [runner.md](./runner.md),
 [deployment.md](./deployment.md), [secrets.md](./secrets.md).
 
-## Web apps (`apps/web-*`, `packages/*`) — BOOP-277/278
+## Web apps (`apps/web-*`, `packages/*`) — BOOP-34/BOOP-35
 
 The Next.js UIs live in a pnpm workspace managed by Turborepo from the
 repo root. **pnpm is the installer for the web workspace** — do not run
@@ -123,7 +123,7 @@ on top. Mascot art is copied into `apps/web-site/public/assets/` from
 `app.booppr.com` (`src/components/site.ts`) — no signup flow lives in
 this app.
 
-- Standalone smoke (BOOP-277 D5):
+- Standalone smoke (BOOP-34 D5):
   `node apps/web-admin/.next/standalone/apps/web-admin/server.js` (set
   `PORT` to change ports) and curl it.
 - The site image builds the workspace packages in, so `pnpm-lock.yaml`
@@ -137,7 +137,7 @@ All three apps carry the dark + lavender surface from
 primitive at the root; `packages/ui/src/app-shell/` owns the 234px
 sidebar and the 59px topbar.
 
-#### Admin sign-in local dev (BOOP-337)
+#### Admin sign-in local dev (BOOP-87)
 
 The admin UI's data path is a same-origin proxy: both apps
 rewrite `/api/*` and `/auth/*` to the receiver
@@ -176,7 +176,7 @@ without the GitHub hop, mint a cookie directly
 accepts a minted admin cookie, which is enough to work on
 `/tenants`. For the full round trip, add a temporary callback URL
 on the App pointing at a tunnel that forwards to :8080.
-#### Tenant UI local dev (BOOP-280+)
+#### Tenant UI local dev (BOOP-37+)
 
 The tenant UI is a real surface now, not just shells. It proxies
 through Next.js rewrites — same origin, the receiver sees the
@@ -185,7 +185,7 @@ through Next.js rewrites — same origin, the receiver sees the
 1. Start the receiver (`make -C apps/receiver run`, needs the boot env
    from receiver.md — `BOOP_SESSION_JWT_SECRET` among them) on :8080.
 2. Point the tenant app at it and share the session secret (the
-   middleware (BOOP-280 D2) verifies the JWT locally with a `jose`
+   middleware (BOOP-37 D2) verifies the JWT locally with a `jose`
    verify):
 
 ```sh
@@ -199,7 +199,7 @@ pnpm --filter @boop/web-tenant dev   # :3002
 3. Sign in with GitHub at `/login?slug=<tenant>&return=/t/<tenant>/home`
    — the button hits the receiver's
    `/auth/tenant/<slug>/login`; GitHub calls back on the static
-   `/auth/callback` (BOOP-336), which resolves the tenant from the
+   `/auth/callback` (BOOP-86), which resolves the tenant from the
    `boop_oauth_tenant` cookie and redirects to
    `/t/<slug>/home` authenticated. A user with no memberships sees the
    "no tenants" message on that page.
@@ -210,12 +210,12 @@ pnpm --filter @boop/web-tenant dev   # :3002
 4. `/api/*` and `/auth/*` rewrite to the receiver; both apps need the
    `Accept: application/json` discipline the route wrappers enforce.
 
-Settings screens (BOOP-282–284) are tenant-admin gated — sign in as a
+Settings screens (BOOP-39–BOOP-41) are tenant-admin gated — sign in as a
 user with the admin membership row. To verify a config edit reaches the
 next runner Job, check the Job's `BOOP_PERSONA_JSON` /
 `BOOP_MODELS_JSON` / `BOOP_DEFAULT_SKILL_SET_JSON` env in
 `kubectl get job -o yaml`. A stored OpenRouter key is NOT in that env
-block (BOOP-417): it mounts as a file, so check the pointer and the
+block (BOOP-293): it mounts as a file, so check the pointer and the
 Secret instead —
 
 ```sh
@@ -234,7 +234,7 @@ mutation.
 
 - Go 1.26 (`go version`; matches the receiver's `go.mod` and the
   `golang:1.26-alpine` build image).
-- Docker (BOOP-290d): the receiver's data layer is Postgres; the
+- Docker (BOOP-47): the receiver's data layer is Postgres; the
   tests need `BOOP_TEST_DATABASE_URL` and local runs need
   `make dev-db`.
 - Node 22 (`node --version`).
@@ -263,7 +263,7 @@ make test           # go test ./... (needs BOOP_TEST_DATABASE_URL)
 make vet            # go vet ./...
 ```
 
-### Database (BOOP-290d)
+### Database (BOOP-47)
 
 The store is Postgres. `docker compose up -d db` (repo-root
 compose file) starts Postgres 16 with the dev credentials
@@ -486,7 +486,7 @@ from the SDK
 response directly (`prompt_tokens`, `completion_tokens`, `cost`).
 
 Model fallbacks and provider routing are env-tunable per Job
-(BOOP-312, parsed in `apps/runner/src/lib/config.ts:482-526`):
+(BOOP-62, parsed in `apps/runner/src/lib/config.ts:482-526`):
 `BOOP_OPENROUTER_MODEL_FALLBACKS` is a comma-separated list of full
 model ids tried in order when the primary fails, and
 `BOOP_OPENROUTER_PROVIDER_ORDER` / `BOOP_OPENROUTER_PROVIDER_ONLY`
@@ -650,7 +650,7 @@ the cluster does not match the GitHub App config. Compare
 | Change the request grammar | `apps/receiver/internal/webhook/handler.go` `reviewRequestRegex` |
 | Add a new env var to the Job | `apps/receiver/internal/webhook/jobbuilder.go` (`reviewJobEnvVars`) + `apps/runner/src/lib/config.ts` `loadConfig` (env destructuring) + `apps/runner/src/index.ts` (ctx field uses) |
 | Change which secret a Job carries | No key value may ride the Job spec — `kubectl get job -o yaml` is readable by anyone with Job read access, and etcd stores env values unencrypted. The contract is a pointer: `reviewJobEnvVars` sets `BOOP_OPENROUTER_API_KEY_PATH`, `jobbuilder.go`'s `tenantKeyMount` / `tenantKeyVolumeFor` add the mount, `jobs.go`'s `createTenantKeySecret` writes the Secret with an `ownerReference` so the Job's TTL reaps it, and the runner's `handshakeStage` reads the file with no env fallback (`apps/runner/src/lib/workflow.ts`). A key that needs to reach a pod also needs an RBAC grant in `apps/k8s/base/role.yaml` and a `tools.ts` `SECRET_TOKENS` entry. `apps/receiver/internal/webhook/boop417_test.go` asserts the rendered Job carries no key value. |
-| Tune the auto-fix budget | The four `BOOP_AUTOFIX_*` knobs (`BOOP-408`) are Job-template env, not `reviewJobEnvVars` — the receiver needs no code when a tenant raises them, but `runner_resources.active_deadline_seconds` must cover the review ceiling + the fixer slice (see the runner's boot `runner-budget` line), and a longer fixer slice holds the repo Lease longer (BOOP-216). See [operations.md](./operations.md#auto-fix-lease-queueing). |
+| Tune the auto-fix budget | The four `BOOP_AUTOFIX_*` knobs (`BOOP-157`) are Job-template env, not `reviewJobEnvVars` — the receiver needs no code when a tenant raises them, but `runner_resources.active_deadline_seconds` must cover the review ceiling + the fixer slice (see the runner's boot `runner-budget` line), and a longer fixer slice holds the repo Lease longer (BOOP-16). See [operations.md](./operations.md#auto-fix-lease-queueing). |
 | Bump the OpenRouter SDK version | `apps/runner/package.json` |
 | Add a new cluster overlay | [deployment.md](./deployment.md#to-add-a-new-cluster) |
 | Change a status emoji / label | Both the receiver's `STATUS` (`apps/receiver/internal/webhook/handler.go`) and the runner's `STATUS` (`apps/runner/src/lib/config.ts`). The receiver builds the initial body; the runner appends the timeline. |

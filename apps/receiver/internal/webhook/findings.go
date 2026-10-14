@@ -4,7 +4,7 @@ package webhook
 // bot_findings, prior-findings, kill-filter ratio).
 //
 // Every endpoint here gates on X-BOOP-Runner-Token via
-// checkJobToken (BOOP-213). The runner POSTs findings at end of
+// checkJobToken (BOOP-13). The runner POSTs findings at end of
 // run; the receiver also records inbound GitHub reaction
 // webhooks (handler in handler.go). GET endpoints serve
 // the per-run detail page in the web UIs and the cross-bot
@@ -46,11 +46,11 @@ type findingRequestItem struct {
 	Posted          bool    `json:"posted"`
 	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
 	RejectedReason  *string `json:"rejected_reason,omitempty"`
-	// BOOP-347. Optional on the wire: a runner predating the field sends
+	// BOOP-96. Optional on the wire: a runner predating the field sends
 	// only rejected_reason and the store derives the stage from its prefix
 	// (store.RejectStageFromReason). Absent means "the runner did not say".
 	RejectStage *string `json:"reject_stage,omitempty"`
-	// BOOP-348. Both optional: a runner predating the field sends neither,
+	// BOOP-97. Both optional: a runner predating the field sends neither,
 	// and the store then writes NULL/'' rather than a placeholder. An
 	// unrecognized validator_verdict is dropped, not coerced — see
 	// store.ValidValidatorVerdict.
@@ -78,7 +78,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: per-Job token gate.
+	// BOOP-13: per-Job token gate.
 	if !h.checkJobToken(r, id) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -94,7 +94,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "finding id is required", http.StatusBadRequest)
 			return
 		}
-		// BOOP-348: drop an unrecognized verdict here rather than letting it
+		// BOOP-97: drop an unrecognized verdict here rather than letting it
 		// reach the column. A retrospective must not read a verdict the
 		// validator never returned, and one bad row should not fail the
 		// other nineteen in the batch.
@@ -143,7 +143,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 			h.CounterAccess().IncFindingRejected(f.Lens, *f.RejectedReason)
 		}
 	}
-	// BOOP-376: map the run's posted inline comments to their
+	// BOOP-125: map the run's posted inline comments to their
 	// review-thread node ids. One paginated GraphQL query per
 	// run, matched against each posted_comment_id, cached on the
 	// pr_findings row — the mapping the resolution step needs
@@ -152,7 +152,7 @@ func (h *Handler) RecordFindings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// maybeMapReviewThreads is the BOOP-376 join: one paginated
+// maybeMapReviewThreads is the BOOP-125 join: one paginated
 // GraphQL query for the run's review threads, each thread's
 // comments matched against the batch's posted_comment_ids, the
 // node id cached on the matching pr_findings row. Best-effort by
@@ -227,7 +227,7 @@ func (h *Handler) maybeMapReviewThreads(ctx context.Context, runID string, rows 
 	}
 }
 
-// maybeResolveThreads is the BOOP-376 act: for every fixed
+// maybeResolveThreads is the BOOP-125 act: for every fixed
 // verdict that resolved a pr_finding in this batch and carries a
 // cached thread node id, resolve the review thread on GitHub.
 // Two attempts with a short backoff — bounded, because this runs
@@ -349,7 +349,7 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: per-Job token gate.
+	// BOOP-13: per-Job token gate.
 	if !h.checkJobToken(r, id) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -364,7 +364,7 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	// BOOP-374: the classification input is the OPEN pr_findings
+	// BOOP-123: the classification input is the OPEN pr_findings
 	// set for the PR — it shrinks as findings resolve, so
 	// classification gets cheaper over a PR's life rather than
 	// re-walking the whole history. Each row carries its
@@ -434,7 +434,7 @@ func (h *Handler) PriorFindings(w http.ResponseWriter, r *http.Request) {
 
 // priorFindingsWire is one row of the prior-findings read. The
 // field names match store.Finding's JSON so the runner decodes
-// both shapes with one type; fingerprint (BOOP-374) is present
+// both shapes with one type; fingerprint (BOOP-123) is present
 // only on pr_findings-sourced rows and is what lets the
 // classification POST drive pr_findings.state.
 type priorFindingsWire struct {
@@ -470,13 +470,13 @@ type reactionRequest struct {
 // when the receiver can resolve the inline comment to a
 // finding row.
 //
-// BOOP-213 review (F-2): auth is the per-Job HMAC token
-// (BOOP-213), not the legacy shared RUNNER_TOKEN. The
+// BOOP-13 review (F-2): auth is the per-Job HMAC token
+// (BOOP-13), not the legacy shared RUNNER_TOKEN. The
 // run id in the URL is the K8s Job name, which is the
 // anchor the per-Job token is minted against. This
 // matches the other runner endpoints (findings,
 // telemetry, status, stages, heartbeat, lens_telemetry,
-// prior-findings, bot_findings). BOOP-395 removed the
+// prior-findings, bot_findings). BOOP-144 removed the
 // last checkRunnerToken caller (the rerun endpoints
 // moved behind the session admin middlewares), so the
 // per-Job token is the only runner auth there is.
@@ -596,7 +596,7 @@ func (h *Handler) RecordBotFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: per-Job token gate.
+	// BOOP-13: per-Job token gate.
 	if !h.checkJobToken(r, id) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

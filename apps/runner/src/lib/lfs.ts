@@ -1,6 +1,6 @@
-// BOOP-201: LFS path-scoping.
+// BOOP-7: LFS path-scoping.
 //
-// The full `git lfs pull` from BOOP-200 wastes bandwidth on every
+// The full `git lfs pull` from BOOP-6 wastes bandwidth on every
 // review. A 15 GB LFS monorepo transfers its full object set even
 // when the diff only touches ten paths. Run `git lfs ls-files --`
 // against the diff range first, then fetch only those paths with
@@ -227,7 +227,7 @@ export async function pullLfsPaths(
 // "git lfs is not installed", but `git lfs pull` itself requires
 // the git-lfs binary. Under that realistic input the original
 // fallback threw with `git: 'lfs' is not a git command`, exactly
-// the shape of the pre-BOOP-201 bug the scoped pull was written to
+// the shape of the pre-BOOP-7 bug the scoped pull was written to
 // replace. Catch the failure and log a warning so non-LFS repos
 // proceed cleanly and LFS repos see the real reason in the run log.
 export async function pullLfsAll(

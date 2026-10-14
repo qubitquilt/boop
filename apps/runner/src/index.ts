@@ -85,7 +85,7 @@ const execFileAsync = promisify(execFile);
 type RunOverrides = Overrides & Partial<Pick<Deps,
   "fs" | "execFile" | "fetchImpl" | "jwt" | "spawnFn"
   | "sleep" | "stageMaxAttempts" | "cloneRepo"
-  // BOOP-341: the decision test seams. `decide` injects canned
+  // BOOP-90: the decision test seams. `decide` injects canned
   // answers; `decideLensTelemetry` supplies the collector when a
   // caller (a test, the local review CLI) wants to read the rows
   // directly instead of letting the flush post them.
@@ -184,7 +184,7 @@ export async function run(
   env: NodeJS.ProcessEnv = process.env,
   overrides: RunOverrides = {},
 ): Promise<State> {
-  // BOOP-214: tenant-repo onboarding init mode. The
+  // BOOP-14: tenant-repo onboarding init mode. The
   // receiver's onboarding helper (apps/receiver/internal/
   // webhook/onboarding.go) submits an init Job with
   // BOOP_INIT_MODE=1; the orchestrator short-circuits
@@ -194,7 +194,7 @@ export async function run(
   // /api/internal/onboarding/{tenant}/{owner}/{name}/complete
   // route to flip tenant_repos.onboarding_state from
   // "provisioning" to "ready". The init mode shares the
-  // runner image so a toolchain bump (BOOP-203) rolls
+  // runner image so a toolchain bump (BOOP-9) rolls
   // the init path along with the review path.
   if (env.BOOP_INIT_MODE === "1") {
     const initCtx = loadConfig(env);
@@ -229,13 +229,13 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     return {} as State;
   }
 
-  // BOOP-352: the retrospective mode. The receiver's sampler
-  // (BOOP-350) submits a Job with BOOP_RETRO_MODE=1 that
+  // BOOP-101: the retrospective mode. The receiver's sampler
+  // (BOOP-99) submits a Job with BOOP_RETRO_MODE=1 that
   // deep-dives one COMPLETED review run's artifacts for how
-  // effective the review was, and POSTs the result (BOOP-353).
+  // effective the review was, and POSTs the result (BOOP-102).
   //
   // It shares this image for the same reason the init mode
-  // does: a toolchain bump (BOOP-203) rolls the retro path
+  // does: a toolchain bump (BOOP-9) rolls the retro path
   // along with the review path, with no new image and no new
   // digest to track through ArgoCD.
   //
@@ -260,13 +260,13 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   }
 
   const ctx: Ctx = loadConfig(env);
-  // BOOP-315: the caller may pin the run id (the local review CLI
+  // BOOP-65: the caller may pin the run id (the local review CLI
   // mints one up-front so the artifact manifest and the stream
   // dirs reference the same id); a fresh UUID otherwise.
   ctx.reviewId = env.BOOP_REVIEW_ID || randomUUID();
   const log = makeLogger(ctx);
   const cleanup = createCleanupRegistry({ errlog: log.errlog });
-  // BOOP-292e: bind the receiver's resolved skill set. The
+  // BOOP-49: bind the receiver's resolved skill set. The
   // dispatch ceiling and the dispatchable menu become
   // DB-driven for this run; absent env keeps the static
   // catalog. The summary line surfaces the D7 numbers
@@ -282,7 +282,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     log.log("skill", "BOOP_SKILLS_JSON unreadable; static catalog applies", {});
   }
 
-  // BOOP-292d: bind the receiver's pr_type_experts table. The
+  // BOOP-49: bind the receiver's pr_type_experts table. The
   // per-type fallback pools become DB-driven (admin editable);
   // absent env keeps the static map. A corrupt document logs and
   // falls through to the static pools rather than failing the run.
@@ -296,7 +296,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     log.log("skill", "BOOP_PR_TYPE_EXPERTS_JSON unreadable; static pools apply", {});
   }
 
-  // BOOP-273d: custom tenant skills. Each entry {name, prompt}
+  // BOOP-30: custom tenant skills. Each entry {name, prompt}
   // becomes a dispatchable skill: the name joins the panel
   // (dispatchSubStage) and the prompt body is the skill
   // checklist. Injected via deps.expertOverrides so runExperts'
@@ -320,13 +320,13 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     log: log.log,
     disabled: ctx.rtkDisabled,
   } as unknown as Parameters<typeof createRtkAdapter>[0]);
-  // BOOP-341: the per-run `decisions:<name>` lens rows. Every
+  // BOOP-90: the per-run `decisions:<name>` lens rows. Every
   // stage that serves a decision pushes here; the end-of-run
   // flush in postRunnerTelemetryIfAny posts them.
   const decisionRows: import("./types.ts").LensTelemetry[] = [];
   const deps: Deps = {
     ...makeDeps(ctx, log, cleanup),
-    // BOOP-273d: tenant custom skills join the dispatch pool via
+    // BOOP-30: tenant custom skills join the dispatch pool via
     // the expertOverrides seam — runExperts checks it before
     // EXPERT_POOL, so a custom skill wins over a same-named
     // catalog entry (tenant intent beats the shipped catalog).
@@ -355,7 +355,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     ...(env.BOOP_DISPATCH_SNAPSHOT_PATH
       ? { dispatchSnapshotPath: env.BOOP_DISPATCH_SNAPSHOT_PATH }
       : {}),
-    // BOOP-341: the shared per-run collector for `decisions:*`
+    // BOOP-90: the shared per-run collector for `decisions:*`
     // lens rows. One array on the deps bag every stage already
     // shares, flushed once at end of run — the same shape the
     // expert lens rows use, so a decision costs one dashboard
@@ -372,7 +372,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     stepCap: ctx.stepCap,
     timeoutMs: ctx.runnerCallTimeoutMs,
     rtk: rtkAdapter,
-    // BOOP-309: per-Job prompt-cache key. workflow stages
+    // BOOP-59: per-Job prompt-cache key. workflow stages
     // spread `...deps` into their callOpenRouter args, so
     // setting this once on the runtime deps gives every
     // dispatch stage (walkthrough, classify, expert,
@@ -380,7 +380,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     // prefix. Operators disable caching with
     // BOOP_OPENROUTER_PROMPT_CACHE_KEY="" on the Job.
     promptCacheKey: `boop-${ctx.jobName ?? "ad-hoc"}`,
-    // BOOP-315: run id + stream root. When BOOP_STREAMS_DIR is
+    // BOOP-65: run id + stream root. When BOOP_STREAMS_DIR is
     // set (the local review CLI points it at
     // <outDir>/streams/<reviewId>), every dispatch stage's SDK
     // call streams its raw events + summary digest there.
@@ -389,7 +389,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     runId: ctx.reviewId,
     ...(env.BOOP_STREAMS_DIR ? { streamsDir: env.BOOP_STREAMS_DIR } : {}),
   };
-  // BOOP-222: the per-Job artifact runtime. Built only when
+  // BOOP-19: the per-Job artifact runtime. Built only when
   // the dashboard credentials exist (production K8s always;
   // ad-hoc local runs without a receiver skip it) and
   // attached to the deps bag so the call sites' existing
@@ -432,7 +432,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
   // the call sites cache by closure, no per-call fs hit.
   ctx.agentSettings = await loadAgentSettings(ctx, deps, env);
 
-  // BOOP-273d: merge the per-tenant models doc over the
+  // BOOP-30: merge the per-tenant models doc over the
   // file + env settings. The tenant admin's stage tuning is
   // the most specific layer, so it wins per (stage, field).
   // A corrupt doc keeps the file/env settings and logs the
@@ -451,7 +451,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     });
   }
 
-  // BOOP-273d: surface the parsed custom skills + a corrupt-doc
+  // BOOP-30: surface the parsed custom skills + a corrupt-doc
   // parse failure on the boot log (the parse itself ran above
   // the deps assembly so the expertOverrides seam could carry
   // them).
@@ -485,7 +485,7 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     });
   }
 
-  // BOOP-408: surface the auto-fix slice's worst-case arithmetic at
+  // BOOP-157: surface the auto-fix slice's worst-case arithmetic at
   // boot — review ceiling + fixer slice + posting headroom must fit
   // the tenant's runner_resources.active_deadline_seconds. Advisory
   // only: the deadline itself is tenant-tuned in the settings UI,
@@ -622,12 +622,12 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
 }
 
 async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Promise<void> {
-  // BOOP-222e: at end-of-run, settle the pending artifact
+  // BOOP-19: at end-of-run, settle the pending artifact
   // uploads and post the batched index (the artifact list
   // with byte counts and sha256s). Best-effort: a RustFS
   // outage degrades to stderr lines + the circuit-breaker,
   // never to a failed review.
-  // BOOP-375: the structured summary artifact rides the same
+  // BOOP-124: the structured summary artifact rides the same
   // end-of-run path — assembled from state, uploaded as
   // summary.json with its parsed payload inline on the index
   // POST, so the receiver upserts pr_summaries for the next
@@ -658,7 +658,7 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
       fetchImpl: deps.fetchImpl,
     });
   }
-  // BOOP-341: `decisions:<name>` rows ride the same endpoint as
+  // BOOP-90: `decisions:<name>` rows ride the same endpoint as
   // the expert lens rows — one row per served decision, with the
   // provider's `usage.cost` verbatim. This is the measurement
   // surface for tuning the thresholds in decisions/policy.ts.
@@ -699,7 +699,7 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
       fetchImpl: deps.fetchImpl,
     });
   }
-  // BOOP-347: the prior-findings classification. Posted here, beside the
+  // BOOP-96: the prior-findings classification. Posted here, beside the
   // findings batch, because it is the other half of the same question —
   // not here because of where the sub-stage ran, which is three stages
   // earlier and would have to be duplicated across its three exit paths.
@@ -714,7 +714,7 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
       fetchImpl: deps.fetchImpl,
     });
   }
-  // BOOP-386: the analysis-conditions report, one POST at
+  // BOOP-135: the analysis-conditions report, one POST at
   // end-of-run. Best-effort with the same failure discipline as
   // the artifacts — a lost measurement is a lost measurement,
   // never a failed review.
@@ -723,7 +723,7 @@ async function postRunnerTelemetryIfAny(state: State, ctx: Ctx, deps: Deps): Pro
     errlog: deps.errlog,
     fetchImpl: deps.fetchImpl,
   });
-  // BOOP-387: run.jsonl goes LAST, after the telemetry index
+  // BOOP-136: run.jsonl goes LAST, after the telemetry index
   // flush — a failed log upload must never delay or evict the
   // cost/finding payloads. It rides the same circuit breaker;
   // when the breaker is open, the log is simply lost (stdout
@@ -789,7 +789,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 }
 
 /**
- * retroLoggerCtx (BOOP-352) builds a Ctx-shaped object from the reviewed
+ * retroLoggerCtx (BOOP-101) builds a Ctx-shaped object from the reviewed
  * run's coordinates so makeLogger can stamp `pr` and `sha` on every line.
  *
  * Supplying the REVIEWED PR's coordinates is not a fudge: it makes every

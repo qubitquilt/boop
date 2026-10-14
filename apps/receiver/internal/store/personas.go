@@ -1,6 +1,6 @@
 package store
 
-// Persona rows (BOOP-291a): the platform-authored review
+// Persona rows (BOOP-48): the platform-authored review
 // voices. The body is the full persona document the runner
 // assembles prompts from; addendum_slots declares which
 // tenant-addendum fields this persona honors, and hard_rules
@@ -132,7 +132,7 @@ func (s *Store) UpsertPersona(ctx context.Context, p Persona) (Persona, error) {
 }
 
 // SeedPersonas inserts the embedded fixture personas
-// (BOOP-291b). Idempotent: existing rows are never
+// (BOOP-48). Idempotent: existing rows are never
 // overwritten — persona editing is the admin API's job, and
 // a fixture edit must not silently clobber an operator-tuned
 // voice.

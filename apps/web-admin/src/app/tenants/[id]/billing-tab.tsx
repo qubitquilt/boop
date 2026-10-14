@@ -5,8 +5,8 @@ import type { components } from "@boop/api-client";
 import { Surface, SurfaceHeaderTitle, SpendingBar } from "@boop/ui";
 import { useApiData } from "../../../lib/use-api-data";
 
-// BOOP-286c: the billing tab. The per-tenant row comes from
-// the platform billing endpoint (BOOP-275e) filtered to this
+// BOOP-43: the billing tab. The per-tenant row comes from
+// the platform billing endpoint (BOOP-32) filtered to this
 // tenant; the plan-limits block rides the summary. The
 // Stripe columns render the stubs (link-outs appear when
 // the ids become non-empty).

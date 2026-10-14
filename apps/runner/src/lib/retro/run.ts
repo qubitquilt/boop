@@ -1,9 +1,9 @@
-// BOOP-352: runRetroMode — the third runner mode.
+// BOOP-101: runRetroMode — the third runner mode.
 //
 //   BOOP_RETRO_MODE=1 → fetch an evidence packet, analyze it, POST back.
 //
 // Like the init mode (BOOP_INIT_MODE=1) it shares the runner image rather
-// than getting its own: a toolchain bump (BOOP-203) then rolls the retro
+// than getting its own: a toolchain bump (BOOP-9) then rolls the retro
 // path along with the review path, with no new image and no new digest to
 // track through ArgoCD.
 //
@@ -55,7 +55,7 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
   if (!dashboardUrl || !dashboardToken) {
     throw new Error("retro mode needs BOOP_DASHBOARD_URL and BOOP_JOB_NAME");
   }
-  // The Job name IS the run id for a retro: BOOP-351 mints the HMAC token
+  // The Job name IS the run id for a retro: BOOP-100 mints the HMAC token
   // against the Job name and the runner POSTs under it.
   const jobRunID = runID;
 
@@ -130,7 +130,7 @@ export async function runRetroMode(deps: RetroRunDeps): Promise<void> {
   });
 
   // --- scope gate --------------------------------------------------------
-  // BOOP-356's mechanical backstop, applied before the POST so a drifting
+  // BOOP-105's mechanical backstop, applied before the POST so a drifting
   // observation never reaches the rollup.
   //
   // THIS IS A BACKSTOP, NOT THE MECHANISM. The mechanism is the rubric text.
@@ -191,7 +191,7 @@ export type ScopeGateResult = {
  * Two rules, in this order:
  *   - a suggestion naming a path in the reviewed diff AND not under a Boop
  *     tree is a scope violation;
- *   - an observation with no `evidence[]` is dropped, re-checking BOOP-346's
+ *   - an observation with no `evidence[]` is dropped, re-checking BOOP-95's
  *     rule at the boundary rather than trusting the model to have honoured
  *     it.
  *
@@ -274,7 +274,7 @@ function nonBoopPaths(text: string, reviewedPaths: ReadonlySet<string>): string[
 
 // --- helpers ---------------------------------------------------------------
 
-/** The rubric lives on the ConfigMap mount (BOOP-355), read the same way
+/** The rubric lives on the ConfigMap mount (BOOP-104), read the same way
  *  the STE polisher's file is: with the ConfigMap's ..data indirection
  *  absorbed by readWithRetry. */
 async function loadRubric(deps: RetroRunDeps): Promise<string> {

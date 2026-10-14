@@ -1,10 +1,10 @@
-// BOOP-274: the receiver-side API surface the tenant UI
+// BOOP-31: the receiver-side API surface the tenant UI
 // calls. The handlers are grouped by feature (feedback,
 // PRs, reports, audit, KPIs) so each ticket's wiring is
 // contained in one file rather than scattered across the
 // 2000-line handler.go.
 //
-// The Handler struct fields the BOOP-274 ticket lands
+// The Handler struct fields the BOOP-31 ticket lands
 // (feedback / on-demand review rate limiters) live in
 // handler.go. Each handler file builds on top of them
 // through the same `*Handler` receiver the rest of the
@@ -27,7 +27,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 )
 
-// feedbackRateLimit is the BOOP-274b per-user cap:
+// feedbackRateLimit is the BOOP-31 per-user cap:
 // 50 feedback events per hour. Sized for an active
 // dashboard session (~ 2 events / minute at peak);
 // anything above that is the same user hammering the
@@ -38,7 +38,7 @@ import (
 const (
 	feedbackRateLimit = rate.Limit(50.0 / 3600.0) // tokens per second
 	feedbackRateBurst = 10
-	// onDemandRateLimit is the BOOP-274c per-tenant
+	// onDemandRateLimit is the BOOP-31 per-tenant
 	// cap: 10 on-demand reviews per hour. Sized to
 	// prevent abuse (a misbehaving script firing
 	// jobs at the runner); a human clicking "Review
@@ -80,7 +80,7 @@ func (h *Handler) allowFeedback(userID int64) bool {
 	return limiter.Allow()
 }
 
-// allowOnDemandReview is the BOOP-274c per-tenant
+// allowOnDemandReview is the BOOP-31 per-tenant
 // variant of allowFeedback. The cap is 10/hour so a
 // misbehaving dashboard cannot pin a tenant at its
 // daily review limit by spamming "Review now".
@@ -106,7 +106,7 @@ func (h *Handler) allowOnDemandReview(tenantID string) bool {
 // feedbackRequest is the POST body the run detail page's
 // feedback form submits. The shape is fixed; finding_pks
 // is the by-index FK the store validates against
-// findings.pk (the BOOP-271 validateFindingPKsExist
+// findings.pk (the BOOP-28 validateFindingPKsExist
 // helper). An empty finding_pks is allowed — a "this
 // whole review was wrong" rating with no specific
 // finding targets.
@@ -118,8 +118,8 @@ type feedbackRequest struct {
 }
 
 // TenantFeedback serves POST
-// /api/tenants/<id>/runs/<runID>/feedback (BOOP-274b).
-// RBAC: tenant member (BOOP-251b matrix row 9).
+// /api/tenants/<id>/runs/<runID>/feedback (BOOP-31).
+// RBAC: tenant member (BOOP-25 matrix row 9).
 //
 // The handler validates the body shape, asserts the
 // run row belongs to the tenant (cross-tenant
@@ -171,7 +171,7 @@ func (h *Handler) TenantFeedback(w http.ResponseWriter, r *http.Request) {
 	// attempt is a 404. Without this guard the
 	// FKs would accept the row and findings from
 	// tenant-A would silently leak into tenant-B's
-	// lens rollup. (Recorded in the BOOP-274 review.)
+	// lens rollup. (Recorded in the BOOP-31 review.)
 	if err := h.assertRunInTenant(r.Context(), runID, tenantID); err != nil {
 		if errors.Is(err, store.ErrUnknownRun) {
 			http.Error(w, "run not found in tenant", http.StatusNotFound)
@@ -245,7 +245,7 @@ func (h *Handler) TenantFeedback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("record feedback: %s", err.Error()), http.StatusInternalServerError)
 		return
 	}
-	// Audit row. Same shape as BOOP-273: actor + ip +
+	// Audit row. Same shape as BOOP-30: actor + ip +
 	// the patch payload (the feedback body minus
 	// finding_pks, which are already in the row's
 	// id column).
@@ -299,7 +299,7 @@ func validFeedbackCategoryPublic(c store.FeedbackCategory) bool {
 // admin can see what members submitted. This is the
 // load-bearing surface for the exit criterion's
 // "tenant admin sees it in the run detail" line
-// — BOOP-281 (the platform /api/runs/{id} surface)
+// — BOOP-38 (the platform /api/runs/{id} surface)
 // has not landed; this endpoint is the in-tenant
 // equivalent that does.
 type TenantFeedbackListResponse struct {
@@ -308,7 +308,7 @@ type TenantFeedbackListResponse struct {
 }
 
 // TenantFeedbackList serves GET
-// /api/tenants/<id>/runs/<runID>/feedback (BOOP-274b
+// /api/tenants/<id>/runs/<runID>/feedback (BOOP-31
 // list half). RBAC: tenant member. The handler
 // asserts run↔tenant (cross-tenant probe is 404)
 // then delegates to store.ListFeedbackForRun.

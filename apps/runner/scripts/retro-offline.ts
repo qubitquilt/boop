@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// BOOP-346: the offline retrospective harness.
+// BOOP-95: the offline retrospective harness.
 //
 //   bun run retro:offline --repo higharc/product [--pr 23929] [--sha 10ffe7f4]
 //                   [--dir ~/.boop/reviews] [--json] [--out obs.json]
@@ -10,7 +10,7 @@
 //
 // Read-only by default: it writes nothing outside `--out`. That is what lets
 // the rubric be tuned against real runs before any of the production wiring
-// (BOOP-347 → BOOP-355) exists.
+// (BOOP-96 → BOOP-104) exists.
 //
 // The acceptance harness for this ticket lives here too: `--rubric-only`
 // scores an existing `--out` file against the exit criteria (≥80% of
@@ -155,7 +155,7 @@ async function findBundles(root: string, args: Args): Promise<BundleRef[]> {
 
 // --- Rubric ---------------------------------------------------------------
 
-// The rubric's only home is the k8s runner-config tree (BOOP-355 mounts it
+// The rubric's only home is the k8s runner-config tree (BOOP-104 mounts it
 // from there into the Job), so that is the canonical location. The
 // runner-local copy is checked first so the harness still works in a tree
 // where the ConfigMap source has not been updated. Three levels up from
@@ -231,7 +231,7 @@ async function bundleMeta(
   };
 }
 
-// --- Rubric scoring (BOOP-346's acceptance harness) ----------------------
+// --- Rubric scoring (BOOP-95's acceptance harness) ----------------------
 // The scoring itself lives in src/lib/retro/rubric_score.ts so it is unit
 // tested; this section is only the presentation.
 
@@ -299,7 +299,7 @@ function printAnalysis(bundle: BundleRef, analysis: RetroAnalysis, score: Rubric
 
 function printScore(score: RubricScore) {
   const w = (s: string) => process.stdout.write(`${s}\n`);
-  w("\nRUBRIC SCORE (BOOP-346 exit criteria)");
+  w("\nRUBRIC SCORE (BOOP-95 exit criteria)");
   w(`  observations:        ${score.observations}`);
   w(`  evidence-backed:     ${score.evidenceBacked} (${score.evidenceBackedPct.toFixed(1)}%, need ≥${MIN_EVIDENCE_PCT}%)`);
   w(`  distinct signatures: ${score.distinctSignatures} (need ≤${MAX_DISTINCT_SIGNATURES})`);
@@ -411,7 +411,7 @@ async function main() {
     }
     w("");
     w("  A retro that costs more than the review it evaluates is not worth automating.");
-    w("  Record the number above in BOOP-346 — it sets the BOOP-356 sampler budget.");
+    w("  Record the number above in BOOP-95 — it sets the BOOP-105 sampler budget.");
   }
 
   if (args.out) {

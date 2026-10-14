@@ -3,7 +3,7 @@
 import { DataTable, SpendingBar } from "@boop/ui";
 import type { components } from "@boop/api-client";
 
-// BOOP-287d: the billing table. The columns are
+// BOOP-44: the billing table. The columns are
 // plan-shaped (D7), so the shared DataTable covers the
 // row shape; CostTable stays for run-level cost data. The
 // spend-vs-budget cell now uses <SpendingBar> instead of

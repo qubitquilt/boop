@@ -1,4 +1,4 @@
-// BOOP-292d tests: the pr_type_experts binding. The static
+// BOOP-49 tests: the pr_type_experts binding. The static
 // PR_TYPE_DEFAULT_POOLS map is the fallback; a bound
 // BOOP_PR_TYPE_EXPERTS_JSON document overrides it per PR type.
 
@@ -11,14 +11,14 @@ import {
   defaultRankedForType,
 } from "./pr_type_pools.ts";
 
-test("pr_type pools: static map applies when no env is bound (BOOP-292d)", () => {
+test("pr_type pools: static map applies when no env is bound (BOOP-49)", () => {
   configurePRTypeExperts("");
   assert.deepEqual(defaultRankedForType("bug-fix"), PR_TYPE_DEFAULT_POOLS["bug-fix"]);
   // Unknown types fall back to the static `unknown` pool.
   assert.deepEqual(defaultRankedForType("nope"), PR_TYPE_DEFAULT_POOLS["unknown"]);
 });
 
-test("pr_type pools: a bound document overrides the static map (BOOP-292d)", () => {
+test("pr_type pools: a bound document overrides the static map (BOOP-49)", () => {
   const bound = configurePRTypeExperts(
     JSON.stringify({ "bug-fix": ["custom-skill", "other-skill"] }),
   );
@@ -39,7 +39,7 @@ test("pr_type pools: a bound document overrides the static map (BOOP-292d)", () 
   assert.deepEqual(defaultRankedForType("bug-fix"), PR_TYPE_DEFAULT_POOLS["bug-fix"]);
 });
 
-test("pr_type pools: a corrupt document is ignored (BOOP-292d)", () => {
+test("pr_type pools: a corrupt document is ignored (BOOP-49)", () => {
   configurePRTypeExperts("");
   assert.equal(configurePRTypeExperts("{not json"), null);
   assert.equal(configurePRTypeExperts("[]"), null);

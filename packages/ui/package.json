@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "Shared UI primitives for the boop web apps (BOOP-278).",
+  "description": "Shared UI primitives for the boop web apps (BOOP-35).",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {

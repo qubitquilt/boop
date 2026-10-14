@@ -1,6 +1,6 @@
 package store
 
-// BOOP-349 tests: the retrospective tables.
+// BOOP-98 tests: the retrospective tables.
 //
 // The properties that matter are the ones the rest of the wave depends on:
 // UNIQUE (run_id) as the concurrent-sampler arbiter, replace-not-append on
@@ -14,7 +14,7 @@ import (
 )
 
 // retrospectives carries a FK to tenants, so every fixture seeds one first.
-// The run itself is seeded by BOOP-347's helper.
+// The run itself is seeded by BOOP-96's helper.
 func seedRetroRun(t *testing.T, s *Store, runID string) {
 	t.Helper()
 	seedConfigTenant(t, s, "tenant-1")
@@ -450,7 +450,7 @@ func TestBOOP343_ObservationEvidenceRoundTrips(t *testing.T) {
 	}
 }
 
-// The sweep BOOP-353 relies on: a Job killed mid-run leaves the row at
+// The sweep BOOP-102 relies on: a Job killed mid-run leaves the row at
 // running forever, because the Job is the only writer.
 func TestBOOP343_ListStuckRetrospectives(t *testing.T) {
 	s := newTestStore(t)

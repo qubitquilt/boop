@@ -1,6 +1,6 @@
 package store
 
-// BOOP-372: the runs→prs link. The exit criteria: a
+// BOOP-121: the runs→prs link. The exit criteria: a
 // webhook-shaped UpsertRun with no prior prs row creates one and
 // both commit together; a direct INSERT INTO runs for a missing
 // PR fails with the FK violation; a NULL-tenant run (the legacy

@@ -1,6 +1,6 @@
 package webhook
 
-// Prior-findings persistence (BOOP-347).
+// Prior-findings persistence (BOOP-96).
 //
 // The runner classifies every prior finding on a re-review
 // (fixed / still-open / not-verifiable) and previously had nowhere to put
@@ -40,7 +40,7 @@ type priorFindingsRequest struct {
 type priorFindingItem struct {
 	FindingID string  `json:"finding_id"`
 	Status    string  `json:"status"`
-	// BOOP-374: the pr_findings fingerprint the row was matched
+	// BOOP-123: the pr_findings fingerprint the row was matched
 	// against, when the runner's input came from the open set.
 	// Absent on legacy rows (whole-history input) — those make no
 	// state transition.
@@ -59,7 +59,7 @@ func (h *Handler) PriorFindingsPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: the HMAC anchors on the URL :id, so a token minted for Job A
+	// BOOP-13: the HMAC anchors on the URL :id, so a token minted for Job A
 	// cannot write Job B's classification.
 	if !h.checkJobToken(r, id) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -91,7 +91,7 @@ func (h *Handler) PriorFindingsPost(w http.ResponseWriter, r *http.Request) {
 			Status:    f.Status,
 			Rationale: f.Rationale,
 		})
-		// BOOP-374: fingerprinted rows drive pr_findings.state.
+		// BOOP-123: fingerprinted rows drive pr_findings.state.
 		// The transition applies inside the same transaction as
 		// the classification rows, gated on the row being new, so
 		// a retried POST re-transitions nothing.
@@ -118,7 +118,7 @@ func (h *Handler) PriorFindingsPost(w http.ResponseWriter, r *http.Request) {
 	} else {
 		h.logger.Info("prior findings recorded", "run", id, "rows", len(rows))
 	}
-	// BOOP-376: resolve the GitHub review thread behind every
+	// BOOP-125: resolve the GitHub review thread behind every
 	// finding this run resolved. Best-effort — the internal state
 	// is authoritative and already resolved.
 	h.maybeResolveThreads(r.Context(), id, transitions)
@@ -126,7 +126,7 @@ func (h *Handler) PriorFindingsPost(w http.ResponseWriter, r *http.Request) {
 }
 
 // PriorFindingsGet handles GET /api/runs/:id/prior_findings. This is the
-// read side BOOP-346's online evidence builder and BOOP-354's admin rollup
+// read side BOOP-95's online evidence builder and BOOP-103's admin rollup
 // use. Open within the cluster, like the other per-run GETs.
 func (h *Handler) PriorFindingsGet(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {

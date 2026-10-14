@@ -1,4 +1,4 @@
-# BOOP-276c: generate the TS client types from the spec.
+# BOOP-33: generate the TS client types from the spec.
 # The CI drift check runs the same command twice and fails
 # on any diff between the committed output and a
 # regeneration (see .github/workflows/api-drift.yaml).
@@ -14,8 +14,8 @@ api-gen:
 # and fail on diff. The tool version rides package.json
 # (openapi-typescript), so both are pinned by the lockfile.
 api-drift: api-gen
-	git diff --exit-code -- $(OUT) || (echo "BOOP-276: $(OUT) drifted from $(SPEC) — run make api-gen and commit."; exit 1)
+	git diff --exit-code -- $(OUT) || (echo "BOOP-33: $(OUT) drifted from $(SPEC) — run make api-gen and commit."; exit 1)
 
-# lint runs redocly against the spec (BOOP-276d).
+# lint runs redocly against the spec (BOOP-33).
 lint:
 	bun x @redocly/cli lint --config ../../apps/api/redocly.yaml $(SPEC)

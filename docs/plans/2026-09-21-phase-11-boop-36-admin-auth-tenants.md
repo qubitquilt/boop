@@ -1,16 +1,16 @@
-# Plan: BOOP-279 — web-admin: SSO login + tenants list
+# Plan: BOOP-36 — web-admin: SSO login + tenants list
 
 Date: 2026-09-21 · Status: draft · Phase 11 · Ticket:
-[BOOP-279](../tickets/BOOP-279-web-admin-auth-tenants-list.md)
-(stack slot 31; depends on BOOP-275 (landed), BOOP-277,
-BOOP-278). Wave plans: [280](./2026-09-21-phase-12-boop-280-tenant-auth-home-runs.md)
-· [281](./2026-09-21-phase-12-boop-281-tenant-run-detail.md)
-· [282](./2026-09-21-phase-12-boop-282-tenant-settings-config.md)
-· [283](./2026-09-21-phase-12-boop-283-tenant-settings-infra.md)
-· [284](./2026-09-21-phase-12-boop-284-tenant-settings-mgmt.md)
-· [285](./2026-09-21-phase-12-boop-285-tenant-reports-prs-billing.md)
-· [286](./2026-09-21-phase-11-boop-286-admin-tenant-detail.md)
-· [287](./2026-09-21-phase-11-boop-287-admin-platform-views.md).
+[BOOP-36](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/rdkmcrcg27jubj8sxy7r03o4)
+(stack slot 31; depends on BOOP-32 (landed), BOOP-34,
+BOOP-35). Wave plans: [280](./2026-09-21-phase-12-boop-37-tenant-auth-home-runs.md)
+· [281](./2026-09-21-phase-12-boop-38-tenant-run-detail.md)
+· [282](./2026-09-21-phase-12-boop-39-tenant-settings-config.md)
+· [283](./2026-09-21-phase-12-boop-40-tenant-settings-infra.md)
+· [284](./2026-09-21-phase-12-boop-41-tenant-settings-mgmt.md)
+· [285](./2026-09-21-phase-12-boop-42-tenant-reports-prs-billing.md)
+· [286](./2026-09-21-phase-11-boop-43-admin-tenant-detail.md)
+· [287](./2026-09-21-phase-11-boop-44-admin-platform-views.md).
 
 ## Goal (ticket, restated)
 
@@ -24,15 +24,15 @@ requests to gated paths redirect to `/login`.
 
 ## Current state
 
-- The receiver has no admin auth: BOOP-250 built only the
+- The receiver has no admin auth: BOOP-24 built only the
   tenant OAuth flow (`/auth/tenant/{slug}/login` +
   callback, `boop_session` cookie). `/api/admin/*` gates on
   a `platform_admin` claim inside that same session JWT
-  (BOOP-251), stamped from the
+  (BOOP-25), stamped from the
   `BOOP_PLATFORM_ADMIN_IDS` env list — there is no
   `platform_admins` table.
 - The spec has no `/auth/admin/*` paths.
-- web-admin exists as BOOP-277 shells: `middleware.ts`
+- web-admin exists as BOOP-34 shells: `middleware.ts`
   placeholder, `/tenants` placeholder page, no fetcher.
 - `packages/api-client` has `client.ts` only; admin
   operations (metrics, series, by-tenant, audit, billing,
@@ -43,7 +43,7 @@ requests to gated paths redirect to `/login`.
 
 ## Decisions
 
-D1 — SSO is receiver-hosted OIDC, mirroring the BOOP-250
+D1 — SSO is receiver-hosted OIDC, mirroring the BOOP-24
 route pattern. New `internal/auth/admin.go`: `GET
 /auth/admin/login` (redirect to the IdP with state + nonce
 cookies), `GET /auth/admin/callback` (code exchange,
@@ -61,7 +61,7 @@ D2 — `platform_admins` table (store migration v16):
 `added_by`. Seeded from `BOOP_PLATFORM_ADMIN_IDS` owners at
 migration time is NOT automatic — the operator seeds the
 first admin row via a documented SQL step in
-docs/operations.md (BOOP-251's env list stays the
+docs/operations.md (BOOP-25's env list stays the
 mint-time stamp source until 287e manages the table).
 
 D3 — `boop_admin_session` is a distinct cookie (24h HS256
@@ -156,14 +156,14 @@ pnpm --filter @boop/web-admin dev    # :3001
 - docs/development.md: the admin SSO local-dev paragraph
   (IdP placeholder or a test IdP note).
 - docs/receiver.md: the new auth routes.
-- tickets README: land BOOP-279.
+- tickets README: land BOOP-36.
 
 ## Risks / open questions
 
 - OIDC issuer choice for the homelab (hosted IdP vs a
   self-hosted one) — decide at implementation; the flow is
   issuer-agnostic.
-- The `platform_admin` claim mint (BOOP-251 env stamp) and
+- The `platform_admin` claim mint (BOOP-25 env stamp) and
   the `platform_admins` table can disagree until 287e
   unifies them; this ticket documents the ordering (env is
   still authoritative for the claim stamp).

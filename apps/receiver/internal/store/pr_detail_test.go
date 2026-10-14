@@ -1,6 +1,6 @@
 package store
 
-// BOOP-373: the PR detail reads — runs off the BOOP-372 index,
+// BOOP-122: the PR detail reads — runs off the BOOP-121 index,
 // telemetry + findings rollups across a PR's runs, the GitHub
 // fact stamp, and the first_reviewed_at stamp the review
 // pipeline owns.

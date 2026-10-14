@@ -116,7 +116,7 @@ test.describe("admin pages render with fixture data", () => {
   }
 });
 
-test.describe("admin runs surface (BOOP-384)", () => {
+test.describe("admin runs surface (BOOP-133)", () => {
   test.use({ baseURL: SURFACES.admin });
 
   test("the global list renders rows from two tenants plus a legacy run", async ({
@@ -182,7 +182,7 @@ test.describe("admin runs surface (BOOP-384)", () => {
     ).toBeVisible();
     await expect(page.getByTestId("stale-heartbeat")).toHaveCount(0);
     // A legacy run has no persisted log artifact, so its logs presign
-    // 404s by design (BOOP-388) and Chrome logs that as a console
+    // 404s by design (BOOP-137) and Chrome logs that as a console
     // error. The error arrives asynchronously, so tolerate exactly
     // that message; any other console error still fails the test.
     const unexpected = errors.filter(
@@ -192,7 +192,7 @@ test.describe("admin runs surface (BOOP-384)", () => {
   });
 });
 
-test.describe("admin log viewer + live tail (BOOP-390)", () => {
+test.describe("admin log viewer + live tail (BOOP-139)", () => {
   test.use({ baseURL: SURFACES.admin });
 
   test("a terminal run renders parsed artifact lines with filters", async ({
@@ -251,7 +251,7 @@ test.describe("admin log viewer + live tail (BOOP-390)", () => {
   });
 });
 
-test.describe("admin operator controls (BOOP-393/394) + system page (BOOP-392)", () => {
+test.describe("admin operator controls (BOOP-142/BOOP-143) + system page (BOOP-141)", () => {
   test.use({ baseURL: SURFACES.admin });
 
   test("a terminal run shows the rerun control with the confirm + reason flow", async ({

@@ -1,5 +1,5 @@
 /**
- * BOOP-276c: the typed fetcher for the boop receiver API.
+ * BOOP-33: the typed fetcher for the boop receiver API.
  *
  * Types come from ./types.gen.ts (GENERATED from
  * apps/api/openapi.yaml — regenerate with `make api-gen`,
@@ -45,7 +45,7 @@ export class BoopApiError extends Error {
 
 export type { components, operations };
 
-// Me is the GET /api/me body shape (BOOP-250): the verified
+// Me is the GET /api/me body shape (BOOP-24): the verified
 // claims echo. Typed off the spec's SessionMe schema via the
 // generated components.
 export type Me = {
@@ -194,12 +194,12 @@ export class BoopApiClient {
     return body as components["schemas"]["OnDemandReviewResponse"];
   }
 
-  // BOOP-291: the persona picker's data (tier-filtered).
+  // BOOP-48: the persona picker's data (tier-filtered).
   async tenantPersonas(id: string): Promise<operations["listTenantPersonas"]["responses"][200]["content"]["application/json"]> {
     return (await this.get(`/api/tenants/${encodeURIComponent(id)}/personas`)) as operations["listTenantPersonas"]["responses"][200]["content"]["application/json"];
   }
 
-  // BOOP-291h: admin persona CRUD + preview.
+  // BOOP-48: admin persona CRUD + preview.
   async adminPersonas(): Promise<operations["listPersonas"]["responses"][200]["content"]["application/json"]> {
     return (await this.get("/api/admin/personas")) as operations["listPersonas"]["responses"][200]["content"]["application/json"];
   }
@@ -233,7 +233,7 @@ export class BoopApiClient {
 
   /**
    * adminSecretRotation fetches the read-only platform
-   * secret status (BOOP-287 D8) — fingerprints only.
+   * secret status (BOOP-44 D8) — fingerprints only.
    */
   async adminSecretRotation(): Promise<components["schemas"]["AdminSecretRotationResponse"]> {
     return (await this.get("/api/admin/settings/secret-rotation")) as components["schemas"]["AdminSecretRotationResponse"];
@@ -241,7 +241,7 @@ export class BoopApiClient {
 
   /**
    * adminModelMix fetches the per-model runs+cost
-   * aggregation (BOOP-287 D3). Default window 30d.
+   * aggregation (BOOP-44 D3). Default window 30d.
    */
   async adminModelMix(query = ""): Promise<components["schemas"]["AdminModelMixResponse"]> {
     return (await this.get(`/api/admin/metrics/models${query ? `?${query}` : ""}`)) as components["schemas"]["AdminModelMixResponse"];
@@ -279,7 +279,7 @@ export class BoopApiClient {
     return (await this.post(`/api/admin/tenants/${encodeURIComponent(id)}/repos`, { owner, name })) as components["schemas"]["OnboardTenantRepoResponse"];
   }
 
-  // --- BOOP-286: the tenant-detail admin mirrors -----------
+  // --- BOOP-43: the tenant-detail admin mirrors -----------
 
   async adminTenantSummary(id: string): Promise<components["schemas"]["TenantSummary"]> {
     return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}`)) as components["schemas"]["TenantSummary"];
@@ -289,7 +289,7 @@ export class BoopApiClient {
     return (await this.get(`/api/admin/tenants/${encodeURIComponent(id)}/runs${query ? `?${query}` : ""}`)) as components["schemas"]["TenantRunsResponse"];
   }
 
-  // BOOP-383: the cross-tenant runs read surface.
+  // BOOP-132: the cross-tenant runs read surface.
   async adminRuns(query = ""): Promise<components["schemas"]["AdminRunsResponse"]> {
     return (await this.get(`/api/admin/runs${query ? `?${query}` : ""}`)) as components["schemas"]["AdminRunsResponse"];
   }
@@ -298,22 +298,22 @@ export class BoopApiClient {
     return (await this.get(`/api/admin/runs/${encodeURIComponent(id)}`)) as components["schemas"]["AdminRunWithDiagnostics"];
   }
 
-  // BOOP-388: the persisted-run-log presign for a terminal run.
+  // BOOP-137: the persisted-run-log presign for a terminal run.
   async adminRunLogs(id: string): Promise<components["schemas"]["AdminRunLogsResponse"]> {
     return (await this.get(`/api/admin/runs/${encodeURIComponent(id)}/logs`)) as components["schemas"]["AdminRunLogsResponse"];
   }
 
-  // BOOP-391: the system-health aggregation for the /system page.
+  // BOOP-140: the system-health aggregation for the /system page.
   async adminSystemHealth(): Promise<components["schemas"]["AdminSystemHealthResponse"]> {
     return (await this.get("/api/admin/system/health")) as components["schemas"]["AdminSystemHealthResponse"];
   }
 
-  // BOOP-393: the session-gated rerun (confirm + reason).
+  // BOOP-142: the session-gated rerun (confirm + reason).
   async adminRerunRun(id: string, body: { confirm: boolean; reason: string }): Promise<components["schemas"]["AdminRerunResponse"]> {
     return (await this.post(`/api/admin/runs/${encodeURIComponent(id)}/rerun`, body)) as components["schemas"]["AdminRerunResponse"];
   }
 
-  // BOOP-394: the deliberate cancel (confirm + reason).
+  // BOOP-143: the deliberate cancel (confirm + reason).
   async adminCancelRun(id: string, body: { confirm: boolean; reason: string }): Promise<components["schemas"]["AdminCancelResponse"]> {
     return (await this.post(`/api/admin/runs/${encodeURIComponent(id)}/cancel`, body)) as components["schemas"]["AdminCancelResponse"];
   }
@@ -348,7 +348,7 @@ export class BoopApiClient {
 
   /**
    * adminTenantOffboard deletes the tenant's IngressRoute CR
-   * + repo PVCs/Leases and stamps offboarded_at (BOOP-286d).
+   * + repo PVCs/Leases and stamps offboarded_at (BOOP-43).
    * 409 = in-flight runs must drain first, or already
    * offboarded.
    */
@@ -361,7 +361,7 @@ export class BoopApiClient {
   }
 
   /**
-   * logout revokes the session jti (BOOP-250c). The route
+   * logout revokes the session jti (BOOP-24). The route
    * clears the cookie; the response is 200 with no body.
    */
   async logout(): Promise<void> {

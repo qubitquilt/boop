@@ -1,17 +1,17 @@
-# Plan: BOOP-284 — web-tenant: settings (repos, members) + audit
+# Plan: BOOP-41 — web-tenant: settings (repos, members) + audit
 
 Date: 2026-09-21 · Status: draft · Phase 12 · Ticket:
-[BOOP-284](../tickets/BOOP-284-web-tenant-settings-mgmt.md)
-(stack slot 36; depends on BOOP-273/274 (landed), BOOP-280,
-BOOP-278). Wave plans:
-[279](./2026-09-21-phase-11-boop-279-admin-auth-tenants.md)
-· [280](./2026-09-21-phase-12-boop-280-tenant-auth-home-runs.md)
-· [281](./2026-09-21-phase-12-boop-281-tenant-run-detail.md)
-· [282](./2026-09-21-phase-12-boop-282-tenant-settings-config.md)
-· [283](./2026-09-21-phase-12-boop-283-tenant-settings-infra.md)
-· [285](./2026-09-21-phase-12-boop-285-tenant-reports-prs-billing.md)
-· [286](./2026-09-21-phase-11-boop-286-admin-tenant-detail.md)
-· [287](./2026-09-21-phase-11-boop-287-admin-platform-views.md).
+[BOOP-41](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/cfqbtn3y7wles1f3wbg57vq4)
+(stack slot 36; depends on BOOP-30/BOOP-31 (landed), BOOP-37,
+BOOP-35). Wave plans:
+[279](./2026-09-21-phase-11-boop-36-admin-auth-tenants.md)
+· [280](./2026-09-21-phase-12-boop-37-tenant-auth-home-runs.md)
+· [281](./2026-09-21-phase-12-boop-38-tenant-run-detail.md)
+· [282](./2026-09-21-phase-12-boop-39-tenant-settings-config.md)
+· [283](./2026-09-21-phase-12-boop-40-tenant-settings-infra.md)
+· [285](./2026-09-21-phase-12-boop-42-tenant-reports-prs-billing.md)
+· [286](./2026-09-21-phase-11-boop-43-admin-tenant-detail.md)
+· [287](./2026-09-21-phase-11-boop-44-admin-platform-views.md).
 
 ## Goal (ticket, restated)
 
@@ -36,9 +36,9 @@ The audit half is API-complete: `listTenantAudit` exists
 | members list / invite / role / remove | none |
 
 The store already holds everything these need:
-`tenant_repos` + onboarding state (BOOP-214's controller),
-`tenant_memberships` (BOOP-211), and the GitHub client for
-login→user lookup (BOOP-212's token mint path).
+`tenant_repos` + onboarding state (BOOP-14's controller),
+`tenant_memberships` (BOOP-11), and the GitHub client for
+login→user lookup (BOOP-12's token mint path).
 
 ## Decisions
 
@@ -91,11 +91,11 @@ renders only for admins.
 
 D6 — Audit screen: `listTenantAudit` + filters (actor,
 action, target, `<TimeRangePicker>`), row → detail modal
-(full event), CSV export via the BOOP-279 `toCsv` util.
+(full event), CSV export via the BOOP-36 `toCsv` util.
 Action vocabulary: the audit target types the spec already
 names (`config, feedback, rerun, install, tenant,
 platform`) plus the new `member.*` / `secret.update` /
-repo actions from D1/D2 and BOOP-283.
+repo actions from D1/D2 and BOOP-40.
 
 ## Work plan
 
@@ -123,11 +123,11 @@ pnpm --filter @boop/web-tenant dev
 ## Exit criterion mapping
 
 - Repo onboarding transition → D1 + D4 against the landed
-  PVC/Lease controller (BOOP-214).
-- Invite + sign-in → D2 + the landed OAuth flow (BOOP-250).
+  PVC/Lease controller (BOOP-14).
+- Invite + sign-in → D2 + the landed OAuth flow (BOOP-24).
 - Last-admin block → D3 (store + UI).
 - Audit completeness → D6 + the audit rows written in
-  D1/D2 (and BOOP-283's `secret.update` if landed before).
+  D1/D2 (and BOOP-40's `secret.update` if landed before).
 
 ## Doc & CI touchpoints
 
@@ -135,7 +135,7 @@ pnpm --filter @boop/web-tenant dev
   vocabulary.
 - docs/operations.md: repo removal semantics (cleanup Job,
   no inline k8s deletes).
-- tickets README: land BOOP-284.
+- tickets README: land BOOP-41.
 
 ## Risks / open questions
 
@@ -145,11 +145,11 @@ pnpm --filter @boop/web-tenant dev
   implementation against the actual schema.
 - Invite-by-login for a user who has never signed in: the
   membership row exists without a session; their first
-  OAuth pass lands on home (BOOP-250's gate reads the
+  OAuth pass lands on home (BOOP-24's gate reads the
   store, not the claim snapshot).
 - Repo removal with in-flight reviews: the cleanup Job
   must wait out the Lease — reuse the offboard scheduling
-  logic when it lands (BOOP-286 D2) or keep the simplest
+  logic when it lands (BOOP-43 D2) or keep the simplest
   serialized path.
 
 ## Effort

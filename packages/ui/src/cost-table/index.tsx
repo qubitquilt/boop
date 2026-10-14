@@ -93,7 +93,7 @@ const columns: {
 ];
 
 export function toCsv(rows: CostRow[]): string {
-  // BOOP-279 D7: the escaping/quoting now lives in the
+  // BOOP-36 D7: the escaping/quoting now lives in the
   // shared csv.ts util; this wrapper keeps CostRow's
   // column-shaped export for the run-level cost surfaces.
   return toCsvMatrix([
@@ -104,8 +104,8 @@ export function toCsv(rows: CostRow[]): string {
   ]);
 }
 
-// Hand-rolled Blob download — no util library (BOOP-278 D2;
-// the Blob itself moved to the shared csv.ts in BOOP-279).
+// Hand-rolled Blob download — no util library (BOOP-35 D2;
+// the Blob itself moved to the shared csv.ts in BOOP-36).
 export function downloadCsv(rows: CostRow[], filename = "costs.csv"): void {
   const blob = new Blob([toCsv(rows)], { type: "text/csv" });
   const a = document.createElement("a");

@@ -1,16 +1,16 @@
 import Link from "next/link";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
-// BOOP-287e: the settings index. The four surfaces are
-// sibling routes; 287f's persona preview (BOOP-291
+// BOOP-44: the settings index. The four surfaces are
+// sibling routes; 287f's persona preview (BOOP-48
 // dependency) is a forward reference.
 
 const links = [
   { href: "/settings/admins", title: "Admins", detail: "Manage the platform_admins rows." },
   { href: "/settings/feature-flags", title: "Feature flags", detail: "Per-tenant toggles; the next Job picks them up." },
   { href: "/settings/secret-rotation", title: "Secret rotation", detail: "Fingerprints + rotation status." },
-  { href: "/settings/persona-preview", title: "Persona preview", detail: "A fake review under each voice (BOOP-291)." },
-  // BOOP-354. Linked from Settings for discoverability but filed under the
+  { href: "/settings/persona-preview", title: "Persona preview", detail: "A fake review under each voice (BOOP-48)." },
+  // BOOP-103. Linked from Settings for discoverability but filed under the
   // Platform nav group: retrospectives are platform data, and the tenant
   // console never reads them.
   {

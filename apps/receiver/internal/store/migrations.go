@@ -188,40 +188,40 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 7
 	}
-	// v8 (BOOP-210) adds the multi-tenant foundation: a
+	// v8 (BOOP-10) adds the multi-tenant foundation: a
 	// tenants table keyed by slug, plus a tenant_repos table
 	// for the per-tenant repo onboarding state. Both tables
 	// are additive — the legacy `installations` table stays
-	// until BOOP-212, where it is dropped after the backfill
+	// until BOOP-12, where it is dropped after the backfill
 	// in 210d is verified.
 	//
 	// tenants carries the per-customer configuration the
 	// receiver needs to dispatch a review: GitHub App
 	// identity (for per-tenant webhook signing), KMS-encrypted
-	// secrets (BOOP-212 fills the bytes; this migration only
-	// reserves the column), pricing plan (BOOP-260), and
+	// secrets (BOOP-12 fills the bytes; this migration only
+	// reserves the column), pricing plan (BOOP-26), and
 	// quota knobs (daily / monthly review limit,
 	// priority_class, storage_quota_gb). The plan column is
-	// the load-bearing dispatch field — BOOP-231 enforces it
+	// the load-bearing dispatch field — BOOP-21 enforces it
 	// against the K8s PriorityClass this column references.
 	// paused mirrors the legacy `installations.paused` (210d
 	// backfills it).
 	//
 	// tenant_repos carries the per-tenant, per-repo state
-	// the onboarding controller (BOOP-214) and the runner
-	// (BOOP-215) read to find the PVC and Lease for a
+	// the onboarding controller (BOOP-14) and the runner
+	// (BOOP-15) read to find the PVC and Lease for a
 	// given (tenant_id, owner, name) triple. The composite
 	// primary key matches the natural key — a tenant can have
 	// at most one row per repo, and the same repo can
 	// onboard for two tenants only with two distinct rows.
-	// pvc_name and lease_name are nullable until BOOP-214
+	// pvc_name and lease_name are nullable until BOOP-14
 	// provisions them; onboarding_state tracks the
 	// state-machine the controller runs through.
 	//
 	// The encrypted columns are SQLite BYTEA today (the
-	// driver maps to BYTEA on Postgres in BOOP-290). The
+	// driver maps to BYTEA on Postgres in BOOP-47). The
 	// column type name is preserved (`BYTEA`/`BYTEA`) so the
-	// retargeting in BOOP-290 is a sed-grade edit on the
+	// retargeting in BOOP-47 is a sed-grade edit on the
 	// table-CREATE statement, not a data migration.
 	if v < 8 {
 		if err := applyBlock(ctx, db, 8, "migrateV8", migrateV8); err != nil {
@@ -229,22 +229,22 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 8
 	}
-	// v9 (BOOP-211) adds the user-membership and dashboard
+	// v9 (BOOP-11) adds the user-membership and dashboard
 	// token tables. The membership table drives the
-	// RBAC middleware (BOOP-251) — every /api/tenants/*
+	// RBAC middleware (BOOP-25) — every /api/tenants/*
 	// request hits ListMemberships(userID) to find which
 	// tenants the caller can act on. The dashboard-token
 	// table replaces the legacy shared RUNNER_TOKEN for
-	// dashboard access (BOOP-213); each row is one
+	// dashboard access (BOOP-13); each row is one
 	// per-device token (a tenant's oncall laptop is a
 	// distinct row from their CI runner).
 	//
 	// tenant_memberships.key (tenant_id, user_id) is the
 	// natural key: a GitHub user is at most one member of
 	// a tenant. role is the RBAC primitive — the dashboard
-	// admin endpoints (BOOP-275) gate on `admin`; viewer
+	// admin endpoints (BOOP-32) gate on `admin`; viewer
 	// reads gate on `member` or `admin`. The set is closed
-	// for now; a future BOOP-275 expansion to `viewer`
+	// for now; a future BOOP-32 expansion to `viewer`
 	// adds it here as a third value with a check-constraint
 	// bump.
 	//
@@ -267,8 +267,8 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 9
 	}
-	// v10 (BOOP-231) adds the `tenant_id` column to `runs`
-	// so the daily-cap counter (BOOP-231c) joins on
+	// v10 (BOOP-21) adds the `tenant_id` column to `runs`
+	// so the daily-cap counter (BOOP-21) joins on
 	// tenant rather than `installation_id`. Two reasons:
 	//
 	//   - A tenant can own multiple installations
@@ -285,8 +285,8 @@ func applyMigrations(db *sql.DB) error {
 	// `tenants.github_app_id` against `runs.installation_id`
 	// to fill the column where it can. Rows whose
 	// installation_id does not match any tenant (legacy
-	// pre-BOOP-210) stay NULL — the daily-cap counter
-	// silently skips them, matching the pre-BOOP-231
+	// pre-BOOP-10) stay NULL — the daily-cap counter
+	// silently skips them, matching the pre-BOOP-21
 	// "no cap" behaviour for legacy installs.
 	//
 	// ON DELETE CASCADE on the FK means deleting a tenant
@@ -304,9 +304,9 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 10
 	}
-	// v11 (BOOP-221) adds the `artifacts` table. The
+	// v11 (BOOP-18) adds the `artifacts` table. The
 	// table backs the run-detail page's artifact list
-	// (BOOP-281d) and the dashboard's admin audit
+	// (BOOP-38) and the dashboard's admin audit
 	// ("which runs produced which artifacts"). The
 	// schema is:
 	//
@@ -351,16 +351,16 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 11
 	}
-	// v12 (BOOP-270) adds the `tenant_config` table: the
+	// v12 (BOOP-27) adds the `tenant_config` table: the
 	// per-tenant review configuration the settings UI
-	// (BOOP-282/283) edits and the runner consumes. One
+	// (BOOP-39/BOOP-40) edits and the runner consumes. One
 	// row per tenant — the PK is the FK.
 	//
 	// The JSON columns are SQLite TEXT today. SQLite has
 	// no `jsonb` type; the json1 functions (json_patch)
 	// operate on TEXT and the driver keeps the documents
 	// valid on every write. The column type name is
-	// preserved (`TEXT` → `JSONB`), so the BOOP-290
+	// preserved (`TEXT` → `JSONB`), so the BOOP-47
 	// Postgres retarget is a sed-grade edit on the
 	// table-CREATE statement, not a data migration — the
 	// same trick the encrypted BYTEA columns use.
@@ -386,7 +386,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                pause | continue |
 	//                                continue_bill_overage}.
 	//                                {} = no tenant-level
-	//                                cap (the BOOP-231
+	//                                cap (the BOOP-21
 	//                                daily cap still
 	//                                applies).
 	//   runner_image     TEXT JSON — {repository, tag,
@@ -400,7 +400,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                active_deadline_seconds,
 	//                                per_stage_timeouts}.
 	//   setup_manifest   TEXT JSON — parsed .boop/setup.yaml
-	//                                (BOOP-202). {} = repo's
+	//                                (BOOP-8). {} = repo's
 	//                                own manifest wins.
 	//   retention        TEXT JSON — {artifact_days,
 	//                                log_days,
@@ -418,7 +418,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                 (SQL default is the
 	//                                 millisecond fallback).
 	//   updated_by       TEXT — the GitHub login from the
-	//                                session JWT (BOOP-250
+	//                                session JWT (BOOP-24
 	//                                claims) for UI edits;
 	//                                "system" for the seed.
 	//
@@ -431,10 +431,10 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 12
 	}
-	// v13 (BOOP-271) adds the `review_feedback` table:
+	// v13 (BOOP-28) adds the `review_feedback` table:
 	// the "this was a poor review" signal from the run
-	// detail page (BOOP-281's feedback form lands the POST
-	// in BOOP-274b). One row per feedback event; zero or
+	// detail page (BOOP-38's feedback form lands the POST
+	// in BOOP-31). One row per feedback event; zero or
 	// more rows may reference the findings the feedback is
 	// about.
 	//
@@ -442,7 +442,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                  minted by the store
 	//                                  helper, never by the
 	//                                  client. TEXT here;
-	//                                  BOOP-290 keeps TEXT
+	//                                  BOOP-47 keeps TEXT
 	//                                  (Postgres uuid is a
 	//                                  text-compatible
 	//                                  canonical form).
@@ -472,7 +472,7 @@ func applyMigrations(db *sql.DB) error {
 	//                                          be a member
 	//                                          to reach the
 	//                                          endpoint
-	//                                          (BOOP-251
+	//                                          (BOOP-25
 	//                                          gates the
 	//                                          POST), but
 	//                                          the
@@ -493,7 +493,7 @@ func applyMigrations(db *sql.DB) error {
 	//   finding_pks          TEXT — nullable JSON array of
 	//                                  findings.pk integers.
 	//                                  SQLite has no int[]
-	//                                  (BOOP-290 retypes to
+	//                                  (BOOP-47 retypes to
 	//                                  integer[]); the
 	//                                  helper validates the
 	//                                  array and that every
@@ -521,10 +521,10 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 13
 	}
-	// v14 (BOOP-272) adds the `tracked_prs` table: one row
+	// v14 (BOOP-29) adds the `tracked_prs` table: one row
 	// per PR the receiver has seen for a tenant, whether or
 	// not a review was triggered. It backs the tenant UI's
-	// PRs feed (BOOP-285b) and the on-demand "Review now"
+	// PRs feed (BOOP-42) and the on-demand "Review now"
 	// button.
 	//
 	//   tenant_id / owner / repo / pr_number — the composite
@@ -565,10 +565,10 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 14
 	}
-	// v15 (BOOP-274) extends `tracked_prs` with the
+	// v15 (BOOP-31) extends `tracked_prs` with the
 	// "who triggered a review on this PR" attribution the
 	// tenant UI's "triggered_by" filter joins against.
-	// Without these columns the BOOP-274c on-demand
+	// Without these columns the BOOP-31 on-demand
 	// "Review now" POST cannot answer "show me the runs I
 	// asked for" — the user's signal of intent is the
 	// issue_comment sender login on @BoopPr review
@@ -576,19 +576,19 @@ func applyMigrations(db *sql.DB) error {
 	// that opened the PR.
 	//
 	// Both columns are nullable: a tracked_prs row created
-	// before v15 (the BOOP-272 webhook upsert never wrote
+	// before v15 (the BOOP-29 webhook upsert never wrote
 	// them) stays NULL, and a fresh webhook that lands
 	// before the PR author / sender are known stays NULL
 	// until a later event fills them in. The "mine" /
 	// "triggered_by" filters' join keeps the unmapped rows
-	// out of the filtered page (the BOOP-274c "Review now"
+	// out of the filtered page (the BOOP-31 "Review now"
 	// POST is the recovery path that fills them in).
 	//
 	//   triggered_by_user_id BIGINT — nullable; the
 	//       GitHub user id of the user who triggered the
 	//       most recent review on this PR. Stamped by
 	//       MarkPRTriggeredBy on every successful
-	//       submitJob + on every BOOP-274c on-demand review
+	//       submitJob + on every BOOP-31 on-demand review
 	//       POST.
 	//   triggered_by_login   TEXT — nullable; the
 	//       corresponding GitHub login (for the dashboard's
@@ -599,8 +599,8 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 15
 	}
-	// v16 (BOOP-279) creates the `platform_admins` table: the
-	// store-backed allow list the admin SSO flow (BOOP-279a)
+	// v16 (BOOP-36) creates the `platform_admins` table: the
+	// store-backed allow list the admin SSO flow (BOOP-36)
 	// checks a caller against before minting a
 	// boop_admin_session JWT.
 	//
@@ -625,7 +625,7 @@ func applyMigrations(db *sql.DB) error {
 	//       SQL-seeded (docs/operations.md documents the
 	//       step).
 	//
-	// BOOP-251d's BOOP_PLATFORM_ADMIN_IDS env list stays the
+	// BOOP-25's BOOP_PLATFORM_ADMIN_IDS env list stays the
 	// claim-stamp source for the tenant boop_session JWTs;
 	// this table is the admin-SSO surface's source of truth.
 	// Precedence is documented in docs/secrets.md.
@@ -635,7 +635,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 16
 	}
-	// v17 (BOOP-286) marks tenant offboarding on the tenants
+	// v17 (BOOP-43) marks tenant offboarding on the tenants
 	// row. The offboard endpoint (DELETE /api/admin/tenants/{id})
 	// removes the tenant's IngressRoute CR + repo PVCs/Leases
 	// and stamps these columns instead of deleting the row:
@@ -661,7 +661,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 17
 	}
-	// v18 (BOOP-287) creates the feature_flags table: the
+	// v18 (BOOP-44) creates the feature_flags table: the
 	// per-tenant flag rows the settings UI toggles and
 	// submitJob resolves into the runner's
 	// BOOP_FEATURE_FLAGS_JSON env var.
@@ -684,7 +684,7 @@ func applyMigrations(db *sql.DB) error {
 		v = 18
 	}
 
-	// v19 (BOOP-283): the tenant_secrets table — per-tenant
+	// v19 (BOOP-40): the tenant_secrets table — per-tenant
 	// non-config secrets (kind-scoped, today only
 	// `openrouter`), KMS-envelope encrypted by the handler
 	// before the store ever sees the bytes. The store layer
@@ -706,13 +706,13 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 19
 	}
-	// v20 (BOOP-289): tenants.allowed_cli_client_ids — the
+	// v20 (BOOP-46): tenants.allowed_cli_client_ids — the
 	// per-tenant CLI allow-list the /auth/tenant/<slug>/
 	// cli-callback flow checks before minting a session.
 	// The ticket's `text[]` is the Postgres spelling; on
 	// SQLite the column is a JSON array TEXT (the same
 	// convention tenant_config uses for allowed_repos), and
-	// BOOP-290 ports it to a real text[] unchanged.
+	// BOOP-47 ports it to a real text[] unchanged.
 	//
 	// Backfill: every existing tenant gets ["boop-cli"] so
 	// already-onboarded tenants can use the CLI without
@@ -724,7 +724,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 20
 	}
-	// v21 (BOOP-291): persona ownership moves to the DB.
+	// v21 (BOOP-48): persona ownership moves to the DB.
 	// personas carries the platform-authored voices (body
 	// JSONB with addendum_slots + hard/soft rules; tier_min
 	// pre-gates 292's full ladder); tenant_config gains
@@ -740,12 +740,12 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 21
 	}
-	// v22 (BOOP-292): the skills table — the catalog moves
+	// v22 (BOOP-49): the skills table — the catalog moves
 	// from code to the DB (D0's re-scope: seeded from the
 	// generated skill index, not a hand-written fixture) —
 	// plus tier_skill_quotas, the per-tier dispatch ceiling
 	// (3/5/8/12) that turns the pricing ladder into a
-	// feature. Review caps stay with BOOP-210/231; this
+	// feature. Review caps stay with BOOP-10/BOOP-21; this
 	// table owns only the skills-per-review ceiling.
 	if v < 22 {
 		if err := applyBlock(ctx, db, 22, "migrateV22", migrateV22); err != nil {
@@ -753,7 +753,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 22
 	}
-	// v23 (BOOP-347): the prior-findings classification becomes a column, and
+	// v23 (BOOP-96): the prior-findings classification becomes a column, and
 	// rejected findings learn which stage killed them.
 	//
 	// prior_findings is the recall-and-action half of review effectiveness.
@@ -776,7 +776,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 23
 	}
-	// v24 (BOOP-348): the validator's per-finding verdict and reason.
+	// v24 (BOOP-97): the validator's per-finding verdict and reason.
 	//
 	// Without these, "the validator confirmed this finding, and here is
 	// why" and "the validator was unavailable, so everything was confirmed
@@ -793,7 +793,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 24
 	}
-	// v25–v27 (BOOP-349): the retrospective tables. retrospectives is the unit
+	// v25–v27 (BOOP-98): the retrospective tables. retrospectives is the unit
 	// of dispatch (one row per analysed run), retrospective_observations is
 	// what the analyzer produced, and retro_themes is the rollup that turns
 	// 41 prose reports into one countable claim.
@@ -820,7 +820,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 27
 	}
-	// v28 (BOOP-370) promotes `tracked_prs` to `prs` and widens
+	// v28 (BOOP-119) promotes `tracked_prs` to `prs` and widens
 	// it. The table was already keyed by PR, already survived
 	// PruneRuns (which deletes only from `runs`), and was
 	// referenced by nothing outside the receiver, so promoting
@@ -842,11 +842,11 @@ func applyMigrations(db *sql.DB) error {
 	//   github_updated_at — the upstream `updated_at`, so the
 	//       tenant can tell "stale row" from "unchanged PR".
 	//   first_reviewed_at — when Boop first reviewed the PR,
-	//       stamped by the review pipeline (BOOP-374/375),
+	//       stamped by the review pipeline (BOOP-123/BOOP-124),
 	//       which is why it is not derived from `runs` here.
 	//
 	// Every new column is nullable with no default: they are
-	// populated by a GitHub fetch (BOOP-373), so NULL means
+	// populated by a GitHub fetch (BOOP-122), so NULL means
 	// "not fetched yet" and a default would claim a value
 	// nobody observed.
 	if v < 28 {
@@ -855,7 +855,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 28
 	}
-	// v29 (BOOP-371) creates the two PR-scoped tables that are
+	// v29 (BOOP-120) creates the two PR-scoped tables that are
 	// NOT cascaded from `runs`: pr_findings and pr_summaries.
 	// `findings` is per-run with ON DELETE CASCADE, so the whole
 	// history of a long-lived PR evaporates at the 365-day
@@ -863,7 +863,7 @@ func applyMigrations(db *sql.DB) error {
 	// and its run summaries past that sweep instead.
 	//
 	//   pr_findings — one row per (PR, fingerprint). The
-	//       fingerprint is the candidate match key; BOOP-374's
+	//       fingerprint is the candidate match key; BOOP-123's
 	//       classifier verdict is what moves `state`. Columns:
 	//       the finding facts as last reported, the state
 	//       machine (open | resolved | not-verifiable), the
@@ -872,7 +872,7 @@ func applyMigrations(db *sql.DB) error {
 	//       an FK would turn that into a write failure, the
 	//       same reason prior_findings.finding_id has none),
 	//       and the GitHub thread-resolution bookkeeping
-	//       consumed by BOOP-376.
+	//       consumed by BOOP-125.
 	//   pr_summaries — one row per run that produced a
 	//       structured summary, PK run_id. Content columns are
 	//       the artifact's parsed shape; s3_key points at the
@@ -889,7 +889,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 29
 	}
-	// v30 (BOOP-372) links runs to prs: the composite FK over
+	// v30 (BOOP-121) links runs to prs: the composite FK over
 	// the four key columns runs already carries, plus the index
 	// the EnsurePR lookup and the PR's run history read.
 	//
@@ -902,7 +902,7 @@ func applyMigrations(db *sql.DB) error {
 	// transaction. Unvalidated still enforces every new insert
 	// and update, which is the entire requirement; the legacy
 	// tail is covered by RepairMissingPRs in the retention tick
-	// (BOOP-371), not by validation.
+	// (BOOP-120), not by validation.
 	//
 	// No ON DELETE clause (NO ACTION, the default): a prs row
 	// referenced by a live run must not be deletable, and the
@@ -918,17 +918,17 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 30
 	}
-	// v31 (BOOP-385) creates `run_stats`, the per-run
+	// v31 (BOOP-134) creates `run_stats`, the per-run
 	// analysis-conditions row the runner POSTs at end-of-run.
 	// Renumbered after the landed PR-entity migrations
-	// (BOOP-370..372); see the v31 block below.
+	// (BOOP-119..121); see the v31 block below.
 	if v < 31 {
 		if err := applyBlock(ctx, db, 31, "migrateV31", migrateV31); err != nil {
 			return fmt.Errorf("migration 31: %w", err)
 		}
 		v = 31
 	}
-	// v32 (BOOP-394) adds the cancel-request columns. The
+	// v32 (BOOP-143) adds the cancel-request columns. The
 	// cancel handler records the request; the reconciler owns
 	// the status transition. Renumbered after the landed
 	// PR-entity migrations; see the v32 block below.
@@ -938,7 +938,7 @@ func applyMigrations(db *sql.DB) error {
 		}
 		v = 32
 	}
-	// v33 (BOOP-292d): the pr_type_experts table — the PR-type →
+	// v33 (BOOP-49): the pr_type_experts table — the PR-type →
 	// default-skill-pool map moves from the runner's static
 	// PR_TYPE_DEFAULT_POOLS to a seeded, admin-overridable store
 	// table. Seeded at boot from the embedded fixture
@@ -1074,7 +1074,7 @@ func migrateV2(ctx context.Context, tx *sql.Tx) error {
 // given column. Postgres has no portable ADD COLUMN IF NOT
 // EXISTS in the database/sql path, so the idempotent path
 // stays a catalog check — information_schema replaces
-// SQLite's PRAGMA table_info (BOOP-290). Works against the
+// SQLite's PRAGMA table_info (BOOP-47). Works against the
 // pool or the migration transaction.
 func hasColumn(ctx context.Context, db execer, table, col string) (bool, error) {
 	rows, err := db.QueryContext(ctx, `SELECT COUNT(*) FROM information_schema.columns
@@ -1423,7 +1423,7 @@ func migrateV7(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV9 (BOOP-211) adds the user-membership and
+// migrateV9 (BOOP-11) adds the user-membership and
 // dashboard-token tables. See the v9 block in
 // applyMigrations for the rationale; this is the schema
 // half.
@@ -1463,7 +1463,7 @@ func migrateV9(ctx context.Context, tx *sql.Tx) error {
 			last_seen_at TIMESTAMPTZ,
 			PRIMARY KEY (tenant_id, user_id)
 		)`)
-	// idx_tenant_memberships_user_id is BOOP-251's hot path:
+	// idx_tenant_memberships_user_id is BOOP-25's hot path:
 	// the RBAC middleware calls ListMemberships(userID)
 	// on every authenticated request. Without the index
 	// the lookup is a scan across every membership row
@@ -1499,19 +1499,19 @@ func migrateV9(ctx context.Context, tx *sql.Tx) error {
 //	                                    | enterprise.
 //	github_app_id               BIGINT — the GitHub
 //	                                         installation id;
-//	                                         BOOP-212 joins
+//	                                         BOOP-12 joins
 //	                                         installation_id
 //	                                         → tenant via
 //	                                         this column.
 //	github_app_client_id        TEXT — null until the
 //	                                     per-tenant onboarding
-//	                                     controller (BOOP-241)
+//	                                     controller (BOOP-23)
 //	                                     lands.
 //	github_app_client_secret_enc BYTEA — KMS-envelope bytes;
-//	                                     null today, BOOP-212
+//	                                     null today, BOOP-12
 //	                                     writes.
 //	webhook_secret_enc          BYTEA — same.
-//	openrouter_api_key_enc      BYTEA — null until BOOP-273
+//	openrouter_api_key_enc      BYTEA — null until BOOP-30
 //	                                     lets a tenant BYOK
 //	                                     their LLM key.
 //	openrouter_monthly_budget_usd NUMERIC — soft cap the
@@ -1520,9 +1520,9 @@ func migrateV9(ctx context.Context, tx *sql.Tx) error {
 //	monthly_review_limit        BIGINT — hard cap; 0 = none.
 //	priority_class              TEXT — K8s PriorityClass the
 //	                                     runner Job uses;
-//	                                     BOOP-231 enforces.
+//	                                     BOOP-21 enforces.
 //	storage_quota_gb            BIGINT — soft cap the
-//	                                     artifact store (BOOP-220)
+//	                                     artifact store (BOOP-17)
 //	                                     enforces.
 //	paused                      BIGINT — 0/1; mirrors
 //	                                      installations.paused
@@ -1542,9 +1542,9 @@ func migrateV9(ctx context.Context, tx *sql.Tx) error {
 //	name             TEXT — GitHub repo slug.
 //	Composite PK (tenant_id, owner, name).
 //	pvc_name         TEXT — K8s PVC name; null until
-//	                         BOOP-214 provisions it.
+//	                         BOOP-14 provisions it.
 //	lease_name       TEXT — K8s Lease name; null until
-//	                         BOOP-214.
+//	                         BOOP-14.
 //	default_branch   TEXT — 'main' default; the onboarding
 //	                         controller reads this to seed
 //	                         the webhook subscription.
@@ -1579,13 +1579,13 @@ func migrateV8(ctx context.Context, tx *sql.Tx) error {
 			created_at TIMESTAMPTZ NOT NULL,
 			updated_at TIMESTAMPTZ NOT NULL
 		)`)
-	// idx_tenants_github_app_id is the BOOP-212 hot path:
+	// idx_tenants_github_app_id is the BOOP-12 hot path:
 	// the receiver's webhook handler looks up
 	// `tenants` by `installation_id` (GitHub's id) on every
 	// delivery. Without the index the lookup is a full scan
 	// on every PR webhook.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenants_github_app_id ON tenants(github_app_id)`)
-	// idx_tenants_plan feeds BOOP-231's tier-enforcement
+	// idx_tenants_plan feeds BOOP-21's tier-enforcement
 	// dashboard query ("how many tenants on the team plan
 	// are over their monthly cap?").
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenants_plan ON tenants(plan)`)
@@ -1602,34 +1602,34 @@ func migrateV8(ctx context.Context, tx *sql.Tx) error {
 			last_synced_sha  TEXT,
 			PRIMARY KEY (tenant_id, owner, name)
 		)`)
-	// idx_tenant_repos_pvc is BOOP-215's hot path: the
+	// idx_tenant_repos_pvc is BOOP-15's hot path: the
 	// runner looks up the PVC for a (tenant_id, owner, name)
 	// triple. Without the index the lookup is a scan; with
 	// it, the B-tree descent matches the PK order.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_repos_pvc ON tenant_repos(pvc_name)`)
 	// idx_tenant_repos_state feeds the onboarding
-	// controller's poll loop (BOOP-214): "give me every
+	// controller's poll loop (BOOP-14): "give me every
 	// tenant_repo whose onboarding_state = 'pending'".
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_tenant_repos_state ON tenant_repos(onboarding_state)`)
 	return m.migrationError()
 }
 
-// migrateV10 (BOOP-231) adds the `tenant_id` column to
+// migrateV10 (BOOP-21) adds the `tenant_id` column to
 // `runs` and backfills existing rows. The column is
 // nullable because not every row will resolve — legacy
-// installs predating BOOP-210 have `installation_id`
+// installs predating BOOP-10 have `installation_id`
 // values that no tenant maps from. A NULL `tenant_id`
 // stays NULL; the daily-cap counter skips it (matching
-// the pre-BOOP-231 "no cap" behaviour for legacy
+// the pre-BOOP-21 "no cap" behaviour for legacy
 // installs).
 //
 // The backfill joins `tenants.github_app_id` to
 // `runs.installation_id` for the rows that DO match. The
 // UPDATE uses `COALESCE(tenant_id, ...)` so re-running
 // the migration does not overwrite rows the receiver
-// has already populated post-BOOP-231.
+// has already populated post-BOOP-21.
 //
-// idx_runs_tenant_created is the BOOP-231 hot path:
+// idx_runs_tenant_created is the BOOP-21 hot path:
 // CountTenantReviewsToday filters by
 // (tenant_id, created_at >= midnight_utc). Without
 // this index the count is a sequential scan over every
@@ -1659,7 +1659,7 @@ func migrateV10(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV11 (BOOP-221) creates the artifacts table.
+// migrateV11 (BOOP-18) creates the artifacts table.
 // See the v11 block in applyMigrations for the column
 // rationale.
 func migrateV11(ctx context.Context, tx *sql.Tx) error {
@@ -1679,14 +1679,14 @@ func migrateV11(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV12 (BOOP-270) creates the tenant_config table.
+// migrateV12 (BOOP-27) creates the tenant_config table.
 // See the v12 block in applyMigrations for the column-by-
 // column rationale.
 func migrateV12(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v12")
 	// jsonb_merge_patch implements RFC 7396 merge-patch —
 	// the exact semantics SQLite's json_patch provided for
-	// the tenant config merge (BOOP-290). Postgres has no
+	// the tenant config merge (BOOP-47). Postgres has no
 	// built-in recursive merge-patch (|| is a shallow
 	// merge), so the function is defined here, next to the
 	// table it serves: null deletes the key, objects merge
@@ -1743,7 +1743,7 @@ func migrateV12(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV13 (BOOP-271) creates the review_feedback table.
+// migrateV13 (BOOP-28) creates the review_feedback table.
 // See the v13 block in applyMigrations for the column-by-
 // column rationale.
 func migrateV13(ctx context.Context, tx *sql.Tx) error {
@@ -1762,13 +1762,13 @@ func migrateV13(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_run ON review_feedback(run_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_tenant_created ON review_feedback(tenant_id, created_at DESC)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_user_created ON review_feedback(submitted_by_user_id, created_at DESC)`)
-	// BOOP-290a: GIN on the JSONB feedback columns — the
+	// BOOP-47: GIN on the JSONB feedback columns — the
 	// finding-level rollups unpack finding_pks per row.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_review_feedback_pks ON review_feedback USING gin(finding_pks)`)
 	return m.migrationError()
 }
 
-// migrateV14 (BOOP-272) creates the tracked_prs table.
+// migrateV14 (BOOP-29) creates the tracked_prs table.
 // See the v14 block in applyMigrations for the column-by-
 // column rationale.
 func migrateV14(ctx context.Context, tx *sql.Tx) error {
@@ -1793,13 +1793,13 @@ func migrateV14(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV15 (BOOP-274) extends the tracked_prs table with
+// migrateV15 (BOOP-31) extends the tracked_prs table with
 // the "who triggered a review on this PR" attribution. See
 // the v15 block in applyMigrations for the rationale; this
 // is the schema half. Both columns are nullable and
 // indexed for the (tenant_id, triggered_by_user_id,
-// last_seen_at DESC) lookup the BOOP-274c on-demand review
-// POST + the BOOP-274a runs-list "triggered_by" filter run.
+// last_seen_at DESC) lookup the BOOP-31 on-demand review
+// POST + the BOOP-31 runs-list "triggered_by" filter run.
 func migrateV15(ctx context.Context, tx *sql.Tx) error {
 	m := newMigration(ctx, tx, "migration v15")
 	m.addColumn("tracked_prs", "triggered_by_user_id", "BIGINT")
@@ -1813,7 +1813,7 @@ func migrateV15(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV16 (BOOP-279) creates the platform_admins table.
+// migrateV16 (BOOP-36) creates the platform_admins table.
 // See the v16 block in applyMigrations for the column-by-
 // column rationale.
 func migrateV16(ctx context.Context, tx *sql.Tx) error {
@@ -1829,7 +1829,7 @@ func migrateV16(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV17 (BOOP-286) adds the offboarding stamp to the
+// migrateV17 (BOOP-43) adds the offboarding stamp to the
 // tenants table. See the v17 block in applyMigrations for
 // the rationale.
 func migrateV17(ctx context.Context, tx *sql.Tx) error {
@@ -1921,7 +1921,7 @@ func writeUserVersion(ctx context.Context, tx *sql.Tx, v int, name string) error
 	return err
 }
 
-// migrateV18 (BOOP-287) creates the feature_flags table.
+// migrateV18 (BOOP-44) creates the feature_flags table.
 // See the v18 block in applyMigrations for the column-by-
 // column rationale.
 func migrateV18(ctx context.Context, tx *sql.Tx) error {
@@ -1952,7 +1952,7 @@ func migrateV19(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV20 adds tenants.allowed_cli_client_ids (BOOP-289)
+// migrateV20 adds tenants.allowed_cli_client_ids (BOOP-46)
 // and backfills the well-known CLI client id for every
 // existing tenant so the loopback login works without a
 // re-onboarding pass.
@@ -2033,7 +2033,7 @@ func migrateV22(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV23 (BOOP-347) adds the prior_findings table and
+// migrateV23 (BOOP-96) adds the prior_findings table and
 // findings.reject_stage. See the v23 block in RunMigrations for why
 // finding_id is not a FK.
 func migrateV23(ctx context.Context, tx *sql.Tx) error {
@@ -2050,7 +2050,7 @@ func migrateV23(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_prior_findings_run ON prior_findings(run_id)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_prior_findings_finding ON prior_findings(finding_id)`)
 	// The status rollup the sampler's prior_still_open stratum reads
-	// (BOOP-350: `fixed = 0 AND still_open >= 1`). Without it that stratum
+	// (BOOP-99: `fixed = 0 AND still_open >= 1`). Without it that stratum
 	// scans every prior_findings row on every tick.
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_prior_findings_status ON prior_findings(run_id, status)`)
 	// Nullable, no CHECK: a runner predating this ticket sends only
@@ -2059,7 +2059,7 @@ func migrateV23(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV24 (BOOP-348) adds the validator's verdict + reason to findings.
+// migrateV24 (BOOP-97) adds the validator's verdict + reason to findings.
 // The CHECK on validator_verdict mirrors review_feedback.category: the store
 // drops an unknown string rather than coercing it, and the DB is the last
 // line of defence against a bad value reaching the rollup.
@@ -2074,7 +2074,7 @@ func migrateV24(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV25 (BOOP-349) creates `retrospectives` — one row per analysed run.
+// migrateV25 (BOOP-98) creates `retrospectives` — one row per analysed run.
 //
 // UNIQUE (run_id) is load-bearing in two places. It makes a re-analysis an
 // update rather than a second row, and it is the arbiter when two samplers
@@ -2121,7 +2121,7 @@ func migrateV25(ctx context.Context, tx *sql.Tx) error {
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_stratum ON retrospectives(stratum, status)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_window ON retrospectives(window_seed)`)
 	m.createIndex(`CREATE INDEX IF NOT EXISTS idx_retrospectives_tenant ON retrospectives(tenant_id, started_at DESC)`)
-	// BOOP-356: the analyzer's free-form per-stage notes. Persisted because
+	// BOOP-105: the analyzer's free-form per-stage notes. Persisted because
 	// two things need them: the admin detail view shows them, and the scope
 	// alarm reads notes.scope_violations rather than keeping a second
 	// counter in step with prose a human reads on the console.
@@ -2129,13 +2129,13 @@ func migrateV25(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV26 (BOOP-349) creates `retrospective_observations`.
+// migrateV26 (BOOP-98) creates `retrospective_observations`.
 //
 // `evidence` is JSONB because it is an array of strings the analyzer
 // appends to. No GIN index: nothing queries inside the array, and an unused
 // GIN index is write cost on every observation.
 //
-// `signature` is deliberately free-text with no CHECK. BOOP-346's exit
+// `signature` is deliberately free-text with no CHECK. BOOP-95's exit
 // criterion that ≤15 distinct signatures appear across a corpus is a
 // rubric-tuning signal, not a schema constraint — a closed enum would make
 // a genuinely new observation mode a migration.
@@ -2162,7 +2162,7 @@ func migrateV26(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV27 (BOOP-349) creates `retro_themes`, the rollup.
+// migrateV27 (BOOP-98) creates `retro_themes`, the rollup.
 //
 // PRIMARY KEY (signature, subsystem) rather than signature alone: two
 // subsystems can legitimately reach the same conclusion ("no evidence" in
@@ -2194,7 +2194,7 @@ func migrateV27(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV28 (BOOP-370) renames tracked_prs to prs and adds
+// migrateV28 (BOOP-119) renames tracked_prs to prs and adds
 // the GitHub width the PR detail view needs. See the v28
 // block in applyMigrations for the column rationale.
 //
@@ -2216,7 +2216,7 @@ func migrateV28(ctx context.Context, tx *sql.Tx) error {
 			return fmt.Errorf("migration v28: rename tracked_prs to prs: %w", err)
 		}
 	}
-	// The two BOOP-272/274 indexes keep their old names through a
+	// The two BOOP-29/BOOP-31 indexes keep their old names through a
 	// table rename in Postgres, which would leave the schema
 	// describing a table that does not exist. Both renames are
 	// conditional for the same reason as the table's: a fresh
@@ -2232,7 +2232,7 @@ func migrateV28(ctx context.Context, tx *sql.Tx) error {
 	}
 
 	// GitHub PR facts the detail header reads. All nullable with
-	// no default: BOOP-373 populates them from a fetch, and a
+	// no default: BOOP-122 populates them from a fetch, and a
 	// default would assert a value nobody observed.
 	m.addColumn("prs", "body", "TEXT")
 	m.addColumn("prs", "draft", "BOOLEAN")
@@ -2253,7 +2253,7 @@ func migrateV28(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV29 (BOOP-371) creates pr_findings + pr_summaries,
+// migrateV29 (BOOP-120) creates pr_findings + pr_summaries,
 // the PR-scoped tables that outlive run retention. See the v29
 // block in applyMigrations for the column rationale.
 //
@@ -2318,7 +2318,7 @@ func migrateV29(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV30 (BOOP-372) links runs to prs. See the v30 block
+// migrateV30 (BOOP-121) links runs to prs. See the v30 block
 // in applyMigrations for the NOT VALID / never-validate /
 // NO ACTION reasoning.
 //
@@ -2444,11 +2444,11 @@ func indexExists(ctx context.Context, db execer, name string) (bool, error) {
 	return n > 0, rows.Err()
 }
 
-// migrateV31 (BOOP-385) creates `run_stats`, the per-run
+// migrateV31 (BOOP-134) creates `run_stats`, the per-run
 // analysis-conditions row the runner POSTs at end-of-run
 // (repo size, diff shape, codegraph index shape). One row per
 // run, keyed one-to-one; NULL means the runner never reported
-// the figure (every run before BOOP-385, and any run whose
+// the figure (every run before BOOP-134, and any run whose
 // stats POST failed) — absence is information, so there is no
 // backfill and no zero-default beyond the codegraph flag's
 // schema default. Renumbered to v31 after the landed
@@ -2474,7 +2474,7 @@ func migrateV31(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV32 (BOOP-394) adds the cancel-request columns. The
+// migrateV32 (BOOP-143) adds the cancel-request columns. The
 // cancel handler records the request (who + when); the
 // reconciler owns the status transition, so a direct
 // status write from the handler — which would race the
@@ -2487,7 +2487,7 @@ func migrateV32(ctx context.Context, tx *sql.Tx) error {
 	return m.migrationError()
 }
 
-// migrateV33 (BOOP-292d) creates `pr_type_experts`: the PR-type
+// migrateV33 (BOOP-49) creates `pr_type_experts`: the PR-type
 // → default-skill-pool map the runner's classifier used to carry
 // as a static TS map (PR_TYPE_DEFAULT_POOLS). Moving it to the
 // DB makes the per-type dispatch pool admin-overridable and

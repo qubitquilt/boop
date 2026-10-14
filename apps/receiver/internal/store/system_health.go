@@ -1,16 +1,16 @@
 package store
 
-// BOOP-391: the system-health aggregation the /system page
+// BOOP-140: the system-health aggregation the /system page
 // reads. One response assembled from the store's own columns —
 // counts by status, heartbeat staleness, duration percentiles,
 // failure-class split, run_stats analysis conditions, and the
 // per-tenant fleet rollup.
 //
 // Everything is NULL-tolerant: run_stats is sparse until the
-// runner reports (BOOP-386), and percentile windows with too
+// runner reports (BOOP-135), and percentile windows with too
 // few completed runs return nil rather than a number computed
 // from three samples — the same anti-lie instinct as
-// BOOP-354's population_claim_supported.
+// BOOP-103's population_claim_supported.
 
 import (
 	"context"

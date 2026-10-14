@@ -1,4 +1,4 @@
-# BOOP-339: the syntax frontend comes from mirror.gcr.io too —
+# BOOP-89: the syntax frontend comes from mirror.gcr.io too —
 # `docker/dockerfile` is itself a Docker Hub image, and BuildKit
 # fetches it before it reads anything else in this file.
 # syntax=mirror.gcr.io/docker/dockerfile:1

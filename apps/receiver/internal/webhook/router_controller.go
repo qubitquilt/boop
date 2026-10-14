@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-240: Traefik IngressRoute controller.
+// BOOP-22: Traefik IngressRoute controller.
 //
 // Each tenant's GitHub App delivers webhooks to
 // https://boop.example.com/webhook/<slug>. The receiver
@@ -111,7 +111,7 @@ type ingressRouteControllerOptions struct {
 	Interval  time.Duration
 }
 
-// StartIngressRouteController kicks off the BOOP-240c
+// StartIngressRouteController kicks off the BOOP-22
 // reconcile loop and returns a stop func. The controller
 // is best-effort: every tick is independent, every failure
 // is logged and skipped. The returned cancel func is safe
@@ -334,7 +334,7 @@ func (r *ingressRouteReconciler) reconcileOnce(ctx context.Context) error {
 		if t.ID == "" {
 			continue
 		}
-		// BOOP-286 (review fix): an offboarded tenant's
+		// BOOP-43 (review fix): an offboarded tenant's
 		// route is DELETED by the offboard endpoint — the
 		// reconciler must not re-apply it one tick later.
 		// Offboarded tenants are left out of `want`, so

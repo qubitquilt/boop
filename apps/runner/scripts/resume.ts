@@ -11,7 +11,7 @@
 //   output/expert-failures.json    the previous artifact's
 //                                  failed-expert list
 //   output/artifact.manifest.json  totals.parseFailed etc.
-//                                  (BOOP-324; manifest.json is a
+//                                  (BOOP-74; manifest.json is a
 //                                  one-release pointer, legacy
 //                                  artifacts still work)
 //   output/run.jsonl               every JSON log line
@@ -141,7 +141,7 @@ export async function inspectPreviousRun(
   const artifactFailures = await readJson<Array<{ name: string; err: unknown }>>(
     path.join(paths.output, "expert-failures.json"),
   );
-  // BOOP-324: artifact.manifest.json is the single manifest
+  // BOOP-74: artifact.manifest.json is the single manifest
   // (run/pr/totals moved there). manifest.json is a one-release
   // pointer; older artifacts still carry the full v1 manifest at
   // the old path, so fall back.

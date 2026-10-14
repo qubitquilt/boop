@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import { createAdminApi } from "@boop/api-client/admin";
 
-// BOOP-279 D4/D8: the server-component execution mode.
+// BOOP-36 D4/D8: the server-component execution mode.
 // Server-side fetch cannot ride the same-origin proxy
 // (rewrites only apply to browser requests), so pages build
 // a client pointed straight at the receiver origin and

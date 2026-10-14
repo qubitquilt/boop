@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-287: the platform-settings surface tests — the
+// BOOP-44: the platform-settings surface tests — the
 // feature-flag CRUD + the submit-time resolution (the exit
 // criterion's spine: toggle a flag → the next Job's env
 // carries the resolved set), the admin management rows, the
@@ -375,7 +375,7 @@ func TestAdminSecretRotation_FingerprintsOnly(t *testing.T) {
 	}
 }
 
-// BOOP-288 D2: RUNNER_TOKEN stays listed (the rerun
+// BOOP-45 D2: RUNNER_TOKEN stays listed (the rerun
 // endpoint still reads it through 289e's deprecation
 // window) but is flagged deprecated; the deleted
 // BOOP_DASHBOARD_TOKEN row must not come back.
@@ -395,24 +395,24 @@ func TestAdminSecretRotation_RunnerTokenDeprecated(t *testing.T) {
 	var runner *SecretRotationEntry
 	for i := range got.Secrets {
 		if got.Secrets[i].Name == "BOOP_DASHBOARD_TOKEN" {
-			t.Fatal("BOOP_DASHBOARD_TOKEN row is dead; the /dashboard/* gate went away with BOOP-288")
+			t.Fatal("BOOP_DASHBOARD_TOKEN row is dead; the /dashboard/* gate went away with BOOP-45")
 		}
 		if got.Secrets[i].Name == "RUNNER_TOKEN" {
 			runner = &got.Secrets[i]
 		}
 	}
 	if runner == nil {
-		t.Fatal("RUNNER_TOKEN row missing (kept for the rerun gate until BOOP-241e)")
+		t.Fatal("RUNNER_TOKEN row missing (kept for the rerun gate until BOOP-23)")
 	}
 	if !runner.Deprecated {
-		t.Fatal("RUNNER_TOKEN must be marked deprecated (BOOP-288 D2)")
+		t.Fatal("RUNNER_TOKEN must be marked deprecated (BOOP-45 D2)")
 	}
 	if !runner.Configured {
 		t.Fatal("RUNNER_TOKEN was set via t.Setenv; configured should be true")
 	}
 }
 
-// BOOP-287 D1 end-to-end (the exit criterion): toggle a
+// BOOP-44 D1 end-to-end (the exit criterion): toggle a
 // flag → the NEXT Job's spec carries the resolved set in
 // BOOP_FEATURE_FLAGS_JSON; a disabled flag emits no env var.
 func TestFeatureFlag_NextJobCarriesResolvedSet(t *testing.T) {

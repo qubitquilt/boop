@@ -1,4 +1,4 @@
-// BOOP-375: the structured summary artifact is assembled from
+// BOOP-124: the structured summary artifact is assembled from
 // what the run already computed, and every read failure degrades
 // rather than throws — the artifact must not fail a review that
 // already happened.
@@ -43,7 +43,7 @@ test("buildSummaryArtifact assembles the run's computed facts", async () => {
     lensTelemetry: [
       { lens: "economy" },
       { lens: "correctness" },
-      { lens: "decisions:narrator-confidence" }, // BOOP-341 rows are not lenses
+      { lens: "decisions:narrator-confidence" }, // BOOP-90 rows are not lenses
     ],
     dispatchedExperts: ["economy", "correctness", "security"],
     failedExperts: [{ name: "security", err: new Error("5xx") }],

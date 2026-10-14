@@ -380,8 +380,8 @@ func TestFailureClassFromContainerState_Running(t *testing.T) {
 	}
 }
 
-// BOOP-216: when a Job lands in a terminal state the
-// reconciler releases the BOOP-214 Lease the Job was
+// BOOP-16: when a Job lands in a terminal state the
+// reconciler releases the BOOP-14 Lease the Job was
 // holding. The release uses holderIdentity
 // compare-and-set so a stale release from a re-submit
 // Job cannot drop the lock out from under a live
@@ -477,7 +477,7 @@ func TestReconcileJobsOnce_ReleasesLeaseForTerminalJob(t *testing.T) {
 	}
 }
 
-// BOOP-216: a stale release (the Lease has been
+// BOOP-16: a stale release (the Lease has been
 // re-acquired by a different Job since this one
 // terminated) is a logged warning, NOT a Lease
 // mutation. The compare-and-set is the load-bearing
@@ -565,7 +565,7 @@ func TestReconcileJobsOnce_StaleReleaseLeavesLeaseHeld(t *testing.T) {
 	}
 }
 
-// BOOP-216: the reconciler release path is a no-op
+// BOOP-16: the reconciler release path is a no-op
 // when the tenant_repo row is missing (a repo that was
 // offboarded between submit and reconcile). The Lease
 // is not in any tenant's namespace by the time the

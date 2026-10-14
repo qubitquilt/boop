@@ -110,7 +110,7 @@ func TestEnforceJSONAcceptMiddleware(t *testing.T) {
 	}
 }
 
-// TestParseInt64List covers the BOOP-251d env parser:
+// TestParseInt64List covers the BOOP-25 env parser:
 // whitespace tolerance, junk skipping, and the empty shape.
 func TestParseInt64List(t *testing.T) {
 	cases := []struct {
@@ -143,7 +143,7 @@ func TestParseInt64List(t *testing.T) {
 	}
 }
 
-// BOOP-260b: the homelab seed writes the Power Solo rung of
+// BOOP-26: the homelab seed writes the Power Solo rung of
 // the plan ladder — plan=power_solo, boop-medium, 30 GB,
 // 50 reviews/day — and stays a no-op once any tenant
 // exists. This is the exit criterion's seed assertion.
@@ -173,9 +173,9 @@ func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 		t.Errorf("daily_review_limit = %d, want 50", tenant.DailyReviewLimit)
 	}
 
-	// BOOP-270c: the seed writes the tenant_config row with
+	// BOOP-27: the seed writes the tenant_config row with
 	// the current persona + no-op defaults. The row reads
-	// back through the same helper the tenant API (BOOP-273)
+	// back through the same helper the tenant API (BOOP-30)
 	// will use.
 	cfg, err := st.GetTenantConfig(context.Background(), "qubitquilt")
 	if err != nil {
@@ -207,7 +207,7 @@ func TestSeedHomelabTenant_PowerSoloLadder(t *testing.T) {
 	}
 }
 
-// BOOP-260b: the plan env override still wins for dev
+// BOOP-26: the plan env override still wins for dev
 // clusters, and an unknown plan value degrades to the solo
 // rung's limits (never uncapped, never high priority).
 func TestSeedHomelabTenant_PlanOverride(t *testing.T) {
@@ -232,7 +232,7 @@ func TestSeedHomelabTenant_PlanOverride(t *testing.T) {
 	}
 }
 
-// BOOP-260b: without a webhook secret the seed fails loud —
+// BOOP-26: without a webhook secret the seed fails loud —
 // a tenant row without an encrypted secret would 401 every
 // webhook.
 func TestSeedHomelabTenant_RequiresWebhookSecret(t *testing.T) {
@@ -248,20 +248,20 @@ func TestSeedHomelabTenant_RequiresWebhookSecret(t *testing.T) {
 	}
 }
 
-// BOOP-288 D5: the /dashboard/* surface is gone. main.go is
+// BOOP-45 D5: the /dashboard/* surface is gone. main.go is
 // the only place routes register, so the guard reads the
 // source and fails if a /dashboard path comes back. The
 // only surviving "dashboard" mentions must be the
 // BOOP_DASHBOARD_TOKEN env name (the per-Job token env the
-// runner Job carries since BOOP-213) and BOOP-288 notes.
+// runner Job carries since BOOP-13) and BOOP-45 notes.
 func TestNoDashboardRoutes(t *testing.T) {
 	src, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}
 	for i, line := range strings.Split(string(src), "\n") {
-		if strings.Contains(line, "/dashboard") && !strings.Contains(line, "BOOP-288") {
-			t.Errorf("main.go:%d: /dashboard route or reference came back after BOOP-288: %s", i+1, strings.TrimSpace(line))
+		if strings.Contains(line, "/dashboard") && !strings.Contains(line, "BOOP-45") {
+			t.Errorf("main.go:%d: /dashboard route or reference came back after BOOP-45: %s", i+1, strings.TrimSpace(line))
 		}
 	}
 }

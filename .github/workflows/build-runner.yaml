@@ -23,7 +23,7 @@ on:
   # image behind until the next push, by design).
   workflow_dispatch:
 
-# BOOP-397: cancel superseded runs instead of queueing them — a
+# BOOP-146: cancel superseded runs instead of queueing them — a
 # pushed-over build produces a digest nothing will ever pin
 # (sync-image-digests opens a PR, it does not commit), so a
 # superseded run only burns a runner slot and cache entries.
@@ -108,7 +108,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # BOOP-402: one persistent, resource-bounded buildkitd (a
+          # BOOP-151: one persistent, resource-bounded buildkitd (a
           # StatefulSet in homelab-infra, apps/dev-tools/github-runner/
           # overlays/pugquilt/buildkit-builder.yaml) instead of a fresh
           # unbounded pod per job. The old kubernetes driver cost 33-34s
@@ -167,7 +167,7 @@ jobs:
       - name: Build and Push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          # BOOP-203: the toolchains stage (apps/runner/Dockerfile,
+          # BOOP-9: the toolchains stage (apps/runner/Dockerfile,
           # between `bun` and `build`) downloads Python / Go /
           # OpenJDK / Rust prebuilts from upstream release channels.
           # The build context (apps/runner) is unchanged — the
@@ -177,7 +177,7 @@ jobs:
           # loudly before the runtime stage ever sees the layer.
           context: apps/runner
           platforms: linux/arm64
-          # BOOP-203: forward the toolchain sha256 pins from the
+          # BOOP-9: forward the toolchain sha256 pins from the
           # build-arg matrix. The Dockerfile declares defaults for
           # arm64; the workflow passes them via build-args so a
           # future matrix change (e.g. amd64) doesn't require
@@ -192,7 +192,7 @@ jobs:
             JDK_SHA256_ARM64=6482639ed9fd22aa2e704cc366848b1b3e1586d2bf1213869c43e80bca58fe5c
             RUST_VERSION=1.81.0
             RUST_SHA256_ARM64=ef4da9c1ecd56bbbb36f42793524cce3062e6a823ae22cb679a945c075c7755b
-            # BOOP-357: CodeGraph bundle pins, same convention as
+            # BOOP-106: CodeGraph bundle pins, same convention as
             # the toolchains above (per-arch sha256, verified in
             # the codegraph stage's `sha256sum -c`). amd64 is
             # pinned even though the matrix builds arm64 only, so
@@ -210,7 +210,7 @@ jobs:
           # and fork PRs cannot push anyway).
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
-          # BOOP-403: the BuildKit cache lives on the in-cluster
+          # BOOP-152: the BuildKit cache lives on the in-cluster
           # registry (buildcache.buildx-builder.svc:5000 — a
           # registry:2 pod with a 40Gi PVC in homelab-infra): LAN
           # latency instead of the GHA cache API over the internet,

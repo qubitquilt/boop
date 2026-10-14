@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 
-// BOOP-279d: the admin session gate. Paths under /tenants,
+// BOOP-36: the admin session gate. Paths under /tenants,
 // /metrics, /audit, /billing, and /settings require a valid
 // boop_admin_session cookie — HS256, unexpired, carrying the
-// platform_admin claim (the BOOP-337 mint shape, where
+// platform_admin claim (the BOOP-87 mint shape, where
 // ownership of the qubitquilt org is the admission rule). Anything
 // else redirects to /login?return=<path>; after the SSO
 // round trip the receiver bounces the admin back to where

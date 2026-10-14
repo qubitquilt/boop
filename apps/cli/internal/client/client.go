@@ -58,12 +58,12 @@ type Client struct {
 	baseURL    string
 	http       *http.Client
 	maxRetries int
-	// sessionJWT is the BOOP-289 session cookie value
+	// sessionJWT is the BOOP-46 session cookie value
 	// (boop_session). Empty means the client is in legacy
 	// token mode; the session methods refuse to run.
 	sessionJWT string
 	// refresh is the auto-refresh callback fired once on a
-	// 401 by the session surface (BOOP-289j). It re-issues
+	// 401 by the session surface (BOOP-46). It re-issues
 	// the JWT via POST /auth/tenant/<slug>/refresh.
 	refresh func(ctx context.Context) (string, error)
 	// retryPOSTPrefixes holds path prefixes for which POST requests
@@ -73,7 +73,7 @@ type Client struct {
 	retryPOSTPrefixes []string
 }
 
-// New constructs a Client from a base URL. BOOP-395 removed
+// New constructs a Client from a base URL. BOOP-144 removed
 // the runner-token parameter: the legacy X-BOOP-Runner-Token
 // header authenticated nothing anymore (the receiver deleted
 // the env read), and the commands that used it are
@@ -380,7 +380,7 @@ func (c *Client) RerunPreview(ctx context.Context, runID string) (*api.RerunPrev
 }
 
 // Rerun does POST /api/admin/runs/{id}/rerun. Session-
-// authenticated (BOOP-395): the receiver gates it on
+// authenticated (BOOP-144): the receiver gates it on
 // RequireSession(RequirePlatformAdmin); the legacy
 // RUNNER_TOKEN branch is gone, and the CLI speaks the admin
 // URL the spec documents.
@@ -396,7 +396,7 @@ func (c *Client) Rerun(ctx context.Context, runID, reason string) (*api.AdminRer
 	return &out, nil
 }
 
-// --- BOOP-354: the retrospective admin surface -------------------------
+// --- BOOP-103: the retrospective admin surface -------------------------
 //
 // Read-only. The runner-path Job is the only producer, and a `high`
 // observation is an invitation a person acts on — the CLI therefore has no

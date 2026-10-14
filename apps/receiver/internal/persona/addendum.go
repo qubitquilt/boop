@@ -1,6 +1,6 @@
 package persona
 
-// Addendum validation (BOOP-291i). The API layer rejects a
+// Addendum validation (BOOP-48). The API layer rejects a
 // non-conforming addendum with a 422 before the store ever
 // sees it; the data layer's CHECK constraints are the
 // backstop for writes that bypass the API.
@@ -32,7 +32,7 @@ var sliderKeys = map[string][2]int{
 }
 
 // ValidationError is the 422 body: field + reason, matching
-// the BOOP-273 error shape.
+// the BOOP-30 error shape.
 type ValidationError struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`

@@ -13,7 +13,7 @@ on:
       - 'apps/receiver/**'
       - '.github/workflows/build-receiver.yaml'
 
-# BOOP-397: cancel superseded runs instead of queueing them — a
+# BOOP-146: cancel superseded runs instead of queueing them — a
 # pushed-over build produces a digest nothing will ever pin
 # (sync-image-digests opens a PR, it does not commit), so a
 # superseded run only burns a runner slot and cache entries.
@@ -35,12 +35,12 @@ jobs:
     permissions:
       contents: read
     services:
-      # BOOP-290k: the store suite runs against the same
+      # BOOP-47: the store suite runs against the same
       # Postgres major version production uses. Each test
       # gets its own schema (storetest package); the suite
       # serializes schema creation and is -race clean.
       #
-      # BOOP-339: served from Google's Docker Hub pull-through
+      # BOOP-89: served from Google's Docker Hub pull-through
       # cache, not docker.io. Anonymous Docker Hub pulls are
       # capped at 100 per 6h per IP, GitHub-hosted runners are
       # NAT'd behind a shared egress, and this job died on
@@ -88,7 +88,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # BOOP-402: one persistent, resource-bounded buildkitd (a
+          # BOOP-151: one persistent, resource-bounded buildkitd (a
           # StatefulSet in homelab-infra, apps/dev-tools/github-runner/
           # overlays/pugquilt/buildkit-builder.yaml) instead of a fresh
           # unbounded pod per job. The old kubernetes driver cost 33-34s
@@ -150,7 +150,7 @@ jobs:
           platforms: linux/arm64
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
-          # BOOP-403: the BuildKit cache lives on the in-cluster
+          # BOOP-152: the BuildKit cache lives on the in-cluster
           # registry (buildcache.buildx-builder.svc:5000 — a
           # registry:2 pod with a 40Gi PVC in homelab-infra): LAN
           # latency instead of the GHA cache API over the internet,

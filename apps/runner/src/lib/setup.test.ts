@@ -1,4 +1,4 @@
-// Tests for BOOP-202: setup manifest reader.
+// Tests for BOOP-8: setup manifest reader.
 //
 // `setup.ts` is the security-sensitive boundary between the
 // `.boop/setup.yaml` file (PR-controlled) and the runner's
@@ -528,27 +528,27 @@ test("runSetup does NOT retry on non-zero exit code (F-4)", async () => {
   assert.equal(execCalls.length, 1);
 });
 
-// --- BOOP-202: the retry budget + backoff formula are the public
+// --- BOOP-8: the retry budget + backoff formula are the public
 // `.boop/setup.yaml` contract. One test per bound — the attempt
 // count, the backoff floor, and the backoff cap — plus one that
 // pins the sleeps the live retry loop actually awaits to the
 // formula, so the documented numbers and the running code cannot
 // drift apart.
 
-test("setup retry contract: the three bounds are fixed (BOOP-202)", () => {
+test("setup retry contract: the three bounds are fixed (BOOP-8)", () => {
   assert.equal(SETUP_STEP_RETRY_ATTEMPTS, 3);
   assert.equal(SETUP_STEP_RETRY_BACKOFF_MIN_MS, 500);
   assert.equal(SETUP_STEP_RETRY_BACKOFF_MAX_MS, 8_000);
 });
 
-test("setupStepRetryBackoffMs floors at MIN and doubles per attempt (BOOP-202)", () => {
+test("setupStepRetryBackoffMs floors at MIN and doubles per attempt (BOOP-8)", () => {
   assert.equal(setupStepRetryBackoffMs(1), SETUP_STEP_RETRY_BACKOFF_MIN_MS);
   assert.equal(setupStepRetryBackoffMs(1), 500);
   assert.equal(setupStepRetryBackoffMs(2), 1_000);
   assert.equal(setupStepRetryBackoffMs(3), 2_000);
 });
 
-test("setupStepRetryBackoffMs never exceeds MAX (BOOP-202)", () => {
+test("setupStepRetryBackoffMs never exceeds MAX (BOOP-8)", () => {
   assert.equal(setupStepRetryBackoffMs(4), 4_000);
   assert.equal(setupStepRetryBackoffMs(5), SETUP_STEP_RETRY_BACKOFF_MAX_MS);
   assert.equal(setupStepRetryBackoffMs(50), SETUP_STEP_RETRY_BACKOFF_MAX_MS);
@@ -561,7 +561,7 @@ test("setupStepRetryBackoffMs never exceeds MAX (BOOP-202)", () => {
   }
 });
 
-test("runSetup awaits the backoff formula between attempts (BOOP-202)", async () => {
+test("runSetup awaits the backoff formula between attempts (BOOP-8)", async () => {
   // The sleep resolves on a later macrotask, so an `await` that
   // is dropped (fire-and-forget) would let the next attempt run
   // before the sleep recorded itself — the event order pins the
@@ -615,11 +615,11 @@ test("runSetup awaits the backoff formula between attempts (BOOP-202)", async ()
   ]);
 });
 
-test("runSetup does NOT retry a non-zero exit delivered as an execFile rejection (BOOP-202)", async () => {
+test("runSetup does NOT retry a non-zero exit delivered as an execFile rejection (BOOP-8)", async () => {
   // Production wires `execFile = promisify(execFile)`, which
   // REJECTS on a non-zero exit with a numeric `err.code` — not a
   // resolved `{ exitCode }`. The no-retry contract must hold for
-  // that shape too (it did not before BOOP-202's follow-up: the
+  // that shape too (it did not before BOOP-8's follow-up: the
   // catch retried every rejection, so a step exiting 1 ran 3x).
   let calls = 0;
   const execFile: RunSetupDeps["execFile"] = (async () => {
@@ -656,7 +656,7 @@ test("runSetup does NOT retry a non-zero exit delivered as an execFile rejection
   assert.deepEqual(sleeps, [], "no backoff sleep on a real failure");
 });
 
-test("runSetup does NOT retry a killed/timeout rejection (BOOP-202)", async () => {
+test("runSetup does NOT retry a killed/timeout rejection (BOOP-8)", async () => {
   // A step killed at its timeout (or by SIGTERM) already ran; it
   // is not a spawn-layer blip and must not be retried.
   let calls = 0;
@@ -692,7 +692,7 @@ test("runSetup does NOT retry a killed/timeout rejection (BOOP-202)", async () =
   assert.equal(calls, 1, "must not retry a killed child");
 });
 
-test("runSetup does NOT retry an execFile maxBuffer overflow (BOOP-202)", async () => {
+test("runSetup does NOT retry an execFile maxBuffer overflow (BOOP-8)", async () => {
   // A chatty-but-real step overruns maxBuffer deterministically;
   // retrying it wastes the budget and misreports the cause.
   let calls = 0;
@@ -744,7 +744,7 @@ function fakeHashKey(stats: Array<{ rel: string; size: number; mtimeMs: number }
 }
 
 test("runSetup hits the cache when .done exists and is newer than every key file", async () => {
-  // BOOP-202's exit criterion: "the second review hits the cache
+  // BOOP-8's exit criterion: "the second review hits the cache
   // after the first review ran". Cache key = hash of (size +
   // mtimeMs) per key file; the .done marker's mtimeMs is the
   // freshness signal.

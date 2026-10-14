@@ -86,12 +86,12 @@ func TestListInstallationsRequiresToken(t *testing.T) {
 }
 
 // TestRerunRequiresToken was the ErrNoRunnerToken pin; the
-// token concept is gone (BOOP-395) — Rerun is
+// token concept is gone (BOOP-144) — Rerun is
 // session-authenticated and its gate lives on the receiver's
 // middlewares, covered by the receiver's tests.
 
 func TestRerunPostsBody(t *testing.T) {
-	// BOOP-395: rerun sends no token header — auth is the
+	// BOOP-144: rerun sends no token header — auth is the
 	// session cookie the receiver's middlewares verify.
 	body := `{"new_run_id":"x-r1","prior_run_id":"x","parent_run_id":"x"}`
 	srv := newTestServer(t, "", body, http.StatusAccepted)

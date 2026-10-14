@@ -6,7 +6,7 @@ import { TenantShell } from "../../_components/tenant-shell";
 import { TenantTopbar } from "../../_components/tenant-topbar";
 
 /**
- * BOOP-280: the /t/[slug] segment shell. The slug IS the
+ * BOOP-37: the /t/[slug] segment shell. The slug IS the
  * tenant id (the receiver derives scope from the path
  * param), so every page takes it as its tenantId.
  *
@@ -17,7 +17,7 @@ import { TenantTopbar } from "../../_components/tenant-topbar";
  * settings layout re-checks the role.
  *
  * Review B2/F3: the role comes from the LIVE
- * /api/me/tenants (60s-cached, BOOP-328), not the
+ * /api/me/tenants (60s-cached, BOOP-78), not the
  * mint-time claim snapshot. 401/403 is an auth answer
  * (honest notFound on the shell); other failures rethrow
  * into the error boundary rather than folding into

@@ -4,7 +4,7 @@
 
 A command-line client for the boop receiver API — the
 operator-side companion to the tenant UI: same session auth,
-same RBAC, same data shape (BOOP-289).
+same RBAC, same data shape (BOOP-46).
 
 - **AI agents** (primary): `--json` flag, env-driven config, no
   interactive prompts, predictable exit codes. Errors print as
@@ -60,7 +60,7 @@ The receiver exposes `/api/*` on `https://boop.qubitquilt.dev`
 once the IngressRoute is wired (see
 `apps/k8s/overlays/pugquilt/ingressroute.yaml`; the old
 `/dashboard/*` route went away with the Go dashboard,
-BOOP-288).
+BOOP-45).
 
 - **Read-only GETs** (`/api/runs`, `/api/runs/{id}`, `/api/stats`,
   `/api/installations`, `/api/reviews`): rate-limited 60 req/min
@@ -71,7 +71,7 @@ BOOP-288).
   `boop auth login`; the tenant rides every path.
 - **Legacy POST endpoints** (`/api/runs/{id}/rerun`):
   rate-limited + 64 KB body cap. Require
-  `X-BOOP-Runner-Token` (deprecated; BOOP-289e).
+  `X-BOOP-Runner-Token` (deprecated; BOOP-46).
 - **Webhook** (`/webhook`): HMAC-only, no Ingress auth. GitHub
   calls this; the receiver verifies `X-Hub-Signature-256`.
 

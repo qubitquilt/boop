@@ -1,6 +1,6 @@
 package github
 
-// BOOP-376: the receiver's first GraphQL caller.
+// BOOP-125: the receiver's first GraphQL caller.
 //
 // A correction to the ticket's premise, recorded here so it does
 // not get re-tried: go-github v68 ships no GraphQL client —

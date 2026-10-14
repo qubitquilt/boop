@@ -16,7 +16,7 @@ import { ReportsTab } from "./reports-tab";
 import { AuditTab } from "./audit-tab";
 import { DangerZone } from "./danger-zone";
 
-// BOOP-286: the tab shell. Local state drives the active
+// BOOP-43: the tab shell. Local state drives the active
 // tab (no URL round trip per click); each tab fetches its
 // own data through the provider on first render.
 

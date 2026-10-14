@@ -1,4 +1,4 @@
-# BOOP-339: `mirror.gcr.io/library/*` is Google's pull-through
+# BOOP-89: `mirror.gcr.io/library/*` is Google's pull-through
 # cache of the Docker Official Images. Same digest as the
 # docker.io manifest, no anonymous pull cap — GitHub-hosted
 # runners share an egress IP and hit Docker Hub's 100-per-6h

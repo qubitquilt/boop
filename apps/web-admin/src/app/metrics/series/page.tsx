@@ -2,8 +2,8 @@ import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { AdminApiProvider } from "../../../lib/admin-api-client";
 import { SeriesExplorer } from "../series-explorer";
 
-// BOOP-392: the /metrics/series deep dive — the orphaned
-// SeriesExplorer (BOOP-287b) finally mounted. TimeRangePicker +
+// BOOP-141: the /metrics/series deep dive — the orphaned
+// SeriesExplorer (BOOP-44) finally mounted. TimeRangePicker +
 // the series fetch + SeriesChart, exactly the component's
 // contract; wiring it is deletion of dead weight, not new UI.
 // The provider wrapper is the established server-page →

@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-394: cancel a running review. Product decisions
+// BOOP-143: cancel a running review. Product decisions
 // recorded with the maintainer before this code:
 //
 //   1. `canceled` is a fifth run status (not `failed` + a
@@ -44,7 +44,7 @@ import (
 )
 
 // cancelRequest is the body of POST /api/admin/runs/{id}/cancel —
-// the same confirm + reason discipline as rerun (BOOP-393).
+// the same confirm + reason discipline as rerun (BOOP-142).
 // The reason is load-bearing: the audit row records it.
 type cancelRequest struct {
 	Confirm bool   `json:"confirm"`
@@ -52,7 +52,7 @@ type cancelRequest struct {
 }
 
 // AdminCancelRun handles POST /api/admin/runs/{id}/cancel
-// (BOOP-394).
+// (BOOP-143).
 func (h *Handler) AdminCancelRun(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)

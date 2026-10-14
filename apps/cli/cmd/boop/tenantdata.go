@@ -1,4 +1,4 @@
-// Tenant-scoped data commands (BOOP-289g): `boop runs
+// Tenant-scoped data commands (BOOP-46): `boop runs
 // list|get` against /api/tenants/<id>/runs, `boop prs`,
 // and `boop feedback`.
 

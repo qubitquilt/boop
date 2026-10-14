@@ -1,4 +1,4 @@
-// Per-stage stream sinks (BOOP-315).
+// Per-stage stream sinks (BOOP-65).
 //
 // Every dispatch stage (walkthrough, classify, <expert>, narrate,
 // validator, ste-polisher) can carry a `streamSink` on its CallDeps.

@@ -1,6 +1,6 @@
 package store
 
-// BOOP-271: the review-feedback store. One row per feedback
+// BOOP-28: the review-feedback store. One row per feedback
 // event on a run, optionally linked to the findings the
 // event is about (by findings.pk, validated at write —
 // SQLite cannot express an element-level FK into a JSON
@@ -122,7 +122,7 @@ func (s *Store) validateFindingPKsExist(ctx context.Context, pks []int64) error 
 
 // validateFindingPKsInRun is the run-scoped sibling of
 // validateFindingPKsExist. It is the load-bearing check
-// the BOOP-274b feedback endpoint needs: a tenant
+// the BOOP-31 feedback endpoint needs: a tenant
 // member's feedback must not cite a finding_pks that
 // belongs to a different tenant's run, and a stray
 // tenant-id check is not enough (the findings table

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// DeepCheck is the Postgres-side deep probe (BOOP-290h):
+// DeepCheck is the Postgres-side deep probe (BOOP-47):
 // PRAGMA quick_check has no Postgres equivalent, so the probe
 // verifies the shape the receiver actually depends on — the
 // public schema exists and carries the expected table count.

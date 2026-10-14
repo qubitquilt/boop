@@ -1,7 +1,7 @@
 package webhook
 
 // Run + installation GET endpoints (RF-007 split; file
-// renamed off the old dashboard* name by BOOP-288).
+// renamed off the old dashboard* name by BOOP-45).
 //
 // Read-only views behind /api/runs, /api/stats, and
 // /api/installations. All filters are optional; missing
@@ -9,7 +9,7 @@ package webhook
 // match the web UIs' URL shape (from, to, owner, repo,
 // status, installation, cursor, limit).
 //
-// BOOP-395 removed the "open within the cluster" auth
+// BOOP-144 removed the "open within the cluster" auth
 // model: every registration sits behind
 // RequireSession(RequirePlatformAdmin) in main.go — the
 // data is cross-tenant platform data, and web-admin's

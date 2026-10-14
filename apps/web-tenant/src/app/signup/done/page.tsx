@@ -9,7 +9,7 @@
  * GET /api/signup/status?installation_id=<n> (the same-origin
  * /api proxy to the receiver, unauthenticated by design — it
  * answers only the tenant id string tied to that id) until the
- * webhook-driven onboarding (BOOP-241 legacy branch) has
+ * webhook-driven onboarding (BOOP-23 legacy branch) has
  * landed the tenant row, then hands the browser to the
  * per-tenant OAuth leg with the slug prefilled:
  * /auth/tenant/<slug>/login → boop_session → /t/<slug>/home.

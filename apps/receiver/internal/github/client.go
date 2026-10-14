@@ -62,7 +62,7 @@ func (c *Client) installationClient(ctx context.Context) (*github.Client, error)
 // fill-ins hardcoded open, which landed a stale row for a review of
 // a merged PR).
 //
-// BOOP-373 widens the struct with the facts a PR detail header
+// BOOP-122 widens the struct with the facts a PR detail header
 // renders, all from the same single REST call the fill-ins already
 // made — a header that costs five round trips is a header we do
 // not render. The count fields (additions, commits, ...) are
@@ -153,7 +153,7 @@ func (c *Client) FetchPullRequest(ctx context.Context, owner, repo string, numbe
 }
 
 // CommitMeta is the slice of a commit the auto-fix carve-out needs
-// (BOOP-413): the commit message (the `Auto-fix: boop` trailer is
+// (BOOP-162): the commit message (the `Auto-fix: boop` trailer is
 // the re-review trigger) and the GitHub account the commit is
 // attributed to (the bot-authorship fallback check — a push made
 // with an installation token is attributed to the App's bot user).
@@ -187,7 +187,7 @@ func (c *Client) FetchCommitMeta(ctx context.Context, owner, repo, sha string) (
 
 // GitHubUser is the slice of a GitHub user profile the
 // receiver surfaces (the OAuth callback's fetch and the
-// BOOP-284 invite-by-login lookup both project onto it).
+// BOOP-41 invite-by-login lookup both project onto it).
 type GitHubUser struct {
 	ID        int64
 	Login     string
@@ -195,7 +195,7 @@ type GitHubUser struct {
 }
 
 // FetchUserByLogin resolves one GitHub user by login
-// (BOOP-284's member invite). Any valid installation token
+// (BOOP-41's member invite). Any valid installation token
 // can read public profiles, so the per-installation client
 // works even though the user is not (yet) a member.
 func (c *Client) FetchUserByLogin(ctx context.Context, login string) (*GitHubUser, error) {

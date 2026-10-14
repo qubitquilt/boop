@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-274g: the tenant KPI block.
+// BOOP-31: the tenant KPI block.
 //
 //   GET /api/tenants/<id>/kpis
 //
@@ -28,7 +28,7 @@ import (
 )
 
 // TenantKPIs serves GET /api/tenants/<id}/kpis
-// (BOOP-274g). RBAC: tenant member. Delegates to
+// (BOOP-31). RBAC: tenant member. Delegates to
 // store.TenantKPIBlock for the six-number summary.
 func (h *Handler) TenantKPIs(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {

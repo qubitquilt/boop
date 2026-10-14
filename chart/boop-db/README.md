@@ -1,6 +1,6 @@
 # boop-db
 
-In-cluster Postgres for the boop receiver (BOOP-290). The
+In-cluster Postgres for the boop receiver (BOOP-47). The
 receiver connects with the DSN the `boop-db-url` key carries;
 the cluster repo's ExternalSecret mirrors that key into the
 `boop-secrets` Secret the Deployment reads.

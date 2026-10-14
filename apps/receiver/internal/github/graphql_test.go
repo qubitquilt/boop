@@ -1,6 +1,6 @@
 package github
 
-// BOOP-376: the GraphQL caller's contract — the URL derives from
+// BOOP-125: the GraphQL caller's contract — the URL derives from
 // Endpoints, the installation token authenticates, threads come
 // back with their node id + comment ids, pagination walks, and
 // an already-resolved thread answers true rather than erroring.

@@ -1,13 +1,13 @@
 import type { CSSProperties, ReactNode } from "react";
 
 /**
- * BOOP-285 D2: zero-dep SVG chart primitives (extends the
- * BOOP-278 posture — no chart library, inline styles over
+ * BOOP-42 D2: zero-dep SVG chart primitives (extends the
+ * BOOP-35 posture — no chart library, inline styles over
  * the token vars, renderable from server components).
  *
  *   - TimeSeriesChart: runs/cost per bucket, line or area.
  *   - BarSeriesChart:  dimension buckets (by-model, by-skill…).
- *   - DonutChart:      shares (BOOP-287's model mix).
+ *   - DonutChart:      shares (BOOP-44's model mix).
  *
  * The charts are dumb: they take already-bucketed series
  * and lay them out on a fixed viewBox. Bucket density is

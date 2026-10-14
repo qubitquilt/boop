@@ -13,7 +13,7 @@ import type { TenantRepo } from "@boop/api-client/tenant";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-284a / D4: the repos screen. Status badges
+ * BOOP-41 / D4: the repos screen. Status badges
  * (provisioning pulses — the token's boop-pulse keyframe —,
  * ready, stale muted), the add form (owner/name → POST),
  * and per-row resync/remove with confirm.

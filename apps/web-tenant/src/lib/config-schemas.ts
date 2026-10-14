@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * BOOP-282 D2: client-side mirrors of the receiver's
+ * BOOP-39 D2: client-side mirrors of the receiver's
  * internal/tenantconfig validators — one-for-one, so a
  * doc that passes zod here passes the Go validator and a
  * server 422 is a genuine surprise (a drift, not a form
@@ -31,7 +31,7 @@ export const personaSchema = z.strictObject({
 export type PersonaDoc = z.infer<typeof personaSchema>;
 
 /**
- * BOOP-291: the tenant persona_addendum — the
+ * BOOP-48: the tenant persona_addendum — the
  * organization-specific layer. Mirrors the receiver's
  * persona.ValidateAddendum (caps + slider ranges).
  */
@@ -107,7 +107,7 @@ export const customSkillsSchema = z.array(
 );
 export type CustomSkillsDoc = z.infer<typeof customSkillsSchema>;
 
-/** The stage rows the models screen renders (BOOP-282 D6). */
+/** The stage rows the models screen renders (BOOP-39 D6). */
 export const MODEL_STAGES = [
   "walkthrough",
   "classify",

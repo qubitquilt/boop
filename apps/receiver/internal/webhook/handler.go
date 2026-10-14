@@ -83,11 +83,11 @@ type Config struct {
 	TargetNamespace string
 	BotLogin        string // GitHub login of the bot, used to ignore self-comments
 	DBPath          string // sqlite path; empty disables the data layer (legacy mode)
-	// JobTokenSecret is the BOOP-213 HMAC secret for
+	// JobTokenSecret is the BOOP-13 HMAC secret for
 	// mintJobToken / validateJobToken. The receiver refuses
 	// to start if this is unset; main.go maps
 	// BOOP_JOB_TOKEN_SECRET into it. Rotated independently of
-	// WebhookSecret. (BOOP-395 removed the legacy
+	// WebhookSecret. (BOOP-144 removed the legacy
 	// RUNNER_TOKEN — the per-Job token is the only runner
 	// auth.)
 	JobTokenSecret string
@@ -100,7 +100,7 @@ type Config struct {
 	// telemetry surface). Empty disables the link (the artifacts
 	// block then carries no run link at all).
 	PublicBaseURL string
-	// BOOP-241 / BOOP-250: the HS256 session-JWT
+	// BOOP-23 / BOOP-24: the HS256 session-JWT
 	// signer shared with /auth/callback.
 	// main.go builds one auth.SessionManager from
 	// BOOP_SESSION_JWT_SECRET and injects it here and
@@ -111,7 +111,7 @@ type Config struct {
 	Sessions            *auth.SessionManager
 	InstallPollInterval time.Duration // how often to refresh installations from GitHub; 0 = 5m default
 	// RunLogStreamMax bounds the SSE pod-log relay on
-	// /api/admin/runs/{id}/logs/stream (BOOP-389). Zero falls
+	// /api/admin/runs/{id}/logs/stream (BOOP-138). Zero falls
 	// back to the review Job's activeDeadlineSeconds (30 min)
 	// — the stream can never outlive the Job it watches.
 	// Tests shorten it; production leaves it unset.
@@ -129,7 +129,7 @@ type Config struct {
 	// WEBHOOK_SECRET=1), retains the WEBHOOK_SECRET env-var
 	// fallback for legacy-path deliveries whose installation
 	// resolves to no tenant row. Unset — the default — closes
-	// the fallback and those deliveries 412 (BOOP-363 wiring;
+	// the fallback and those deliveries 412 (BOOP-112 wiring;
 	// before it the flag was read by a log line and nothing
 	// else, so the fallback was live while the boot log
 	// reported it disabled).
@@ -144,7 +144,7 @@ type Config struct {
 	// only once installs stop arriving through the legacy
 	// path.
 	KeepLegacyWebhookSecret bool
-	// Free-signup PoC (BOOP-241 legacy onboarding): the
+	// Free-signup PoC (BOOP-23 legacy onboarding): the
 	// platform App's own OAuth surface, stamped onto every
 	// legacy-onboarded tenant row. Stock GitHub never
 	// delivers client_id / client_secret inside an
@@ -213,7 +213,7 @@ type Config struct {
 	OpenRouterAppTitle      string
 	OpenRouterAppCategories string
 
-	// BOOP-282: platform-level OpenRouter key the
+	// BOOP-39: platform-level OpenRouter key the
 	// models/test probe authenticates with. The browser
 	// never holds the key; the receiver Deployment reads it
 	// from the boop-secrets Secret (key OPENROUTER_API_KEY)
@@ -221,14 +221,14 @@ type Config struct {
 	// disables the test-connection endpoint (503).
 	OpenRouterAPIKey string
 
-	// BOOP-220: RustFS endpoint + admin credentials + bucket
+	// BOOP-17: RustFS endpoint + admin credentials + bucket
 	// default retention. Endpoint is the in-cluster ClusterIP of
 	// the rustfs Service (apps/k8s/base/rustfs/statefulset.yaml);
 	// AccessKey/SecretKey are the bootstrap Job's admin credentials
-	// (BOOP-220b); Bucket is the artifact bucket (default
+	// (BOOP-17); Bucket is the artifact bucket (default
 	// `boop-artifacts`); BucketRetentionDays is the per-bucket
-	// default retention (BOOP-220 reads it from the same ConfigMap).
-	// BOOP-221 wraps these into presigned PUT/GET URLs; today the
+	// default retention (BOOP-17 reads it from the same ConfigMap).
+	// BOOP-18 wraps these into presigned PUT/GET URLs; today the
 	// receiver surfaces the values via the receive-time logger so
 	// a misconfiguration is visible at the first webhook arrival.
 	RustFSEndpoint        string
@@ -238,7 +238,7 @@ type Config struct {
 	RustFSBucket          string
 	RustFSBucketRetention int
 
-	// BOOP-221: per-bucket default retention for the
+	// BOOP-18: per-bucket default retention for the
 	// `<artifactKind>/<filename>` PUTs. The
 	// presign handlers surface this as the per-call
 	// default; a request can override the value with
@@ -275,13 +275,13 @@ type Handler struct {
 	logger   *slog.Logger
 	kube     kubernetes.Interface
 	ghClient ghClientAPI
-	// dyn is the dynamic client the BOOP-286 offboard
+	// dyn is the dynamic client the BOOP-43 offboard
 	// endpoint uses for the IngressRoute delete. nil is
 	// legal (production builds it per call via
 	// newDynamicClient; tests inject a fake here).
 	dyn   dynamic.Interface
 	store *store.Store // may be nil; nil disables the data layer (legacy mode)
-	// sessions mints the BOOP-241 / BOOP-250 session
+	// sessions mints the BOOP-23 / BOOP-24 session
 	// JWTs. Must be the same instance the auth package's
 	// handlers + middleware hold: the logout revocation
 	// list lives in the manager, so a logout only bites
@@ -294,7 +294,7 @@ type Handler struct {
 	// for every incoming webhook that resolves to a known
 	// tenant. nil disables the tenant-aware path (the
 	// receiver then verifies against cfg.WebhookSecret only,
-	// preserving the pre-BOOP-212 behavior). The startup
+	// preserving the pre-BOOP-12 behavior). The startup
 	// wiring in main.go rejects a nil provider so this
 	// field is non-nil in production; nil is only reachable
 	// in tests that build a Handler by hand.
@@ -343,10 +343,10 @@ type Handler struct {
 	// artifactsClient mints presigned URLs against
 	// RustFS. Built lazily by the receiver startup;
 	// nil-safe so older deployments that have not yet
-	// wired BOOP-220/221 still boot.
+	// wired BOOP-17/BOOP-18 still boot.
 	artifactsClient *artifacts.Client
 
-	// BOOP-274: per-user feedback rate limiter + per-
+	// BOOP-31: per-user feedback rate limiter + per-
 	// tenant on-demand review rate limiter. Both
 	// run as keyed maps of *rate.Limiter so a flood
 	// from one user / one tenant cannot starve the
@@ -358,7 +358,7 @@ type Handler struct {
 	// (rate.Reserve) is heavier and we don't need it.
 	feedbackLimiters   map[int64]*rate.Limiter
 	feedbackLimitersMu sync.Mutex
-	// previewLimiters is the BOOP-291h per-admin persona
+	// previewLimiters is the BOOP-48 per-admin persona
 	// preview limiter (10/hour; the call spends LLM budget).
 	previewLimiters        map[string]*rate.Limiter
 	previewLimitersMu      sync.Mutex
@@ -439,7 +439,7 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 	if cfg.KMSProvider == nil {
 		return nil, fmt.Errorf("KMSProvider is required (set BOOP_KMS_PROVIDER=noop or wire a real provider)")
 	}
-	// BOOP-241 / BOOP-250: the shared session manager is
+	// BOOP-23 / BOOP-24: the shared session manager is
 	// required — the install flow mints a session JWT on
 	// every `installation.created`, and it must be the
 	// same manager the auth middleware verifies against.
@@ -461,7 +461,7 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		sessions:    cfg.Sessions,
 		dedup:       newDeliveryDedup(4096),
 		limiter:     limiter,
-		// BOOP-221: build the RustFS client from the
+		// BOOP-18: build the RustFS client from the
 		// receiver config. Lazily initialised; the
 		// first Presign* call dials. Empty endpoint /
 		// creds keep Configured() false so a fresh
@@ -476,7 +476,7 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 			Region:         "us-east-1",
 			Logger:         logger,
 		}),
-		// BOOP-274b/c: per-user feedback rate limiter +
+		// BOOP-31/c: per-user feedback rate limiter +
 		// per-tenant on-demand review rate limiter.
 		// Both maps must be non-nil before the first
 		// POST lands; the handlers lazy-create entries
@@ -489,7 +489,7 @@ func NewHandler(cfg Config, ghClient ghClientAPI, logger *slog.Logger) (*Handler
 		previewLimiters:        make(map[string]*rate.Limiter),
 	}
 	if cfg.DBPath != "" {
-		// BOOP-290b: DBPath now carries the Postgres DSN
+		// BOOP-47: DBPath now carries the Postgres DSN
 		// (BOOP_DATABASE_URL); the Open signature gained
 		// the context the migration runner needs.
 		s, err := store.Open(context.Background(), cfg.DBPath)
@@ -572,7 +572,7 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	h.handleWebhookWithSlug(w, r, "")
 }
 
-// HandleTenantWebhook is the BOOP-240 per-tenant webhook
+// HandleTenantWebhook is the BOOP-22 per-tenant webhook
 // entry point. The Traefik IngressRoute routes every
 // /webhook/<slug> prefix here; the slug in the path is the
 // canonical tenant id the controller provisioned for the
@@ -583,7 +583,7 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 // that). A missing or unknown slug is a 404 — we do not
 // fall through to the legacy single-App path; that lives
 // under /webhook/legacy for the duration of the migration
-// (BOOP-240d, BOOP-241e).
+// (BOOP-22, BOOP-23).
 func (h *Handler) HandleTenantWebhook(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if slug == "" {
@@ -597,15 +597,15 @@ func (h *Handler) HandleTenantWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleWebhookWithSlug is the shared webhook pipeline
-// (BOOP-240 + BOOP-212 + QUB-113 + M3 + M4). The slug
+// (BOOP-22 + BOOP-12 + QUB-113 + M3 + M4). The slug
 // argument selects the resolution path:
 //
 //   - slug == "": legacy /webhook/legacy path. The tenant
 //     is resolved from the body's installation.id after
 //     HMAC; no tenant match falls through to
 //     cfg.WebhookSecret when BOOP_KEEP_LEGACY_WEBHOOK_SECRET
-//     is on. This is the pre-BOOP-240 behavior.
-//   - slug != "": BOOP-240 per-tenant path. The tenant is
+//     is on. This is the pre-BOOP-22 behavior.
+//   - slug != "": BOOP-22 per-tenant path. The tenant is
 //     resolved from the slug first; if no tenant matches
 //     the slug, the request is rejected with 404 before
 //     any cryptographic work happens. The HMAC secret
@@ -661,7 +661,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// BOOP-240: slug-first resolve. When the slug is
+	// BOOP-22: slug-first resolve. When the slug is
 	// set (the /webhook/<slug> path), we resolve the
 	// tenant by id before HMAC. A missing tenant is a
 	// 404 — the receiver does not silently fall through
@@ -710,7 +710,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		case verifyUnknownTenant:
 			// No tenant match. The legacy
 			// cfg.WebhookSecret fallback is
-			// opt-in (BOOP-363): it verifies
+			// opt-in (BOOP-112): it verifies
 			// only when
 			// BOOP_KEEP_LEGACY_WEBHOOK_SECRET=1
 			// — the posture a deployment sets
@@ -769,7 +769,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 	// fail (legitimate traffic is bounded by GitHub's
 	// delivery rate), so the audit table stays small
 	// and the row is cheap. Stored with the actor as
-	// "github-webhook" — the BOOP-240 / BOOP-212
+	// "github-webhook" — the BOOP-22 / BOOP-12
 	// tenant lookup runs in resolveVerifySecret
 	// above and the result is captured in the
 	// details column for an operator's audit-trail
@@ -804,7 +804,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// BOOP-286: an offboarded tenant's deliveries ack as
+	// BOOP-43: an offboarded tenant's deliveries ack as
 	// ignored (202) so GitHub stops retrying, but nothing
 	// runs. The check sits after the HMAC verify so only the
 	// legitimate sender learns the tenant is gone.
@@ -818,7 +818,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 
 	switch event {
 	case "pull_request":
-		// BOOP-272: tenantID flows in so the prs
+		// BOOP-29: tenantID flows in so the prs
 		// upsert can attribute the PR even on actions the
 		// review pipeline ignores.
 		h.handlePullRequest(ctx, w, deliveryID, installationID, tenantID, body)
@@ -828,7 +828,7 @@ func (h *Handler) handleWebhookWithSlug(w http.ResponseWriter, r *http.Request, 
 		// F2) — the only switch case that previously dropped it.
 		h.handleIssueComment(ctx, w, deliveryID, installationID, tenantID, body)
 	case "installation", "installation_repositories":
-		// BOOP-241: per-tenant GitHub App onboarding.
+		// BOOP-23: per-tenant GitHub App onboarding.
 		// The slug-first resolve above already matched
 		// this delivery to a tenant row; the HMAC
 		// verify ran against the tenant's decrypted
@@ -949,7 +949,7 @@ func prStateFromFetched(state string, merged bool) store.PRState {
 	}
 }
 
-// resolveVerifySecretBySlug is the BOOP-240 slug-first
+// resolveVerifySecretBySlug is the BOOP-22 slug-first
 // variant of resolveVerifySecret. The lookup hits the
 // tenants.id primary key (an O(1) read) so the per-webhook
 // overhead is negligible. A missing tenant is treated as a
@@ -994,7 +994,7 @@ func (h *Handler) resolveVerifySecretBySlug(ctx context.Context, slug string) (s
 // resolveVerifySecret returns the plaintext secret to use
 // for HMAC verify, the matching tenant id (empty when no
 // tenant matched), and the lookup status. The returned
-// tuple is the BOOP-212 glue between the store layer
+// tuple is the BOOP-12 glue between the store layer
 // (which sees only ciphertext) and the handler's verify
 // path.
 //
@@ -1063,9 +1063,9 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 		http.Error(w, "parse pull_request", http.StatusBadRequest)
 		return
 	}
-	// BOOP-272: track the PR before any gate. Every
+	// BOOP-29: track the PR before any gate. Every
 	// pull_request event lands here regardless of action,
-	// label, or tenant pause — the PRs feed (BOOP-285b)
+	// label, or tenant pause — the PRs feed (BOOP-42)
 	// wants the row whether or not a review was triggered.
 	// A reviewable action then flows on to the review
 	// pipeline below; the upsert never touches
@@ -1091,12 +1091,12 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 			h.logger.Warn("track pr", "delivery", delivery, "tenant", tenantID, "pr", fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number), "err", err)
 		}
 	}
-	// BOOP-413: the auto-fix carve-out. Every non-opened action
+	// BOOP-162: the auto-fix carve-out. Every non-opened action
 	// stays acked-ignored except a synchronize that is BOTH
 	// bot-authored AND carrying the `Auto-fix: boop` trailer — the
 	// fix stage's own push, which is the automatic re-review's
 	// trigger. Two independent checks gate it (isAutoFixPush); the
-	// runner's depth-of-one check (BOOP-411: a fix commit's head
+	// runner's depth-of-one check (BOOP-160: a fix commit's head
 	// never fixes again) — not this handler — is what stops
 	// review → fix → re-review from spinning. A human push resets
 	// the chain the same way: it fails check 1 here.
@@ -1118,7 +1118,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	}
 	// QUB-108: operator-controlled pause short-circuits the
 	// webhook before any K8s / GitHub work. The ack still
-	// goes out so GitHub doesn't retry. BOOP-286: a tenant
+	// goes out so GitHub doesn't retry. BOOP-43: a tenant
 	// pause (admin surface) acks with the rate_limited class;
 	// an installation mute keeps the "ignored" shape.
 	if reason, paused := h.pausedReason(ctx, delivery, installationID, tenantID); paused {
@@ -1149,7 +1149,7 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 	// whose secret HMAC-verified this delivery (slug-resolved on
 	// the per-tenant path, installation-resolved on the legacy
 	// path, "" on the legacy fallback).
-	// BOOP-413: on the auto-fix carve-out the trigger is the bot's
+	// BOOP-162: on the auto-fix carve-out the trigger is the bot's
 	// own push — no user triggered it, so the prs row's triggered_by
 	// carries the bot copy (userID 0 → NULL id) and the status thread
 	// renders the same string. The feature-flag rollout bucket hashes
@@ -1180,13 +1180,13 @@ func (h *Handler) handlePullRequest(ctx context.Context, w http.ResponseWriter, 
 }
 
 // autoFixTriggerCopy is the "Triggered by" attribution the status
-// thread renders on an auto-fix re-review (BOOP-413). The push is
+// thread renders on an auto-fix re-review (BOOP-162). The push is
 // the bot's own; there is no @user to attribute, so the mechanism
 // is the attribution.
 const autoFixTriggerCopy = "BoopPr[bot] (auto-fix)"
 
 // autoFixTrailerRe matches the trailer the runner writes on a fix
-// commit (BOOP-412): a whole line reading `Auto-fix: boop`,
+// commit (BOOP-161): a whole line reading `Auto-fix: boop`,
 // case-insensitive, outer space/tab tolerant, nothing else on the
 // line. The vocabulary is EXACTLY the runner matcher's
 // (hasAutoFixTrailer, apps/runner/src/lib/autofix.ts): inner
@@ -1199,7 +1199,7 @@ const autoFixTriggerCopy = "BoopPr[bot] (auto-fix)"
 var autoFixTrailerRe = regexp.MustCompile(`(?mi)^[ \t]*auto-fix: boop[ \t]*$`)
 
 // isAutoFixPush reports whether this synchronize delivery is the
-// auto-fix stage's own push (BOOP-413). Two independent checks gate
+// auto-fix stage's own push (BOOP-162). Two independent checks gate
 // it, in order:
 //
 //  1. Bot-authored: the payload's sender.login equals the App's bot
@@ -1255,7 +1255,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	}
 	// QUB-108: operator-controlled pause short-circuits the
 	// webhook before any K8s / GitHub work. The ack still
-	// goes out so GitHub doesn't retry. BOOP-286: same
+	// goes out so GitHub doesn't retry. BOOP-43: same
 	// tenant-vs-install split as the pull_request path.
 	if reason, paused := h.pausedReason(ctx, delivery, installationID, tenantID); paused {
 		h.writePausedAck(w, delivery, reason)
@@ -1325,7 +1325,7 @@ func (h *Handler) handleIssueComment(ctx context.Context, w http.ResponseWriter,
 	// on this one) — without it, MarkPRReviewStatus below finds
 	// no row and the PR never appears in the tenant's PR feed
 	// even though a review Job ran on it. A pre-existing row is
-	// left intact (same contract as the BOOP-274c on-demand
+	// left intact (same contract as the BOOP-31 on-demand
 	// fill-in in prs.go); the state maps from the fetch, not the
 	// hardcoded open (2026-09-17 review).
 	if tenantID != "" && h.store != nil {
@@ -1527,7 +1527,7 @@ func (h *Handler) checkJobSlot(ctx context.Context, jobName string) jobSlotStatu
 // status "error". A failed job is deleted so a fresh
 // one can be created.
 //
-// New callers (the BOOP-274c on-demand POST) prefer
+// New callers (the BOOP-31 on-demand POST) prefer
 // checkJobSlot + their own response shape; this
 // wrapper stays for the webhook path's existing tests.
 func (h *Handler) claimJobSlot(ctx context.Context, delivery, owner, repo string, number int, headSHA string, w http.ResponseWriter) (bool, string) {
@@ -1615,7 +1615,7 @@ func boolToString(b bool) string {
 
 // submitJobOutcome is the structured outcome of one
 // submitJobCore call. The webhook path and the
-// BOOP-274c on-demand POST each render their own HTTP
+// BOOP-31 on-demand POST each render their own HTTP
 // response from the same payload; the core never
 // writes to ResponseWriter so two callers cannot
 // double-respond.
@@ -1632,7 +1632,7 @@ type submitJobOutcome int
 // down, etc.).
 var errBuildJobSpec = errors.New("submitJobCore: build job spec")
 
-// errEmptySkillSet is the BOOP-292 D7 sentinel: the resolved
+// errEmptySkillSet is the BOOP-49 D7 sentinel: the resolved
 // dispatch menu is empty (every eligible skill disabled or
 // excluded). The wrappers map it to 422 with the reason —
 // caller-fault shaped (the tenant/admin configuration makes
@@ -1659,10 +1659,10 @@ type submitJobResult struct {
 }
 
 // submitJob is the webhook path's wrapper around
-// submitJobCore. It renders the BOOP-272 webhook
+// submitJobCore. It renders the BOOP-29 webhook
 // ack (`{"status":"accepted",...}` etc.) so
 // GitHub's delivery pipeline gets the answer it
-// expects. The on-demand POST (BOOP-274c) calls
+// expects. The on-demand POST (BOOP-31) calls
 // submitJobCore directly so it can render a
 // different wire shape.
 func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args submitJobArgs) (bool, error) {
@@ -1678,7 +1678,7 @@ func (h *Handler) submitJob(ctx context.Context, w http.ResponseWriter, args sub
 			return false, nil
 		}
 		if errors.Is(err, errEmptySkillSet) {
-			// BOOP-292 D7: caller-fault (tenant/admin config
+			// BOOP-49 D7: caller-fault (tenant/admin config
 			// makes the review unrunnable) → 422 with the
 			// reason.
 			h.logger.Warn("submit job empty skill set", "delivery", args.delivery, "err", err)
@@ -1730,13 +1730,13 @@ type submitJobArgs struct {
 	reviewNumber      int
 	labels            []string
 	noStatusComment   bool
-	// BOOP-377: the Job name to submit. Empty builds the
+	// BOOP-126: the Job name to submit. Empty builds the
 	// canonical name from (owner, repo, number, headSHA); set,
 	// it is the re-review's -r{N} name so a completed SHA can be
 	// deliberately re-reviewed without colliding with the
 	// original Job.
 	jobName string
-	// BOOP-377: the prior run's id when this submit is a
+	// BOOP-126: the prior run's id when this submit is a
 	// re-review, stamped onto the run row's parent_run_id so the
 	// lineage chain stays readable. Empty on a first review.
 	parentRunID string
@@ -1758,7 +1758,7 @@ type submitJobArgs struct {
 // audit. It NEVER writes to ResponseWriter so two
 // callers cannot double-respond.
 func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submitJobResult, error) {
-	// BOOP-377: a re-review supplies its own -r{N} Job name so a
+	// BOOP-126: a re-review supplies its own -r{N} Job name so a
 	// completed SHA can run again; everything else builds the
 	// canonical name.
 	jobName := args.jobName
@@ -1787,16 +1787,16 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// consecutiveFallbackAlertAt uses in a row.
 	image, _ := h.resolveJobImageForSubmit(ctx)
 
-	// BOOP-230 + BOOP-231: tenant resolution happens once
+	// BOOP-20 + BOOP-21: tenant resolution happens once
 	// at the top of submitJob so the priority class,
 	// the run row's tenant_id, and the daily-cap gate
 	// see the same data. Empty (legacy single-tenant
-	// path) keeps the pre-BOOP-231 behaviour intact:
+	// path) keeps the pre-BOOP-21 behaviour intact:
 	// no per-tenant PriorityClass, no tenant_id on the
 	// run row, no cap to enforce.
 	tenantID, priorityClass, resolveErr := h.resolveTenantForJob(ctx, args.installationID)
 
-	// BOOP-363: a delivery whose installation.id resolves to no
+	// BOOP-112: a delivery whose installation.id resolves to no
 	// tenant row is refused, not run unattributed. The old ("",
 	// "") fall-through compounded three problems — the daily
 	// cap never engaged (tenantDailyCapSnapshot returns (0, 0)
@@ -1867,7 +1867,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		}
 	}
 
-	// BOOP-231: pause + daily-cap gate. Runs after the
+	// BOOP-21: pause + daily-cap gate. Runs after the
 	// tenant lookup but before submitJob. The pause
 	// check short-circuits before the count query to
 	// save the round-trip; the count query fires only
@@ -1889,7 +1889,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		return res, nil
 	}
 
-	// BOOP-273e: the tenant_config policy gates. Both read the
+	// BOOP-30: the tenant_config policy gates. Both read the
 	// same row the settings UI PATCHes, so a config change takes
 	// effect on the next webhook delivery — this is what makes
 	// the allowed_repos and budget fields real instead of
@@ -1922,7 +1922,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 			return res, nil
 		}
 	}
-	// BOOP-273d: per-tenant config inline. The ticket's
+	// BOOP-30: per-tenant config inline. The ticket's
 	// "last thing the handler does before submitJob" —
 	// after the cap check so a rate-limited review
 	// never reads the row. Empty inline fields when
@@ -1931,7 +1931,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// the runner uses its built-in defaults.
 	inline := h.resolveTenantConfigInline(ctx, tenantID)
 
-	// BOOP-292 D7: submit-time enforcement. A resolved set
+	// BOOP-49 D7: submit-time enforcement. A resolved set
 	// that is empty (every eligible skill disabled, or the
 	// allow-list excludes everything) is a 422 with the
 	// reason — the review cannot run without a dispatch
@@ -1947,7 +1947,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		}
 	}
 
-	// BOOP-287 D1: feature-flag resolution. Ordered after
+	// BOOP-44 D1: feature-flag resolution. Ordered after
 	// the cap gates and before the spec build (the plan's
 	// contract: flags can influence the Job spec via the
 	// runner's accessor, but never receiver routing). The
@@ -1956,13 +1956,13 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// rollout_pct=100 still reaches it).
 	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, tenantID, args.triggeredByUserID)
 
-	// BOOP-292d: the pr_type_experts default pools. Global (not
+	// BOOP-49: the pr_type_experts default pools. Global (not
 	// per-tenant); resolved at submit time so an admin edit takes
 	// effect on the next Job. Empty when the store is disabled or
 	// the table has no rows — the runner's static map applies.
 	prTypeExpertsJSON := h.resolvePRTypeExpertsJSON(ctx)
 
-	// BOOP-215: tenant PVC lookup. The receiver resolves
+	// BOOP-15: tenant PVC lookup. The receiver resolves
 	// the per-tenant-repo PVC name from the tenant_repo
 	// row at submit time. A missing or non-ready row
 	// returns empty strings; the Job template then
@@ -1970,14 +1970,14 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// runner's cloneRepo falls through to the legacy
 	// clone path.
 	//
-	// BOOP-216: the same lookup also returns the Lease
+	// BOOP-16: the same lookup also returns the Lease
 	// name (boop-<tenant>-<owner>-<name>-lock) for the
 	// per-repo serialisation guard. The helper returns
 	// all three values; the PVC is consumed by buildJob
 	// and the Lease name by the acquire call below.
 	pvcName, pvcSubPath, leaseName := h.resolveTenantPVCLease(ctx, args.installationID, args.owner, args.repo)
 
-	// BOOP-283 (review B1): the tenant's BYOK OpenRouter
+	// BOOP-40 (review B1): the tenant's BYOK OpenRouter
 	// key resolves BEFORE buildJob and the run-row write —
 	// a stored key the KMS cannot decrypt fails the
 	// submission (5xx; GitHub redelivers, the on-demand POST
@@ -2021,13 +2021,13 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		RunURL:         h.publicRunURL(tenantID, jobName),
 		DashboardURL:   "http://boop-receiver.dev-tools.svc.cluster.local:8080",
 		JobTokenSecret: h.cfg.JobTokenSecret,
-		// BOOP-215: tenant PVC. Empty when the
+		// BOOP-15: tenant PVC. Empty when the
 		// tenant_repo row is missing or not ready;
 		// the buildJob helper swaps in the legacy
 		// EmptyDir work volume automatically.
 		PVCName:    pvcName,
 		PVCSubPath: pvcSubPath,
-		// BOOP-230: per-tenant PriorityClass. Empty
+		// BOOP-20: per-tenant PriorityClass. Empty
 		// when the tenant lookup fails (legacy single-
 		// tenant path) or the value is one we don't yet
 		// recognise. buildJob treats an empty value as
@@ -2036,11 +2036,11 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// referencing one the API server may not
 		// recognise at startup time.
 		PriorityClass: priorityClass,
-		// BOOP-231: cap counters forwarded as Job env
+		// BOOP-21: cap counters forwarded as Job env
 		// vars (BOOP_DAILY_REVIEW_LIMIT /
 		// BOOP_DAILY_REVIEW_USED) so the runner can
 		// render "5/5 reviews today" without a
-		// separate API call. The mirror in BOOP-287
+		// separate API call. The mirror in BOOP-44
 		// lets the admin UI render the same string
 		// from the same source.
 		DailyLimit: dailyLimit,
@@ -2076,7 +2076,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		OpenRouterHTTPReferer:   h.cfg.OpenRouterHTTPReferer,
 		OpenRouterAppTitle:      h.cfg.OpenRouterAppTitle,
 		OpenRouterAppCategories: h.cfg.OpenRouterAppCategories,
-		// BOOP-273d: per-tenant config inline. The
+		// BOOP-30: per-tenant config inline. The
 		// resolver returns nil for a missing row and
 		// empty strings for table-default documents;
 		// jobbuilder skips the env vars on empty so the
@@ -2087,7 +2087,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		// jobbuilder skips the env vars on empty so the
 		// runner's built-in defaults apply when the
 		// operator has not tuned anything. Budget is
-		// enforced by the BOOP-273e gate above; the
+		// enforced by the BOOP-30 gate above; the
 		// image + resources docs override the pod spec.
 		PersonaConfig:   inlinePersona(inline),
 		PersonaAddendum: inlinePersonaAddendum(inline),
@@ -2102,7 +2102,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		PRTypeExperts:   prTypeExpertsJSON,
 		RunnerImage:     inlineRunnerImage(inline),
 		RunnerResources: inlineRunnerResources(inline),
-		// BOOP-283 (review B1): decrypted above, after the
+		// BOOP-40 (review B1): decrypted above, after the
 		// gates. A decrypt failure already returned — the
 		// value is either "" (no stored key; the platform
 		// key applies) or the tenant's real key.
@@ -2135,12 +2135,12 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// sql.ErrNoRows on a missing row), the receiver has to
 	// be the one that ensures the row exists.
 	//
-	// BOOP-231: tenant_id on the run row. The same lookup
+	// BOOP-21: tenant_id on the run row. The same lookup
 	// that drove the priority-class + cap checks feeds the
 	// `tenant_id` column on UpsertRun; the daily-cap counter
 	// joins on it (the v10 idx_runs_tenant_created index).
 	// Empty when the tenant cannot be resolved (legacy single-
-	// tenant installs), preserving the pre-BOOP-231 row shape.
+	// tenant installs), preserving the pre-BOOP-21 row shape.
 	if h.store != nil {
 		_, err := h.store.UpsertRun(ctx, store.Run{
 			ID:             jobName,
@@ -2163,7 +2163,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		}
 	}
 
-	// BOOP-216: serialise per-repo reviews via the BOOP-214
+	// BOOP-16: serialise per-repo reviews via the BOOP-14
 	// Lease. Two concurrent reviews on the same tenant-repo
 	// block here; the first one wins, the rest wait for the
 	// holder to release. The Lease acquire is the receiver's
@@ -2174,14 +2174,14 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// on it.
 	//
 	// A missing Lease (errLeaseNotProvisioned) means the repo
-	// was onboarded before BOOP-214 landed, or BOOP-214's
+	// was onboarded before BOOP-14 landed, or BOOP-14's
 	// onboarding Job failed before creating the Lease. In
 	// both cases the receiver falls through to createJob
 	// with the legacy EmptyDir work volume — the Job runs
-	// via the pre-BOOP-214 path until the operator
+	// via the pre-BOOP-14 path until the operator
 	// re-onboards. This is a deliberate graceful-degrade;
 	// the failure surface (no serialisation) is the
-	// pre-BOOP-216 behaviour, so a misconfiguration cannot
+	// pre-BOOP-16 behaviour, so a misconfiguration cannot
 	// regress a tenant that was working yesterday.
 	//
 	// The acquire can block for up to the webhook context's
@@ -2189,7 +2189,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// causes a 500 + structured "waiting on lease" log line
 	// so GitHub's retry cadence drives the next attempt.
 	//
-	// BOOP-216 B-1 fix: when the acquire succeeds but
+	// BOOP-16 B-1 fix: when the acquire succeeds but
 	// createJob fails (or hits the AlreadyExists duplicate
 	// race), release the Lease before returning. The
 	// reconciler's release path only fires for Jobs that
@@ -2252,7 +2252,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		return res, fmt.Errorf("create job: %w", err)
 	}
 
-	// BOOP-417: write the tenant's BYOK key into a per-Job
+	// BOOP-293: write the tenant's BYOK key into a per-Job
 	// Secret so the Job mounts it as a file instead of carrying
 	// it as a plaintext env Value in etcd. Only when the tenant
 	// stored a key; the platform-key mount stays the fallback
@@ -2295,7 +2295,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		"review_number", args.reviewNumber,
 		"triggered_by", args.triggeredBy,
 	)
-	// BOOP-272: the review is now in flight on the tracked
+	// BOOP-29: the review is now in flight on the tracked
 	// PR. The row exists if the PR webhook ever landed for
 	// this tenant (the upsert runs before the review gates
 	// in handlePullRequest); a PR reviewed via issue_comment
@@ -2307,12 +2307,12 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		if err := h.store.MarkPRReviewStatus(ctx, tenantID, args.owner, args.repo, args.number, store.PRReviewInFlight, jobName); err != nil {
 			h.logger.Debug("mark pr in_flight", "delivery", args.delivery, "job", jobName, "tenant", tenantID, "err", err)
 		}
-		// BOOP-274: stamp the triggered_by_user_id so the
+		// BOOP-31: stamp the triggered_by_user_id so the
 		// tenant UI's "triggered_by" filter joins against
 		// a stable identity. ErrUnknownPR is the
 		// missing-row case (a PR reviewed via issue_comment
 		// whose webhook predates the prs table); the
-		// BOOP-274c on-demand review POST is the recovery
+		// BOOP-31 on-demand review POST is the recovery
 		// path that fills it in. Logged at Debug, never
 		// fatal: the review is already running.
 		if args.triggeredByUserID != 0 {
@@ -2360,10 +2360,10 @@ type templateVars struct {
 	// in the artifacts block; empty = no link (never render the
 	// in-cluster DashboardURL in comments).
 	RunURL         string
-	JobTokenSecret string // BOOP-213: HMAC secret used by mintJobToken; the receiver mints a per-Job token and stamps BOOP_DASHBOARD_TOKEN on the Job env. Empty disables telemetry capture.
+	JobTokenSecret string // BOOP-13: HMAC secret used by mintJobToken; the receiver mints a per-Job token and stamps BOOP_DASHBOARD_TOKEN on the Job env. Empty disables telemetry capture.
 	JobName        string // the K8s Job name, which the runner reports back as the run id
-	// BOOP-215: tenant PVC. PVCName is the K8s PVC name
-	// minted by BOOP-214's OnboardTenantRepo (e.g.
+	// BOOP-15: tenant PVC. PVCName is the K8s PVC name
+	// minted by BOOP-14's OnboardTenantRepo (e.g.
 	// "boop-acme-alpha-boop"). SubPath is the
 	// on-PVC subpath the runner uses as its
 	// repoMountPath (e.g. "acme/alpha/boop"). When
@@ -2398,8 +2398,8 @@ type templateVars struct {
 	// terminal reaction (🎉 on done, 👎 on failed) at the
 	// end of the run.
 	NoStatusComment string
-	// BOOP-230: per-tenant PriorityClass name. The receiver
-	// resolves the tenant's tier (BOOP-210: tenant.PriorityClass)
+	// BOOP-20: per-tenant PriorityClass name. The receiver
+	// resolves the tenant's tier (BOOP-10: tenant.PriorityClass)
 	// and stamps the Job's `spec.priorityClassName`. Empty +
 	// legacy single-tenant falls back to the cluster default
 	// PriorityClass (no `priorityClassName` field on the Job
@@ -2407,42 +2407,42 @@ type templateVars struct {
 	// `boop-low` so a freshly-seeded row never lands an
 	// unrecognised class.
 	PriorityClass string
-	// BOOP-231: tenant-scoped cap counters the runner
+	// BOOP-21: tenant-scoped cap counters the runner
 	// and dashboard surface. DailyLimit is 0 when no
 	// cap is enforced (the schema default); DailyUsed
 	// is the live count after this review consumes one
 	// slot. The runner reads these so it can render
 	// "5/5 reviews today" without a separate API call
-	// — mirrors the admin UI shape (BOOP-287) so a
+	// — mirrors the admin UI shape (BOOP-44) so a
 	// single copy of the dashboard component renders
 	// both views.
 	DailyLimit int
 	DailyUsed  int
-	// BOOP-273d: per-tenant config inline. The receiver
+	// BOOP-30: per-tenant config inline. The receiver
 	// reads the live tenant_config row at submit time
-	// (after the BOOP-231 + BOOP-273e gates) and inlines
+	// (after the BOOP-21 + BOOP-30 gates) and inlines
 	// the runner-consumed documents as Job env vars.
 	// Empty when the row is missing or the column is the
 	// table default — the runner then uses its own
 	// built-in defaults. The strings are the JSON
 	// documents verbatim (the runner parses them with
 	// JSON.parse).
-	PersonaConfig   string // BOOP_PERSONA_JSON — the assembled persona (BOOP-291e)
+	PersonaConfig   string // BOOP_PERSONA_JSON — the assembled persona (BOOP-48)
 	PersonaAddendum string // BOOP_PERSONA_ADDENDUM_JSON — the raw tenant addendum
 	PersonaSlug     string // BOOP_PERSONA_SLUG — the resolved persona id
-	SkillsJSON      string // BOOP_SKILLS_JSON — the resolved skill set (BOOP-292e)
+	SkillsJSON      string // BOOP_SKILLS_JSON — the resolved skill set (BOOP-49)
 	SkillQuota      string // BOOP_SKILL_QUOTA — the tier ceiling
 	SkillsTier      string // BOOP_SKILLS_TIER_MIN — the tenant's tier
 	ModelsConfig    string // BOOP_MODELS_JSON — agents-config merge
 	DefaultSkillSet string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
 	CustomSkills    string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool
-	// BOOP-292d: the pr_type_experts table, marshalled as
+	// BOOP-49: the pr_type_experts table, marshalled as
 	// {"<pr-type>": ["skill", ...]} — BOOP_PR_TYPE_EXPERTS_JSON.
 	// The classifier's per-type fallback pools become DB-driven
 	// (admin editable). Empty = no table rows (the runner's static
 	// map applies).
 	PRTypeExperts string
-	// BOOP-287 D1: the RESOLVED feature-flag set for this
+	// BOOP-44 D1: the RESOLVED feature-flag set for this
 	// run — BOOP_FEATURE_FLAGS_JSON. The receiver resolves
 	// the tenant's enabled feature_flags rows against the
 	// run's bucketed user hash at submit time (after the cap
@@ -2450,19 +2450,19 @@ type templateVars struct {
 	// JSON map and never talks to the store. Empty = no
 	// flags apply (the runner's accessor defaults to empty).
 	FeatureFlags string
-	// BOOP-273d (pod spec, never env): the runner image and
+	// BOOP-30 (pod spec, never env): the runner image and
 	// resource envelope the tenant tuned. buildJob parses the
 	// documents and overrides the Job's container image /
 	// resources / activeDeadlineSeconds; empty strings keep
 	// the receiver's defaults.
 	RunnerImage     string
 	RunnerResources string
-	// BOOP-283: the tenant's decrypted OpenRouter key
+	// BOOP-40: the tenant's decrypted OpenRouter key
 	// (KMS envelope in tenant_secrets). Empty = no BYOK
 	// key stored; the platform key (the mounted Secret
 	// file) stays the fallback.
 	//
-	// BOOP-417: the value no longer reaches the Job spec.
+	// BOOP-293: the value no longer reaches the Job spec.
 	// buildJob reads only whether it is empty — to decide
 	// the mount and which file BOOP_OPENROUTER_API_KEY_PATH
 	// names — while submitJobCore hands the plaintext to
@@ -2473,7 +2473,7 @@ type templateVars struct {
 }
 
 // resolveFeatureFlagsForSubmit resolves the tenant's
-// feature_flags rows for one run (BOOP-287 D1). Fail-open
+// feature_flags rows for one run (BOOP-44 D1). Fail-open
 // and silent: a store error or an empty resolution returns
 // "" (no env var — the runner's accessor defaults to no
 // flags), the same contract the config inline uses for a
@@ -2508,7 +2508,7 @@ type prMeta struct {
 	Number  int
 	HeadSHA string
 	BaseRef string
-	// BOOP-272: the fields the prs upsert needs.
+	// BOOP-29: the fields the prs upsert needs.
 	// BaseSHA is the base branch's SHA (distinct from
 	// BaseRef, the branch name). AuthorLogin / AuthorUserID
 	// are the PR author (nullable on GitHub for ghost
@@ -2521,7 +2521,7 @@ type prMeta struct {
 	PRState      string
 	Merged       bool
 	Labels       []string
-	// BOOP-413: the payload's sender login. The auto-fix carve-out
+	// BOOP-162: the payload's sender login. The auto-fix carve-out
 	// reads it to recognize the fix stage's own push.
 	SenderLogin string
 }
@@ -2590,7 +2590,7 @@ func parsePullRequest(body []byte) (prMeta, error) {
 	out.Number = pr.GetNumber()
 	out.HeadSHA = *pr.PullRequest.Head.SHA
 	out.BaseRef = *pr.PullRequest.Base.Ref
-	// BOOP-272: the prs projection. All optional —
+	// BOOP-29: the prs projection. All optional —
 	// a payload missing them still tracks, with the column
 	// blank until the next event supplies it.
 	if pr.PullRequest.Base.SHA != nil {
@@ -2624,7 +2624,7 @@ func parsePullRequest(body []byte) (prMeta, error) {
 // receiver needs. The webhook only fires for PR comments when the
 // user mentions the bot.
 //
-// SenderID (BOOP-274) is the GitHub user id of the comment
+// SenderID (BOOP-31) is the GitHub user id of the comment
 // author; it stamps the prs.triggered_by_user_id
 // column so the tenant UI's "triggered_by" filter joins on
 // a stable identity, not the (renameable) login.
@@ -2697,7 +2697,7 @@ func isReviewableAction(a string) bool {
 // "not paused" (fail-open) so a transient DB hiccup
 // doesn't mute every install.
 //
-// BOOP-286 splits the two answers: pauseReason distinguishes
+// BOOP-43 splits the two answers: pauseReason distinguishes
 // the tenant-pause (the admin surface's mute, acked with the
 // rate_limited class — see pausedReason) from the
 // installation-pause (the dashboard's mute, acked ignored).
@@ -2710,7 +2710,7 @@ func (h *Handler) isPaused(ctx context.Context, delivery string, installationID 
 // WHICH mute fired:
 //
 //   - "tenant_paused" — the admin surface paused the tenant
-//     (BOOP-275g / BOOP-286's danger zone). The ack carries
+//     (BOOP-32 / BOOP-43's danger zone). The ack carries
 //     the rate_limited class (writePausedAck), matching the
 //     submitJob path's tenant_paused reset reason: the exit
 //     criterion's "receiver starts rejecting webhooks with
@@ -2758,11 +2758,11 @@ func (h *Handler) writePausedAck(w http.ResponseWriter, delivery, reason string)
 }
 
 // resolveTenantPVCLease looks up the per-tenant-repo
-// PVC + Lease the BOOP-214 onboarding controller
+// PVC + Lease the BOOP-14 onboarding controller
 // provisioned for the webhook's installation_id +
 // (owner, repo). Returns the PVC name, on-PVC subPath,
 // and Lease name. Missing tenant_repo rows (the receiver
-// was deployed without BOOP-214 onboarded repos, or the
+// was deployed without BOOP-14 onboarded repos, or the
 // onboarding init Job is still running) return empty
 // strings for all three so the Job falls back to the
 // legacy EmptyDir work volume and the Lease acquire is
@@ -2783,7 +2783,7 @@ func (h *Handler) writePausedAck(w http.ResponseWriter, delivery, reason string)
 // the review until onboarding completes) is a one-line
 // edit here.
 //
-// BOOP-216: the Lease name rides the same lookup so the
+// BOOP-16: the Lease name rides the same lookup so the
 // per-repo serialisation guard does not duplicate the
 // tenant + tenant_repo SELECT. A future change that
 // splits the two lookups (e.g. a dedicated
@@ -2796,7 +2796,7 @@ func (h *Handler) resolveTenantPVCLease(ctx context.Context, installationID int6
 	if err != nil {
 		// ErrUnknownTenant is the legacy single-tenant
 		// case (the receiver was deployed before
-		// BOOP-210). Logged at debug (not warn) so
+		// BOOP-10). Logged at debug (not warn) so
 		// the receiver's normal startup log doesn't
 		// flood with "tenant not found."
 		if !errors.Is(err, store.ErrUnknownTenant) {
@@ -2810,7 +2810,7 @@ func (h *Handler) resolveTenantPVCLease(ctx context.Context, installationID int6
 		// "not onboarded" case. The receiver still
 		// runs the review via the legacy clone
 		// path; the operator can onboard the repo
-		// later via the BOOP-214 admin route.
+		// later via the BOOP-14 admin route.
 		if !errors.Is(err, store.ErrUnknownTenantRepo) {
 			h.logger.Warn("tenant_repo lookup failed", "tenant", tenant.ID, "owner", owner, "repo", repo, "err", err)
 		}
@@ -2828,7 +2828,7 @@ func (h *Handler) resolveTenantPVCLease(ctx context.Context, installationID int6
 	if row.PVCName == "" {
 		// Defensive: a tenant_repo row exists with
 		// state=ready but no PVC name. Should not
-		// happen — BOOP-214's OnboardTenantRepo writes
+		// happen — BOOP-14's OnboardTenantRepo writes
 		// both atomically — but a future migration
 		// could leave rows in this shape.
 		h.logger.Warn("tenant_repo ready but PVCName empty", "tenant", tenant.ID, "owner", owner, "repo", repo)
@@ -2924,9 +2924,9 @@ func (h *Handler) publicRunURL(tenantID, jobName string) string {
 }
 
 // resolveTenantForJob returns the (tenantID, priorityClass)
-// pair the BOOP-230 + BOOP-231 paths need at submit time.
+// pair the BOOP-20 + BOOP-21 paths need at submit time.
 //
-// BOOP-363 splits the old silent ("", "") fall-through into
+// BOOP-112 splits the old silent ("", "") fall-through into
 // its two causes:
 //
 //   - store.ErrUnknownTenant — a definitive "no tenant row for
@@ -2942,7 +2942,7 @@ func (h *Handler) publicRunURL(tenantID, jobName string) string {
 //     seeding runbook (see seedHomelabTenant in main.go).
 //
 // A nil store (data layer disabled) returns ("", "", nil): the
-// legacy pre-BOOP-210 behaviour, unchanged.
+// legacy pre-BOOP-10 behaviour, unchanged.
 func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64) (tenantID, priorityClass string, err error) {
 	if h.store == nil {
 		return "", "", nil
@@ -2958,7 +2958,7 @@ func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64)
 	return tenant.ID, tenant.PriorityClass, nil
 }
 
-// checkDailyCapWith enforces the BOOP-231 daily cap
+// checkDailyCapWith enforces the BOOP-21 daily cap
 // and pause-state. Returns the empty string when the
 // webhook should proceed, or a reason code when it
 // should be rejected (with a `rate_limited` ack):
@@ -2980,7 +2980,7 @@ func (h *Handler) resolveTenantForJob(ctx context.Context, installationID int64)
 // query: the count only matters when the gate trips.
 // `dailyLimit <= 0` short-circuits to "no cap"; the
 // schema default is 0 and remains the escape hatch for
-// Enterprise's negotiated caps. BOOP-260 closed the
+// Enterprise's negotiated caps. BOOP-26 closed the
 // uncapped-by-default gap: the plan ladder
 // (internal/store/pricing.go) stamps a real cap onto
 // every self-serve tenant at onboarding and seed time,
@@ -3011,10 +3011,10 @@ func (h *Handler) checkDailyCapWith(ctx context.Context, tenantID string, dailyL
 }
 
 // tenantDailyCapSnapshot returns the (limit, used)
-// pair the BOOP-231 Job template + gate use. Looks up
+// pair the BOOP-21 Job template + gate use. Looks up
 // the tenant by id, then queries CountTenantReviewsToday
 // for the today's running count. Empty tenantID returns
-// (0, 0) — the pre-BOOP-231 "no cap" behaviour.
+// (0, 0) — the pre-BOOP-21 "no cap" behaviour.
 func tenantDailyCapSnapshot(ctx context.Context, st *store.Store, tenantID string) (int, int64) {
 	if st == nil || tenantID == "" {
 		return 0, 0
@@ -3059,7 +3059,7 @@ func nextUTCMonthStart(now time.Time) time.Time {
 }
 
 // tenantBudgetDoc is the parsed shape of the tenant_config
-// budget column. The field names mirror the BOOP-273 PATCH
+// budget column. The field names mirror the BOOP-30 PATCH
 // validator (tenantconfig.validateBudget) — the store treats
 // the document as opaque bytes, so the webhook layer owns the
 // read-side parse.
@@ -3070,7 +3070,7 @@ type tenantBudgetDoc struct {
 	OnCapBehavior     string  `json:"on_cap_behavior"`
 }
 
-// checkAllowedRepos is the BOOP-273e repo allowlist gate.
+// checkAllowedRepos is the BOOP-30 repo allowlist gate.
 // A missing config row or the ["*"] wildcard passes; any other
 // list is the closed set — the (owner, repo) under review must
 // appear verbatim. Returns ("repo_not_allowed", "owner/repo")
@@ -3104,7 +3104,7 @@ func (h *Handler) checkAllowedRepos(ctx context.Context, tenantID, owner, repo s
 	return "repo_not_allowed", fmt.Sprintf("%s/%s is not in the tenant's allowed_repos", owner, repo)
 }
 
-// checkMonthlyBudget is the BOOP-273e monthly spend gate. The
+// checkMonthlyBudget is the BOOP-30 monthly spend gate. The
 // spend window is the budget document's period_start when it
 // parses as a date, else the UTC calendar month (the same
 // window cost_this_month renders). At or over monthly_usd_cap:

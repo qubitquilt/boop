@@ -3,7 +3,7 @@
 A command-line client for the `boop-receiver` HTTP API. The
 CLI is the operator-side companion to the tenant UI: same
 session auth, same RBAC, same data shape — text-first and
-scriptable (BOOP-289).
+scriptable (BOOP-46).
 
 - **AI agents** (primary): `--json` flag, env-driven config, no
   interactive prompts, predictable exit codes. Errors print as
@@ -15,7 +15,7 @@ The CLI lives in `apps/cli/` and is a separate Go module
 (`github.com/michaelruelas/boop-cli`). It builds, tests, and
 versions independently of the receiver.
 
-## Authentication (BOOP-289)
+## Authentication (BOOP-46)
 
 The CLI is session-based. `boop auth login` runs the loopback
 OAuth flow:
@@ -116,7 +116,7 @@ Config fields: `api_url`, `session_file`, `tenant_id`,
 `tenant_role`, `oauth_client_id`. `boop config set` writes only
 `--api-url`, `--session-file`, and `--oauth-client-id`. The
 legacy `--runner-token` / `--dashboard-token` flags are retired
-from the write surface (BOOP-289e).
+from the write surface (BOOP-46).
 
 ```sh
 boop config show
@@ -171,7 +171,7 @@ boop runs list --repo boop --json | jq '.runs[-1]'
 ### `boop runs get <run-id>`
 
 One run through the tenant surface
-(`GET /api/tenants/<id>/runs/<runID>`, BOOP-281a shape):
+(`GET /api/tenants/<id>/runs/<runID>`, BOOP-38 shape):
 
 ```sh
 boop runs get boop-acme-boop-42-a1b2c3d
@@ -189,7 +189,7 @@ boop prs list --repo boop --status succeeded --json
 
 ### `boop prs review <owner>/<repo>#<number>`
 
-Trigger the on-demand review (BOOP-274c). The receiver
+Trigger the on-demand review (BOOP-31). The receiver
 rate-limits at 10 reviews/hour/tenant and refuses a duplicate
 head SHA with 409. The response carries the new run id:
 
@@ -201,7 +201,7 @@ boop prs review qubitquilt/boop#191
 
 ### `boop feedback post <run-id>`
 
-Record review feedback (BOOP-274b):
+Record review feedback (BOOP-31):
 
 | Flag         | Purpose                                        |
 |--------------|------------------------------------------------|
@@ -216,7 +216,7 @@ boop feedback post boop-acme-boop-42-a1b2c3d --rating 2 --category noisy --comme
 
 ### `boop tenant config set <field> <json-value>` (admin only)
 
-Merge-patch one tenant config field (BOOP-273). A member
+Merge-patch one tenant config field (BOOP-30). A member
 session is refused locally with `boop: requires admin role`
 before any request leaves the machine; the receiver's RBAC
 stays the source of truth.
@@ -231,12 +231,12 @@ boop tenant config set retention '{"days":30}'
 `boop runs rerun` predate multi-tenancy. They hit the platform
 surface (`/api/reviews`, `/api/runs/{id}/rerun`) and work
 without a session. `boop runs rerun` still authenticates with
-the legacy `RUNNER_TOKEN` (BOOP-288 kept that read); the CLI
+the legacy `RUNNER_TOKEN` (BOOP-45 kept that read); the CLI
 prints a deprecation warning when the token path is used. The
 legacy window ends at the `/webhook/legacy` cutover
-(BOOP-241e).
+(BOOP-23).
 
-## Role gates (BOOP-289h)
+## Role gates (BOOP-46)
 
 The CLI reads the session's role and:
 
@@ -244,7 +244,7 @@ The CLI reads the session's role and:
   member session with `boop: requires admin role`;
 - prints the role in `boop tenant show`.
 
-The receiver's RBAC (BOOP-251) stays the source of truth — the
+The receiver's RBAC (BOOP-25) stays the source of truth — the
 CLI check is UX, so a member does not hit a confusing 403.
 
 ## Retries

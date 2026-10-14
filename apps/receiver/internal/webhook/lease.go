@@ -1,8 +1,8 @@
 package webhook
 
-// BOOP-216: per-tenant-repo Lease acquire / release.
+// BOOP-16: per-tenant-repo Lease acquire / release.
 //
-// The BOOP-214 onboarding controller creates a Lease per
+// The BOOP-14 onboarding controller creates a Lease per
 // tenant-repo (`boop-<tenant>-<owner>-<name>-lock`).
 // The receiver's submitJob acquires the Lease as the
 // mutex that serialises concurrent reviews of the same
@@ -15,7 +15,7 @@ package webhook
 //
 // Capacity scales by adding tenant repos; throughput per
 // repo is bounded by `Job.activeDeadlineSeconds` (30 min).
-// BOOP-300 supersedes this with CoW clones once the
+// BOOP-50 supersedes this with CoW clones once the
 // Lease serialisation becomes the bottleneck.
 //
 // The holder identity is the running Job's K8s name. The
@@ -60,7 +60,7 @@ const leaseAcquireBackoff = 5 * time.Second
 // `leaseDurationSeconds` field (default ~15s after the
 // last renewTime) is a separate concept: it controls how
 // long an idle Lease's `holderIdentity` persists before
-// the API server expires it. The BOOP-216 Lease is held
+// the API server expires it. The BOOP-16 Lease is held
 // by an actively-running Job that does not refresh
 // renewTime, so the API-server expiry does NOT clear it
 // automatically. The reconciler's terminal-Job pass owns
@@ -75,15 +75,15 @@ const leaseAcquireMaxWait = 5 * time.Minute
 // the (now-held) Lease so callers can record the
 // acquisition. The function is the receiver-side
 // implementation of the "two reviews, one repo, serialize"
-// contract from BOOP-216.
+// contract from BOOP-16.
 //
 // Returns ctx.Err() if the context expires before the
 // Lease frees up; the webhook handler surfaces that as a
 // 500 (the standard "retry later" surface for
-// GitHub-driven retries). A missing Lease (the BOOP-214
+// GitHub-driven retries). A missing Lease (the BOOP-14
 // onboarding helper never created it) is treated as
 // success: a repo without a Lease was onboarded before
-// BOOP-214 landed, and the receiver runs the review via
+// BOOP-14 landed, and the receiver runs the review via
 // the legacy EmptyDir work volume path.
 //
 // The Lease update uses a get-then-update dance rather than
@@ -132,7 +132,7 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				// No Lease object: the repo was onboarded
-				// before BOOP-214. Treat as "no mutex"
+				// before BOOP-14. Treat as "no mutex"
 				// so the review runs via the legacy
 				// EmptyDir path. Returning nil here
 				// would be ambiguous (nil = "still
@@ -202,7 +202,7 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 // `holder`. The compare-and-set is the load-bearing
 // guard: a stale release from a crashed receiver cannot
 // drop the lock out from under a live runner pod
-// (BOOP-216b).
+// (BOOP-16).
 //
 // The function is a no-op when the Lease is already free
 // (holderIdentity unset). It returns an error on
@@ -214,7 +214,7 @@ func AcquireLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 // The release writes acquireTime and renewTime to nil so
 // the K8s lease-duration timer starts counting from
 // "just released" rather than from "acquired N minutes
-// ago". BOOP-216c documents the crash-recovery path: a
+// ago". BOOP-16 documents the crash-recovery path: a
 // crashed receiver leaves the Lease held until
 // leaseDurationSeconds expires; the K8s API server's
 // default lease-duration is 15s and we do not set it
@@ -280,7 +280,7 @@ func ReleaseLease(ctx context.Context, kube kubernetes.Interface, namespace, lea
 // Lease acquire/release targets a name that has no Lease
 // object. The submitJob caller falls back to the legacy
 // EmptyDir work-volume path when this surfaces (the repo
-// was onboarded before BOOP-214, or BOOP-214's onboarding
+// was onboarded before BOOP-14, or BOOP-14's onboarding
 // Job failed before creating the Lease).
 //
 // errLeaseNotProvisioned is intentionally not exported —

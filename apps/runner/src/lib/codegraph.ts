@@ -1,13 +1,13 @@
-// BOOP-358/338/339/340: the CodeGraph CLI wrapper.
+// BOOP-107/BOOP-88/BOOP-89/BOOP-340: the CodeGraph CLI wrapper.
 //
 // One module owns every `codegraph` invocation in the runner,
 // because the CLI is a third-party binary with opinions about
 // prompts, output size and where it puts its database. Callers:
 //
-//   - init_mode.ts   BOOP-358  build the index at onboarding
-//   - workflow.ts    BOOP-359  the briefing sub-stage
-//   - tools.ts       BOOP-360  the `code_graph` agent tool
-//   - setup.ts       BOOP-361  affected-test lookup
+//   - init_mode.ts   BOOP-107  build the index at onboarding
+//   - workflow.ts    BOOP-108  the briefing sub-stage
+//   - tools.ts       BOOP-109  the `code_graph` agent tool
+//   - setup.ts       BOOP-110  affected-test lookup
 //
 // Everything below routes through the injected `execFile`, so
 // tests stub one function instead of spawning a binary.
@@ -17,7 +17,7 @@
 //  1. **Fail soft.** Every helper here returns null (or a
 //     zero-valued result) rather than throwing. A repo with no
 //     graph is the normal case for anything onboarded before
-//     BOOP-358, and a review must read byte-identically whether
+//     BOOP-107, and a review must read byte-identically whether
 //     the graph is there or not. Throwing would turn a missing
 //     index into a failed review.
 //  2. **Bounded.** Every call carries a timeout and a
@@ -57,7 +57,7 @@
 import path from "node:path";
 import type { ExecFileLike, FsLike } from "../types.ts";
 
-/** The binary name. On PATH from /usr/local/bin/codegraph (BOOP-357). */
+/** The binary name. On PATH from /usr/local/bin/codegraph (BOOP-106). */
 export const CODEGRAPH_BIN = "codegraph";
 
 /** Project-relative directory the CLI creates. Doubles as the
@@ -68,7 +68,7 @@ export const CODEGRAPH_DIR = ".codegraph";
 export const CODEGRAPH_DB = "codegraph.db";
 
 /**
- * BOOP-358: how long the init Job's index build may run.
+ * BOOP-107: how long the init Job's index build may run.
  *
  * Scaled to the init Job's own budget rather than the review
  * Job's 30-minute ceiling: this step sits behind a full clone
@@ -77,13 +77,13 @@ export const CODEGRAPH_DB = "codegraph.db";
  * real bound. Five minutes clears a large repo — measured at
  * ~9 ms/file wall clock on this repo (495 files, 4.6 s), that is
  * room for roughly 30k files — without letting a pathological
- * tree spend the whole deadline. Revisit against BOOP-358's
+ * tree spend the whole deadline. Revisit against BOOP-107's
  * logged stats from a real tenant PVC, not against a guess.
  */
 export const CODEGRAPH_INDEX_TIMEOUT_MS = 5 * 60 * 1000;
 
 /**
- * BOOP-359/339: query budget. A warmed query is ~150 ms, so
+ * BOOP-108/BOOP-89: query budget. A warmed query is ~150 ms, so
  * this is not a performance knob — it is the ceiling that stops a
  * hung binary from eating the review Job's deadline.
  */
@@ -97,7 +97,7 @@ export const CODEGRAPH_QUERY_TIMEOUT_MS = 20_000;
  */
 export const CODEGRAPH_OUTPUT_CAP_BYTES = 200_000;
 
-/** Stats the briefing renders as counts. BOOP-359. */
+/** Stats the briefing renders as counts. BOOP-108. */
 export interface CodeGraphStatus {
   initialized: boolean;
   fileCount: number;
@@ -135,7 +135,7 @@ export interface CodeGraphRelation {
   truncated: boolean;
 }
 
-/** Result of an index build. BOOP-358 logs these. */
+/** Result of an index build. BOOP-107 logs these. */
 export interface CodeGraphIndexResult {
   built: boolean;
   elapsedMs: number;
@@ -305,7 +305,7 @@ export async function codeGraphStatus(
 
 /**
  * buildCodeGraphIndex creates and populates `.codegraph/` for a
- * repo. BOOP-358 calls this from the init Job; it never throws.
+ * repo. BOOP-107 calls this from the init Job; it never throws.
  *
  * The base ref is what gets indexed (the init Job checks out the
  * default branch), which is deliberate: the graph a review reads
@@ -349,7 +349,7 @@ export async function buildCodeGraphIndex(
 
 /**
  * codeGraphRelation resolves one symbol's callers and callees.
- * BOOP-359 (briefing) and BOOP-360 (agent tool) share it.
+ * BOOP-108 (briefing) and BOOP-109 (agent tool) share it.
  *
  * Returns null when the symbol is unknown or the CLI is
  * unavailable — callers treat that as "no structural data" rather
@@ -392,7 +392,7 @@ export async function codeGraphRelation(
 
 /**
  * codeGraphSync moves an existing index from base to head.
- * BOOP-359 calls it before briefing so the graph reflects the
+ * BOOP-108 calls it before briefing so the graph reflects the
  * PR. Returns false when there is nothing to sync or the CLI
  * failed; the briefing renders whatever the base graph says,
  * which is still useful.
@@ -405,7 +405,7 @@ export async function codeGraphSync(
   return (await runCodeGraph(execFile, repoDir, ["sync"], timeoutMs)) !== null;
 }
 
-/** Affected-test mapping. BOOP-361. */
+/** Affected-test mapping. BOOP-110. */
 export interface CodeGraphBriefing {
   /** Rendered, size-capped prompt block. */
   text: string;
@@ -518,12 +518,12 @@ const TRUNCATION_NOTICE = "\n  ... (briefing truncated)\n</code-graph>";
 
 /**
  * buildCodeGraphBriefing produces the structural context block.
- * BOOP-359.
+ * BOOP-108.
  *
  * The shape is deliberate: counts and paths, never source. Every
  * `explore` / `callers` response is dense verbatim code, and this
  * block is multiplied by the dispatch width. The model is told
- * where to look; `read_file` and the `code_graph` tool (BOOP-360)
+ * where to look; `read_file` and the `code_graph` tool (BOOP-109)
  * fetch what it finds there.
  *
  * Returns null when there is nothing useful to say — no index, no
@@ -540,7 +540,7 @@ export async function buildCodeGraphBriefing(
 ): Promise<CodeGraphBriefing | null> {
   if (!(await codeGraphIndexPresent(fs, repoDir))) return null;
 
-  // The caller may already have resolved the diff (BOOP-361 needs
+  // The caller may already have resolved the diff (BOOP-110 needs
   // the same list for `affected`, and re-running `git diff` per
   // consumer is a wasted subprocess on the hot path).
   const files = opts.changedFiles ?? (await changedFilesInRange(execFile, repoDir, range));
@@ -552,7 +552,7 @@ export async function buildCodeGraphBriefing(
   // larger share of any diff.
   //
   // `synced: true` skips this when the caller already synced —
-  // which is the sub-stage's shape, because BOOP-361's
+  // which is the sub-stage's shape, because BOOP-110's
   // `affected` query must ALSO run post-sync (see the ordering
   // note there). Sync is idempotent but costs a subprocess.
   if (!opts.synced) {
@@ -619,7 +619,7 @@ async function buildBriefingFromFiles(
 }
 
 /**
- * BOOP-361: how many changed files go to `affected` in one call.
+ * BOOP-110: how many changed files go to `affected` in one call.
  * 500 paths at ~60 bytes each is ~30 KB of argv, comfortably
  * inside ARG_MAX, and covers all but the most extreme PR.
  */
@@ -627,7 +627,7 @@ const AFFECTED_FILES_CAP = 500;
 
 /**
  * codeGraphAffected maps changed files to the test files that
- * exercise them. BOOP-361.
+ * exercise them. BOOP-110.
  *
  * Unlike the briefing, this is computed from the PR's own diff —
  * which tests to run genuinely depends on what the PR touched.

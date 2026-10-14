@@ -1,4 +1,4 @@
-// Fixable-finding selection + diff bounds (BOOP-409).
+// Fixable-finding selection + diff bounds (BOOP-158).
 //
 // The trust-critical core of the auto-fix wave, as pure functions:
 // which findings may be auto-fixed, and what diff may ship. No I/O,

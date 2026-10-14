@@ -51,7 +51,7 @@ test("loadConfig parses optional vars", () => {
 });
 
 test("loadConfig defaults tenantRepo + repoMountPath to null", () => {
-  // BOOP-215: without BOOP_TENANT_REPO the runner takes
+  // BOOP-15: without BOOP_TENANT_REPO the runner takes
   // the legacy clone-only path (single-tenant cluster).
   const ctx = loadConfig(validEnv);
   assert.equal(ctx.tenantRepo, null);
@@ -59,7 +59,7 @@ test("loadConfig defaults tenantRepo + repoMountPath to null", () => {
 });
 
 test("loadConfig parses BOOP_TENANT_REPO and BOOP_REPO_MOUNT_PATH", () => {
-  // BOOP-215: tenantRepo is the (tenant, owner, name)
+  // BOOP-15: tenantRepo is the (tenant, owner, name)
   // triple (encoded as `<tenant>/<owner>-<name>`); the
   // runner switches to the cached path when this is
   // set. repoMountPath is the on-PVC subPath; the
@@ -350,7 +350,7 @@ test("loadConfig honours BOOP_MAX_OUTPUT_TOKENS override", () => {
   assert.equal(ctx.maxOutputTokens, 20_000);
 });
 
-test("loadConfig defaults openrouterRetryWindowMs to 6 min (BOOP-307)", () => {
+test("loadConfig defaults openrouterRetryWindowMs to 6 min (BOOP-57)", () => {
   // 6 min is enough to ride out a transient 413
   // in_flight_budget_exhausted (OpenRouter has been seen to
   // return retry-after: 120) without exceeding the 25-min
@@ -360,7 +360,7 @@ test("loadConfig defaults openrouterRetryWindowMs to 6 min (BOOP-307)", () => {
   assert.equal(ctx.openrouterRetryWindowMs, 6 * 60 * 1000);
 });
 
-test("loadConfig honours BOOP_OPENROUTER_RETRY_WINDOW_MS override (BOOP-307)", () => {
+test("loadConfig honours BOOP_OPENROUTER_RETRY_WINDOW_MS override (BOOP-57)", () => {
   // 0 disables retries entirely (strategy: "none"); a
   // positive number bounds maxElapsedTime on RequestOptions.retries.
   const ctx = loadConfig({
@@ -370,7 +370,7 @@ test("loadConfig honours BOOP_OPENROUTER_RETRY_WINDOW_MS override (BOOP-307)", (
   assert.equal(ctx.openrouterRetryWindowMs, 30_000);
 });
 
-test("loadConfig allows BOOP_OPENROUTER_RETRY_WINDOW_MS=0 to disable retries (BOOP-307)", () => {
+test("loadConfig allows BOOP_OPENROUTER_RETRY_WINDOW_MS=0 to disable retries (BOOP-57)", () => {
   // Tests / smoke checks want a single attempt with no
   // backoff surprises.
   const ctx = loadConfig({
@@ -380,7 +380,7 @@ test("loadConfig allows BOOP_OPENROUTER_RETRY_WINDOW_MS=0 to disable retries (BO
   assert.equal(ctx.openrouterRetryWindowMs, 0);
 });
 
-// --- BOOP-312: provider routing + model fallback arrays -----------------
+// --- BOOP-62: provider routing + model fallback arrays -----------------
 
 test("parseCsvList returns [] for empty / unset input", () => {
   assert.deepEqual(parseCsvList(undefined), []);
@@ -426,12 +426,12 @@ test("parseProviderPreferences ignores non-true requireParameters", () => {
   assert.equal(out, null);
 });
 
-test("loadConfig defaults openrouterModelFallbacks to [] (BOOP-312)", () => {
+test("loadConfig defaults openrouterModelFallbacks to [] (BOOP-62)", () => {
   const ctx = loadConfig(validEnv);
   assert.deepEqual(ctx.openrouterModelFallbacks, []);
 });
 
-test("loadConfig parses BOOP_OPENROUTER_MODEL_FALLBACKS into openrouterModelFallbacks (BOOP-312)", () => {
+test("loadConfig parses BOOP_OPENROUTER_MODEL_FALLBACKS into openrouterModelFallbacks (BOOP-62)", () => {
   const ctx = loadConfig({
     ...validEnv,
     BOOP_OPENROUTER_MODEL_FALLBACKS:
@@ -443,7 +443,7 @@ test("loadConfig parses BOOP_OPENROUTER_MODEL_FALLBACKS into openrouterModelFall
   ]);
 });
 
-// BOOP-359/362: the env -> ctx.featureFlags leg.
+// BOOP-108/BOOP-111: the env -> ctx.featureFlags leg.
 //
 // Everything downstream of this line is tested by hand-feeding
 // ctx.featureFlags, and `parseFeatureFlags` is tested in
@@ -488,12 +488,12 @@ test("loadConfig drops non-boolean flag values instead of coercing", () => {
   assert.equal(isEnabled(ctx.featureFlags, "code_graph"), false);
 });
 
-test("loadConfig defaults openrouterProvider to null (BOOP-312)", () => {
+test("loadConfig defaults openrouterProvider to null (BOOP-62)", () => {
   const ctx = loadConfig(validEnv);
   assert.equal(ctx.openrouterProvider, null);
 });
 
-test("loadConfig parses BOOP_OPENROUTER_PROVIDER_* into openrouterProvider (BOOP-312)", () => {
+test("loadConfig parses BOOP_OPENROUTER_PROVIDER_* into openrouterProvider (BOOP-62)", () => {
   const ctx = loadConfig({
     ...validEnv,
     BOOP_OPENROUTER_PROVIDER_ORDER: "anthropic,minimax",
@@ -528,7 +528,7 @@ test("loadConfig honours BOOP_META_REVIEW_PASSES (floored at 1)", () => {
   assert.equal(floored.metaReviewPasses, 1);
 });
 
-// --- BOOP-408: the auto-fix budget slice ---------------------------------
+// --- BOOP-157: the auto-fix budget slice ---------------------------------
 
 test("loadConfig defaults the auto-fix slice (unset → 20 min / 4 / 10 / 200)", () => {
   const ctx = loadConfig(validEnv);

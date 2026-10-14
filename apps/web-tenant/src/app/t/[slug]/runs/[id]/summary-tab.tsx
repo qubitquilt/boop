@@ -9,13 +9,13 @@ import { fmtUSD } from "@/lib/client-api";
 import { Surface, SurfaceHeaderTitle } from "@boop/ui";
 
 /**
- * BOOP-281 D3, reshaped by BOOP-382: the summary tab renders the
- * BOOP-375 structured summary artifact — verdict, lenses
+ * BOOP-38 D3, reshaped by BOOP-131: the summary tab renders the
+ * BOOP-124 structured summary artifact — verdict, lenses
  * run/failed/skipped, findings by severity, files touched,
  * coverage gaps, failed experts — and falls back to derived data
  * (the existing findings + telemetry responses) when the run has
  * no summary artifact, which is the case for every run predating
- * BOOP-375. The GitHub thread stays the canonical copy: a plain
+ * BOOP-124. The GitHub thread stays the canonical copy: a plain
  * link, not the primary content.
  */
 
@@ -98,7 +98,7 @@ export async function SummaryTab({
             subtitle={
               summary
                 ? "From this run's structured summary artifact"
-                : "Derived from this run's findings — no summary artifact (a pre-BOOP-375 run)"
+                : "Derived from this run's findings — no summary artifact (a pre-BOOP-124 run)"
             }
           />
         }

@@ -1076,7 +1076,7 @@ func TestHandleWebhookBoundsSlowGitHubRequest(t *testing.T) {
 		cfg: Config{
 			WebhookSecret: secret,
 			BotLogin:      "booppr[bot]",
-			// BOOP-363: the fallback is opt-in; this harness
+			// BOOP-112: the fallback is opt-in; this harness
 			// stands in for a deployment with it enabled.
 			KeepLegacyWebhookSecret: true,
 		},
@@ -1146,7 +1146,7 @@ func signedPayload(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-// BOOP-212: resolveVerifySecret is the load-bearing glue
+// BOOP-12: resolveVerifySecret is the load-bearing glue
 // between the store layer (which sees only ciphertext)
 // and the HMAC verify path. The three branches —
 // tenant hit, tenant miss with legacy fallback, store
@@ -1289,7 +1289,7 @@ func TestResolveVerifySecretBySlug_BlobMissingIsSecretUnavailable(t *testing.T) 
 	}
 }
 
-// BOOP-212: HandleWebhook with a matching tenant uses
+// BOOP-12: HandleWebhook with a matching tenant uses
 // the per-tenant decrypted secret for HMAC verify; a
 // webhook signed with cfg.WebhookSecret (legacy env-var
 // value) is rejected because the tenant path overrides.
@@ -1346,7 +1346,7 @@ func TestHandleWebhook_UsesTenantSecretForVerify(t *testing.T) {
 	}
 }
 
-// BOOP-216 B-1: when AcquireLease succeeds but createJob
+// BOOP-16 B-1: when AcquireLease succeeds but createJob
 // returns a non-AlreadyExists error, submitJob must
 // release the Lease before returning. Without this fix
 // the Lease stays held by a Job that never existed;
@@ -1451,7 +1451,7 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobFailure(t *testing.T) {
 	}
 }
 
-// BOOP-216 B-1: when AcquireLease succeeds and createJob
+// BOOP-16 B-1: when AcquireLease succeeds and createJob
 // returns AlreadyExists (the duplicate-race branch), the
 // deferred release must fire too. The reconcile path
 // does NOT own the release here because the other
@@ -1546,7 +1546,7 @@ func TestSubmitJob_ReleasesLeaseOnCreateJobAlreadyExists(t *testing.T) {
 	}
 }
 
-// BOOP-216 B-1 (regression guard): on the success path,
+// BOOP-16 B-1 (regression guard): on the success path,
 // submitJob must NOT release the Lease. The reconciler's
 // terminal-Job pass owns the release. If the defer fires
 // on success, every review would self-release before its
@@ -1630,7 +1630,7 @@ func TestSubmitJob_DoesNotReleaseLeaseOnSuccess(t *testing.T) {
 	}
 }
 
-// coordinationv1Lease returns the BOOP-214 onboarding
+// coordinationv1Lease returns the BOOP-14 onboarding
 // helper's empty Lease (no spec fields set) for seeding
 // the fake clientset. Mirrors createLeaseForTenantRepo.
 // Lives in this file (rather than lease_test.go) so the
@@ -1653,9 +1653,9 @@ func coordinationv1Lease(t *testing.T, name string) *coordinationv1.Lease {
 // (boop/owner, boop/repo, boop/number, boop/sha,
 // boop/base-ref, boop/previous-head-sha). The reconciler
 // reads owner + repo off these annotations to resolve
-// the Lease for the BOOP-216 release path; the test
+// the Lease for the BOOP-16 release path; the test
 // fixtures need the same surface so the seeded Job
-// looks like a real BOOP-216-era Job.
+// looks like a real BOOP-16-era Job.
 func newJobForLeaseTest(name, owner, repo string, number int, sha string) *batchv1.Job {
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1676,7 +1676,7 @@ func newJobForLeaseTest(name, owner, repo string, number int, sha string) *batch
 // apierrorsAlreadyExists is the typed AlreadyExists error
 // the fake clientset returns when a Create collides with
 // an existing resource of the same name. Lifted out of
-// kube.go so the BOOP-216 B-1 test can return it without
+// kube.go so the BOOP-16 B-1 test can return it without
 // importing apimachinery's internals directly.
 var apierrorsAlreadyExists = apierrors.NewAlreadyExists(
 	schemaGroupResource("batch"), "job-name-conflict")
@@ -1685,8 +1685,8 @@ func schemaGroupResource(group string) schema.GroupResource {
 	return schema.GroupResource{Group: group}
 }
 
-// BOOP-216 review (F-2): RecordReaction's auth gate
-// moved from checkRunnerToken to checkJobToken in BOOP-213,
+// BOOP-16 review (F-2): RecordReaction's auth gate
+// moved from checkRunnerToken to checkJobToken in BOOP-13,
 // but this endpoint was missed in the migration. With
 // RUNNER_TOKEN now deprecated and main.go warning that
 // it is unset, every request to /api/runs/{id}/reactions
@@ -1745,7 +1745,7 @@ func TestRecordReaction_UsesCheckJobToken(t *testing.T) {
 	}
 
 	// Legacy gate: passing RUNNER_TOKEN must NOT
-	// authenticate (the BOOP-213 migration removed the
+	// authenticate (the BOOP-13 migration removed the
 	// shared-secret path).
 	h2 := &Handler{
 		cfg: Config{
@@ -1764,7 +1764,7 @@ func TestRecordReaction_UsesCheckJobToken(t *testing.T) {
 	w3 := httptest.NewRecorder()
 	mux2.ServeHTTP(w3, req3)
 	if w3.Code != http.StatusUnauthorized {
-		t.Errorf("legacy RUNNER_TOKEN: code = %d, want 401 (BOOP-213 migration removed the shared-secret path)", w3.Code)
+		t.Errorf("legacy RUNNER_TOKEN: code = %d, want 401 (BOOP-13 migration removed the shared-secret path)", w3.Code)
 	}
 
 	// Confirm the reaction row landed in the store from
@@ -1772,7 +1772,7 @@ func TestRecordReaction_UsesCheckJobToken(t *testing.T) {
 	_ = ctx // ctx is unused here; the request handler uses r.Context()
 }
 
-// BOOP-216 review (F-5): the leaseAcquireMaxWait fallback
+// BOOP-16 review (F-5): the leaseAcquireMaxWait fallback
 // (5 min) is the upper bound for a single submitJob's
 // Lease acquire when the caller-supplied context has no
 // deadline. Production callers always pass the webhook
@@ -1817,7 +1817,7 @@ func TestAcquireLease_DerivesDeadlineFromContext(t *testing.T) {
 	}
 }
 
-// BOOP-240: HandleTenantWebhook resolves the tenant by
+// BOOP-22: HandleTenantWebhook resolves the tenant by
 // slug before HMAC verify. A webhook signed with the
 // tenant's secret on the /webhook/acme path gets past
 // HMAC; a webhook on the same path signed with the legacy
@@ -1868,7 +1868,7 @@ func TestHandleTenantWebhook_UsesTenantSecretForVerify(t *testing.T) {
 	}
 }
 
-// BOOP-240: HandleTenantWebhook with an unknown slug
+// BOOP-22: HandleTenantWebhook with an unknown slug
 // returns 404 before any cryptographic work happens.
 // The exit criterion locks this: a /webhook/<unknown>
 // delivery must not 401 (which would leak that the

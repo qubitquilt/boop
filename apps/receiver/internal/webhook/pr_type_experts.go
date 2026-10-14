@@ -1,6 +1,6 @@
 package webhook
 
-// pr_type_experts (BOOP-292d): the PR-type → default-skill-pool
+// pr_type_experts (BOOP-49): the PR-type → default-skill-pool
 // table. The submit-time resolver threads the table to the Job as
 // BOOP_PR_TYPE_EXPERTS_JSON; the admin GET/PATCH let an operator
 // override the runner's static pools. Admin routes are platform-

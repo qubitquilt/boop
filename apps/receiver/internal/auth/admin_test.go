@@ -1,6 +1,6 @@
 package auth
 
-// BOOP-337: the admin sign-in flow tests. The GitHub side is
+// BOOP-87: the admin sign-in flow tests. The GitHub side is
 // the same fakeGitHubOAuth the tenant flow uses, so the tests
 // pin the receiver's half of the contract: the state CSRF
 // check, the org-ownership admission rule, the 403 page for
@@ -65,7 +65,7 @@ func (f *adminFixture) get(t *testing.T, path string) *http.Response {
 // adminFixtureConfig is the wired admin config. PublicBaseURL
 // is deliberately the TENANT origin (app.booppr.com) and
 // AdminUIURL the ADMIN one (admin.booppr.com) — the pair
-// BOOP-337 has to tell apart. A test that leaks the admin
+// BOOP-87 has to tell apart. A test that leaks the admin
 // redirect_uri onto PublicBaseURL is the bug the ticket
 // names.
 func adminFixtureConfig(sessions, adminSessions *SessionManager, st *store.Store) Config {
@@ -174,7 +174,7 @@ func TestAdminLogin_RedirectsToGitHub(t *testing.T) {
 	if got := target.Query().Get("client_id"); got != "Iv1.adminclient" {
 		t.Errorf("client_id = %q, want the App's OAuth client id", got)
 	}
-	// BOOP-337: the redirect_uri comes from the ADMIN origin on
+	// BOOP-87: the redirect_uri comes from the ADMIN origin on
 	// the ADMIN path. Pointing it at PublicBaseURL (the tenant
 	// origin) is the bug the ticket calls out — GitHub would call
 	// the admin console back on app.booppr.com. Pointing it at
@@ -223,7 +223,7 @@ func TestAdminLogin_UnsafeReturnRejected(t *testing.T) {
 	}
 }
 
-// BOOP-337: the OIDC coordinates are gone. An unconfigured
+// BOOP-87: the OIDC coordinates are gone. An unconfigured
 // flow is missing the GitHub client id/secret or the admin
 // session signer, and each of those 503s the login route —
 // without an IdP to discover and without any IdP-specific
@@ -248,7 +248,7 @@ func TestAdminLogin_Unconfigured(t *testing.T) {
 	}
 }
 
-// BOOP-337: an owner of the admin org signs in, gets the
+// BOOP-87: an owner of the admin org signs in, gets the
 // boop_admin_session cookie, and lands on the ?return= path.
 // Admission is the org membership check alone — no
 // platform_admins row is read or written.
@@ -318,7 +318,7 @@ func TestAdminCallback_DefaultLanding(t *testing.T) {
 	}
 
 	// With no BOOP_ADMIN_UI_URL configured the landing stays
-	// same-origin, which is what the BOOP-279d proxy shape
+	// same-origin, which is what the BOOP-36 proxy shape
 	// expects.
 	f.h.cfg.AdminUIURL = ""
 	resp, _ = f.runAdminCallback(t, "")
@@ -377,7 +377,7 @@ func TestAdminCallback_OrgLookupFailsClosed(t *testing.T) {
 	}
 }
 
-// BOOP-337: platform_admins is no longer the admission source.
+// BOOP-87: platform_admins is no longer the admission source.
 // An owner with no row at all signs in, and a stale row does
 // not grant access to a non-owner.
 func TestAdminCallback_PlatformAdminsTableNotConsumed(t *testing.T) {

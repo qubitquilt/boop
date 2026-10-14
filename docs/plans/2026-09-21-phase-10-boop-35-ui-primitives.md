@@ -1,22 +1,22 @@
-# Plan: BOOP-278 — ui: shared primitives
+# Plan: BOOP-35 — ui: shared primitives
 
 Date: 2026-09-21 · Status: draft · Phase 10 · Ticket:
-[BOOP-278](../tickets/BOOP-278-ui-shared-primitives.md)
-(stack slot 30; depends on BOOP-277). Companion plan:
-[BOOP-277](./2026-09-21-phase-10-boop-277-web-scaffold.md).
+[BOOP-35](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/w7wnqr78gxss0muudcv3wrwl)
+(stack slot 30; depends on BOOP-34). Companion plan:
+[BOOP-34](./2026-09-21-phase-10-boop-34-web-scaffold.md).
 
 ## Goal (ticket, restated)
 
 Build the real shared component library at
 `packages/ui`: eight primitives that every screen from
-BOOP-281 on consumes, so the screens stay thin. Exit
+BOOP-38 on consumes, so the screens stay thin. Exit
 criterion: each primitive renders a default story in
 Storybook at `http://localhost:6006`, and `<ConfigForm>`,
 `<SecretInput>`, `<FeedbackForm>`, `<RoleGate>` have at
 least one story each showing the error / disabled /
 forbidden states.
 
-## Current state (after BOOP-277)
+## Current state (after BOOP-34)
 
 - `packages/ui` is a workspace package with eight stub
   components and a barrel export.
@@ -34,7 +34,7 @@ forbidden states.
   - `FeedbackRequest`: rating 1..5, category enum `wrong |
     noisy | missed | outdated | other`, optional comment,
     optional `finding_pks: int[]`. POST path:
-    `/api/tenants/{id}/runs/{runID}/feedback` (BOOP-274b).
+    `/api/tenants/{id}/runs/{runID}/feedback` (BOOP-31).
   - `TenantConfig` / `FieldDocument` /
     `TenantConfigField` enum (persona, models,
     default_skill_set, budget, runner_image,
@@ -44,7 +44,7 @@ forbidden states.
     (`ReportByModel` / `ReportBySkill` / `ReportByUser` /
     `ReportByRepo`) and `BillingRow` for admin billing.
 - `apps/runner` pins zod 4.6.5; `packages/ui` must stay on
-  the same major (BOOP-314's dedupe lesson).
+  the same major (BOOP-64's dedupe lesson).
 
 ## Decisions
 
@@ -73,7 +73,7 @@ pattern for `CostTable` (see 278c).
 
 D4 — zod ^4.6 for `ConfigForm` schemas and
 `FeedbackForm` validation (same major as the runner, D2 of
-BOOP-314's rationale).
+BOOP-64's rationale).
 
 D5 — Server/client split. `RoleGate` is a server
 component (no `"use client"`; it must never ship a client
@@ -82,17 +82,17 @@ bundle). Interactive primitives — `ConfigForm`,
 `FeedbackForm` — are client components. `KpiCard` and
 `RunStatusBadge` render on both.
 
-D6 — Styling: plain CSS, no framework (BOOP-277 D6). One
+D6 — Styling: plain CSS, no framework (BOOP-34 D6). One
 `src/tokens.css` with CSS custom properties (status colors,
 spacing, type scale) plus per-primitive CSS imports from
 the component file. Tailwind stays an open question until a
-screen (BOOP-282+) actually demands it.
+screen (BOOP-39+) actually demands it.
 
 D7 — No real HTTP in the component. Each primitive takes a
 callback (`onSave`, `onSubmit`, `onReplace`) and the
 screens wire `@boop/api-client` behind it. Stories use
 in-memory handlers. This keeps the library honest and the
-BOOP-282+ wiring one-liner thin.
+BOOP-39+ wiring one-liner thin.
 
 ## Primitive specs
 
@@ -152,7 +152,7 @@ pagination (page size 20, prev/next), CSV export button
 (Blob + `a[download]`, hand-rolled per D2). Ship
 convenience mappers `fromReportByModel(...)` (and friends)
 next to the component for the four report schemas; the
-admin `BillingRow` map lands with BOOP-287 when that screen
+admin `BillingRow` map lands with BOOP-44 when that screen
 exists. Stories: default table from `ReportByModel`-shaped
 data, sorted state, empty state.
 
@@ -178,7 +178,7 @@ merge local zod issues with server errors
 (`BoopApiError.param` = `{field, message}` from the
 receiver's 400/422 bodies). `PATCH
 /api/tenants/{id}/config/{field}` happens in the screen
-(BOOP-282/283); the form only calls `onSave` (D7). Optional
+(BOOP-39/BOOP-40); the form only calls `onSave` (D7). Optional
 preview pane renders beside the form (used later for the
 persona JSON preview). Stories: default, validation error
 (zod + server-shaped error both shown), disabled,
@@ -215,7 +215,7 @@ Server component. Props:
 `{ role: "admin" | "member"; children: ReactNode }`.
 Semantics: admin ⊇ member (an admin claim satisfies a
 member gate). The verified claims come from the app's
-session layer — BOOP-279/280's middleware — via an accessor
+session layer — BOOP-36/BOOP-37's middleware — via an accessor
 the app provides (`packages/ui` exports the component and
 the contract; the accessor wiring lands with those
 tickets). Returns `null` when the claim's role is
@@ -242,7 +242,7 @@ outdated, other`), rating 1–5 (the five CHECK-constrained
 values), optional comment, optional finding_pks
 multi-select. zod-validated client-side (D4); the POST to
 `/api/tenants/{id}/runs/{runID}/feedback` is wired in the
-run-detail screen (BOOP-281). Stories: default, error
+run-detail screen (BOOP-38). Stories: default, error
 (missing rating), disabled, submitted.
 
 ## Storybook setup
@@ -290,17 +290,17 @@ rg -l "forbidden|error|disabled" packages/ui/src --glob "*.stories.tsx"
 
 - `docs/development.md`: Storybook paragraph under the new
   web section (boot command, port, where stories live).
-- `docs/tickets/README.md`: move BOOP-278 to landed in the
+- `docs/tickets/README.md`: move BOOP-35 to landed in the
   landing commit; Phase 10 closes with it.
 - CI: nothing required; the optional `build-web.yaml`
-  from BOOP-277 can absorb a Storybook build check if
+  from BOOP-34 can absorb a Storybook build check if
   wanted.
 
 ## Risks / open questions
 
 - OQ-1: `RunStatus` in the spec lacks `canceled`, but the
   ticket names it. Badge supports it permissively; if the
-  receiver can actually emit a canceled run (BOOP-231's
+  receiver can actually emit a canceled run (BOOP-21's
   rate-limited ack is a different state), add it to the
   spec enum in a one-line spec edit + api-gen run, not in
   this ticket.
@@ -308,10 +308,10 @@ rg -l "forbidden|error|disabled" packages/ui/src --glob "*.stories.tsx"
   whatever is current; the contract is the exit criterion,
   not the version.
 - OQ-3: design tokens: `tokens.css` is a starter set; the
-  real visual pass arrives with the screens (BOOP-282–287).
+  real visual pass arrives with the screens (BOOP-39–BOOP-44).
   Do not gold-plate here.
 - OQ-4: RoleGate's claims accessor is deliberately
-  unwired until BOOP-279/280 define the session layer in
+  unwired until BOOP-36/BOOP-37 define the session layer in
   the web apps.
 
 ## Effort

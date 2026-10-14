@@ -5,7 +5,7 @@
 //
 //   1. The drift count drops to or below the threshold.
 //   2. Two consecutive *successful* iterations return the same
-//      drift count (no improvement plateau). BOOP-322: in the
+//      drift count (no improvement plateau). BOOP-72: in the
 //      small-drift regime (initial drift ≤ 2) ONE
 //      no-improvement iteration ends the loop — the canon#5
 //      run burned both small-drift iterations shipping an
@@ -73,7 +73,7 @@ export const POLISHER_NO_IMPROVEMENT_MARKER =
 // on a model that never returned parseable output.
 export const POLISHER_MAX_CONSECUTIVE_FAILURES = 2;
 
-// BOOP-316: small-drift budget. When the draft starts at ≤ 2
+// BOOP-66: small-drift budget. When the draft starts at ≤ 2
 // violations the loop gets 2 iterations, not ctx.steMaxIterations.
 // The 2026-09-09 higharc/canon#1 run spent 4 polisher calls (one a
 // full 60s timeout) to end at the same drift it started with —
@@ -268,7 +268,7 @@ export async function runSteLint(
   let current = review;
   let bestReview = review;
   let bestDrift = countDrift(review);
-  // BOOP-316: the loop budget. Small-drift drafts (≤ 2 violations)
+  // BOOP-66: the loop budget. Small-drift drafts (≤ 2 violations)
   // get at most POLISHER_SMALL_DRIFT_MAX_ITERATIONS attempts —
   // see the constant's comment for the measured evidence. Normal
   // drift keeps the operator's steMaxIterations.
@@ -276,7 +276,7 @@ export async function runSteLint(
     bestDrift <= POLISHER_SMALL_DRIFT
       ? Math.min(POLISHER_SMALL_DRIFT_MAX_ITERATIONS, maxIterations)
       : maxIterations;
-  // BOOP-322: the small-drift regime is decided once, on the
+  // BOOP-72: the small-drift regime is decided once, on the
   // INITIAL drift. In this regime one no-improvement iteration
   // is already the strongest signal the model cannot fix the
   // draft (the canon#5 run burned both small-drift iterations on
@@ -360,7 +360,7 @@ export async function runSteLint(
       });
     }
 
-    // BOOP-345 decision 4: meaning drift. A draft can score fewer lint
+    // BOOP-94 decision 4: meaning drift. A draft can score fewer lint
     // violations and quietly stop making the claims it started
     // with — the real risk of a text-rewriting polisher, and
     // nothing checked it. A failing meaning check keeps the PRIOR
@@ -457,7 +457,7 @@ export async function runSteLint(
     } else if (next && !parseFailed && after < before) {
       plateau = 0;
     }
-    // BOOP-322: small-drift drafts stop on the FIRST
+    // BOOP-72: small-drift drafts stop on the FIRST
     // no-improvement iteration; normal-drift runs keep the
     // two-consecutive-iteration plateau. A parse failure
     // never counts as no-improvement (one transient failure

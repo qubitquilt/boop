@@ -38,7 +38,7 @@ import (
 // without the operator having to read the framework's
 // outer wrap ("migration v3: ...").
 // execer is the subset of *sql.DB / *sql.Tx the builder
-// needs. BOOP-290 (290j) runs every migration block inside
+// needs. BOOP-47 (290j) runs every migration block inside
 // one transaction guarded by pg_advisory_xact_lock, so the
 // builder now works against the transaction, not the pool.
 type execer interface {

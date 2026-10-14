@@ -13,11 +13,11 @@ import (
 )
 
 // PresignPutUpload returns a presigned PUT URL with the
-// Object Lock retention header (BOOP-221) attached.
+// Object Lock retention header (BOOP-18) attached.
 //
 // `key` is the full S3 object key — the caller supplies
 // it because the receiver knows the tenant/job/kind
-// triple. `ttl` is the URL validity window; BOOP-221
+// triple. `ttl` is the URL validity window; BOOP-18
 // defaults PUT URLs to 15 minutes. `retentionDays`
 // must be a positive integer; Compliance mode in
 // RustFS rejects non-multiple-day retentions, so the
@@ -65,7 +65,7 @@ func (c *Client) PresignPutUpload(ctx context.Context, key string, ttl time.Dura
 // query params passes the verification.
 //
 // NOTE: this is a minimal signer. A future change
-// (BOOP-301 image signing) can replace it with the
+// (BOOP-51 image signing) can replace it with the
 // canonical minio-go internal helper once the public
 // surface supports retention. Until then, the
 // implementation routes the request through minio-go's
@@ -82,7 +82,7 @@ func (c *Client) PresignPutUpload(ctx context.Context, key string, ttl time.Dura
 // succeeded (run boop-qubitquilt-boop-339-d36401e).
 //
 // NOTE: this is still a minimal signer: a future change
-// (BOOP-301 image signing) can replace it with the
+// (BOOP-51 image signing) can replace it with the
 // canonical minio-go internal helper once the public
 // surface supports retention.
 func presignPutWithRetention(ctx context.Context, mc *minio.Client, bucket, key string, ttl time.Duration, retainUntil string) (string, error) {
@@ -100,7 +100,7 @@ func presignPutWithRetention(ctx context.Context, mc *minio.Client, bucket, key 
 }
 
 // PresignGetDownload returns a presigned GET URL with a
-// 5-minute TTL (BOOP-221 default). The URL is signed
+// 5-minute TTL (BOOP-18 default). The URL is signed
 // against the bucket's default object-lock mode, which
 // is fine for read-only GETs (Compliance mode allows
 // reads; it only blocks deletes / overwrites).
@@ -159,7 +159,7 @@ func (c *Client) PresignGetDownload(ctx context.Context, key string, ttl time.Du
 // Stat returns whether an object exists in the bucket
 // and its byte size. Used by the receiver's exit
 // criterion probe and the dashboard's run detail page
-// (BOOP-281d) to surface "this artifact was uploaded
+// (BOOP-38) to surface "this artifact was uploaded
 // successfully".
 //
 // A missing object returns (0, false, nil). A

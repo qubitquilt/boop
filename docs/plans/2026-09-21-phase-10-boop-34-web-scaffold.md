@@ -1,9 +1,9 @@
-# Plan: BOOP-277 — web: Next.js monorepo scaffold
+# Plan: BOOP-34 — web: Next.js monorepo scaffold
 
 Date: 2026-09-21 · Status: draft · Phase 10 · Ticket:
-[BOOP-277](../tickets/BOOP-277-web-monorepo-scaffold.md)
-(stack slot 29; depends on BOOP-276, landed). Companion
-plan: [BOOP-278](./2026-09-21-phase-10-boop-278-ui-primitives.md).
+[BOOP-34](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/lkrbyqfin8pryqobbz8cgkok)
+(stack slot 29; depends on BOOP-33, landed). Companion
+plan: [BOOP-35](./2026-09-21-phase-10-boop-35-ui-primitives.md).
 
 ## Goal (ticket, restated)
 
@@ -18,7 +18,7 @@ packages export stubs and types.
 
 ## Current state (what exists before this ticket)
 
-- `packages/api-client` already exists from BOOP-276c:
+- `packages/api-client` already exists from BOOP-33:
   `@boop/api-client` with the `BoopApiClient` fetcher and
   generated `src/types.gen.ts` (from
   `apps/api/openapi.yaml` — every shape the UIs need, from
@@ -32,7 +32,7 @@ packages export stubs and types.
 - No root `package.json`; `.gitignore` scopes
   `node_modules/` per package.
 - `apps/api/openapi.yaml` is the contract the two UIs will
-  consume; BOOP-279 (admin) and BOOP-280 (tenant) wire the
+  consume; BOOP-36 (admin) and BOOP-37 (tenant) wire the
   real fetchers and auth.
 
 ## Decisions
@@ -86,24 +86,24 @@ D5 — Deployable bundles. `output: "standalone"` in each
 app's `next.config.mjs`; `pnpm build` then yields a bundle
 runnable as `node .next/standalone/server.js`. Dockerfiles
 and k8s wiring for the web apps are NOT in this ticket —
-they land with the deployment wave that follows BOOP-288.
+they land with the deployment wave that follows BOOP-45.
 Record as a follow-up so it is not lost.
 
 D6 — No CSS framework in this ticket. Route shells get
 plain JSX + minimal inline styles. The Tailwind-or-not
-decision is deferred to BOOP-278, which styles the
+decision is deferred to BOOP-35, which styles the
 primitives for real (see that plan's D6).
 
 D7 — `packages/ui` stubs (277d). Eight barrel-exported
-stubs matching BOOP-278's file list: `KpiCard`,
+stubs matching BOOP-35's file list: `KpiCard`,
 `RunStatusBadge`, `CostTable`, `ConfigForm`, `SecretInput`,
 `TimeRangePicker`, `RoleGate`, `FeedbackForm`. Each
 compiles, renders a labelled placeholder, and carries typed
-placeholder props. Storybook itself lands in BOOP-278 (its
+placeholder props. Storybook itself lands in BOOP-35 (its
 exit criterion owns port 6006).
 
 D8 — `packages/api-client` wiring (277e). No file moves, no
-fetcher changes (the real wiring is BOOP-279). The package
+fetcher changes (the real wiring is BOOP-36). The package
 joins the workspace; both apps prove the link with a
 type-only import of a spec type (admin:
 `AdminTenantListResponse`; tenant: `TenantSummary`) in a
@@ -112,8 +112,8 @@ runtime call.
 
 D9 — `middleware.ts` placeholders. Both apps get a
 pass-through `src/middleware.ts` with a comment naming the
-ticket that fills it: BOOP-279 (admin platform-admin cookie
-gate), BOOP-280 (tenant session gate). No auth logic now.
+ticket that fills it: BOOP-36 (admin platform-admin cookie
+gate), BOOP-37 (tenant session gate). No auth logic now.
 
 D10 — Build order differs from ticket order. The ticket
 lists 277a→e, but `packages/api-client` must be in the
@@ -175,7 +175,7 @@ time-range-picker, role-gate, feedback-form.
 
 Each stub: a named export matching the primitive name,
 minimal typed props, and a labelled placeholder box
-("KpiCard stub — implemented in BOOP-278"). No styles, no
+("KpiCard stub — implemented in BOOP-35"). No styles, no
 Storybook, no logic.
 
 ### 277b — apps/web-admin
@@ -193,7 +193,7 @@ placeholder (D9) and one type-only import from
 `@boop/api-client` in the tenants placeholder (D8).
 
 Layout shell: html/body, app name, a nav placeholder list
-(the real nav arrives with BOOP-279's SSO shell).
+(the real nav arrives with BOOP-36's SSO shell).
 
 ### 277c — apps/web-tenant
 
@@ -204,7 +204,7 @@ Routes: `login/`, `t/[slug]/home/`, `t/[slug]/runs/`,
 `t/[slug]/settings/` segment with `layout.tsx` + index
 `page.tsx`. The concrete settings leaves (persona, models,
 budget, runner, repos, members, audit, ...) arrive with
-BOOP-282–284; the scaffold sets the segment only. Type-only
+BOOP-39–BOOP-41; the scaffold sets the segment only. Type-only
 import from `@boop/api-client` in the runs placeholder.
 
 ## Build order & commands
@@ -250,10 +250,10 @@ make -C packages/api-client api-drift    # unchanged gate
 - `docs/README.md` repository layout: add
   `apps/web-admin/`, `apps/web-tenant/`, `packages/ui/`,
   `packages/api-client/` (already partially listed) lines.
-- `docs/tickets/README.md`: move BOOP-277 to landed in the
+- `docs/tickets/README.md`: move BOOP-34 to landed in the
   landing commit (house convention).
 - CI: nothing required by the ticket. Optional follow-up: a
-  `build-web.yaml` (typecheck + build + lint) when BOOP-279
+  `build-web.yaml` (typecheck + build + lint) when BOOP-36
   lands real screens; the api-drift workflow needs no
   change.
 

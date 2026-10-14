@@ -6,9 +6,9 @@ import { AdminApiProvider } from "../../../lib/admin-api-client";
 import { SeriesExplorer } from "../series-explorer";
 import { FailureClassTable } from "../../system/failure-class-table";
 
-// BOOP-392: the /metrics/errors deep dive — the same series
+// BOOP-141: the /metrics/errors deep dive — the same series
 // endpoint with the errors overlay sliced, plus the
-// failure-class breakdown from BOOP-391. The health endpoint's
+// failure-class breakdown from BOOP-140. The health endpoint's
 // split is a fixed 30-day window, so the table is captioned
 // accordingly even when the chart shows a custom range.
 

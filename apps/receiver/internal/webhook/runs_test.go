@@ -21,7 +21,7 @@ import (
 // store, and a stub ghClient. Tests can override the ghClient
 // after construction if they need to stub ListInstallations.
 //
-// BOOP-213: the per-Job HMAC secret is set so runner POSTs
+// BOOP-13: the per-Job HMAC secret is set so runner POSTs
 // can mint a token via mintJobToken / runnerTokenFor.
 // RunnerToken stays empty — the per-Job gate replaced it
 // for every endpoint except Rerun.
@@ -571,7 +571,7 @@ func doRequest(t *testing.T, h *Handler, method, path, body string, headers map[
 
 // doRunnerRequest mints a per-Job token for the given
 // jobName and calls doRequest with the X-BOOP-Runner-Token
-// header set. BOOP-213 replaced the shared runner-token
+// header set. BOOP-13 replaced the shared runner-token
 // gate with a per-Job token anchored on the URL's :id;
 // every legitimate runner POST in this file now goes
 // through this helper so the mint/verify pair stays in

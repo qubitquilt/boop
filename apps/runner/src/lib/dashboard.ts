@@ -185,12 +185,12 @@ export async function postFindings(
       rationale: f.body || "",
       posted: !f.rejected_reason,
       rejected_reason: f.rejected_reason,
-      // BOOP-347: the machine-readable death stage. The receiver also
+      // BOOP-96: the machine-readable death stage. The receiver also
       // derives it from the reason prefix, so this is belt-and-braces —
       // sending it means the column is right even if a reason string ever
       // gains a new prefix.
       reject_stage: f.reject_stage,
-      // BOOP-348: the validator's rationale and its verdict. Without these,
+      // BOOP-97: the validator's rationale and its verdict. Without these,
       // "the validator confirmed this" and "the validator was unavailable,
       // so everything was confirmed" are the same row in production.
       // Undefined is omitted rather than sent as null — an absent field
@@ -202,7 +202,7 @@ export async function postFindings(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
-// postPriorFindings (BOOP-347) ships the classifier's verdict so a
+// postPriorFindings (BOOP-96) ships the classifier's verdict so a
 // retrospective can answer "did the author act on what Boop flagged?".
 //
 // Until this existed the classification reached prior-findings.json in the
@@ -229,7 +229,7 @@ export async function postPriorFindings(
       finding_id: f.id,
       status: f.status,
       rationale: f.rationale,
-      // BOOP-374: the pr_findings fingerprint, when the row came
+      // BOOP-123: the pr_findings fingerprint, when the row came
       // from the open set. The receiver applies the state
       // transition in the same transaction as the row, gated on
       // the row being new — a retried POST re-transitions
@@ -250,7 +250,7 @@ export async function postPriorFindings(
   await postWithRetry(url, body, ctx.dashboardToken, deps);
 }
 
-// fetchPriorSummary (BOOP-375) reads the PR's latest structured
+// fetchPriorSummary (BOOP-124) reads the PR's latest structured
 // summary back from the receiver — the narrate stage's prior
 // context, and the production replacement for the local
 // prMetaDir narrative loop. Null when the PR has no summary yet
@@ -280,7 +280,7 @@ export async function fetchPriorSummary(
   }
 }
 
-// postRunStats (BOOP-386) ships the end-of-run
+// postRunStats (BOOP-135) ships the end-of-run
 // analysis-conditions report (repo size, diff shape, codegraph
 // index shape) to POST /api/runs/{id}/stats. The run row
 // pre-exists the Job, so there is no 202 retry contract here —

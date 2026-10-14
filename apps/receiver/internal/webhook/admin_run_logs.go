@@ -1,7 +1,7 @@
 package webhook
 
-// BOOP-388: the admin run-logs read surface. The persisted
-// run.jsonl (BOOP-387) is a `logs` artifact; this endpoint
+// BOOP-137: the admin run-logs read surface. The persisted
+// run.jsonl (BOOP-136) is a `logs` artifact; this endpoint
 // gives a platform admin a session-gated presigned GET for
 // it. The tenant artifacts endpoints cannot serve admin
 // sessions (they gate on tenant membership, and admin
@@ -11,7 +11,7 @@ package webhook
 // 404 (never 403) for an unknown run — the caller cannot
 // probe run ids. 409 with {reason: "run_still_running"} for a
 // run that has not finished — the artifact is not uploaded
-// yet, and the UI should switch to the BOOP-389 live stream;
+// yet, and the UI should switch to the BOOP-138 live stream;
 // an explicit conflict makes the state machine visible
 // instead of a UI guessing from a missing field.
 
@@ -40,7 +40,7 @@ type adminRunLogsConflict struct {
 }
 
 // AdminRunLogs handles GET /api/admin/runs/{id}/logs
-// (BOOP-388). The presigned GET uses the standard 5-minute
+// (BOOP-137). The presigned GET uses the standard 5-minute
 // TTL (the same RustFSGetTTLSeconds default the tenant
 // download and per-Job presign-get use). A logs row that was
 // registered but never uploaded (the PUT failed) is treated

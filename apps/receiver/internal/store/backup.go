@@ -33,7 +33,7 @@ type BackupResult struct {
 // database to the named directory and prunes old snapshots,
 // returning the path of the file just written and the number
 // of files pruned. The snapshot is produced via
-// `pg_dump --format=custom` (BOOP-290f) shelled out with
+// `pg_dump --format=custom` (BOOP-47) shelled out with
 // os/exec; pgx has no in-process dump equivalent, and the
 // custom format is what pg_restore consumes on the restore
 // path.

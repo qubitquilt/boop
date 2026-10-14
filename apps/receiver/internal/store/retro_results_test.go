@@ -1,6 +1,6 @@
 package store
 
-// BOOP-353 tests: the retrospective write path.
+// BOOP-102 tests: the retrospective write path.
 //
 // The load-bearing property is transactional: a half-written retrospective
 // that reports `succeeded` with three of its six observations is worse than

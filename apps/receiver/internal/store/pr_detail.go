@@ -1,10 +1,10 @@
 package store
 
-// BOOP-373: the reads behind GET /api/tenants/{id}/prs/{owner}/{repo}/{number},
+// BOOP-122: the reads behind GET /api/tenants/{id}/prs/{owner}/{repo}/{number},
 // the one endpoint that answers the whole PR view so the page is
-// one fetch instead of four. Runs come off the BOOP-372 idx_runs_pr
+// one fetch instead of four. Runs come off the BOOP-121 idx_runs_pr
 // index; telemetry and findings roll up across every run on the PR;
-// the GitHub facts stamp through the BOOP-370 columns.
+// the GitHub facts stamp through the BOOP-119 columns.
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 )
 
 // PRGitHubFacts is the fetch-derived slice of a PR row: exactly
-// the BOOP-370 columns a live GitHub fetch populates. The webhook
+// the BOOP-119 columns a live GitHub fetch populates. The webhook
 // upsert deliberately does not write these — a payload that lacks
 // them must not clobber facts a previous fetch observed — so this
 // is the only writer, and every field is "what GitHub just said".
@@ -128,7 +128,7 @@ func marshalStringArray(v []string) (any, error) {
 // ListRunsForPR returns the PR's runs, newest first, joined with
 // their telemetry — the PR detail page's runs table and the input
 // to its per-run breakdown. Limit clamps to 1..200 (default 50);
-// a PR's run count is bounded in practice (BOOP-373 non-goal: no
+// a PR's run count is bounded in practice (BOOP-122 non-goal: no
 // pagination inside the aggregate), so there is no cursor.
 func (s *Store) ListRunsForPR(ctx context.Context, tenantID, owner, repo string, prNumber, limit int) ([]RunWithTelemetry, error) {
 	if tenantID == "" || owner == "" || repo == "" || prNumber <= 0 {

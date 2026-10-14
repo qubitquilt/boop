@@ -1,6 +1,6 @@
 package store
 
-// BOOP-394: the cancel mechanics at the store level. The
+// BOOP-143: the cancel mechanics at the store level. The
 // request write never touches status (the reconciler owns the
 // transition); MarkCanceledRuns moves pending/running rows to
 // `canceled` and releases the tracked-PR anchor; the orphan

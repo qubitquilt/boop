@@ -1,7 +1,7 @@
 ---
-# QUB-101 / BOOP-290f: daily backup of the receiver's store.
+# QUB-101 / BOOP-47: daily backup of the receiver's store.
 #
-# The store is Postgres since BOOP-290: the receiver's
+# The store is Postgres since BOOP-47: the receiver's
 # in-process backup loop shells out to
 # `pg_dump --format=custom` (boop-YYYY-MM-DD.dump) and needs
 # no external CronJob. This manifest stays the alternative

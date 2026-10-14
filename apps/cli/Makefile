@@ -18,7 +18,7 @@ tidy:
 install: build
 	cp bin/boop $$(go env GOPATH)/bin/
 
-# BOOP-289 (D5): regenerate the CLI's typed models from the
+# BOOP-46 (D5): regenerate the CLI's typed models from the
 # same spec the receiver + web UIs consume. The version pin
 # matches apps/receiver/Makefile so all three targets produce
 # byte-identical output for a given spec.
@@ -31,7 +31,7 @@ api-gen:
 		-config oapi-codegen.yaml $(SPEC)
 
 api-drift: api-gen
-	git diff --exit-code -- $(OUT) || (echo "BOOP-289: $(OUT) drifted from $(SPEC) — run make api-gen and commit."; exit 1)
+	git diff --exit-code -- $(OUT) || (echo "BOOP-46: $(OUT) drifted from $(SPEC) — run make api-gen and commit."; exit 1)
 
 docker-build:
 	docker build -t $(IMAGE) .

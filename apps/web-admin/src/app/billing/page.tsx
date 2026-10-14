@@ -3,7 +3,7 @@ import type { components } from "@boop/api-client";
 import { adminApi } from "../../lib/admin-api";
 import { BillingTable } from "./billing-table";
 
-// BOOP-287d: the billing overview — BillingRow per tenant
+// BOOP-44: the billing overview — BillingRow per tenant
 // with spend-vs-budget bars and the Stripe stub columns
 // (link-outs when the stub ids are non-empty).
 

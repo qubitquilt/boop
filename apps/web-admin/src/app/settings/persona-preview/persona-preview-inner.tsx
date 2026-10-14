@@ -13,7 +13,7 @@ import {
 } from "@boop/ui";
 
 /**
- * BOOP-287f / BOOP-291h: the persona preview pane (client
+ * BOOP-44 / BOOP-48: the persona preview pane (client
  * half). Lists the platform personas, lets the admin compose a
  * fake walkthrough + diff summary (+ an optional addendum) and
  * POSTs to /api/admin/personas/<id>/preview — the receiver

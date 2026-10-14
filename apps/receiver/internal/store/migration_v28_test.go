@@ -1,6 +1,6 @@
 package store
 
-// BOOP-370: the v28 migration promotes tracked_prs to prs and
+// BOOP-119: the v28 migration promotes tracked_prs to prs and
 // widens it with the GitHub facts a PR detail header reads.
 //
 // The exit criterion is the upgrade path, not the fresh
@@ -19,7 +19,7 @@ import (
 
 // v28Columns are the columns migrateV28 adds to the renamed
 // table. All nullable, none defaulted: a NULL means "not
-// fetched yet" (BOOP-373 populates them).
+// fetched yet" (BOOP-122 populates them).
 var v28Columns = []string{
 	"body", "draft", "mergeable", "mergeable_state",
 	"additions", "deletions", "changed_files", "commits",
@@ -96,7 +96,7 @@ func TestV28_PromotesTrackedPRsAndWidens(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s2.Close() })
 
-	// The row survived the rename with every BOOP-272 column
+	// The row survived the rename with every BOOP-29 column
 	// intact.
 	got, err := s2.GetPR(ctx, "acme", "acme", "boop", 7)
 	if err != nil {

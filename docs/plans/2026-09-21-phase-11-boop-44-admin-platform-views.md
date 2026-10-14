@@ -1,17 +1,17 @@
-# Plan: BOOP-287 — web-admin: metrics + audit + billing + settings
+# Plan: BOOP-44 — web-admin: metrics + audit + billing + settings
 
 Date: 2026-09-21 · Status: draft · Phase 11 · Ticket:
-[BOOP-287](../tickets/BOOP-287-web-admin-platform-views.md)
-(stack slot 39; depends on BOOP-275 (landed), BOOP-279,
-BOOP-278). Wave plans:
-[279](./2026-09-21-phase-11-boop-279-admin-auth-tenants.md)
-· [280](./2026-09-21-phase-12-boop-280-tenant-auth-home-runs.md)
-· [281](./2026-09-21-phase-12-boop-281-tenant-run-detail.md)
-· [282](./2026-09-21-phase-12-boop-282-tenant-settings-config.md)
-· [283](./2026-09-21-phase-12-boop-283-tenant-settings-infra.md)
-· [284](./2026-09-21-phase-12-boop-284-tenant-settings-mgmt.md)
-· [285](./2026-09-21-phase-12-boop-285-tenant-reports-prs-billing.md)
-· [286](./2026-09-21-phase-11-boop-286-admin-tenant-detail.md).
+[BOOP-44](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/futcgktjhxzu4b361fsdnwgm)
+(stack slot 39; depends on BOOP-32 (landed), BOOP-36,
+BOOP-35). Wave plans:
+[279](./2026-09-21-phase-11-boop-36-admin-auth-tenants.md)
+· [280](./2026-09-21-phase-12-boop-37-tenant-auth-home-runs.md)
+· [281](./2026-09-21-phase-12-boop-38-tenant-run-detail.md)
+· [282](./2026-09-21-phase-12-boop-39-tenant-settings-config.md)
+· [283](./2026-09-21-phase-12-boop-40-tenant-settings-infra.md)
+· [284](./2026-09-21-phase-12-boop-41-tenant-settings-mgmt.md)
+· [285](./2026-09-21-phase-12-boop-42-tenant-reports-prs-billing.md)
+· [286](./2026-09-21-phase-11-boop-43-admin-tenant-detail.md).
 
 ## Goal (ticket, restated)
 
@@ -37,7 +37,7 @@ env var stamped at submit time).
   - No `feature_flags` table or endpoints; the runner
     reads no flag env today.
   - No platform-admin management endpoints (the
-    `platform_admins` table from BOOP-279 exists but is
+    `platform_admins` table from BOOP-36 exists but is
     SQL-managed).
   - No model-mix aggregation endpoint (the series has
     byok_pct, not per-model counts).
@@ -61,14 +61,14 @@ the toggle → next-Job behavior change.
 D2 — Admin management: `GET/POST/DELETE
 /api/admin/settings/admins` over the `platform_admins`
 table (POST takes email + oidc_sub or triggers an IdP
-lookup if available; keep it store-first). BOOP-251's env
+lookup if available; keep it store-first). BOOP-25's env
 stamp stays as a bootstrap override; the table becomes the
 managed source, documented in secrets.md.
 
 D3 — Model mix: `GET /api/admin/metrics/models?from&to`
 → top models by runs + cost (runs-table aggregation, same
 pattern as the dimension reports). Feeds `DonutChart`
-(BOOP-285).
+(BOOP-42).
 
 D4 — Metrics page: KpiBlock → `<KpiCard>`s (six fields);
 series → `TimeSeriesChart` (runs + cost, error overlay);
@@ -82,7 +82,7 @@ view slices the series' `errors` field (no new endpoint).
 
 D6 — Audit page: platform audit table + filters (actor,
 action, target) + CSV (`toCsv`). Uses the same table
-component as BOOP-284's tenant audit.
+component as BOOP-41's tenant audit.
 
 D7 — Billing page: `BillingRow` table (plan, limits,
 spend vs budget bars, stripe status columns, link-outs to
@@ -100,8 +100,8 @@ metadata (no secret bytes). Placeholder rows documented in
 secrets.md if a source is not introspectable.
 
 D9 — Persona preview (287f) is OUT OF SCOPE here: it
-depends on BOOP-291's personas table, which depends on
-BOOP-290's Postgres. Record the forward reference; no stub
+depends on BOOP-48's personas table, which depends on
+BOOP-47's Postgres. Record the forward reference; no stub
 page.
 
 ## Work plan
@@ -145,7 +145,7 @@ pnpm --filter @boop/web-admin dev
 - docs/runner.md: `BOOP_FEATURE_FLAGS_JSON` contract.
 - docs/operations.md: flag rollout semantics (rollout_pct
   bucketing).
-- tickets README: land BOOP-287 — Phase 11 closes.
+- tickets README: land BOOP-44 — Phase 11 closes.
 
 ## Risks / open questions
 
@@ -156,8 +156,8 @@ pnpm --filter @boop/web-admin dev
 - `platform_admins` becoming the managed source vs the
   env stamp (D2) — document precedence explicitly to avoid
   two truths.
-- Migration numbering coordination with BOOP-279 (v16) and
-  BOOP-283 (`tenant_secrets`) — sequence v16/v17/v18 by
+- Migration numbering coordination with BOOP-36 (v16) and
+  BOOP-40 (`tenant_secrets`) — sequence v16/v17/v18 by
   landing order.
 - Model mix over long windows is a heavier aggregate —
   cap the default window to 30d like the reports do.

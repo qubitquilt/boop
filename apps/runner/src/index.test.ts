@@ -1555,15 +1555,15 @@ test("createCleanupRegistry still importable from index.test", () => {
   assert.equal(typeof createCleanupRegistry, "function");
 });
 
-// BOOP-386: the end-of-run analysis-conditions POST. The
+// BOOP-135: the end-of-run analysis-conditions POST. The
 // standard fixture's execFile returns empty stdout, so the
 // collected draft is sparse (file_count 0 from an empty
 // ls-files; repo size + diff shape unmeasurable) and the
 // codegraph stage never sees an index. The assertion is the
 // contract, not the fixture's richness: exactly one
 // /stats POST lands per terminal path and its body parses
-// against the mirrored BOOP-385 schema.
-test("run: end-of-run posts /stats whose body parses against the BOOP-385 shape", async () => {
+// against the mirrored BOOP-134 schema.
+test("run: end-of-run posts /stats whose body parses against the BOOP-134 shape", async () => {
   const { runStatsWireSchema } = await import("./lib/run-stats.ts");
   const fetch = recordingFetch();
   const overrides = standardOverrides({ fetchImpl: fetch });
@@ -1575,7 +1575,7 @@ test("run: end-of-run posts /stats whose body parses against the BOOP-385 shape"
   assert.ok(statsPost, "expected /stats POST at end-of-run");
   const body = JSON.parse(statsPost.opts.body);
   const parsed = runStatsWireSchema.safeParse(body);
-  assert.ok(parsed.success, `stats body must parse against the BOOP-385 schema: ${statsPost.opts.body}`);
+  assert.ok(parsed.success, `stats body must parse against the BOOP-134 schema: ${statsPost.opts.body}`);
   // Codegraph disabled in this fixture: initialized false and
   // NO graph fields — not zeros.
   assert.equal(body.codegraph_initialized, false);
@@ -1595,9 +1595,9 @@ test("run: local mode (no dashboard env) sends no /stats POST", async () => {
   assert.equal(statsPost, undefined, "no stats POST without BOOP_DASHBOARD_URL");
 });
 
-// BOOP-387: a production-shaped run (dashboard env set, no
+// BOOP-136: a production-shaped run (dashboard env set, no
 // BOOP_LOCAL_*) ends with a `logs` artifact uploaded LAST —
-// after the telemetry index flush and the BOOP-386 stats POST.
+// after the telemetry index flush and the BOOP-135 stats POST.
 test("run: production run uploads run.jsonl as a `logs` artifact after the telemetry flush", async () => {
   const calls: Array<{ url: string; opts: { body?: string } }> = [];
   const fetch = (async (url: string, opts?: { body?: string }) => {

@@ -3,11 +3,11 @@ import type { components } from "@boop/api-client";
 type RunStatus = components["schemas"]["RunStatus"];
 
 export type RunStatusBadgeProps = {
-  /** Spec enum is pending|running|succeeded|failed; "canceled" is supported permissively (BOOP-278 OQ-1). */
+  /** Spec enum is pending|running|succeeded|failed; "canceled" is supported permissively (BOOP-35 OQ-1). */
   status: RunStatus | "canceled";
 };
 
-// BOOP-278 278b: fixed color + glyph pair per state. Dot-first to match
+// BOOP-35 278b: fixed color + glyph pair per state. Dot-first to match
 // the prototype's status-dot pattern; the word trails it. The running
 // state pulses the dot.
 const states: Record<
@@ -33,7 +33,7 @@ const states: Record<
     bg: "transparent",
     border: "var(--boop-optional-border)",
     glyph: "✓",
-    // BOOP-381: "succeeded" reads as a warning to a tenant —
+    // BOOP-130: "succeeded" reads as a warning to a tenant —
     // something might have failed. "Completed" does not. Display
     // label only: the wire enum stays `succeeded` (types.gen and
     // the retrospective queries read the stored value).

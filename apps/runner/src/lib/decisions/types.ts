@@ -1,4 +1,4 @@
-// Decisions API request/response shapes (BOOP-341).
+// Decisions API request/response shapes (BOOP-90).
 //
 // Mirrors `POST https://openrouter.ai/api/alpha/decisions` as
 // OpenRouter documents it (DecisionsRequest / DecisionsResponse
@@ -21,7 +21,7 @@
 //
 // Every question in a request is evaluated independently against
 // the same `state`, which is what lets one request carry one
-// question per finding (see BOOP-343).
+// question per finding (see BOOP-92).
 //
 // No `any`, no guessed fields: the repo is strict TypeScript with
 // `noUncheckedIndexedAccess`.

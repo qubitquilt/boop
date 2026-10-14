@@ -4,9 +4,10 @@ Post-hoc reviews of BoopPr runs. Each retro captures what BoopPr
 saw, what got fixed, what slipped through, and any contract or
 process changes implied.
 
-A retro is not a ticket. Tickets in `../tickets/` describe work
-that is planned or in flight; retros describe a *past* BoopPr
-interaction whose outcome is now part of the project's record.
+A retro is not a ticket. Tickets on the Kaneo BOOP board
+describe work that is planned or in flight; retros describe a
+*past* BoopPr interaction whose outcome is now part of the
+project's record.
 
 ## File naming
 

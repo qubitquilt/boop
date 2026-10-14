@@ -1,6 +1,6 @@
 package store
 
-// pr_type_experts (BOOP-292d): the PR-type → default-skill-pool
+// pr_type_experts (BOOP-49): the PR-type → default-skill-pool
 // map. Previously a static TS map in the runner's classifier
 // (PR_TYPE_DEFAULT_POOLS); moved to a seeded, admin-overridable
 // store table and threaded to the Job as

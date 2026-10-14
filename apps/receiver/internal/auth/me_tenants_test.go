@@ -1,6 +1,6 @@
 package auth
 
-// BOOP-328: /api/me/tenants answers "tenants the caller
+// BOOP-78: /api/me/tenants answers "tenants the caller
 // belongs to" from the store, not from the JWT's mint-time
 // tenants[] claim. These tests pin the acceptance surface:
 // multi-membership after mint, role changes within the cache
@@ -99,7 +99,7 @@ func meTenantsGet(t *testing.T, srv *httptest.Server, tok string) (int, []Sessio
 	return resp.StatusCode, body.Tenants, string(raw)
 }
 
-// BOOP-328 acceptance: a user with memberships in two
+// BOOP-78 acceptance: a user with memberships in two
 // tenants sees both rows immediately after mint (the mint
 // path stamps exactly one claim entry; the old handler
 // served that snapshot).
@@ -127,7 +127,7 @@ func TestMeTenants_LiveMemberships(t *testing.T) {
 	}
 }
 
-// BOOP-328 acceptance: a role change in the store reflects
+// BOOP-78 acceptance: a role change in the store reflects
 // within the cache TTL (here: immediately, after the cache
 // is walked past its expiry via the injected clock).
 func TestMeTenants_RoleChangeWithinTTL(t *testing.T) {
@@ -171,7 +171,7 @@ func TestMeTenants_RoleChangeWithinTTL(t *testing.T) {
 	}
 }
 
-// BOOP-328 acceptance: the JWT's tenants[] claim with zero
+// BOOP-78 acceptance: the JWT's tenants[] claim with zero
 // entries + store memberships → the store wins.
 func TestMeTenants_StoreWinsOverEmptyClaim(t *testing.T) {
 	srv, _, sessions, _ := newMeTenantsFixture(t)
@@ -192,7 +192,7 @@ func TestMeTenants_StoreWinsOverEmptyClaim(t *testing.T) {
 	}
 }
 
-// BOOP-328 acceptance: no memberships anywhere → 200 with []
+// BOOP-78 acceptance: no memberships anywhere → 200 with []
 // (not null) — the switcher's no-tenant empty state depends
 // on it.
 func TestMeTenants_NoMembershipsEmptyArray(t *testing.T) {
@@ -210,7 +210,7 @@ func TestMeTenants_NoMembershipsEmptyArray(t *testing.T) {
 	}
 }
 
-// BOOP-328: a store failure fails closed with 500 — the
+// BOOP-78: a store failure fails closed with 500 — the
 // cache must not be poisoned and the endpoint must not fall
 // back to the JWT's claim.
 func TestMeTenants_StoreFailureFailsClosed(t *testing.T) {

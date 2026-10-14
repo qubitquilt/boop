@@ -1,5 +1,5 @@
 // Pre-redesign primitives — public APIs preserved, visuals aligned to
-// the dark + lavender system (BOOP-278 / BOOP-279 D7 / BOOP-285 D2).
+// the dark + lavender system (BOOP-35 / BOOP-36 D7 / BOOP-42 D2).
 export * from "./kpi-card";
 export * from "./run-status-badge";
 export * from "./pr-status-badge";
@@ -14,7 +14,7 @@ export * from "./tag";
 export * from "./csv";
 export * from "./charts";
 
-// New primitives — added in BOOP-278 revision 3, the October 2026
+// New primitives — added in BOOP-35 revision 3, the October 2026
 // redesign. All three surfaces are ported onto these.
 export * from "./button";
 export * from "./icon-button";

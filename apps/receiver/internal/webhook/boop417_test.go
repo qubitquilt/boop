@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-417: the tenant BYOK OpenRouter key rides the review Job
+// BOOP-293: the tenant BYOK OpenRouter key rides the review Job
 // as a mounted file, not a plaintext env Value.
 //
 // The old shape put the decrypted key in
@@ -12,7 +12,7 @@ package webhook
 //
 // These tests pin the pod-spec half (what the Job carries) and
 // the Secret lifecycle half (what the receiver creates). The
-// env-block half lives with the BOOP-283 decrypt test in
+// env-block half lives with the BOOP-40 decrypt test in
 // phase12_tenant_api_test.go.
 
 import (

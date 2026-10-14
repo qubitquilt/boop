@@ -10,7 +10,7 @@
 # Host header. We do NOT add a Traefik basic-auth or rate
 # limiter here — every URL is already short-lived and signed;
 # the secret is in the query string and expires in 5 minutes
-# (BOOP-221 GET default). A leaked URL is a leaked URL;
+# (BOOP-18 GET default). A leaked URL is a leaked URL;
 # minting one requires the RustFS admin credential. The
 # rate limit on the receiver still applies on the *mint* path
 # (the receiver's per-tenant on-demand review limiter), so

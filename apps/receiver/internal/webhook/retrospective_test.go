@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-350 loop tests.
+// BOOP-99 loop tests.
 //
 // The loop's contract mirrors loops_test.go: a no-op without a store, a
 // no-op when disabled, and a cancel func that is safe to call twice. The
@@ -83,7 +83,7 @@ func seedBOOP344Run(t *testing.T, h *Handler, id string, status string) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := time.Now().UTC()
-	// BOOP-372: the runs FK demands a prs row per seeded run.
+	// BOOP-121: the runs FK demands a prs row per seeded run.
 	if err := h.store.EnsurePR(ctx, "tenant-1", "qubitquilt", "boop", 1); err != nil {
 		t.Fatalf("ensure pr: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestBOOP344_OneFailingCandidateDoesNotAbortTheBatch(t *testing.T) {
 	}
 }
 
-// BOOP-356's backstop: the budget check runs BEFORE selection, so an
+// BOOP-105's backstop: the budget check runs BEFORE selection, so an
 // exhausted ceiling dispatches nothing at all.
 func TestBOOP344_BudgetExhaustedDispatchesNothing(t *testing.T) {
 	h := newBOOP344Handler(t)
@@ -256,7 +256,7 @@ func TestBOOP344_TickHonoursRepoAllowlist(t *testing.T) {
 	h := newBOOP344Handler(t)
 	ctx := context.Background()
 	seedBOOP344Run(t, h, "run-boop", "succeeded")
-	// BOOP-372: the runs FK demands a prs row per seeded run.
+	// BOOP-121: the runs FK demands a prs row per seeded run.
 	if err := h.store.EnsurePR(ctx, "tenant-1", "acme", "widgets", 1); err != nil {
 		t.Fatalf("ensure pr: %v", err)
 	}

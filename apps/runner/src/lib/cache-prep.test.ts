@@ -1,4 +1,4 @@
-// BOOP-407: lib/cache-prep.ts tests. The contract: an over-cap
+// BOOP-156: lib/cache-prep.ts tests. The contract: an over-cap
 // cache dir evicts oldest-first and lands under the cap; a fresh
 // cache is created, not skipped; unset cache env means nothing to
 // prepare; a per-dir failure logs and does not throw.

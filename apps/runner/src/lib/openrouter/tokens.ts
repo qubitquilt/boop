@@ -15,7 +15,7 @@
 // line. The estimate is still useful for triage — "is this
 // prompt huge?" — even when it is off by 5-15%.
 //
-// BOOP-310: the pre-BOOP-310 module claimed to memoize the
+// BOOP-60: the pre-BOOP-60 module claimed to memoize the
 // resolved encoder per model name via an ENCODER_CACHE Map
 // and exposed an `encodeCounterForTest` seam to verify the
 // cache fired. The cache was write-never (no production code
@@ -48,7 +48,7 @@ type Encoder = (input: string) => number[];
 // 5-15% of the model's own tokenizer. The estimate is still
 // useful for "is this prompt huge?" triage.
 //
-// BOOP-310: simplified — the per-model memoization is gone
+// BOOP-60: simplified — the per-model memoization is gone
 // (was write-never dead code). The BPE encoder's internal
 // caching handles the load cost.
 function resolveEncoder(_model: string | null | undefined): {

@@ -12,8 +12,8 @@ import {
 import type { components } from "@boop/api-client";
 import { useApiData } from "../../../lib/use-api-data";
 
-// BOOP-286c: the reports tab — the tenant's dimension
-// reports rendered through CostTable + the BOOP-278
+// BOOP-43: the reports tab — the tenant's dimension
+// reports rendered through CostTable + the BOOP-35
 // mappers. by-user buckets carry no cost, so the mapper's
 // zero stays honest.
 

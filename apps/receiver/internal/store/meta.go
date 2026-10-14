@@ -27,13 +27,13 @@ type StoreStats struct {
 	Telemetry int64
 	// FileBytes is pg_database_size(current_database()) —
 	// the Postgres analogue of the old SQLite file stat
-	// (BOOP-290h): "how big is the data". Compare against
+	// (BOOP-47): "how big is the data". Compare against
 	// the previous /health?deep=1 response to detect a
 	// runaway growth that the retention loop has not caught
 	// up with yet.
 	FileBytes int64
 	// FreelistCount is n_dead_tup on the runs table — the
-	// closest Postgres analogue of SQLite's freelist (BOOP-290h):
+	// closest Postgres analogue of SQLite's freelist (BOOP-47):
 	// dead tuples autovacuum will reap. A count that grows
 	// monotonically indicates autovacuum is not keeping up
 	// with the retention loop's deletes.

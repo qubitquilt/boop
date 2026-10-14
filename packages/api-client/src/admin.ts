@@ -1,7 +1,7 @@
 /**
- * BOOP-279 D8: the admin-surface fetcher.
+ * BOOP-36 D8: the admin-surface fetcher.
  *
- * Wraps the admin API calls from BOOP-275 with two execution
+ * Wraps the admin API calls from BOOP-32 with two execution
  * modes:
  *
  *   - Server components: `createAdminApi({baseUrl, cookie})`
@@ -39,7 +39,7 @@ export interface AdminApiOptions {
  * createAdminApi builds the admin-facing client. The
  * forwarded Cookie header is what authenticates the
  * receiver's /api/admin/* gate (RequireSession accepts the
- * boop_admin_session cookie, BOOP-279a).
+ * boop_admin_session cookie, BOOP-36).
  */
 export function createAdminApi(opts: AdminApiOptions): BoopApiClient {
   const fetchImpl: typeof fetch = (input, init) => {
@@ -109,7 +109,7 @@ export type BillingResponse = components["schemas"]["BillingResponse"];
 export type AdminRunsResponse = components["schemas"]["AdminRunsResponse"];
 export type AdminRunWithDiagnostics = components["schemas"]["AdminRunWithDiagnostics"];
 
-// BOOP-383: the cross-tenant runs read surface.
+// BOOP-132: the cross-tenant runs read surface.
 export async function adminRunsList(api: AdminApi, query = ""): Promise<AdminRunsResponse> {
   return api.adminRuns(query);
 }
@@ -118,22 +118,22 @@ export async function adminRunGet(api: AdminApi, id: string): Promise<AdminRunWi
   return api.adminRun(id);
 }
 
-// BOOP-388: the persisted-run-log presign for a terminal run.
+// BOOP-137: the persisted-run-log presign for a terminal run.
 export async function adminRunGetLogs(api: AdminApi, id: string): Promise<components["schemas"]["AdminRunLogsResponse"]> {
   return api.adminRunLogs(id);
 }
 
-// BOOP-391: the system-health aggregation for the /system page.
+// BOOP-140: the system-health aggregation for the /system page.
 export async function adminSystemHealth(api: AdminApi): Promise<components["schemas"]["AdminSystemHealthResponse"]> {
   return api.adminSystemHealth();
 }
 
-// BOOP-393: the session-gated rerun (confirm + reason).
+// BOOP-142: the session-gated rerun (confirm + reason).
 export async function adminRerunRun(api: AdminApi, id: string, reason: string): Promise<components["schemas"]["AdminRerunResponse"]> {
   return api.adminRerunRun(id, { confirm: true, reason });
 }
 
-// BOOP-394: the deliberate cancel (confirm + reason).
+// BOOP-143: the deliberate cancel (confirm + reason).
 export async function adminCancelRun(api: AdminApi, id: string, reason: string): Promise<components["schemas"]["AdminCancelResponse"]> {
   return api.adminCancelRun(id, { confirm: true, reason });
 }

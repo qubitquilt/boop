@@ -59,7 +59,7 @@ export type Ctx = {
   // above the head-SHA run dir, holding the grounding
   // narrative + runs.jsonl index. Unset in production K8s runs
   // — there the pr-narrative sub-stage reads the PR's latest
-  // pr_summaries row back from the receiver instead (BOOP-375).
+  // pr_summaries row back from the receiver instead (BOOP-124).
   prMetaDir?: string;
   previousHeadSha: string | null;
   repoDir: string;
@@ -115,7 +115,7 @@ export type Ctx = {
   steLintEnabled: boolean;
   steMaxDrift: number;
   steMaxIterations: number;
-  // BOOP-408: the auto-fix budget slice (parsed in loadConfig).
+  // BOOP-157: the auto-fix budget slice (parsed in loadConfig).
   // The fix stage reads these; 409's diff bounds and 411's loop are
   // the consumers.
   autofixDeadlineMs: number;
@@ -130,7 +130,7 @@ export type Ctx = {
   // run continues with whatever findings survived.
   metaReviewPasses?: number;
   validateEnabled?: boolean;
-  // BOOP-341: the Decisions API (Jev) module. `decisionModel`
+  // BOOP-90: the Decisions API (Jev) module. `decisionModel`
   // pins the model id; unset means the built-in default.
   //
   // There is deliberately no `decisionsEnabled` field here. The
@@ -167,7 +167,7 @@ export type Ctx = {
   // base so every re-review starts from the same analysis
   // instead of re-deriving intent from scratch.
   prNarrativeBlock?: string;
-  // BOOP-359: pre-rendered code-graph briefing (counts and
+  // BOOP-108: pre-rendered code-graph briefing (counts and
   // paths for the changed symbols' callers / callees / blast
   // radius). Set by the code-graph sub-stage when the tenant
   // has the flag on AND the repo has an index. Read by the
@@ -184,7 +184,7 @@ export type Ctx = {
   // builder passes them to the narrator so the TL;DR
   // leads with what was *not* covered.
   coverageGaps?: string[];
-  // BOOP-323: sibling test-gap clusters the kill filter
+  // BOOP-73: sibling test-gap clusters the kill filter
   // flagged among the kept findings. The prompt builder
   // tells the narrator to render each cluster as ONE table
   // row whose Summary cell lists the surfaces; the inlines
@@ -207,7 +207,7 @@ export type Ctx = {
   // (production wires paths through deps, not ctx). Accept the
   // shape defensively.
   paths?: { repoDir: string; configSrc: string };
-  // BOOP-202: pre-rendered <available-tests> block the prompt
+  // BOOP-8: pre-rendered <available-tests> block the prompt
   // builder inlines. Populated by the narrate sub-stage from
   // state.setupManifest; absent when the manifest has no tests.
   // The block is empty string -> omitted; non-empty -> the model
@@ -220,24 +220,24 @@ export type Ctx = {
   // wholesale would balloon the prompt with checklists that
   // never ran.
   dispatchedSkills?: string[];
-  // BOOP-215: when the receiver has provisioned a tenant PVC
-  // (BOOP-214), tenantRepo is the "(tenant, owner, name)"
+  // BOOP-15: when the receiver has provisioned a tenant PVC
+  // (BOOP-14), tenantRepo is the "(tenant, owner, name)"
   // triple and repoMountPath is the on-PVC subPath. cloneRepo
   // branches on tenantRepo: empty -> legacy clone path;
   // present -> cached fetch + checkout. Sourced from
   // BOOP_TENANT_REPO + BOOP_REPO_MOUNT_PATH env vars in
   // lib/config.ts:loadConfig; absent on legacy single-tenant
-  // clusters (the BOOP-214 / BOOP-215 path was never
+  // clusters (the BOOP-14 / BOOP-15 path was never
   // onboarded).
   tenantRepo?: string | null;
   repoMountPath?: string | null;
-  // BOOP-287 D1: feature flags the receiver resolved for this
+  // BOOP-44 D1: feature flags the receiver resolved for this
   // tenant at Job-submit time (BOOP_FEATURE_FLAGS_JSON, parsed
   // once in loadConfig). Absent in tests and in the local flow —
   // every flag then reads as disabled, which is the safe
   // default for optional behavior.
   featureFlags?: import("./lib/flags.ts").FeatureFlags;
-  // BOOP-273d: per-tenant config docs delivered by the
+  // BOOP-30: per-tenant config docs delivered by the
   // receiver as inline Job env vars (BOOP_PERSONA_JSON,
   // BOOP_MODELS_JSON, BOOP_DEFAULT_SKILL_SET_JSON,
   // BOOP_CUSTOM_SKILLS_JSON). Raw document strings; consumers
@@ -250,7 +250,7 @@ export type Ctx = {
   skillsJson?: string | null;
   skillQuota?: string | null;
   skillsTier?: string | null;
-  // BOOP-292d: the pr_type_experts table, {"<pr-type>": [...]}.
+  // BOOP-49: the pr_type_experts table, {"<pr-type>": [...]}.
   prTypeExpertsJson?: string | null;
   modelsJson?: string | null;
   defaultSkillSetJson?: string | null;
@@ -279,10 +279,10 @@ export type Deps = {
   execFile: ExecFileLike;
   spawnFn?: SpawnFn;
 
-  // BOOP-360: whether this repo has a code-graph index AND the
+  // BOOP-109: whether this repo has a code-graph index AND the
   // tenant is in the rollout. Resolved once in the fetch stage
   // (right after checkout — only the runner knows if this repo
-  // was onboarded after BOOP-358) and read by buildAgentTools to
+  // was onboarded after BOOP-107) and read by buildAgentTools to
   // decide whether to register the `code_graph` tool.
   //
   // A plain boolean rather than a probe because buildAgentTools is
@@ -290,7 +290,7 @@ export type Deps = {
   // every caller that has not gone through the fetch stage.
   codeGraphAvailable?: boolean;
 
-  // BOOP-362: the tenant's resolved feature flags, mirrored onto
+  // BOOP-111: the tenant's resolved feature flags, mirrored onto
   // deps so the prompt builder can describe `git_log` under its
   // own `code_history` flag. Same source as ctx.featureFlags
   // (BOOP_FEATURE_FLAGS_JSON); deps is the surface the tool and
@@ -389,7 +389,7 @@ export type Deps = {
   // an operator can force a specific model for the walkthrough via
   // this dep.
   walkthroughModel?: string;
-   // BOOP-309: per-Job prompt-cache key. workflow.ts pins this
+   // BOOP-59: per-Job prompt-cache key. workflow.ts pins this
    // to `boop-<jobName>` once per run so every dispatch stage
    // (walkthrough, classify, expert, narrator, ste polisher,
    // validator) shares the same cache prefix. Per-stage keys
@@ -397,17 +397,17 @@ export type Deps = {
    // enough to warrant a separate cache. The key flows to
    // `ResponsesRequest.promptCacheKey` via callOpenRouter.
    promptCacheKey?: string;
-   // BOOP-315: the run id (ctx.reviewId) stamped onto every
+   // BOOP-65: the run id (ctx.reviewId) stamped onto every
    // stream sink's meta.json + the artifact manifest's streams
    // block. Threaded by index.ts alongside streamsDir.
    runId?: string;
-   // BOOP-315: the `<outDir>/streams/<runId>` directory the
+   // BOOP-65: the `<outDir>/streams/<runId>` directory the
    // per-stage stream sinks write into. Unset on runs without
    // an artifact dir (production K8s today) — the sinks are
    // disabled and no stream files are written. The local
    // review CLI sets it to <outputDir>/streams/<reviewId>.
    streamsDir?: string;
-   // BOOP-315: the per-stage sink built by `withStreamSink`
+   // BOOP-65: the per-stage sink built by `withStreamSink`
    // (lib/streams.ts) and consumed by callOpenRouter via the
    // CallDeps spread. Stage functions receive a deps copy with
    // this field set for their stage; the shared runtime deps
@@ -424,7 +424,7 @@ export type Deps = {
   stageBackoffBaseMs?: number;
   stageBackoffMaxMs?: number;
 
-  // BOOP-222: the per-Job artifact runtime (see CallDeps
+  // BOOP-19: the per-Job artifact runtime (see CallDeps
   // above). Built once in index.ts; the call sites spread it
   // into their callOpenRouter args, tools reads it for
   // run_command + git_diff captures, and the end-of-run path
@@ -434,7 +434,7 @@ export type Deps = {
   // Test seam — callOpenRouter override for the SDK call
   callOpenRouter?: (prompt: string, deps: CallDeps) => Promise<CallResult>;
 
-  // BOOP-341: test seam for the Decisions API call. Production
+  // BOOP-90: test seam for the Decisions API call. Production
   // leaves this unset and the call sites resolve the real client
   // (lib/decisions/client.ts); tests inject canned answers so no
   // test asserts on a shape the provider invented.
@@ -445,7 +445,7 @@ export type Deps = {
     >,
     deps?: Partial<import("./lib/decisions/client.ts").CallDecisionsDeps>,
   ) => Promise<import("./lib/decisions/types.ts").DecisionsResponse>;
-  // BOOP-341: the per-run collector for `decisions:<name>` lens
+  // BOOP-90: the per-run collector for `decisions:<name>` lens
   // rows. A stage pushes a row when it serves a decision; the
   // workflow flushes the array with the expert lens telemetry at
   // end of run. Optional so a stage that runs without the
@@ -489,9 +489,9 @@ export type State = {
     classification?: Classification;
   };
 
-  // BOOP-359: the code-graph briefing before it is rendered
+  // BOOP-108: the code-graph briefing before it is rendered
   // into a prompt block. Present only when the run had a usable
-  // index; absent for every repo onboarded before BOOP-358,
+  // index; absent for every repo onboarded before BOOP-107,
   // which is the common case and must stay silent.
   codeGraphBriefing?: {
     /** Rendered, size-capped prompt block (counts + paths). */
@@ -502,20 +502,20 @@ export type State = {
     unresolved: number;
   };
 
-  // BOOP-361: test files the code graph says this PR reaches,
+  // BOOP-110: test files the code graph says this PR reaches,
   // computed from the diff's own file list. Populated by the
   // code-graph sub-stage, consumed by the narrate stage when
   // rendering `<available-tests>`. Absent when there is no index.
   affectedTests?: string[];
 
-  // BOOP-386: analysis-condition numbers collected during the
+  // BOOP-135: analysis-condition numbers collected during the
   // run (repo size + file count from the clone stage, diff
   // shape from one numstat exec, codegraph status from the
   // graph sub-stage). Absent fields are measurements the run
   // never took; index.ts posts the assembled wire body at
   // end-of-run, best-effort.
   runStatsDraft?: import("./lib/run-stats.ts").RunStatsDraft;
-  // BOOP-386: the codegraph index statistics read once in the
+  // BOOP-135: the codegraph index statistics read once in the
   // graph sub-stage and passed out via state, so the
   // end-of-run POST never re-runs `codegraph status`.
   codeGraphStats?: import("./lib/codegraph.ts").CodeGraphStatus;
@@ -539,7 +539,7 @@ export type State = {
   // rejectedFindings to the receiver so the dashboard's
   // "kill filter ratio" panel sees both.
   rejectedFindings?: Finding[];
-  // BOOP-323: sibling test-gap clusters among the kept
+  // BOOP-73: sibling test-gap clusters among the kept
   // findings (≥ 3 findings, same severity + title shape,
   // shared parent directory). Presentation only — the
   // narrator is told to render each cluster as one table
@@ -664,7 +664,7 @@ export type State = {
   // stdout log is the audit trail.
   runLog?: string[];
 
-  // BOOP-202: parsed setup manifest. Populated by the fetch
+  // BOOP-8: parsed setup manifest. Populated by the fetch
   // stage after cloneRepo() completes and `<repoDir>/.boop/
   // setup.yaml` is read. The narrate sub-stage reads the
   // `test[]` list via `availableTestsMessage(state.setupManifest)`
@@ -672,9 +672,9 @@ export type State = {
   // from. Missing file -> EMPTY_MANIFEST (empty arrays, no env).
   setupManifest?: import("./lib/setup.ts").SetupManifest;
 
-  // BOOP-411: the auto-fix pass's structured report. Populated by
+  // BOOP-160: the auto-fix pass's structured report. Populated by
   // the fix stage (always, including on every skip path — the skip
-  // reason is the audit trail). BOOP-412's commit step and the
+  // reason is the audit trail). BOOP-161's commit step and the
   // artifact writer read it.
   autofixReport?: import("./lib/autofix.ts").AutofixReport;
 };
@@ -743,9 +743,9 @@ export type Overrides = {
       parseFailed: boolean;
     }>;
   }>;
-  // BOOP-408: the fix stage's test seam. Tests inject a stub so they
+  // BOOP-157: the fix stage's test seam. Tests inject a stub so they
   // can drive the macro stage without the real fixer. Production
-  // wires the default — lib/autofix.ts from BOOP-411 (selection →
+  // wires the default — lib/autofix.ts from BOOP-160 (selection →
   // cache prep → agent loop → commit + push, all fail-soft).
   runAutoFix?: (ctx: Ctx, deps: Deps, state: State) => Promise<void>;
 };
@@ -781,7 +781,7 @@ export type GateResult =
 
 // --- Finding + Review ---------------------------------------------------
 
-// BOOP-347: the five places a finding can die. These mirror the store's
+// BOOP-96: the five places a finding can die. These mirror the store's
 // RejectStageFromReason map, which is the fallback for a runner predating
 // the field — the two must stay in step, and a test asserts the strings
 // match.
@@ -803,19 +803,19 @@ export type Finding = {
   // Set by the kill filter on rejected candidates.
   // Posted findings never carry a rejected_reason.
   rejected_reason?: string;
-  // BOOP-347: the machine-readable reason the finding died, stamped
+  // BOOP-96: the machine-readable reason the finding died, stamped
   // alongside `rejected_reason` at the point of death. `rejected_reason`
   // stays the human-readable detail a retrospective quotes verbatim;
   // this is the join key it aggregates on, because `posted=false` alone
   // conflates kill-filter, validator, and re-gate deaths.
   reject_stage?: RetroRejectStage;
-  // BOOP-316: the challenge pass's one-sentence rationale for a
+  // BOOP-66: the challenge pass's one-sentence rationale for a
   // confirmed (or revised) finding, stamped by applyVerdicts when
   // the validator supplied a reason of its own. Absent when the
   // validator was unavailable (the fallback reason is not
   // recorded — it describes the validator, not the finding).
   validatorReason?: string;
-  // BOOP-348: the validator's verdict on the same four-value vocabulary.
+  // BOOP-97: the validator's verdict on the same four-value vocabulary.
   // Absent when the validator never judged this finding. Distinct from
   // validatorReason: the reason is prose the validator wrote, the verdict
   // is the enum a retrospective filters on so it need not parse prose to
@@ -1026,7 +1026,7 @@ export type CleanupResult = { resolved: number; minimized: number; errors: numbe
 
 // --- OpenRouter SDK call shape ------------------------------------------
 
-// BOOP-315: the per-stage stream sink descriptor. `path` is the
+// BOOP-65: the per-stage stream sink descriptor. `path` is the
 // `<stage>.jsonl` file callOpenRouter appends to; `runId` + `stage`
 // are metadata carried onto the sink's meta.json and the artifact
 // manifest's streams block. Built once per dispatch stage by
@@ -1041,7 +1041,7 @@ export type StreamSink = {
 export type CallDeps = {
   model: string;
   env: { OPENROUTER_API_KEY: string } & Record<string, string>;
-  // BOOP-222b: the per-Job artifact runtime. When present, the
+  // BOOP-19: the per-Job artifact runtime. When present, the
   // SDK wrapper records every call's prompt + response + usage
   // (and the sender passes stage metadata alongside). Built
   // once in index.ts and threaded via the `...deps` spread the
@@ -1080,23 +1080,23 @@ reasoning?: {
     exclude?: boolean;
     enabled?: boolean;
   };
-  // BOOP-312: model fallback array. OpenRouter tries the
+  // BOOP-62: model fallback array. OpenRouter tries the
   // primary, then each entry in order on error / moderation /
   // rate-limit / downtime. Verified to be a passthrough on
   // `ResponsesRequest` (works on Chat AND Responses).
   models?: string[];
-  // BOOP-312: provider-routing preferences. Forwarded to
+  // BOOP-62: provider-routing preferences. Forwarded to
   // OpenRouter verbatim. Operators set these via env
   // (BOOP_OPENROUTER_PROVIDER_*) or per-call via deps.
   provider?: ProviderPreferences;
-  // BOOP-307: per-call override of the retry window (ms). The
+  // BOOP-57: per-call override of the retry window (ms). The
   // SDK's `RequestOptions.retries` is bounded by elapsed time,
   // not attempt count. The default lives in
   // DEFAULT_OPENROUTER_RETRY_WINDOW_MS; operators tighten via
   // BOOP_OPENROUTER_RETRY_WINDOW_MS on the Job. A value of 0
   // disables retries entirely for the call (`strategy: "none"`).
   openrouterRetryWindowMs?: number;
-   // BOOP-309: per-call prompt-cache key. Forwarded verbatim
+   // BOOP-59: per-call prompt-cache key. Forwarded verbatim
    // to `ResponsesRequest.promptCacheKey`. OpenRouter uses the
    // key to (a) reuse cached prompt prefixes across turns and
    // (b) sticky-route the same provider after a cache hit to
@@ -1106,7 +1106,7 @@ reasoning?: {
    // vs. expert) are layered on top so the cache granularity
    // matches the cache-stability of each stage's prefix.
    promptCacheKey?: string;
-   // BOOP-315: per-stage stream sink. When present, callOpenRouter
+   // BOOP-65: per-stage stream sink. When present, callOpenRouter
     // drains `getFullResponsesStream()` concurrently with
     // getText/getResponse and appends one JSON line per SDK event to
     // `path`, then writes `<stage>.summary.md` + `meta.json` next to
@@ -1115,7 +1115,7 @@ reasoning?: {
     // maxCost stop, or maxTokensUsed stop leaves the partial stream
     // on disk (the Failure-4 smoking-gun case).
     streamSink?: StreamSink;
-  // BOOP-222b: the stage name the artifact capture annotates every
+  // BOOP-19: the stage name the artifact capture annotates every
   // prompt/response bundle with (walkthrough, classify, the expert
   // name, narrate, the STE polisher iterations). Unset callers get
   // the neutral "llm" fallback so every LLM call is still captured.
@@ -1124,7 +1124,7 @@ reasoning?: {
   errlog?: (stage: string, msg: string, extra?: Record<string, unknown>) => void;
 };
 
-// BOOP-306: aggregate usage across every model call in the
+// BOOP-56: aggregate usage across every model call in the
 // agent loop. Available on `@openrouter/agent` 0.9.0+ via
 // `ModelResult.getUsage()`. The local type catches up with
 // the SDK .d.ts so call sites don't need `as unknown as` casts.
@@ -1141,7 +1141,7 @@ export type AggregateUsage = {
   [key: string]: unknown;
 };
 
-// BOOP-312: provider-routing preferences. The agent SDK
+// BOOP-62: provider-routing preferences. The agent SDK
 // forwards `provider` on `ResponsesRequest` to OpenRouter
 // unchanged; we only re-declare the fields operators will pin
 // from env. See
@@ -1167,12 +1167,12 @@ export type ModelResult = {
   getResponse: () => Promise<ChatResult>;
   getToolCalls?: () => Promise<unknown[]>;
   getUsage?: () => Promise<AggregateUsage>;
-  // BOOP-308: reasoning stream. Verified present in the
+  // BOOP-58: reasoning stream. Verified present in the
   // installed `@openrouter/agent` 0.9.0 type at
   // `esm/lib/model-result.d.ts:1160`. The local type catches
   // up so call sites don't need `as unknown as` casts.
   getReasoningStream?: () => AsyncIterableIterator<string>;
-  // BOOP-315: full SDK event stream (response.created,
+  // BOOP-65: full SDK event stream (response.created,
   // response.output_item.added, response.output_text.delta,
   // tool.call_output, turn.start/end, response.completed, …).
   // Verified present in the installed `@openrouter/agent`
@@ -1281,7 +1281,7 @@ export type OctokitLike = {
     pulls: {
       createReviewComment: (args: unknown) => Promise<{ data: unknown }>;
       listReviewComments: (args: unknown) => Promise<{ data: Array<{ id: number; body: string }> }>;
-      // BOOP-412: the fix ship resolves the PR's head branch once
+      // BOOP-161: the fix ship resolves the PR's head branch once
       // before pushing (the clone may be a detached checkout at
       // PR_HEAD_SHA). Optional-capable at runtime: the ship treats a
       // missing method as an unresolved branch and fails soft.
@@ -1329,7 +1329,7 @@ export type FsLike = {
   unlink: (path: string) => Promise<void>;
   rm: (path: string, opts?: { recursive?: boolean; force?: boolean }) => Promise<void>;
   mkdir: (path: string, opts?: { recursive?: boolean }) => Promise<void>;
-  // BOOP-202: setup cache keying reads mtimeMs + size off each
+  // BOOP-8: setup cache keying reads mtimeMs + size off each
   // `cache_key_files` entry. The shape mirrors the node:fs
   // Stats object the production wiring returns from
   // `fs.promises.stat`. Tests inject a fake.

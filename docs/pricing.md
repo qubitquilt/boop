@@ -106,26 +106,26 @@ documented above.
 
 | `tenants` column        | Solo → Enterprise source                              |
 |-------------------------|--------------------------------------------------------|
-| `plan`                  | `PlanSpecFor(plan)` — onboarding stamps `solo` (BOOP-241), the homelab seed stamps `power_solo` (BOOP-260b) |
-| `priority_class`        | Stamped from the spec; read per-webhook by the BOOP-231 resolver onto the Job's `priorityClassName` |
-| `daily_review_limit`    | Enforced by the BOOP-231 cap gate (`rate_limited` ack at 00:00 UTC reset) |
+| `plan`                  | `PlanSpecFor(plan)` — onboarding stamps `solo` (BOOP-23), the homelab seed stamps `power_solo` (BOOP-26) |
+| `priority_class`        | Stamped from the spec; read per-webhook by the BOOP-21 resolver onto the Job's `priorityClassName` |
+| `daily_review_limit`    | Enforced by the BOOP-21 cap gate (`rate_limited` ack at 00:00 UTC reset) |
 | `monthly_review_limit`  | Surfaced on the billing page; enforcement is a future pass |
-| `storage_quota_gb`      | PVC size the BOOP-214 onboarding controller requests per repo |
+| `storage_quota_gb`      | PVC size the BOOP-14 onboarding controller requests per repo |
 
 The ladder source is
 `apps/receiver/internal/store/pricing.go`; the billing page
-(`/t/<slug>/billing`, BOOP-285c) reads the limits from the
+(`/t/<slug>/billing`, BOOP-42) reads the limits from the
 tenant row via `GET /api/tenants/<id>` — no separate
 endpoint.
 
-## Persona tier floor (BOOP-291)
+## Persona tier floor (BOOP-48)
 
 Personas carry a `tier_min` (default `solo`). A tenant can only
 pick a persona whose floor its plan covers — a `team` persona is
 invisible to a `solo` tenant's picker, and a raw PATCH that names
 one 422s. The same gate shape governs 292's skill ceilings.
 
-## Skill ceilings (BOOP-292)
+## Skill ceilings (BOOP-49)
 
 Each tier carries a `max_skills_per_review` ceiling
 (`tier_skill_quotas`): solo 3, power_solo 5, team 8,

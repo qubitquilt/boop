@@ -262,7 +262,7 @@ func TestRerun_RejectsEmptyConfirm(t *testing.T) {
 	seedTestRun(t, h, store.StatusFailed)
 
 	rr := httptest.NewRecorder()
-	// BOOP-395: the RUNNER_TOKEN gate is gone — the auth is
+	// BOOP-144: the RUNNER_TOKEN gate is gone — the auth is
 	// the middleware composition in main.go, and the handler
 	// sees only authenticated requests. A malformed body is
 	// a 400 at the handler.
@@ -342,7 +342,7 @@ func TestRerunPreview_NonTerminalPriorReturns409(t *testing.T) {
 		t.Errorf("status = %d, want 409", rr.Code)
 	}
 	// The legacy alias keeps the plain-text body callers built
-	// against before the BOOP-395 cutover — the split from the
+	// against before the BOOP-144 cutover — the split from the
 	// admin JSON shape is deliberate (boop review on the wave).
 	if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
 		t.Errorf("content-type = %q, want text/plain", ct)
@@ -385,14 +385,14 @@ func jsonDecode(rr *httptest.ResponseRecorder, v any) error {
 	return json.Unmarshal(rr.Body.Bytes(), v)
 }
 
-// BOOP-395 removed the token gate tests: the legacy
+// BOOP-144 removed the token gate tests: the legacy
 // X-BOOP-Runner-Token authenticates nothing anymore (the
 // env read is deleted), and the middleware composition is
 // pinned by the admin-API fixture tests. The 400 paths are
 // covered by TestRerun_RejectsEmptyConfirm above; the happy
 // path below covers the write itself.
 
-// Happy path (BOOP-395 shape): confirm + reason through
+// Happy path (BOOP-144 shape): confirm + reason through
 // AdminRerun returns 202. EH-009: pins the response shape so
 // a future refactor cannot quietly add a `note` field or
 // rename the existing keys.
@@ -464,7 +464,7 @@ func TestAdminRerun_NonTerminalReturnsJSONConflict(t *testing.T) {
 }
 
 // The legacy alias keeps its plain-text 409 — the wire shape
-// callers built against before the BOOP-395 cutover.
+// callers built against before the BOOP-144 cutover.
 func TestLegacyRerun_NonTerminalKeepsPlainTextConflict(t *testing.T) {
 	h := newTestHandlerWithStoreAndKube(t)
 	seedTestRun(t, h, store.StatusRunning)
@@ -486,7 +486,7 @@ func TestLegacyRerun_NonTerminalKeepsPlainTextConflict(t *testing.T) {
 }
 
 // EH-006: every successful rerun must append an audit
-// row. BOOP-395: the actor is the session sub via
+// row. BOOP-144: the actor is the session sub via
 // sessionActor (a bare test request has no claims, so
 // "github:unknown" is the honest fallback — the composed
 // middleware always carries claims in production). The
@@ -515,7 +515,7 @@ func TestAdminRerun_WritesAuditEvent(t *testing.T) {
 		t.Errorf("action = %q, want rerun.create", events[0].Action)
 	}
 	if !strings.HasPrefix(events[0].Actor, "github:") {
-		t.Errorf("actor = %q, want the github: sub shape (BOOP-395)", events[0].Actor)
+		t.Errorf("actor = %q, want the github: sub shape (BOOP-144)", events[0].Actor)
 	}
 	if !strings.Contains(events[0].Details, `"source":"admin"`) {
 		t.Errorf("details = %q, want to contain source=admin", events[0].Details)

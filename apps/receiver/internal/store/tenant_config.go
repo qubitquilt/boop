@@ -1,8 +1,8 @@
 package store
 
-// BOOP-270: the per-tenant review configuration the UI
+// BOOP-27: the per-tenant review configuration the UI
 // edits. One row per tenant in tenant_config; every JSON
-// column is a document the settings pages (BOOP-282/283)
+// column is a document the settings pages (BOOP-39/BOOP-40)
 // own end to end.
 //
 // The store layer treats the JSON documents as opaque
@@ -113,7 +113,7 @@ var tenantConfigArrayFields = map[TenantConfigField]bool{
 type TenantConfig struct {
 	TenantID        string          `json:"tenant_id"`
 	Persona         json.RawMessage `json:"persona"`
-	// PersonaID is the BOOP-291 persona picker's value.
+	// PersonaID is the BOOP-48 persona picker's value.
 	// NULL on the wire ("" here) means "not picked yet";
 	// the resolver falls back to 'direct'.
 	PersonaID string `json:"persona_id,omitempty"`
@@ -142,8 +142,8 @@ type TenantConfig struct {
 // everywhere else so the runner's built-in defaults win
 // until the tenant changes something.
 //
-// The BOOP-270c homelab seed writes exactly this; the
-// settings API (BOOP-273) will offer it for new tenants
+// The BOOP-27 homelab seed writes exactly this; the
+// settings API (BOOP-30) will offer it for new tenants
 // too.
 func DefaultTenantConfig(tenantID string) TenantConfig {
 	// persona defaults to the Boop voice: the seed lines
@@ -349,7 +349,7 @@ func scanTenantConfig(row *sql.Row) (TenantConfig, error) {
 
 // GetTenantConfig returns the config row for the tenant, or
 // ErrUnknownTenantConfig when none exists (the tenant may
-// exist without a config row — BOOP-210 tenants predate the
+// exist without a config row — BOOP-10 tenants predate the
 // table).
 func (s *Store) GetTenantConfig(ctx context.Context, tenantID string) (TenantConfig, error) {
 	if tenantID == "" {
@@ -438,7 +438,7 @@ func (s *Store) PatchTenantConfigField(ctx context.Context, tenantID string, fie
 	return s.patchTenantConfigFieldWithAction(ctx, tenantID, field, value, actor, ip, "config."+string(field)+".update", nil)
 }
 
-// PatchTenantConfigFieldOverride is the BOOP-275f admin
+// PatchTenantConfigFieldOverride is the BOOP-32 admin
 // path: the same merge-patch, but the audit row carries the
 // `admin.config.<field>.override` action — distinct from the
 // tenant-side `config.<field>.update` so the compliance view
@@ -455,7 +455,7 @@ func (s *Store) PatchTenantConfigFieldOverride(ctx context.Context, tenantID str
 }
 
 // patchTenantConfigFieldWithAction is the shared body of
-// the tenant-side PATCH and the BOOP-275f admin override.
+// the tenant-side PATCH and the BOOP-32 admin override.
 // The audit action differs per surface; everything else is
 // identical by construction.
 func (s *Store) patchTenantConfigFieldWithAction(ctx context.Context, tenantID string, field TenantConfigField, value json.RawMessage, actor, ip, action string, extraDetails map[string]any) (TenantConfig, error) {
@@ -667,7 +667,7 @@ func personaAddendumArg(raw json.RawMessage) any {
 	return []byte(raw)
 }
 
-// PatchTenantPersona writes the BOOP-291 persona pick:
+// PatchTenantPersona writes the BOOP-48 persona pick:
 // persona_id + persona_addendum columns, one audited
 // statement. It exists apart from PatchTenantConfigField
 // because the persona pick lives in its own columns (the

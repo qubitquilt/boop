@@ -1,4 +1,4 @@
-# BOOP-289 (D5): the CLI's typed fetcher generates from the
+# BOOP-46 (D5): the CLI's typed fetcher generates from the
 # same spec the receiver and the web UIs use — one source of
 # truth, three consumers. `models` is the surface the CLI
 # needs (request/response shapes); the HTTP calls stay

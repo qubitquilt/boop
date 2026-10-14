@@ -1,4 +1,4 @@
-// auth login/logout (BOOP-289d): the loopback OAuth flow.
+// auth login/logout (BOOP-46): the loopback OAuth flow.
 //
 // The CLI starts a listener on 127.0.0.1:<random>, opens
 // the receiver's per-tenant login with cli=1 + its CSRF

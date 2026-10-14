@@ -1,17 +1,17 @@
-# Plan: BOOP-283 — web-tenant: settings (budget, runner, setup, secrets)
+# Plan: BOOP-40 — web-tenant: settings (budget, runner, setup, secrets)
 
 Date: 2026-09-21 · Status: draft · Phase 12 · Ticket:
-[BOOP-283](../tickets/BOOP-283-web-tenant-settings-infra.md)
-(stack slot 35; depends on BOOP-273 (landed), BOOP-280,
-BOOP-278). Wave plans:
-[279](./2026-09-21-phase-11-boop-279-admin-auth-tenants.md)
-· [280](./2026-09-21-phase-12-boop-280-tenant-auth-home-runs.md)
-· [281](./2026-09-21-phase-12-boop-281-tenant-run-detail.md)
-· [282](./2026-09-21-phase-12-boop-282-tenant-settings-config.md)
-· [284](./2026-09-21-phase-12-boop-284-tenant-settings-mgmt.md)
-· [285](./2026-09-21-phase-12-boop-285-tenant-reports-prs-billing.md)
-· [286](./2026-09-21-phase-11-boop-286-admin-tenant-detail.md)
-· [287](./2026-09-21-phase-11-boop-287-admin-platform-views.md).
+[BOOP-40](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/imzf8vw4ojjl83wv4t5a00r5)
+(stack slot 35; depends on BOOP-30 (landed), BOOP-37,
+BOOP-35). Wave plans:
+[279](./2026-09-21-phase-11-boop-36-admin-auth-tenants.md)
+· [280](./2026-09-21-phase-12-boop-37-tenant-auth-home-runs.md)
+· [281](./2026-09-21-phase-12-boop-38-tenant-run-detail.md)
+· [282](./2026-09-21-phase-12-boop-39-tenant-settings-config.md)
+· [284](./2026-09-21-phase-12-boop-41-tenant-settings-mgmt.md)
+· [285](./2026-09-21-phase-12-boop-42-tenant-reports-prs-billing.md)
+· [286](./2026-09-21-phase-11-boop-43-admin-tenant-detail.md)
+· [287](./2026-09-21-phase-11-boop-44-admin-platform-views.md).
 
 ## Goal (ticket, restated)
 
@@ -25,15 +25,15 @@ OpenRouter key is what the next Job's runner reads.
 ## Current state
 
 - Budget + runner fields PATCH through the landed config
-  API; `submitJob` already reads them after the BOOP-231
-  cap check and inlines them on the Job (BOOP-273d) — the
+  API; `submitJob` already reads them after the BOOP-21
+  cap check and inlines them on the Job (BOOP-30) — the
   budget and runner halves of the exit criterion are
   receiver-complete, this ticket is screens + verification.
 - Setup manifest: the runner reads `.boop/setup.yaml`
-  (BOOP-202); there is no machine-readable schema file in
+  (BOOP-8); there is no machine-readable schema file in
   the repo yet and no validate/test endpoint.
 - Secrets: the store keeps only the per-tenant GitHub App
-  credentials (KMS envelope, BOOP-212). **There is no
+  credentials (KMS envelope, BOOP-12). **There is no
   per-tenant OpenRouter key storage** — this is the
   load-bearing receiver gap for the third exit-criterion
   clause.
@@ -68,7 +68,7 @@ criterion, and a setup-only Job path is its own ticket
 (follow-up noted).
 
 D4 — Secrets (receiver, load-bearing): store migration v16
-(or v17 if BOOP-279's `platform_admins` took v16) adds
+(or v17 if BOOP-36's `platform_admins` took v16) adds
 `tenant_secrets` (`tenant_id`, `kind` PK, `enc` BLOB —
 reusing `internal/kms` envelope, `fingerprint`,
 `rotated_at`, `updated_by`). New endpoints:
@@ -82,7 +82,7 @@ OpenRouter key when present and sets
 stays the fallback. Rotation: the client generates a random
 suggestion locally (no endpoint).
 
-D5 — Secrets screen: `<SecretInput>` (BOOP-278) with
+D5 — Secrets screen: `<SecretInput>` (BOOP-35) with
 fingerprint + rotation stamp, replace flow → PUT, GitHub
 App credentials rendered read-only (fingerprint of the
 client secret + created stamp from the tenants row), and
@@ -113,7 +113,7 @@ make -C apps/receiver test && make -C packages/api-client api-drift
 pnpm typecheck && pnpm lint && pnpm test
 pnpm --filter @boop/web-tenant dev
 # manual: set $50 + pause → next over-cap Job acks rate_limited
-#   (BOOP-231 path, seeded runs verify)
+#   (BOOP-21 path, seeded runs verify)
 # manual: pin a digest → next Job's pod spec shows it
 # manual: paste an OpenRouter key → next Job runs with it
 #   (verify: runner log line or the Job env)
@@ -121,7 +121,7 @@ pnpm --filter @boop/web-tenant dev
 
 ## Exit criterion mapping
 
-- Budget cap → rate_limited ack: config PATCH → BOOP-231
+- Budget cap → rate_limited ack: config PATCH → BOOP-21
   check (landed) — verify on a seeded over-cap run.
 - Pinned digest pulled: PATCH `runner_image` → submitJob
   inlining (landed) — verify in the Job spec.
@@ -136,11 +136,11 @@ pnpm --filter @boop/web-tenant dev
   injection.
 - docs/operations.md: how to rotate a tenant key as an
   operator (SQL + KMS notes).
-- tickets README: land BOOP-283.
+- tickets README: land BOOP-40.
 
 ## Risks / open questions
 
-- Migration numbering depends on what BOOP-279/287 land
+- Migration numbering depends on what BOOP-36/BOOP-44 land
   first — coordinate v16/v17 across the three tickets.
 - Decrypt-on-submit puts the per-tenant key in Job env:
   same exposure class as the platform key today; document

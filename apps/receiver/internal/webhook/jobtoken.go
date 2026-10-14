@@ -1,5 +1,5 @@
-// Package webhook: per-Job runner token (BOOP-213; file
-// renamed off the old dashboard* name by BOOP-288).
+// Package webhook: per-Job runner token (BOOP-13; file
+// renamed off the old dashboard* name by BOOP-45).
 //
 // jobtoken.go owns the mint/verify pair that authenticates
 // runner→receiver POSTs (/api/runs/{id}/* telemetry, status,
@@ -9,7 +9,7 @@
 // (installations poller, retention, backup) live in
 // loops.go.
 //
-// BOOP-395 removed the last legacy holdover: the shared
+// BOOP-144 removed the last legacy holdover: the shared
 // RUNNER_TOKEN gate on the rerun endpoints is gone, both
 // URLs sit behind the session admin middlewares, and
 // checkJobToken is the only runner auth left.

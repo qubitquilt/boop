@@ -15,7 +15,7 @@ vet:
 tidy:
 	$(GO) mod tidy
 
-# BOOP-276b: regenerate the Go server types from the spec.
+# BOOP-33: regenerate the Go server types from the spec.
 # The OAPI_CODEGEN version is pinned so CI and local runs
 # produce byte-identical output — a bumped version that
 # changes the generated file lands as a separate PR, never
@@ -32,12 +32,12 @@ api-gen:
 # types.gen.go no longer matches the spec. CI runs this on
 # every PR; locally `make api-drift` is the pre-commit gate.
 api-drift: api-gen
-	git diff --exit-code -- $(OUT) || (echo "BOOP-276: $(OUT) drifted from $(SPEC) — run make api-gen and commit."; exit 1)
+	git diff --exit-code -- $(OUT) || (echo "BOOP-33: $(OUT) drifted from $(SPEC) — run make api-gen and commit."; exit 1)
 
 run: build
 	./bin/receiver
 
-# BOOP-290d: local development database. `make dev-db` starts
+# BOOP-47: local development database. `make dev-db` starts
 # Postgres 16 from the repo-root docker-compose.yml; `make dev`
 # runs the receiver against it (migrations apply on boot).
 DEV_DSN := postgres://boop:boop@localhost:5432/boop?sslmode=disable

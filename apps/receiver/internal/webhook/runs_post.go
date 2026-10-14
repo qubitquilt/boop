@@ -1,7 +1,7 @@
 package webhook
 
 // Runner telemetry POST endpoints (RF-007 split; file
-// renamed off the old dashboard* name by BOOP-288).
+// renamed off the old dashboard* name by BOOP-45).
 //
 // Runner-only POST handlers. Every endpoint gates on the
 // per-Job token via checkJobToken (jobtoken.go). Each
@@ -79,7 +79,7 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// BOOP-13: per-Job token gate. The id is the K8s Job
 	// name the runner reports back; the token was minted
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
@@ -167,7 +167,7 @@ func (h *Handler) RecordStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// BOOP-13: per-Job token gate. The id is the K8s Job
 	// name the runner reports back; the token was minted
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
@@ -264,7 +264,7 @@ func (h *Handler) RecordStage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// BOOP-13: per-Job token gate. The id is the K8s Job
 	// name the runner reports back; the token was minted
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
@@ -342,7 +342,7 @@ func (h *Handler) RecordHeartbeat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// BOOP-13: per-Job token gate. The id is the K8s Job
 	// name the runner reports back; the token was minted
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
@@ -415,7 +415,7 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// BOOP-13: per-Job token gate. The id is the K8s Job
 	// name the runner reports back; the token was minted
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.
@@ -483,7 +483,7 @@ func (h *Handler) RecordLensTelemetry(w http.ResponseWriter, r *http.Request) {
 // the 202 path absorbs. Postgres reports SQLSTATE 23503
 // (foreign_key_violation); the SQLite-era
 // "FOREIGN KEY constraint failed" substring stays as a
-// defensive fallback (BOOP-290).
+// defensive fallback (BOOP-47).
 func isForeignKeyError(err error) bool {
 	if err == nil {
 		return false
@@ -496,7 +496,7 @@ func isForeignKeyError(err error) bool {
 }
 
 // runStatsRequest is the body of POST /api/runs/:id/stats
-// (BOOP-385). Field names mirror the store's run_stats
+// (BOOP-134). Field names mirror the store's run_stats
 // columns so the runner's JSON decodes without an adapter.
 // Every figure is optional — a measurement the runner could
 // not take stays absent, never zero. Unknown fields are
@@ -518,7 +518,7 @@ type runStatsRequest struct {
 	CodeGraphError       *string `json:"codegraph_error,omitempty"`
 }
 
-// RecordRunStats handles POST /api/runs/:id/stats (BOOP-385).
+// RecordRunStats handles POST /api/runs/:id/stats (BOOP-134).
 // One best-effort POST at end-of-run, alongside the telemetry
 // flush. Unlike telemetry there is no 202 retry contract: the
 // run row exists before the Job is submitted (webhook
@@ -535,7 +535,7 @@ func (h *Handler) RecordRunStats(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run id", http.StatusBadRequest)
 		return
 	}
-	// BOOP-213: per-Job token gate. The id is the K8s Job
+	// BOOP-13: per-Job token gate. The id is the K8s Job
 	// name the runner reports back; the token was minted
 	// for that exact jobName at submitJob time. A leaked
 	// token from one Job cannot impersonate another.

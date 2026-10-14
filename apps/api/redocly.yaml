@@ -1,4 +1,4 @@
-# BOOP-276d: redocly lint configuration for
+# BOOP-33: redocly lint configuration for
 # apps/api/openapi.yaml. The spec must lint clean with zero
 # errors before any endpoint is added; CI runs
 # `redocly lint` with this file (see

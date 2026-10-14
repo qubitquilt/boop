@@ -5,8 +5,8 @@ import { adminApi } from "../../lib/admin-api";
 import { RunsFilters } from "./runs-filters";
 import { RunsTable } from "./runs-table";
 
-// BOOP-384: the global runs list — every run from every
-// tenant over BOOP-383's endpoints. Filters ride the URL
+// BOOP-133: the global runs list — every run from every
+// tenant over BOOP-132's endpoints. Filters ride the URL
 // query string (the audit-page precedent) so a filtered view
 // is shareable; the fetch is server-side, the table client-side.
 

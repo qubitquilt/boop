@@ -32,7 +32,7 @@ import {
 
 export const MAX_DISPATCH_SKILLS = 3;
 
-// --- BOOP-292 D5: the resolved skill set ---------------------
+// --- BOOP-49 D5: the resolved skill set ---------------------
 //
 // When the receiver resolved the dispatch set (BOOP_SKILLS_JSON:
 // {plan, quota, skills:[{name,...}]}) the menu the classifier
@@ -44,11 +44,11 @@ export const MAX_DISPATCH_SKILLS = 3;
 
 let resolvedCeiling: number | null = null;
 let resolvedNames: Set<string> | null = null;
-// BOO-343: the resolved skill names in the order the receiver sent
+// BOOP-343: the resolved skill names in the order the receiver sent
 // them (name ASC), kept so the fallback can rank the menu
 // deterministically. Null when no BOOP_SKILLS_JSON is bound.
 let resolvedNamesInOrder: string[] | null = null;
-// BOOP-345: the complexity decision's ceiling. Only consulted when
+// BOOP-94: the complexity decision's ceiling. Only consulted when
 // no tenant quota is bound.
 let complexityCeiling: number | null = null;
 
@@ -120,14 +120,14 @@ export function configureResolvedSkills(
 // 3.
 export function dispatchCeiling(): number {
   // A tenant quota always wins. Only when none is bound does the
-  // BOOP-345 complexity score get a say — that ordering is the
+  // BOOP-94 complexity score get a say — that ordering is the
   // contract the ticket promises.
   return resolvedCeiling ?? complexityCeiling ?? MAX_DISPATCH_SKILLS;
 }
 
 /**
  * configureDispatchCeiling overrides the dispatch ceiling for one
- * run without touching the tenant-resolved quota. BOOP-345's
+ * run without touching the tenant-resolved quota. BOOP-94's
  * complexity decision uses it to widen or narrow the panel on the
  * static catalog; a null argument restores the static default.
  */
@@ -145,7 +145,7 @@ export function isDispatchable(name: string): boolean {
   return resolvedNames === null || resolvedNames.has(name);
 }
 
-// resolvedMenu is the ordered dispatchable menu (BOO-343): the
+// resolvedMenu is the ordered dispatchable menu (BOOP-343): the
 // receiver-resolved names in the order BOOP_SKILLS_JSON carried
 // them (name ASC), or the full static catalog when no resolved
 // set is bound. Both the classifier's skill question and the

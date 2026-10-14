@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-353 handler tests: the retro result write path.
+// BOOP-102 handler tests: the retro result write path.
 //
 // The 202-on-unknown-run behaviour is load-bearing: the runner's helpers
 // return ErrUnknownRun for anything that can hit a missing run, and the
@@ -38,7 +38,7 @@ func boop347Seed(t *testing.T, h *Handler, runID string) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := "2026-10-09T00:00:00Z"
-	// BOOP-372: the runs FK demands a prs row per seeded run.
+	// BOOP-121: the runs FK demands a prs row per seeded run.
 	if err := h.store.EnsurePR(ctx, "tenant-1", "acme", "widgets", 42); err != nil {
 		t.Fatalf("ensure pr: %v", err)
 	}

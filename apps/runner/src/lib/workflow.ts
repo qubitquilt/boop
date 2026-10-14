@@ -254,7 +254,7 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
   {
     id: "fix",
     statusStage: null,
-    // BOOP-408: gated on the `auto_fix` feature flag; flag off the
+    // BOOP-157: gated on the `auto_fix` feature flag; flag off the
     // stage logs one skip line and the pipeline is byte-identical to
     // pre-wave runs. No status emoji — the STATUS contract between
     // receiver and runner stays untouched in v1.
@@ -262,9 +262,9 @@ export const STAGES: readonly Stage<MacroStageId>[] = [
       "Auto-fix pass (auto_fix flag): select the mechanical findings, run the fixer agent loop against the working tree inside the BOOP_AUTOFIX_* budget slice, then commit + push the bounded diff as the bot and post the fix summary. Skipped entirely when the flag is off; silence (no fixable findings, no diff) is a correct outcome.",
     input: "ctx.featureFlags, ctx.autofix*, state.findings, /work/repo",
     output:
-      "a pushed fix commit + one fix-summary comment (or a skip comment / nothing, per BOOP-412's skip table)",
+      "a pushed fix commit + one fix-summary comment (or a skip comment / nothing, per BOOP-161's skip table)",
     idempotent: false,
-    // Fail-soft by contract (BOOP-411): any throw inside the loop
+    // Fail-soft by contract (BOOP-160): any throw inside the loop
     // becomes an errlog + a structured report, never a run failure.
     // No retry — the iteration cap is the retry.
     retryable: false,
@@ -290,7 +290,7 @@ export const REVIEW_SUB_STAGES: readonly Stage<SubStageId>[] = [
     id: "pr-narrative",
     statusStage: null,
     description:
-      "Load or author the PR grounding narrative (BOOP-PR-META). Reuses the narrative verbatim when the head SHA is unchanged; amends it when the head moved; authors it on first review. Local flow reads the meta dir; production (BOOP-375) reads the PR's latest pr_summaries row back from the receiver and reuses or amends that. Sets state.prNarrative + ctx.prNarrativeBlock so walkthrough, experts, and narrator all start from the same analysis base. No-op when neither source has prior context.",
+      "Load or author the PR grounding narrative (BOOP-PR-META). Reuses the narrative verbatim when the head SHA is unchanged; amends it when the head moved; authors it on first review. Local flow reads the meta dir; production (BOOP-124) reads the PR's latest pr_summaries row back from the receiver and reuses or amends that. Sets state.prNarrative + ctx.prNarrativeBlock so walkthrough, experts, and narrator all start from the same analysis base. No-op when neither source has prior context.",
     input: "ctx.prMetaDir | dashboardUrl, ctx.prHeadSha, state.openrouterApiKey, /work/repo",
     output: "state.prNarrative; ctx.prNarrativeBlock",
     idempotent: false,
@@ -457,7 +457,7 @@ export function checklistUpdatesForStage(
     case "walkthrough":
       return { gather: { state: "done" } };
     case "code-graph": {
-      // BOOP-359: without a case here the stage is invisible on
+      // BOOP-108: without a case here the stage is invisible on
       // the status thread (the default branch returns {}).
       // Silent when there is no briefing — the common case.
       const b = state.codeGraphBriefing;
@@ -931,7 +931,7 @@ async function cleanupGate(state: State, _ctx: Ctx, _deps: Deps): Promise<GateRe
   return { ok: true };
 }
 
-// --- fix macro-stage (BOOP-408/411) -------------------------------------
+// --- fix macro-stage (BOOP-157/BOOP-160) -------------------------------------
 
 // fixGate is trivially true on purpose. "Skip" is a normal outcome
 // for this stage, not a failure: flag off and an empty selection are
@@ -951,7 +951,7 @@ async function fixStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State
   deps.log("fix", "auto_fix enabled; running fix stage", {
     findings: (state.findings ?? []).length,
   });
-  // BOOP-315: the loop's SDK calls append to streams/<runId>/autofix/
+  // BOOP-65: the loop's SDK calls append to streams/<runId>/autofix/
   // (production leaves streamsDir unset → the sinks disable
   // themselves).
   const runAutoFixFn = overrides.runAutoFix ?? runAutoFixStage;
@@ -998,7 +998,7 @@ async function handshakeStage(ctx: Ctx, deps: Deps, overrides: Overrides, state:
     installationToken = deps.env.BOOP_LOCAL_INSTALLATION_TOKEN;
     deps.log("auth", "local-review mode (using BOOP_LOCAL_INSTALLATION_TOKEN; no App mint)");
   }
-  // BOOP-283 / BOOP-417: the OpenRouter key always arrives
+  // BOOP-40 / BOOP-293: the OpenRouter key always arrives
   // as a mounted file. The receiver picks WHICH file —
   // the tenant's own BYOK Secret or the platform one — and
   // BOOP_OPENROUTER_API_KEY_PATH carries that pointer. There
@@ -1033,7 +1033,7 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
     dir: deps.paths.repoDir,
     sha: ctx.prHeadSha,
   });
-  // BOOP-202: read .boop/setup.yaml at clone time, then run the
+  // BOOP-8: read .boop/setup.yaml at clone time, then run the
   // declared setup steps with cache invalidation on
   // cache_key_files mtime+size. The manifest (and its test[]
   // list) is attached to state so the narrate sub-stage can
@@ -1051,7 +1051,7 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
     log: deps.log,
     errlog: deps.errlog,
   });
-  // BOOP-407: prepare + prune the per-language toolchain caches the
+  // BOOP-156: prepare + prune the per-language toolchain caches the
   // image pins under /work/.boop-cache/. The toolchains are on PATH
   // for run_command; without this pass the first `go test` /
   // `cargo test` can hit a cache dir that does not exist yet (cargo
@@ -1064,10 +1064,10 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
     log: deps.log,
     errlog: deps.errlog,
   });
-  // BOOP-360: resolve whether this repo has a code graph, once,
+  // BOOP-109: resolve whether this repo has a code graph, once,
   // right after the checkout. Only the runner can answer it —
   // the receiver cannot know whether this particular repo was
-  // onboarded after BOOP-358 — and buildAgentTools is sync, so
+  // onboarded after BOOP-107 — and buildAgentTools is sync, so
   // the answer has to be a value rather than a probe.
   //
   // The flag gate is applied here too, so the tool stays off for
@@ -1076,7 +1076,7 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
   deps.codeGraphAvailable =
     isEnabled(ctx.featureFlags ?? {}, FLAG_CODE_GRAPH) &&
     (await codeGraphIndexPresent(deps.fs, deps.paths.repoDir));
-  // BOOP-362: mirror the flags onto deps so the prompt builder can
+  // BOOP-111: mirror the flags onto deps so the prompt builder can
   // describe `git_log` under `code_history` without re-deriving
   // them from ctx. One source, two readers.
   deps.featureFlags = ctx.featureFlags ?? {};
@@ -1085,7 +1085,7 @@ async function fetchStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: St
       dir: deps.paths.repoDir,
     });
   }
-  // BOOP-386: collect the repo-shape figures in this stage —
+  // BOOP-135: collect the repo-shape figures in this stage —
   // the clone already ran, so `git ls-files` and `du -sk` are
   // two cheap execs, not a background scan. Best-effort: any
   // failure leaves the field unset (absence is information).
@@ -1178,7 +1178,7 @@ async function inlinesStage(ctx: Ctx, deps: Deps, _overrides: Overrides, state: 
   if (!state.review || !state.octokit) {
     throw new Error("inlinesStage: missing review or octokit (gate should have caught this)");
   }
-  // BOOP-345 decision 3: nothing today stops an expert from
+  // BOOP-94 decision 3: nothing today stops an expert from
   // copying a credential it read out of the diff into a posted
   // inline comment. The review still posts — bodies are redacted,
   // not the run failed — and the coverage gap is recorded.
@@ -1266,7 +1266,7 @@ async function prNarrativeGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 async function prNarrativeSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const metaDir = ctx.prMetaDir;
   if (!metaDir) {
-    // BOOP-375: the production replacement for the local
+    // BOOP-124: the production replacement for the local
     // prMetaDir loop. The PR's latest pr_summaries row is the
     // prior context: reuse its narrative verbatim when the head
     // SHA is unchanged, feed it to the amend path when the head
@@ -1367,7 +1367,7 @@ async function walkthroughGate(state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 
 async function walkthroughSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const gen = overrides.generateWalkthrough || defaultGenerateWalkthrough;
-  // BOOP-315: the walkthrough's SDK call streams to
+  // BOOP-65: the walkthrough's SDK call streams to
   // streams/<runId>/walkthrough/ when the run has an artifact
   // dir (deps.streamsDir + deps.runId); a no-op otherwise.
   const { walkthrough, telemetry } = await gen(ctx, withStreamSink(deps, "walkthrough"));
@@ -1396,7 +1396,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   // Two independent reasons to skip, both of which are the
   // normal case for most repos today:
   //   - the tenant is not in the rollout (flag off)
-  //   - the repo was onboarded before BOOP-358, so there is no
+  //   - the repo was onboarded before BOOP-107, so there is no
   //     index. The review proceeds without one; it must never
   //     build one (an index built mid-review races the checkout
   //     the review already did).
@@ -1414,7 +1414,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
 
   // NO INDEX -> NO WORK, checked before any subprocess.
   //
-  // The comment above promises a repo onboarded before BOOP-358
+  // The comment above promises a repo onboarded before BOOP-107
   // never gets an index built mid-review. Verified against v1.6.2:
   // `codegraph sync` on an uninitialized repo refuses ("CodeGraph
   // not initialized") and does NOT create `.codegraph/`, so the
@@ -1430,7 +1430,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   const hasIndex = await codeGraphIndexPresent(deps.fs, repoDir);
   if (!hasIndex) {
     // Silent by design, logged once. The normal case for anything
-    // not re-onboarded since BOOP-358.
+    // not re-onboarded since BOOP-107.
     deps.log("code-graph", "no index; skipping graph queries", { dir: repoDir });
     return;
   }
@@ -1438,7 +1438,7 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
   // SYNC BEFORE ANY QUERY, and this ordering is deliberate.
   //
   // The index is built from the base ref at onboarding
-  // (BOOP-358), so before this call the graph describes the repo
+  // (BOOP-107), so before this call the graph describes the repo
   // as it was BEFORE the PR. A file the PR adds is not in it at
   // all, and `affected` on such a file returns nothing —
   // measured against v1.6.2: a newly added `src/added.ts` with
@@ -1463,19 +1463,19 @@ async function codeGraphSubStage(ctx: Ctx, deps: Deps, _overrides: Overrides, st
     deps.log("code-graph", "codegraph sync failed; queries will read the base graph", {
       dir: repoDir,
     });
-    // BOOP-386: persist the degradation so the run's stats row
+    // BOOP-135: persist the degradation so the run's stats row
     // records that the graph the review read may be stale.
     state.runStatsDraft = {
       ...(state.runStatsDraft ?? {}),
       codeGraphError: "codegraph sync failed; queries read the base graph",
     };
   }
-  // BOOP-386: read the index statistics ONCE here, right after
+  // BOOP-135: read the index statistics ONCE here, right after
   // the sync attempt, and pass them out via state — the
   // end-of-run stats POST never re-runs `codegraph status`.
   state.codeGraphStats = await codeGraphStatus(deps.execFile, repoDir);
 
-  // BOOP-361 first, and deliberately not gated on the briefing.
+  // BOOP-110 first, and deliberately not gated on the briefing.
   // `affected` answers "which tests does this change reach", which
   // depends only on the changed-file list — not on whether the
   // graph could resolve a *symbol* for those files. A PR touching
@@ -1560,7 +1560,7 @@ async function classifySubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
     return;
   }
   const classifyFn = overrides.classify || defaultClassify;
-  // BOOP-315: classify's SDK call streams to streams/<runId>/classify/.
+  // BOOP-65: classify's SDK call streams to streams/<runId>/classify/.
   const classification = await classifyFn(ctx, withStreamSink(deps, "classify"));
   state.classification = classification;
   // Persist the classification into the narrative's frontmatter
@@ -1604,7 +1604,7 @@ async function dispatchGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<Gate
 async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const pick = overrides.pickExperts || pickExperts;
   const run = overrides.runExperts || runExperts;
-  // BOOP-273d: the tenant's default skill set, when the admin
+  // BOOP-30: the tenant's default skill set, when the admin
   // configured one, IS the panel — it replaces the classifier's
   // pick. Unknown names are dropped with a log line (a renamed
   // catalog entry must not fail the run); the set is used
@@ -1661,7 +1661,7 @@ async function dispatchSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, stat
       ...Object.keys(ctx.customSkillBodies!).filter((n) => !names.includes(n)),
     ];
   }
-  // BOOP-345 decisions 1 and 2. Both read the diff fingerprint, so
+  // BOOP-94 decisions 1 and 2. Both read the diff fingerprint, so
 // the read is behind the switches — a run with the decisions off
 // pays nothing.
 if (
@@ -1697,11 +1697,11 @@ if (
     }
   }
 }
-  // BOO-342: an empty dispatch is not a clean pass. Before the
+  // BOOP-342: an empty dispatch is not a clean pass. Before the
   // narrate placeholder can read it as "0 findings → approval",
   // synthesize a failed entry so the partial-failure narrative
   // fires (explicit, confidence low). The deliberate zero-expert
-  // path (BOOP-345 mechanical/bot-bump) returns above; reaching
+  // path (BOOP-94 mechanical/bot-bump) returns above; reaching
   // here with no names means the resolved menu was empty or every
   // candidate was filtered out.
   if (names.length === 0) {
@@ -1787,7 +1787,7 @@ async function killFilterSubStage(
   state: State,
 ): Promise<void> {
   const result = killFilter(state.findings || []);
-  // BOOP-344: `killFilter` keeps its synchronous, purely-mechanical
+  // BOOP-93: `killFilter` keeps its synchronous, purely-mechanical
   // contract. The borderline pass is separate and runs after, so a
   // drop the rules made unambiguously is never second-guessed — only
   // the ones that missed by a word or two.
@@ -1818,7 +1818,7 @@ async function killFilterSubStage(
     rejected: result.rejectedCount,
     rule_escalations: escalated.report,
   });
-  // BOOP-323: sibling test-gap consolidation signal. Purely
+  // BOOP-73: sibling test-gap consolidation signal. Purely
   // presentational — the cluster is logged so the narrator is
   // told to render one row whose Summary lists every surface;
   // nothing is rejected and severities are untouched.
@@ -1926,7 +1926,7 @@ async function metaReviewGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<Ga
 // verdictSignature fingerprints one challenge pass as the
 // ordered set of (finding id, verdict, applied severity) —
 // the state the pass leaves behind, not the raw verdict
-// array. BOOP-320: a pass whose signature equals the previous
+// array. BOOP-70: a pass whose signature equals the previous
 // pass's changed nothing (the seeded canon#5 shape — the same
 // finding revised to the same severity every pass), so the
 // loop stops instead of funding another identical pass.
@@ -1954,9 +1954,9 @@ function verdictSignature(findings: Finding[], verdicts: FindingVerdict[]): stri
 // back into state. Returns true when fresh work merged, false
 // when the re-pass produced nothing new (every affected expert
 // was snapshot-skipped) — the caller ends the loop instead of
-// funding another validator pass (BOOP-320).
+// funding another validator pass (BOOP-70).
 //
-// BOOP-319: the re-pass result from the real runExperts carries
+// BOOP-69: the re-pass result from the real runExperts carries
 // the WHOLE dispatch snapshot (findings + telemetry for every
 // expert that ever completed), not just the re-dispatched
 // experts' work. Merging that wholesale re-admits findings the
@@ -2019,7 +2019,7 @@ function mergeRePassResult(
     : hasFreshInfo
       ? (obj?.freshTelemetry || [])
       : (obj?.lensTelemetry || []);
-  // BOOP-319 re-gate: same mechanical gate the kill filter
+  // BOOP-69 re-gate: same mechanical gate the kill filter
   // sub-stage applies. Rejected fresh findings join the ledger
   // (id-deduped) instead of the posted list, and an id the
   // ledger already holds may never come back.
@@ -2031,10 +2031,10 @@ function mergeRePassResult(
   if (gate.rejected.length > 0) {
     const fresh = gate.rejected.filter((f) => !rejectedIds.has(f?.id));
     if (fresh.length > 0) {
-      // BOOP-347: a re-gated finding is the SAME kill filter, not a new
+      // BOOP-96: a re-gated finding is the SAME kill filter, not a new
       // one, so the stage keeps the kill_filter tag — but `rejected_reason`
       // records that this death happened at the meta-review re-pass, which
-      // is what BOOP-319 fixed (the merge was re-admitting a rejected
+      // is what BOOP-69 fixed (the merge was re-admitting a rejected
       // finding). The store's prefix map maps "meta-review re-gate" to
       // repag.re_gate.
       state.rejectedFindings = [
@@ -2098,7 +2098,7 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
   //      the affected experts get one bounded re-pass (the
   //      pre-loop meta-review contract) and their findings
   //      merge in before the next challenge.
-  // BOOP-320: a pass that produces no state change ends the
+  // BOOP-70: a pass that produces no state change ends the
   // loop — a verdict signature identical to the previous
   // pass's (repeat revision), or a refine re-pass whose every
   // affected expert was snapshot-skipped (zero fresh work)
@@ -2114,7 +2114,7 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
     // QUB-96 override hooks stay honoured.
     if (validateOn && findings.length === 0) break;
     if (validateOn) {
-      // BOOP-315: the validator's SDK call streams to
+      // BOOP-65: the validator's SDK call streams to
       // streams/<runId>/validator/.
       const verdicts = await validateFn(findings, ctx, withStreamSink(deps, "validator"));
       const result = applyVerdicts(findings, verdicts);
@@ -2148,7 +2148,7 @@ async function metaReviewSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, st
         deps.log("meta-review", "findings approved by challenge pass", { pass });
         break;
       }
-      // BOOP-320 verdict signature: fingerprint the pass as the
+      // BOOP-70 verdict signature: fingerprint the pass as the
       // ordered (finding id, verdict, applied severity) set.
       // A signature identical to the previous pass's means the
       // validator is repeating itself (the seeded canon#5 case:
@@ -2235,7 +2235,7 @@ async function narrateGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateR
   return { ok: true };
 }
 
-// applyDegradedReviewPresentation folds the BOO-342 degraded-run
+// applyDegradedReviewPresentation folds the BOOP-342 degraded-run
 // presentation rules into one place: append the visible footer
 // naming the tier default skill set (so it survives both the LLM
 // narrator and the placeholder), and cap a high confidence at
@@ -2290,7 +2290,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     state.failedExperts && state.failedExperts.length > 0
       ? ({ ...deps, failedExperts: state.failedExperts } as Deps)
       : deps;
-  // BOOP-315: the narrator's SDK call streams to
+  // BOOP-65: the narrator's SDK call streams to
   // streams/<runId>/narrate/. Applies to every narrator path
   // below (override, default, placeholder) since they all read
   // the sink off deps.
@@ -2330,7 +2330,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // canonical failure: narrator saw a 197-char apology, made 1–2
   // tool calls, and exited without the structured block.
   //
-  // BOOP-202: also inject the pre-rendered <available-tests>
+  // BOOP-8: also inject the pre-rendered <available-tests>
   // block from the setup manifest. Empty string when the
   // manifest declares no tests; non-empty -> the prompt builder
   // inlines the block so the model knows which tests are wired
@@ -2339,7 +2339,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   let availableTests = state.setupManifest
     ? availableTestsMessage(state.setupManifest)
     : "";
-  // BOOP-361: when the repo has a graph, append the tests this PR
+  // BOOP-110: when the repo has a graph, append the tests this PR
   // actually touches. Gated on the same flag AND the same index
   // probe as the briefing + tool, so a repo without a graph is
   // untouched. `affectedTests` is computed once in the code-graph
@@ -2378,7 +2378,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     testGapClusters: state.testGapClusters,
     walkthroughIsPlaceholder,
     availableTests,
-    // BOOP-359: the briefing rides along in the spread. Setting
+    // BOOP-108: the briefing rides along in the spread. Setting
     // it here rather than mutating the shared ctx is the same
     // contract the comment above describes for walkthrough and
     // findings — the narrator's prompt must see it, and a
@@ -2541,7 +2541,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
     state.findings || [],
     review.inlineComments,
   );
-  // BOOP-345 decision 6: the reconciler patches rows against the
+  // BOOP-94 decision 6: the reconciler patches rows against the
   // findings ledger and so catches a row that OMITS a finding, but
   // not one that MISATTRIBUTES a finding to the wrong id. One
   // `noul` per rendered row closes that gap. Mismatches are
@@ -2839,7 +2839,7 @@ async function steLintPolisherSubStage(
     typeof overrides.runSteLint === "function"
       ? overrides.runSteLint
       : defaultRunSteLint;
-  // BOOP-315: every polisher iteration's SDK call appends to
+  // BOOP-65: every polisher iteration's SDK call appends to
   // streams/<runId>/ste-polisher/ (the loop runs inside
   // ste-lint-runner; it inherits the sink through deps).
   const result = await runSteLintFn(review, ctx, withStreamSink(deps, "ste-polisher"));

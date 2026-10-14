@@ -2,7 +2,7 @@
 
 > `admin.booppr.com` — `apps/web-admin`. The operator's cockpit: every
 > tenant, the platform's health, billing, and the levers (pause,
-> override, offboard). Implements BOOP-279, BOOP-286, BOOP-287.
+> override, offboard). Implements BOOP-36, BOOP-43, BOOP-44.
 > Read-heavy by default; every write is deliberate and audited.
 >
 > **Revision 3** adopts the dark + lavender `AppShell` (234px sidebar
@@ -100,7 +100,7 @@ The fleet at a glance. `<CostTable>`-style grid, one row per tenant:
 
 Header: tenant name, slug, plan badge, status badge, created date;
 right side: `Pause` / `Resume` quick action + kebab to the danger
-zone. Ten tabs (BOOP-286):
+zone. Ten tabs (BOOP-43):
 
 | Tab | Content | Write? |
 |---|---|---|
@@ -133,7 +133,7 @@ actions, each behind a type-the-slug confirm modal:
 
 ## `/metrics`
 
-Platform health, `<TimeRangePicker>`-scoped (BOOP-287a):
+Platform health, `<TimeRangePicker>`-scoped (BOOP-44):
 
 - **KPI row:** runs today, success rate, p50/p95 review latency,
   cost today, queued Jobs.
@@ -180,7 +180,7 @@ be removed (same rule as tenant members).
 
 Table keyed `(tenant, flag)`: flag name, tenant, enabled toggle,
 rollout % slider, updated-at. Toggling writes an audit row; the
-runner reads the resolved set on the next Job (BOOP-287e). Default
+runner reads the resolved set on the next Job (BOOP-44). Default
 view groups by flag; a per-tenant view groups by tenant.
 
 ### Secret rotation
@@ -192,7 +192,7 @@ amber with a runbook link (→ docs/operations.md).
 
 ### Personas
 
-The persona pool CRUD (BOOP-291 forward ref): list of persona entries
+The persona pool CRUD (BOOP-48 forward ref): list of persona entries
 (the curated flourish pool), edit screen, and the **`Preview` button**
 — composes a fake walkthrough + diff, asks the LLM for a one-finding
 response under the proposed persona, and renders the result inline so

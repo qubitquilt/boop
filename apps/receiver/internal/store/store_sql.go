@@ -6,7 +6,7 @@ import (
 )
 
 // condBuilder assembles WHERE fragments with Postgres $N
-// placeholders (BOOP-290b). The old fragments carried `?` and
+// placeholders (BOOP-47). The old fragments carried `?` and
 // leaned on SQLite's auto-numbering; Postgres numbers
 // placeholders positionally, so every fragment's `?` is
 // renumbered to the next $N as it is appended — in the same

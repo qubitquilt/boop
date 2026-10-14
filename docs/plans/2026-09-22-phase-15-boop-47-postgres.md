@@ -1,13 +1,13 @@
-# Plan: BOOP-290 — store: Postgres everywhere
+# Plan: BOOP-47 — store: Postgres everywhere
 
 Date: 2026-09-22 · Status: draft · Phase 15 · Ticket:
-[BOOP-290](../tickets/BOOP-290-store-postgres.md)
-(stack slot 42; sibling to BOOP-289; lands after it in the
+[BOOP-47](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/gfo8ahj97dohif82jww2dad5)
+(stack slot 42; sibling to BOOP-46; lands after it in the
 README sequence). Sibling plans:
-[288](./2026-09-22-phase-13-boop-288-remove-old-dashboard.md)
-· [289](./2026-09-22-phase-14-boop-289-cli-multi-tenancy.md)
-· [291](./2026-09-22-phase-16-boop-291-personas.md)
-· [292](./2026-09-22-phase-17-boop-292-experts.md).
+[288](./2026-09-22-phase-13-boop-45-remove-old-dashboard.md)
+· [289](./2026-09-22-phase-14-boop-46-cli-multi-tenancy.md)
+· [291](./2026-09-22-phase-16-boop-48-personas.md)
+· [292](./2026-09-22-phase-17-boop-49-experts.md).
 
 ## Goal (ticket, restated)
 
@@ -128,7 +128,7 @@ make dev   # receiver up, migrations applied, /api/* serves
   retention rewrites.
 - docs/secrets.md: `boop-db-url` key.
 - apps/receiver/README.md + repo README: quickstart.
-- tickets README: land BOOP-290.
+- tickets README: land BOOP-47.
 
 ## Risks / open questions
 

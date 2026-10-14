@@ -78,7 +78,7 @@ and any contract or process change implied.
   receiver's read API (agents + humans). No long-lived LLM process;
   every PR is a fresh pod.
 - **Multi-tenant wiring.** Each tenant onboards its own GitHub App
-  (BOOP-241); events land on `/webhook/{slug}` behind Traefik
+  (BOOP-23); events land on `/webhook/{slug}` behind Traefik
   IngressRoute CRs the receiver manages. The dashboard API is gated by
   the `boop_session` cookie (GitHub OAuth login) + RBAC middlewares;
   per-Job HMAC tokens minted from `BOOP_JOB_TOKEN_SECRET` gate the
@@ -136,7 +136,7 @@ and any contract or process change implied.
   out to the `rtk` CLI for compression and falls back
   to raw `fs.readFile` when rtk is missing or
   `BOOP_RTK_DISABLED=1`.
-- **Data layer (QUB-101, BOOP-290).** Postgres (schema v20 —
+- **Data layer (QUB-101, BOOP-47).** Postgres (schema v20 —
   runs, telemetry, tenants, tenant_repos, tenant_config,
   review_feedback, prs, artifacts, and friends) backs the
   dashboard's `/api/reviews`, `/api/runs`,
@@ -157,11 +157,11 @@ and any contract or process change implied.
 │   │       ├── webhook/       # HTTP handler, jobbuilder, dedup, Lease,
 │   │       │   #   installation onboarding, IngressRoute controller,
 │   │       │   #   tenant + dashboard endpoints
-│   │       ├── auth/          # OAuth + session JWT (BOOP-250)
-│   │       ├── tenantconfig/  # per-field config validators (BOOP-273)
-│   │       ├── kms/           # per-tenant credential envelope (BOOP-212)
-│   │       ├── artifacts/     # RustFS presign (BOOP-221)
-│   │       ├── dashboard/     # per-Job token gate (BOOP-213)
+│   │       ├── auth/          # OAuth + session JWT (BOOP-24)
+│   │       ├── tenantconfig/  # per-field config validators (BOOP-30)
+│   │       ├── kms/           # per-tenant credential envelope (BOOP-12)
+│   │       ├── artifacts/     # RustFS presign (BOOP-18)
+│   │       ├── dashboard/     # per-Job token gate (BOOP-13)
 │   │       ├── store/         # Postgres data layer: migrations (v20),
 │   │       │   #   pricing.go (PlanSpec), tenants, tokens, feedback,
 │   │       │   #   reports, telemetry/stats aggregations
@@ -182,7 +182,7 @@ and any contract or process change implied.
 │   ├── web-tenant/            # Next.js 15 App Router: tenant console (:3002)
 │   │   └── src/app/           # login, /t/[slug]/{home,runs,prs,reports,
 │   │                          #   billing,audit,settings/*}
-│   ├── api/                   # OpenAPI 3.1 spec + codegen config (BOOP-276)
+│   ├── api/                   # OpenAPI 3.1 spec + codegen config (BOOP-33)
 │   └── k8s/
 │       ├── base/              # cluster-agnostic manifests (incl. rustfs/,
 │       │   │                  #   priority-class.yaml, network-policy.yaml)
@@ -191,8 +191,8 @@ and any contract or process change implied.
 │       └── overlays/
 │           └── pugquilt/      # home cluster overlay
 ├── packages/
-│   ├── ui/                    # @boop/ui design tokens + primitives (BOOP-278)
-│   └── api-client/            # @boop/api-client typed fetcher (BOOP-276c)
+│   ├── ui/                    # @boop/ui design tokens + primitives (BOOP-35)
+│   └── api-client/            # @boop/api-client typed fetcher (BOOP-33)
 ├── chart/boop/                # alpha Helm chart for other clusters (PR #211)
 ├── audits/                    # run-audit notes that drove tickets 306+
 ├── .github/workflows/         # build-receiver.yaml, build-runner.yaml,
@@ -217,4 +217,4 @@ and any contract or process change implied.
 
 - [competitive-landscape.md](./competitive-landscape.md) — deep-dive
   comparison against PullFrog, Open Code Review, and PR-Agent, and the
-  adoption backlog tracked on the BOO Kaneo board (epic BOOP-436).
+  adoption backlog tracked on the BOO Kaneo board (epic BOOP-296).

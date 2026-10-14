@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Role is the RBAC primitive BOOP-251 keys off. The values
+// Role is the RBAC primitive BOOP-25 keys off. The values
 // are the load-bearing constants; the dashboard's admin
 // endpoints gate on `admin` and the read endpoints gate on
 // either role. A future `viewer` (read-only, no settings)
@@ -23,7 +23,7 @@ const (
 
 // ErrUnknownMembership is the sentinel returned by
 // GetMembership when no row matches (tenant_id, user_id).
-// The RBAC middleware (BOOP-251) maps this to a 403
+// The RBAC middleware (BOOP-25) maps this to a 403
 // rather than a 500.
 var ErrUnknownMembership = errors.New("store: unknown membership")
 
@@ -134,7 +134,7 @@ func (s *Store) GetMembership(ctx context.Context, tenantID string, userID int64
 // member of, ordered by tenant_id ascending. The RBAC
 // middleware calls this once per request to learn which
 // tenants the caller can act on; the dashboard's tenant
-// switcher (BOOP-280) renders the same list as a menu.
+// switcher (BOOP-37) renders the same list as a menu.
 //
 // The lookup is the user_id index's hot path; without
 // idx_tenant_memberships_user_id this is a full scan
@@ -191,9 +191,9 @@ func (s *Store) RemoveMembership(ctx context.Context, tenantID string, userID in
 }
 
 // ListTenantMemberIDs returns every user_id that is a
-// current member of the tenant. BOOP-274f uses this as
+// current member of the tenant. BOOP-31 uses this as
 // the actor-IN-list for the tenant-scoped audit query;
-// the BOOP-274g KPI block reads it for the
+// the BOOP-31 KPI block reads it for the
 // active_members count. Distinct membership rows (no
 // duplicates from re-upsert), ordered by user_id
 // ascending for stable cursors.

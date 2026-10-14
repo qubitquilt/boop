@@ -1,7 +1,7 @@
 import { cookies, headers } from "next/headers";
 
 /**
- * BOOP-280 server-side data access. Next.js server
+ * BOOP-37 server-side data access. Next.js server
  * components cannot fetch relative URLs, so the helper
  * rebuilds the absolute origin from the request headers
  * and forwards the incoming cookie jar — the request rides
@@ -42,7 +42,7 @@ async function serverFetch(path: string, init?: RequestInit): Promise<Response> 
   const host = h.get("host") ?? "localhost:3002";
   const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   const cookie = await cookies();
-  // BOOP-328 (same fix the middleware needed): rebuild the
+  // BOOP-78 (same fix the middleware needed): rebuild the
   // origin from the request headers and the page fetch
   // re-enters the public edge (app.booppr.com → Cloudflare →
   // tunnel) from inside a pod whose egress path to the edge

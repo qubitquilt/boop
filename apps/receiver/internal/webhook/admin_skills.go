@@ -1,6 +1,6 @@
 package webhook
 
-// Admin skills + tier-ceiling API (BOOP-292g) and the
+// Admin skills + tier-ceiling API (BOOP-49) and the
 // tenant skills list (D8). The skills table backs the
 // dispatch catalog; the ceiling turns the pricing ladder
 // into a feature.
@@ -72,7 +72,7 @@ func (h *Handler) AdminGetSkill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sk)
 }
 
-// adminSkillPatchRequest is the PATCH body (BOOP-292g).
+// adminSkillPatchRequest is the PATCH body (BOOP-49).
 type adminSkillPatchRequest struct {
 	PromptTemplate     json.RawMessage `json:"prompt_template,omitempty"`
 	ModelDefault       *string         `json:"model_default,omitempty"`
@@ -140,8 +140,8 @@ func (h *Handler) AdminPatchSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 // AdminPatchTier serves PATCH /api/admin/tiers/{tier} — the
-// per-tier skills ceiling only (BOOP-292 D2: review caps
-// stay with the BOOP-210/231 gates; no duplication).
+// per-tier skills ceiling only (BOOP-49 D2: review caps
+// stay with the BOOP-10/BOOP-21 gates; no duplication).
 func (h *Handler) AdminPatchTier(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)

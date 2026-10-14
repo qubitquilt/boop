@@ -53,7 +53,7 @@ box; the receiver and the K8s API sit between GitHub and the runner.
 Long-lived. Validates per-tenant HMAC signatures, filters events,
 dedupes (head SHA + delivery-ID ring), posts the "reviewing…" status
 comment, submits a Job. Multi-tenant: each tenant onboards its own
-GitHub App (BOOP-241) and answers on `/webhook/{slug}` behind a
+GitHub App (BOOP-23) and answers on `/webhook/{slug}` behind a
 Traefik IngressRoute CR the receiver's controller manages.
 
 - **Image:** `ghcr.io/qubitquilt/boop-receiver` (Go 1.26, distroless).
@@ -79,7 +79,7 @@ Traefik IngressRoute CR the receiver's controller manages.
 - **Serialization + tiering:** one Lease per (tenant, repo) serializes
   reviews (acquire on submit, release in the reconciler's terminal
   pass); the pricing ladder stamps the tenant's PriorityClass and
-  enforces a daily cap with a `rate_limited` ack (BOOP-231).
+  enforces a daily cap with a `rate_limited` ack (BOOP-21).
 - **Data layer:** a SQLite file on a PVC backs the data-layer
   endpoints (schema v15, 18 tables). The receiver writes the run row
   on Job submit; the runner posts telemetry + status as the run
@@ -95,7 +95,7 @@ multi-expert review pipeline via the OpenRouter Agent SDK
 in-process, posts the result.
 
 - **Image:** `ghcr.io/qubitquilt/boop-runner` (Ubuntu 24.04, Node 22,
-  `@openrouter/agent` 0.11 from npm, `rtk` 0.44.2 binary, BOOP-203
+  `@openrouter/agent` 0.11 from npm, `rtk` 0.44.2 binary, BOOP-9
   toolchains — Go, Python, Ruby, Java, Rust, arm64-only). The image is
   ~250 MB; rtk adds ~25 MB.
 - **Lifetime:** 1 pod, started by the receiver, runs to completion or 30
@@ -167,7 +167,7 @@ After parse, the review sub-workflow's two STE stages take over:
    `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two
    consecutive iterations without improvement), or the iteration
    budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted.
-   BOOP-316 adds a small-drift budget: ≤2 drift items get at most
+   BOOP-66 adds a small-drift budget: ≤2 drift items get at most
    2 iterations. The polisher's prompt is narrow — the draft + a
    surface-scoped violation list. It does not see the walkthrough,
    findings, or lens context; that's the narrator's job.
@@ -387,7 +387,7 @@ spec the receiver submits; everything after that is a clean pod start.
   pass/fail signal.
 - **Metrics:** the receiver exposes `GET /metrics` (Prometheus
   format). The runner's per-stage telemetry lands in SQLite via the
-  instrumentation POSTs; export dedupe is tracked as BOOP-321.
+  instrumentation POSTs; export dedupe is tracked as BOOP-71.
 
 ## See also
 

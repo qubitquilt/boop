@@ -103,7 +103,7 @@ test("assertSafeCommand rejects every secret reference", () => {
   for (const t of [
     "cat /secrets/github-app-private-key",
     "cat /secrets/openrouter-api-key",
-    // BOOP-417: the tenant's own BYOK key mounts here. A
+    // BOOP-293: the tenant's own BYOK key mounts here. A
     // prompt-injected model reading it would spend the
     // tenant's OpenRouter credit, so the guard must cover the
     // new path too.
@@ -130,7 +130,7 @@ test("assertSafeCommand rejects env-dump commands", () => {
   assert.throws(() => assertSafeCommand("set"), /env-dump/);
 });
 
-test("assertSafeCommand allows `go env <var>` (BOOP-316)", () => {
+test("assertSafeCommand allows `go env <var>` (BOOP-66)", () => {
   // The 2026-09-09 higharc/canon#1 run burned three recovery turns
   // on this false positive: `go env GOMODCACHE` is the Go
   // toolchain's config query, not the env-dump binary. The
@@ -499,9 +499,9 @@ test("read_file propagates ENOENT from fs.readFile", async () => {
   );
 });
 
-// --- read_file denylist (BOOP-202) -------------------------------------
+// --- read_file denylist (BOOP-8) -------------------------------------
 
-test("read_file rejects the setup manifest `.boop/setup.yaml` (BOOP-202)", async () => {
+test("read_file rejects the setup manifest `.boop/setup.yaml` (BOOP-8)", async () => {
   // The runner reads `.boop/setup.yaml` once at boot to derive
   // setup steps + tests. The LLM tool surface must NOT be able
   // to read the manifest back to the model — a prompt-injected
@@ -523,7 +523,7 @@ test("read_file rejects the setup manifest `.boop/setup.yaml` (BOOP-202)", async
   );
 });
 
-test("read_file still allows other files under .boop/ (BOOP-202)", async () => {
+test("read_file still allows other files under .boop/ (BOOP-8)", async () => {
   // The denylist is scoped to exactly `.boop/setup.yaml`; a
   // repo's other .boop/ files (config, prompts, fixtures) must
   // remain readable. The isSetupManifestPath predicate
@@ -662,7 +662,7 @@ test("git_diff rejects path-traversal escapes via resolveInsideRepo", async () =
   assert.equal(calls.length, 0);
 });
 
-// --- code_graph tool (BOOP-360) ---------------------------------------
+// --- code_graph tool (BOOP-109) ---------------------------------------
 
 /** execFile fake serving `callers` / `callees --json`. */
 function codeGraphExecFake(rel) {
@@ -694,7 +694,7 @@ const SYMBOL_REL = {
 };
 
 test("code_graph is absent unless deps.codeGraphAvailable is true", () => {
-  // A repo onboarded before BOOP-358 must see the same three tools
+  // A repo onboarded before BOOP-107 must see the same three tools
   // as before this ticket. Absent flag = off.
   const three = buildTools({ deps: { codeGraphAvailable: false } });
   assert.equal(hasTool(three, "code_graph"), false);
@@ -778,7 +778,7 @@ test("code_graph honors caps.timeoutMs and the artifact hook", async () => {
   assert.equal(findTool(tools, "code_graph").timeoutMs, 1234);
 });
 
-test("read_file denies the whole .codegraph directory (BOOP-360)", async () => {
+test("read_file denies the whole .codegraph directory (BOOP-109)", async () => {
   // The model must not read the SQLite index as text; explore /
   // callers already give it the useful view.
   for (const p of [
@@ -811,7 +811,7 @@ test("read_file still allows a path that merely starts with the same letters", a
   assert.equal(out.content, "ok");
 });
 
-// --- git_log tool (BOOP-362) -------------------------------------------
+// --- git_log tool (BOOP-111) -------------------------------------------
 
 /** Deps with the code_history flag on/off. */
 function historyTools(flags, opts = {}) {
@@ -1000,7 +1000,7 @@ test("buildAgentTools returns three tools when deps is complete", () => {
   assert.deepEqual(names, ["run_command", "read_file", "git_diff"]);
 });
 
-// BOOP-311: the agent SDK attaches per-tool timeoutMs /
+// BOOP-61: the agent SDK attaches per-tool timeoutMs /
 // maxConcurrency on the inner function descriptor (the
 // return value of `tool()`, before `convertToolsToAPIFormat`
 // wraps it as `{ type: "function", function: ... }`). The
@@ -1008,7 +1008,7 @@ test("buildAgentTools returns three tools when deps is complete", () => {
 // body and maxConcurrency to FIFO-queue calls beyond the
 // per-tool parallel ceiling. Pin both on every tool so a
 // future PR can't silently drop either guard.
-test("buildAgentTools sets timeoutMs + maxConcurrency on every tool (BOOP-311)", () => {
+test("buildAgentTools sets timeoutMs + maxConcurrency on every tool (BOOP-61)", () => {
   const tools = buildTools();
   for (const t of tools) {
     const fn = t.function?.name;
@@ -1029,7 +1029,7 @@ test("buildAgentTools sets timeoutMs + maxConcurrency on every tool (BOOP-311)",
   }
 });
 
-test("buildAgentTools pins per-tool timeouts to the existing caps (BOOP-311)", () => {
+test("buildAgentTools pins per-tool timeouts to the existing caps (BOOP-61)", () => {
   const tools = buildTools();
   const run = tools.find((t) => t.function?.name === "run_command");
   const diff = tools.find((t) => t.function?.name === "git_diff");
@@ -1109,7 +1109,7 @@ test("caps are exported so operators can tune the budgets", () => {
   assert.ok(READ_FILE_CAP_BYTES > 0);
   assert.ok(RUN_COMMAND_MAX_CHARS > 0);
 });
-// --- BOOP-410: the fixer's read-only git surface ----------------------
+// --- BOOP-159: the fixer's read-only git surface ----------------------
 
 const { assertFixerGitSurface, FIXER_GIT_ALLOWLIST } = _FIXER_SURFACE;
 
@@ -1222,7 +1222,7 @@ test("review surface: byte-for-byte today's behavior — git is not denied there
   assert.equal(fake.calls.length, 1);
 });
 
-test("run_command: a real rejecting execFile (promisified shape) surfaces the numeric exit code (BOOP-412)", async () => {
+test("run_command: a real rejecting execFile (promisified shape) surfaces the numeric exit code (BOOP-161)", async () => {
   // The production execFile is promisify(child_process.execFile): a
   // non-zero child exit REJECTS with the numeric code on error.code
   // and no exitCode on the result. The autofix loop's suite gate
@@ -1238,7 +1238,7 @@ test("run_command: a real rejecting execFile (promisified shape) surfaces the nu
   assert.equal(out.errorName, "1");
 });
 
-// --- BOOP-407 review F2: the cache-env enumerations must stay in step --
+// --- BOOP-156 review F2: the cache-env enumerations must stay in step --
 
 test("the cache-env enumerations agree with the Dockerfile ENV block (review F2)", () => {
   // The same set of cache homes is enumerated three times: the image's
@@ -1247,7 +1247,7 @@ test("the cache-env enumerations agree with the Dockerfile ENV block (review F2)
   // cache-prep's CACHE_ENV_VARS (what gets mkdir'd + pruned). A cache
   // home added to the image but missed in the passthrough falls back
   // to $HOME/.cache/... on the read-only rootfs silently — the exact
-  // failure BOOP-407 repairs. This test is the tripwire.
+  // failure BOOP-156 repairs. This test is the tripwire.
   const dockerfile = readFileSync(
     fileURLToPath(new URL("../../Dockerfile", import.meta.url)),
     "utf8",

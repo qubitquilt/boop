@@ -1,17 +1,17 @@
-# Plan: BOOP-285 — web-tenant: reports + PRs + billing
+# Plan: BOOP-42 — web-tenant: reports + PRs + billing
 
 Date: 2026-09-21 · Status: draft · Phase 12 · Ticket:
-[BOOP-285](../tickets/BOOP-285-web-tenant-reports-prs-billing.md)
-(stack slot 37; depends on BOOP-274 (landed), BOOP-280,
-BOOP-278). Wave plans:
-[279](./2026-09-21-phase-11-boop-279-admin-auth-tenants.md)
-· [280](./2026-09-21-phase-12-boop-280-tenant-auth-home-runs.md)
-· [281](./2026-09-21-phase-12-boop-281-tenant-run-detail.md)
-· [282](./2026-09-21-phase-12-boop-282-tenant-settings-config.md)
-· [283](./2026-09-21-phase-12-boop-283-tenant-settings-infra.md)
-· [284](./2026-09-21-phase-12-boop-284-tenant-settings-mgmt.md)
-· [286](./2026-09-21-phase-11-boop-286-admin-tenant-detail.md)
-· [287](./2026-09-21-phase-11-boop-287-admin-platform-views.md).
+[BOOP-42](https://kaneo.qubitquilt.dev/dashboard/workspace/oU3pDQ3QuPnZceGTDLMqoPHJKH1w9ST7/project/ryxj7z8kv24su5m6eyqc1gzm/task/wgb44rqdes7hlg26klzpqp4o)
+(stack slot 37; depends on BOOP-31 (landed), BOOP-37,
+BOOP-35). Wave plans:
+[279](./2026-09-21-phase-11-boop-36-admin-auth-tenants.md)
+· [280](./2026-09-21-phase-12-boop-37-tenant-auth-home-runs.md)
+· [281](./2026-09-21-phase-12-boop-38-tenant-run-detail.md)
+· [282](./2026-09-21-phase-12-boop-39-tenant-settings-config.md)
+· [283](./2026-09-21-phase-12-boop-40-tenant-settings-infra.md)
+· [284](./2026-09-21-phase-12-boop-41-tenant-settings-mgmt.md)
+· [286](./2026-09-21-phase-11-boop-43-admin-tenant-detail.md)
+· [287](./2026-09-21-phase-11-boop-44-admin-platform-views.md).
 
 ## Goal (ticket, restated)
 
@@ -36,25 +36,25 @@ page shows plan + usage.
   cursor) and `triggerOnDemandReview` (`POST
   .../prs/{owner}/{repo}/{number}/review` →
   `OnDemandReviewResponse {run_id, status}`) is landed
-  with the rate-limit-after-validation ordering (BOOP-274).
+  with the rate-limit-after-validation ordering (BOOP-31).
 - Tenant billing: `getTenantSummary` (plan +
   `PlanLimits`) + `getTenantKPIs` (cost_this_month,
   monthly_budget_usd). No invoices endpoint — Stripe is a
-  stub per BOOP-260.
-- No chart primitives exist yet (BOOP-278 shipped the
+  stub per BOOP-26.
+- No chart primitives exist yet (BOOP-35 shipped the
   sparkline only).
 
 ## Decisions
 
 D1 — Vocabulary: build against the spec's `by-skill`
 naming; flag the ticket's "by-lens" wording in the landing
-commit (same rename as BOOP-282 D1).
+commit (same rename as BOOP-39 D1).
 
 D2 — Chart primitives land in `packages/ui` in this
-ticket, zero-dep SVG (extends the BOOP-278 posture):
+ticket, zero-dep SVG (extends the BOOP-35 posture):
 `TimeSeriesChart` (runs/cost per bucket, line or area),
 `BarSeriesChart` (dimension buckets), `DonutChart` (shares
-— used by BOOP-287's model mix). Stories for each.
+— used by BOOP-44's model mix). Stories for each.
 `TimeRangePicker` (278f) drives `from`/`to` + bucket
 derivation (window ≤ 7d → hour, ≤ 90d → day, else week).
 
@@ -81,7 +81,7 @@ limits), usage progress (TenantKpi cost vs budget),
 review-usage bars (reviews_today vs daily limit),
 invoices list = empty-state placeholder ("no invoices
 yet" — Stripe stub), "Manage payment" link stubbed to
-`#` with a TODO pointing at the BOOP-260 follow-up.
+`#` with a TODO pointing at the BOOP-26 follow-up.
 
 ## Work plan
 
@@ -115,7 +115,7 @@ pnpm --filter @boop/web-tenant dev
 
 - docs/product.md: reports/PRs/billing screen inventory
   (if the screens are inventoried there).
-- tickets README: land BOOP-285 (with the lens→skill
+- tickets README: land BOOP-42 (with the lens→skill
   wording note).
 
 ## Risks / open questions
@@ -126,7 +126,7 @@ pnpm --filter @boop/web-tenant dev
 - On-demand review on an already-in-flight PR: the
   receiver's dedupe answers already-queued states — the
   UI must render that response as a status, not an error.
-- `DonutChart` is built here but consumed by BOOP-287 —
+- `DonutChart` is built here but consumed by BOOP-44 —
   acceptable forward investment, small.
 
 ## Effort

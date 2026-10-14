@@ -1,11 +1,11 @@
 package webhook
 
-// BOOP-251: the tenant API endpoints end-to-end, composed
+// BOOP-25: the tenant API endpoints end-to-end, composed
 // exactly the way main.go wires them — RequireSession
 // outermost, RequireTenantRole / RequirePlatformAdmin
 // inside. The middleware-level matrix lives in
 // internal/auth; these tests pin the HTTP surfaces the
-// BOOP-251 exit criterion names.
+// BOOP-25 exit criterion names.
 
 import (
 	"context"
@@ -129,7 +129,7 @@ func tenantAPIGet(t *testing.T, srv *httptest.Server, tok, path string) (int, st
 	return resp.StatusCode, string(body)
 }
 
-// TestTenantRuns_LimitStatusValidation is the BOOP-326
+// TestTenantRuns_LimitStatusValidation is the BOOP-76
 // acceptance surface: an unparseable ?limit is a 400 with the
 // field named (same field+reason shape the tenant-config API
 // uses, at bad-request status), a non-positive limit is a 400,
@@ -240,7 +240,7 @@ func TestTenantRuns_LimitStatusValidation(t *testing.T) {
 	})
 }
 
-// BOOP-251 exit criterion: a member reads their tenant's
+// BOOP-25 exit criterion: a member reads their tenant's
 // summary and runs; the same-shaped roles cannot cross the
 // tenant boundary; a non-member is 403 everywhere; a
 // platform admin reads /api/admin/metrics but is still not
@@ -273,8 +273,8 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		if got.RepoCount != 1 {
 			t.Errorf("repo_count = %d, want 1", got.RepoCount)
 		}
-		// BOOP-260c: the plan-limit block rides on the
-		// summary — the billing page (BOOP-285c) renders
+		// BOOP-26: the plan-limit block rides on the
+		// summary — the billing page (BOOP-42) renders
 		// it without a second endpoint. The seeded row
 		// wrote the limits explicitly; the response must
 		// echo them verbatim.
@@ -283,7 +283,7 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		}
 	})
 	t.Run("plan limits reflect the ladder on a power_solo row", func(t *testing.T) {
-		// The homelab seed (BOOP-260b) stamps the ladder's
+		// The homelab seed (BOOP-26) stamps the ladder's
 		// power_solo rung onto the row; the summary must
 		// surface it verbatim. Seed the row through the
 		// same spec the seed uses and put carol (an
@@ -375,7 +375,7 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		// BOOP-275a: /api/admin/metrics is the KPI block
+		// BOOP-32: /api/admin/metrics is the KPI block
 		// now. 3 tenants: acme + other from the fixture
 		// plus the powers row the plan-limits subtest
 		// seeded; the 3 seeded runs started within the
@@ -412,7 +412,7 @@ func TestTenantAPI_EndToEnd(t *testing.T) {
 	})
 }
 
-// BOOP-326: GET /api/tenants/{id}/runs query-param validation
+// BOOP-76: GET /api/tenants/{id}/runs query-param validation
 // is uniform — every present-but-invalid ?from/?to/?status/
 // ?limit is a 400 naming the field, while absent params keep
 // the defaults. These pin the HTTP branches end-to-end

@@ -1,6 +1,6 @@
 package prtypeexperts
 
-// BOOP-292d drift guard: the seed fixture is generated from the
+// BOOP-49 drift guard: the seed fixture is generated from the
 // runner's static pools, but the skill names it references must
 // exist in the receiver's own seeded catalog. A rename that
 // regenerates one side but not the other would otherwise thread a

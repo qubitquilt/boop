@@ -76,13 +76,13 @@ func (s *Store) PruneRuns(ctx context.Context, retention time.Duration) (int64, 
 }
 
 // RunRetention is the periodic tick called by the receiver's
-// retention loop (BOOP-290g). Three steps:
+// retention loop (BOOP-47). Three steps:
 //
 //  1. PruneRuns: delete runs older than `retention`. The
 //     ON DELETE CASCADE takes care of the child rows.
 //  2. RepairMissingPRs: create any prs row a run references
-//     but the table lacks (BOOP-371). The runs FK added by
-//     BOOP-372 is MATCH SIMPLE and `runs.tenant_id` is NULL
+//     but the table lacks (BOOP-120). The runs FK added by
+//     BOOP-121 is MATCH SIMPLE and `runs.tenant_id` is NULL
 //     for the legacy single-tenant tail, so VALIDATE would
 //     pass on exactly the rows it cannot check — this pass is
 //     what actually covers them, and it must run regardless
@@ -155,7 +155,7 @@ func (s *Store) RunRetention(ctx context.Context, retention, _ time.Duration) (R
 // installs, so validation would pass on exactly the rows it
 // cannot check.
 //
-// Runs whose tenant_id is NULL (pre-BOOP-231 shape) or whose
+// Runs whose tenant_id is NULL (pre-BOOP-21 shape) or whose
 // tenant row no longer exists are skipped — a prs row cannot
 // exist without its tenant (the tenants FK cascades), so there
 // is nothing to repair them onto. Returns the rows created; a

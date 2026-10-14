@@ -7,7 +7,7 @@
 // the registry (classify.test.ts asserts this so a rename that
 // misses the pool fails CI).
 //
-// BOOP-292d: the runtime source of truth is now the receiver's
+// BOOP-49: the runtime source of truth is now the receiver's
 // `pr_type_experts` table, threaded to the Job as
 // `BOOP_PR_TYPE_EXPERTS_JSON`; this static map is the fallback
 // shape for a runner without the env (local reviews, tests,

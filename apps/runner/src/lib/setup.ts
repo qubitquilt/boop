@@ -1,9 +1,9 @@
-// BOOP-202: setup manifest reader.
+// BOOP-8: setup manifest reader.
 //
 // The runner reads `<repoDir>/.boop/setup.yaml` at Job start and
 // runs the declared setup steps before the review. Cached output
-// lives at `<repoDir>/.boop-cache/` (BOOP-214 onward, the PVC
-// caches across Job restarts; pre-BOOP-214 the cache lives on the
+// lives at `<repoDir>/.boop-cache/` (BOOP-14 onward, the PVC
+// caches across Job restarts; pre-BOOP-14 the cache lives on the
 // throwaway clone and is rebuilt on every run). Re-runs hit the
 // cache when the listed `cache_key_files` are unchanged.
 //
@@ -29,7 +29,7 @@
 // `<available-tests>` block listing each test's name + command) so
 // the model picks which to run via `run_command`.
 //
-// Retry contract (applies to every `setup[]` step; BOOP-202).
+// Retry contract (applies to every `setup[]` step; BOOP-8).
 // Only a **spawn-layer** failure — the `execFile` call rejects
 // before the child runs (EAGAIN / ECONNRESET / EPIPE, e.g. a
 // registry blip during `pnpm install`) — is retried, up to
@@ -430,8 +430,8 @@ function parseSteps(
 // SETUP_STEP_DEFAULT_TIMEOUT_MS) bounds the wall time.
 //
 // `cleanup` registers a cleanup hook that rm -rf's the cache dir
-// on Job shutdown. pre-BOOP-214 the cache lives on the throwaway
-// clone so this is redundant; BOOP-214 onward the cache survives
+// on Job shutdown. pre-BOOP-14 the cache lives on the throwaway
+// clone so this is redundant; BOOP-14 onward the cache survives
 // across Jobs and the cleanup becomes a no-op (the next Job sees
 // the same files and reuses them).
 export const SETUP_STEP_DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
@@ -648,7 +648,7 @@ async function runStepWithRetry(
 }
 
 // setupStepRetryBackoffMs is the public backoff formula for the
-// `.boop/setup.yaml` retry contract (BOOP-202): BASE (500ms)
+// `.boop/setup.yaml` retry contract (BOOP-8): BASE (500ms)
 // doubled per attempt (`attempt` is 1-based), clamped to MAX
 // (8s), so attempts 1..n sleep 500ms, 1s, 2s, 4s, 8s, 8s, ….
 // Jitter is intentionally absent — the cap already bounds the
@@ -754,14 +754,14 @@ export function availableTestsMessage(manifest: SetupManifest): string {
 }
 
 /**
- * BOOP-361: how many affected tests the block lists. Ten is
+ * BOOP-110: how many affected tests the block lists. Ten is
  * enough to steer a test run; nobody runs fifty, and the tail is
  * increasingly marginal.
  */
 export const AFFECTED_TESTS_CAP = 10;
 
 /**
- * BOOP-361: graph-derived affected tests, appended to the
+ * BOOP-110: graph-derived affected tests, appended to the
  * manifest's `<available-tests>` block as a second, distinctly
  * labelled section.
  *
@@ -804,7 +804,7 @@ export function affectedTestsMessage(affected: string[]): string {
 // edited by a prompt-injected PR (the runner reads it once at
 // boot; subsequent reads via the LLM tool surface are blocked).
 export function isSetupManifestPath(resolved: string, repoDir: string): boolean {
-  // BOOP-360: the CodeGraph index directory is on the same
+  // BOOP-109: the CodeGraph index directory is on the same
   // denylist. `.codegraph/codegraph.db` is a SQLite file the
   // model has no business reading, and `explore`/`callers`
   // already return the useful view of it. Keeping it out of

@@ -1,5 +1,5 @@
 ---
-# BOOP-220: NetworkPolicy in the `rustfs` namespace.
+# BOOP-17: NetworkPolicy in the `rustfs` namespace.
 # Permits ingress from the `dev-tools` namespace on port
 # 9000 (the receiver's presign endpoint target). Every
 # other ingress, and every egress to anything outside the
@@ -83,7 +83,7 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
-    # The `artifacts.booppr.com` public read host (BOOP-220).
+    # The `artifacts.booppr.com` public read host (BOOP-17).
     # The cloudflare-tunnel-ingress-controller proxies that host
     # to the `rustfs-public` headless Service shim in dev-tools,
     # but a headless Service backed by a manual EndpointSlice

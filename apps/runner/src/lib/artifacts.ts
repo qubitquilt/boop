@@ -1,10 +1,10 @@
 /**
- * BOOP-222: runner artifact capture + upload.
+ * BOOP-19: runner artifact capture + upload.
  *
  * The runner captures prompt + response + token usage of
  * every LLM call, the diff text on first read, and the
  * tool-invocation events. Each artifact lands in RustFS
- * via the BOOP-221 receiver endpoints; the index POST
+ * via the BOOP-18 receiver endpoints; the index POST
  * happens at end-of-run.
  *
  * Three operations per artifact:
@@ -12,7 +12,7 @@
  *   2. PUT bytes to the URL
  *   3. POST /api/runs/<jobName>/artifacts/index → metadata
  *
- * Auth: the BOOP_DASHBOARD_TOKEN is the BOOP-213 per-Job
+ * Auth: the BOOP_DASHBOARD_TOKEN is the BOOP-13 per-Job
  * HMAC token the receiver minted for this Job. It is the
  * single shared secret between the runner and the
  * receiver across every endpoint (telemetry, status,
@@ -33,7 +33,7 @@ const ARTIFACT_RETRIES = 1;
 const CIRCUIT_BREAKER_THRESHOLD = 3;
 
 // ---------------------------------------------------------------------------
-// Runner wiring (BOOP-222b-222e hook side).
+// Runner wiring (BOOP-19 hook side).
 //
 // The call paths (openrouter/sdk.ts callOpenRouter, tools.ts
 // run_command + git_diff, index.ts end-of-run) do not thread an
@@ -177,14 +177,14 @@ export type ArtifactKind =
   | "diff"
   | "tool_invocation"
   | "telemetry"
-  // BOOP-375: the end-of-run structured summary. The
+  // BOOP-124: the end-of-run structured summary. The
   // receiver parses its inline payload off the /index
   // POST and upserts pr_summaries, so the next review of
   // the same PR reads it back as prior context — the
   // production replacement for the local prMetaDir
   // narrative loop.
   | "summary"
-  // BOOP-387: the persisted run.jsonl log the runner
+  // BOOP-136: the persisted run.jsonl log the runner
   // uploads at end-of-run (tail-truncated), read back by
   // the admin log viewer.
   | "logs";
@@ -196,7 +196,7 @@ export interface ArtifactEnvelope {
   /** Per-artifact retention override; omitted = bucket default. */
   retentionDays?: number;
   /**
-   * BOOP-375: an optional parsed payload the receiver
+   * BOOP-124: an optional parsed payload the receiver
    * should persist alongside the artifact row. Only the
    * summary kind uses it today — the receiver cannot read
    * bytes out of object storage, so the structured
@@ -237,7 +237,7 @@ export async function uploadArtifact(
   state: ArtifactState,
 ): Promise<boolean> {
   if (state.circuitBreakerOpen()) {
-    // The message the BOOP-222f exit criterion greps for.
+    // The message the BOOP-19 exit criterion greps for.
     deps.log("artifacts", "RustFS circuit-breaker open, skipping artifacts for this run", {
       kind: envelope.kind,
     });
@@ -262,7 +262,7 @@ export async function uploadArtifact(
       key: presign.key,
       size_bytes: envelope.bytes.byteLength,
       sha256: await sha256Hex(envelope.bytes),
-      // BOOP-375: the summary's parsed payload rides inline so
+      // BOOP-124: the summary's parsed payload rides inline so
       // the receiver can upsert pr_summaries without reading
       // bytes out of object storage. Absent for every other
       // kind — the JSON key is omitted, not null.
@@ -317,7 +317,7 @@ export class ArtifactState {
 /**
  * Record a complete prompt + response + token usage
  * payload as JSON artifacts (one `prompt` upload + one
- * `response` upload, same envelope bytes). BOOP-222b
+ * `response` upload, same envelope bytes). BOOP-19
  * calls this from the SDK wrapper after every LLM call
  * returns; `model` + `temperature` ride the payload so
  * the bundle is replayable.
@@ -537,7 +537,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 /**
  * ArtifactIndexEntry is one row of the end-of-run index:
  * the artifact list with byte counts and sha256s
- * (BOOP-222e). Each individual uploadArtifact already
+ * (BOOP-19). Each individual uploadArtifact already
  * POSTs /index to the receiver; this entry is the
  * runner-side ledger the end-of-run batch rides.
  */
@@ -551,13 +551,13 @@ export interface ArtifactIndexEntry {
 
 /**
  * ArtifactsRuntime is the object the runner's call sites
- * reach artifacts through (BOOP-222b–e). One instance per
+ * reach artifacts through (BOOP-19–e). One instance per
  * Job (built in index.ts at boot, attached to the shared
  * Deps bag, threaded into CallDeps via the existing
  * `...deps` spread). The methods enqueue the upload and
  * never throw: a RustFS outage degrades into stderr lines
  * + the circuit-breaker, never a broken review
- * (BOOP-222f).
+ * (BOOP-19).
  */
 export interface ArtifactsRuntime {
   /**
@@ -596,7 +596,7 @@ export interface ArtifactsRuntime {
    */
   recordDiff(diff: string, opts?: { truncated?: boolean }): void;
   /**
-   * BOOP-375: capture the end-of-run structured summary. The
+   * BOOP-124: capture the end-of-run structured summary. The
    * artifact lands as `summary.json` under kind `summary`, and
    * the /index POST carries the parsed payload inline so the
    * receiver upserts pr_summaries. Best-effort like every
@@ -615,7 +615,7 @@ export interface ArtifactsRuntime {
   flush(): Promise<void>;
   /**
    * Upload the accumulated run log as the run's LAST
-   * artifact (BOOP-387). Tail-truncated at 10 MB by
+   * artifact (BOOP-136). Tail-truncated at 10 MB by
    * buildRunLogEnvelope; rides the same circuit breaker as
    * every upload. A no-op when the run has no log lines.
    */
@@ -680,7 +680,7 @@ export function createArtifactsRuntime(
     );
   };
 
-  // recordArtifactWithPayload is the BOOP-375 spelling the
+  // recordArtifactWithPayload is the BOOP-124 spelling the
   // summary upload uses; a thin alias so the call sites read
   // their intent.
   const recordArtifactWithPayload = (
@@ -694,7 +694,7 @@ export function createArtifactsRuntime(
   // stage unique: `<jobName>/<kind>/<filename>` is the
   // receiver's object key, so `$stage-$ts-prompt.json`
   // never overwrites a prior iteration's bundle
-  // (2026 review, BOOP-222b finding 1). Monotonic per
+  // (2026 review, BOOP-19 finding 1). Monotonic per
   // runtime via a process counter — Date.now() alone can
   // collide across two calls in the same millisecond.
   let artifactSeq = 0;
@@ -782,7 +782,7 @@ export function createArtifactsRuntime(
 }
 
 /**
- * postRunnerArtifactsIfAny is the BOOP-222e entry point
+ * postRunnerArtifactsIfAny is the BOOP-19 entry point
  * the runner's end-of-run path calls
  * (index.ts postRunnerTelemetryIfAny). It awaits every
  * pending artifact upload, then posts the batched index —
@@ -795,7 +795,7 @@ export function postRunnerArtifactsIfAny(
   return runtime.flush();
 }
 
-// --- BOOP-387: the persisted run log ------------------------------------
+// --- BOOP-136: the persisted run log ------------------------------------
 
 /**
  * Hard cap on the run.jsonl artifact. runLog is unbounded

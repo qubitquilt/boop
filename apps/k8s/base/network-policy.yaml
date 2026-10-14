@@ -94,7 +94,7 @@ spec:
         - protocol: TCP
           port: 6443
     - # GitHub surfaces. The receiver mints installation tokens,
-# pulls PR metadata, and (BOOP-250) exchanges OAuth codes +
+# pulls PR metadata, and (BOOP-24) exchanges OAuth codes +
 # fetches user profiles for the tenant login leg — that
 # touches BOTH api.github.com and github.com, so the
 # allowlist is .api + .web (v4) from:
@@ -222,7 +222,7 @@ spec:
       ports:
         - protocol: TCP
           port: 443
-    - # BOOP-220: the RustFS artifact store (namespace rustfs).
+    - # BOOP-17: the RustFS artifact store (namespace rustfs).
       # The receiver calls the S3 API on 9000 for presign
       # signing and per-artifact retention. The RustFS
       # ingress policy (apps/k8s/base/rustfs/network-policy.yaml)
@@ -389,7 +389,7 @@ spec:
       port: 443
     - protocol: TCP
       port: 80
-  # BOOP-220 egress half (2026-10-07): artifact upload PUTs go to
+  # BOOP-17 egress half (2026-10-07): artifact upload PUTs go to
   # RustFS's S3 API on 9000 (namespace rustfs). The receiver's
   # allow policy already covers its half; the runner's PRESIGN
   # flow issues PUTs directly from the Job pod, and without this

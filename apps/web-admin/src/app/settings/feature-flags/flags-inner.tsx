@@ -9,7 +9,7 @@ import { useApiData } from "../../../lib/use-api-data";
 type FlagsResponse = components["schemas"]["AdminFlagsResponse"];
 type FeatureFlag = components["schemas"]["FeatureFlag"];
 
-// BOOP-287e: the feature-flags page. The toggle PUTs the
+// BOOP-44: the feature-flags page. The toggle PUTs the
 // row; the tenant's NEXT Job resolves the new state (the
 // exit criterion: toggle → env stamp → runner behavior).
 

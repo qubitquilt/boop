@@ -31,10 +31,10 @@ landing [Get Boop]
 Two decisions drive this shape:
 
 - **GitHub is the only identity.** A tenant member is a GitHub user;
-  tenant membership is managed in-app (BOOP-284b). No email/password,
+  tenant membership is managed in-app (BOOP-41). No email/password,
   no magic links, no email verification step.
 - **Payment is not a gate at launch.** Plan selection records the
-  tier; Stripe lands later (BOOP-260 stub). The funnel must not have a
+  tier; Stripe lands later (BOOP-26 stub). The funnel must not have a
   dead "coming soon" screen — the plan step collects intent and moves
   on. When Stripe ships, a billing-setup step inserts between steps 3
   and 4 without changing the rest.
@@ -60,7 +60,7 @@ Two decisions drive this shape:
   that enters step 2.
 - **State — no tenants after OAuth:** the switcher shows the
   empty state ("No organizations yet. Create one.") and routes into
-  step 2. This is the BOOP-280e "no tenants" case.
+  step 2. This is the BOOP-37 "no tenants" case.
 
 ## Step 2 — `/signup/org`
 
@@ -104,7 +104,7 @@ is read before money is involved.
 
 ## Step 4 — GitHub App installation (off-site)
 
-The receiver provisions the per-tenant GitHub App (BOOP-241) and
+The receiver provisions the per-tenant GitHub App (BOOP-23) and
 redirects to GitHub's install flow:
 
 `https://github.com/apps/<tenant-app-slug>/installations/new`
@@ -155,7 +155,7 @@ redirects to GitHub's install flow:
 - A vertical `<Timeline>` of the provisioning steps, polled every 3s
   from the tenant status endpoint. Steps mirror the real work:
   app install recorded → `IngressRoute` created → per-repo PVCs
-  provisioned (BOOP-214) → smoke check.
+  provisioned (BOOP-14) → smoke check.
 - No skip button. Progress is real; fake progress bars are banned
   (styleguide principle 5).
 - **Failure:** the failed row turns `blocking` red, text says what

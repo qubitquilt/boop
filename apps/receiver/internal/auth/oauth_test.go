@@ -1,6 +1,6 @@
 package auth
 
-// BOOP-250a: the GitHub OAuth flow tests. The GitHub side
+// BOOP-24: the GitHub OAuth flow tests. The GitHub side
 // is a fake githubOAuthAPI so the tests pin the receiver's
 // half of the contract: state CSRF check, code exchange
 // parameters, membership gate, cookie issue, and the
@@ -92,7 +92,7 @@ type fixture struct {
 // request in these tests goes through this mux, not direct
 // method calls.
 //
-// BOOP-336: the callback is the static /auth/callback.
+// BOOP-86: the callback is the static /auth/callback.
 func (f *fixture) mux() *http.ServeMux {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /auth/tenant/{slug}/login", f.h.Login)
@@ -168,7 +168,7 @@ func cookieByName(resp *httptest.ResponseRecorder, name string) *http.Cookie {
 
 // runLogin drives GET /auth/tenant/<slug>/login and returns
 // the recorder plus the state cookie it set. The tenant
-// cookie BOOP-336 seeds rides alongside it — use loginCookies
+// cookie BOOP-86 seeds rides alongside it — use loginCookies
 // to replay both.
 func runLogin(t *testing.T, f *fixture, slug string) (*httptest.ResponseRecorder, *http.Cookie) {
 	t.Helper()
@@ -178,7 +178,7 @@ func runLogin(t *testing.T, f *fixture, slug string) (*httptest.ResponseRecorder
 }
 
 // loginCookies is the cookie set a browser carries from
-// login to callback: the CSRF state plus the BOOP-336 tenant
+// login to callback: the CSRF state plus the BOOP-86 tenant
 // slug. Tests that replay them need both or the callback
 // rejects the round trip by design.
 func loginCookies(t *testing.T, resp *httptest.ResponseRecorder) (state, tenant *http.Cookie) {
@@ -206,7 +206,7 @@ func callbackRequest(t *testing.T, query string, cookies ...*http.Cookie) *http.
 	return req
 }
 
-// BOOP-250a: login redirects to GitHub's authorize endpoint
+// BOOP-24: login redirects to GitHub's authorize endpoint
 // with the per-tenant client_id, the computed redirect_uri,
 // and a CSRF nonce in a short-lived Lax cookie.
 func TestLogin_RedirectsToGitHub(t *testing.T) {
@@ -247,7 +247,7 @@ func TestLogin_RedirectsToGitHub(t *testing.T) {
 	if q.Get("client_id") != "Iv1.test123456" {
 		t.Errorf("client_id = %q", q.Get("client_id"))
 	}
-	// BOOP-336: the redirect_uri is the one static
+	// BOOP-86: the redirect_uri is the one static
 	// /auth/callback — no slug segment, so one registered
 	// callback URL serves every tenant.
 	if q.Get("redirect_uri") != "https://boop.example.com/auth/callback" {
@@ -288,7 +288,7 @@ func TestLogin_RedirectsToGitHub(t *testing.T) {
 	}
 }
 
-// BOOP-250a: without PUBLIC_API_URL the redirect_uri falls
+// BOOP-24: without PUBLIC_API_URL the redirect_uri falls
 // back to the request's own host, honouring X-Forwarded-Proto.
 func TestLogin_RedirectURIFromRequest(t *testing.T) {
 	f := newFixture(t)
@@ -311,7 +311,7 @@ func TestLogin_RedirectURIFromRequest(t *testing.T) {
 	}
 }
 
-// BOOP-250a: unknown tenant and data-layer-disabled boots
+// BOOP-24: unknown tenant and data-layer-disabled boots
 // fail with the right status codes.
 func TestLogin_FailureModes(t *testing.T) {
 	t.Run("unknown tenant", func(t *testing.T) {
@@ -334,7 +334,7 @@ func TestLogin_FailureModes(t *testing.T) {
 		f := newFixture(t)
 		// Store upserts follow the "empty credentials mean
 		// no change" contract (see store.UpsertTenant) —
-		// matching the BOOP-241 webhook contract where a
+		// matching the BOOP-23 webhook contract where a
 		// re-delivered install event must not blank a
 		// tenant's OAuth surface. A credential-less row
 		// therefore has to be seeded without a prior
@@ -366,7 +366,7 @@ func TestLogin_FailureModes(t *testing.T) {
 	})
 }
 
-// BOOP-250a: the callback happy path — state matches, code
+// BOOP-24: the callback happy path — state matches, code
 // exchanges, user fetch resolves, membership exists, and
 // the session cookie carries the exact claim shape with a
 // redirect to /t/<slug>/home.
@@ -447,7 +447,7 @@ func TestCallback_HappyPath(t *testing.T) {
 	}
 }
 
-// BOOP-250a: a GitHub user without a membership row gets
+// BOOP-24: a GitHub user without a membership row gets
 // the 403 "not a member" page and — critically — no session
 // cookie.
 func TestCallback_NotMember(t *testing.T) {
@@ -472,8 +472,8 @@ func TestCallback_NotMember(t *testing.T) {
 	}
 }
 
-// BOOP-250a: CSRF — a missing, mismatched, or replayed
-// state fails closed. BOOP-336 adds the tenant cookie to the
+// BOOP-24: CSRF — a missing, mismatched, or replayed
+// state fails closed. BOOP-86 adds the tenant cookie to the
 // set of things that must be present.
 func TestCallback_StateChecks(t *testing.T) {
 	t.Run("mismatch", func(t *testing.T) {
@@ -511,7 +511,7 @@ func TestCallback_StateChecks(t *testing.T) {
 			t.Errorf("login sanity: status = %d", w.Code)
 		}
 	})
-	// BOOP-336: a callback with no tenant cookie is a 400, not
+	// BOOP-86: a callback with no tenant cookie is a 400, not
 	// a fall-through to some default tenant. The slug selects
 	// which App credentials the code is exchanged against, so
 	// guessing one would be an authentication bypass, not a
@@ -559,7 +559,7 @@ func TestCallback_StateChecks(t *testing.T) {
 	})
 }
 
-// BOOP-250a: GitHub-side failures surface as 502, unknown
+// BOOP-24: GitHub-side failures surface as 502, unknown
 // tenants as 404, missing credentials as 503.
 func TestCallback_FailureModes(t *testing.T) {
 	type env struct {

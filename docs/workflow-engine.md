@@ -10,7 +10,7 @@ The runner today is one process. It runs six macro stages in order
 (`STAGES` in `apps/runner/src/lib/workflow.ts`):
 
 1. `handshake` — mint a GitHub App installation token.
-2. `fetch` — clone the PR (and load + run the BOOP-202 setup
+2. `fetch` — clone the PR (and load + run the BOOP-8 setup
    manifest).
 3. `sniff` — run the multi-lens LLM review.
 4. `summary` — post the summary comment.
@@ -69,7 +69,7 @@ the same; see QUB-93).
 | `meta-review` | The challenge → refine loop (below): the validator issues per-finding verdicts (`confirmed / rejected / revised`), rejected findings never reach the narrator, and affected experts get one bounded refine re-pass per iteration. Capped by `BOOP_META_REVIEW_PASSES` (default 2, floor 1); fail-forward. |
 | `narrate`     | Once the challenge loop settles, the narrator produces a single cohesive summary + the inline-comment set from the surviving findings. On a narrator-side SDK/parse failure, a partial-failure review is synthesized from the experts' findings (findings ship, confidence `low`). |
 | `ste-lint-mechanical` | Mechanical pass: runs `lib/ste-lint.ts` against the narrator's draft and records the drift count. No LLM call. Always runs when a review was produced; silently skipped on parse-failed reviews (the macro summary stage still rejects with the canonical reason). |
-| `ste-lint-polisher`  | Adaptive loop that drives a dedicated STE polisher agent (`skills/boop/agents/ste-polisher.md`) until the drift count drops to or below `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two consecutive iterations without improvement), two consecutive iterations fail (SDK abort / timeout / parse error — the consecutive-failure stop), the polisher signals no improvement, or the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted. Drafts starting at ≤ 2 drift get a 2-iteration budget (BOOP-316 small-drift polish budget). The polisher's prompt is narrow — the draft + a surface-scoped violation list. The loop is best-effort: every stop path returns the best version seen (the input draft when nothing improved), never a failure. Skipped entirely when `BOOP_STE_LINT_ENABLED=0`. |
+| `ste-lint-polisher`  | Adaptive loop that drives a dedicated STE polisher agent (`skills/boop/agents/ste-polisher.md`) until the drift count drops to or below `BOOP_STE_MAX_DRIFT` (default 0), the loop plateaus (two consecutive iterations without improvement), two consecutive iterations fail (SDK abort / timeout / parse error — the consecutive-failure stop), the polisher signals no improvement, or the iteration budget (`BOOP_STE_MAX_ITERATIONS`, default 5) is exhausted. Drafts starting at ≤ 2 drift get a 2-iteration budget (BOOP-66 small-drift polish budget). The polisher's prompt is narrow — the draft + a surface-scoped violation list. The loop is best-effort: every stop path returns the best version seen (the input draft when nothing improved), never a failure. Skipped entirely when `BOOP_STE_LINT_ENABLED=0`. |
 
 The bounded challenge/refine loop is the cost-control knob.
 Worst-case expert cost is `2 * (initial + refine re-pass for some
@@ -88,12 +88,12 @@ Three engine-level notes the stage table doesn't carry:
   experts, their findings, telemetry, and failures. A 402-cascade
   retry picks up where the previous attempt died instead of paying
   for every expert again.
-- **BOOP-315 stream sinks.** Every SDK-carrying sub-stage streams
+- **BOOP-65 stream sinks.** Every SDK-carrying sub-stage streams
   its raw events to `<streamsDir>/<runId>/<stage>/<stage>.jsonl`
   (+ `.summary.md` + `meta.json`). A throw mid-call leaves the
   partial stream on disk — the operator can read what the expert
   was doing when it died.
-- **Setup manifest inside fetch.** The BOOP-202 `.boop/setup.yaml`
+- **Setup manifest inside fetch.** The BOOP-8 `.boop/setup.yaml`
   load + run happens at the end of the `fetch` macro stage, before
   `sniff` starts; the manifest's test list feeds the narrator's
   `<available-tests>` block.

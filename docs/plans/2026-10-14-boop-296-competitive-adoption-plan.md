@@ -1,13 +1,13 @@
-# Execution plan — competitive adoption (BOOP-436)
+# Execution plan — competitive adoption (BOOP-296)
 
 > How to work the competitive-adoption backlog on the BOO board:
-> the selection of what to build (epic BOOP-436) is in
+> the selection of what to build (epic BOOP-296) is in
 > [../competitive-landscape.md](../competitive-landscape.md); this
 > page is the *order and grouping* of the work.
 
 Status: **draft plan.** Authored 2026-10-14 (UTC). It covers the
-initial nineteen tickets (BOOP-437..455) and the fifteen added in the
-second deep-dive pass (BOOP-456..470).
+initial nineteen tickets (BOOP-297..315) and the fifteen added in the
+second deep-dive pass (BOOP-316..330).
 
 ## Constraints that shape the order
 
@@ -28,20 +28,20 @@ second deep-dive pass (BOOP-456..470).
 
 ## Wave 0 — decisions
 
-Recorded 2026-10-14 on epic BOO-296 (decision-log comment). No code yet.
+Recorded 2026-10-14 on epic BOOP-296 (decision-log comment). No code yet.
 
-- **Auto-fix interaction** — BOOP-444 opt-in, write-gated; `auto_fix`
-  stays off by default. BOOP-461 yes (fix instruction blocks).
-  BOOP-470 no HITL gate; parked.
-- **Memory governance** — BOOP-464/465/466 yes, build the PR-history
+- **Auto-fix interaction** — BOOP-304 opt-in, write-gated; `auto_fix`
+  stays off by default. BOOP-321 yes (fix instruction blocks).
+  BOOP-330 no HITL gate; parked.
+- **Memory governance** — BOOP-324/BOOP-325/BOOP-326 yes, build the PR-history
   substrate; mined rules require human approval; learned data is
   per-tenant isolated and owner-controlled.
-- **New surfaces and scope** — BOOP-451 GitHub-first, clean seams
-  (refactor only, no new provider this horizon). BOOP-452 neutral
-  status check, never approves or blocks. BOOP-453 SARIF only.
-  BOOP-467 confirmed. BOOP-454, BOOP-455, and BOOP-468 parked or
+- **New surfaces and scope** — BOOP-311 GitHub-first, clean seams
+  (refactor only, no new provider this horizon). BOOP-312 neutral
+  status check, never approves or blocks. BOOP-313 SARIF only.
+  BOOP-327 confirmed. BOOP-314, BOOP-315, and BOOP-328 parked or
   deferred this wave.
-- **Depth + pricing** — BOOP-469 yes: auto-selected depth tied to the
+- **Depth + pricing** — BOOP-329 yes: auto-selected depth tied to the
   ladder. Pricing: proceed with the flat, no-seat, BYOK-unlimited plus
   bundled-allowance ladder (separate pricing epic; numbers
   re-validated against `/api/stats` before publishing).
@@ -56,11 +56,11 @@ before anything builds on them.
 
 | Order | Ticket | Why now |
 |---|---|---|
-| 1 | BOOP-438 snippet-anchored inline comments | The snippet is the substrate for the finding key (441) and the evidence pack (456) |
-| 2 | BOOP-456 evidence-pack ground truth | Gives the validator real code, callers, and imports |
-| 3 | BOOP-441 fail-closed checkpoint + location-independent finding key | Formalizes finding identity and re-review scope |
-| 4 | BOOP-457 adversary stage | Consumes the evidence pack; complements the validator |
-| 5 | BOOP-450 conservative review-filter framing | Sharpens the same validator path |
+| 1 | BOOP-298 snippet-anchored inline comments | The snippet is the substrate for the finding key (441) and the evidence pack (456) |
+| 2 | BOOP-316 evidence-pack ground truth | Gives the validator real code, callers, and imports |
+| 3 | BOOP-301 fail-closed checkpoint + location-independent finding key | Formalizes finding identity and re-review scope |
+| 4 | BOOP-317 adversary stage | Consumes the evidence pack; complements the validator |
+| 5 | BOOP-310 conservative review-filter framing | Sharpens the same validator path |
 
 **Surfaces:** `apps/runner/src/lib/openrouter/parser.ts`,
 `summary_reconcile.ts`, `github/markers.ts`, `prior_findings.ts`,
@@ -73,9 +73,9 @@ shape moves.
 
 | Order | Ticket | Why now |
 |---|---|---|
-| 1 | BOOP-442 `range-diff` synthetic squash commits | Robust delta across rebases and squashes |
-| 2 | BOOP-443 coalesce commits that arrive mid-run | Closes the unreviewed-push gap |
-| 3 | BOOP-458 addressed-detection learning loop | Needs the ledger (441) and re-review (442/443) to score outcomes |
+| 1 | BOOP-302 `range-diff` synthetic squash commits | Robust delta across rebases and squashes |
+| 2 | BOOP-303 coalesce commits that arrive mid-run | Closes the unreviewed-push gap |
+| 3 | BOOP-318 addressed-detection learning loop | Needs the ledger (441) and re-review (442/443) to score outcomes |
 
 **Surfaces:** `apps/runner/src/lib/git.ts`, the runner submit path,
 `apps/receiver` webhook/jobbuilder, the findings lifecycle.
@@ -88,12 +88,12 @@ Independent of Waves 1–2; the safe second workstream.
 
 | Order | Ticket | Why now |
 |---|---|---|
-| 1 | BOOP-437 deterministic file selection + preview + coverage footer | Biggest signal-to-noise and cost win |
-| 2 | BOOP-448 reading-coverage pre-flight nudge | Builds on selection; catches unread hunks |
-| 3 | BOOP-446 repo-context injection (`AGENTS.md`) + skills loader | Per-repo tuning without a ConfigMap change |
-| 4 | BOOP-447 CI-artifact injection as untrusted data | Closes the "no CI results" gap; feeds auto-fix |
-| 5 | BOOP-463 codegraph co-change context | Cheap cross-file signal |
-| 6 | BOOP-467 verified context handoff | Validate walkthrough pointers (decision-gated) |
+| 1 | BOOP-297 deterministic file selection + preview + coverage footer | Biggest signal-to-noise and cost win |
+| 2 | BOOP-308 reading-coverage pre-flight nudge | Builds on selection; catches unread hunks |
+| 3 | BOOP-306 repo-context injection (`AGENTS.md`) + skills loader | Per-repo tuning without a ConfigMap change |
+| 4 | BOOP-307 CI-artifact injection as untrusted data | Closes the "no CI results" gap; feeds auto-fix |
+| 5 | BOOP-323 codegraph co-change context | Cheap cross-file signal |
+| 6 | BOOP-327 verified context handoff | Validate walkthrough pointers (decision-gated) |
 
 **Surfaces:** selection pre-stage, prompt assembly, `walkthrough.ts`,
 receiver artifact config.
@@ -104,10 +104,10 @@ to confirm cost drops.
 
 | Order | Ticket | Why now |
 |---|---|---|
-| 1 | BOOP-439 repo-level learnings document | The durable-knowledge layer; a new store table + stage |
-| 2 | BOOP-464 Rule Miner | Turns applied-fix history into rules (needs 458) |
-| 3 | BOOP-465 relevance provenance | "Team accepted/rejected before" (needs a PR-history index) |
-| 4 | BOOP-466 risk-area registry | Records patch-of-merged-bug locations |
+| 1 | BOOP-299 repo-level learnings document | The durable-knowledge layer; a new store table + stage |
+| 2 | BOOP-324 Rule Miner | Turns applied-fix history into rules (needs 458) |
+| 3 | BOOP-325 relevance provenance | "Team accepted/rejected before" (needs a PR-history index) |
+| 4 | BOOP-326 risk-area registry | Records patch-of-merged-bug locations |
 
 **Surfaces:** receiver store (new tables), a new runner stage, tenant
 UI. **Validation:** receiver store tests; migration is additive; a
@@ -119,9 +119,9 @@ can start once Wave 1 lands.
 
 | Order | Ticket | Why now |
 |---|---|---|
-| 1 | BOOP-440 large-PR chunking + conservative merge | Handle PRs that currently overflow |
-| 2 | BOOP-449 diff-size model routing | Rides on chunking; cheap routing |
-| 3 | BOOP-469 review-depth tiers | Maps depth onto the pricing ladder (decision-gated) |
+| 1 | BOOP-300 large-PR chunking + conservative merge | Handle PRs that currently overflow |
+| 2 | BOOP-309 diff-size model routing | Rides on chunking; cheap routing |
+| 3 | BOOP-329 review-depth tiers | Maps depth onto the pricing ladder (decision-gated) |
 
 **Surfaces:** dispatch, `classify.ts`, `agents_config.ts`, pricing.
 **Validation:** runner tests; a large-PR review end to end; confirm
@@ -131,11 +131,11 @@ per-run cost via `/api/stats`.
 
 | Order | Ticket | Why now |
 |---|---|---|
-| 1 | BOOP-445 per-language rule layer + `boop rules check` | Deterministic language checklists |
-| 2 | BOOP-460 verification scripts (receipts) | Confirm findings against the repo |
-| 3 | BOOP-459 obligations pass | Mechanical cross-location bug finder |
-| 4 | BOOP-461 fix instruction blocks | Feeds the flagged auto-fixer |
-| 5 | BOOP-462 collision-safe untrusted delimiter | Prompt-injection hardening |
+| 1 | BOOP-305 per-language rule layer + `boop rules check` | Deterministic language checklists |
+| 2 | BOOP-320 verification scripts (receipts) | Confirm findings against the repo |
+| 3 | BOOP-319 obligations pass | Mechanical cross-location bug finder |
+| 4 | BOOP-321 fix instruction blocks | Feeds the flagged auto-fixer |
+| 5 | BOOP-322 collision-safe untrusted delimiter | Prompt-injection hardening |
 
 **Surfaces:** skill files, `validate.ts`, `tools.ts`, autofix stages,
 `prompt_parts.ts`.
@@ -144,9 +144,9 @@ verification scripts.
 
 ## Wave 7 — new surfaces (decision-gated)
 
-BOOP-451 (provider registry), BOOP-452 (status check), BOOP-453
-(SARIF), BOOP-454 (query/scan), BOOP-455 (ticket compliance),
-BOOP-468 (cross-repo), BOOP-470 (HITL gate). Each starts only after
+BOOP-311 (provider registry), BOOP-312 (status check), BOOP-313
+(SARIF), BOOP-314 (query/scan), BOOP-315 (ticket compliance),
+BOOP-328 (cross-repo), BOOP-330 (HITL gate). Each starts only after
 its Wave 0 decision, and each gets its own PR and its own design note.
 
 ## Parallelism at a glance
@@ -184,7 +184,7 @@ touches the assembled system, say so rather than implying coverage.
 
 ## Rollout and risk
 
-- Land each wave behind a feature flag where one exists (BOOP-287 D1),
+- Land each wave behind a feature flag where one exists (BOOP-44 D1),
   so a bad batch can be turned off without a revert.
 - Runner changes affect live reviews; validate on a scratch PR before
   the wave merges.

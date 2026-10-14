@@ -3,7 +3,7 @@
 // Writes the artifact bundle to disk under the operator-specified
 // output directory (or a default path under cwd). The bundle
 // contains:
-//   artifact.manifest.json         — THE manifest (BOOP-324):
+//   artifact.manifest.json         — THE manifest (BOOP-74):
 //                                    file index + streams block +
 //                                    run metadata + pr + totals,
 //                                    schema boop-artifact/v2
@@ -19,7 +19,7 @@
 //   prior-findings.json           — only on re-review
 //   coverage.json                 — coverage gaps + walkthrough
 //                                   sha256 + 400-char excerpt
-//                                   (BOOP-324: the full text lives
+//                                   (BOOP-74: the full text lives
 //                                   in raw-llm-output.txt + streams)
 //   telemetry.json                — orchestrator + per-lens cost rows
 //   status-thread.md              — the rendered status thread body
@@ -29,7 +29,7 @@
 //   reasoning.md                  — model reasoning content (BOOP_DEBUG=1 only)
 //   diff/files-changed.json       — list of changed paths (complete)
 //   diff/snippets/<path>          — post-diff file content (review-relevant
-//                                   files only — BOOP-324 scopes fixtures,
+//                                   files only — BOOP-74 scopes fixtures,
 //                                   testdata, node_modules, lockfiles,
 //                                   generated files, docs/tickets, and caps
 //                                   the total at SNIPPET_CAP)
@@ -39,7 +39,7 @@
 //                                   <stage>.summary.md digest,
 //                                   meta.json) written by the
 //                                   runner when BOOP_STREAMS_DIR
-//                                   is set (BOOP-315)
+//                                   is set (BOOP-65)
 //
 // What is NOT captured: the codebase itself. Only changed
 // surface (per-file post-diff content for small, review-relevant
@@ -118,7 +118,7 @@ export type ArtifactMeta = {
    dispatchSnapshotPath?: string;
   // BOOP-PR-META provenance: the head SHA the grounding
   // narrative the run was grounded against was authored/amended at.
-  // Recorded in artifact.manifest.json (BOOP-324) so an artifact is
+  // Recorded in artifact.manifest.json (BOOP-74) so an artifact is
   // auditable against the narrative base it used.
   narrativeSha?: string | null;
   // Local-review mode (`bun run review`): the "GitHub" side
@@ -156,7 +156,7 @@ export type DiffFileEntry = {
 
 const SNIPPET_BYTE_CAP = 64 * 1024;
 
-// BOOP-324: the diff/snippets budget. The canon#5 artifact
+// BOOP-74: the diff/snippets budget. The canon#5 artifact
 // shipped 129 files, 39 of them review-irrelevant materialized
 // copies (15 evaluation fixtures + 24 ticket docs). Snippets are
 // scoped to review-relevant files and capped; the changed-path
@@ -216,11 +216,11 @@ export async function writeArtifact(
   recorder: ArtifactRecorder,
   walkthrough: string,
   walkthroughCoverageGaps: string[],
-  // BOOP-348: reject_stage and validator_reason travel with each finding.
+  // BOOP-97: reject_stage and validator_reason travel with each finding.
   // Both were dropped by the projection this signature used to declare, so
   // findings.json could not tell a validator-confirmed finding from one the
   // validator was unavailable to check — which is exactly the distinction
-  // BOOP-346's pass-1 evidence needs to read offline.
+  // BOOP-95's pass-1 evidence needs to read offline.
   findingsPosted: Array<{
     id: string;
     expert: string;
@@ -300,7 +300,7 @@ export async function writeArtifact(
   await fs.mkdir(outDir, { recursive: true });
   await fs.mkdir(path.join(outDir, "diff", "snippets"), { recursive: true });
 
-  // BOOP-324: one manifest. manifest.json is a pointer for one
+  // BOOP-74: one manifest. manifest.json is a pointer for one
   // release; artifact.manifest.json (written last, so its file
   // index is complete) carries run/pr/totals + the file list
   // under schema boop-artifact/v2. resume.ts's readers switch to
@@ -458,9 +458,9 @@ export async function writeArtifact(
   // already surfaces these in the body; the artifact gives
   // the same data without re-running.
   //
-  // BOOP-313: two-file split. `expert-failures.json` stays
+  // BOOP-63: two-file split. `expert-failures.json` stays
   // the lightweight dashboard-facing summary (additive
-  // fields only — backward compatible with the pre-BOOP-313
+  // fields only — backward compatible with the pre-BOOP-63
   // shape). `expert-failures-detail.json` carries the full
   // structured payload from serializeExpertFailure:
   // statusCode, contentType, body (≤2 KB), raw (≤4 KB),
@@ -517,11 +517,11 @@ export async function writeArtifact(
     }
   }
 
-  // Coverage gaps. BOOP-324: the full walkthrough text is NOT
+  // Coverage gaps. BOOP-74: the full walkthrough text is NOT
   // embedded here — it already lives in raw-llm-output.txt and
   // streams/<runId>/walkthrough/. coverage.json keeps the real
   // data (gaps) plus a sha256 pointer + a 400-char excerpt so
-  // the copies can't disagree (the BOOP-319 totals skew is the
+  // the copies can't disagree (the BOOP-69 totals skew is the
   // same class of failure).
   await writeJson(path.join(outDir, "coverage.json"), {
     gaps: walkthroughCoverageGaps,
@@ -535,7 +535,7 @@ export async function writeArtifact(
     perLens: perLensCost,
   });
 
-// Diff metadata + snippets. BOOP-324: the materialized copies
+// Diff metadata + snippets. BOOP-74: the materialized copies
   // are scoped (fixtures, testdata, node_modules, lockfiles,
   // generated files, docs/tickets) and capped at SNIPPET_CAP;
   // files-changed.json stays COMPLETE — every changed path gets
@@ -586,13 +586,13 @@ export async function writeArtifact(
     renderPrometheusSnapshot(meta, recorder, orchestratorTelemetry, perLensCost),
   );
 
-  // artifact.manifest.json — THE single manifest (BOOP-324):
+  // artifact.manifest.json — THE single manifest (BOOP-74):
   // run/pr/totals moved here from manifest.json (schema
   // boop-artifact/v2, additive — the v1 file-index keys stay at
   // the top level). Written last so the file index reflects
   // everything on disk, including this file's final size class.
   const files = await listArtifactFiles(outDir);
-  // BOOP-315: the streams block. Walked from disk (not threaded
+  // BOOP-65: the streams block. Walked from disk (not threaded
   // through meta) so it is accurate even when the runner crashed
   // mid-stage: whatever stream files landed is what gets
   // reported. Omitted entirely when no stage streamed.
@@ -620,7 +620,7 @@ export async function writeArtifact(
 }
 
 // buildStreamsManifest walks <outDir>/streams/<runId>/<stage>/
-// and renders the manifest's streams block (BOOP-315):
+// and renders the manifest's streams block (BOOP-65):
 //   { dir: "streams/<runId>/", stages: [{ stage, events, bytes,
 //     summaryBytes, summaryTruncated?, overCap? }] }
 //
@@ -724,7 +724,7 @@ export async function buildStreamsManifest(
 }
 
 // buildManifest renders the run/pr/totals blocks. Since
-// BOOP-324 it feeds artifact.manifest.json (schema
+// BOOP-74 it feeds artifact.manifest.json (schema
 // boop-artifact/v2) — the schema key itself is owned by the
 // caller.
 function buildManifest(meta: ArtifactMeta, recorder: ArtifactRecorder): unknown {
@@ -910,18 +910,18 @@ function stripMarkdownForMd(body: string): string {
 // won't match exactly because the dump is reconstructed
 // from the recorded counters.
 //
-// BOOP-321: Prometheus's text format defines ONE time series
+// BOOP-71: Prometheus's text format defines ONE time series
 // per metric name + label set; a second occurrence with the
 // same labels is rejected or silently overwritten depending
 // on the scraper. The canon#5 artifact shipped duplicate
-// cost rows (the BOOP-319 telemetry duplication) and broke
+// cost rows (the BOOP-69 telemetry duplication) and broke
 // every scraper that read the file. Rows are now aggregated
 // by their full label set before rendering — counters and
 // gauges SUM (a duplicated cost row means the run genuinely
 // saw the lens twice; summing matches the operator's mental
 // model and the telemetry.json totals) — and the file itself
 // reports the fix firing via boop_artifact_export_deduped_total.
-// A clean input renders byte-identical to the pre-BOOP-321
+// A clean input renders byte-identical to the pre-BOOP-71
 // output (the dedupe counter only appears when a collision
 // was actually collapsed).
 
@@ -1063,11 +1063,11 @@ export function renderPrometheusSnapshot(
     plain,
     lines,
   );
-  // BOOP-321: report the fix firing. Only emitted when a
+  // BOOP-71: report the fix firing. Only emitted when a
   // collision was actually collapsed, so a clean telemetry
-  // array renders byte-identical to the pre-BOOP-321 file.
+  // array renders byte-identical to the pre-BOOP-71 file.
   if (collapsedTotal > 0) {
-    lines.push("# HELP boop_artifact_export_deduped_total Duplicate metric rows collapsed during export (BOOP-321)");
+    lines.push("# HELP boop_artifact_export_deduped_total Duplicate metric rows collapsed during export (BOOP-71)");
     lines.push("# TYPE boop_artifact_export_deduped_total counter");
     lines.push(`boop_artifact_export_deduped_total ${collapsedTotal}`);
   }

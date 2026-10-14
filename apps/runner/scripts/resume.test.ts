@@ -117,10 +117,10 @@ test("inspectPreviousRun: merges snapshot failures with artifact failures, class
   await fs.rm(output, { recursive: true, force: true });
 });
 
-test("inspectPreviousRun reads totals.parseFailed from artifact.manifest.json (BOOP-324) and falls back to the legacy manifest", async () => {
+test("inspectPreviousRun reads totals.parseFailed from artifact.manifest.json (BOOP-74) and falls back to the legacy manifest", async () => {
   // The v2 layout: run/pr/totals live in artifact.manifest.json;
   // manifest.json is a pointer. The reader must prefer the new
-  // path and still read pre-BOOP-324 artifacts.
+  // path and still read pre-BOOP-74 artifacts.
   const workdir = await tmpDir("manifest");
   const output = await tmpDir("manifest-out");
   await writeSnapshot(workdir, fixtureSnapshot());

@@ -33,7 +33,7 @@ ste-lint-mechanical → ste-lint-polisher.
 
 `pr-narrative` (BOOP-PR-META, PR grounding narrative) reads its
 prior context from one of two sources. Local runs read the meta
-dir (`BOOP_PR_META_DIR`). Production runs (BOOP-375) read the
+dir (`BOOP_PR_META_DIR`). Production runs (BOOP-124) read the
 PR's latest `pr_summaries` row back from the receiver's
 `GET /api/runs/{id}/prior_summary`: the narrative is reused
 verbatim when the head SHA is unchanged, amended when the head
@@ -48,7 +48,7 @@ an unchanged SHA deliberately reposts the review comment — the
 pipeline posts on every run and there is no dedupe on the
 GitHub side, so repeated re-reviews stack review comments and
 repost the same findings. That is a documented consequence of
-BOOP-377's re-review button (the maintainer chose it over a
+BOOP-126's re-review button (the maintainer chose it over a
 confirmation dialog), not a bug: the webhook's delivery dedupe
 is untouched, and the on-demand endpoint is the only path that
 can trigger it.
@@ -70,9 +70,9 @@ Three pieces shape the multi-expert dispatch:
   itself — the per-type pool (`pr_type_experts`) orders it first
   when the type is known, then the rest follow in catalog order —
   so a tiered tenant always dispatches a non-empty panel
-  (BOO-343). An empty dispatch is not a clean pass: the dispatch
+  (BOOP-343). An empty dispatch is not a clean pass: the dispatch
   stage records a synthetic failure so the narrator posts the
-  partial-failure narrative at confidence `low` (BOO-342). A
+  partial-failure narrative at confidence `low` (BOOP-342). A
   degraded classification is surfaced to the author: the narrate
   stage adds a coverage gap, appends a visible footer naming the
   tier default skill set, and caps review confidence at `medium`.
@@ -109,7 +109,7 @@ Three pieces shape the multi-expert dispatch:
   `fixed | still-open | not-verifiable` against the new HEAD and
   the narrator opens with the triage. In production the data
   comes from the receiver's `/api/runs/{job}/prior-findings`
-  endpoint, which since BOOP-374 serves the PR's **open**
+  endpoint, which since BOOP-123 serves the PR's **open**
   `pr_findings` set — the input shrinks as findings resolve, so
   classification gets cheaper over a PR's life. Each row carries
   its `fingerprint`; the runner echoes it on the
@@ -147,7 +147,7 @@ Three pieces shape the multi-expert dispatch:
 ```
 apps/runner/
 ├── src/
-│   ├── index.ts                    # orchestrator: loadConfig + run() over injected deps; BOOP-214 init-mode branch
+│   ├── index.ts                    # orchestrator: loadConfig + run() over injected deps; BOOP-14 init-mode branch
 │   ├── review-header.ts            # reviewHeader(n) — mirror of Go side
 │   ├── review-header.test.ts       # node:test fixtures
 │   ├── types.ts                    # shared State / Deps / Ctx / Overrides / Stage<Id> types
@@ -156,22 +156,22 @@ apps/runner/
 │       ├── log.ts                  # makeLogger(ctx) — JSON logger with pr/sha stamped
 │       ├── security.ts             # assertSafeRef, assertSafeSha, readSecretFile, shortSha
 │       ├── slots.ts                # OctokitSlot / StatusCommentSlot late-bound seams
-│       ├── git.ts                  # writeNetrc, writeGitconfig, cloneRepo (incl. BOOP-215 tenant-PVC checkout)
-│       ├── cache-prep.ts           # BOOP-407 mkdir + oldest-first prune of the per-language toolchain caches
-│       ├── autofix_select.ts       # BOOP-409 pure fix selection (tier + path denylist + dedupe) + diff bounds
-│       ├── autofix.ts              # BOOP-411 the fixer agent loop (select → caches → edit/verify → bounds)
-│       ├── lfs.ts                  # BOOP-201 diff-scoped LFS pull (guarded path allowlist)
-│       ├── setup.ts                # BOOP-202 .boop/setup.yaml manifest load + run, <available-tests> renderer
-│       ├── init_mode.ts            # BOOP-214 tenant-repo onboarding init Job (clone + LFS into the PVC)
+│       ├── git.ts                  # writeNetrc, writeGitconfig, cloneRepo (incl. BOOP-15 tenant-PVC checkout)
+│       ├── cache-prep.ts           # BOOP-156 mkdir + oldest-first prune of the per-language toolchain caches
+│       ├── autofix_select.ts       # BOOP-158 pure fix selection (tier + path denylist + dedupe) + diff bounds
+│       ├── autofix.ts              # BOOP-160 the fixer agent loop (select → caches → edit/verify → bounds)
+│       ├── lfs.ts                  # BOOP-7 diff-scoped LFS pull (guarded path allowlist)
+│       ├── setup.ts                # BOOP-8 .boop/setup.yaml manifest load + run, <available-tests> renderer
+│       ├── init_mode.ts            # BOOP-14 tenant-repo onboarding init Job (clone + LFS into the PVC)
 │       ├── workflow.ts             # macro + sub-workflow executor (STAGES, REVIEW_SUB_STAGES, withRetry)
 │       ├── walkthrough.ts          # walkthrough generation + coverage-gap reporting
 │       ├── classify.ts             # PR classifier (QUB-94 sub-workflow): type + skill ranking via the Decisions API
-│       ├── decisions/              # BOOP-341 Decisions API (Jev) client
+│       ├── decisions/              # BOOP-90 Decisions API (Jev) client
 │       │   ├── types.ts            #   request/response shapes discriminated on the question `type`
 │       │   ├── client.ts           #   callDecisions: fetch + retry + circuit breaker + lens row
 │       │   ├── policy.ts           #   per-decision switches and thresholds (the tunable table)
-│       │   ├── backstops.ts        # BOOP-344 decisions behind prose stages
-│       │   └── new.ts              # BOOP-345 new decisions, all default-off
+│       │   ├── backstops.ts        # BOOP-93 decisions behind prose stages
+│       │   └── new.ts              # BOOP-94 new decisions, all default-off
 │       ├── experts.ts              # expert dispatch (sequential, partial-failure tolerant) + dispatch snapshot
 │       ├── experts/
 │       │   ├── registry.ts         # SKILLS catalog registry
@@ -186,20 +186,20 @@ apps/runner/
 │       ├── persona_inline.ts       # persona rendering for the narrator prompt
 │       ├── checklist.ts            # status-comment checklist rows (monotonic merge)
 │       ├── dashboard.ts            # postTelemetry, postStage, postFindings, startHeartbeat — data-layer hooks
-│       │                           # BOOP-292e: BOOP_SKILLS_JSON (the receiver-resolved dispatch menu),
+│       │                           # BOOP-49: BOOP_SKILLS_JSON (the receiver-resolved dispatch menu),
 │       │                           # BOOP_SKILL_QUOTA (tier ceiling), BOOP_SKILLS_TIER_MIN (plan).
 │       │                           # registry.ts binds them at boot; selectSkills caps + filters
 │       │                           # against them. Absent env = the static catalog (pre-292 shape).
-│       │                           # BOOP-292d: BOOP_PR_TYPE_EXPERTS_JSON binds the per-type fallback
+│       │                           # BOOP-49: BOOP_PR_TYPE_EXPERTS_JSON binds the per-type fallback
 │       │                           # pools from the receiver's pr_type_experts table; absent env
-│       │                           # = the static PR_TYPE_DEFAULT_POOLS map. BOO-343: the fallback
+│       │                           # = the static PR_TYPE_DEFAULT_POOLS map. BOOP-343: the fallback
 │       │                           # ranks the resolved menu (per-type names first), never a raw
 │       │                           # pool outside the tier set the classifier could not rank from.
-│       │                           # BOOP-291f: persona env — BOOP_PERSONA_JSON (resolved),
+│       │                           # BOOP-48: persona env — BOOP_PERSONA_JSON (resolved),
 │       │                           # BOOP_PERSONA_ADDENDUM_JSON (logged, `persona=<slug>
 │       │                           # addendum.size=<bytes>` at Job start), BOOP_PERSONA_SLUG.
 │       │                           # hard_rules render as the non-negotiable <hard_rules> block.
-│       ├── streams.ts              # BOOP-315 per-stage stream sinks (JSONL + summary.md + meta.json)
+│       ├── streams.ts              # BOOP-65 per-stage stream sinks (JSONL + summary.md + meta.json)
 │       ├── tools.ts                # agent tool set (run_command, read_file, git_diff) + env guards (zod)
 │       ├── rtk.ts                  # rtk adapter (QUB-85) — readFile with rtk + raw fallback
 │       ├── json_shape.ts           # safeJsonParse + shape guards for LLM JSON replies
@@ -222,13 +222,13 @@ apps/runner/
 │       ├── ste-lint.ts             # mechanical STE linter (drift detection)
 │       ├── ste-lint-agent.ts       # dedicated polisher prompt builder
 │       ├── ste-lint-runner.ts      # adaptive loop driver for the polisher
-│       └── artifacts.ts            # BOOP-222 artifact capture + RustFS presign upload
+│       └── artifacts.ts            # BOOP-19 artifact capture + RustFS presign upload
 ├── rtk/
 │   ├── config.toml                 # rtk runtime config (baked into the image)
 │   └── filters.toml                # boop custom filter (trusted at build time)
 ├── package.json                    # @octokit/rest, @openrouter/agent 0.11.0, zod 4.4.3 (pinned, deduped with @openrouter/agent), gpt-tokenizer ^4.0.0, jsonwebtoken
 ├── tsconfig.json                   # strict + noUncheckedIndexedAccess + allowImportingTsExtensions
-├── Dockerfile                      # 5-stage build (rtk 0.44.2, node 22.21.1, bun 1.3.14, BOOP-203 toolchains python/go/jdk/rust, build, runtime); build = bun install --frozen-lockfile + bun x tsc + npm prune --production --ignore-scripts
+├── Dockerfile                      # 5-stage build (rtk 0.44.2, node 22.21.1, bun 1.3.14, BOOP-9 toolchains python/go/jdk/rust, build, runtime); build = bun install --frozen-lockfile + bun x tsc + npm prune --production --ignore-scripts
 └── Makefile                        # install / typecheck / build / test / test-node / docker
 ```
 
@@ -282,13 +282,13 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `PR_HEAD_SHA` | Job template | Head SHA to check out |
 | `PR_BASE_REF` | Job template | Base ref (e.g. `main`) for the diff context |
 | `PR_PREVIOUS_HEAD_SHA` | Job template | Head SHA of the most recent prior Boop summary; empty on first review. When set, the prompt tells the LLM to diff `PREVIOUS_HEAD_SHA...HEAD_SHA` instead of `BASE...HEAD`. |
-| `BOOP_PERSONA_JSON` | Job template (BOOP-273d) | Tenant persona document (`{name, voice, signature, vocabulary, sample_lines}`). When set, it replaces the mounted persona.md in the narrator's persona block. |
+| `BOOP_PERSONA_JSON` | Job template (BOOP-30) | Tenant persona document (`{name, voice, signature, vocabulary, sample_lines}`). When set, it replaces the mounted persona.md in the narrator's persona block. |
 | `BOOP_MODELS_JSON` | Job template | Per-tenant stage model/temperature tuning (`[{stage, model?, temperature?}]`), merged over agents.yaml per (stage, field). |
-| `BOOP_FEATURE_FLAGS_JSON` | Job template (BOOP-287 D1) | The RESOLVED feature-flag set for this run — a `{[flag_key]: true}` map the receiver computed at submit time from the tenant's enabled `feature_flags` rows and the run's bucketed user hash. Read via `src/lib/flags.ts` (`parseFeatureFlags` / `isEnabled`); absent or malformed = empty set (a broken stamp never fails a review). Flags gate optional runner behavior only — never receiver routing. |
+| `BOOP_FEATURE_FLAGS_JSON` | Job template (BOOP-44 D1) | The RESOLVED feature-flag set for this run — a `{[flag_key]: true}` map the receiver computed at submit time from the tenant's enabled `feature_flags` rows and the run's bucketed user hash. Read via `src/lib/flags.ts` (`parseFeatureFlags` / `isEnabled`); absent or malformed = empty set (a broken stamp never fails a review). Flags gate optional runner behavior only — never receiver routing. |
 | `BOOP_DEFAULT_SKILL_SET_JSON` | Job template | The tenant's default skill set — replaces the classifier's pick as the dispatch panel. |
 | `BOOP_CUSTOM_SKILLS_JSON` | Job template | Tenant-authored skills (`[{name, prompt}]`); registered into the dispatch pool at boot. |
-| `BOOP_PR_TYPE_EXPERTS_JSON` | Job template (BOOP-292d) | The receiver's `pr_type_experts` map (`{"<pr-type>": ["skill", ...]}`). When the classifier returns no ranked list, `pickExperts` ranks the resolved menu by this map (BOO-343, per-type names first, then catalog order); the runner's static `PR_TYPE_DEFAULT_POOLS` orders it the same way when the env is absent. |
-| `OPENROUTER_API_KEY` | set by the runner at handshake, never by the Job | The LLM API key, read from a mounted file. The receiver ships only `BOOP_OPENROUTER_API_KEY_PATH` — a pointer to either the platform `boop-secrets` mount or the tenant's own BYOK Secret (BOOP-417) — and `handshakeStage` reads that path into `deps.env.OPENROUTER_API_KEY`. No API key value ever rides the Job spec. |
+| `BOOP_PR_TYPE_EXPERTS_JSON` | Job template (BOOP-49) | The receiver's `pr_type_experts` map (`{"<pr-type>": ["skill", ...]}`). When the classifier returns no ranked list, `pickExperts` ranks the resolved menu by this map (BOOP-343, per-type names first, then catalog order); the runner's static `PR_TYPE_DEFAULT_POOLS` orders it the same way when the env is absent. |
+| `OPENROUTER_API_KEY` | set by the runner at handshake, never by the Job | The LLM API key, read from a mounted file. The receiver ships only `BOOP_OPENROUTER_API_KEY_PATH` — a pointer to either the platform `boop-secrets` mount or the tenant's own BYOK Secret (BOOP-293) — and `handshakeStage` reads that path into `deps.env.OPENROUTER_API_KEY`. No API key value ever rides the Job spec. |
 | `OPENROUTER_MODEL` | Job template | Model id (e.g. `openrouter/auto`). The SDK is the only invocation path; this is where the model name comes from. |
 | `BOOP_STATUS_COMMENT_ID` | Job template | Status comment to PATCH (empty if none; runner falls back to posting fresh) |
 | `BOOP_REACTION_COMMENT_ID` | Job template | Comment to react on failure (usually the trigger comment) |
@@ -306,30 +306,30 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_STE_LINT_ENABLED` | Job template | `1` (default) to run the STE polisher loop; `0` to bypass the LLM-driven rewrite (the mechanical pass still records drift telemetry). |
 | `BOOP_STE_MAX_DRIFT` | Job template | Maximum drift count the STE polisher accepts. `0` (default) is strict; relax it for noisy models without code change. |
 | `BOOP_STE_MAX_ITERATIONS` | Job template | Hard cap on the adaptive polisher loop. `5` by default; the loop also stops early on no-improvement plateau (two consecutive iterations without progress) so a high cap is safe. |
-| `BOOP_AUTOFIX_DEADLINE_MS` | Job template | BOOP-408: wall-clock ceiling for the whole auto-fix stage (default `1200000` = 20 min). Advisory against the tenant's `runner_resources.active_deadline_seconds` — a longer slice holds the repo Lease longer (see [operations.md](./operations.md#auto-fix-lease-queueing)). |
-| `BOOP_AUTOFIX_MAX_ITERATIONS` | Job template | BOOP-408: cap on the fixer's edit → run tests → read failures cycles (default `4`). |
-| `BOOP_AUTOFIX_MAX_FILES` | Job template | BOOP-409: max files the fix diff may touch (default `10`). Over bounds → skip comment, no commit. |
-| `BOOP_AUTOFIX_MAX_LINES` | Job template | BOOP-409: max changed lines the fix diff may contain (default `200`). Over bounds → skip comment, no commit. |
+| `BOOP_AUTOFIX_DEADLINE_MS` | Job template | BOOP-157: wall-clock ceiling for the whole auto-fix stage (default `1200000` = 20 min). Advisory against the tenant's `runner_resources.active_deadline_seconds` — a longer slice holds the repo Lease longer (see [operations.md](./operations.md#auto-fix-lease-queueing)). |
+| `BOOP_AUTOFIX_MAX_ITERATIONS` | Job template | BOOP-157: cap on the fixer's edit → run tests → read failures cycles (default `4`). |
+| `BOOP_AUTOFIX_MAX_FILES` | Job template | BOOP-158: max files the fix diff may touch (default `10`). Over bounds → skip comment, no commit. |
+| `BOOP_AUTOFIX_MAX_LINES` | Job template | BOOP-158: max changed lines the fix diff may contain (default `200`). Over bounds → skip comment, no commit. |
 | `BOOP_RUNNER_CALL_TIMEOUT_MS` | Job template | Per-call SDK wall-clock ceiling (default `1500000` = 25 min; `RUNNER_CALL_TIMEOUT_MS`). |
 | `BOOP_EXPERT_TIMEOUT_MS` | Job template | Per-expert call timeout (default 15 min). |
 | `BOOP_WALKTHROUGH_TIMEOUT_MS` | Job template | Walkthrough timeout when tools are enabled (default 10 min; the no-tools single-shot stays 60s). |
 | `BOOP_STEP_CAP` | Job template | Agent-loop step cap (default 25, `DEFAULT_STEP_CAP`). |
 | `BOOP_MAX_OUTPUT_TOKENS` | Job template | Per-call output-token cap (default 100k). |
 | `BOOP_TOOLS_ENABLED` | Job template | `0` disables the agent tool set fleet-wide (narrator gets the no-tools prompt variant). Unset/other = tools on. |
-| `BOOP_TENANT_REPO` / `BOOP_REPO_MOUNT_PATH` | Job template | BOOP-215: when both are set, `cloneRepo` takes the tenant-PVC path (scoped fetch + checkout into the per-tenant PVC, `acme/alpha/boop`-style subpath). |
-| `BOOP_CACHE_CAP_MB` | Image env + Job override | BOOP-407: per-directory cap for the toolchain caches under `/work/.boop-cache/` (default `256`). The fetch stage's cache-prep pass prunes oldest-first to it; `0` disables pruning. |
-| `BOOP_STREAMS_DIR` | Local run | BOOP-315 stream-sink root. Unset in production K8s — sinks disable themselves. |
+| `BOOP_TENANT_REPO` / `BOOP_REPO_MOUNT_PATH` | Job template | BOOP-15: when both are set, `cloneRepo` takes the tenant-PVC path (scoped fetch + checkout into the per-tenant PVC, `acme/alpha/boop`-style subpath). |
+| `BOOP_CACHE_CAP_MB` | Image env + Job override | BOOP-156: per-directory cap for the toolchain caches under `/work/.boop-cache/` (default `256`). The fetch stage's cache-prep pass prunes oldest-first to it; `0` disables pruning. |
+| `BOOP_STREAMS_DIR` | Local run | BOOP-65 stream-sink root. Unset in production K8s — sinks disable themselves. |
 | `BOOP_REVIEW_ID` | Local run | Run id for stream dirs + dedup markers; a fresh UUID otherwise. |
-| `BOOP_PR_META_DIR` | Local run | Per-PR meta dir (grounding narrative + runs index). Unset in production → `pr-narrative` reads the PR's latest `pr_summaries` row instead (BOOP-375). |
+| `BOOP_PR_META_DIR` | Local run | Per-PR meta dir (grounding narrative + runs index). Unset in production → `pr-narrative` reads the PR's latest `pr_summaries` row instead (BOOP-124). |
 | `BOOP_CONFIG_SRC` | Job template | Runner-config mount root (default `/home/runner/.config/runner`). |
 | `BOOP_AGENT_*_MODEL` / `BOOP_AGENT_*_TEMPERATURE` | Job template | Per-stage overrides (`WALKTHROUGH`, `NARRATOR`, `STE_POLISHER`, `EXPERT_<NAME>`), merged over agents.yaml per (stage, field). |
 | `BOOP_SENDER_LOGIN` | Job template | GitHub login of the issue_comment triggerer; rendered as "Triggered by @user". |
 | `BOOP_PARENT_RUN_ID` | Job template | Set on re-runs; feeds the prompt's PRIOR_RUN_CONTEXT block. |
 | `BOOP_DISPATCH_SNAPSHOT_PATH` | Job template | Q3 2026 in-flight dispatch snapshot (`expert-progress.json`); production points it at a Job-local path. |
-| `BOOP_INIT_MODE` | Job template | `1` = BOOP-214 onboarding init Job (clone + LFS into the tenant PVC, no review). |
+| `BOOP_INIT_MODE` | Job template | `1` = BOOP-14 onboarding init Job (clone + LFS into the tenant PVC, no review). |
 | `BOOP_DEBUG` | Job template | Verbose/debug surfaces (e.g. reasoning capture in artifacts). |
 | `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES` | Job template | App identity headers on every OpenRouter call; empty values are dropped. |
-| `BOOP_OPENROUTER_RETRY_WINDOW_MS` / `BOOP_OPENROUTER_PROMPT_CACHE_KEY` / `BOOP_OPENROUTER_MODEL_FALLBACKS` / `BOOP_OPENROUTER_PROVIDER_*` | Job template | BOOP-307/309/312 knobs — see [OpenRouter hardening](#openrouter-hardening-boop-306316). |
+| `BOOP_OPENROUTER_RETRY_WINDOW_MS` / `BOOP_OPENROUTER_PROMPT_CACHE_KEY` / `BOOP_OPENROUTER_MODEL_FALLBACKS` / `BOOP_OPENROUTER_PROVIDER_*` | Job template | BOOP-57/BOOP-59/BOOP-62 knobs — see [OpenRouter hardening](#openrouter-hardening-boop-306316). |
 
 The runner exits 1 if any required env var is missing. The Job template
 sets all of them; if a value is missing the Job fails to start.
@@ -340,7 +340,7 @@ sets all of them; if a value is missing the Job fails to start.
 `handshake → fetch → sniff → summary → inlines → fix → cleanup`. The
 `sniff` stage walks the 11-sub-stage review sub-workflow listed
 under [Review pipeline](#review-pipeline-sub-workflow). The `fix`
-stage is the auto-fix pass (BOOP-408): gated on the `auto_fix`
+stage is the auto-fix pass (BOOP-157): gated on the `auto_fix`
 feature flag, skipped with one log line when the flag is off.
 
 ```
@@ -350,8 +350,8 @@ feature flag, skipped with one log line when the flag is off.
     dashboard "running" status and start the heartbeat.
 2.  handshake — read the mounted secrets, mint the installation
     token, build Octokit                             ← status: auth
-3.  fetch — clone (or the BOOP-215 tenant-PVC fetch + scoped LFS
-    pull), then load + run the BOOP-202 setup manifest
+3.  fetch — clone (or the BOOP-15 tenant-PVC fetch + scoped LFS
+    pull), then load + run the BOOP-8 setup manifest
                                                      ← status: clone
 4.  sniff — pr-narrative → walkthrough → classify → dispatch →
     gather → kill-filter → prior-findings → meta-review → narrate
@@ -361,7 +361,7 @@ feature flag, skipped with one log line when the flag is off.
     boop-head-sha / boop-review-id dedup markers, artifacts block)
 6.  inlines — post line-pinned review comments (boop-inline dedup)
 7.  fix — auto_fix flag only: fixer loop + one commit + fix summary
-    (BOOP-408/411/412); silence when nothing is fixable
+    (BOOP-157/BOOP-160/BOOP-161); silence when nothing is fixable
 8.  cleanup — resolve/minimize prior Boop artifacts (re-reviews)
 9.  PATCH status → "🦴 bone delivered"               ← status: done
 ```
@@ -372,9 +372,9 @@ status comment's hidden `<!-- boop-state: … -->` marker
 (`onStagePassed` → `writeWorkflowState`), and the dashboard helper
 POSTs a per-stage start/end row plus the run's telemetry, lens
 rows, and findings batch at end-of-run. Artifact uploads
-(BOOP-222) ride the same token and endpoints.
+(BOOP-19) ride the same token and endpoints.
 
-**BOOP-386: the analysis-conditions POST.** One
+**BOOP-135: the analysis-conditions POST.** One
 `POST /api/runs/{id}/stats` at end-of-run (after the telemetry
 flush, through the same `BOOP_DASHBOARD_URL` / token contract)
 reports the repo size (`du -sk` × 1024), file count
@@ -386,7 +386,7 @@ codegraph-disabled run reports `codegraph_initialized: false`
 and NO graph fields, not zeros. Best-effort: a failed POST is a
 lost measurement for one run, never a failed review.
 
-**BOOP-387: the persisted run log.** The accumulated `runLog`
+**BOOP-136: the persisted run log.** The accumulated `runLog`
 buffer uploads as one `logs`-kind artifact (`run.jsonl`) at the
 very end of the telemetry flush — last, so a failed log upload
 never delays the cost/finding payloads. Tail-truncated at
@@ -444,13 +444,13 @@ Shallow clone (50 commits), then a deep-enough fetch of the base ref and
 head SHA so the diff between them is reachable. The checkout puts the
 working tree at the PR head. Each step has a 5-min timeout.
 
-**BOOP-215 tenant-PVC checkout.** When the receiver provisions a
+**BOOP-15 tenant-PVC checkout.** When the receiver provisions a
 per-tenant PVC (`BOOP_TENANT_REPO` + `BOOP_REPO_MOUNT_PATH`), the
 `fetch` stage skips the clone: a `git rev-parse` probe detects the
 empty-PVC case (falls back to a full clone), refreshes the tokenized
 remote URL, fetches the base ref, and checks out
 `boop-review` at the head SHA (`git.ts:148-156`). LFS objects come
-from the BOOP-201 diff-scoped pull (`lib/lfs.ts`): `git diff
+from the BOOP-7 diff-scoped pull (`lib/lfs.ts`): `git diff
 --name-only` over the review range → `git lfs ls-files --` per path
 → parallel `git lfs pull --include=<paths>` (concurrency 4, guarded
 against flag-shaped paths). Falls back to a full LFS pull when the
@@ -464,9 +464,9 @@ call must carry that config. The classifier's on-demand merge-base
 deepen (`git fetch --depth 500 origin <base> <head>` in
 `classify.ts`) passes it too — without it, a stacked PR whose base
 ref is another branch fails the fetch with `could not read Username`
-and the classifier runs with no file list (BOO-344).
+and the classifier runs with no file list (BOOP-344).
 
-### Setup manifest (BOOP-202)
+### Setup manifest (BOOP-8)
 
 After the clone, the `fetch` stage loads `.boop/setup.yaml` from the
 repo and runs the declared setup steps (with cache invalidation on
@@ -477,7 +477,7 @@ Prompt-injection containment: `read_file` denies paths matching the
 setup manifest (`tools.ts` denylist), so a hostile PR cannot read the
 runner's own manifest back to the model.
 
-### Toolchain caches (BOOP-407)
+### Toolchain caches (BOOP-156)
 
 The image puts Go, Python, Java and Rust on `PATH` for `run_command`,
 and pins every per-language cache home under the tenant PVC's cache
@@ -499,7 +499,7 @@ its build cache. Two halves to the repair:
   `$HOME/.cache/...` on the read-only rootfs again.
 
 Known limits, documented not fixed: no compiler in the image
-(`node-gyp`, C extensions fail), no Ruby binary (BOOP-301), and
+(`node-gyp`, C extensions fail), no Ruby binary (BOOP-51), and
 Maven/Gradle wrapper downloads are network (denied by the
 `run_command` denylist).
 
@@ -516,7 +516,7 @@ runner three things the pre-swap `chatSend` path lacked:
    walkthrough is tool-enabled too when `BOOP_TOOLS_ENABLED≠0`
    (10-min timeout; a 60s no-tools single-shot otherwise); the
    experts and narrator get the tool set. The auto-fix stage's
-   fixer agent (BOOP-410) gets a narrower `run_command`: its git
+   fixer agent (BOOP-159) gets a narrower `run_command`: its git
    surface is an allowlist of read-only subcommands (status, diff,
    log, show, rev-parse, ls-files, blame, grep) and every mutating
    `git <verb>` is refused — the runner itself performs the commit
@@ -539,7 +539,7 @@ runner three things the pre-swap `chatSend` path lacked:
 The model comes from `OPENROUTER_MODEL`; the API key is loaded
 from the mounted `boop-secrets` file at startup and passed via
 `env.OPENROUTER_API_KEY`. The 25-min hard-kill timer is
-`AbortSignal.timeout(timeoutMs)` (BOOP-308) — no manual
+`AbortSignal.timeout(timeoutMs)` (BOOP-58) — no manual
 AbortController, no event-loop leak. Abort-class errors
 (`AbortError`, `TimeoutError`, `RequestTimeoutError`) propagate
 unchanged so the orchestrator recognises the timeout-kill shape
@@ -565,28 +565,28 @@ The runner's prompt is the assembled boop message; the agent
 loops tool calls until it produces the final `=== SUMMARY === … ===
 END ===` block or the step budget runs out.
 
-### OpenRouter hardening (BOOP-306→316)
+### OpenRouter hardening (BOOP-56→BOOP-66)
 
-- **BOOP-307 SDK-native retries.** `retryCodes: ["413","429","5XX"]`,
+- **BOOP-57 SDK-native retries.** `retryCodes: ["413","429","5XX"]`,
   Retry-After honoured, backoff 500ms→60s (exp 1.5, jitter), bounded
   by a 6-min window (`BOOP_OPENROUTER_RETRY_WINDOW_MS`; `0` disables).
-- **BOOP-308 abort semantics.** `AbortSignal.timeout` + `strictFinalResponse: true`;
+- **BOOP-58 abort semantics.** `AbortSignal.timeout` + `strictFinalResponse: true`;
   `AbortError`/`TimeoutError`/`RequestTimeoutError` route to the
   timeout-kill branch.
-- **BOOP-309 prompt cache.** Per-run `promptCacheKey: boop-<jobName>`
+- **BOOP-59 prompt cache.** Per-run `promptCacheKey: boop-<jobName>`
   (override with `BOOP_OPENROUTER_PROMPT_CACHE_KEY`).
-- **BOOP-312 fallback + routing.** `models` fallback array and
+- **BOOP-62 fallback + routing.** `models` fallback array and
   `provider` preferences from `BOOP_OPENROUTER_MODEL_FALLBACKS` /
   `BOOP_OPENROUTER_PROVIDER_{ORDER,ONLY,IGNORE,QUANTIZATIONS,SORT,REQUIRE_PARAMETERS,DATA_COLLECTION}`.
-- **BOOP-315 stream sinks.** Per-stage sinks at
+- **BOOP-65 stream sinks.** Per-stage sinks at
   `<streamsDir>/<runId>/<stage>/<stage>.jsonl` + `.summary.md` +
   `meta.json` (`BOOP_STREAMS_DIR` / `BOOP_REVIEW_ID`); partial
   streams survive a throw.
-- **BOOP-313 expert-failure ledger.** `serializeExpertFailure` →
+- **BOOP-63 expert-failure ledger.** `serializeExpertFailure` →
   `expert-failures.json` + `expert-failures-detail.json`.
-- **BOOP-306 usage.** `getUsage()` aggregates every model call's
+- **BOOP-56 usage.** `getUsage()` aggregates every model call's
   spend; `stepCount` comes from `aggregate.modelCalls`.
-- **BOOP-316 validator evidence + small-drift budget.** The
+- **BOOP-66 validator evidence + small-drift budget.** The
   validator's challenge is grounded in the experts' stream digests
   (up to 3 × 2 KB) and stamps `validatorReason` on confirmed/revised
   findings; `go` env gets a tool-guard exemption; drafts with ≤2
@@ -594,7 +594,7 @@ END ===` block or the step budget runs out.
 
 ## Decisions API (Jev)
 
-BOOP-341 through BOOP-345 replace "prompt a chat model and parse a
+BOOP-90 through BOOP-94 replace "prompt a chat model and parse a
 label out of whatever it returned" with
 `POST https://openrouter.ai/api/alpha/decisions` — Jev, a decision
 model that answers typed questions with probabilities instead of
@@ -617,15 +617,15 @@ Two shapes in the API docs are load-bearing and easy to get wrong:
   against the same `state`.** That is what lets the validator ask
   three questions per finding and pay for one round trip.
 
-**Where it is used.** `classify.ts` (BOOP-342) asks `pr_type` over
+**Where it is used.** `classify.ts` (BOOP-91) asks `pr_type` over
 the seven `PR_TYPES` and `skills` over the 28 registry names, and
 takes the top three by returned probability. `validate.ts`
-(BOOP-343) asks `v_<i>` / `s_<i>` / `e_<i>` per finding; the third
+(BOOP-92) asks `v_<i>` / `s_<i>` / `e_<i>` per finding; the third
 question — "is there enough evidence to judge this?" — is the point.
 The old prompt had no way to say "no signal", so a rubber-stamping
 model had to fake a `confirmed` to express it.
 
-**Backstops (BOOP-344).** Four decisions already existed as strings
+**Backstops (BOOP-93).** Four decisions already existed as strings
 recovered by regex or silent default: the narrator's confidence line,
 `normalizeSeverity`'s anything-outside-the-enum → `info`, the
 synthesized `(unparsed response)` finding, and borderline kill-filter
@@ -636,10 +636,10 @@ actually demoted, so the normal path costs zero calls, and a
 demotion that gets overridden is logged.
 
 `parser.ts` stays a pure function: the narrator decision lives in
-`runNarrator`, not in `parseReviewOutput`, so the BOOP-322 polisher
+`runNarrator`, not in `parseReviewOutput`, so the BOOP-72 polisher
 (which re-parses its own draft) is untouched.
 
-**New decisions (BOOP-345).** Six behaviours that did not exist,
+**New decisions (BOOP-94).** Six behaviours that did not exist,
 each behind its own `BOOP_DECISION_<NAME>` switch, all **default
 off**: complexity → dispatch tier, a mechanical-change
 walkthrough-only gate, a credential-redaction guardrail on finding
@@ -694,7 +694,7 @@ only when `BOOP_VALIDATE_ENABLED=0`):
    PR type + ranked skill list; fail-forward to the PR-type
    default panel on failure.
 4. **Validator** — `lib/validate.ts:buildValidatePrompt`. The
-   challenge pass over the surviving findings (BOOP-316 grounds
+   challenge pass over the surviving findings (BOOP-66 grounds
    it in the experts' stream digests).
 5. **STE polisher** — `lib/ste-lint-agent.ts:buildPolisherPrompt`.
    Narrow rewrite prompt: the draft + a surface-scoped violation
@@ -1006,7 +1006,7 @@ Status stages and emojis (must match the receiver's vocabulary):
 | `done` | 🦴 | `🦴 bone delivered` | "Boop brought you a bone. See the comment below." |
 | `failed` | ❌ | `❌ lost the bone` | "Boop lost the bone. Check the Job logs for details." (with a `<details>` block carrying the error tail) |
 
-## Auto-fix (the `fix` macro stage, BOOP-408→412)
+## Auto-fix (the `fix` macro stage, BOOP-157→BOOP-161)
 
 Gated on the `auto_fix` feature flag; flag off, the stage logs one
 skip line and the pipeline is byte-identical to pre-wave runs. The
@@ -1022,13 +1022,13 @@ touched):
    trailer the pass skips. A re-review of a fix commit can post
    findings but never commit again; any human push resets the chain.
    A failed probe also skips (fail-safe against a spin).
-2. **Selection** (`lib/autofix_select.ts`, BOOP-409): Optional tier
+2. **Selection** (`lib/autofix_select.ts`, BOOP-158): Optional tier
    in; Follow-up and Info never; Blocking left to the agent's
    mechanical gate; the write-side path denylist refuses CI
    workflows, vendored dirs, lockfiles, `.env*`, and secret-shaped
    paths with a rule-naming reason; findings dedupe by (path, line).
    Empty selection → silence (the review already spoke).
-3. **Cache prep** (`lib/cache-prep.ts`, BOOP-407): the suite run is
+3. **Cache prep** (`lib/cache-prep.ts`, BOOP-156): the suite run is
    the first heavy consumer of the toolchain caches.
 4. **The loop** — ≤ `BOOP_AUTOFIX_MAX_ITERATIONS` iterations inside
    `BOOP_AUTOFIX_DEADLINE_MS`. Each iteration is one tool-using
@@ -1042,7 +1042,7 @@ touched):
    call. Green suite → converge.
 5. **Bounds** (`enforceDiffBounds`) over `git diff --numstat` —
    over-bounds is a structured violation the fix summary quotes
-   verbatim (BOOP-412).
+   verbatim (BOOP-161).
 
 The report lands on `state.autofixReport`:
 `{ ran, skipReason?, fixed[], skipped[], iterations, testFailed,
@@ -1052,14 +1052,14 @@ for shipping. Telemetry rides the existing lens POST as
 `lens: "autofix"` (tokens, cost, steps) so the dogfood can price
 the feature per PR.
 
-The fixer's git surface is read-only (BOOP-410): `git status`,
+The fixer's git surface is read-only (BOOP-159): `git status`,
 `diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, `grep`
 pass; every mutating `git <verb>` is refused with
 `run_command: git <verb> is not available to the fixer; the runner
 performs git writes`. The commit + push happen in the runner,
-outside the tool (`lib/autofix_ship.ts`, BOOP-412).
+outside the tool (`lib/autofix_ship.ts`, BOOP-161).
 
-### Shipping the fix (BOOP-412)
+### Shipping the fix (BOOP-161)
 
 The ship step (`lib/autofix_ship.ts`) runs only after the loop
 produced a verified, in-bounds tree, and every one of its exits
@@ -1073,7 +1073,7 @@ the next `git checkout -B boop-review` into a conflict.
   <BoopPr[bot]@users.noreply.github.com>` (via `-c` flags — no
   config written; HOME is read-only anyway). Subject:
   `fix: apply Boop review fixes (O1, O2)`. Body: one line per
-  finding. Trailers: `Auto-fix: boop` (BOOP-413's trigger) and
+  finding. Trailers: `Auto-fix: boop` (BOOP-162's trigger) and
   `Generated with BoopPr` (GitHub's generated-content policy).
 - **Push.** `git push origin HEAD:refs/heads/<head-ref>` — the head
   branch resolved once from the PR (`pulls.get`; the clone may be a
@@ -1082,7 +1082,7 @@ the next `git checkout -B boop-review` into a conflict.
 - **Skip paths — one comment shape, three reasons.** Race (the
   branch moved; `@BoopPr review` restarts), over-bounds (the
   structured cap reason quoted verbatim), permission (push 414 —
-  the default behavior until BOOP-414 flips Contents write).
+  the default behavior until BOOP-163 flips Contents write).
   Header `## 🐾 Boop skipped the auto-fix`.
 - **Zero-diff / unverified: silence.** The agent changed nothing,
   or the suite never went green — no commit, no comment. The review
@@ -1149,9 +1149,9 @@ notable ones:
   failures), `cleanupPriorReview`, `renderInitialStatusBody`.
 - `workflow.test.ts` — the macro + sub-stage executor: gates,
   bounded retry, resume/abort semantics, checklist transitions.
-- `streams.test.ts` — BOOP-315 sinks (JSONL, summary digest cap,
+- `streams.test.ts` — BOOP-65 sinks (JSONL, summary digest cap,
   meta.json).
-- `artifacts.test.ts` — BOOP-222 presign → PUT → index, circuit
+- `artifacts.test.ts` — BOOP-19 presign → PUT → index, circuit
   breaker.
 - `checklist.test.ts`, `kill_filter.test.ts`,
   `rule_escalate.test.ts`, `summary_reconcile.test.ts` — the
@@ -1209,12 +1209,12 @@ binary path or fallback reason) is logged on startup so an
 operator tailing the pod can confirm rtk is in the expected path
 without waiting for the first file read.
 
-## Artifacts (BOOP-222)
+## Artifacts (BOOP-19)
 
 The runner captures prompt + response + token usage of every LLM
 call, the diff text, and tool-invocation events
 (`lib/artifacts.ts`). Each artifact lands in RustFS through the
-BOOP-221 receiver endpoints; the flow per artifact is:
+BOOP-18 receiver endpoints; the flow per artifact is:
 
 1. `POST /api/runs/<jobName>/artifacts/presign` → URL, key,
    retention
@@ -1222,7 +1222,7 @@ BOOP-221 receiver endpoints; the flow per artifact is:
 3. `POST /api/runs/<jobName>/artifacts/index` → metadata (kind,
    key, size, sha256)
 
-Auth is the per-Job HMAC token (`BOOP_DASHBOARD_TOKEN`, BOOP-213)
+Auth is the per-Job HMAC token (`BOOP_DASHBOARD_TOKEN`, BOOP-13)
 on the `X-BOOP-Runner-Token` header. Best-effort: a failed upload
 never blocks the review; a per-run circuit breaker opens after
 three consecutive presign failures and skips the rest.
@@ -1235,7 +1235,7 @@ make docker-push
 ```
 
 The build is effectively arm64-only. The rtk stage still carries
-per-arch tarball pins, but the BOOP-203 toolchains stage pins only
+per-arch tarball pins, but the BOOP-9 toolchains stage pins only
 arm64 SHAs (`Dockerfile:54-58`) and every toolchain `case` statement
 fails loudly (`exit 1`) on amd64, so the workflow pins
 `platforms: linux/arm64`. To add amd64, fill in the per-arch toolchain
@@ -1312,7 +1312,7 @@ Common stages: `start`, `auth`, `clone`, `lfs`, `setup`, `rtk`,
 `prior-findings`, `meta-review`, `narrate`, `narrator` (the SDK
 call), `ste-lint-mechanical`, `ste-lint-polisher`, `ste-polisher`,
 `openrouter`, `validate`, `status`, `review`, `inline`, `cleanup`,
-`dashboard`, `done`, `fatal` (plus `init` on the BOOP-214
+`dashboard`, `done`, `fatal` (plus `init` on the BOOP-14
 onboarding path and `artifacts` when artifact uploads run).
 
 ## See also

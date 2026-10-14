@@ -1,11 +1,11 @@
 package webhook
 
-// BOOP-251: the tenant API surface the RBAC middleware
-// gates. BOOP-251b's matrix names eleven /api/tenants/<id>/*
+// BOOP-25: the tenant API surface the RBAC middleware
+// gates. BOOP-25's matrix names eleven /api/tenants/<id>/*
 // endpoints; most carry payloads that belong to the UI-data
-// wave (BOOP-273 tenant config, BOOP-274 feedback + PRs +
+// wave (BOOP-30 tenant config, BOOP-31 feedback + PRs +
 // reports). This file lands the three read endpoints the
-// BOOP-251 exit criterion exercises end-to-end — tenant
+// BOOP-25 exit criterion exercises end-to-end — tenant
 // summary, tenant-scoped runs, platform metrics — with the
 // exact shapes the later tickets extend. The RBAC gate is
 // NOT applied here; main.go composes it:
@@ -35,7 +35,7 @@ import (
 // fetch open.
 const storeQueryTimeout = 5 * time.Second
 
-// writeListParamError is the BOOP-326 error shape for the
+// writeListParamError is the BOOP-76 error shape for the
 // tenant runs list: 400 with the offending query param and
 // reason in a JSON body — the same field+reason shape the
 // tenant-config API's 422 uses, at bad-request status.
@@ -49,13 +49,13 @@ func writeListParamError(w http.ResponseWriter, field, message string) {
 }
 
 // TenantSummaryResponse is the body of GET /api/tenants/{id}
-// (BOOP-251b matrix row 1, member role). The shape is the
+// (BOOP-25 matrix row 1, member role). The shape is the
 // read-side slice of the tenants row the settings pages
-// (BOOP-283/284) will edit; fields the caller cannot act on
+// (BOOP-40/BOOP-41) will edit; fields the caller cannot act on
 // at member level (encrypted blobs, budget) are
-// deliberately absent. The BOOP-260c plan-limit block
+// deliberately absent. The BOOP-26 plan-limit block
 // (priority class, quotas, caps) is what the billing page
-// (/t/<slug>/billing, BOOP-285c) renders — no separate
+// (/t/<slug>/billing, BOOP-42) renders — no separate
 // billing endpoint needed.
 type TenantSummaryResponse struct {
 	ID          string     `json:"id"`
@@ -67,7 +67,7 @@ type TenantSummaryResponse struct {
 	CreatedAt   time.Time  `json:"created_at"`
 }
 
-// PlanLimits is the BOOP-260c slice of the tenant row: the
+// PlanLimits is the BOOP-26 slice of the tenant row: the
 // per-plan limits the receiver enforces, verbatim from the
 // columns the plan ladder stamped at onboarding / seed
 // time. The billing page renders these against actual
@@ -130,8 +130,8 @@ func (h *Handler) TenantSummary(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// TenantRuns handles GET /api/tenants/{id}/runs (BOOP-251b
-// matrix row 2, member role; BOOP-274a adds the from/to/
+// TenantRuns handles GET /api/tenants/{id}/runs (BOOP-25
+// matrix row 2, member role; BOOP-31 adds the from/to/
 // mine/triggered_by filters). The tenant filter is not a
 // query param the caller can influence — the {id} segment
 // flows straight into ListRunsFilter.TenantID, so a member
@@ -157,11 +157,11 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		Cursor:   q.Get("cursor"),
 	}
 	if s := q.Get("status"); s != "" {
-		// BOOP-326: validate ?status against the values the
+		// BOOP-76: validate ?status against the values the
 		// runs table persists. An unknown value would
 		// reach the store filter and render as an empty
 		// page — a 400 names the typo instead.
-		// BOOP-394: canceled is a real status now.
+		// BOOP-143: canceled is a real status now.
 		switch rs := store.RunStatus(s); rs {
 		case store.StatusPending, store.StatusRunning, store.StatusSucceeded, store.StatusFailed, store.StatusCanceled:
 			f.Status = rs
@@ -171,7 +171,7 @@ func (h *Handler) TenantRuns(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s := q.Get("limit"); s != "" {
-		// BOOP-326: present-but-unparseable ?limit used to
+		// BOOP-76: present-but-unparseable ?limit used to
 		// be silently dropped (the caller read the default
 		// page as if they had asked for it). Now it is a
 		// 400 with the field named — the same asymmetry
@@ -324,7 +324,7 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 		Model:        rt.Telemetry.Model,
 		InputTokens:  rt.Telemetry.InputTokens,
 		OutputTokens: rt.Telemetry.OutputTokens,
-		// BOOP-281: the detail header renders spend + steps;
+		// BOOP-38: the detail header renders spend + steps;
 		// the projection previously zeroed these three (the
 		// fields existed on the wire but never carried data).
 		TotalTokens: rt.Telemetry.TotalTokens,
@@ -334,7 +334,7 @@ func newTenantRunResponse(rt store.RunWithTelemetry) TenantRunResponse {
 }
 
 // parseLimitParam reads a `?limit=` bound to [1, max], falling back to def
-// when absent. Unlike BOOP-326's ?limit (which the runs endpoint dropped
+// when absent. Unlike BOOP-76's ?limit (which the runs endpoint dropped
 // silently), an unparseable value here is a 400: a mistyped limit that
 // silently became "the default" is how an admin ends up looking at 50 rows
 // and believing they saw everything.
@@ -354,7 +354,7 @@ func parseLimitParam(raw string, def, max int) int {
 
 // parseTimeParam reads an RFC3339 query timestamp. An empty value is a nil
 // time (no bound); anything unparseable is an error the caller renders as a
-// 400 with the field name, matching the shape BOOP-326 established.
+// 400 with the field name, matching the shape BOOP-76 established.
 func parseTimeParam(field, raw string) (*time.Time, error) {
 	if raw == "" {
 		return nil, nil

@@ -1,6 +1,6 @@
 package auth
 
-// BOOP-337: the platform-admin sign-in, on the GitHub OAuth
+// BOOP-87: the platform-admin sign-in, on the GitHub OAuth
 // flow the receiver already runs for tenants.
 //
 //	GET  /auth/admin/login     → seed the state (+ return)
@@ -14,7 +14,7 @@ package auth
 //	                             302 to the admin UI
 //	POST /auth/admin/logout    → revoke jti + clear cookie
 //
-// BOOP-279a shipped this against a configurable OIDC IdP. It was
+// BOOP-36 shipped this against a configurable OIDC IdP. It was
 // never configured, and after this change the coordinates are
 // gone: GitHub is not an OIDC issuer
 // (github.com/.well-known/openid-configuration is a 404), its
@@ -30,7 +30,7 @@ package auth
 // The minted cookie (boop_admin_session) is distinct from the
 // tenant boop_session so the two UIs never collide; the
 // RequireSession middleware falls back to it for the
-// /api/admin/* surface (BOOP-279d's data path runs through
+// /api/admin/* surface (BOOP-36's data path runs through
 // the same-origin proxy with this cookie).
 
 import (
@@ -56,7 +56,7 @@ const AdminSessionCookieName = "boop_admin_session"
 // top-level redirect from GitHub, and Strict cookies are not
 // attached to cross-site navigations.
 //
-// There is no nonce cookie (BOOP-337): the flow moved from
+// There is no nonce cookie (BOOP-87): the flow moved from
 // OIDC to GitHub OAuth, and GitHub's response carries no ID
 // token to carry a nonce claim.
 const (
@@ -74,7 +74,7 @@ const (
 const adminOAuthTTL = 10 * time.Minute
 
 // adminOrg is the GitHub org whose owners are the platform
-// admins (BOOP-337). Admission is org ownership — the same
+// admins (BOOP-87). Admission is org ownership — the same
 // answer the receiver's install flow already trusts for
 // tenant membership, and the place the platform already
 // records who runs it. GitHub is authoritative here; the
@@ -104,7 +104,7 @@ const (
 // cookie and redirects to GitHub's authorize endpoint with the
 // BoopPr App's client_id. An optional ?return=<path> rides
 // through to the callback so the middleware's redirect round
-// trip (BOOP-279d) lands the admin where they started.
+// trip (BOOP-36) lands the admin where they started.
 func (h *Handler) AdminLogin(w http.ResponseWriter, r *http.Request) {
 	if !h.adminGitHubConfigured() {
 		h.logger.Warn("admin login: not configured", "err", errAdminSSOUnconfigured)
@@ -182,7 +182,7 @@ func (h *Handler) AdminCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "github user fetch failed", http.StatusBadGateway)
 		return
 	}
-	// BOOP-337 admission rule: the caller must own the admin
+	// BOOP-87 admission rule: the caller must own the admin
 	// org. Answered by the same fresh access token the
 	// callback already holds, so no database row is consulted.
 	// The App must still carry the org Members permission —
@@ -227,7 +227,7 @@ func (h *Handler) AdminCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // AdminLogout is POST /auth/admin/logout. Mirrors Logout
-// (BOOP-250c) against the admin cookie: revoke the jti,
+// (BOOP-24) against the admin cookie: revoke the jti,
 // clear the cookie.
 func (h *Handler) AdminLogout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -257,7 +257,7 @@ func (h *Handler) AdminLogout(w http.ResponseWriter, r *http.Request) {
 
 // errAdminSSOUnconfigured is the one reason the admin login
 // routes 503. The admin flow runs on the BoopPr GitHub App's
-// OAuth surface (BOOP-337), so "configured" means the App's
+// OAuth surface (BOOP-87), so "configured" means the App's
 // client id and secret are present alongside the admin
 // session signer. Unset is a request-time 503, not a boot
 // failure — the receiver must ship (webhooks keep flowing)
@@ -267,7 +267,7 @@ var errAdminSSOUnconfigured = errors.New("auth: BOOP_ADMIN_SESSION_JWT_SECRET / 
 // adminGitHubConfigured reports whether the admin flow can
 // run. The session signer is required (it mints the
 // cookie); the GitHub client id + secret are required (they
-// are what BOOP-337 replaced the OIDC coordinates with).
+// are what BOOP-87 replaced the OIDC coordinates with).
 func (h *Handler) adminGitHubConfigured() bool {
 	return h.cfg.AdminSessions != nil &&
 		h.cfg.AdminGitHubClientID != "" &&
@@ -296,7 +296,7 @@ func (h *Handler) adminGitHubConfigured() bool {
 // GitHub App, so they share nothing else.
 //
 // The registered callback URL is therefore
-// https://admin.booppr.com/auth/admin/callback (BOOP-335).
+// https://admin.booppr.com/auth/admin/callback (BOOP-85).
 func (h *Handler) adminRedirectURI(r *http.Request) string {
 	return requestOrigin(r, h.cfg.AdminUIURL) + AdminCallbackPath
 }

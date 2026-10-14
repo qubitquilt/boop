@@ -13,12 +13,12 @@ import type { components } from "@boop/api-client/types.gen";
 import { BoopApiError, fmtDateTime, tenantApi } from "@/lib/client-api";
 
 
-// BOOP-379: the grid declares its columns once; the header row
+// BOOP-128: the grid declares its columns once; the header row
 // and every row template share the same constant.
 const AUDIT_GRID: string = "1.4fr 1.4fr 1fr 1fr";
 
 /**
- * BOOP-284c / D6: the tenant-scoped audit log. Filters:
+ * BOOP-41 / D6: the tenant-scoped audit log. Filters:
  * actor, action, target, time range (TimeRangePicker).
  * Row click opens the full-event modal; export writes the
  * filtered page as CSV.

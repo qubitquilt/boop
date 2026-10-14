@@ -16,7 +16,7 @@ import (
 // storetest.schemaName (the store package cannot import the
 // test helper without a cycle).
 // EnvTestDatabaseURL is the per-test-schema database
-// (BOOP-290k). The storetest helper package (for other
+// (BOOP-47). The storetest helper package (for other
 // packages' tests) carries the same name.
 const EnvTestDatabaseURL = "BOOP_TEST_DATABASE_URL"
 
@@ -48,7 +48,7 @@ func testSchemaName(t *testing.T) string {
 }
 
 // newTestStore opens a store bound to a fresh per-test
-// Postgres schema (BOOP-290k): the schema is created inside
+// Postgres schema (BOOP-47): the schema is created inside
 // BOOP_TEST_DATABASE_URL and dropped on t.Cleanup. The
 // migration runner applies the full schema inside it, so
 // every test starts from currentSchemaVersion.
@@ -386,7 +386,7 @@ func TestListRuns_FilterByOwnerRepo(t *testing.T) {
 	}
 }
 
-// BOOP-251: the TenantID filter scopes the page to one
+// BOOP-25: the TenantID filter scopes the page to one
 // tenant's runs and composes with the other filters. This
 // is the hard boundary behind /api/tenants/<id>/runs — the
 // RBAC middleware verifies the caller, this filter makes
@@ -898,7 +898,7 @@ func TestUpsertInstallations_Replace(t *testing.T) {
 }
 
 func TestOpen_AppliesSchema(t *testing.T) {
-	// BOOP-290: the Postgres analogue of the old pragma
+	// BOOP-47: the Postgres analogue of the old pragma
 	// checks — the schema_migrations table must record the
 	// full migration set after Open, and the session
 	// timezone must be pinned to UTC (the DSN's
@@ -999,7 +999,7 @@ func TestDeepCheck_FreshDB(t *testing.T) {
 	if !ok {
 		t.Errorf("ok = false, result = %q", result)
 	}
-	// BOOP-290h: the result is a table-count summary, not
+	// BOOP-47: the result is a table-count summary, not
 	// SQLite's literal "ok" — the shape the handler surfaces.
 	if result == "" {
 		t.Errorf("result = %q, want a table-count summary", result)
@@ -1125,7 +1125,7 @@ func TestPruneRuns_CascadesToTelemetry(t *testing.T) {
 }
 
 func TestRunRetention_AnalyzeAndPrune(t *testing.T) {
-	// BOOP-290g: the retention tick prunes and refreshes the
+	// BOOP-47: the retention tick prunes and refreshes the
 	// planner statistics (ANALYZE runs). The SQLite-specific
 	// WAL checkpoint + incremental_vacuum steps are gone.
 	s := newTestStore(t)

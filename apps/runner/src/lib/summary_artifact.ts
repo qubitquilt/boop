@@ -1,4 +1,4 @@
-// BOOP-375: the end-of-run structured summary artifact.
+// BOOP-124: the end-of-run structured summary artifact.
 //
 // Assembled from data the run already computed — verdict,
 // lenses run / failed / skipped, findings by severity, files
@@ -46,7 +46,7 @@ export async function buildSummaryArtifact(
   const run: string[] = [];
   for (const row of state.lensTelemetry || []) {
     // `decisions:<name>` rows ride the same telemetry endpoint
-    // (BOOP-341) but are not lenses.
+    // (BOOP-90) but are not lenses.
     if (row.lens.startsWith("decisions:")) continue;
     if (!run.includes(row.lens)) run.push(row.lens);
   }

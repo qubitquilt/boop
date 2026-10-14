@@ -1,6 +1,6 @@
 package store
 
-// BOOP-374: the classification-driven pr_findings state machine.
+// BOOP-123: the classification-driven pr_findings state machine.
 // The strict bar: a `fixed` verdict resolves (stamping
 // resolved_run_id + resolved_at), `still-open` re-opens (clearing
 // the anchors), `not-verifiable` does nothing — and the whole

@@ -4,7 +4,7 @@ import { KpiCard, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { serverGet, ServerApiError } from "@/lib/server-api";
 import { fmtDuration, runDurationMs } from "@/lib/client-api";
 
-// BOOP-379: the grid declares its columns once; the header row
+// BOOP-128: the grid declares its columns once; the header row
 // and every row template share the same constant.
 const HOME_RECENT_GRID: string = "1.5fr 110px 100px 100px 1.2fr";
 
@@ -16,7 +16,7 @@ import type {
 } from "@boop/api-client/tenant";
 
 /**
- * BOOP-280c / D5: the tenant home. Three parallel server
+ * BOOP-37 / D5: the tenant home. Three parallel server
  * fetches — config (persona display for the header), KPIs
  * (four cards), and the recent runs feed.
  */

@@ -1,6 +1,6 @@
 import { FeatureFlagsPage } from "./flags-inner";
 
-// BOOP-287e: the feature-flags management page.
+// BOOP-44: the feature-flags management page.
 
 export default function Page() {
   return <FeatureFlagsPage />;

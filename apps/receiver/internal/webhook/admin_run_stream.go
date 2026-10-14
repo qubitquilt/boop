@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-389: live output for a running review — the running
+// BOOP-138: live output for a running review — the running
 // Job's container logs relayed to a platform admin as an SSE
 // stream. The runner's real-time narrative goes to pod stdout,
 // which kubectl logs -f reaches but the admin console cannot.
@@ -23,8 +23,8 @@ package webhook
 // The stream is bounded: a context deadline at the review
 // Job's activeDeadlineSeconds (30 min) closes it with an end
 // event. No unbounded relay. No persistence here — stdout is
-// canonical and BOOP-387 owns the persisted copy; a pod
-// disappearing mid-stream hands off to BOOP-388's artifact
+// canonical and BOOP-136 owns the persisted copy; a pod
+// disappearing mid-stream hands off to BOOP-137's artifact
 // path with a final end event carrying the fresh store status
 // (EventSource reconnects while the run is still in flight).
 
@@ -56,12 +56,12 @@ const runLogStreamProbeEvery = 5 * time.Second
 const runLogStreamKeepalive = 15 * time.Second
 
 // AdminRunLogStream handles GET /api/admin/runs/{id}/logs/stream
-// (BOOP-389). Registered WITHOUT enforceJSONAccept: the response
+// (BOOP-138). Registered WITHOUT enforceJSONAccept: the response
 // is text/event-stream, not JSON, so the Accept gate would
 // reject the EventSource's own request (text/event-stream) and
 // every proxied reconnect with a 406.
 //
-// A terminal run is 409 — the persisted log (BOOP-388) is the
+// A terminal run is 409 — the persisted log (BOOP-137) is the
 // read path for terminal runs; a live stream for a run that
 // already ended would relay nothing.
 func (h *Handler) AdminRunLogStream(w http.ResponseWriter, r *http.Request) {
@@ -257,7 +257,7 @@ func (h *Handler) relayPodLogs(
 
 // sseEndEvent emits the final `event: end` carrying the run's
 // status read fresh from the store, so the client can fall back
-// to the artifact logs (BOOP-388). Uses a fresh context: the
+// to the artifact logs (BOOP-137). Uses a fresh context: the
 // stream's own context may already be expired at the deadline.
 // Returns false when the client connection is already gone.
 func (h *Handler) sseEndEvent(w http.ResponseWriter, flusher http.Flusher, runID string) bool {

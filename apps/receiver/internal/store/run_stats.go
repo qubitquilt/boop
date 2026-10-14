@@ -1,6 +1,6 @@
 package store
 
-// BOOP-385: the per-run analysis-conditions row. The runner
+// BOOP-134: the per-run analysis-conditions row. The runner
 // computes repo size, diff shape, and the codegraph index
 // result every run and used to log-and-drop them; this table
 // persists the numbers a POST carries at end-of-run.
@@ -19,7 +19,7 @@ import (
 )
 
 // ErrUnknownRunStats means the run has no stats row — the
-// normal state for every run before BOOP-385 and for any run
+// normal state for every run before BOOP-134 and for any run
 // whose stats POST never landed.
 var ErrUnknownRunStats = errors.New("store: unknown run stats")
 

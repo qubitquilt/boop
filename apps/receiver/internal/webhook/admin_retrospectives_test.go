@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-354 admin-surface tests.
+// BOOP-103 admin-surface tests.
 //
 // The behaviors worth pinning are the anti-misreading guards. Each one
 // exists because the alternative is an admin page that invites a decision
@@ -28,7 +28,7 @@ func boop348Seed(t *testing.T, h *Handler) {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	now := "2026-10-09T00:00:00Z"
-	// BOOP-372: the runs FK demands a prs row per seeded run;
+	// BOOP-121: the runs FK demands a prs row per seeded run;
 	// the ensure is what a real writer now does first.
 	for _, pr := range []int{42, 43} {
 		if err := h.store.EnsurePR(ctx, "tenant-1", "acme", "widgets", pr); err != nil {

@@ -1,4 +1,4 @@
-// run.jsonl artifact tests (BOOP-387): the envelope builder
+// run.jsonl artifact tests (BOOP-136): the envelope builder
 // serializes the accumulated runLog lines verbatim, and the
 // 10 MB cap keeps the LAST lines (the end is where failures
 // live) behind a truncation marker that is the first line.

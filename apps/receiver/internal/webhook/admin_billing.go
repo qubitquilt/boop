@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-275e: the per-tenant billing overview.
+// BOOP-32: the per-tenant billing overview.
 //
 //	GET /api/admin/billing
 //
@@ -19,12 +19,12 @@ import (
 )
 
 // AdminBillingResponse is the body of GET /api/admin/billing
-// (BOOP-275e).
+// (BOOP-32).
 type AdminBillingResponse struct {
 	Tenants []store.PlatformBillingRow `json:"tenants"`
 }
 
-// AdminBilling serves GET /api/admin/billing (BOOP-275e).
+// AdminBilling serves GET /api/admin/billing (BOOP-32).
 // Per-tenant billing overview; the Stripe shape is stubbed
 // pending the follow-up ticket.
 func (h *Handler) AdminBilling(w http.ResponseWriter, r *http.Request) {

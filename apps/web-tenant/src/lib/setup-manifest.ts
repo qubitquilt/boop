@@ -2,7 +2,7 @@ import { load } from "js-yaml";
 import schema from "./setup-manifest.schema.json";
 
 /**
- * BOOP-283 D3: client-side setup-manifest validation. The
+ * BOOP-40 D3: client-side setup-manifest validation. The
  * editor accepts YAML (what .boop/setup.yaml actually is)
  * or JSON; this module parses, shape-checks against the
  * extracted schema (setup-manifest.schema.json — hand

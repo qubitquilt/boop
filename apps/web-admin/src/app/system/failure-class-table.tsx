@@ -1,6 +1,6 @@
 import type { components } from "@boop/api-client/admin";
 
-// BOOP-392: the failure-class breakdown table, shared by the
+// BOOP-141: the failure-class breakdown table, shared by the
 // /system page and the /metrics/errors deep dive.
 
 type FailureClass = components["schemas"]["SystemHealthFailureClass"];

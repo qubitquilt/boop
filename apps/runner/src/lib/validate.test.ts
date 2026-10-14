@@ -19,7 +19,7 @@ function finding(over: Partial<Finding> = {}): Finding {
   };
 }
 
-// BOOP-343: the validator no longer parses a JSON verdict array.
+// BOOP-92: the validator no longer parses a JSON verdict array.
 // Fixtures inject `deps.decide` and answer the three questions the
 // validator asks per finding (`v_<i>` verdict, `s_<i>` severity,
 // `e_<i>` evidence).
@@ -88,7 +88,7 @@ test("applyVerdicts tolerates null/undefined findings in the input", () => {
   assert.equal(result.rejected.length, 1);
 });
 
-test("applyVerdicts replaces a previous revision annotation instead of appending (BOOP-320)", () => {
+test("applyVerdicts replaces a previous revision annotation instead of appending (BOOP-70)", () => {
   // canon#5: the validator revised the same finding in
   // consecutive passes and the body accumulated a second
   // "(severity revised by challenge pass: …)" block — new text
@@ -116,7 +116,7 @@ test("applyVerdicts replaces a previous revision annotation instead of appending
   assert.match(body, /^This JSON\.parse call can throw/);
 });
 
-test("applyVerdicts re-revising to the same severity is not a revision (BOOP-320)", () => {
+test("applyVerdicts re-revising to the same severity is not a revision (BOOP-70)", () => {
   // After pass 1 folds optional → follow-up, a pass-2 verdict
   // of "revised → follow-up" applied to the already-revised
   // finding changes nothing: it must not count as `revised`
@@ -332,10 +332,10 @@ test("defaultValidateFindings returns [] for an empty findings list", async () =
   assert.deepEqual(verdicts, []);
 });
 
-// --- BOOP-316: validator evidence feed + rationale recording -------------
+// --- BOOP-66: validator evidence feed + rationale recording -------------
 
 test("expert stream digests ride the decision state as structured evidence", async () => {
-  // BOOP-316's evidence feed, now a field on the state object
+  // BOOP-66's evidence feed, now a field on the state object
   // rather than a markdown section. The `e_<i>` question is what
   // reads it.
   let state: { evidence?: Record<string, string>; findings?: unknown[] } = {};
@@ -384,7 +384,7 @@ test("applyVerdicts stamps validatorReason on revised findings alongside the bod
 });
 
 test("expert digests reach the decision state from deps.streamsDir", async () => {
-  // Wire the streams dep the same way the runtime does (BOOP-315)
+  // Wire the streams dep the same way the runtime does (BOOP-65)
   // and capture the structured state the request carries.
   let state: { evidence?: Record<string, string> } = {};
   const deps = {

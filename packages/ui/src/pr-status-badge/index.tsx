@@ -10,7 +10,7 @@ export type PrStatusBadgeProps = {
   status: PrStatus;
 };
 
-// BOOP-278 278b: fixed color + glyph pair per state. The marketing copy
+// BOOP-35 278b: fixed color + glyph pair per state. The marketing copy
 // in PrStatusBadge stays short — it sits inside a row, not a hero.
 const states: Record<
   PrStatus,

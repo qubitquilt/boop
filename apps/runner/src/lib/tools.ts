@@ -64,14 +64,14 @@ export const RUN_COMMAND_OUTPUT_CAP_BYTES = 20_000;
 export const READ_FILE_CAP_BYTES = 20_000;
 export const GIT_DIFF_TIMEOUT_MS = 30_000;
 export const GIT_DIFF_OUTPUT_CAP_BYTES = 50_000;
-// BOOP-360: the graph tool's budget. A warmed `callers --json`
+// BOOP-109: the graph tool's budget. A warmed `callers --json`
 // is ~150 ms, so the timeout is a ceiling against a hung binary
 // rather than a performance target. The output cap is the one
 // that matters: the payload is dense, and one uncapped call can
 // evict everything the run had built up.
 export const CODEGRAPH_TOOL_TIMEOUT_MS = 20_000;
 export const CODEGRAPH_TOOL_OUTPUT_CAP_BYTES = 30_000;
-// git_log caps (BOOP-362). The timeout is generous because
+// git_log caps (BOOP-111). The timeout is generous because
 // `git log --follow` walks a rename chain; the output cap is the
 // knob that matters, since `-p` emits full patches.
 export const GIT_LOG_TIMEOUT_MS = 30_000;
@@ -167,7 +167,7 @@ function assertSafeCommand(cmd: unknown): void {
     if (SECRET_TOKENS.some((s) => l.includes(s.toLowerCase()))) {
       throw new Error(`run_command: blocked secret reference '${t}'`);
     }
-    // BOOP-316: `go env <var>` is the Go toolchain's config query,
+    // BOOP-66: `go env <var>` is the Go toolchain's config query,
     // not the env-dump binary. The 2026-09-09 higharc/canon#1 run
     // burned three recovery turns on this false positive (the model
     // needed GOMODCACHE to inspect an upstream dependency, in
@@ -215,7 +215,7 @@ function resolveInsideRepo(repoDir: string, p: unknown): string {
   return resolved;
 }
 
-// BOOP-410: the fixer's git surface is an ALLOWLIST, not a denylist.
+// BOOP-159: the fixer's git surface is an ALLOWLIST, not a denylist.
 //
 // The fixer is the first agent whose output becomes a push to a
 // customer branch, which changes the calculus: a denylist miss in
@@ -225,7 +225,7 @@ function resolveInsideRepo(repoDir: string, p: unknown): string {
 // refused — including the tempting ones: `add` (staging is the
 // runner's job), `commit`, `push`, `reset --hard`, `checkout`,
 // `clean`, `config`, `remote`. The commit + push happen in the
-// runner, outside the tool, in exactly one place (BOOP-412).
+// runner, outside the tool, in exactly one place (BOOP-161).
 //
 // Belt-grade, not parser-grade: tokens are split on whitespace and
 // shell separators, and leading/trailing operator noise is trimmed,
@@ -288,7 +288,7 @@ export const _FIXER_SURFACE = { assertFixerGitSurface, FIXER_GIT_ALLOWLIST };
 export type ToolSurface = "review" | "fixer";
 
 /**
- * BOOP-410/411: one guarded shell execution — the generic token
+ * BOOP-159/BOOP-160: one guarded shell execution — the generic token
  * denylist (assertSafeCommand, inside runCommand) plus, on the
  * fixer surface, the read-only git allowlist. The run_command tool
  * and the autofix loop's authoritative suite re-run both go through
@@ -316,7 +316,7 @@ export async function runGuardedShellCommand(
   return runCommand(execFile, repoDir, command, caps);
 }
 
-// BOOP-407: the toolchain cache homes ride through to run_command
+// BOOP-156: the toolchain cache homes ride through to run_command
 // children. The image ENV pins GOCACHE / GOPATH / CARGO_HOME /
 // PIP_CACHE_HOME / npm_config_cache at /work/.boop-cache/*, but the
 // child env below is a replacement, not a merge — without the
@@ -403,7 +403,7 @@ async function runCommand(
     } else if (e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
       errorName = "output_truncated";
     } else if (typeof e?.code === "number") {
-      // BOOP-412: the production execFile is promisified child_process
+      // BOOP-161: the production execFile is promisified child_process
       // execFile — a non-zero child exit REJECTS with the numeric
       // exit code on `error.code` and no `exitCode` on the result.
       // Without this branch the autofix loop's authoritative suite
@@ -430,7 +430,7 @@ async function readRepoFile(
   capBytes: number,
 ): Promise<{ path: string; content: string; truncated: boolean; totalBytes: number }> {
   const resolved = resolveInsideRepo(repoDir, p);
-  // BOOP-202: the setup manifest lives at `.boop/setup.yaml` and
+  // BOOP-8: the setup manifest lives at `.boop/setup.yaml` and
   // is the runner's per-Job contract for setup steps + tests. A
   // prompt-injected PR must not be able to read it back to the
   // LLM (a hostile PR could otherwise feed the model a
@@ -510,11 +510,11 @@ async function runGitDiff(
 type RunCommandCaps = { timeoutMs: number; outputCapBytes: number };
 type ReadFileCaps = { capBytes: number };
 type GitDiffCaps = { timeoutMs: number; outputCapBytes: number };
-// BOOP-360: the graph tool's caps. A graph query returns a dense
+// BOOP-109: the graph tool's caps. A graph query returns a dense
 // payload, so outputCapBytes is the knob that keeps one call from
 // evicting the run's working context.
 type CodeGraphCaps = { timeoutMs: number; outputCapBytes: number };
-// BOOP-362: git_log's caps.
+// BOOP-111: git_log's caps.
 type GitLogCaps = { timeoutMs: number; outputCapBytes: number };
 
 function capsForDeps(deps: { caps?: { runCommand?: Partial<RunCommandCaps>; readFile?: Partial<ReadFileCaps>; gitDiff?: Partial<GitDiffCaps>; codeGraph?: Partial<CodeGraphCaps>; gitLog?: Partial<GitLogCaps> } } | null | undefined): {
@@ -547,7 +547,7 @@ gitLog: {
   };
 }
 
-// BOOP-360: the `code_graph` tool.
+// BOOP-109: the `code_graph` tool.
 //
 // Deliberately a native SDK tool rather than a `run_command`
 // escape hatch. The shell denylist blocks network primitives and
@@ -587,7 +587,7 @@ function codeGraphTool(
         .optional()
         .describe("Maximum callers/callees to return per direction. Default 20."),
     }),
-    // BOOP-311: engine-side deadline mirroring the execFile
+    // BOOP-61: engine-side deadline mirroring the execFile
     // timeout beneath it, same shape as the other two tools.
     timeoutMs: caps.timeoutMs,
     // A graph query is a read: cheap, but a model that fires ten
@@ -613,7 +613,7 @@ function codeGraphTool(
             callees: [],
             notFound: true as const,
           };
-      // BOOP-222d: capture like run_command does. Fire-and-forget;
+      // BOOP-19: capture like run_command does. Fire-and-forget;
       // observability, not correctness. The stdout we record is the
       // post-cap text, which is what the model actually saw.
       const rt = deps.artifacts as
@@ -637,7 +637,7 @@ export function toolsAvailable(ctx: Partial<Ctx> | null | undefined, deps: Parti
   );
 }
 
-// BOOP-411: the fixer's edit size cap. A generated file bigger than
+// BOOP-160: the fixer's edit size cap. A generated file bigger than
 // this is not a mechanical fix; it is a bundle the bounds check
 // should see, not one edit_file should ship silently.
 export const EDIT_FILE_CAP_BYTES = 200_000;
@@ -702,7 +702,7 @@ export function buildAgentTools(
   if (!toolsAvailable(ctx, deps)) {
     return [];
   }
-  // BOOP-410: scoping is by stage, not global. The review path's
+  // BOOP-159: scoping is by stage, not global. The review path's
   // surface keeps today's behavior; the fixer stage flips git from
   // deny to allow (read-only plumbing only — see
   // assertFixerGitSurface).
@@ -712,7 +712,7 @@ export function buildAgentTools(
   const fs = deps.fs!;
   const range = ctx?.diffRange ?? deps.diffRange ?? reviewRange(ctx as Partial<Ctx>);
   const caps = capsForDeps(deps as { caps?: { runCommand?: Partial<RunCommandCaps>; readFile?: Partial<ReadFileCaps>; gitDiff?: Partial<GitDiffCaps>; codeGraph?: Partial<CodeGraphCaps> } });
-  // BOOP-360: the graph tool is registered only when the repo
+  // BOOP-109: the graph tool is registered only when the repo
   // actually has an index. `buildAgentTools` is sync and the
   // index probe is a stat, so the check rides on the fs seam's
   // synchronous-ish surface via an already-resolved flag the
@@ -735,7 +735,7 @@ export function buildAgentTools(
             "A single shell command to run in the PR's working directory.",
           ),
       }),
-      // BOOP-311: engine-side deadline race. The agent SDK
+      // BOOP-61: engine-side deadline race. The agent SDK
       // bounds the round's WAIT on the tool body (a body that
       // ignores ctx.signal keeps running detached, its result
       // discarded). Mirrors RUN_COMMAND_TIMEOUT_MS so the
@@ -743,7 +743,7 @@ export function buildAgentTools(
       // aligned. Defense in depth: the SDK's timeout fires
       // first if the child process stalls past the wall clock.
       timeoutMs: RUN_COMMAND_TIMEOUT_MS,
-      // BOOP-311: bounded parallel execFile. Without this the
+      // BOOP-61: bounded parallel execFile. Without this the
       // model can stack a dozen `npm test` runs in one round;
       // each execFile spawns a child process. A pool of 2 lets
       // the model verify two paths in parallel (e.g. test +
@@ -757,7 +757,7 @@ export function buildAgentTools(
           caps.runCommand,
           surface,
         );
-        // BOOP-222d: capture the run_command invocation as it
+        // BOOP-19: capture the run_command invocation as it
         // happens. stdout / stderr are truncated at 64 KB
         // each inside the runtime's record (truncated flag
         // included). Fire-and-forget; observability, not
@@ -783,7 +783,7 @@ export function buildAgentTools(
             "Path to a file inside the PR's working directory, relative to the repo root.",
           ),
       }),
-      // BOOP-311: fs.readFile is fast but unbounded parallel
+      // BOOP-61: fs.readFile is fast but unbounded parallel
       // reads can blow the context window if the model walks
       // dozens of files in one round. 4 lets the model inspect
       // a handful of files in parallel (e.g. a struct + its
@@ -805,12 +805,12 @@ export function buildAgentTools(
             "Optional file path (relative to the repo root) to limit the diff to. Omit to see the whole range.",
           ),
       }),
-      // BOOP-311: mirrors GIT_DIFF_TIMEOUT_MS at the SDK
+      // BOOP-61: mirrors GIT_DIFF_TIMEOUT_MS at the SDK
       // layer. execFile already times out at
       // GIT_DIFF_TIMEOUT_MS; this is defense in depth so a
       // stalled child doesn't park the round forever.
       timeoutMs: GIT_DIFF_TIMEOUT_MS,
-      // BOOP-311: parallel git_diff calls are heavier than
+      // BOOP-61: parallel git_diff calls are heavier than
       // reads (the model walks a wider file surface). 2
       // matches run_command's parallel ceiling.
       maxConcurrency: 2,
@@ -825,7 +825,7 @@ export function buildAgentTools(
           };
         }
         const out = await runGitDiff(execFile, repoDir, range, p, caps.gitDiff);
-        // BOOP-222c: capture the diff text on first read.
+        // BOOP-19: capture the diff text on first read.
         // The runtime's once-per-run guard skips subsequent
         // reads of the same diff. Truncated diffs are still
         // recorded: the 50 KB-capped bytes are exactly what
@@ -841,7 +841,7 @@ export function buildAgentTools(
         return out;
       },
     }),
-    // BOOP-360: the code graph, on demand. BOOP-359 gives every
+    // BOOP-109: the code graph, on demand. BOOP-108 gives every
     // expert the same pre-rendered briefing, but a reviewer that
     // spots something interesting still has to follow it: "this
     // new helper shadows an existing one — which?" or "where is
@@ -849,19 +849,19 @@ export function buildAgentTools(
     // the agent pulling its own.
     //
     // Registered ONLY when an index exists, so a repo onboarded
-    // before BOOP-358 sees exactly the same three tools as today.
-    // BOOP-410: the fixer's write tool, registered ONLY on the fixer
+    // before BOOP-107 sees exactly the same three tools as today.
+    // BOOP-159: the fixer's write tool, registered ONLY on the fixer
     // surface. A native SDK tool rather than a run_command escape
-    // hatch (the same reasoning BOOP-360 applied to code_graph): the
+    // hatch (the same reasoning BOOP-109 applied to code_graph): the
     // write goes through the repo-dir guard and the write-side path
-    // denylist (lib/autofix_select.ts, BOOP-409 — same predicate the
+    // denylist (lib/autofix_select.ts, BOOP-158 — same predicate the
     // fixer's selection already honors), with a hard size cap. Full-
     // contents replace, not a patch: the agent reads the file first,
     // so a whole-file write is the honest contract and no patch
     // dialect can drift.
     ...(surface === "fixer" ? [editFileTool(fs, repoDir, deps)] : []),
     ...(codeGraphReady ? [codeGraphTool(execFile, repoDir, caps.codeGraph, deps)] : []),
-    // BOOP-362: git history for a path. Registered only under its
+    // BOOP-111: git history for a path. Registered only under its
     // own `code_history` flag, independent of `code_graph`: clone
     // depth is a storage cost decision and the two should be
     // tunable separately (a tenant can want one without the
@@ -873,7 +873,7 @@ export function buildAgentTools(
 }
 
 /**
- * BOOP-362: the `git_log` tool.
+ * BOOP-111: the `git_log` tool.
  *
  * A path-scoped history query, not blame. Blame answers "who wrote
  * this line", which a code review rarely needs; this answers "why
@@ -913,7 +913,7 @@ function gitLogTool(
         .optional()
         .describe("Include each commit's patch. Off by default; patches are large."),
     }),
-    // BOOP-311: engine-side deadline mirroring the execFile
+    // BOOP-61: engine-side deadline mirroring the execFile
     // timeout beneath it.
     timeoutMs: caps.timeoutMs,
     // Heavier than a read: `--follow` walks the rename chain.

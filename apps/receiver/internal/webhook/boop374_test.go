@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-374: the classification POST drives pr_findings.state and
+// BOOP-123: the classification POST drives pr_findings.state and
 // the prior-findings read serves the open set. The strict bar:
 // only `fixed` resolves, `not-verifiable` does nothing, and a
 // retried POST re-transitions nothing.

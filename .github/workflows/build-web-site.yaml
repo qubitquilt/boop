@@ -9,7 +9,7 @@ on:
       # Every workspace package feeds the checks job (turbo lint /
       # typecheck / test cover the whole workspace), and web-site
       # imports @boop/ui/tokens.css, so a package change must trigger
-      # this workflow either way. BOOP-339's recorded lesson applies:
+      # this workflow either way. BOOP-89's recorded lesson applies:
       # keep the filter wider than what the job reads — a filter
       # narrower than the checks silently skips the check it was
       # added to run.
@@ -34,7 +34,7 @@ on:
       - 'tsconfig.base.json'
       - '.github/workflows/build-web-site.yaml'
 
-# BOOP-397: cancel superseded runs instead of queueing them — a
+# BOOP-146: cancel superseded runs instead of queueing them — a
 # pushed-over build produces a digest nothing will ever pin
 # (sync-image-digests opens a PR, it does not commit), so a
 # superseded run only burns a runner slot and cache entries.
@@ -45,7 +45,7 @@ env:
   IMAGE: ghcr.io/qubitquilt/boop-web-site
 
 jobs:
-  # BOOP-399: workspace lint, typecheck and unit tests. Nothing in CI
+  # BOOP-148: workspace lint, typecheck and unit tests. Nothing in CI
   # ran `pnpm lint` or `pnpm test` before this job existed — the unit
   # tests in web-admin, web-tenant and packages/api-client had never
   # executed in CI. A broken test surfaced only as a Next.js build
@@ -123,7 +123,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # BOOP-402: one persistent, resource-bounded buildkitd (a
+          # BOOP-151: one persistent, resource-bounded buildkitd (a
           # StatefulSet in homelab-infra, apps/dev-tools/github-runner/
           # overlays/pugquilt/buildkit-builder.yaml) instead of a fresh
           # unbounded pod per job. The old kubernetes driver cost 33-34s
@@ -188,7 +188,7 @@ jobs:
           platforms: linux/arm64
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
-          # BOOP-403: the BuildKit cache lives on the in-cluster
+          # BOOP-152: the BuildKit cache lives on the in-cluster
           # registry (buildcache.buildx-builder.svc:5000 — a
           # registry:2 pod with a 40Gi PVC in homelab-infra): LAN
           # latency instead of the GHA cache API over the internet,

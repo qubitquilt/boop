@@ -71,21 +71,21 @@ export KUBECONFIG=~/.kube/config
 make run
 ```
 
-The per-Job HMAC secret (`BOOP_JOB_TOKEN_SECRET`, BOOP-213)
+The per-Job HMAC secret (`BOOP_JOB_TOKEN_SECRET`, BOOP-13)
 and the session JWT secret (`BOOP_SESSION_JWT_SECRET`,
-BOOP-241/250) are required for the receiver to boot;
+BOOP-23/BOOP-24) are required for the receiver to boot;
 both can be generated with `openssl rand -hex 32`.
 
-The tenant OAuth flow (BOOP-250) builds its `redirect_uri` from
+The tenant OAuth flow (BOOP-24) builds its `redirect_uri` from
 `PUBLIC_API_URL` when set (`<base>/auth/callback`); the value
 must match the `https://app.booppr.com/auth/callback` callback
 URL registered on the BoopPr GitHub App. When unset the
 receiver derives it from the request host, honouring
 `X-Forwarded-Proto`. One static callback serves every tenant —
 the slug rides the `boop_oauth_tenant` cookie, not the path
-(BOOP-336).
+(BOOP-86).
 
-The platform-admin sign-in flow (BOOP-337) is a separate pair of
+The platform-admin sign-in flow (BOOP-87) is a separate pair of
 routes on the admin origin. Its `redirect_uri` comes from
 `BOOP_ADMIN_UI_URL` (`<base>/auth/admin/callback`), never from
 `PUBLIC_API_URL` — the admin console runs on
@@ -101,46 +101,46 @@ install path reads (`BOOP_PLATFORM_OAUTH_CLIENT_ID` /
 `_SECRET`), and admission is ownership of the `qubitquilt` org
 — there is no IdP and no `platform_admins` row to seed.
 
-The platform-admin surface (`/api/admin/*`, BOOP-251d) is
+The platform-admin surface (`/api/admin/*`, BOOP-25) is
 gated on `BOOP_PLATFORM_ADMIN_IDS` — a comma-separated list
 of GitHub user ids that get the `platform_admin` claim at
 JWT mint. Unset, the admin surface 403s every caller.
 
 ## Endpoints
 
-- `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-240). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret. Handles `pull_request`, `issue_comment`, and the App-management events `installation` / `installation_repositories` (BOOP-241).
-- `POST /webhook/legacy` — legacy single-App webhook entry point. Reserved for the BOOP-240 → BOOP-241 migration window; BOOP-241e drops it once every tenant has migrated.
+- `POST /webhook/{slug}` — per-tenant webhook entry point (BOOP-22). The Traefik IngressRoute the receiver emits routes `<Host>/webhook/<slug>` here; the slug is the tenant id and HMAC verify uses the tenant's encrypted secret. Handles `pull_request`, `issue_comment`, and the App-management events `installation` / `installation_repositories` (BOOP-23).
+- `POST /webhook/legacy` — legacy single-App webhook entry point. Reserved for the BOOP-22 → BOOP-23 migration window; BOOP-23 drops it once every tenant has migrated.
 - `GET /health` — liveness/readiness
-- `GET /auth/tenant/{slug}/login` — start the GitHub OAuth user flow for the tenant (BOOP-250). Seeds the CSRF nonce cookie plus the `boop_oauth_tenant` slug cookie, and redirects to GitHub's authorize endpoint with the per-tenant App's `client_id`.
-- `GET /auth/callback` (`auth.TenantCallbackPath`) — GitHub's OAuth redirect target, static for every tenant (BOOP-250 + BOOP-336). Reads the tenant back out of the slug cookie, exchanges the code via the KMS-decrypted `client_secret`, verifies the `tenant_memberships` row (403 page for non-members), and issues the `boop_session` cookie (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT). The path is a constant because `main.go` registers it and `redirectURI` builds the `redirect_uri` from it — the same guard the admin routes use, after a bug where the admin `redirect_uri` pointed at this path and every admin sign-in 400'd.
-- `GET /auth/admin/login` — start the platform-admin GitHub OAuth flow (BOOP-337). Seeds the admin state cookie and redirects to GitHub with the platform App's `client_id` and the admin-origin `redirect_uri`.
-- `GET /auth/admin/callback` — the admin callback (BOOP-337). Exchanges the code, requires ownership of the `qubitquilt` org (403 page otherwise), and issues the `boop_admin_session` cookie signed with `BOOP_ADMIN_SESSION_JWT_SECRET`.
+- `GET /auth/tenant/{slug}/login` — start the GitHub OAuth user flow for the tenant (BOOP-24). Seeds the CSRF nonce cookie plus the `boop_oauth_tenant` slug cookie, and redirects to GitHub's authorize endpoint with the per-tenant App's `client_id`.
+- `GET /auth/callback` (`auth.TenantCallbackPath`) — GitHub's OAuth redirect target, static for every tenant (BOOP-24 + BOOP-86). Reads the tenant back out of the slug cookie, exchanges the code via the KMS-decrypted `client_secret`, verifies the `tenant_memberships` row (403 page for non-members), and issues the `boop_session` cookie (HttpOnly / Secure / SameSite=Strict, 24h HS256 JWT). The path is a constant because `main.go` registers it and `redirectURI` builds the `redirect_uri` from it — the same guard the admin routes use, after a bug where the admin `redirect_uri` pointed at this path and every admin sign-in 400'd.
+- `GET /auth/admin/login` — start the platform-admin GitHub OAuth flow (BOOP-87). Seeds the admin state cookie and redirects to GitHub with the platform App's `client_id` and the admin-origin `redirect_uri`.
+- `GET /auth/admin/callback` — the admin callback (BOOP-87). Exchanges the code, requires ownership of the `qubitquilt` org (403 page otherwise), and issues the `boop_admin_session` cookie signed with `BOOP_ADMIN_SESSION_JWT_SECRET`.
 - `POST /auth/admin/logout` — revoke the admin session's `jti` and clear the admin cookie.
-- `POST /auth/logout` — clear the session cookie and revoke the JWT's `jti` in the in-memory revocation list (BOOP-250c). POST-only.
-- `GET /api/me` — the verified session claims, behind `RequireSession` (BOOP-250 exit criterion). 401 without a valid `boop_session` cookie.
-- `GET /api/tenants/{id}` — tenant summary + plan limits (BOOP-251b / BOOP-260c, member role). Behind `RequireSession` + `RequireTenantRole`: a non-member gets 403 whether or not the tenant exists. The `plan_limits` block is what the billing page (BOOP-285c) renders; the limits themselves come from the plan ladder (`internal/store/pricing.go`, documented in `docs/pricing.md`).
-- `GET /api/tenants/{id}/config` — full `tenant_config` row (BOOP-273). Behind `RequireSession` + `RequireTenantRole(admin)`; an unknown tenant 403 and a missing row 404. The fields are the per-tenant persona, models, budget, runner image/resources, retention, allowlist, custom lenses.
-- `PATCH /api/tenants/{id}/config/{field}` — single-field update (BOOP-273). Behind `RequireTenantRole(admin)`. Validates against `internal/tenantconfig.Schema`; an invalid `budget.on_cap_behavior`, an unknown key, or a bad type returns 422 with the field + reason in the body. Each successful write lands an `audit_events` row (`config.<field>.update`) carrying the actor (from JWT claims), the RFC 6902 diff, and the request IP.
-- `GET /api/tenants/{id}/runs` — tenant-scoped run list (BOOP-251b, member role). Same response shape as `GET /api/runs`.
-- `GET /api/admin/metrics` — platform-wide counts (BOOP-251d). Behind `RequirePlatformAdmin`: requires the `platform_admin` claim from `BOOP_PLATFORM_ADMIN_IDS`.
-- `GET /api/admin/runs` + `GET /api/admin/runs/{id}` — the cross-tenant runs read surface (BOOP-383): every run with its telemetry; the detail adds the stage waterfall, per-skill telemetry, artifacts, lineage, and the `stats` block (BOOP-385). Platform-admin gated.
-- `GET /api/admin/runs/{id}/logs` — presigned GET for the persisted run log (BOOP-388). 409 while the run is still in flight.
-- `GET /api/admin/runs/{id}/logs/stream` — SSE relay of the running Job's container log (BOOP-389). Platform-admin gated.
-- `GET /api/admin/system/health` — the system-health aggregation (BOOP-391). Platform-admin gated.
-- `POST /api/admin/runs/{id}/rerun` / `POST /api/admin/runs/{id}/cancel` — the operator controls (BOOP-393 / BOOP-394): confirm + reason, audited.
-- `GET /api/reviews` — snapshot of in-flight and recent review Jobs (platform-admin gated since BOOP-395)
-- `GET /api/installations` — GitHub App installations (data layer; platform-admin gated since BOOP-395)
-- `GET /api/runs` — paginated run history (data layer; platform-admin gated since BOOP-395)
-- `GET /api/stats` — stats aggregations (data layer; platform-admin gated since BOOP-395)
+- `POST /auth/logout` — clear the session cookie and revoke the JWT's `jti` in the in-memory revocation list (BOOP-24). POST-only.
+- `GET /api/me` — the verified session claims, behind `RequireSession` (BOOP-24 exit criterion). 401 without a valid `boop_session` cookie.
+- `GET /api/tenants/{id}` — tenant summary + plan limits (BOOP-25 / BOOP-26, member role). Behind `RequireSession` + `RequireTenantRole`: a non-member gets 403 whether or not the tenant exists. The `plan_limits` block is what the billing page (BOOP-42) renders; the limits themselves come from the plan ladder (`internal/store/pricing.go`, documented in `docs/pricing.md`).
+- `GET /api/tenants/{id}/config` — full `tenant_config` row (BOOP-30). Behind `RequireSession` + `RequireTenantRole(admin)`; an unknown tenant 403 and a missing row 404. The fields are the per-tenant persona, models, budget, runner image/resources, retention, allowlist, custom lenses.
+- `PATCH /api/tenants/{id}/config/{field}` — single-field update (BOOP-30). Behind `RequireTenantRole(admin)`. Validates against `internal/tenantconfig.Schema`; an invalid `budget.on_cap_behavior`, an unknown key, or a bad type returns 422 with the field + reason in the body. Each successful write lands an `audit_events` row (`config.<field>.update`) carrying the actor (from JWT claims), the RFC 6902 diff, and the request IP.
+- `GET /api/tenants/{id}/runs` — tenant-scoped run list (BOOP-25, member role). Same response shape as `GET /api/runs`.
+- `GET /api/admin/metrics` — platform-wide counts (BOOP-25). Behind `RequirePlatformAdmin`: requires the `platform_admin` claim from `BOOP_PLATFORM_ADMIN_IDS`.
+- `GET /api/admin/runs` + `GET /api/admin/runs/{id}` — the cross-tenant runs read surface (BOOP-132): every run with its telemetry; the detail adds the stage waterfall, per-skill telemetry, artifacts, lineage, and the `stats` block (BOOP-134). Platform-admin gated.
+- `GET /api/admin/runs/{id}/logs` — presigned GET for the persisted run log (BOOP-137). 409 while the run is still in flight.
+- `GET /api/admin/runs/{id}/logs/stream` — SSE relay of the running Job's container log (BOOP-138). Platform-admin gated.
+- `GET /api/admin/system/health` — the system-health aggregation (BOOP-140). Platform-admin gated.
+- `POST /api/admin/runs/{id}/rerun` / `POST /api/admin/runs/{id}/cancel` — the operator controls (BOOP-142 / BOOP-143): confirm + reason, audited.
+- `GET /api/reviews` — snapshot of in-flight and recent review Jobs (platform-admin gated since BOOP-144)
+- `GET /api/installations` — GitHub App installations (data layer; platform-admin gated since BOOP-144)
+- `GET /api/runs` — paginated run history (data layer; platform-admin gated since BOOP-144)
+- `GET /api/stats` — stats aggregations (data layer; platform-admin gated since BOOP-144)
 - `POST /api/runs/{id}/telemetry` — runner reports final token + cost
 - `POST /api/runs/{id}/status` — runner reports lifecycle transitions
 
 The data-layer endpoints need `BOOP_DATABASE_URL` (a Postgres DSN;
-BOOP-290). Locally: `make dev-db`, then
+BOOP-47). Locally: `make dev-db`, then
 `export BOOP_DATABASE_URL='postgres://boop:boop@localhost:5432/boop?sslmode=disable'`.
 All of them — including the legacy reads and the rerun pair —
 are platform-admin gated (session + `platform_admin` claim,
-BOOP-395). See
+BOOP-144). See
 [docs/receiver.md](../../docs/receiver.md) for the full contract.
 
 ## Smoke

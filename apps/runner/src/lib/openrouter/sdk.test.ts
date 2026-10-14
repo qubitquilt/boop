@@ -1,4 +1,4 @@
-// Tests for the BOOP-313 helper that serializes a thrown
+// Tests for the BOOP-63 helper that serializes a thrown
 // expert failure into a JSON-safe shape for the artifact.
 // Lives in apps/runner/src/lib/openrouter/ to colocate with
 // the helper itself.

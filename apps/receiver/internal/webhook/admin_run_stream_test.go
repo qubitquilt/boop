@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-389: the SSE live-stream handler. The gate composition
+// BOOP-138: the SSE live-stream handler. The gate composition
 // mirrors main.go; the relay uses the same injectable
 // kubernetes.Interface seam the reconciler tests use (fake
 // clientset for structure, a real clientset against a slow

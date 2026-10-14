@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-373: GET /api/tenants/{id}/prs/{owner}/{repo}/{number} —
+// BOOP-122: GET /api/tenants/{id}/prs/{owner}/{repo}/{number} —
 // one endpoint that answers the whole PR view, so the page is one
 // fetch instead of four. The live GitHub fetch is best-effort: a
 // PR page that 502s because GitHub had a bad minute is worse than
@@ -20,13 +20,13 @@ import (
 
 // TenantPRDetailResponse is the body of the PR detail endpoint.
 // The `pr` block is the detail projection — the list's
-// TenantPRResponse plus the BOOP-370 fact columns the header
+// TenantPRResponse plus the BOOP-119 fact columns the header
 // renders. Deliberately omitted: tenant_id (the path scopes it)
 // and base_sha (clone plumbing, not a header concern).
 //
 // findings carries every pr_findings row for the PR — open AND
 // resolved — so the detail view can show what closed a finding
-// and which run did it (BOOP-380); the rollup carries the counts.
+// and which run did it (BOOP-129); the rollup carries the counts.
 type TenantPRDetailResponse struct {
 	PR              TenantPRDetailPR          `json:"pr"`
 	GitHubFresh     bool                      `json:"github_fresh"`
@@ -34,20 +34,20 @@ type TenantPRDetailResponse struct {
 	FindingsRollup  store.PRFindingsRollup    `json:"findings_rollup"`
 	TelemetryRollup store.PRTelemetryRollup   `json:"telemetry_rollup"`
 	Findings        []TenantPRFindingResponse `json:"findings"`
-	// BOOP-380 review F1: findings caps at the 200 newest-seen
+	// BOOP-129 review F1: findings caps at the 200 newest-seen
 	// rows while FindingsRollup counts every row on the PR, so a
 	// long-lived PR can serve a shorter array than the counts
 	// imply. This flag is keyed off the rollup — true means the
 	// array is truncated and the rollup is the whole truth.
 	FindingsTruncated bool `json:"findings_truncated"`
-	// BOOP-380 review #2 O2: the denominator for the flag, so a
+	// BOOP-129 review #2 O2: the denominator for the flag, so a
 	// consumer renders "showing 200 of N" without summing the
 	// rollup.
 	FindingsTotal int64 `json:"findings_total"`
 }
 
 // TenantPRDetailPR is the detail header's projection of the prs
-// row: the feed's fields plus the BOOP-370 GitHub facts. Nil
+// row: the feed's fields plus the BOOP-119 GitHub facts. Nil
 // pointers (draft/mergeable/counts/timestamps) mean "not fetched
 // yet" — the header renders those as unknown, not as zero.
 type TenantPRDetailPR struct {
@@ -74,7 +74,7 @@ type TenantPRDetailPR struct {
 // open, resolved, not-verifiable — on the detail page's
 // filterable table (the state column and findings_rollup carry
 // the lifecycle; resolved rows also carry ResolvedRunID). Lens
-// and severity are the BOOP-379 tag dimensions;
+// and severity are the BOOP-128 tag dimensions;
 // posted_comment_id links out to the GitHub discussion.
 type TenantPRFindingResponse struct {
 	Fingerprint     string `json:"fingerprint"`
@@ -94,13 +94,13 @@ type TenantPRFindingResponse struct {
 }
 
 // TenantPRDetail serves GET
-// /api/tenants/{id}/prs/{owner}/{repo}/{number} (BOOP-373).
+// /api/tenants/{id}/prs/{owner}/{repo}/{number} (BOOP-122).
 // RBAC: tenant member — the same gate as the PRs feed, so a
 // non-member gets the middleware's 403 and a PR belonging to
 // another tenant is simply unknown (404, matching
 // assertRunInTenant's cross-tenant shape).
 //
-// The live fetch updates the BOOP-370 fact columns when GitHub
+// The live fetch updates the BOOP-119 fact columns when GitHub
 // answers, so every page view is also the cheapest freshness
 // pass; the stamp never touches last_seen_at, so the feed's sort
 // does not move because someone opened the page.
@@ -250,7 +250,7 @@ func (h *Handler) TenantPRDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 // newTenantPRDetailPR projects the store row onto the detail
-// header's DTO. The BOOP-370 pointer columns pass through
+// header's DTO. The BOOP-119 pointer columns pass through
 // directly so nil stays "not fetched yet".
 func newTenantPRDetailPR(p store.PR) TenantPRDetailPR {
 	return TenantPRDetailPR{

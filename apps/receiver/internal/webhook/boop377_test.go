@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-377: the on-demand re-review of an already-reviewed SHA.
+// BOOP-126: the on-demand re-review of an already-reviewed SHA.
 // A succeeded Job becomes a lineage re-run (-r{N}, parent_run_id
 // anchored, audit row flagged); an active Job still 409s; the
 // webhook dedupe is untouched.

@@ -10,10 +10,10 @@
 //     an AI agent or CI override per-invocation without touching the
 //     user's config file.
 //
-// BOOP-395 removed the last of the shared-token machinery
+// BOOP-144 removed the last of the shared-token machinery
 // (BOOP_RUNNER_TOKEN / runner_token): the receiver gates rerun on the
 // platform-admin session middlewares, and the CLI's runner-token
-// field had no caller left. Auth is the session model (BOOP-289).
+// field had no caller left. Auth is the session model (BOOP-46).
 package config
 
 import (
@@ -27,8 +27,8 @@ import (
 // FileConfig is the on-disk shape of config.json. Field names are
 // stable; the env-var names map to the exported Go fields one-to-one.
 //
-// BOOP-289a rewrote the schema: the session model replaces the
-// legacy shared tokens. BOOP-395 removed the last consumer
+// BOOP-46 rewrote the schema: the session model replaces the
+// legacy shared tokens. BOOP-144 removed the last consumer
 // (the rerun command) and the field with it — an old config
 // file's `runner_token` key parses as an unknown key and is
 // ignored.
@@ -50,7 +50,7 @@ type FileConfig struct {
 	// server-side, but it skips commands the role can't
 	// use, so the failure mode is "command not available"
 	// rather than a 403 surprise. The receiver's RBAC
-	// (BOOP-251) stays the source of truth.
+	// (BOOP-25) stays the source of truth.
 	TenantRole string `json:"tenant_role,omitempty"`
 	// OAuthClientID is the CLI's public OAuth client id.
 	// The well-known default is `boop-cli`; an operator can
@@ -59,7 +59,7 @@ type FileConfig struct {
 }
 
 // WellKnownClientID is the CLI's public OAuth client id
-// (BOOP-289): not a secret, allow-listed per tenant by
+// (BOOP-46): not a secret, allow-listed per tenant by
 // tenants.allowed_cli_client_ids (migration v20).
 const WellKnownClientID = "boop-cli"
 
@@ -109,7 +109,7 @@ func Load() (FileConfig, error) {
 	if v := os.Getenv("BOOP_TENANT_ID"); v != "" {
 		cfg.TenantID = v
 	}
-	// BOOP-395: BOOP_RUNNER_TOKEN is no longer read — the
+	// BOOP-144: BOOP_RUNNER_TOKEN is no longer read — the
 	// legacy shared-token gate it fed is gone from the
 	// receiver (rerun moved behind the admin session gate).
 	if cfg.APIURL == "" {

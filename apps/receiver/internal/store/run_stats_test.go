@@ -1,6 +1,6 @@
 package store
 
-// BOOP-385: the run_stats table round-trip. The upsert is
+// BOOP-134: the run_stats table round-trip. The upsert is
 // idempotent (a re-run of the same job name re-records and
 // recorded_at moves); unreported figures stay NULL, never
 // zero; and the rollup is NULL-tolerant over sparse windows.

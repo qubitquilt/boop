@@ -3,7 +3,7 @@ import { KpiCard, Surface, SurfaceHeaderTitle, Button } from "@boop/ui";
 import type { KpiBlock } from "@boop/api-client/admin";
 import { adminApi } from "../lib/admin-api";
 
-// BOOP-392: the home page is real now — the four numbers come
+// BOOP-141: the home page is real now — the four numbers come
 // from the /api/admin/metrics KPI block, each card linking to
 // its page. The server-side composition follows the metrics
 // page's parallel-fetch pattern including its catch-to-null

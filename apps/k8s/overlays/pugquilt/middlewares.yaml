@@ -5,7 +5,7 @@
 #   rate-limit-webhook   — 300 req/min per source IP on /webhook
 #   body-limit          — 64 KB request body cap
 #
-# (BOOP-288 removed rate-limit-dashboard along with the
+# (BOOP-45 removed rate-limit-dashboard along with the
 # /dashboard/* route — the Go dashboard it served is gone;
 # the Next.js UIs talk to /api/* with session cookies.)
 #

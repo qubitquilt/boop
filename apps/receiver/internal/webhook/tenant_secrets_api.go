@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-283: the tenant secrets surface. Two endpoints,
+// BOOP-40: the tenant secrets surface. Two endpoints,
 // both tenant-admin gated (main.go composes
 // RequireSession(RequireTenantRole(RoleAdmin))):
 //
@@ -10,7 +10,7 @@ package webhook
 // The wire shape is deliberately its own resource (not a
 // config FieldDocument): values must never round-trip
 // through the config PATCH surface or its audit diffs
-// (BOOP-283 D6). The GET never returns ciphertext; the PUT
+// (BOOP-40 D6). The GET never returns ciphertext; the PUT
 // never echoes the value back.
 
 import (
@@ -58,7 +58,7 @@ func secretFingerprint(plaintext []byte) string {
 }
 
 // TenantSecretsGet handles GET /api/tenants/{id}/secrets
-// (BOOP-283 D4). Fingerprints + stamps only.
+// (BOOP-40 D4). Fingerprints + stamps only.
 func (h *Handler) TenantSecretsGet(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)
@@ -86,7 +86,7 @@ func (h *Handler) TenantSecretsGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // TenantSecretPut handles PUT /api/tenants/{id}/secrets/{kind}
-// (BOOP-283 D4). Encrypts with the KMS provider, upserts,
+// (BOOP-40 D4). Encrypts with the KMS provider, upserts,
 // audits `secret.update`, and returns the new fingerprint.
 // A KMS failure is a 503 (the write must not land as
 // plaintext or not at all with a 2xx).
@@ -146,7 +146,7 @@ func (h *Handler) TenantSecretPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Audit `secret.update` — details carry the kind +
-	// fingerprint only, never the value (BOOP-283 D6).
+	// fingerprint only, never the value (BOOP-40 D6).
 	if _, err := h.store.RecordAuditEvent(ctx, store.AuditEvent{
 		Action:   "secret.update",
 		Actor:    sessionActor(r),
@@ -174,7 +174,7 @@ func (h *Handler) TenantSecretPut(w http.ResponseWriter, r *http.Request) {
 
 // errTenantSecretDecrypt is the sentinel the BYOK
 // submit path surfaces when a stored key exists but the
-// KMS round trip fails (BOOP-283 review B1): the submit
+// KMS round trip fails (BOOP-40 review B1): the submit
 // fails closed rather than silently downgrading the Job
 // to the platform key while the tenant believes BYOK is
 // active.
@@ -182,7 +182,7 @@ var errTenantSecretDecrypt = errors.New("tenant BYOK key decrypt failed")
 
 // TenantOpenRouterKey resolves the tenant's stored
 // OpenRouter key for the submitJob injection path
-// (BOOP-283 D4, review B1). Outcomes:
+// (BOOP-40 D4, review B1). Outcomes:
 //
 //   - no row stored  → ("", nil): no BYOK intent; the
 //     platform key is the honest fallback.

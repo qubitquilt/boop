@@ -1,4 +1,4 @@
-// BOOP-287 D4/D5: minimal SVG chart primitives. No chart
+// BOOP-44 D4/D5: minimal SVG chart primitives. No chart
 // library exists in the workspace (KpiCard's sparkline is
 // the only prior art), so the metrics page renders bars
 // + an error overlay with the same inline-SVG approach.

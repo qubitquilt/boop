@@ -1,14 +1,14 @@
-# Wave 1 — finding fact-base (BOOP-438 · 456 · 441 · 457 · 450)
+# Wave 1 — finding fact-base (BOOP-298 · 456 · 441 · 457 · 450)
 
-> The first implementation wave of epic BOOP-436. It makes every
+> The first implementation wave of epic BOOP-296. It makes every
 > finding **evidence-backed** and **identity-persistent**, because the
 > memory and learning work in later waves keys off a stable finding.
 
-Status: **draft plan.** Authored 2026-10-14 (UTC). Covers BOOP-438,
-BOOP-456, BOOP-441, BOOP-457, and BOOP-450. The selection rationale is
+Status: **draft plan.** Authored 2026-10-14 (UTC). Covers BOOP-298,
+BOOP-316, BOOP-301, BOOP-317, and BOOP-310. The selection rationale is
 in [../competitive-landscape.md](../competitive-landscape.md); the wave
 ordering is in
-[./2026-10-14-boop-436-competitive-adoption-plan.md](./2026-10-14-boop-436-competitive-adoption-plan.md).
+[./2026-10-14-boop-296-competitive-adoption-plan.md](./2026-10-14-boop-296-competitive-adoption-plan.md).
 
 ## Why these five, together
 
@@ -50,7 +50,7 @@ something the code confirms, not just something the model asserted.
 
 ## Design decisions
 
-1. **Snippet anchoring replaces model line numbers (BOOP-438).** The
+1. **Snippet anchoring replaces model line numbers (BOOP-298).** The
    model emits a verbatim `existing_code` snippet per finding. Lines
    are resolved by a whitespace- and marker-insensitive sliding-window
    matcher over the hunk's new-side lines, then over the file content.
@@ -60,7 +60,7 @@ something the code confirms, not just something the model asserted.
    the most-cited review failure; the snippet is also the substrate for
    the evidence pack and the finding key.
 
-2. **Evidence pack is deterministic and bounded (BOOP-456).** For each
+2. **Evidence pack is deterministic and bounded (BOOP-316).** For each
    finding, extract: the code at the claimed line, the callers of
    mentioned identifiers via a bounded `grep`, import context, and
    blast-radius dependents. Hard char and result caps; a failed
@@ -70,7 +70,7 @@ something the code confirms, not just something the model asserted.
    identifier mining, not a Python-only regex, which is pr-af's known
    weakness).
 
-3. **Finding key is line-independent (BOOP-441).**
+3. **Finding key is line-independent (BOOP-301).**
    `path | category | normalized_snippet`, shared by the `pr_findings`
    fingerprint and the re-review checkpoint. A finding that moves down a
    file still matches. *Rationale:* the ledger's whole value is
@@ -78,7 +78,7 @@ something the code confirms, not just something the model asserted.
    store the new key beside the old and backfill lazily; no destructive
    change to landed rows.
 
-4. **Fail-closed re-review checkpoint (BOOP-441).** Narrow a re-review to
+4. **Fail-closed re-review checkpoint (BOOP-301).** Narrow a re-review to
    the delta only when every condition holds: the previous head is an
    ancestor of the new head, the base ref is unchanged, and a **config
    fingerprint** matches (model set, skill set and ceiling, prompt
@@ -86,7 +86,7 @@ something the code confirms, not just something the model asserted.
    that narrows wrongly silently skips review; review-more is the safe
    default.
 
-5. **Adversary is a separate, independent pass (BOOP-457).** A new
+5. **Adversary is a separate, independent pass (BOOP-317).** A new
    sub-stage after meta-review issues a skeptical challenge per finding:
    it drops challenged findings with a recorded reason and can add
    "hidden trap" findings. Skepticism rises when the PR looks
@@ -94,7 +94,7 @@ something the code confirms, not just something the model asserted.
    switch like `BOOP_VALIDATE_ENABLED`. *Rationale:* a second opinion
    from a distinct prompt catches what the first pass rationalises away.
 
-6. **Conservative framing (BOOP-450).** Sharpen the challenge and
+6. **Conservative framing (BOOP-310).** Sharpen the challenge and
    adversary prompts with the asymmetric cost ("keeping a wrong comment
    costs seconds; deleting a right one destroys a finding silently"),
    a protected-subject veto (memory safety, concurrency, linkage), a
@@ -106,9 +106,9 @@ Three pull requests; each lands and validates before the next.
 
 | PR | Tickets | Order inside the PR |
 |---|---|---|
-| 1 | BOOP-438, BOOP-456 | `parser.ts` snippet capture → `resolveLine` matcher → `evidence.ts` → validator input wiring |
-| 2 | BOOP-441 | line-independent key → `pr_findings` migration → `markers.ts` config fingerprint → fail-closed gate in `prior_findings.ts` |
-| 3 | BOOP-457, BOOP-450 | `adversary.ts` → new `workflow.ts` sub-stage → prompt framing |
+| 1 | BOOP-298, BOOP-316 | `parser.ts` snippet capture → `resolveLine` matcher → `evidence.ts` → validator input wiring |
+| 2 | BOOP-301 | line-independent key → `pr_findings` migration → `markers.ts` config fingerprint → fail-closed gate in `prior_findings.ts` |
+| 3 | BOOP-317, BOOP-310 | `adversary.ts` → new `workflow.ts` sub-stage → prompt framing |
 
 **Rationale.** 438 is the substrate every other ticket reads. 456 needs
 the snippet before it can extract code at the line. 441's key needs the

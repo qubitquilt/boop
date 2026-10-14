@@ -5,7 +5,7 @@ import { runnerImageSchema, runnerResourcesSchema, type RunnerImageDoc, type Run
 import { BoopApiError, tenantApi } from "@/lib/client-api";
 
 /**
- * BOOP-283b / D2: the runner screen. Image source
+ * BOOP-40 / D2: the runner screen. Image source
  * (repository + tag, optional pinned digest) over
  * runner_image; CPU/memory request-limit pairs + active
  * deadline over runner_resources — both zod-mirrored, each

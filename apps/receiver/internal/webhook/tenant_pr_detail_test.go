@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-373: the PR detail endpoint's handler behavior — one
+// BOOP-122: the PR detail endpoint's handler behavior — one
 // member-gated GET that answers the whole PR view, 404 for a
 // cross-tenant probe, and github_fresh: false when the live
 // fetch did not run.
@@ -43,7 +43,7 @@ func newBOOP373Fixture(t *testing.T) (*httptest.Server, *store.Store) {
 	}); err != nil {
 		t.Fatalf("seed pr: %v", err)
 	}
-	// The BOOP-370 facts, as a fetch would have stamped them.
+	// The BOOP-119 facts, as a fetch would have stamped them.
 	draft := true
 	mergeable := false
 	two := 2

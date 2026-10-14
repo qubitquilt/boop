@@ -79,7 +79,7 @@ import type {
 // Selection is capped at 3 to bound cost and keep each skill's
 // findings reconcilable against the others.
 export function selectSkills(ranked: string[]): string[] {
-  // BOOP-292 D5: the ceiling is the tier quota when the
+  // BOOP-49 D5: the ceiling is the tier quota when the
   // receiver resolved one; MAX_DISPATCH_SKILLS otherwise.
   const ceiling = dispatchCeiling();
   const seen = new Set<string>();
@@ -94,7 +94,7 @@ export function selectSkills(ranked: string[]): string[] {
   return panel;
 }
 
-// --- Tenant custom skills (BOOP-273d) -----------------------------------
+// --- Tenant custom skills (BOOP-30) -----------------------------------
 //
 // The tenant settings UI lets an admin author custom skills
 // ({name, prompt} entries). The receiver inlines them as
@@ -177,7 +177,7 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
     for (const f of parsed.findings) {
       if (f && !f.expert) f.expert = name;
     }
-    // BOOP-344: the severity backstop fires only for findings
+    // BOOP-93: the severity backstop fires only for findings
     // whose severity normalizeSeverity demoted, so the normal
     // path costs zero decision calls.
     let findings = await decideSeverities(
@@ -186,7 +186,7 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
       ctx,
       deps,
     );
-    // BOOP-344: a synthesized `(unparsed response)` finding whose
+    // BOOP-93: a synthesized `(unparsed response)` finding whose
     // body is raw model text gets screened before it flows into
     // the validator and the narrator as if it were real content.
     const screened = await screenUnparsedFindings(findings, ctx, deps);
@@ -218,13 +218,13 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
 //   1. classification.ranked (the classifier's picks from the
 //      tier menu) — top of the list via selectSkills, topped up
 //      to the ceiling from the menu when the list is short.
-//   2. the resolved menu itself (BOO-343) — the per-type pool
+//   2. the resolved menu itself (BOOP-343) — the per-type pool
 //      orders it first when the type is known, then the rest of
 //      the tier-eligible set in catalog order.
 // Both paths filter to skills that exist in the registry and are
 // in the resolved set.
 export function pickExperts(classification: Classification | null | undefined): string[] {
-  // BOOP-292 D5: "known" is now two gates — the registry
+  // BOOP-49 D5: "known" is now two gates — the registry
   // (does a file exist?) and the resolved set (did the
   // receiver's tier-filtered resolution include it?).
   const known = (name: string) => Boolean(SKILLS[name]) && isDispatchable(name);
@@ -233,7 +233,7 @@ export function pickExperts(classification: Classification | null | undefined): 
     const knownRanked = ranked.filter(known);
     const selected = selectSkills(knownRanked);
     if (selected.length > 0) {
-      // Backfill (BOO-343 follow-up): a partially-filtered ranked
+      // Backfill (BOOP-343 follow-up): a partially-filtered ranked
       // list — e.g. a classification reused from the narrative that
       // was ranked against an older resolved set — can return a
       // below-ceiling panel. Top up from the menu order so quota
@@ -255,7 +255,7 @@ export function pickExperts(classification: Classification | null | undefined): 
 }
 
 // menuRankedForType orders the resolved (tier-eligible) menu for
-// the fallback dispatch (BOO-343). The name keeps the per-type bias
+// the fallback dispatch (BOOP-343). The name keeps the per-type bias
 // visible at the call site: the per-type pool ranks first — when its
 // names appear in the menu — so a known PR type still biases the
 // panel; everything else follows in the menu's catalog order.
@@ -339,7 +339,7 @@ export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: str
           "",
         ]
       : []),
-    // BOOP-359: structural context for the changed symbols.
+    // BOOP-108: structural context for the changed symbols.
     // Counts and paths only — no source — because this block is
     // prepended to EVERY expert prompt. Use read_file (or the
     // code_graph tool) to read anything named here.
@@ -402,7 +402,7 @@ export function buildExpertPrompt(name: string, ctx: Ctx, deps: Deps, brief: str
     "Rules:",
     "- One finding per bullet. Do not combine unrelated concerns.",
     "- Cite exact file paths and line numbers when you have them.",
-    // BOOP-316: the 2026-09-09 higharc/canon#1 run's F1 quoted the
+    // BOOP-66: the 2026-09-09 higharc/canon#1 run's F1 quoted the
     // right mechanism but understated its own blast radius (titled
     // "one-step revert"; the branch actually taken,
     // `steps=0 → m.Down()`, reverts every migration). Impact claims
@@ -424,7 +424,7 @@ async function defaultExpert(
   deps: Deps,
   shared: ExpertShared = {},
 ): Promise<ExpertResult> {
-  // Tenant custom skills (BOOP-273d) resolve through the
+  // Tenant custom skills (BOOP-30) resolve through the
   // expertOverrides seam BEFORE the registry lookup: a custom
   // skill has no catalog file, so the registry throw below must
   // not fire for it. Checked first also means a custom skill can
@@ -503,7 +503,7 @@ async function defaultExpert(
   for (const f of parsed.findings) {
     if (f && !f.expert) f.expert = name;
   }
-  // BOOP-344: same two backstops as the streaming path above.
+  // BOOP-93: same two backstops as the streaming path above.
   let findings = await decideSeverities(
     parsed.findings,
     parsed.demotedSeverity,
@@ -555,7 +555,7 @@ async function readSkillBody(skillPath: string, fs: Deps["fs"], deps: Deps): Pro
 // model returned when normalizeSeverity mapped it to "info". One
 // silent demotion corrupts the kill filter's rejection accounting,
 // the rule escalator's Blocking promotions, the narrator's
-// re-tiering, and the summary table's tier column — so BOOP-344
+// re-tiering, and the summary table's tier column — so BOOP-93
 // needs to know which ones were demoted in order to ask about
 // exactly those.
 type ParsedExpert = {
@@ -629,11 +629,11 @@ export type RunExpertsResult = {
   findings: Finding[];
   lensTelemetry: LensTelemetry[];
   failed: Array<{ name: string; err: unknown }>;
-  // BOOP-319: names that actually executed this call (not
+  // BOOP-69: names that actually executed this call (not
   // snapshot-resumed, not skipped). The meta-review refine
   // re-pass reads this to tell "fresh work" from "the
   // snapshot replayed the first dispatch" — an all-skipped
-  // re-pass must not merge anything (BOOP-320).
+  // re-pass must not merge anything (BOOP-70).
   freshRuns: string[];
   // Findings / telemetry rows produced by the fresh runs
   // only — the slice a re-pass merge is allowed to take.
@@ -665,7 +665,7 @@ export async function runExperts(
   // We validate against EXPERT_POOL (the runtime lookup)
   // rather than EXPERTS (the registry) so test code that
   // monkey-patches the pool for fake experts doesn't have
-  // to keep two maps in sync. Tenant custom skills (BOOP-273d)
+  // to keep two maps in sync. Tenant custom skills (BOOP-30)
   // resolve through deps.expertOverrides instead of the pool,
   // so the seam counts as a valid name too.
   for (const name of names) {
@@ -709,7 +709,7 @@ export async function runExperts(
     findingsByExpert[f.expert] = bucket;
   }
   const results: Array<{ name: string; ok: boolean; err?: unknown; result?: unknown }> = [];
-  // BOOP-319: per-call fresh-work accounting. An expert that
+  // BOOP-69: per-call fresh-work accounting. An expert that
   // "resumed from snapshot" contributed nothing new this call;
   // only fresh executions land in these three.
   const freshRuns: string[] = [];
@@ -793,7 +793,7 @@ export async function runExperts(
     }
     deps.log?.("expert", "starting", { expert: name, snapshotCompleted: snapshot.completed.length });
     try {
-      // BOOP-315: each expert streams to its own
+      // BOOP-65: each expert streams to its own
       // streams/<runId>/<expert-name>/ dir. Appended across
       // workflow retries and meta-review refine re-passes so the
       // earlier attempt's partial stream survives.
@@ -976,7 +976,7 @@ async function writeDispatchSnapshot(deps: Deps, snapshot: DispatchSnapshot): Pr
     // non-enumerable → the file records `err: {}` and the
     // retry-triage reads back "[object Object]"). Replacer
     // flattens every Error in the snapshot via
-    // serializeExpertFailure (BOOP-313) so the full SDK
+    // serializeExpertFailure (BOOP-63) so the full SDK
     // structured detail — statusCode, body, contentType,
     // raw, durationMs, retryAfterMs — survives to disk.
     // A retried run sees the same shape it would have seen

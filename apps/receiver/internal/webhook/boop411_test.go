@@ -2,7 +2,7 @@ package webhook
 
 import "testing"
 
-// BOOP-411: the auto-fixer agent file must be mounted into the
+// BOOP-160: the auto-fixer agent file must be mounted into the
 // review Job's runner-config ConfigMap volume. The entry lives in
 // the HAND-WRITTEN Items prefix in jobbuilder.go — the generator
 // scans skills/boop/review/ only and would never recreate it — so

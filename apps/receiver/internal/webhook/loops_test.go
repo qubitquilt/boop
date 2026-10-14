@@ -2,7 +2,7 @@ package webhook
 
 // Tests for the background loops (loops.go). The poller
 // test moved here from the old dashboard_test.go as part
-// of the BOOP-288 rename so the test file matches the
+// of the BOOP-45 rename so the test file matches the
 // file that owns the code.
 
 import (

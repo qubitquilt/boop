@@ -181,7 +181,7 @@ func (h *Handler) StartJobReconciler(ctx context.Context, interval time.Duration
 // The grace (1h) matches jobTTLSeconds so a healthy review
 // that just hasn't heartbeated yet is never caught.
 //
-// BOOP-394: the cancel transition runs FIRST and
+// BOOP-143: the cancel transition runs FIRST and
 // MarkOrphanedRuns skips cancel-requested rows — a
 // deliberately canceled run must never be labeled an
 // orphaned failure. The run's row transitions here (30s
@@ -208,7 +208,7 @@ func (h *Handler) reconcileRunLifecycleOnce(ctx context.Context) {
 // the integration tests can drive a single pass without
 // spawning a goroutine.
 func (h *Handler) reconcileJobsOnce(ctx context.Context) {
-	// BOOP-351: scope the walk to review Jobs. Every review Job already
+	// BOOP-100: scope the walk to review Jobs. Every review Job already
 	// carries `app: boop` (jobbuilder.go), so this excludes the retrospective
 	// Job, which is labeled `app: boop-retrospective`.
 	//
@@ -273,7 +273,7 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			h.logger.Info("reconciled orphaned run", "job", name, "status", status)
 		}
 
-		// BOOP-272: write the tracked PR's final review
+		// BOOP-29: write the tracked PR's final review
 		// status. The PR was marked in_flight with this Job
 		// name as last_review_run_id; the terminal condition
 		// completes it. A no-op result (0 rows) is the
@@ -296,7 +296,7 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 			}
 		}
 
-		// BOOP-216: release the per-repo Lease. The
+		// BOOP-16: release the per-repo Lease. The
 		// holderIdentity is the Job name (set by
 		// submitJob's acquireLease call), so the
 		// release's compare-and-set clears the Lease
@@ -325,7 +325,7 @@ func (h *Handler) reconcileJobsOnce(ctx context.Context) {
 	}
 }
 
-// releaseLeaseForJob releases the BOOP-216 Lease for a
+// releaseLeaseForJob releases the BOOP-16 Lease for a
 // terminal Job, if any. The Lease lookup goes through
 // the store: the run row carries the InstallationID, the
 // Job annotations carry the owner + repo, and the

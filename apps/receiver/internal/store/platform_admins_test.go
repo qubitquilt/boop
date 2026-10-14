@@ -1,6 +1,6 @@
 package store
 
-// BOOP-279: platform_admins store tests. The lookup's
+// BOOP-36: platform_admins store tests. The lookup's
 // "sub OR verified email" contract and the upsert's
 // added_at/added_by preservation are the load-bearing
 // behaviours — the admin SSO callback depends on both.

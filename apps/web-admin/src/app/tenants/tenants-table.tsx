@@ -4,7 +4,7 @@ import Link from "next/link";
 import { DataTable, RunStatusBadge } from "@boop/ui";
 import type { AdminTenantEntry } from "@boop/api-client/admin";
 
-// BOOP-279c: the tenants table. Client component because the
+// BOOP-36: the tenants table. Client component because the
 // DataTable primitive is interactive (sort, pagination, CSV)
 // and column definitions are functions, which cannot cross
 // the server→client boundary — the server page fetches the

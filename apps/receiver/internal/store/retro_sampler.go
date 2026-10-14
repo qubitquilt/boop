@@ -1,6 +1,6 @@
 package store
 
-// Deterministic stratified candidate selection (BOOP-350).
+// Deterministic stratified candidate selection (BOOP-99).
 //
 // This is the sampler. Five strata, four precedence levels, and one
 // hard requirement: the same (windowSeed, allowlist, since) must return the

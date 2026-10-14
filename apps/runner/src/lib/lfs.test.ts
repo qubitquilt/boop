@@ -1,4 +1,4 @@
-// Tests for BOOP-201: LFS path-scoping.
+// Tests for BOOP-7: LFS path-scoping.
 //
 // `lfsPathsFromDiff` is the security-sensitive boundary in lfs.ts:
 // the input is PR-controlled (the diff range and the diff paths
@@ -349,7 +349,7 @@ test("pullLfsAll runs `git lfs pull` with cwd + env from the caller", async () =
 // B-2 fix: pullLfsAll's stated trigger is "git lfs is not
 // installed" — but the inner `git lfs pull` itself requires
 // the git-lfs binary, so the original fallback re-threw the
-// same way the pre-BOOP-201 unconditional pull did. The fix
+// same way the pre-BOOP-7 unconditional pull did. The fix
 // catches the inner failure and logs a warning so non-LFS
 // repos proceed cleanly and LFS repos see the real reason in
 // the run log.

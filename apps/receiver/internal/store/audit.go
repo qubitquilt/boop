@@ -74,7 +74,7 @@ func (s *Store) RecordAuditEvent(ctx context.Context, ev AuditEvent) (AuditEvent
 	if ev.OccurredAt.IsZero() {
 		ev.OccurredAt = time.Now().UTC()
 	}
-	// BOOP-290: RETURNING id replaces res.LastInsertId —
+	// BOOP-47: RETURNING id replaces res.LastInsertId —
 	// Postgres has no LastInsertId; the identity value rides
 	// back on the INSERT itself.
 	err := s.db.QueryRowContext(ctx, `
@@ -135,7 +135,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 
 // ListAuditEventsForTenant returns the most recent audit
 // events for a tenant, scoped to rows where the actor
-// belongs to the tenant. BOOP-274f: the tenant UI's audit
+// belongs to the tenant. BOOP-31: the tenant UI's audit
 // page renders this directly.
 //
 // The scoping predicate is "actor matches a tenant
@@ -154,7 +154,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 // tenant_repos tables to compute that, and a false
 // negative on the actor side is recoverable by
 // surfacing events tagged with `runner:` or `github:`
-// prefixes that a future BOOP-275 ticket might promote
+// prefixes that a future BOOP-32 ticket might promote
 // to per-tenant rows.
 //
 // Cursor is the opaque (occurred_at, id) keyset the
@@ -165,7 +165,7 @@ func (s *Store) ListAuditEventsForTenant(ctx context.Context, tenantID string, f
 	return s.listAuditEventsForTenant(ctx, tenantID, f, cursor, limit, false)
 }
 
-// ListAuditEventsForTenantAdmin is the BOOP-286 admin-mirror
+// ListAuditEventsForTenantAdmin is the BOOP-43 admin-mirror
 // read: the same query, widened to also include events
 // TARGETING the tenant regardless of actor — the admin
 // surface's config overrides (actor admin:…) and pause /
@@ -276,7 +276,7 @@ func (s *Store) listAuditEventsForTenant(ctx context.Context, tenantID string, f
 	return out, next, nil
 }
 
-// ListAuditEventsFilter is the BOOP-274f filter set. All
+// ListAuditEventsFilter is the BOOP-31 filter set. All
 // fields are optional. The cursor + limit arguments are
 // positional (the same shape ListRuns takes) so the
 // handler can re-use the existing keyset convention.

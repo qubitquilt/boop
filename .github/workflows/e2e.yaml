@@ -92,7 +92,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # BOOP-397: the runner pod is arm64 ubuntu with git and nothing
+      # BOOP-146: the runner pod is arm64 ubuntu with git and nothing
       # else. Chromium needs ~40 shared libraries that are not in the
       # base image, and `playwright install-deps` is the supported way
       # to get them. Same sudo apt-get shape api-drift.yaml uses for
@@ -103,14 +103,14 @@ jobs:
       # 84.8 MB of .deb, 6.2s in dpkg. Only the last of those is work
       # a cache could ever remove.
       #
-      # BOOP-397 also cached apt's fetch state here. It never worked,
+      # BOOP-146 also cached apt's fetch state here. It never worked,
       # and is now removed. actions/cache archives each path whole,
       # and apt's state lives in root-owned system directories while
       # the runner is non-root: tar could neither read the tree to
       # save it nor write into it to restore it. Making it readable
       # fixed the save (PR #415) and left the restore broken, so the
       # cache downloaded 39 MB it could not use. Measured across two
-      # runs: 42s cold against 45s warm. See BOO-146.
+      # runs: 42s cold against 45s warm. See BOOP-146.
       #
       # The real fix is these libraries in the runner image, so the
       # step finds nothing to install. That is a homelab-infra change.

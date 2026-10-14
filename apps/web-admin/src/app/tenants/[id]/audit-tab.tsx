@@ -4,7 +4,7 @@ import { DataTable, Surface, SurfaceHeaderTitle, toCsvMatrix, downloadCsvFile } 
 import type { TenantAuditResponse } from "@boop/api-client/admin-tenant";
 import { useApiData } from "../../../lib/use-api-data";
 
-// BOOP-286c: the tenant audit tab (read-only mirror). The
+// BOOP-43: the tenant audit tab (read-only mirror). The
 // platform-level audit page (/audit) covers the whole
 // fleet; this one is scoped to the tenant's members'
 // actions, exactly like the tenant UI's page.

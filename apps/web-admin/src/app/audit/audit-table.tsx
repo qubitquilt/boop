@@ -3,7 +3,7 @@
 import { DataTable, downloadCsvFile, toCsvMatrix } from "@boop/ui";
 import type { components } from "@boop/api-client";
 
-// BOOP-287c: the platform audit table + CSV export.
+// BOOP-44: the platform audit table + CSV export.
 
 type Event = components["schemas"]["PlatformAuditEvent"];
 

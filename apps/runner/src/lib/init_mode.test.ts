@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { runInitMode, type InitModeOpts } from "./init_mode.ts";
 import type { ExecFileLike, FsLike } from "../types.ts";
 
-// --- BOOP-214: init-mode helpers -----------------------------------------
+// --- BOOP-14: init-mode helpers -----------------------------------------
 
 function makeMockFs() {
   const calls: Array<[string, unknown[]]> = [];
@@ -78,7 +78,7 @@ const SHA = "0123456789abcdef0123456789abcdef01234567";
 //   3 git checkout           7 codegraph status --json
 //                            8 git rev-parse HEAD  -> SHA
 //
-// BOOP-358 added indices 6 and 7. Index 7 returns a real status
+// BOOP-107 added indices 6 and 7. Index 7 returns a real status
 // payload so the happy path logs a built index; the tests that
 // care about the no-graph path override this.
 function standardStdout(): string[] {
@@ -235,7 +235,7 @@ test("runInitMode falls back to no-LFS when git lfs install fails", async () => 
 });
 
 test("runInitMode still completes when the codegraph index fails", async () => {
-  // BOOP-358's load-bearing property. A repo with no graph
+  // BOOP-107's load-bearing property. A repo with no graph
   // reviews fine, so a graph failure must never be the reason a
   // tenant cannot be onboarded: the failure is logged and the
   // complete POST still fires.
@@ -277,7 +277,7 @@ test("runInitMode still completes when the codegraph index fails", async () => {
 });
 
 test("runInitMode logs index stats when the graph builds", async () => {
-  // The measurement BOOP-357 (WAL valve) and BOOP-362 (PVC
+  // The measurement BOOP-106 (WAL valve) and BOOP-111 (PVC
   // budget) are sized against. If it stops being logged, they
   // are guessing again.
   const opts = makeInitOpts();

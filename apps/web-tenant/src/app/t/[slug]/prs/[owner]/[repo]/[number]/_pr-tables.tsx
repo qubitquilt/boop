@@ -1,9 +1,9 @@
 "use client"; // client because DataTable takes render/rowKey functions
 
-// BOOP-380: the PR detail view's tables, fed by the one-fetch
-// BOOP-373 aggregate. Runs link into the run detail page; the
+// BOOP-129: the PR detail view's tables, fed by the one-fetch
+// BOOP-122 aggregate. Runs link into the run detail page; the
 // findings table carries the full open + resolved lifecycle with
-// severity and lens as BOOP-379 tag filters; the telemetry
+// severity and lens as BOOP-128 tag filters; the telemetry
 // rollup consolidates every run on the PR.
 
 import { useRouter } from "next/navigation";
@@ -148,7 +148,7 @@ function FindingsTable({
     <DataTable
       columns={[
         // Lens and severity are filter dimensions, not columns
-        // (BOOP-379) — the same two values stopped repeating down
+        // (BOOP-128) — the same two values stopped repeating down
         // every row the moment they became tags.
         { key: "lens", header: "Lens", asFilter: true },
         { key: "severity", header: "Severity", asFilter: true },

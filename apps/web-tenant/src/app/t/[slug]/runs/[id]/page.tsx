@@ -20,7 +20,7 @@ import { HistoryTab } from "./history-tab";
 import { RunTabsNav } from "./_run-tabs-nav";
 
 /**
- * BOOP-281: the run-detail shell — header bar + tab
+ * BOOP-38: the run-detail shell — header bar + tab
  * navigation. Reads are server components; the artifacts
  * (click-to-presign) and feedback (form) tabs are client
  * components. History derives from the runs list (D2) and
@@ -110,7 +110,7 @@ export default async function RunDetailPage(
             letterSpacing: "-0.025em",
           }}
         >
-          {/* BOOP-380: the PR is the entity — the header lands on
+          {/* BOOP-129: the PR is the entity — the header lands on
               the PR detail view; GitHub stays one click away. */}
           <Link
             href={`/t/${encodeURIComponent(slug)}/prs/${encodeURIComponent(run.owner)}/${encodeURIComponent(run.repo)}/${run.pr_number}`}

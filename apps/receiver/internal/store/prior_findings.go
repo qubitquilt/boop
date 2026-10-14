@@ -1,6 +1,6 @@
 package store
 
-// Prior-findings classification (BOOP-347).
+// Prior-findings classification (BOOP-96).
 //
 // "Did the author act on what Boop flagged?" is the recall-and-action half
 // of review effectiveness. The runner's classifyPriorFindings has always
@@ -13,7 +13,7 @@ package store
 // the prior run may have been pruned by the 365-day retention sweep, and a
 // FK would turn that into a write failure.
 //
-// KNOWN DEFECT (BOOP-317, not fixed here): the classifier is mechanical and
+// KNOWN DEFECT (BOOP-67, not fixed here): the classifier is mechanical and
 // line-anchored. A line-anchored in-place fix falls outside its ±5 window
 // and is recorded as still-open even though the author fixed it. This
 // ticket starts persisting the signal; it does not correct it. Until 317
@@ -79,7 +79,7 @@ func (s *Store) ReplacePriorFindings(ctx context.Context, runID string, rows []P
 }
 
 // PriorFindingTransition is one classification-driven state
-// change (BOOP-374): the runner's verdict for a prior finding it
+// change (BOOP-123): the runner's verdict for a prior finding it
 // could match to a pr_findings fingerprint. Rows without a
 // fingerprint make no transition — the safe direction to be
 // wrong in, per the ticket's no-auto-resolve-on-fingerprint-match
@@ -91,8 +91,8 @@ type PriorFindingTransition struct {
 }
 
 // RecordPriorFindingsWithTransitions persists the runner's
-// classification (BOOP-347's prior_findings rows, ON CONFLICT DO
-// NOTHING) and, in the same transaction, applies BOOP-374's
+// classification (BOOP-96's prior_findings rows, ON CONFLICT DO
+// NOTHING) and, in the same transaction, applies BOOP-123's
 // pr_findings state transitions for the rows that are NEW in
 // this batch.
 //
@@ -111,7 +111,7 @@ type PriorFindingTransition struct {
 // untouched and bumps nothing, because an unknown verdict is not
 // a resolution and a classifier bug must not close a customer's
 // finding. resolve_attempts bumps once per applied transition so
-// BOOP-376's retry machinery and an operator can see a thread
+// BOOP-125's retry machinery and an operator can see a thread
 // that will not resolve.
 func (s *Store) RecordPriorFindingsWithTransitions(ctx context.Context, runID string, rows []PriorFinding, transitions []PriorFindingTransition) error {
 	if runID == "" {
@@ -301,7 +301,7 @@ func (s *Store) PriorFindingsSummaryForRun(ctx context.Context, runID string) (P
 }
 
 // PriorRollup is the per-run aggregate the sampler's prior_still_open
-// stratum selects on (BOOP-350): `fixed = 0 AND still_open >= 1`.
+// stratum selects on (BOOP-99): `fixed = 0 AND still_open >= 1`.
 type PriorRollup struct {
 	RunID      string `json:"run_id"`
 	Total      int    `json:"total"`
@@ -334,12 +334,12 @@ func (s *Store) HasPriorStillOpen(ctx context.Context, runID string) (bool, erro
 //
 // The runner stamps these prefixes at the point of death, so this mapping is
 // the inverse of a set of literals that live in kill_filter.ts and
-// validate.ts. It exists so a runner built before BOOP-347 still populates
+// validate.ts. It exists so a runner built before BOOP-96 still populates
 // a populated column — a retrospective filtering on reject_stage must not
 // see a hole just because the Job predates the field.
 //
 // An unrecognized prefix returns "" (column stays NULL). Guessing would
-// poison the rollup, which is the one thing BOOP-349's CHECK constraints
+// poison the rollup, which is the one thing BOOP-98's CHECK constraints
 // cannot catch.
 func RejectStageFromReason(reason string) string {
 	switch {

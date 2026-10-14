@@ -9,11 +9,11 @@ import { adminApi } from "../../lib/admin-api";
 import { BudgetBar, MixBars, SeriesChart } from "../../lib/charts";
 import { LeaderboardTable } from "./leaderboard-table";
 
-// BOOP-287a: the platform metrics page — KPI cards, the
+// BOOP-44: the platform metrics page — KPI cards, the
 // runs/day series, the per-tenant leaderboard, the error
 // budget, and the model mix. Server component; the deep
 // dives (/metrics/series, /metrics/errors) add the
-// TimeRangePicker. BOOP-392: the local BudgetBar
+// TimeRangePicker. BOOP-141: the local BudgetBar
 // re-implementation is gone — lib/charts exports the one
 // BudgetBar (same thresholds, one copy).
 

@@ -5,11 +5,11 @@ import { SpendingBar, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { TenantKpi, TenantSummary } from "@boop/api-client/tenant";
 
 /**
- * BOOP-285c / D5: the billing view. Plan card from
+ * BOOP-42 / D5: the billing view. Plan card from
  * getTenantSummary (plan + PlanLimits), usage progress from
  * getTenantKPIs (cost vs budget, reviews today vs daily
  * limit). Invoices are an empty-state placeholder (Stripe
- * is a stub per BOOP-260).
+ * is a stub per BOOP-26).
  */
 
 function Meter({ ratio, warn = 0.8 }: { ratio: number; warn?: number }) {

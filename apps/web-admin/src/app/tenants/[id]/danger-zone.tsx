@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button, Input, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import { useAdminApi } from "../../../lib/admin-api-client";
 
-// BOOP-286d: the danger zone — the only write surface
+// BOOP-43: the danger zone — the only write surface
 // beyond config. Pause / resume are direct (with a confirm);
 // offboard requires typing the tenant's display name (client
 // confirmation) and the receiver refuses while runs are

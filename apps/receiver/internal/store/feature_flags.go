@@ -1,7 +1,7 @@
 package store
 
-// BOOP-287: the feature_flags data layer. The settings UI
-// (BOOP-287e) toggles rows; submitJob resolves the tenant's
+// BOOP-44: the feature_flags data layer. The settings UI
+// (BOOP-44) toggles rows; submitJob resolves the tenant's
 // enabled rows against the run's bucketed user hash into
 // the BOOP_FEATURE_FLAGS_JSON env var (D1). Flag KEYS are
 // free-form strings — the runner's lib/flags.ts accessor

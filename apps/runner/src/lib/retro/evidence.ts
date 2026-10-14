@@ -1,14 +1,14 @@
-// BOOP-346: the retrospective evidence packet.
+// BOOP-95: the retrospective evidence packet.
 //
 // The analyzer (`analyzeRun`) is a pure function over `RetroEvidence`.
 // It takes this type and nothing else — no fs, no HTTP, no Postgres. That
 // constraint is the whole point: the offline harness (scripts/retro-offline.ts)
-// and the in-cluster Job (BOOP-352) build the same packet from two different
+// and the in-cluster Job (BOOP-101) build the same packet from two different
 // sources, and because every pass downstream reads only the packet they
 // cannot drift into two implementations.
 //
 // `buildRetroEvidenceFromBundle` reads a local `bun run review` bundle.
-// BOOP-352's `fetch.ts` is the online sibling that produces the identical type
+// BOOP-101's `fetch.ts` is the online sibling that produces the identical type
 // from the receiver's read endpoints.
 
 import type { Finding, LensTelemetry, PriorFindingStatus, Telemetry } from "../../types.ts";
@@ -27,16 +27,16 @@ export type RetroFinding = {
   /** Set by the kill filter on rejected candidates. Absent on posted. */
   rejected_reason?: string;
   /**
-   * BOOP-347/342. `reject_stage` is the join key
+   * BOOP-96/BOOP-91. `reject_stage` is the join key
    * (`kill_filter.no_anchor` | `kill_filter.too_short` |
    * `validator.rejected` | `validator.not_in_diff` | `repag.re_gate`);
    * `rejected_reason` stays the human-readable detail a retro quotes
    * verbatim. Absent offline — the bundle predates the column.
    */
   reject_stage?: string;
-  /** BOOP-348. The validator's own one-sentence rationale. */
+  /** BOOP-97. The validator's own one-sentence rationale. */
   validator_reason?: string;
-  /** BOOP-348. `confirmed|rejected|revised|unavailable`. */
+  /** BOOP-97. `confirmed|rejected|revised|unavailable`. */
   validator_verdict?: string;
 };
 
@@ -90,7 +90,7 @@ export type RetroArtifact = {
   missingStages: string[];
 };
 
-/** BOOP-347. Empty offline until that ticket's endpoint exists. */
+/** BOOP-96. Empty offline until that ticket's endpoint exists. */
 export type RetroPriorFinding = {
   finding_id: string;
   status: PriorFindingStatus;
@@ -120,7 +120,7 @@ export type RetroEvidence = {
   stages: RetroStageRow[];
   /** RustFS objects (or bundle files). Present in both modes. */
   artifacts: RetroArtifact[];
-  /** Only online (BOOP-352+). [] offline. */
+  /** Only online (BOOP-101+). [] offline. */
   priorFindings: RetroPriorFinding[];
   /**
    * Anything the builder could not read, keyed by source. The autopsy pass
@@ -158,7 +158,7 @@ type BundleRunMeta = {
  *
  * The directory is the one `bun run review` writes: findings.json,
  * kill-filter.json, telemetry.json, prior-findings.json, coverage.json,
- * diff/files-changed.json, plus artifact-index.json when BOOP-315 streams
+ * diff/files-changed.json, plus artifact-index.json when BOOP-65 streams
  * are on. Every file is optional — a bundle missing a file yields an empty
  * field, not a throw, so a half-written bundle still produces a packet the
  * autopsy pass can report on.
@@ -223,7 +223,7 @@ export async function buildRetroEvidenceFromBundle(
   );
 
   // artifact-index.json lists what exists. Reading it before guessing at
-  // filenames is what BOOP-352's fetch layer does online, and it is why a
+  // filenames is what BOOP-101's fetch layer does online, and it is why a
   // gap is reportable: the index is the only record of a failed upload.
   const index = await readJson<{ entries?: BundleIndexEntry[] } | null>(
     "artifact-index.json",

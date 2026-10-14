@@ -1,6 +1,6 @@
 package auth
 
-// BOOP-337: the admin OAuth round trip, driven the way a
+// BOOP-87: the admin OAuth round trip, driven the way a
 // browser drives it.
 //
 // admin_test.go exercises the handlers directly, which is the
@@ -174,7 +174,7 @@ func TestAdminCallback_ExchangesTheAdvertisedRedirectURI(t *testing.T) {
 	}
 }
 
-// BOOP-337's split: the tenant flow keeps its own static
+// BOOP-87's split: the tenant flow keeps its own static
 // callback on the tenant origin. Collapsing the admin flow onto
 // the tenant callback would not be a cosmetic overlap — it is
 // the exact bug the redirect_uri test above pins — so both
@@ -184,7 +184,7 @@ func TestAuthCallbackRoutes_AreDistinct(t *testing.T) {
 
 	admin := f.adminRedirectURIFromLogin(t)
 
-	// The tenant flow's callback path, unchanged by BOOP-336.
+	// The tenant flow's callback path, unchanged by BOOP-86.
 	if got := f.h.redirectURI(httptest.NewRequest(http.MethodGet, "/auth/tenant/qubitquilt/login", nil)); got != "https://app.booppr.com/auth/callback" {
 		t.Errorf("tenant redirect_uri = %q, want https://app.booppr.com/auth/callback", got)
 	}

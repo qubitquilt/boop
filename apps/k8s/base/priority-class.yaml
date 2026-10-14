@@ -1,8 +1,8 @@
 ---
-# BOOP-230: three PriorityClass resources for the Boop
+# BOOP-20: three PriorityClass resources for the Boop
 # review Jobs. The receiver reads the tenant's
-# priority_class column (BOOP-210) and stamps the Job's
-# `spec.priorityClassName` accordingly. The BOOP-260 plan
+# priority_class column (BOOP-10) and stamps the Job's
+# `spec.priorityClassName` accordingly. The BOOP-26 plan
 # ladder assigns the tiers: Solo lands at `boop-low`,
 # Power Solo and Team at `boop-medium`, Enterprise at
 # `boop-high`.
@@ -29,7 +29,7 @@
 # headroom above `boop-high` for a future band if the
 # ladder ever needs one.
 #
-# BOOP-231 reads `tenant.priority_class` and applies it
+# BOOP-21 reads `tenant.priority_class` and applies it
 # here; the resolver defaults to `boop-low` when the
 # column is NULL so a freshly-seeded tenant does not
 # silently fall through to a value the API server does
@@ -42,7 +42,7 @@ metadata:
 value: -10
 globalDefault: false
 description: |
-  BOOP-230: Solo tier. Lowest priority in the Boop
+  BOOP-20: Solo tier. Lowest priority in the Boop
   review ladder. Evicted first under node pressure.
 ---
 apiVersion: scheduling.k8s.io/v1
@@ -52,7 +52,7 @@ metadata:
 value: 0
 globalDefault: false
 description: |
-  BOOP-230: Power Solo and Team tiers (BOOP-260 ladder).
+  BOOP-20: Power Solo and Team tiers (BOOP-26 ladder).
   Matches cluster-default PriorityClass value; no eviction
   preference versus non-Boop pods.
 ---
@@ -63,6 +63,6 @@ metadata:
 value: 100
 globalDefault: false
 description: |
-  BOOP-230: Enterprise tier (BOOP-260 ladder). Highest
+  BOOP-20: Enterprise tier (BOOP-26 ladder). Highest
   priority in the Boop review ladder; queued behind
   nothing in our own stack.

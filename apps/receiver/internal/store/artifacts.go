@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Artifact is one row in the artifacts table (BOOP-221
+// Artifact is one row in the artifacts table (BOOP-18
 // migration v11). The shape mirrors the v11 schema;
 // size_bytes / sha256 are zero-valued defaults so the
 // runner can upsert before the PUT response carries
@@ -47,7 +47,7 @@ type Artifact struct {
 // row matches the id.
 var ErrUnknownArtifact = errors.New("store: unknown artifact")
 
-// GetArtifact returns one artifact row by its id (BOOP-378: the
+// GetArtifact returns one artifact row by its id (BOOP-127: the
 // id-keyed download route resolves exactly the row the caller
 // named, instead of the first row matching a kind).
 func (s *Store) GetArtifact(ctx context.Context, id int64) (Artifact, error) {
@@ -120,7 +120,7 @@ func (s *Store) RecordArtifact(ctx context.Context, a Artifact) error {
 
 // ListArtifacts returns every artifact row for a
 // run, ordered by (kind, created_at). The dashboard's
-// run-detail page (BOOP-281d) renders this directly.
+// run-detail page (BOOP-38) renders this directly.
 func (s *Store) ListArtifacts(ctx context.Context, runID string) ([]Artifact, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, run_id, kind, s3_key,

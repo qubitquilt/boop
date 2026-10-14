@@ -1,15 +1,15 @@
 package webhook
 
-// BOOP-275g: admin tenant management.
+// BOOP-32: admin tenant management.
 //
 //	GET  /api/admin/tenants          (list, filter + cursor)
 //	POST /api/admin/tenants/<id>/pause
 //	POST /api/admin/tenants/<id>/resume
 //
-// The repos-provisioning route (BOOP-214e) reuses
+// The repos-provisioning route (BOOP-14) reuses
 // OnboardTenantRepo and lives in onboarding.go; main.go
 // composes every route here behind
-// RequireSession(RequirePlatformAdmin(...)) (BOOP-325).
+// RequireSession(RequirePlatformAdmin(...)) (BOOP-75).
 import (
 	"context"
 	"errors"
@@ -21,7 +21,7 @@ import (
 )
 
 // activationTimeout bounds one resume's provisioning pass
-// (BOOP-365): ListTenantRepos + an OnboardTenantRepo call —
+// (BOOP-114): ListTenantRepos + an OnboardTenantRepo call —
 // PVC + Lease + init Job + row write — per not-yet-ready repo.
 // The pass is idempotent and resumable, so a timeout or a K8s
 // blip costs a retry, not a stuck tenant: the tenant stays
@@ -29,11 +29,11 @@ import (
 const activationTimeout = 60 * time.Second
 
 // AdminTenantListResponse is the body of
-// GET /api/admin/tenants (BOOP-275g).
+// GET /api/admin/tenants (BOOP-32).
 type AdminTenantListResponse = store.PlatformTenantPage
 
 // AdminTenantList serves GET /api/admin/tenants
-// (BOOP-275g). Filter: q (display-name / id substring).
+// (BOOP-32). Filter: q (display-name / id substring).
 // Cursor + limit keep the store's keyset convention.
 func (h *Handler) AdminTenantList(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
@@ -73,14 +73,14 @@ type AdminTenantPauseAction struct {
 }
 
 // AdminTenantPause serves POST /api/admin/tenants/<id>/pause
-// (BOOP-275g). Writes the `tenant.pause` audit row with the
+// (BOOP-32). Writes the `tenant.pause` audit row with the
 // session actor so "who paused this tenant?" has an answer.
 func (h *Handler) AdminTenantPause(w http.ResponseWriter, r *http.Request) {
 	h.pauseTenant(w, r, true, "tenant.pause")
 }
 
 // AdminTenantResume serves POST /api/admin/tenants/<id>/resume
-// (BOOP-275g).
+// (BOOP-32).
 func (h *Handler) AdminTenantResume(w http.ResponseWriter, r *http.Request) {
 	h.pauseTenant(w, r, false, "tenant.resume")
 }
@@ -112,7 +112,7 @@ func (h *Handler) pauseTenant(w http.ResponseWriter, r *http.Request, paused boo
 	cancelCheck()
 
 	if !paused {
-		// BOOP-365: activation provisions. A signup arrives
+		// BOOP-114: activation provisions. A signup arrives
 		// with tenant_repos rows only (no PVC, Lease, or init
 		// Job); resume runs OnboardTenantRepo for every repo
 		// whose onboarding_state is not ready. For an

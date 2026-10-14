@@ -4,7 +4,7 @@ import { DataTable, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import type { AdminTenantMembersResponse } from "@boop/api-client/admin-tenant";
 import { useApiData } from "../../../lib/use-api-data";
 
-// BOOP-286c: the members tab (read-only admin mirror).
+// BOOP-43: the members tab (read-only admin mirror).
 
 type Member = AdminTenantMembersResponse["members"][number];
 

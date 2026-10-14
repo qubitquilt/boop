@@ -1,8 +1,8 @@
 package store
 
-// BOOP-279: the platform_admins table's data layer. The
-// admin SSO flow (BOOP-279a) checks a caller against this
-// table before minting a boop_admin_session JWT; BOOP-287e
+// BOOP-36: the platform_admins table's data layer. The
+// admin SSO flow (BOOP-36) checks a caller against this
+// table before minting a boop_admin_session JWT; BOOP-44
 // adds the HTTP management surface over the same rows.
 //
 // The table is keyed by the IdP's subject claim (oidc_sub):
@@ -36,7 +36,7 @@ type PlatformAdmin struct {
 // ErrUnknownPlatformAdmin is the sentinel Get /
 // DeletePlatformAdmin return when no row matches. The auth
 // callback maps it to the 403 page, the admin-management
-// endpoints (BOOP-287e) map it to a 404.
+// endpoints (BOOP-44) map it to a 404.
 var ErrUnknownPlatformAdmin = errors.New("store: unknown platform admin")
 
 // UpsertPlatformAdmin writes the row keyed by oidc_sub. On
@@ -130,7 +130,7 @@ func (s *Store) getPlatformAdminWhere(ctx context.Context, where string, arg str
 }
 
 // ListPlatformAdmins returns every row ordered by add time
-// (oldest first) — the settings page's (BOOP-287e) read.
+// (oldest first) — the settings page's (BOOP-44) read.
 func (s *Store) ListPlatformAdmins(ctx context.Context) ([]PlatformAdmin, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT oidc_sub, email, display_name, added_at, COALESCE(added_by, '')
@@ -157,7 +157,7 @@ func (s *Store) ListPlatformAdmins(ctx context.Context) ([]PlatformAdmin, error)
 
 // DeletePlatformAdmin removes the row matching the subject,
 // or returns ErrUnknownPlatformAdmin. The admin-management
-// DELETE endpoint (BOOP-287e) calls this.
+// DELETE endpoint (BOOP-44) calls this.
 func (s *Store) DeletePlatformAdmin(ctx context.Context, oidcSub string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM platform_admins WHERE oidc_sub = $1`, oidcSub)
 	if err != nil {

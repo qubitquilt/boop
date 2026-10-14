@@ -1,18 +1,18 @@
 package auth
 
-// BOOP-250a: the GitHub OAuth user flow.
+// BOOP-24: the GitHub OAuth user flow.
 //
 // A tenant member signs in through the per-tenant GitHub
 // App's OAuth surface (the same App whose install landed in
-// BOOP-241). Login resolves the slug to the tenants row,
+// BOOP-23). Login resolves the slug to the tenants row,
 // mints a CSRF nonce into a short-lived cookie, records the
 // slug in a second cookie, and redirects to GitHub's
 // authorize endpoint with the App's client_id. GitHub calls
 // back on the static /auth/callback with ?code=&state=; the
 // callback verifies the state against the cookie, reads the
-// tenant back out of its own cookie (BOOP-336), exchanges the
+// tenant back out of its own cookie (BOOP-86), exchanges the
 // code for a user access token (client_secret decrypted from
-// the KMS envelope BOOP-241 stored), fetches the user
+// the KMS envelope BOOP-23 stored), fetches the user
 // profile, checks tenant_memberships(github_user_id), and
 // issues the session JWT cookie — the same shape the
 // install flow produces — before redirecting to
@@ -41,7 +41,7 @@ import (
 )
 
 // TenantCallbackPath is the tenant flow's static OAuth
-// callback (BOOP-336). One registered callback URL serves every
+// callback (BOOP-86). One registered callback URL serves every
 // tenant because the slug rides the boop_oauth_tenant cookie
 // instead of the path.
 //
@@ -65,7 +65,7 @@ const TenantCallbackPath = "/auth/callback"
 const oauthStateCookieName = "boop_oauth_state"
 
 // oauthTenantCookieName carries the tenant slug from login to
-// callback (BOOP-336). It used to be a path segment —
+// callback (BOOP-86). It used to be a path segment —
 // /auth/tenant/<slug>/callback — but GitHub matches
 // redirect_uri exactly against the callback URLs registered on
 // the App, so a per-tenant path needs one registration per
@@ -95,7 +95,7 @@ const oauthStateTTL = 10 * time.Minute
 // GitHubUser is the slice of GET /user the receiver needs.
 // login and avatar_url refresh the membership row so a
 // GitHub rename does not strand stale values on the
-// members list (the same rule the BOOP-241 install path
+// members list (the same rule the BOOP-23 install path
 // follows).
 type GitHubUser struct {
 	ID        int64  `json:"id"`
@@ -121,7 +121,7 @@ type githubOAuthAPI interface {
 	FetchUser(ctx context.Context, accessToken string) (GitHubUser, error)
 
 	// OrgMembership resolves the caller's role in an org
-	// (GET /orgs/{org}/memberships/{username}). BOOP-337
+	// (GET /orgs/{org}/memberships/{username}). BOOP-87
 	// admits a platform admin on the answer: role == "admin"
 	// means the user owns the org.
 	//
@@ -160,7 +160,7 @@ type Config struct {
 	// disagree. Tests pass an httptest server's URL.
 	GitHubEndpoints github.Endpoints
 
-	// AdminSessions is the BOOP-279a platform-admin session
+	// AdminSessions is the BOOP-36 platform-admin session
 	// manager — a SECOND SessionManager instance signed with
 	// BOOP_ADMIN_SESSION_JWT_SECRET. Distinct instance (not
 	// just a distinct cookie) so the tenant and admin
@@ -169,7 +169,7 @@ type Config struct {
 	// nothing and the SSO routes 503.
 	AdminSessions *SessionManager
 
-	// BOOP-337: the admin flow signs in through the SAME
+	// BOOP-87: the admin flow signs in through the SAME
 	// GitHub OAuth surface the tenant flow uses — the
 	// BoopPr GitHub App's client_id + client_secret
 	// (BOOP_PLATFORM_OAUTH_CLIENT_ID / _SECRET, the pair
@@ -189,7 +189,7 @@ type Config struct {
 	//   - A successful admin login 302s to <AdminUIURL>/tenants.
 	//     Empty keeps the redirect same-origin (/tenants).
 	//   - The admin callback's redirect_uri is
-	//     <AdminUIURL> + AdminCallbackPath (BOOP-337). The
+	//     <AdminUIURL> + AdminCallbackPath (BOOP-87). The
 	//     admin UI proxies /auth/* to the receiver
 	//     same-origin, so the admin UI origin IS the callback
 	//     origin GitHub registers. PublicBaseURL is the TENANT
@@ -211,18 +211,18 @@ type Handler struct {
 	cfg    Config
 	logger *slog.Logger
 	gh     githubOAuthAPI
-	// rbac is the BOOP-251a membership cache behind
+	// rbac is the BOOP-25 membership cache behind
 	// RequireTenantRole: 60s TTL, LRU-bounded. Built
 	// unconditionally; a nil store still 503s before the
 	// cache is ever consulted.
 	rbac *rbacCache
-	// meTenants is the BOOP-328 live-membership cache
+	// meTenants is the BOOP-78 live-membership cache
 	// behind MeTenants: keyed by user id, 60s TTL.
 	// Built unconditionally in NewHandler; a nil-cache
 	// Handler (tests constructing Handler{} literally)
 	// lazily builds on first use.
 	meTenants *userTenantCache
-	// cliCodes is the BOOP-289 loopback exchange-code
+	// cliCodes is the BOOP-46 loopback exchange-code
 	// store behind POST /auth/tenant/<slug>/cli-callback.
 	cliCodes *cliFlowStore
 }
@@ -285,7 +285,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	// BOOP-289: the CLI's loopback leg rides the same login
+	// BOOP-46: the CLI's loopback leg rides the same login
 	// route. Validate the loopback context and the tenant's
 	// CLI allow-list before the GitHub redirect so a revoked
 	// client id fails fast instead of after the round trip.
@@ -313,7 +313,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
-	// BOOP-336: the slug rides a cookie, not the URL path, so
+	// BOOP-86: the slug rides a cookie, not the URL path, so
 	// redirect_uri is the one static /auth/callback every
 	// tenant shares. Set it AFTER the tenant is known good —
 	// an unresolvable slug never gets a cookie.
@@ -334,7 +334,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 // ?code=&state= after the user approves (or already has
 // approved) the App. The tenant comes from the
 // boop_oauth_tenant cookie Login seeded, not the URL — one
-// static callback serves every tenant (BOOP-336). On success
+// static callback serves every tenant (BOOP-86). On success
 // the browser carries a boop_session cookie and lands on
 // /t/<slug>/home.
 func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
@@ -437,7 +437,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	if err := h.cfg.Store.TouchMembershipLastSeen(r.Context(), tenantSlug, user.ID); err != nil {
 		h.logger.Warn("callback: touch last seen", "slug", tenantSlug, "github_user_id", user.ID, "err", err)
 	}
-	// BOOP-289: CLI mode. The boop_cli_flow cookie marks the
+	// BOOP-46: CLI mode. The boop_cli_flow cookie marks the
 	// login as a loopback hand-off; the browser never gets a
 	// session — it relays the one-time exchange code to the
 	// CLI's listener, which trades it (plus its CSRF state)
@@ -487,7 +487,7 @@ func (h *Handler) stateMatches(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // decryptClientSecret unwraps the per-tenant App's
-// client_secret from the KMS envelope the BOOP-241 install
+// client_secret from the KMS envelope the BOOP-23 install
 // path stored. The plaintext lives only in this request's
 // memory — it is never logged and never persisted.
 func (h *Handler) decryptClientSecret(ctx context.Context, tenant store.Tenant) (string, error) {
@@ -508,7 +508,7 @@ func (h *Handler) decryptClientSecret(ctx context.Context, tenant store.Tenant) 
 // still enforces the registered-callback match, so a spoofed
 // Host cannot redirect the code anywhere useful).
 //
-// The path is the static /auth/callback (BOOP-336) — the same
+// The path is the static /auth/callback (BOOP-86) — the same
 // string for every tenant, which is what lets one registered
 // callback URL on the App serve all of them.
 func (h *Handler) redirectURI(r *http.Request) string {
@@ -556,8 +556,8 @@ func clearFlowCookie(w http.ResponseWriter, name string) {
 
 // writeNotMemberPage renders the 403 the ticket names: a
 // plain, clear "not a member" page. No styling budget — the
-// Next.js tenant UI (BOOP-280) replaces the Go-rendered
-// surface wholesale in BOOP-288.
+// Next.js tenant UI (BOOP-37) replaces the Go-rendered
+// surface wholesale in BOOP-45.
 func writeNotMemberPage(w http.ResponseWriter, slug string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)

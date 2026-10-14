@@ -1,5 +1,5 @@
 // Package auth is the receiver's dashboard identity layer
-// (BOOP-250). It owns four surfaces:
+// (BOOP-24). It owns four surfaces:
 //
 //   - the GitHub OAuth user flow (oauth.go): a tenant member
 //     signs in via the per-tenant App's client_id and lands
@@ -8,18 +8,18 @@
 //     flow also backs platform-admin sign-in, admin.go);
 //   - the session JWT (session.go): a 24-hour HS256 token
 //     signed with BOOP_SESSION_JWT_SECRET, minted by this
-//     package and by the BOOP-241 install handler (the
+//     package and by the BOOP-23 install handler (the
 //     webhook package delegates to SessionManager.Mint so
 //     the two wire shapes stay byte-identical);
 //   - logout + the in-memory jti revocation list
 //     (logout.go): a logged-out token cannot be replayed
 //     even before its exp passes;
 //   - the RequireSession middleware (middleware.go): the
-//     gate the tenant + admin API surfaces (BOOP-251 and
+//     gate the tenant + admin API surfaces (BOOP-25 and
 //     later) wrap their handlers in.
 //
 // The JWT secret is deliberately separate from
-// BOOP_JOB_TOKEN_SECRET (BOOP-213): rotating the session
+// BOOP_JOB_TOKEN_SECRET (BOOP-13): rotating the session
 // secret must not invalidate runner auth and vice versa.
 package auth
 
@@ -41,13 +41,13 @@ import (
 )
 
 // meTenantsQueryTimeout bounds the live-membership lookup
-// behind /api/me/tenants (BOOP-328). The endpoint is the
+// behind /api/me/tenants (BOOP-78). The endpoint is the
 // switcher's per-page-load fetch; a stalled SQLite read
 // should not hold the sidebar's request open past ~10s.
 const meTenantsQueryTimeout = 10 * time.Second
 
 // SessionCookieName is the cookie the session JWT travels
-// in. The install flow (BOOP-241) hands the JWT to the
+// in. The install flow (BOOP-23) hands the JWT to the
 // browser via the X-Boop-Session-Setup header and the
 // onboarding page stores it under this same name, so the
 // middleware sees one cookie regardless of which flow
@@ -55,14 +55,14 @@ const meTenantsQueryTimeout = 10 * time.Second
 const SessionCookieName = "boop_session"
 
 // SessionJWTTTL is the lifetime of every session JWT. 24
-// hours matches the BOOP-241 install header contract and
-// the BOOP-250b ticket; refresh-on-use (BOOP-250e) keeps an
+// hours matches the BOOP-23 install header contract and
+// the BOOP-24 ticket; refresh-on-use (BOOP-24) keeps an
 // active browser rolling the expiry forward without a
 // second OAuth round trip.
 const SessionJWTTTL = 24 * time.Hour
 
 // RefreshThreshold is the remaining-lifetime cutoff for the
-// refresh-on-use pass (BOOP-250e): a verified token with
+// refresh-on-use pass (BOOP-24): a verified token with
 // less than 6 hours left is re-signed with a fresh jti and
 // re-set as the same cookie. The old token is not revoked —
 // it simply expires on schedule — so a response lost between
@@ -70,9 +70,9 @@ const SessionJWTTTL = 24 * time.Hour
 const RefreshThreshold = 6 * time.Hour
 
 // SessionTenantClaim is the per-tenant entry inside the
-// session JWT. The dashboard's RBAC middleware (BOOP-251)
+// session JWT. The dashboard's RBAC middleware (BOOP-25)
 // reads `role` and gates /api/tenants/<id>/* calls
-// accordingly. The shape matches the claim the BOOP-241
+// accordingly. The shape matches the claim the BOOP-23
 // install handler has minted since it landed, so a JWT from
 // either flow verifies identically.
 type SessionTenantClaim struct {
@@ -80,9 +80,9 @@ type SessionTenantClaim struct {
 	Role string `json:"role"`
 }
 
-// SessionClaims is the BOOP-241 / BOOP-250 session JWT
+// SessionClaims is the BOOP-23 / BOOP-24 session JWT
 // shape: `{sub: github_user_id, tenants: [{id, role}], exp,
-// iat, jti}` plus the BOOP-251d `platform_admin` flag. The
+// iat, jti}` plus the BOOP-25 `platform_admin` flag. The
 // fields are minimal — the dashboard reads sub, tenants,
 // exp, iat, and jti; everything else is noise. /api/me
 // marshals this struct directly, so the JSON field names
@@ -90,7 +90,7 @@ type SessionTenantClaim struct {
 type SessionClaims struct {
 	Tenants []SessionTenantClaim `json:"tenants"`
 	// PlatformAdmin gates the /api/admin/* surface
-	// (RequirePlatformAdmin, BOOP-251d). It is stamped at
+	// (RequirePlatformAdmin, BOOP-25). It is stamped at
 	// sign time from the receiver's
 	// BOOP_PLATFORM_ADMIN_IDS config — never taken from
 	// the incoming token — so removing a user id from the
@@ -103,7 +103,7 @@ type SessionClaims struct {
 }
 
 // SessionManager mints and verifies session JWTs and owns
-// the in-process revocation list (BOOP-250c). One manager
+// the in-process revocation list (BOOP-24). One manager
 // instance must be shared by every consumer — the webhook
 // install handler, the OAuth callback, the logout handler,
 // and the RequireSession middleware all receive the same
@@ -111,7 +111,7 @@ type SessionClaims struct {
 // per-instance memory. The receiver runs as a single
 // replica, so per-process is the whole deployment; a
 // multi-replica rollout needs the revocation list to move
-// somewhere shared first (tracked in the BOOP-302
+// somewhere shared first (tracked in the BOOP-52
 // multi-cluster ticket's blast radius).
 type SessionManager struct {
 	secret []byte
@@ -124,7 +124,7 @@ type SessionManager struct {
 	mu      sync.Mutex
 	revoked map[string]time.Time
 
-	// platformAdmins is the BOOP-251d set of GitHub user
+	// platformAdmins is the BOOP-25 set of GitHub user
 	// ids that receive the platform_admin claim on every
 	// mint / refresh. Guarded by mu; written once at boot
 	// by SetPlatformAdminIDs and read on every Sign.
@@ -153,7 +153,7 @@ func NewSessionManager(secret string) (*SessionManager, error) {
 	}, nil
 }
 
-// SetPlatformAdminIDs installs the BOOP-251d platform-admin
+// SetPlatformAdminIDs installs the BOOP-25 platform-admin
 // allow list (BOOP_PLATFORM_ADMIN_IDS, parsed by main.go).
 // Every mint and refresh re-derives the platform_admin
 // claim from this set, so a user removed from the env var
@@ -182,14 +182,14 @@ func (m *SessionManager) isPlatformAdmin(userID int64) bool {
 func (m *SessionManager) SetNow(f func() time.Time) { m.now = f }
 
 // Now exposes the manager's clock so mint-site code (the
-// CLI flow's expires_at, BOOP-289) derives the expiry from
+// CLI flow's expires_at, BOOP-46) derives the expiry from
 // the same source the signature used. Tests that swap the
 // clock via SetNow get consistent values here too.
 func (m *SessionManager) Now() time.Time { return m.now() }
 
 // Mint issues a 24h HS256 JWT for the given tenant + user
 // pair with the given membership role. The install handler
-// (BOOP-241) and the OAuth callback (BOOP-250) both mint
+// (BOOP-23) and the OAuth callback (BOOP-24) both mint
 // through here, which is what keeps their wire shapes
 // byte-identical — the dashboard's middleware has one claim
 // shape to parse, not two.
@@ -220,7 +220,7 @@ func (m *SessionManager) Sign(claims *SessionClaims) (string, error) {
 }
 
 // MintAdminSession issues a 24h HS256 JWT for the admin SSO
-// flow (BOOP-279a). The caller sub is the IdP's subject —
+// flow (BOOP-36). The caller sub is the IdP's subject —
 // rarely a GitHub user id — so the platform_admin claim is
 // stamped unconditionally instead of recomputed from the
 // BOOP_PLATFORM_ADMIN_IDS allow list: the mint only happens
@@ -305,7 +305,7 @@ func (m *SessionManager) Verify(token string) (SessionClaims, error) {
 // it. No persistent store: the receiver is one replica and
 // a restart clears the list, but a restart also rotates
 // nothing — the tokens themselves still verify. That is
-// acceptable for BOOP-250 because logout-then-replay within
+// acceptable for BOOP-24 because logout-then-replay within
 // the same process lifetime is the threat the list exists
 // for; cross-restart replay of a logged-out token is the
 // documented limitation.
@@ -349,7 +349,7 @@ func (m *SessionManager) isRevoked(jti string) bool {
 }
 
 // RefreshIfDue implements the refresh-on-use pass
-// (BOOP-250e): tokens with less than RefreshThreshold of
+// (BOOP-24): tokens with less than RefreshThreshold of
 // life left are re-signed with a fresh jti and a fresh 24h
 // window. Returns the new token and refreshed=true, or
 // refreshed=false when the token is still comfortably
@@ -403,8 +403,8 @@ func (m *SessionManager) ClearCookie(w http.ResponseWriter) {
 	})
 }
 
-// Me is the GET /api/me handler (BOOP-250 exit criterion;
-// BOOP-251c keeps it tenant-filter-free): behind
+// Me is the GET /api/me handler (BOOP-24 exit criterion;
+// BOOP-25 keeps it tenant-filter-free): behind
 // RequireSession it returns the verified JWT claims so the
 // dashboard can render identity + tenants without a second
 // lookup. The body is the SessionClaims struct serialized,
@@ -427,7 +427,7 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 }
 
 // MeTenants is the GET /api/me/tenants handler
-// (BOOP-274h; BOOP-328 shifts it to live memberships).
+// (BOOP-31; BOOP-78 shifts it to live memberships).
 // Behind RequireSession it answers "tenants the caller
 // belongs to" from the store, not from the JWT's mint-time
 // tenants[] claim: the claim carries exactly one entry (the
@@ -438,7 +438,7 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 // (RequireTenantRole) deliberately distrusts one layer
 // down. The handler projects store.ListMemberships onto
 // the same lightweight `{id, role}` shape the switcher
-// consumes; the 60s user-keyed cache (BOOP-328 sub-item 2)
+// consumes; the 60s user-keyed cache (BOOP-78 sub-item 2)
 // keeps the per-page-load fetch cheap.
 //
 // /api/me is unchanged — it stays the verified-claims echo.
@@ -480,7 +480,7 @@ func (h *Handler) MeTenants(w http.ResponseWriter, r *http.Request) {
 // requireStoreForMeTenants is MeTenants' data-layer check.
 // A nil store (the legal boot mode) keeps the endpoint
 // honest with a 503 rather than answering from the
-// mint-time claim BOOP-328 just retired.
+// mint-time claim BOOP-78 just retired.
 func (h *Handler) requireStoreForMeTenants(w http.ResponseWriter) bool {
 	if h.cfg.Store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)

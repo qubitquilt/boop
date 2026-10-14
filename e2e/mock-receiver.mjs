@@ -19,7 +19,7 @@ import { createServer } from "node:http";
 
 const PORT = Number(process.env.MOCK_RECEIVER_PORT ?? 8080);
 
-// BOOP-390: flip-once flag — the live run's stream having been
+// BOOP-139: flip-once flag — the live run's stream having been
 // served is what ends the run, so the run-detail fetch that
 // follows the stream's end event returns the terminal row.
 let liveStreamServed = false;
@@ -58,7 +58,7 @@ function liveRunDetail(status, id = "run-live-1") {
 // app origin, which is why every mock response carries the
 // permissive CORS header.
 
-// BOOP-393/394: drain a request body to a string.
+// BOOP-142/BOOP-143: drain a request body to a string.
 function chunks(req) {
   return new Promise((resolve) => {
     let raw = "";
@@ -67,7 +67,7 @@ function chunks(req) {
   });
 }
 
-// BOOP-392: the system-health fixture — the Now row, the two
+// BOOP-141: the system-health fixture — the Now row, the two
 // performance windows (12 completed runs, percentiles served),
 // a failure-class split, one fleet row, and two stuck runs.
 function systemHealthFixture() {
@@ -309,7 +309,7 @@ const ROUTES = new Map([
     },
   ],
   [
-    // BOOP-380: the one-fetch PR detail aggregate. The PR is
+    // BOOP-129: the one-fetch PR detail aggregate. The PR is
     // qubitquilt/boop#357 — the path segments are the PR's
     // owner/repo, not the tenant slug.
     `/api/tenants/acme/prs/qubitquilt/boop/357`,
@@ -436,11 +436,11 @@ const ROUTES = new Map([
     },
   ],
   ["/api/admin/metrics/kpis", { runs_today: 12, success_rate: 0.92, cost_today: 3.4, queued_jobs: 0 }],
-  // BOOP-392: the home page's four cards read the real KPI block
+  // BOOP-141: the home page's four cards read the real KPI block
   // (the /api/admin/metrics route the receiver serves; the
   // kpis alias above predates it and stays for the older path).
   ["/api/admin/metrics", { active_tenants: 4, runs_today: 12, success_rate: 0.92, cost_today: 3.4, mrr: 400, error_budget_pct: 74 }],
-  // BOOP-392: the spec shape is {bucket, from, to, points} — the
+  // BOOP-141: the spec shape is {bucket, from, to, points} — the
   // explorer + the metrics page's chart read points.
   ["/api/admin/metrics/series", { bucket: "day", from: "2026-08-02T00:00:00Z", to: "2026-09-01T00:00:00Z", points: [] }],
   ["/api/admin/audit", { events: [], cursor: null }],
@@ -449,7 +449,7 @@ const ROUTES = new Map([
   ["/api/admin/settings/admins", { admins: [] }],
   ["/api/admin/settings/secret-rotation", { secrets: [] }],
   ["/api/admin/personas", { personas: [] }],
-  // BOOP-354: the retrospective admin surface. The list response carries the
+  // BOOP-103: the retrospective admin surface. The list response carries the
   // two guard fields for real (sampled_runs_by_stratum and
   // population_claim_supported) so the page renders the same way it does
   // against a live receiver — a mock that omitted them would let a page that
@@ -511,7 +511,7 @@ const ROUTES = new Map([
     },
   ],
   [
-    // BOOP-384: the global runs surface. One staged run with
+    // BOOP-133: the global runs surface. One staged run with
     // telemetry + lens rows + artifacts + a legacy run with
     // tenant_id absent — the detail endpoint carries the same
     // staged run with its waterfall sections ([] for the
@@ -519,7 +519,7 @@ const ROUTES = new Map([
     "/api/admin/runs",
     // Filtered server-side like the real receiver: the page
     // forwards ?status/?tenant/?owner/?repo into the query, so
-    // the mock narrows the same way (BOOP-384's status-filter
+    // the mock narrows the same way (BOOP-133's status-filter
     // test rides this).
     (query) => {
       let runs = adminRunsFixture();
@@ -662,7 +662,7 @@ const ROUTES = new Map([
     },
   ],
   [
-    // BOOP-390: the persisted-log presigns. The logs_url is
+    // BOOP-139: the persisted-log presigns. The logs_url is
     // mock-served same-origin so the in-browser byte fetch
     // succeeds without RustFS.
     "/api/admin/runs/run-staged-1/logs",
@@ -710,7 +710,7 @@ const ROUTES = new Map([
 const server = createServer((req, res) => {
   const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
 
-  // BOOP-390: the raw log artifact bytes (the presigned URL in
+  // BOOP-139: the raw log artifact bytes (the presigned URL in
   // the /logs response points here, same-origin so the browser
   // fetch succeeds without RustFS).
   if (pathname.startsWith("/mock-logs/")) {
@@ -724,7 +724,7 @@ const server = createServer((req, res) => {
     return;
   }
 
-  // BOOP-390: the live run flips to terminal once its stream
+  // BOOP-139: the live run flips to terminal once its stream
   // has been served — the causal order the log viewer depends
   // on (stream `end` -> detail fetch -> artifact). Sticky: a
   // finished run stays finished.
@@ -735,7 +735,7 @@ const server = createServer((req, res) => {
     return;
   }
 
-  // BOOP-390: the SSE stream for the live run — two lines,
+  // BOOP-139: the SSE stream for the live run — two lines,
   // then the end event that flips the UI to artifact mode.
   if (pathname === "/api/admin/runs/run-live-1/logs/stream") {
     res.writeHead(200, {
@@ -751,7 +751,7 @@ const server = createServer((req, res) => {
     return;
   }
 
-  // BOOP-390: the fallback run — its stream always fails, so
+  // BOOP-139: the fallback run — its stream always fails, so
   // the log viewer falls back to run-detail polling after two
   // EventSource errors.
   if (pathname === "/api/admin/system/health") {
@@ -775,7 +775,7 @@ const server = createServer((req, res) => {
     return;
   }
 
-  // BOOP-393 / BOOP-394: the operator controls. The rerun mints
+  // BOOP-142 / BOOP-143: the operator controls. The rerun mints
   // a new run id; the cancel records the request (the page's
   // polling shows the transition). Both validate the
   // confirm + reason discipline like the real receiver.

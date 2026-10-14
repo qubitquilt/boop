@@ -4,15 +4,15 @@ import (
 	"net/http"
 )
 
-// BOOP-250c: logout clears the boop_session cookie and
+// BOOP-24: logout clears the boop_session cookie and
 // revokes the JWT's jti in the in-memory revocation list
-// (BOOP-250 SessionManager). A replayed cookie after logout
+// (BOOP-24 SessionManager). A replayed cookie after logout
 // fails Verify on the revocation check even while its exp
 // is still in the future.
 //
 // POST-only: logout links that work via GET are a (low-
 // severity) CSRF vector — a cross-site <img> or prefetch
-// would log the user out. The tenant UI (BOOP-280) issues
+// would log the user out. The tenant UI (BOOP-37) issues
 // the POST; anything else gets 405.
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

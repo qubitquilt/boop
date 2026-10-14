@@ -4,7 +4,7 @@ package webhook
 //
 // The API rerun is the one way to mint a new Job for the
 // same head SHA after the original has terminated (the
-// old Go dashboard's form path went away with BOOP-288;
+// old Go dashboard's form path went away with BOOP-45;
 // the web UIs and the CLI both use this HTTP surface).
 // The HTTP endpoints are:
 //
@@ -22,7 +22,7 @@ package webhook
 //        prior run, and writes superseded_by_id on the
 //        prior row.
 //
-// BOOP-395: both URLs sit behind the session admin
+// BOOP-144: both URLs sit behind the session admin
 // middlewares (RequireSession + RequirePlatformAdmin) —
 // the legacy RUNNER_TOKEN gate is gone, and the legacy
 // paths survive only as URL aliases for callers still
@@ -65,7 +65,7 @@ type rerunPreviewRun struct {
 }
 
 // RerunPreview handles GET /api/runs/{id}/rerun-preview — the
-// legacy alias (BOOP-395 kept it as a URL alias for callers
+// legacy alias (BOOP-144 kept it as a URL alias for callers
 // still migrating). Its not-terminal 409 keeps the plain-text
 // body callers built against; the spec'd admin shape is
 // AdminRerunPreview.
@@ -89,7 +89,7 @@ func (h *Handler) AdminRerunPreview(w http.ResponseWriter, r *http.Request) {
 
 // writeRerunConflict emits the not-terminal 409 in the caller's
 // wire shape. The admin surface uses the JSON {reason, status}
-// shape the sibling cancel (BOOP-394) and log (BOOP-388) 409s
+// shape the sibling cancel (BOOP-143) and log (BOOP-137) 409s
 // use, so the spec can enum the reason; the legacy aliases keep
 // the plain-text body callers built against. The split is
 // deliberate — the shapes froze with the spec, so this is a
@@ -201,8 +201,8 @@ type rerunResponse struct {
 var errRerunNotTerminal = errors.New("webhook: rerun: prior run is not terminal")
 
 // rerunCore is the shared write path behind both rerun URL
-// aliases (BOOP-393, the BOOP-274 submitJobCore move applied
-// to rerun). Since BOOP-395 both aliases sit behind the same
+// aliases (BOOP-142, the BOOP-31 submitJobCore move applied
+// to rerun). Since BOOP-144 both aliases sit behind the same
 // session gate and the actor is the admin's session sub on
 // both. It owns the terminal check (the not-terminal 409
 // refusal), the collision-retried row mint with the
@@ -242,7 +242,7 @@ func (h *Handler) rerunCore(ctx context.Context, prior store.Run, actor, source,
 }
 
 // AdminRerun handles POST /api/admin/runs/{id}/rerun
-// (BOOP-393). Same body and 400s as the legacy alias — one
+// (BOOP-142). Same body and 400s as the legacy alias — one
 // code path, two gates. The audit row records the admin's
 // session sub as the actor, which is what makes the rerun
 // attributable to a person rather than to a shared secret.
@@ -254,7 +254,7 @@ func (h *Handler) AdminRerun(w http.ResponseWriter, r *http.Request) {
 }
 
 // LegacyRerun handles POST /api/runs/{id}/rerun — the legacy
-// alias (BOOP-395 kept it as a URL alias for callers still
+// alias (BOOP-144 kept it as a URL alias for callers still
 // migrating), with the plain-text 409 those callers built
 // against.
 func (h *Handler) LegacyRerun(w http.ResponseWriter, r *http.Request) {
@@ -515,7 +515,7 @@ func (h *Handler) CreateRerunJob(ctx context.Context, prior store.Run, reason st
 	// different?" question from either side.
 	//
 	// Also override the Job name to the rerun
-	// convention ({original}-r{N}). Since BOOP-377
+	// convention ({original}-r{N}). Since BOOP-126
 	// buildJob honors templateVars.JobName — for the
 	// Job's metadata.name, its per-Job token, and
 	// BOOP_JOB_NAME alike — these post-build patches

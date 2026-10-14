@@ -1,4 +1,4 @@
-// BOOP-346: the retrospective analyzer.
+// BOOP-95: the retrospective analyzer.
 //
 // The analyzer is a pure function over `RetroEvidence`, so every test here
 // mocks the one seam it has — `callOpenRouter` — and asserts on the shape of
@@ -466,7 +466,7 @@ describe("buildRetroEvidenceFromBundle", () => {
     assert.strictEqual(ev.artifacts[0]?.body.length, 8_000);
   });
 
-  test("validator columns survive when present (BOOP-347/342)", async () => {
+  test("validator columns survive when present (BOOP-96/BOOP-91)", async () => {
     const files: Record<string, string> = {
       "findings.json": JSON.stringify([
         {

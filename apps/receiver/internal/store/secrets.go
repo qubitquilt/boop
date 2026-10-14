@@ -14,7 +14,7 @@ import (
 type SecretKind string
 
 // SecretOpenRouter is the per-tenant OpenRouter API key
-// (BOOP-283). When present, submitJob injects it onto the
+// (BOOP-40). When present, submitJob injects it onto the
 // runner Job; the platform key stays the fallback.
 const SecretOpenRouter SecretKind = "openrouter"
 

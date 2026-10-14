@@ -60,8 +60,8 @@ export function HonestList() {
   );
 }
 
-// BOOP-367: the section that replaced pricing. BoopPr is one tenant
-// in a closed beta with an operator-approved signup queue (BOOP-365)
+// BOOP-116: the section that replaced pricing. BoopPr is one tenant
+// in a closed beta with an operator-approved signup queue (BOOP-114)
 // — there is nothing to buy and no plan picker to advertise, so the
 // page states what actually happens after the install instead.
 export function WhatHappensNext() {

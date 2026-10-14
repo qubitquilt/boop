@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-284: the tenant member management surface (admin
+// BOOP-41: the tenant member management surface (admin
 // role; main.go composes RequireSession(RequireTenantRole(
 // store.RoleAdmin))):
 //
@@ -26,7 +26,7 @@ import (
 )
 
 // TenantMember is the member-facing projection of one
-// tenant_memberships row (BOOP-284 D2): profile + role +
+// tenant_memberships row (BOOP-41 D2): profile + role +
 // stamps.
 type TenantMember struct {
 	UserID     int64  `json:"user_id"`
@@ -91,7 +91,7 @@ func (h *Handler) TenantMembersGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // TenantMemberInvite handles POST /api/tenants/{id}/members
-// (BOOP-284 D2). Resolves the GitHub login through the
+// (BOOP-41 D2). Resolves the GitHub login through the
 // tenant's App installation, upserts the membership as
 // `member`, audits `member.invite`. An unknown login is a
 // 400 with the field named.
@@ -194,7 +194,7 @@ func githubErrorStatus(err error) (int, bool) {
 }
 
 // TenantMemberRole handles PATCH .../members/{userID}
-// (BOOP-284 D2). The last-admin demotion guard is the
+// (BOOP-41 D2). The last-admin demotion guard is the
 // store's; this maps store.ErrLastAdmin to 409. Audited as
 // `member.role_update`.
 func (h *Handler) TenantMemberRole(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +245,7 @@ func (h *Handler) TenantMemberRole(w http.ResponseWriter, r *http.Request) {
 }
 
 // TenantMemberRemove handles DELETE .../members/{userID}
-// (BOOP-284 D2). Last-admin removal is blocked store-side
+// (BOOP-41 D2). Last-admin removal is blocked store-side
 // (409). Audited as `member.remove`.
 func (h *Handler) TenantMemberRemove(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {

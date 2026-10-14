@@ -33,7 +33,7 @@ var fieldValidators = map[FieldName]validator{
 	FieldCustomSkills:    validateCustomSkills,
 }
 
-// validatePersona: the BOOP-291 combined shape — the tenant
+// validatePersona: the BOOP-48 combined shape — the tenant
 // picks a persona_id (the platform-authored slug) and layers
 // a persona_addendum on top. The legacy freeform blob
 // (name/voice/signature/vocabulary/sample_lines) retired

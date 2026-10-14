@@ -5,14 +5,14 @@ import { serverGetTyped } from "@/lib/server-api";
 import type { MeTenantsResponse } from "@boop/api-client/tenant";
 
 /**
- * BOOP-282: the settings segment shell. The middleware
+ * BOOP-39: the settings segment shell. The middleware
  * gates the session; this layout enforces the admin role
  * for the whole segment (every settings endpoint is
  * RequireTenantRole(RoleAdmin) server-side too — the page
  * check is UX, the 403 is the gate).
  *
  * Review B2/F3: the role reads the LIVE /api/me/tenants
- * (60s-cached, BOOP-328) rather than the mint-time claim
+ * (60s-cached, BOOP-78) rather than the mint-time claim
  * snapshot — the snapshot carries exactly one tenant (the
  * one the session was minted for), which locked invited
  * admins of a second tenant out of settings for the

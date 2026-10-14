@@ -1,5 +1,5 @@
 /**
- * BOOP-276c: the typed fetcher's unit tests. A fake fetch
+ * BOOP-33: the typed fetcher's unit tests. A fake fetch
  * mimics the receiver so the tests run without a network
  * round-trip: happy-path body decode, the 401/403/422
  * error surfaces, and the {field, message} param shape
@@ -39,7 +39,7 @@ test("me decodes the claims body", async () => {
   assert.equal(calls[0].headers["Accept"], "application/json");
 });
 
-test("meTenants narrows the live-membership shape (BOOP-328 source)", async () => {
+test("meTenants narrows the live-membership shape (BOOP-78 source)", async () => {
   const { impl } = fakeFetch(() => ({
     status: 200,
     body: JSON.stringify({ tenants: [{ id: "acme", role: "admin" }, { id: "other", role: "member" }] }),

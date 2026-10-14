@@ -1,6 +1,6 @@
 package persona
 
-// Tests for the BOOP-291 assembly + validation (291j).
+// Tests for the BOOP-48 assembly + validation (291j).
 
 import (
 	"context"

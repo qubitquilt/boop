@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-383: the cross-tenant admin runs surface, end to end
+// BOOP-132: the cross-tenant admin runs surface, end to end
 // through the same middleware composition main.go wires —
 // RequireSession outermost, RequirePlatformAdmin inside. A
 // member session gets 403; a platform admin gets the page.

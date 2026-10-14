@@ -8,12 +8,12 @@ import { useApiData } from "../../../lib/use-api-data";
 
 type AdminAdminsResponse = components["schemas"]["AdminAdminsResponse"];
 
-// BOOP-287e: the admins management page — the
+// BOOP-44: the admins management page — the
 // platform_admins table's managed surface (D2). The env
 // list (BOOP_PLATFORM_ADMIN_IDS) stays the tenant-claim
 // bootstrap; precedence is documented in docs/secrets.md.
 //
-// BOOP-337 moved sign-in to GitHub, where ownership of the
+// BOOP-87 moved sign-in to GitHub, where ownership of the
 // qubitquilt org is the admission rule. This table is no
 // longer read at login: a row here is a managed list entry,
 // and granting admin means making someone an org owner on
@@ -52,7 +52,7 @@ function AdminsInner() {
       setEmail("");
       setName("");
       // "Granted" would overstate it: a row here is a list
-      // entry, not an access grant (BOOP-337). Sign-in access
+      // entry, not an access grant (BOOP-87). Sign-in access
       // comes from GitHub org ownership.
       setToast("List entry added. Sign-in access still needs org ownership on GitHub.");
       admins.reload();

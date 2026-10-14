@@ -40,24 +40,24 @@ const (
 	openrouterKeyVolume = "openrouter-api-key"
 	workVolume          = "work"
 	tmpVolume           = "tmp"
-	// BOOP-417: the per-Job Secret carrying the tenant's own
+	// BOOP-293: the per-Job Secret carrying the tenant's own
 	// BYOK OpenRouter key. The volume is only added when the
 	// tenant stored a key; see tenantKeyVolume.
 	tenantKeyVolume = "tenant-openrouter-key"
-	// BOOP-215: tenant PVC volume. Mounted at the same
+	// BOOP-15: tenant PVC volume. Mounted at the same
 	// /work path as the legacy EmptyDir work volume,
 	// but with a subPath that scopes the mount to a
 	// single (tenant, owner, name) subdirectory. One
 	// shared RWX PVC per tenant holds every repo's
 	// working tree + LFS cache; the subPath keeps the
 	// mount namespace clean. The PVC is only attached
-	// when templateVars.PVCName is non-empty (the BOOP-214
+	// when templateVars.PVCName is non-empty (the BOOP-14
 	// onboarding path). Legacy single-tenant clusters
-	// (no BOOP-214) keep the EmptyDir work volume.
+	// (no BOOP-14) keep the EmptyDir work volume.
 	tenantRepoVolume       = "tenant-repo"
 	privateKeyMountPath    = "/secrets/github-app-private-key"
 	openrouterKeyMountPath = "/secrets/openrouter-api-key"
-	// BOOP-417: where the tenant's own BYOK key mounts. A
+	// BOOP-293: where the tenant's own BYOK key mounts. A
 	// distinct path from openrouterKeyMountPath so both
 	// files can exist at once — the Job still carries the
 	// platform key, and BOOP_OPENROUTER_API_KEY_PATH is what
@@ -230,7 +230,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 	backoff := int32(jobBackoffLimit)
 	deadline := int64(jobActiveDeadlineSecs)
 
-	// BOOP-273d: the tenant's pod-spec overrides. The image and
+	// BOOP-30: the tenant's pod-spec overrides. The image and
 	// resource docs are parsed here (not inlined as env vars) —
 	// the pod spec is where their effect lives. Unusable docs
 	// fall back to the receiver defaults, never fail the submit.
@@ -242,7 +242,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 	// Keep the Job token's lifetime in sync with the (possibly
 	// overridden) deadline — see mintJobToken below.
 	//
-	// v.JobName, when set, is the BOOP-377 re-review's -r{N}
+	// v.JobName, when set, is the BOOP-126 re-review's -r{N}
 	// name: the Job, its per-Job token, and BOOP_JOB_NAME must
 	// all carry the same id, or the runner's token check and
 	// the reconciler's lease release disagree. Empty builds the
@@ -252,7 +252,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 		jobName = store.BuildJobName(v.Owner, v.Repo, number, v.SHA)
 	}
 
-	// BOOP-213: mint a per-Job token. The deadline matches
+	// BOOP-13: mint a per-Job token. The deadline matches
 	// the Job's ActiveDeadlineSeconds + the grace window
 	// from dashboard.go:jobTokenGrace so the runner has the
 	// full K8s deadline plus a 5-minute drain window to
@@ -265,7 +265,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 	}
 
 	// Pod-level and container-level security contexts are shared with the
-	// retrospective Job (BOOP-351). Extracting them means the two builders
+	// retrospective Job (BOOP-100). Extracting them means the two builders
 	// cannot drift apart on hardening — the failure mode being a retro Job
 	// that quietly runs with a weaker posture than a review Job.
 	// TestSharedSecurityContextsUnchanged pins the values.
@@ -297,14 +297,14 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 					Labels: map[string]string{"app": "boop", "pr-number": v.Number},
 				},
 				Spec: corev1.PodSpec{
-					// BOOP-230: per-tenant PriorityClass.
+					// BOOP-20: per-tenant PriorityClass.
 					// The receiver passes the tenant's
 					// `priority_class` column value
 					// here. An empty value means "leave
 					// the field off" so the Pod uses
 					// the cluster default — the same
 					// fallback the legacy single-tenant
-					// path applied. The three BOOP-230
+					// path applied. The three BOOP-20
 					// classes are `boop-low` (value
 					// -10), `boop-medium` (0),
 					// `boop-high` (100); the
@@ -330,14 +330,14 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 							// change because the kubelet compares the
 							// resolved manifest digest, not the tag.
 							ImagePullPolicy: corev1.PullIfNotPresent,
-							// BOOP-215: tenant PVC env vars are appended
+							// BOOP-15: tenant PVC env vars are appended
 							// inside reviewJobEnvVars so the env
 							// block stays auditable in one place;
 							// see reviewJobEnvVars below.
 							Env:             reviewJobEnvVars(v, jobToken),
 							SecurityContext: contSec,
 							Resources: corev1.ResourceRequirements{
-								// BOOP-273d: the tenant's
+								// BOOP-30: the tenant's
 								// runner_resources doc wins per
 								// field; unset fields keep the
 								// receiver defaults (mirrored from
@@ -380,7 +380,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 									SubPath:   "OPENROUTER_API_KEY",
 									MountPath: openrouterKeyMountPath,
 								},
-								// BOOP-215: tenant PVC mounts at /work
+								// BOOP-15: tenant PVC mounts at /work
 								// when PVCName is set; otherwise the
 								// legacy EmptyDir work volume applies.
 								// The PVC subPath scopes the mount to a
@@ -389,7 +389,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 								// every repo's working tree.
 								pvcWorkMount(v.PVCName, v.PVCSubPath),
 								{Name: tmpVolume, MountPath: tmpMountPath},
-								// BOOP-417: the tenant's own BYOK key.
+								// BOOP-293: the tenant's own BYOK key.
 								// Empty slice (no mount) unless
 								// tenant_secrets has an openrouter row.
 							}, tenantKeyMount(v.TenantOpenRouterKey != "")...),
@@ -416,13 +416,13 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 										// in-process.
 										{Key: "skill-boop", Path: "skills/boop/SKILL.md"},
 										{Key: "skill-boop-agent-ste-polisher", Path: "skills/boop/agents/ste-polisher.md"},
-										// BOOP-411: the auto-fix wave's fixer agent.
+										// BOOP-160: the auto-fix wave's fixer agent.
 										// Hand-written like the two below: the
 										// generator scans skills/boop/review/ only
 										// and will never recreate this entry.
 										{Key: "skill-boop-agent-auto-fixer", Path: "skills/boop/agents/auto-fixer.md"},
-										// BOOP-355: the retrospective rubric, read
-										// by BOOP-352's retro mode. Not a dispatchable
+										// BOOP-104: the retrospective rubric, read
+										// by BOOP-101's retro mode. Not a dispatchable
 										// skill, so it is absent from
 										// GET /api/skills by construction.
 										{Key: "skill-boop-agent-retro", Path: "skills/boop/agents/retro.md"},
@@ -460,10 +460,10 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 								},
 							},
 						},
-						// BOOP-215: the work volume is either a
+						// BOOP-15: the work volume is either a
 						// per-tenant PVC (the cached path) or
 						// the legacy EmptyDir (single-tenant
-						// clusters without BOOP-214). pvcWorkVolume
+						// clusters without BOOP-14). pvcWorkVolume
 						// returns whichever applies.
 						pvcWorkVolume(v.PVCName, v.PVCSubPath),
 						{
@@ -472,7 +472,7 @@ func buildJob(v templateVars) (*batchv1.Job, error) {
 								EmptyDir: &corev1.EmptyDirVolumeSource{},
 							},
 						},
-						// BOOP-417: the per-Job Secret holding the
+						// BOOP-293: the per-Job Secret holding the
 						// tenant's BYOK key, created by the submit
 						// path right after this Job. Empty (no
 						// volume) when the tenant stored no key.
@@ -489,7 +489,7 @@ func ptrInt64(v int64) *int64 { return &v }
 func ptrBool(v bool) *bool    { return &v }
 
 // tenantKeySecretName is the per-Job Secret that carries the
-// tenant's own BYOK OpenRouter key (BOOP-417).
+// tenant's own BYOK OpenRouter key (BOOP-293).
 //
 // The name is derived from the Job name so the receiver can
 // find it again without another store read, and so the Secret
@@ -499,7 +499,7 @@ func ptrBool(v bool) *bool    { return &v }
 // together. Without the ownerReference a BYOK key would sit
 // in the namespace as an orphan long after its review.
 //
-// Before BOOP-417 the key rode the Job as a plaintext
+// Before BOOP-293 the key rode the Job as a plaintext
 // BOOP_OPENROUTER_API_KEY env Value. env values are stored
 // unencrypted in etcd and are readable by anyone who can
 // `kubectl get job -o yaml`, which is a materially weaker
@@ -556,7 +556,7 @@ func tenantKeyVolumeFor(hasTenantKey bool, jobName string) []corev1.Volume {
 }
 
 // priorityClassNameOrEmpty returns the typed Job
-// PriorityClassName field for a BOOP-230 class.
+// PriorityClassName field for a BOOP-20 class.
 // Returns "" (the zero value) when the value is empty
 // so the field is OMITTED from the rendered Job, which
 // preserves the cluster-default priority for legacy
@@ -568,7 +568,7 @@ func tenantKeyVolumeFor(hasTenantKey bool, jobName string) []corev1.Volume {
 // field at JSON serialise time. Returning the raw value
 // here keeps the buildJob function flat.
 //
-// Future BOOP-260 Enterprise tier adds
+// Future BOOP-26 Enterprise tier adds
 // `boop-enterprise` (value 1000) — same shape, just a
 // bigger number on the same `priority_class` column.
 func priorityClassNameOrEmpty(s string) string {
@@ -579,7 +579,7 @@ func priorityClassNameOrEmpty(s string) string {
 }
 
 // tenantRepoSubPath returns the on-PVC subPath for a
-// (tenant, owner, name) triple. BOOP-214's onboarding
+// (tenant, owner, name) triple. BOOP-14's onboarding
 // controller provisioned the directory tree
 // `<tenant>/<owner>-<name>` inside the tenant's RWX
 // PVC; the runner mounts the PVC at /work with that
@@ -587,7 +587,7 @@ func priorityClassNameOrEmpty(s string) string {
 // already scoped to the right working tree. The format
 // is `<tenant>/<owner>-<name>` (note the hyphen
 // between owner and name — matches the on-PVC path
-// layout BOOP-214's init Job creates with
+// layout BOOP-14's init Job creates with
 // `git clone ... /work/<tenant>/<owner>-<name>`).
 //
 // The function is the load-bearing link between the
@@ -600,7 +600,7 @@ func tenantRepoSubPath(tenantID, owner, name string) string {
 }
 
 // pvcWorkMount returns the VolumeMount for /work. When
-// the BOOP-215 tenant PVC is wired (PVCName set), the
+// the BOOP-15 tenant PVC is wired (PVCName set), the
 // mount is read-write so the LFS scoped pull's checkout
 // writes the new LFS objects into the cache; the next
 // review reuses them. When PVCName is empty the helper
@@ -619,7 +619,7 @@ func pvcWorkMount(pvcName, pvcSubPath string) corev1.VolumeMount {
 	return corev1.VolumeMount{
 		Name:      tenantRepoVolume,
 		MountPath: workMountPath,
-		// The subPath is the on-PVC path the BOOP-214
+		// The subPath is the on-PVC path the BOOP-14
 		// onboarding controller provisioned. One PVC
 		// per tenant holds every (owner, name)
 		// combination; the subPath scopes the mount
@@ -651,7 +651,7 @@ func pvcWorkVolume(pvcName, pvcSubPath string) corev1.Volume {
 	}
 }
 
-// tenantPVCJobEnvVars returns the BOOP-215 env vars
+// tenantPVCJobEnvVars returns the BOOP-15 env vars
 // the receiver stamps on the Job so the runner knows
 // it is on the cached path. BOOP_TENANT_REPO is the
 // (tenant, owner, name) triple; BOOP_REPO_MOUNT_PATH
@@ -692,12 +692,12 @@ func tenantPVCJobEnvVars(pvcName, pvcSubPath string) []corev1.EnvVar {
 	}
 }
 
-// tenantPVCJobEnvVarsForCap returns the BOOP-231 env
+// tenantPVCJobEnvVarsForCap returns the BOOP-21 env
 // vars the receiver stamps on the Job for the per-tenant
 // path. Both env vars come from v.DailyLimit /
 // v.DailyUsed; the runner reads them to render the
 // dashboard's "5/5 reviews today" surface without a
-// separate API call. Mirrored in BOOP-287 for the admin
+// separate API call. Mirrored in BOOP-44 for the admin
 // UI.
 func tenantPVCJobEnvVarsForCap(dailyLimit, dailyUsed int) []corev1.EnvVar {
 	return []corev1.EnvVar{
@@ -717,12 +717,12 @@ func dailyLimitString(n int) string {
 	return fmt.Sprintf("%d", n)
 }
 
-// dailyLimitJobEnvVars returns the BOOP-231 env vars
+// dailyLimitJobEnvVars returns the BOOP-21 env vars
 // for the legacy single-tenant path (no PVC, no
 // tenant). Both env vars are "0" so the runner's
 // `dailyLimit > 0` branch in loadConfig is dead and
 // the dashboard renders "0/unlimited" as the
-// pre-BOOP-231 single-tenant placeholder.
+// pre-BOOP-21 single-tenant placeholder.
 func dailyLimitJobEnvVars() []corev1.EnvVar {
 	return []corev1.EnvVar{
 		{Name: "BOOP_DAILY_REVIEW_LIMIT", Value: "0"},
@@ -730,7 +730,7 @@ func dailyLimitJobEnvVars() []corev1.EnvVar {
 	}
 }
 
-// inlineConfigEnvVars returns the BOOP-273d per-tenant
+// inlineConfigEnvVars returns the BOOP-30 per-tenant
 // config env vars for the Job, omitting any field whose
 // value is "" (table default or missing row). Every name in
 // this list has a runner reader (BOOP_PERSONA_JSON → prompt
@@ -752,7 +752,7 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	if v.PersonaConfig != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_PERSONA_JSON", Value: v.PersonaConfig})
 	}
-	// BOOP-291e: the persona bundle siblings. The addendum
+	// BOOP-48: the persona bundle siblings. The addendum
 	// is logged (never re-read) by the runner; the slug is
 	// what the run-detail view shows as "persona".
 	if v.PersonaAddendum != "" {
@@ -761,7 +761,7 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	if v.PersonaSlug != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_PERSONA_SLUG", Value: v.PersonaSlug})
 	}
-	// BOOP-292e: the resolved skill set. BOOP_SKILLS_JSON
+	// BOOP-49: the resolved skill set. BOOP_SKILLS_JSON
 	// carries the dispatch menu (the classifier ranks, the
 	// ceiling is stamped by the receiver); the quota +
 	// tier are the operator-visible knobs.
@@ -783,13 +783,13 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	if v.CustomSkills != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_CUSTOM_SKILLS_JSON", Value: v.CustomSkills})
 	}
-	// BOOP-292d: the per-PR-type default dispatch pools. The
+	// BOOP-49: the per-PR-type default dispatch pools. The
 	// runner's classifier binds them as the fallback when its
 	// ranked list is empty; absent = the static map applies.
 	if v.PRTypeExperts != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_PR_TYPE_EXPERTS_JSON", Value: v.PRTypeExperts})
 	}
-	// BOOP-287 D1: the resolved feature-flag set. The
+	// BOOP-44 D1: the resolved feature-flag set. The
 	// runner's lib/flags.ts accessor zod-parses it; absent
 	// = no flags. The flags affect runner behavior only —
 	// never receiver routing (the resolution happened
@@ -925,14 +925,14 @@ func mergeResourceList(base, overrides corev1.ResourceList) corev1.ResourceList 
 }
 
 // reviewJobEnvVars returns the full Env block for the
-// review Job, including the BOOP-273d per-tenant config
+// review Job, including the BOOP-30 per-tenant config
 // inline. The helper exists because the inline slice
 // literal cannot spread a variadic helper, and reading
 // the entire block in one place keeps the env surface
 // auditable — every BOOP_* env var the runner sees lives
 // here.
 func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
-	// BOOP-417: which OpenRouter key file the runner reads.
+	// BOOP-293: which OpenRouter key file the runner reads.
 	// The tenant's own key when one is stored, else the
 	// platform key. The env var is always a POINTER — the
 	// plaintext value never enters the Job spec.
@@ -962,7 +962,7 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// (defaultMode 0400) and the runner reads them via
 		// fs.readFile. A prompt-injected LLM reaching them
 		// via /proc/self/environ would otherwise be a trivial
-		// secret exfil path. BOOP-417 brought the tenant's
+		// secret exfil path. BOOP-293 brought the tenant's
 		// BYOK key onto the same footing: it mounts as a file
 		// too, so no API key of any kind rides this spec.
 		{Name: "BOOP_STATUS_COMMENT_ID", Value: v.StatusCommentID},
@@ -1030,7 +1030,7 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// (RUNNER_TOKEN unset); the runner treats the empty
 		// pair as "no telemetry".
 		{Name: "BOOP_DASHBOARD_URL", Value: v.DashboardURL},
-		// BOOP-213: per-Job token minted from
+		// BOOP-13: per-Job token minted from
 		// v.JobTokenSecret; see dashboard.go:mintJobToken.
 		// The token is scoped to this jobName and expires at
 		// jobTokenDeadline(now, activeDeadline + grace).
@@ -1043,24 +1043,24 @@ func reviewJobEnvVars(v templateVars, jobToken string) []corev1.EnvVar {
 		// the link line entirely in that case.
 		{Name: "BOOP_RUN_URL", Value: v.RunURL},
 	}
-	// BOOP-273d: per-tenant config inline. Each env var
+	// BOOP-30: per-tenant config inline. Each env var
 	// carries the JSON document verbatim; the runner parses
 	// via json_loads and falls back to its built-in
 	// defaults when the env var is absent. The
 	// "BOOP_*_JSON" suffix makes the payload kind
 	// self-documenting in the runner's loadConfig.
 	env = append(env, inlineConfigEnvVars(v)...)
-	// BOOP-283 / BOOP-417: the per-tenant BYOK key is not in
+	// BOOP-40 / BOOP-293: the per-tenant BYOK key is not in
 	// this block at all. It rides a per-Job Secret the submit
 	// path creates (createTenantKeySecret) and mounts at
 	// tenantKeyMountPath; openrouterKeyPath above points the
 	// runner there. A Job with a tenant key therefore shows no
 	// API key value anywhere in its spec.
-	// BOOP-215: tenant PVC env vars. The subPath is
+	// BOOP-15: tenant PVC env vars. The subPath is
 	// `<tenant>/<owner>-<name>` so the runner's Ctx can log
 	// which mount it is on without re-deriving.
 	env = append(env, tenantPVCJobEnvVars(v.PVCName, v.PVCSubPath)...)
-	// BOOP-231: BOOP_DAILY_REVIEW_LIMIT + BOOP_DAILY_REVIEW_USED
+	// BOOP-21: BOOP_DAILY_REVIEW_LIMIT + BOOP_DAILY_REVIEW_USED
 	// land on the same Job env block so the runner's
 	// status summary can render "5/5 reviews today" without
 	// a separate API call.

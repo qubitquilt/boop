@@ -41,7 +41,7 @@ export type KillFilterResult = {
   keptCount: number;
 };
 
-// --- BOOP-323: sibling test-gap consolidation signal ---------------------
+// --- BOOP-73: sibling test-gap consolidation signal ---------------------
 //
 // When the same gap class ("no coverage test") recurs across
 // sibling surfaces in the same subsystem, N findings flood the
@@ -145,7 +145,7 @@ export function killFilter(findings: Finding[]): KillFilterResult {
 }
 
 // tagRejected stamps both the human-readable reason and the
-// machine-readable stage (BOOP-347). The reason is what a retrospective
+// machine-readable stage (BOOP-96). The reason is what a retrospective
 // quotes; the stage is what it groups by. They are set together so the two
 // can never disagree.
 function tagRejected(

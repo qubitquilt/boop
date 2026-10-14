@@ -295,7 +295,7 @@ test("startHeartbeat returns a no-op stop when dashboardUrl is unset", () => {
   stop();
 });
 
-test("postPriorFindings echoes the pr_findings fingerprint (BOOP-374)", async () => {
+test("postPriorFindings echoes the pr_findings fingerprint (BOOP-123)", async () => {
   // The fingerprint is what lets the receiver drive
   // pr_findings.state in the same transaction as the
   // classification row. Legacy rows without one must not carry a

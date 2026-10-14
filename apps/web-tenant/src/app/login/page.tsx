@@ -8,7 +8,7 @@ import { Button, Surface, SurfaceHeaderTitle } from "@boop/ui";
 import Link from "next/link";
 
 /**
- * BOOP-280 login page. Three states:
+ * BOOP-37 login page. Three states:
  *
  *   - signed out → the GitHub button starts the receiver's
  *     per-tenant OAuth flow.

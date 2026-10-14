@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-274f: the tenant-scoped audit endpoint.
+// BOOP-31: the tenant-scoped audit endpoint.
 //
 //   GET /api/tenants/<id>/audit
 //
@@ -32,7 +32,7 @@ type TenantAuditResponse struct {
 }
 
 // TenantAudit serves GET /api/tenants/<id>/audit
-// (BOOP-274f). RBAC: tenant member. The handler
+// (BOOP-31). RBAC: tenant member. The handler
 // delegates to store.ListAuditEventsForTenant, which
 // scopes by the tenant's member list.
 func (h *Handler) TenantAudit(w http.ResponseWriter, r *http.Request) {
@@ -81,12 +81,12 @@ func (h *Handler) TenantAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 // AdminTenantAudit serves GET /api/admin/tenants/<id>/audit
-// (BOOP-286): the SAME handler body as TenantAudit but on
+// (BOOP-43): the SAME handler body as TenantAudit but on
 // the admin widened read — events targeting the tenant
 // (admin overrides, pause / offboard rows) are visible next
 // to the members' actions. The separate handler (not a flag
 // inside TenantAudit) keeps the member surface's scoping
-// exactly as BOOP-274f shipped it.
+// exactly as BOOP-31 shipped it.
 func (h *Handler) AdminTenantAudit(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		http.Error(w, "data layer disabled", http.StatusServiceUnavailable)

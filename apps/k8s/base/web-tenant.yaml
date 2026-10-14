@@ -41,7 +41,7 @@ spec:
               value: 0.0.0.0
             # Must equal the receiver's BOOP_SESSION_JWT_SECRET —
             # the middleware verifies the cookie the receiver
-            # mints (BOOP-280e).
+            # mints (BOOP-37).
             - name: BOOP_SESSION_JWT_SECRET
               valueFrom:
                 secretKeyRef:

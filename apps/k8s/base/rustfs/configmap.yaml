@@ -1,7 +1,7 @@
 ---
-# BOOP-220: bucket name and retention period. The receiver
+# BOOP-17: bucket name and retention period. The receiver
 # reads BOOP_RUSTFS_BUCKET and BOOP_RUSTFS_BUCKET_RETENTION_DAYS
-# from the receiver Deployment's env (BOOP-221 surfaces the
+# from the receiver Deployment's env (BOOP-18 surfaces the
 # retention on every presigned PUT URL). The retention window
 # defaults to 90 days, the operator-tunable value defined in
 # the ticket. A range of 1..3650 is enforced server-side at the

@@ -4,7 +4,7 @@ import { DataTable, RunStatusBadge, Surface, SurfaceHeaderTitle } from "@boop/ui
 import type { TenantRunsResponse } from "@boop/api-client/admin-tenant";
 import { useApiData } from "../../../lib/use-api-data";
 
-// BOOP-286c: the runs tab (read-only admin mirror of the
+// BOOP-43: the runs tab (read-only admin mirror of the
 // tenant runs list).
 
 type Run = TenantRunsResponse["runs"][number];

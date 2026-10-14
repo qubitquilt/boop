@@ -41,10 +41,10 @@ func sampleTenantRepo(tenantID, owner, name string) TenantRepo {
 	}
 }
 
-// BOOP-210: a fresh UpsertTenant + GetTenant round-trips
+// BOOP-10: a fresh UpsertTenant + GetTenant round-trips
 // every field the migration declared, including the
 // nullable ones. The encrypted-blob columns round-trip as
-// raw []byte (BOOP-212 wraps them in a KMS envelope; this
+// raw []byte (BOOP-12 wraps them in a KMS envelope; this
 // test pins the storage shape only).
 func TestUpsertTenant_RoundTrip(t *testing.T) {
 	s := newTestStore(t)
@@ -115,7 +115,7 @@ func TestUpsertTenant_RoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-210: a second UpsertTenant overwrites the mutable
+// BOOP-10: a second UpsertTenant overwrites the mutable
 // fields but leaves id and created_at untouched. The split
 // mirrors UpsertRun's immutable-fields contract.
 func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
@@ -135,7 +135,7 @@ func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
 	second.DisplayName = "Acme Corp"
 	second.Plan = PlanTeam
 	second.DailyReviewLimit = 200
-	// BOOP-364: even an explicit Paused: true must not move the
+	// BOOP-113: even an explicit Paused: true must not move the
 	// column on conflict — PauseTenant is paused's only writer.
 	second.Paused = true
 	got, err := s.UpsertTenant(ctx, second)
@@ -158,15 +158,15 @@ func TestUpsertTenant_UpdatePreservesImmutable(t *testing.T) {
 		t.Errorf("daily = %d, want 200", got.DailyReviewLimit)
 	}
 	if got.Paused {
-		t.Errorf("paused = true after an upsert that set it, want untouched (BOOP-364: PauseTenant is the only writer)")
+		t.Errorf("paused = true after an upsert that set it, want untouched (BOOP-113: PauseTenant is the only writer)")
 	}
 	if !got.UpdatedAt.After(firstCreated.UpdatedAt) {
 		t.Errorf("updated_at did not advance: %v -> %v", firstCreated.UpdatedAt, got.UpdatedAt)
 	}
 }
 
-// BOOP-210: empty id / display_name / plan are rejected.
-// The receiver's first-write path (BOOP-241 onboarding)
+// BOOP-10: empty id / display_name / plan are rejected.
+// The receiver's first-write path (BOOP-23 onboarding)
 // sets these from operator input; we want a clean 400
 // rather than a SQLite constraint violation.
 func TestUpsertTenant_RejectsEmptyFields(t *testing.T) {
@@ -183,7 +183,7 @@ func TestUpsertTenant_RejectsEmptyFields(t *testing.T) {
 	}
 }
 
-// BOOP-210: GetTenant returns ErrUnknownTenant for a
+// BOOP-10: GetTenant returns ErrUnknownTenant for a
 // missing id (not a sql.ErrNoRows that the handler has to
 // unwrap). The dashboard's tenant detail page uses this
 // sentinel to map to 404.
@@ -195,7 +195,7 @@ func TestGetTenant_UnknownReturnsErrUnknownTenant(t *testing.T) {
 	}
 }
 
-// BOOP-210: ListTenants returns every row in id order.
+// BOOP-10: ListTenants returns every row in id order.
 // Empty input returns an empty (non-nil) slice so callers
 // can range over it without a nil check.
 func TestListTenants_EmptyReturnsEmpty(t *testing.T) {
@@ -235,7 +235,7 @@ func TestListTenants_OrderedByID(t *testing.T) {
 	}
 }
 
-// BOOP-210: PauseTenant flips the paused column and
+// BOOP-10: PauseTenant flips the paused column and
 // stamps updated_at. A missing id is a no-op (the dashboard
 // can race a delete and should not surface the race as an
 // error).
@@ -280,7 +280,7 @@ func TestPauseTenant_MissingIsNoop(t *testing.T) {
 	}
 }
 
-// BOOP-364: paused is writable only through PauseTenant. An
+// BOOP-113: paused is writable only through PauseTenant. An
 // installation webhook re-upserts the row on every
 // installation.updated (GitHub delivers one whenever someone
 // re-visits the App's install screen), and onboarding never
@@ -340,8 +340,8 @@ func TestUpsertTenant_DoesNotMovePaused(t *testing.T) {
 	}
 }
 
-// BOOP-210: UpsertTenantRepo + GetTenantRepo round-trips.
-// The PVC / Lease names are nullable until BOOP-214
+// BOOP-10: UpsertTenantRepo + GetTenantRepo round-trips.
+// The PVC / Lease names are nullable until BOOP-14
 // provisions them; the round-trip preserves both the
 // empty-default and the explicit-set shapes.
 func TestUpsertTenantRepo_RoundTrip(t *testing.T) {
@@ -397,10 +397,10 @@ func TestUpsertTenantRepo_RoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-210: UpsertTenantRepo defaults missing
+// BOOP-10: UpsertTenantRepo defaults missing
 // DefaultBranch and OnboardingState. The onboarding
-// controller (BOOP-214) sets the explicit values; a
-// webhook's first-touch call (BOOP-241) creates the row
+// controller (BOOP-14) sets the explicit values; a
+// webhook's first-touch call (BOOP-23) creates the row
 // before the controller runs and relies on these defaults.
 func TestUpsertTenantRepo_AppliesDefaults(t *testing.T) {
 	s := newTestStore(t)
@@ -421,7 +421,7 @@ func TestUpsertTenantRepo_AppliesDefaults(t *testing.T) {
 	}
 }
 
-// BOOP-210: empty composite key fields are rejected.
+// BOOP-10: empty composite key fields are rejected.
 // Each of (tenant_id, owner, name) is part of the natural
 // key and must be present.
 func TestUpsertTenantRepo_RejectsEmptyKey(t *testing.T) {
@@ -438,7 +438,7 @@ func TestUpsertTenantRepo_RejectsEmptyKey(t *testing.T) {
 	}
 }
 
-// BOOP-210: GetTenantRepo returns ErrUnknownTenantRepo
+// BOOP-10: GetTenantRepo returns ErrUnknownTenantRepo
 // for a missing (tenant_id, owner, name) triple.
 func TestGetTenantRepo_UnknownReturnsErrUnknownTenantRepo(t *testing.T) {
 	s := newTestStore(t)
@@ -448,7 +448,7 @@ func TestGetTenantRepo_UnknownReturnsErrUnknownTenantRepo(t *testing.T) {
 	}
 }
 
-// BOOP-210: ListTenantRepos returns every row for the
+// BOOP-10: ListTenantRepos returns every row for the
 // given tenant, ordered by (owner, name). Other tenants'
 // rows are excluded.
 func TestListTenantRepos_FiltersByTenantAndOrders(t *testing.T) {
@@ -496,7 +496,7 @@ func TestListTenantRepos_FiltersByTenantAndOrders(t *testing.T) {
 	}
 }
 
-// BOOP-210: MarkOnboardingState advances the column on
+// BOOP-10: MarkOnboardingState advances the column on
 // the matching row. Empty state is rejected. A missing
 // row is a silent no-op (the controller's state machine
 // can race the operator deleting a row).
@@ -542,7 +542,7 @@ func TestMarkOnboardingState_MissingIsNoop(t *testing.T) {
 	}
 }
 
-// BOOP-212: LookupTenantByInstallation returns the tenant
+// BOOP-12: LookupTenantByInstallation returns the tenant
 // whose github_app_id matches the GitHub installation id.
 // The encrypted webhook_secret_enc byte slice is returned
 // as-is (caller does the KMS decryption).
@@ -568,7 +568,7 @@ func TestLookupTenantByInstallation_RoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-212: unknown installation id and zero/negative id
+// BOOP-12: unknown installation id and zero/negative id
 // both return ErrUnknownTenant. The webhook handler
 // matches the sentinel to fall back to the legacy env-var
 // secret path.
@@ -585,7 +585,7 @@ func TestLookupTenantByInstallation_Unknown(t *testing.T) {
 	}
 }
 
-// BOOP-240: LookupTenantBySlug resolves a tenant by its id
+// BOOP-22: LookupTenantBySlug resolves a tenant by its id
 // (the same value the URL path /webhook/<slug> references).
 // The handler uses this on every webhook that lands at
 // /webhook/<slug> so the HMAC verify can decrypt the
@@ -608,7 +608,7 @@ func TestLookupTenantBySlug_RoundTrip(t *testing.T) {
 	}
 }
 
-// BOOP-240: missing slug and empty slug both return
+// BOOP-22: missing slug and empty slug both return
 // ErrUnknownTenant. An empty slug should never match — the
 // column is NOT NULL and a caller that forgets to populate
 // it would otherwise accidentally hit the first row.
@@ -622,7 +622,7 @@ func TestLookupTenantBySlug_Unknown(t *testing.T) {
 	}
 }
 
-// BOOP-212: re-opening the store keeps the schema at v8
+// BOOP-12: re-opening the store keeps the schema at v8
 // and preserves tenants + tenant_repos rows. This is the
 // load-bearing idempotency check for the migration.
 func TestOpen_IdempotentMigration_IncludesTenants(t *testing.T) {
@@ -659,7 +659,7 @@ func TestOpen_IdempotentMigration_IncludesTenants(t *testing.T) {
 	}
 }
 
-// BOOP-231: CountTenantReviewsToday counts today's
+// BOOP-21: CountTenantReviewsToday counts today's
 // run rows for a tenant and ignores rows for other
 // tenants. The cap is reset at 00:00:00 UTC, not in
 // the PR author's local time.

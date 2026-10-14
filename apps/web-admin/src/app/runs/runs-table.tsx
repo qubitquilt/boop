@@ -5,11 +5,11 @@ import type { AdminRunsResponse } from "@boop/api-client/admin";
 import { useRouter } from "next/navigation";
 import { useNow } from "../../lib/use-now";
 
-// BOOP-384: the cross-tenant runs table. Rows link into the
+// BOOP-133: the cross-tenant runs table. Rows link into the
 // run detail; the tenant cell links into the tenant page; the
 // PR cell links to GitHub. A running row's duration renders
 // as a live age ("running · 4m") computed at render — this is
-// a fetch-on-mount page, not a live one (BOOP-390).
+// a fetch-on-mount page, not a live one (BOOP-139).
 
 type Run = AdminRunsResponse["runs"][number];
 

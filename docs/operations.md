@@ -1,9 +1,9 @@
 # Operations
 
 Day-2 reference for operators running BoopPr in production.
-This file is the runbook section that BOOP-216's
+This file is the runbook section that BOOP-16's
 ticket first asked for; future tickets add their own
-sections under "Runbooks" (BOOP-289 will add the
+sections under "Runbooks" (BOOP-46 will add the
 `offline-vs-online-reviews` reference).
 
 See also: [deployment.md](./deployment.md),
@@ -13,9 +13,9 @@ See also: [deployment.md](./deployment.md),
 
 ## Runbooks
 
-### Tenant-repo Lease stuck after receiver crash (BOOP-216)
+### Tenant-repo Lease stuck after receiver crash (BOOP-16)
 
-**Background.** BOOP-216 serialises per-repo reviews via a
+**Background.** BOOP-16 serialises per-repo reviews via a
 K8s `coordination.k8s.io/v1` Lease. The receiver acquires
 the Lease (`boop-<tenant>-<owner>-<name>-lock`) at submitJob
 time and releases it from `k8s_reconcile.go`'s
@@ -85,13 +85,13 @@ reconciler pass (QUB-135) marks the run row orphaned once
 the Job TTL (1h after completion) has passed and the Job is
 gone — that is the operator breadcrumb, not the unblock.
 
-**Related tickets.** BOOP-214 (Lease + PVC provisioning),
-BOOP-215 (cached-path checkout), BOOP-216 (this runbook
-section), BOOP-300 (CoW-clone strategy that supersedes
+**Related tickets.** BOOP-14 (Lease + PVC provisioning),
+BOOP-15 (cached-path checkout), BOOP-16 (this runbook
+section), BOOP-50 (CoW-clone strategy that supersedes
 Lease serialization once it becomes the throughput
 bottleneck).
 
-### SubmitJob waits on Lease (BOOP-216)
+### SubmitJob waits on Lease (BOOP-16)
 
 **Background.** A webhook submission against a tenant-repo
 whose Lease is held by an in-flight review blocks until the
@@ -123,7 +123,7 @@ OpenRouter model).
 redelivers, and the acquire resolves once the in-flight
 review's terminal-Job reconciler pass releases the Lease.
 If the wait is consistently > 10 min, file a ticket against
-BOOP-300 — the Lease becomes the throughput bottleneck
+BOOP-50 — the Lease becomes the throughput bottleneck
 once a single repo needs more than one concurrent review.
 
 **Diagnosis.**
@@ -136,9 +136,9 @@ once a single repo needs more than one concurrent review.
 - `kubectl logs -n dev-tools job/<blocking-job>` shows
   the runner's current stage.
 
-**Related tickets.** BOOP-216, BOOP-300.
+**Related tickets.** BOOP-16, BOOP-50.
 
-### Auto-fix lease queueing (BOOP-408/413)
+### Auto-fix lease queueing (BOOP-157/BOOP-162)
 
 The `auto_fix` stage is the Job's tail: after the fixer pushes, the
 Job still owes the fix-summary comment, cleanup and `done`, so the
@@ -157,9 +157,9 @@ posting headroom) at boot on the `runner-budget` line — check that
 sum against the tenant's `runner_resources.active_deadline_seconds`
 before raising either knob.
 
-**Related tickets.** BOOP-408, BOOP-413, BOOP-216.
+**Related tickets.** BOOP-157, BOOP-162, BOOP-16.
 
-### Auto-fix rollout (BOOP-414)
+### Auto-fix rollout (BOOP-163)
 
 **Permission prerequisite.** The tenant App must carry `Contents:
 read & write` ([deployment.md](./deployment.md) — console:
@@ -167,18 +167,18 @@ Permissions → Contents). Until a tenant's App flips, the fix push
 403s and the runner posts the permission skip comment — the review
 never fails, so the permission change is not a deploy dependency.
 Write expands what a prompt injection can do from read-the-repo to
-push-to-the-branch; the mitigations are structural (BOOP-409's
-bounds, one commit, BOOP-410's read-only git for the fixer, no
+push-to-the-branch; the mitigations are structural (BOOP-158's
+bounds, one commit, BOOP-159's read-only git for the fixer, no
 force-push) and the commit itself is the audit record.
 
 **Rollout dial.** One flag row per tenant:
 `PUT /api/admin/settings/flags/<tenant>/auto_fix` with
 `{enabled: true, rollout_pct: 10}` — the upsert creates the row
-(BOOP-287e's page then toggles it; it has no create form). Start at
+(BOOP-44's page then toggles it; it has no create form). Start at
 10%, watch the numbers, widen deliberately. No tenant-wide
 default-on.
 
-**Prerequisite:** BOOP-317 (fix-credit) lands before the dogfood —
+**Prerequisite:** BOOP-67 (fix-credit) lands before the dogfood —
 without it the re-review's prior-findings classification over-reports
 "still open" for exactly the findings Boop itself just fixed, and
 the numbers mislead.
@@ -199,9 +199,9 @@ tainted node pool; per-repo image builds; an off-cluster devpod;
 and a tenant-declared verification command. The declared command is
 the natural fallback if the denylist posture proves insufficient.
 
-**Related tickets.** BOOP-414, BOOP-409, BOOP-410, BOOP-317.
+**Related tickets.** BOOP-163, BOOP-158, BOOP-159, BOOP-67.
 
-### Receiver cannot find tenant PVC + Lease (BOOP-216)
+### Receiver cannot find tenant PVC + Lease (BOOP-16)
 
 **Background.** The receiver's `resolveTenantPVCLease`
 looks up the tenant + tenant_repo row at submitJob time.
@@ -219,7 +219,7 @@ skipped in this branch.
 - The runner Job spec mounts an EmptyDir at `/work`
   rather than the per-tenant PVC.
 
-**Why it happens.** The repo's BOOP-214 onboarding Job
+**Why it happens.** The repo's BOOP-14 onboarding Job
 has not finished (or has failed). A common cause is an
 init Job that ran out of `ActiveDeadlineSeconds` (30 min)
 on a heavy clone.
@@ -243,9 +243,9 @@ on a heavy clone.
    /api/admin/tenants/<id>/repos`. OnboardTenantRepo is
    idempotent on already-exists.
 
-**Related tickets.** BOOP-214, BOOP-216.
+**Related tickets.** BOOP-14, BOOP-16.
 
-### IngressRoute CR drift (BOOP-240)
+### IngressRoute CR drift (BOOP-22)
 
 The receiver's router controller reconciles one
 `boop-webhook-<slug>` IngressRoute per tenant every 30s.
@@ -257,7 +257,7 @@ a missing CR means the tenants row is missing or the
 controller cannot list CRs (RBAC drift); a stale host
 matcher fixes itself on the next tick.
 
-### RustFS artifact presign 503s (BOOP-220/221)
+### RustFS artifact presign 503s (BOOP-17/BOOP-18)
 
 The presign trio (`/api/runs/{id}/artifacts/presign`,
 `/index`, `/presign-get`) returns 503 while
@@ -281,7 +281,7 @@ restart invalidates tokens held by in-flight runners —
 their final telemetry/status POSTs will 412 until a
 re-delivery or rerun. Rotate only when a token leak is
 suspected, and expect to requeue in-flight reviews.
-### Granting platform admin (BOOP-337)
+### Granting platform admin (BOOP-87)
 
 Nothing to seed. Admin admission is GitHub **org ownership**:
 the callback calls `GET /orgs/qubitquilt/memberships/{user}` with
@@ -326,7 +326,7 @@ reaches the admin console.
 but it is **no longer the admission source**:
 
 - It backs the settings UI at
-  `GET/POST/DELETE /api/admin/settings/admins` (BOOP-287e, audited
+  `GET/POST/DELETE /api/admin/settings/admins` (BOOP-44, audited
   `admin.grant` / `admin.revoke`), so its rows are a managed list.
 - Those rows grant nothing at login. An owner with no row signs in;
   a non-owner with a row still gets the 414.
@@ -341,13 +341,13 @@ invalidates every admin cookie at once (and only admin cookies;
 `BOOP_SESSION_JWT_SECRET` is a separate key and tenant sessions are
 untouched).
 
-### Offboarding a tenant (BOOP-286)
+### Offboarding a tenant (BOOP-43)
 
 The tenant-detail page's danger zone (or `DELETE
 /api/admin/tenants/<id>` directly) offboards a tenant: the
 receiver pauses the tenant, deletes the `boop-webhook-<slug>`
 IngressRoute CR and the tenant's repo PVCs + Leases (the
-RBAC role has carried the delete verbs since BOOP-214/240
+RBAC role has carried the delete verbs since BOOP-14/BOOP-22
 for exactly this), stamps `tenants.offboarded_at/offboarded_by`,
 and audits `tenant.offboard`. The tenant row is NOT deleted —
 run + audit history survives; a webhook from an offboarded
@@ -377,7 +377,7 @@ Ordering and refusals:
   offboarded); there is no un-offboard — re-onboard the
   tenant fresh if it comes back.
 
-### Feature-flag rollout semantics (BOOP-287)
+### Feature-flag rollout semantics (BOOP-44)
 
 The settings page's flags toggle rows in `feature_flags`
 (`(tenant_id, flag_key)` PK, `enabled`, `rollout_pct`,
@@ -402,7 +402,7 @@ never fail a review). Semantics:
   routing (the resolution precedes the spec build by
   contract; the receiver's webhook path is flag-blind).
 
-### Offline vs online reviews (BOOP-289)
+### Offline vs online reviews (BOOP-46)
 
 Two review paths exist; they are metered differently on
 purpose.
@@ -422,7 +422,7 @@ share the runner pipeline (`apps/runner/src/index.ts` +
 `scripts/artifact-writer.ts`); `bun run review` sets
 `BOOP_LOCAL_REVIEW=1` and never contacts the receiver.
 
-### Backup and retention after BOOP-290
+### Backup and retention after BOOP-47
 
 The store is Postgres. The receiver's retention loop prunes
 expired runs and runs `ANALYZE runs` on the 5-minute tick;
@@ -441,9 +441,9 @@ kubectl -n dev-tools exec -i boop-db-0 -- \
 ```
 
 `DB_VACUUM_INTERVAL` is accepted but ignored (kept so old
-deployment manifests boot); the value does nothing since BOOP-290.
+deployment manifests boot); the value does nothing since BOOP-47.
 
-### Retrospective sampler (BOOP-350/350)
+### Retrospective sampler (BOOP-99/BOOP-99)
 
 A background loop picks completed review runs and dispatches a Job that
 deep-dives each one for how effective the review was. **It ships disabled**
@@ -484,7 +484,7 @@ evaluates is not worth automating.
 #### A row stuck at `running`
 
 A retrospective Job is the **only** writer of its row, and it is excluded
-from the K8s reconciler (BOOP-351), so a Job that is OOM-killed or evicted
+from the K8s reconciler (BOOP-100), so a Job that is OOM-killed or evicted
 leaves its row at `running` forever. The sampler tick sweeps anything older
 than 15 minutes:
 

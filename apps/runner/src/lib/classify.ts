@@ -6,7 +6,7 @@
 // sub-workflow. It runs before the LLM-powered dispatch /
 // gather / narrate pipeline.
 //
-// BOOP-342: the classifier asks the Decisions API (Jev) two
+// BOOP-91: the classifier asks the Decisions API (Jev) two
 // typed questions in one request — `pr_type` over the seven
 // PR_TYPES, and `skills` over the 28 registry names — and takes
 // the top three by the returned probabilities.
@@ -85,7 +85,7 @@ function unknownClassification(): Classification {
   return { type: "unknown", confidence: "low", degraded: true };
 }
 
-// BOOP-292d: the PR-type → default skill pools moved to a
+// BOOP-49: the PR-type → default skill pools moved to a
 // standalone module (experts/pr_type_pools.ts) so the receiver's
 // seed generator can import them without pulling in the
 // classifier's runtime dependencies. Re-exported here for the
@@ -116,7 +116,7 @@ const PR_TYPE_CRITERIA: Record<PrType, string> = {
 };
 
 // SKILL_CRITERIA: name → description, straight from the registry.
-// BOO-343: the menu is the resolved (tier-eligible) set, so the
+// BOOP-343: the menu is the resolved (tier-eligible) set, so the
 // classifier only ranks skills that can actually run — a pick
 // outside the tier set is no longer silently dropped by the
 // dispatch filter. The full catalog applies when no resolved set
@@ -385,7 +385,7 @@ async function ensureMergeBase(
     // Fetching the head SHA at the same depth brings its history up
     // to meet the base.
     //
-    // BOO-344: carry the clone's git credential config. cloneRepo
+    // BOOP-344: carry the clone's git credential config. cloneRepo
     // authenticates through a `credential.helper = store` file
     // registered in a repo-local gitconfig (GIT_CONFIG_GLOBAL). This
     // fetch omitted that env, so any base ref not already in the

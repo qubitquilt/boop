@@ -1,5 +1,5 @@
-// run-stats: BOOP-386 — collect, once, the analysis-condition
-// numbers BOOP-385 persists (repo size, file count, diff shape,
+// run-stats: BOOP-135 — collect, once, the analysis-condition
+// numbers BOOP-134 persists (repo size, file count, diff shape,
 // codegraph index shape) and POST them to the receiver at
 // end-of-run.
 //
@@ -25,7 +25,7 @@ export type RunStatsDraft = {
   codeGraphError?: string;
 };
 
-/** The wire shape POST /api/runs/{id}/stats accepts (BOOP-385). */
+/** The wire shape POST /api/runs/{id}/stats accepts (BOOP-134). */
 export type RunStatsReport = {
   repo_size_bytes?: number;
   file_count?: number;

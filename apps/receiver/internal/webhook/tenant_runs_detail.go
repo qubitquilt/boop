@@ -1,6 +1,6 @@
 package webhook
 
-// BOOP-281: the three run-detail read endpoints the tenant
+// BOOP-38: the three run-detail read endpoints the tenant
 // UI's run screen renders. All member-gated (main.go
 // composes RequireSession(RequireTenantRole(RoleMember))),
 // all plain store reads behind h.assertRunInTenant — a run
@@ -28,7 +28,7 @@ import (
 const rfc3339NanoUTC = time.RFC3339Nano
 
 // TenantRunGet handles GET /api/tenants/{id}/runs/{runID}
-// (BOOP-281a header bar). The shape is the same
+// (BOOP-38 header bar). The shape is the same
 // TenantRunResponse the runs list projects — the detail
 // page reads one row with identical fields, so the two
 // surfaces stay in lockstep. Telemetry is best-effort: a
@@ -78,7 +78,7 @@ func (h *Handler) TenantRunGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // TenantFinding is the member-facing projection of one
-// findings row (BOOP-281b). Column-for-column with the
+// findings row (BOOP-38). Column-for-column with the
 // store row, minus the internals the UI never renders.
 type TenantFinding struct {
 	PK              int64   `json:"pk"`
@@ -93,7 +93,7 @@ type TenantFinding struct {
 	Posted          bool    `json:"posted"`
 	PostedCommentID *int64  `json:"posted_comment_id,omitempty"`
 	RejectedReason  *string `json:"rejected_reason,omitempty"`
-	// BOOP-348. The validator's verdict and rationale. The tab renders the
+	// BOOP-97. The validator's verdict and rationale. The tab renders the
 	// verdict as a badge so a reader can see at a glance whether a finding
 	// was checked or merely passed through because the validator was down.
 	ValidatorVerdict string  `json:"validator_verdict,omitempty"`
@@ -109,7 +109,7 @@ type TenantFindingsResponse struct {
 }
 
 // TenantRunFindings handles GET .../runs/{runID}/findings
-// (BOOP-281b findings tab). The store orders posted-first,
+// (BOOP-38 findings tab). The store orders posted-first,
 // then severity rank, then headline — the UI's default
 // order, so the projection passes rows through verbatim.
 func (h *Handler) TenantRunFindings(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +160,7 @@ func (h *Handler) TenantRunFindings(w http.ResponseWriter, r *http.Request) {
 }
 
 // TenantLensTelemetry is the per-skill row of the
-// telemetry tab (BOOP-281c): one lens_telemetry store row,
+// telemetry tab (BOOP-38): one lens_telemetry store row,
 // member-facing slice.
 type TenantLensTelemetry struct {
 	Lens            string  `json:"lens"`
@@ -199,7 +199,7 @@ type TenantRunTelemetryResponse struct {
 }
 
 // TenantRunTelemetry handles GET .../runs/{runID}/telemetry
-// (BOOP-281c). Zero-valued aggregates when the run has no
+// (BOOP-38). Zero-valued aggregates when the run has no
 // telemetry row yet; the lenses array is always non-null so
 // the UI's map() does not need a guard.
 func (h *Handler) TenantRunTelemetry(w http.ResponseWriter, r *http.Request) {

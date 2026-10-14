@@ -1,6 +1,6 @@
 package store
 
-// BOOP-275 store-level tests (2026 wave review FU-5): the
+// BOOP-32 store-level tests (2026 wave review FU-5): the
 // Platform* aggregations' edge branches — keyset pagination
 // past page 1, sortRows comparators incl. ties, audit
 // filters' failure modes, and the config-override audit

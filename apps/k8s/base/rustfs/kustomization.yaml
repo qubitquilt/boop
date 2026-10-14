@@ -1,5 +1,5 @@
 ---
-# BOOP-220: standalone kustomization for the RustFS
+# BOOP-17: standalone kustomization for the RustFS
 # artifacts stack. Lives under apps/k8s/base/rustfs/ so
 # the receiver's kustomization (apps/k8s/base/
 # kustomization.yaml) does not need to know about it; the
