@@ -404,7 +404,7 @@ function synthesizeRowsFromInlines(
   // id must not let two findings mask each other in the fold ledger
   // (see ReconcileLedger).
   canonicalFindings: Finding[];
-  keptRows: Array<{ id: string; path: string }>;
+  keptRows: Array<{ narratorId: string; path: string }>;
 } {
   const index = indexBySeverity(findings);
   const { byId } = buildInlineIndex(findings, inlines);
@@ -418,7 +418,7 @@ function synthesizeRowsFromInlines(
 
   const rows: string[] = [];
   const canonicalFindings: Finding[] = [];
-  const keptRows: Array<{ id: string; path: string }> = [];
+  const keptRows: Array<{ narratorId: string; path: string }> = [];
   const seenIds = new Set<string>();
   let fallbackCounter = 0;
   for (const c of inlines || []) {
@@ -439,7 +439,7 @@ function synthesizeRowsFromInlines(
       if (matched) {
         tier = matched.finding.severity;
         canonicalFindings.push(matched.finding);
-        keptRows.push({ id, path: c.path });
+        keptRows.push({ narratorId: id, path: c.path });
       }
     }
     const pathLine = `${c.path}:${c.line}`;
@@ -635,7 +635,7 @@ export function dropFindingsRows(
 // drop, which indexBySeverity currently makes unreachable, so its
 // contract cannot be pinned through reconcileSummary.
 export type ReconcileLedger = {
-  keptRowList: Array<{ id: string; path: string }>;
+  keptRowList: Array<{ narratorId: string; path: string }>;
   keptCanonicalFindings: Set<Finding>;
   droppedPathLines: Set<string>;
   reconcilerDroppedIds: Set<string>;
@@ -644,7 +644,7 @@ export type ReconcileLedger = {
 // recordKept records a kept row and the canonical finding it represents,
 // so the fold computation does not count that finding as folded.
 function recordKept(ledger: ReconcileLedger, narratorId: string, finding: Finding): void {
-  ledger.keptRowList.push({ id: narratorId, path: finding.path as string });
+  ledger.keptRowList.push({ narratorId, path: finding.path as string });
   ledger.keptCanonicalFindings.add(finding);
 }
 
@@ -671,11 +671,12 @@ type EmptyTableSlot = { insertAt: number; hadSeparator: boolean };
 // ledger records no row for it. Inlines without a usable path:line are
 // skipped: the row must anchor to the diff to be worth anything.
 //
-// Returns the number of synthesized rows. The ledger is written only
-// after the rows are placed, so a kept row the comment does not actually
-// show can never enter it — a synthesized row IS a comment row for that
-// finding, and the fold computation must not record it as folded
-// (2026-09-16 review, F1).
+// Returns the number of synthesized rows. The ledger is written after
+// the rows are placed, which keeps the bookkeeping behind the comment if
+// placement throws — it does not guard against a future early return
+// inside placement. A synthesized row IS a comment row for that finding,
+// and the fold computation must not record it as folded (2026-09-16
+// review, F1).
 function backfillFromInlines(args: {
   findings: Finding[];
   inlineComments: InlineProjection[] | undefined;
@@ -697,9 +698,9 @@ function backfillFromInlines(args: {
 // placeSynthesizedRows inserts the synthesized Findings rows into `out`:
 // at the slot of a walked table that kept no row, under an existing
 // `## Findings` heading, or as a fresh section. The caller records the
-// ledger only after this returns, so placement and bookkeeping stay 1:1
-// and a future placement change cannot leave the ledger ahead of the
-// comment.
+// ledger only after this returns. That ordering is throw-safe, not
+// placement-proof: an early return added here would still be followed by
+// the ledger write.
 function placeSynthesizedRows(
   out: string[],
   rows: string[],
@@ -773,7 +774,7 @@ export function computeCanonicalFolded(
     for (const f of index[tier] || []) {
       if (!f || ledger.keptCanonicalFindings.has(f)) continue;
       const siblingIds = new Set(
-        ledger.keptRowList.filter((r) => r.path === f.path).map((r) => r.id),
+        ledger.keptRowList.filter((r) => r.path === f.path).map((r) => r.narratorId),
       );
       const reconcilerDropped =
         ledger.reconcilerDroppedIds.has(f.id) ||
