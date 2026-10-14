@@ -212,3 +212,9 @@ and any contract or process change implied.
 | Receiver image | `ghcr.io/qubitquilt/boop-receiver` | `apps/k8s/base/deployment.yaml` |
 | Runner image | `ghcr.io/qubitquilt/boop-runner` | `apps/k8s/base/config.yaml` (`JOB_IMAGE`, digest-pinned) |
 | CLI image | `ghcr.io/qubitquilt/boop-cli` | `.github/workflows/build-cli.yaml` |
+
+## See also
+
+- [competitive-landscape.md](./competitive-landscape.md) — deep-dive
+  comparison against PullFrog, Open Code Review, and PR-Agent, and the
+  adoption backlog tracked on the BOO Kaneo board (epic BOOP-436).
