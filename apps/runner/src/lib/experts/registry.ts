@@ -44,6 +44,10 @@ export const MAX_DISPATCH_SKILLS = 3;
 
 let resolvedCeiling: number | null = null;
 let resolvedNames: Set<string> | null = null;
+// BOO-343: the resolved skill names in the order the receiver sent
+// them (name ASC), kept so the fallback can rank the menu
+// deterministically. Null when no BOOP_SKILLS_JSON is bound.
+let resolvedNamesInOrder: string[] | null = null;
 // BOOP-345: the complexity decision's ceiling. Only consulted when
 // no tenant quota is bound.
 let complexityCeiling: number | null = null;
@@ -66,6 +70,7 @@ export function configureResolvedSkills(
     // Unbinding (null/absent) restores the static catalog —
     // the local-review path and tests rely on the reset.
     resolvedNames = null;
+    resolvedNamesInOrder = null;
     resolvedCeiling = null;
     return null;
   }
@@ -77,15 +82,21 @@ export function configureResolvedSkills(
   }
   const skills = Array.isArray(doc?.skills) ? doc.skills : [];
   const names = new Set<string>();
+  const namesInOrder: string[] = [];
   for (const s of skills) {
     if (s && typeof s.name === "string" && s.name.trim() !== "") {
-      names.add(s.name.trim());
+      const n = s.name.trim();
+      if (!names.has(n)) {
+        names.add(n);
+        namesInOrder.push(n);
+      }
     }
   }
   const quota = typeof doc?.quota === "number" && Number.isFinite(doc.quota) && doc.quota >= 1
     ? Math.floor(doc.quota)
     : MAX_DISPATCH_SKILLS;
   resolvedNames = names;
+  resolvedNamesInOrder = namesInOrder;
   resolvedCeiling = quota;
   return { ceiling: quota, count: names.size };
 }
@@ -118,6 +129,22 @@ export function configureDispatchCeiling(ceiling: number | null): void {
 // catalog applies).
 export function isDispatchable(name: string): boolean {
   return resolvedNames === null || resolvedNames.has(name);
+}
+
+// resolvedMenu is the ordered dispatchable menu (BOO-343): the
+// receiver-resolved names in the order BOOP_SKILLS_JSON carried
+// them (name ASC), or the full static catalog when no resolved
+// set is bound. Both the classifier's skill question and the
+// empty-ranking fallback rank this menu, so the classifier only
+// ever ranks what can actually run and the fallback always has a
+// non-empty panel when the tenant has any eligible skill.
+export function resolvedMenu(): string[] {
+  // Filter to names the runner's catalog actually has: a stale
+  // receiver row (a skill renamed on disk but still seeded) would
+  // otherwise reach the panel and make defaultExpert throw, or
+  // show the classifier a bare-name criterion (review follow-up).
+  if (!resolvedNamesInOrder) return [...SKILL_NAMES];
+  return resolvedNamesInOrder.filter((n) => Boolean(SKILLS[n]));
 }
 
 export type SkillInfo = {

@@ -2552,6 +2552,77 @@ test("QUB-130: narrate uses placeholder even when walkthrough is real but findin
   assert.ok(placeholderLog.extra.walkthrough_chars > 200);
 });
 
+// --- BOO-342: degraded routing is visible, empty dispatch is not a pass ---
+
+test("BOO-342: a degraded classification adds a visible footer to the summary", async () => {
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    fakeCtx,
+    deps,
+    {
+      classify: async () => ({ type: "unknown", confidence: "low", degraded: true }),
+      // Stub the experts: the point here is the footer, not a
+      // real LLM dispatch.
+      runExperts: async () => ({ findings: [], lensTelemetry: [], failed: [] }),
+    },
+    state,
+  );
+  assert.match(
+    state.review.summary,
+    /Classification was unavailable for this run/,
+    "the posted summary must state that routing was unavailable",
+  );
+  // The clean placeholder's "high" is capped to "medium" on a
+  // degraded run.
+  assert.equal(state.review.confidence, "medium");
+});
+
+test("BOO-342: an empty dispatch posts the partial-failure narrative, not a clean pass", async () => {
+  const deps = recordingDeps();
+  const state = {
+    passed: [],
+    sub: {},
+    _subWorkflowOf: "sniff",
+    openrouterApiKey: "fake",
+    walkthrough: "(walkthrough unavailable — experts are reading the diff directly)",
+    findings: [],
+  };
+  await runSubWorkflow(
+    REVIEW_SUB_STAGES,
+    fakeCtx,
+    deps,
+    {
+      classify: async () => ({ type: "feature", confidence: "high" }),
+      // No skill can be dispatched.
+      pickExperts: () => [],
+    },
+    state,
+  );
+  // The dispatch stage recorded a synthetic failure so the
+  // narrate placeholder takes the partial-failure variant.
+  assert.ok(
+    (state.failedExperts || []).length > 0,
+    "expected a synthetic failed expert for the empty dispatch",
+  );
+  const placeholderLog = deps.calls.log.find(
+    (c) => c.stage === "narrate" && c.msg === "placeholder used (0 findings)",
+  );
+  assert.ok(placeholderLog, "expected the placeholder log");
+  assert.equal(placeholderLog.extra.placeholder_variant, "partial-failure");
+  assert.equal(placeholderLog.extra.failed_experts > 0, true);
+  // The partial-failure path is confidence low, never a pass.
+  assert.equal(state.review.confidence, "low");
+});
+
 test("QUB-130: overrides.runNarrator wins over the placeholder when findings is empty", async () => {
   // The lib-split hook (overrides.runNarrator) is the
   // highest precedence. A test or legacy caller that
