@@ -58,13 +58,29 @@ export type ResolvedSkillsDoc = {
   skills?: Array<{ name?: unknown }>;
 };
 
+// normalizeQuota coerces a quota value — a JSON number or the
+// BOOP_SKILL_QUOTA string — to an integer >= 1, or null when it is
+// absent or invalid.
+function normalizeQuota(v: unknown): number | null {
+  const n = typeof v === "string" ? Number.parseInt(v, 10) : v;
+  return typeof n === "number" && Number.isFinite(n) && n >= 1
+    ? Math.floor(n)
+    : null;
+}
+
 // configureResolvedSkills binds BOOP_SKILLS_JSON into the
 // registry. Returns {ceiling, count} on success, null when
 // raw is absent (the fallback stays armed). A corrupt
 // document is logged by the caller and ignored — the run
 // continues on the static catalog rather than failing.
+//
+// BOOP-343 follow-up: `fallbackQuota` is the receiver's separate
+// BOOP_SKILL_QUOTA env. It is consulted only when the JSON
+// document carries no usable quota — a cross-check so a malformed
+// quota in one env cannot silently flatten the tier ceiling to 3.
 export function configureResolvedSkills(
   raw: string | null | undefined,
+  fallbackQuota?: string | number | null,
 ): { ceiling: number; count: number } | null {
   if (typeof raw !== "string" || raw.trim() === "") {
     // Unbinding (null/absent) restores the static catalog —
@@ -92,9 +108,7 @@ export function configureResolvedSkills(
       }
     }
   }
-  const quota = typeof doc?.quota === "number" && Number.isFinite(doc.quota) && doc.quota >= 1
-    ? Math.floor(doc.quota)
-    : MAX_DISPATCH_SKILLS;
+  const quota = normalizeQuota(doc?.quota) ?? normalizeQuota(fallbackQuota) ?? MAX_DISPATCH_SKILLS;
   resolvedNames = names;
   resolvedNamesInOrder = namesInOrder;
   resolvedCeiling = quota;

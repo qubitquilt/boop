@@ -4,7 +4,7 @@ package store
 // lives in the DB (seeded from the generated index — see
 // apps/receiver/skills), tier_skill_quotas carries the
 // per-tier dispatch ceiling, and ResolveSkills produces the
-// resolved set the Job's BOOP_SKILLS_JSON carries.
+// eligible menu the Job's BOOP_SKILLS_JSON carries.
 
 import (
 	"context"
@@ -269,22 +269,28 @@ type SkillSeedEntry struct {
 	MaxConcurrency int    `json:"max_concurrency"`
 }
 
-// ResolvedSkills is the resolved set the Job env carries
-// (BOOP-292 D4/D5).
+// ResolvedSkills is the eligible skill menu the Job env carries
+// (BOOP-292 D4/D5). Skills is the full eligible set, NOT capped to
+// Quota — the runner's selectSkills caps the dispatched panel.
 type ResolvedSkills struct {
-	TenantID string  `json:"tenant_id"`
-	Plan     string  `json:"plan"`
-	TierMin  string  `json:"tier_min"`
-	Quota    int     `json:"quota"`
-	Skills   []Skill `json:"skills"`
+	TenantID string `json:"tenant_id"`
+	Plan     string `json:"plan"`
+	TierMin  string `json:"tier_min"`
+	// Quota is the tier's dispatch ceiling; Skills is the full menu,
+	// NOT capped to it.
+	Quota  int     `json:"quota"`
+	Skills []Skill `json:"skills"`
 }
 
-// ResolveSkills produces the dispatch set for one tenant:
-// tier quota → enabled + tier-eligible → the tenant's
-// default_skill_set allow-list (null = the classifier
-// decides from the eligible menu) → capped at the quota,
-// ordered by name. The classifier hint keeps its rank logic
-// runner-side (D4) — the receiver only bounds the menu.
+// ResolveSkills produces the eligible dispatch menu for one
+// tenant: enabled + tier-eligible → the tenant's
+// default_skill_set allow-list (null/empty = the whole eligible
+// set), ordered by name. The tier quota is the dispatch
+// CEILING the runner applies (`selectSkills` caps the panel
+// there) — it does NOT cap the menu. The classifier ranks the
+// full eligible set, so a confident pick is never silently
+// dropped by the dispatch filter and the per-type fallback has
+// coverage (BOO-343 follow-up).
 func (s *Store) ResolveSkills(ctx context.Context, tenantID string) (ResolvedSkills, error) {
 	tenant, err := s.GetTenant(ctx, tenantID)
 	if err != nil {
@@ -321,9 +327,6 @@ func (s *Store) ResolveSkills(ctx context.Context, tenantID string) (ResolvedSki
 			continue
 		}
 		out = append(out, sk)
-		if len(out) >= quota.MaxSkillsPerReview {
-			break
-		}
 	}
 	return ResolvedSkills{
 		TenantID: tenantID,

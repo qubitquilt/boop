@@ -34,9 +34,10 @@ func seedSkillCatalog(t *testing.T, s *Store, ctx context.Context, n int) {
 	}
 }
 
-// The quota ladder resolves to the ticket's dispatch counts:
-// solo→3, power_solo→5, team→8, enterprise→12 (30-skill
-// catalog; the ceiling is the only binding constraint).
+// The quota ladder surfaces the per-tier dispatch ceiling:
+// solo→3, power_solo→5, team→8, enterprise→12. The receiver
+// returns the full 30-skill eligible menu; the runner's
+// selectSkills applies the ceiling (pinned in the runner suite).
 func TestResolveSkills_TierLadderCounts(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -60,8 +61,11 @@ func TestResolveSkills_TierLadderCounts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("resolve %s: %v", tc.tier, err)
 		}
-		if len(res.Skills) != tc.count {
-			t.Errorf("%s: dispatched %d, want %d", tc.tier, len(res.Skills), tc.count)
+		// BOOP-343 follow-up: the receiver returns the full
+		// eligible menu and the tier's ceiling; the runner applies
+		// the ceiling (pinned in the runner suite, not here).
+		if len(res.Skills) != 30 {
+			t.Errorf("%s: menu = %d, want 30 (the full eligible set)", tc.tier, len(res.Skills))
 		}
 		if res.Quota != tc.count {
 			t.Errorf("%s: quota = %d, want %d", tc.tier, res.Quota, tc.count)
@@ -95,9 +99,9 @@ func TestResolveSkills_DisabledRemoved(t *testing.T) {
 	}
 }
 
-// The ceiling binds over the allow-list: an allow-list longer
-// than the quota still caps at the quota.
-func TestResolveSkills_CeilingOverAllowList(t *testing.T) {
+// The allow-list bounds the menu; the quota is the dispatch
+// ceiling, not a menu cap (BOOP-343 follow-up).
+func TestResolveSkills_AllowListAndCeiling(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedSkillCatalog(t, s, ctx, 10)
@@ -114,11 +118,14 @@ func TestResolveSkills_CeilingOverAllowList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Skills) != 3 {
-		t.Errorf("resolved %d, want 3 (the solo ceiling)", len(res.Skills))
+	if len(res.Skills) != 6 {
+		t.Errorf("menu = %d, want 6 (the allow-list; the quota caps dispatch, not the menu)", len(res.Skills))
 	}
-	// And the allow-list EXCLUDES a skill outside it even
-	// when the ceiling has room.
+	if res.Quota != 3 {
+		t.Errorf("quota = %d, want 3 (the solo ceiling)", res.Quota)
+	}
+	// And the allow-list EXCLUDES a skill outside it regardless
+	// of how much ceiling room a higher tier has.
 	if _, err := s.UpsertTenant(ctx, Tenant{ID: "big", DisplayName: "big", Plan: PlanEnterprise, StorageQuotaGB: 1}); err != nil {
 		t.Fatal(err)
 	}

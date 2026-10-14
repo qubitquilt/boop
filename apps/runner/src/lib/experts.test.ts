@@ -1568,6 +1568,24 @@ test("configureResolvedSkills: absent env keeps the static fallback", () => {
   assert.equal(panel.length, MAX_DISPATCH_SKILLS);
 });
 
+test("configureResolvedSkills: BOOP_SKILL_QUOTA is the fallback when the doc omits quota (BOOP-343)", () => {
+  // The second env is a cross-check: a malformed or absent quota in
+  // BOOP_SKILLS_JSON must not silently flatten the ceiling to 3.
+  const bound = configureResolvedSkills(
+    JSON.stringify({ plan: "power_solo", skills: [{ name: "api-surface" }] }),
+    "5",
+  );
+  assert.ok(bound, "bind failed");
+  assert.equal(bound.ceiling, 5);
+  // The document's own quota still wins when present.
+  const bound2 = configureResolvedSkills(
+    JSON.stringify({ plan: "team", quota: 8, skills: [{ name: "api-surface" }] }),
+    "5",
+  );
+  assert.equal(bound2?.ceiling, 8);
+  configureResolvedSkills(null);
+});
+
 // --- BOO-343: the resolved menu is the dispatch fallback ------
 
 test("resolvedMenu: the bound order is preserved, the full catalog when unbound", () => {
