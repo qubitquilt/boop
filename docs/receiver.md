@@ -81,6 +81,7 @@ Registered in `cmd/receiver/main.go` (`mux.HandleFunc`), grouped:
 | Skills (BOOP-292) | GET | `/api/tenants/{id}/skills` | The settings page's resolved skill list — tier-filtered, allow-listed, ceiling-stamped (member gated). |
 | Skills (BOOP-292) | GET/PATCH | `/api/admin/skills[/{name}]` | Skill catalog CRUD (platform-admin). PATCH audits `skill.<name>.update`. |
 | Skills (BOOP-292) | PATCH | `/api/admin/tiers/{tier}` | The tier's skills-per-review ceiling (`tier_skill_quotas`; review caps stay with the BOOP-210/231 gates). Audited `tier.<tier>.update`. |
+| Skills (BOOP-292d) | GET/PATCH | `/api/admin/pr_type_experts[/{pr_type}]` | The PR-type → default-skill-pool map (`pr_type_experts`, platform-admin). PATCH replaces one pool; every named skill must exist in the catalog. Audited `pr_type_experts.<pr_type>.update`. |
 | Personas (BOOP-291) | GET | `/api/tenants/{id}/personas` | The persona picker's data — personas whose `tier_min` the tenant's plan covers (member gated). |
 | Personas (BOOP-291) | GET/PATCH | `/api/admin/personas[/{id}]` | Platform persona CRUD (platform-admin). PATCH audits `persona.<id>.update` with the body diff. |
 | Personas (BOOP-291) | POST | `/api/admin/personas/{id}/preview` | One model-produced finding under the proposed persona + addendum (BOOP-287f's preview pane). 10 calls/hour/admin; the platform key pays. |
@@ -650,6 +651,20 @@ Job carries `BOOP_SKILLS_JSON` (resolved set),
 resolution (everything disabled or excluded) is a submit-time 422
 with the reason. Admin PATCHes audit `skill.<name>.update` /
 `tier.<tier>.update`.
+
+**PR-type default pools (BOOP-292d).** The classifier's
+per-type fallback dispatch pools — previously the runner's static
+`PR_TYPE_DEFAULT_POOLS` map — live in `pr_type_experts`,
+seeded at boot from the embedded
+`apps/receiver/pr_type_experts/pr_type_experts_seed.json`
+(generated from the runner's static map by
+`gen-skill-index.ts`, so the seed and the runner fallback cannot
+drift). The Job carries `BOOP_PR_TYPE_EXPERTS_JSON`
+(`{"<pr-type>": ["skill", ...]}`); the runner binds it as the
+fallback when the classifier returns no ranked list. Admin
+`GET/PATCH /api/admin/pr_type_experts[/{pr_type}]` read and
+override a pool — every named skill must exist in the catalog,
+and a PATCH audits `pr_type_experts.<pr_type>.update`.
 
 **Persona assembly (BOOP-291).** `internal/persona` resolves the
 review voice: the `personas` row (seeded from the embedded

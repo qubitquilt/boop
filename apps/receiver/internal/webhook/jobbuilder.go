@@ -783,6 +783,12 @@ func inlineConfigEnvVars(v templateVars) []corev1.EnvVar {
 	if v.CustomSkills != "" {
 		out = append(out, corev1.EnvVar{Name: "BOOP_CUSTOM_SKILLS_JSON", Value: v.CustomSkills})
 	}
+	// BOOP-292d: the per-PR-type default dispatch pools. The
+	// runner's classifier binds them as the fallback when its
+	// ranked list is empty; absent = the static map applies.
+	if v.PRTypeExperts != "" {
+		out = append(out, corev1.EnvVar{Name: "BOOP_PR_TYPE_EXPERTS_JSON", Value: v.PRTypeExperts})
+	}
 	// BOOP-287 D1: the resolved feature-flag set. The
 	// runner's lib/flags.ts accessor zod-parses it; absent
 	// = no flags. The flags affect runner behavior only —

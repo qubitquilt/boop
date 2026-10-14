@@ -995,6 +995,13 @@ type PRTelemetryRollup struct {
 	WallClockMs    int        `json:"wall_clock_ms"`
 }
 
+// PRTypeExpert defines model for PRTypeExpert.
+type PRTypeExpert struct {
+	PrType     string    `json:"pr_type"`
+	SkillNames []string  `json:"skill_names"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
 // PRsResponse defines model for PRsResponse.
 type PRsResponse struct {
 	NextCursor *string    `json:"next_cursor,omitempty"`
@@ -1773,6 +1780,11 @@ type PreviewPersonaJSONBody struct {
 	Walkthrough string                  `json:"walkthrough"`
 }
 
+// PatchPRTypeExpertJSONBody defines parameters for PatchPRTypeExpert.
+type PatchPRTypeExpertJSONBody struct {
+	SkillNames []string `json:"skill_names"`
+}
+
 // ListAdminRetroThemesParams defines parameters for ListAdminRetroThemes.
 type ListAdminRetroThemesParams struct {
 	// Subsystem Filter by pipeline area. One of: kill_filter, validate, narrate, experts, classify, prompts, skills, artifacts, ste_lint, scheduling.
@@ -1979,6 +1991,9 @@ type PatchPersonaJSONRequestBody PatchPersonaJSONBody
 
 // PreviewPersonaJSONRequestBody defines body for PreviewPersona for application/json ContentType.
 type PreviewPersonaJSONRequestBody PreviewPersonaJSONBody
+
+// PatchPRTypeExpertJSONRequestBody defines body for PatchPRTypeExpert for application/json ContentType.
+type PatchPRTypeExpertJSONRequestBody PatchPRTypeExpertJSONBody
 
 // AdminCancelRunJSONRequestBody defines body for AdminCancelRun for application/json ContentType.
 type AdminCancelRunJSONRequestBody = AdminCancelRequest

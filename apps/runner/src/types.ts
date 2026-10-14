@@ -250,6 +250,8 @@ export type Ctx = {
   skillsJson?: string | null;
   skillQuota?: string | null;
   skillsTier?: string | null;
+  // BOOP-292d: the pr_type_experts table, {"<pr-type>": [...]}.
+  prTypeExpertsJson?: string | null;
   modelsJson?: string | null;
   defaultSkillSetJson?: string | null;
   customSkillsJson?: string | null;

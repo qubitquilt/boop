@@ -25,6 +25,7 @@ import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { configureResolvedSkills } from "./lib/experts/registry.ts";
+import { configurePRTypeExperts } from "./lib/experts/pr_type_pools.ts";
 
 import {
   loadConfig,
@@ -279,6 +280,20 @@ fs: (overrides.fs as unknown as FsLike) ?? (fs as unknown as FsLike),
     });
   } else if (typeof ctx.skillsJson === "string" && ctx.skillsJson.trim() !== "") {
     log.log("skill", "BOOP_SKILLS_JSON unreadable; static catalog applies", {});
+  }
+
+  // BOOP-292d: bind the receiver's pr_type_experts table. The
+  // per-type fallback pools become DB-driven (admin editable);
+  // absent env keeps the static map. A corrupt document logs and
+  // falls through to the static pools rather than failing the run.
+  const boundPRTypeExpertCount = configurePRTypeExperts(ctx.prTypeExpertsJson);
+  if (boundPRTypeExpertCount) {
+    log.log("skill", "pr_type_experts bound", { prTypeCount: boundPRTypeExpertCount.prTypeCount });
+  } else if (
+    typeof ctx.prTypeExpertsJson === "string" &&
+    ctx.prTypeExpertsJson.trim() !== ""
+  ) {
+    log.log("skill", "BOOP_PR_TYPE_EXPERTS_JSON unreadable; static pools apply", {});
   }
 
   // BOOP-273d: custom tenant skills. Each entry {name, prompt}

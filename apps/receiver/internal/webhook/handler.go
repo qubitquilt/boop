@@ -1956,6 +1956,12 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 	// rollout_pct=100 still reaches it).
 	featureFlagsJSON := h.resolveFeatureFlagsForSubmit(ctx, tenantID, args.triggeredByUserID)
 
+	// BOOP-292d: the pr_type_experts default pools. Global (not
+	// per-tenant); resolved at submit time so an admin edit takes
+	// effect on the next Job. Empty when the store is disabled or
+	// the table has no rows — the runner's static map applies.
+	prTypeExpertsJSON := h.resolvePRTypeExpertsJSON(ctx)
+
 	// BOOP-215: tenant PVC lookup. The receiver resolves
 	// the per-tenant-repo PVC name from the tenant_repo
 	// row at submit time. A missing or non-ready row
@@ -2093,6 +2099,7 @@ func (h *Handler) submitJobCore(ctx context.Context, args submitJobArgs) (submit
 		DefaultSkillSet: inlineDefaultSkillSet(inline),
 		CustomSkills:    inlineCustomSkills(inline),
 		FeatureFlags:    featureFlagsJSON,
+		PRTypeExperts:   prTypeExpertsJSON,
 		RunnerImage:     inlineRunnerImage(inline),
 		RunnerResources: inlineRunnerResources(inline),
 		// BOOP-283 (review B1): decrypted above, after the
@@ -2429,6 +2436,12 @@ type templateVars struct {
 	ModelsConfig    string // BOOP_MODELS_JSON — agents-config merge
 	DefaultSkillSet string // BOOP_DEFAULT_SKILL_SET_JSON — dispatch panel
 	CustomSkills    string // BOOP_CUSTOM_SKILLS_JSON — dispatch pool
+	// BOOP-292d: the pr_type_experts table, marshalled as
+	// {"<pr-type>": ["skill", ...]} — BOOP_PR_TYPE_EXPERTS_JSON.
+	// The classifier's per-type fallback pools become DB-driven
+	// (admin editable). Empty = no table rows (the runner's static
+	// map applies).
+	PRTypeExperts string
 	// BOOP-287 D1: the RESOLVED feature-flag set for this
 	// run — BOOP_FEATURE_FLAGS_JSON. The receiver resolves
 	// the tenant's enabled feature_flags rows against the

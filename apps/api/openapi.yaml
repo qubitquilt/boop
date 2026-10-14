@@ -1820,6 +1820,59 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TierSkillQuota" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/pr_type_experts:
+    get:
+      tags: [admin]
+      operationId: listAdminPRTypeExperts
+      summary: "The PR-type → default-skill-pool map (BOOP-292d; platform-admin). The classifier's fallback dispatch pools, admin-overridable."
+      security: [{ boopSession: [] }]
+      responses:
+        "200":
+          description: The pools, ordered by pr_type.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pr_type_experts]
+                properties:
+                  pr_type_experts:
+                    type: array
+                    items: { $ref: "#/components/schemas/PRTypeExpert" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DataLayerDisabled" }
+  /api/admin/pr_type_experts/{pr_type}:
+    patch:
+      tags: [admin]
+      operationId: patchPRTypeExpert
+      summary: "Replace one PR type's default skill pool (BOOP-292d; platform-admin). Every named skill must exist in the catalog. Audited as pr_type_experts.<pr_type>.update."
+      security: [{ boopSession: [] }]
+      parameters:
+        - name: pr_type
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [skill_names]
+              properties:
+                skill_names:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items: { type: string }
+      responses:
+        "200":
+          description: The saved pool.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PRTypeExpert" }
+        "400":
+          description: skill_names is missing, empty, longer than 20 entries, or names a skill that is not in the catalog.
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/tenants/{id}/skills:
     get:
       tags: [tenant]
@@ -2310,6 +2363,15 @@ components:
         tier: { type: string, enum: [solo, power_solo, team, enterprise] }
         max_skills_per_review: { type: integer }
         description: { type: string }
+    PRTypeExpert:
+      type: object
+      required: [pr_type, skill_names, updated_at]
+      properties:
+        pr_type: { type: string }
+        skill_names:
+          type: array
+          items: { type: string }
+        updated_at: { type: string, format: date-time }
     Persona:
       type: object
       required: [id, display_name, description, body, tier_min, created_at, updated_at]

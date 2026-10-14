@@ -30,6 +30,7 @@
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, basename } from "node:path";
+import { PR_TYPE_DEFAULT_POOLS } from "../src/lib/experts/pr_type_pools.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 const SKILL_DIR = join(
@@ -70,6 +71,16 @@ const SEED_OUT = join(
   "receiver",
   "skills",
   "skill_seed.json",
+);
+// BOOP-292d: the pr_type_experts seed. Same one-source rule — the
+// runner's static PR_TYPE_DEFAULT_POOLS is the source; this script
+// emits the receiver's embedded fixture from it.
+const PR_TYPE_SEED_OUT = join(
+  REPO_ROOT,
+  "apps",
+  "receiver",
+  "pr_type_experts",
+  "pr_type_experts_seed.json",
 );
 
 type SkillIndexEntry = {
@@ -258,6 +269,25 @@ const seed = index.map((s) => {
 });
 writeFileSync(SEED_OUT, JSON.stringify({ skills: seed }, null, 2) + "\n");
 console.log(`wrote skill_seed.json (${seed.length} skills)`);
+
+// --- BOOP-292d: the receiver's pr_type_experts seed ---------
+
+// The runner's static PR_TYPE_DEFAULT_POOLS is the source; the
+// receiver seeds its pr_type_experts table from this fixture at
+// boot. The runner still keeps the static map as its fallback for
+// a Job without BOOP_PR_TYPE_EXPERTS_JSON.
+const prTypeSeed = {
+  pr_type_experts: Object.entries(PR_TYPE_DEFAULT_POOLS).map(
+    ([pr_type, skill_names]) => ({ pr_type, skill_names }),
+  ),
+};
+writeFileSync(
+  PR_TYPE_SEED_OUT,
+  JSON.stringify(prTypeSeed, null, 2) + "\n",
+);
+console.log(
+  `wrote pr_type_experts_seed.json (${prTypeSeed.pr_type_experts.length} pr types)`,
+);
 
 console.log(
   `wrote skill_index.gen.ts (${index.length} skills: ${index.filter((s) => s.bucket === "correctness").length} correctness, ${index.filter((s) => s.bucket === "pattern").length} pattern), kustomization.yaml (+${allFiles.length} review files), skillvolumes_gen.go`,

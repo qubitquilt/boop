@@ -353,6 +353,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
   skillsJson: string | null;
   skillQuota: string | null;
   skillsTier: string | null;
+  // BOOP-292d: the pr_type_experts table, threaded as
+  // {"<pr-type>": ["skill", ...]}. The classifier's per-type
+  // fallback pools become DB-driven (admin editable); null = no
+  // BOOP_PR_TYPE_EXPERTS_JSON (the static map applies).
+  prTypeExpertsJson: string | null;
   modelsJson: string | null;
   defaultSkillSetJson: string | null;
   customSkillsJson: string | null;
@@ -612,6 +617,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): {
     skillsJson: env.BOOP_SKILLS_JSON || null,
     skillQuota: env.BOOP_SKILL_QUOTA || null,
     skillsTier: env.BOOP_SKILLS_TIER_MIN || null,
+    prTypeExpertsJson: env.BOOP_PR_TYPE_EXPERTS_JSON || null,
     modelsJson: env.BOOP_MODELS_JSON || null,
     defaultSkillSetJson: env.BOOP_DEFAULT_SKILL_SET_JSON || null,
     customSkillsJson: env.BOOP_CUSTOM_SKILLS_JSON || null,

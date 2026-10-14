@@ -84,45 +84,21 @@ function unknownClassification(): Classification {
   return { type: "unknown", confidence: "low", degraded: true };
 }
 
-// defaultRankedForType derives the skill priority list from the
-// PR-type default rankings. The classifier's ranked list wins
-// when present; this is the mechanical fallback (same
-// "never block the run" contract as the unknown-type fallback).
-// Order = dispatch priority: pickExperts takes the top
-// MAX_DISPATCH_SKILLS (3) entries, so three names is the
-// useful length.
-export function defaultRankedForType(type: string): string[] {
-  const pool = PR_TYPE_DEFAULT_POOLS[type] ?? PR_TYPE_DEFAULT_POOLS["unknown"]!;
-  return [...pool];
-}
+// BOOP-292d: the PR-type → default skill pools moved to a
+// standalone module (experts/pr_type_pools.ts) so the receiver's
+// seed generator can import them without pulling in the
+// classifier's runtime dependencies. Re-exported here for the
+// existing callers (pickExperts, classify.test.ts). The runtime
+// source of truth is now the receiver's `pr_type_experts` table,
+// bound via BOOP_PR_TYPE_EXPERTS_JSON; the static map is the
+// fallback for a runner without the env.
+import { defaultRankedForType } from "./experts/pr_type_pools.ts";
+export { defaultRankedForType };
+export {
+  PR_TYPE_DEFAULT_POOLS,
+  configurePRTypeExperts,
+} from "./experts/pr_type_pools.ts";
 
-// PR-type → default skill ranking. Each list names the three
-// most relevant skills for the type; every entry must exist in
-// the registry (classify.test.ts asserts this so a rename that
-// misses the pool fails CI).
-export const PR_TYPE_DEFAULT_POOLS: Record<string, string[]> = {
-  // A fix to broken behaviour: did the fix reintroduce the bug
-  // via a fallback, does the end-to-end scenario work, and does
-  // a test actually protect the regression.
-  "bug-fix": ["silent-fallbacks", "scenario-walk", "test-gap-taxonomy"],
-  // A new capability: consumer-facing surface, failure paths,
-  // and the tests protecting it.
-  "feature": ["api-surface", "unhandled-failures", "test-gap-taxonomy"],
-  // A non-functional restructuring: responsibilities, size and
-  // branching, and how the next reader experiences the code.
-  "refactor": ["mixed-responsibilities", "complexity-hotspots", "naming-clarity"],
-  // Prose changes: light passes only.
-  "docs": ["naming-clarity", "clarity-patterns", "magic-values"],
-  // Tests-only: are the assertions real, are the gaps
-  // categorised, do skips hide unverified paths.
-  "test-only": ["assertion-intent", "test-gap-taxonomy", "conditional-test-absence"],
-  // Build / CI / deploy / dependency changes: resilience of the
-  // touched wiring, dispatch change cost, and how testable the
-  // new wiring is.
-  "infra": ["recovery-resilience", "conditional-dispatch", "dependency-testability"],
-  // Conservative default when the type is unknown.
-  "unknown": ["mixed-responsibilities", "silent-fallbacks", "naming-clarity"],
-};
 
 // PR_TYPE_CRITERIA: the seven buckets described in the prose the
 // classifier prompt used to carry, lifted verbatim. The vocabulary

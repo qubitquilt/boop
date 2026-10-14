@@ -23,6 +23,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { PR_TYPE_DEFAULT_POOLS } from "../src/lib/experts/pr_type_pools.ts";
+
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..", "..");
 const SKILL_DIR = join(
@@ -212,5 +214,31 @@ test("skillvolumes_gen.go matches review/*.md", () => {
     committed,
     derived,
     "skillvolumes_gen.go drifted from review/*.md; run `cd apps/runner && bun scripts/gen-skill-index.ts`",
+  );
+});
+
+// BOOP-292d: the receiver's pr_type_experts seed is generated
+// from the runner's static PR_TYPE_DEFAULT_POOLS map — one
+// source of truth. An edit to the map without a regeneration
+// leaves the receiver seeding the old pools.
+const PR_TYPE_SEED = join(
+  REPO_ROOT,
+  "apps",
+  "receiver",
+  "pr_type_experts",
+  "pr_type_experts_seed.json",
+);
+
+test("pr_type_experts_seed.json matches the runner's static pools", () => {
+  const derived = {
+    pr_type_experts: Object.entries(PR_TYPE_DEFAULT_POOLS).map(
+      ([pr_type, skill_names]) => ({ pr_type, skill_names }),
+    ),
+  };
+  const committed = readFileSync(PR_TYPE_SEED, "utf8");
+  assert.equal(
+    committed,
+    JSON.stringify(derived, null, 2) + "\n",
+    "pr_type_experts_seed.json drifted from PR_TYPE_DEFAULT_POOLS; run `cd apps/runner && bun scripts/gen-skill-index.ts`",
   );
 });

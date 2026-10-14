@@ -22,6 +22,7 @@ import (
 	"github.com/michaelruelas/boop-receiver/internal/store"
 	"github.com/michaelruelas/boop-receiver/internal/webhook"
 	"github.com/michaelruelas/boop-receiver/personas"
+	prtypeexperts "github.com/michaelruelas/boop-receiver/pr_type_experts"
 	"github.com/michaelruelas/boop-receiver/skills"
 )
 
@@ -387,6 +388,12 @@ func main() {
 	// tenants table (production rollout day, multi-tenant
 	// clusters) the seed is a no-op.
 	if h.Store() != nil {
+		// Global fixtures (personas, skills, pr_type_experts) seed
+		// unconditionally; the homelab tenant only on a fresh DB.
+		if err := seedGlobalFixtures(context.Background(), h.Store(), logger); err != nil {
+			logger.Error("seed global fixtures", "err", err)
+			os.Exit(1)
+		}
 		if err := seedHomelabTenant(context.Background(), h.Store(), kmsProvider, logger); err != nil {
 			logger.Error("seed homelab tenant", "err", err)
 			os.Exit(1)
@@ -737,6 +744,12 @@ func main() {
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchSkill))))
 	mux.HandleFunc("PATCH /api/admin/tiers/{tier}", enforceJSONAccept(
 		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchTier))))
+	// BOOP-292d: the per-PR-type default skill pools (admin
+	// override of the runner's static classifier fallback).
+	mux.HandleFunc("GET /api/admin/pr_type_experts", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminListPRTypeExperts))))
+	mux.HandleFunc("PATCH /api/admin/pr_type_experts/{pr_type}", enforceJSONAccept(
+		authHandler.RequireSession(authHandler.RequirePlatformAdmin(h.AdminPatchPRTypeExpert))))
 	// BOOP-383: the cross-tenant runs read surface — the
 	// session-gated replacement for the ungated legacy
 	// /api/runs GETs (which BOOP-395 gates last, after the
@@ -1055,6 +1068,64 @@ func main() {
 //     plaintext never lands on disk.
 //   - Idempotent on re-run: an existing tenant is updated
 //     in place if the encrypted secret differs.
+// seedGlobalFixtures seeds the fixtures that do not depend on a
+// tenant: the platform personas, the skills catalog, and the
+// per-PR-type expert pools. It runs unconditionally at boot —
+// unlike seedHomelabTenant, whose tenant row is only wanted on a
+// fresh database. Gating these on the homelab seed left every
+// upgraded or homelab-less install with an empty pr_type_experts
+// table: the admin GET returned no rows, every PATCH 404'd, and
+// the Job shipped without the pools (review follow-up). Idempotent
+// via ON CONFLICT DO NOTHING, so admin-edited rows survive.
+func seedGlobalFixtures(ctx context.Context, st *store.Store, logger *slog.Logger) error {
+	// BOOP-291b: the platform personas.
+	fixtures := map[string][]byte{}
+	for _, slug := range []string{"direct", "lighthearted", "formal"} {
+		raw, err := personas.FS.ReadFile(slug + ".json")
+		if err != nil {
+			return fmt.Errorf("persona fixture %s missing: %w", slug, err)
+		}
+		fixtures[slug] = raw
+	}
+	if err := st.SeedPersonas(ctx, fixtures); err != nil {
+		return fmt.Errorf("seed personas: %w", err)
+	}
+
+	// BOOP-292 D3: the skills catalog from the generated index
+	// (apps/receiver/skills/skill_seed.json, written by the
+	// runner's gen-skill-index script — one source of truth).
+	seedRaw, err := skills.FS.ReadFile("skill_seed.json")
+	if err != nil {
+		return fmt.Errorf("skill seed fixture missing: %w", err)
+	}
+	var seedDoc struct {
+		Skills []store.SkillSeedEntry `json:"skills"`
+	}
+	if err := json.Unmarshal(seedRaw, &seedDoc); err != nil {
+		return fmt.Errorf("parse skill seed: %w", err)
+	}
+	if err := st.SeedSkills(ctx, seedDoc.Skills); err != nil {
+		return fmt.Errorf("seed skills: %w", err)
+	}
+
+	// BOOP-292d: the per-PR-type expert pools, generated from the
+	// runner's static PR_TYPE_DEFAULT_POOLS by gen-skill-index.ts.
+	prSeedRaw, err := prtypeexperts.FS.ReadFile("pr_type_experts_seed.json")
+	if err != nil {
+		return fmt.Errorf("pr_type_experts seed fixture missing: %w", err)
+	}
+	var prSeedDoc struct {
+		PRTypeExperts []store.PRTypeExpertSeedEntry `json:"pr_type_experts"`
+	}
+	if err := json.Unmarshal(prSeedRaw, &prSeedDoc); err != nil {
+		return fmt.Errorf("parse pr_type_experts seed: %w", err)
+	}
+	if err := st.SeedPRTypeExperts(ctx, prSeedDoc.PRTypeExperts); err != nil {
+		return fmt.Errorf("seed pr_type_experts: %w", err)
+	}
+	return nil
+}
+
 func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provider, logger *slog.Logger) error {
 	tenantID := os.Getenv("BOOP_HOMELAB_TENANT_ID")
 	if tenantID == "" {
@@ -1119,45 +1190,6 @@ func seedHomelabTenant(ctx context.Context, st *store.Store, provider kms.Provid
 	if _, err := st.UpsertTenant(ctx, tenant); err != nil {
 		return fmt.Errorf("upsert homelab tenant: %w", err)
 	}
-	// BOOP-291b: seed the platform personas (direct /
-	// lighthearted / formal) from the embedded fixtures.
-	// Idempotent — existing rows are never overwritten
-	// (persona editing is the admin API's job).
-	fixtures := map[string][]byte{}
-	for _, slug := range []string{"direct", "lighthearted", "formal"} {
-		raw, err := personas.FS.ReadFile(slug + ".json")
-		if err != nil {
-			logger.Error("persona fixture missing", "slug", slug, "err", err)
-			os.Exit(1)
-		}
-		fixtures[slug] = raw
-	}
-	if err := st.SeedPersonas(ctx, fixtures); err != nil {
-		logger.Error("seed personas", "err", err)
-		os.Exit(1)
-	}
-
-	// BOOP-292 D3: seed the skills catalog from the
-	// generated index (apps/receiver/skills/skill_seed.json,
-	// written by the runner's gen-skill-index script — one
-	// source of truth). Idempotent: admin-patched rows win.
-	seedRaw, err := skills.FS.ReadFile("skill_seed.json")
-	if err != nil {
-		logger.Error("skill seed fixture missing", "err", err)
-		os.Exit(1)
-	}
-	var seedDoc struct {
-		Skills []store.SkillSeedEntry `json:"skills"`
-	}
-	if err := json.Unmarshal(seedRaw, &seedDoc); err != nil {
-		logger.Error("parse skill seed", "err", err)
-		os.Exit(1)
-	}
-	if err := st.SeedSkills(ctx, seedDoc.Skills); err != nil {
-		logger.Error("seed skills", "err", err)
-		os.Exit(1)
-	}
-
 	// BOOP-270c: seed the homelab tenant's review config
 	// with the current persona (the Boop voice the runner
 	// ships) and the no-op defaults — empty override
