@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileSummary } from "./summary_reconcile.ts";
+import { reconcileSummary, dropFindingsRows } from "./summary_reconcile.ts";
 import type { Finding } from "../types.ts";
 
 const TABLE_HEADER = [
@@ -266,9 +266,12 @@ test("reconcileSummary: an unanchored inline (line 0) is ignored, never a path:0
   assert.equal(report.rowsPatchedNoInline, 1);
 });
 
-test("reconcileSummary: an id-bearing line-0 inline is not a placement anchor (BOOP-438)", () => {
-  // The id-based index must also skip line 0, or the row is patched to
-  // `path:0` and postReview strips the cell.
+test("reconcileSummary: a line-0 inline never becomes a path:0 cell even when its id matches a row (BOOP-438)", () => {
+  // This pins lookupById's positive-line check directly: the inline is
+  // found by id, so if that guard were removed the row would be patched
+  // to `handler.go:0` and postReview would strip the cell. With the
+  // guard, the row falls back to the expert pin and the run log counts
+  // the patch as patched-without-inline.
   const summary = [
     "## Findings",
     "",
@@ -290,9 +293,12 @@ test("reconcileSummary: an id-bearing line-0 inline is not a placement anchor (B
   assert.equal(report.rowsPatchedNoInline, 1);
 });
 
-test("reconcileSummary: a line-0 inline never rewrites a correct row via the positional fallback (BOOP-438)", () => {
-  // The unflagged positional pass must skip line 0 too; otherwise a
-  // correct row would be "patched" to the unanchored comment's location.
+test("reconcileSummary: a correct row is untouched by an unanchored id-less inline (BOOP-438)", () => {
+  // End-to-end outcome pin: a row that already matches its expert pin
+  // must not be rewritten to the unanchored comment's location. The
+  // positional index also skips line 0 (defense in depth), but this
+  // assertion holds either way — lookupById refuses to build the
+  // `path:0` cell, so removing the positional skip keeps this green.
   const summary = [
     "## Findings",
     "",
@@ -774,4 +780,86 @@ test("reconcileSummary: an unrepresented finding no dropped row claimed stays a 
   const folded = report.canonicalFolded.find((d) => d.id === "F-2");
   assert.ok(folded, "F-2 must be recorded as folded");
   assert.equal(folded.method, "narrator-fold");
+});
+
+// --- BOOP-438 review 2: dropFindingsRows ownership guards -----------------
+
+test("dropFindingsRows: drops the row an unanchorable comment owns, by id", () => {
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "| F1 | 🟡 Follow-up | `b.ts:6` | two |",
+    "",
+  ].join("\n");
+  const { summary: out, droppedRows } = dropFindingsRows(
+    summary,
+    [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+    [{ path: "b.ts", line: 6, body: "kept" }],
+  );
+  assert.equal(droppedRows, 1);
+  assert.equal(/\|\s*B1\s*\|/.test(out), false);
+  assert.match(out, /\|\s*F1\s*\|/);
+});
+
+test("dropFindingsRows: an id-less comment drops its unique-path row", () => {
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "| F1 | 🟡 Follow-up | `b.ts:6` | two |",
+    "",
+  ].join("\n");
+  const { summary: out, droppedRows } = dropFindingsRows(
+    summary,
+    [{ path: "b.ts", line: 0, body: "lost" }],
+    [{ path: "a.ts", line: 5, body: "kept" }],
+  );
+  assert.equal(droppedRows, 1);
+  assert.equal(/\|\s*F1\s*\|/.test(out), false);
+  assert.match(out, /\|\s*B1\s*\|/);
+});
+
+test("dropFindingsRows: a shared path is left alone", () => {
+  // Two findings live at the same path, so the path identifies no
+  // single row. Dropping either could delete a live finding; the
+  // duplicate prose entry is the recoverable outcome.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| F1 | 🟡 Follow-up | `b.ts:5` | one |",
+    "| F2 | 🟡 Follow-up | `b.ts:7` | two |",
+    "",
+  ].join("\n");
+  const { summary: out, droppedRows } = dropFindingsRows(
+    summary,
+    [{ path: "b.ts", line: 0, body: "lost" }],
+    [],
+  );
+  assert.equal(droppedRows, 0);
+  assert.match(out, /\|\s*F1\s*\|/);
+  assert.match(out, /\|\s*F2\s*\|/);
+});
+
+test("dropFindingsRows: a path an anchored inline claims is never dropped", () => {
+  // The row at b.ts belongs to the anchored finding (the reconciler
+  // pins a row to its anchored inline's path:line). The id-less
+  // unanchorable comment at the same path must not eat it.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `b.ts:2` | anchored |",
+    "",
+  ].join("\n");
+  const { summary: out, droppedRows } = dropFindingsRows(
+    summary,
+    [{ path: "b.ts", line: 0, body: "lost" }],
+    [{ path: "b.ts", line: 2, body: "anchored" }],
+  );
+  assert.equal(droppedRows, 0);
+  assert.match(out, /\|\s*B1\s*\|/);
 });

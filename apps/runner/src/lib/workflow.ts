@@ -97,7 +97,7 @@ import { isDecisionEnabled } from "./decisions/policy.ts";
 import { readDiffFingerprint } from "./classify.ts";
 import { reviewRange } from "./security.ts";
 import { escalateFindings } from "./rule_escalate.ts";
-import { reconcileSummary, extractSummaryRows } from "./summary_reconcile.ts";
+import { reconcileSummary, extractSummaryRows, dropFindingsRows } from "./summary_reconcile.ts";
 import {
   fetchDiffForAnchoring,
   readRepoFileText,
@@ -2564,18 +2564,21 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
   // only fall back to the canonical pin — a `path:line` the placement
   // check then strips, leaving an empty File : Line cell beside the
   // same finding in prose. Drop that row and render the finding once,
-  // in the "Findings without a resolved anchor" section.
+  // in the "Findings without a resolved anchor" section. The drop
+  // count goes to the run log so a wrong drop is visible, not silent.
   if (anchoredReview.unanchored.length > 0) {
-    const withoutRows = dropFindingsRowsForUnanchored(
+    const dropped = dropFindingsRows(
       state.review.summary || "",
       anchoredReview.unanchored,
+      state.review.inlineComments || [],
     );
     state.review = {
       ...state.review,
-      summary: foldUnanchoredIntoSummary(withoutRows, anchoredReview.unanchored),
+      summary: foldUnanchoredIntoSummary(dropped.summary, anchoredReview.unanchored),
     };
     deps.log("narrate", "unanchored inline findings folded into the summary", {
       count: anchoredReview.unanchored.length,
+      rowsDropped: dropped.droppedRows,
     });
   }
   // Pin the folded-findings record (2026-09-16 retro, action
@@ -2642,8 +2645,9 @@ function computeInlineKeySet(
 // `existingCode` are left exactly as parsed — the legacy path.
 //
 // The diff is fetched once, only when at least one comment carries a
-// snippet (so legacy reviews pay nothing). A failed fetch degrades to
-// the file-content fallback rather than failing the run.
+// snippet (so legacy reviews pay nothing). A failed fetch yields an
+// empty diff list, which folds the snippet comments to the line-0
+// sentinel rather than posting lines outside the diff.
 async function anchorReviewInlines(
   review: Review,
   ctx: Ctx,
@@ -2702,65 +2706,6 @@ async function anchorReviewInlines(
     review: { ...review, inlineComments: anchoredComments },
     unanchored: unanchoredComments,
   };
-}
-
-// Findings-row leading cells: `| ID | Tier | File : Line | Summary |`.
-// The Summary cell may contain escaped pipes, so only the first three
-// cells are parsed.
-const FINDINGS_ROW_RE = /^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/;
-
-function rowId(line: string): string | null {
-  const m = FINDINGS_ROW_RE.exec(line);
-  return m?.[1]?.trim() || null;
-}
-
-function rowPath(line: string): string | null {
-  const m = FINDINGS_ROW_RE.exec(line);
-  const cell = m?.[3]?.replace(/`/g, "").trim();
-  if (!cell || cell === "File : Line") return null;
-  return cell.replace(/:\d+$/, "");
-}
-
-// dropFindingsRowsForUnanchored removes the Findings-table row that
-// belongs to each unanchorable comment so the finding is rendered once,
-// in the folded section. A row is matched by finding id when the
-// comment carries one. An id-less (legacy) comment falls back to its
-// path, but only when that path identifies exactly one row — a path
-// shared by several findings would drop the wrong one, and leaving a
-// duplicate is better than deleting a live finding.
-function dropFindingsRowsForUnanchored(
-  summary: string,
-  unanchored: Review["inlineComments"],
-): string {
-  if (unanchored.length === 0) return summary;
-  const ids = new Set(
-    unanchored
-      .map((c) => c.findingId)
-      .filter((id): id is string => typeof id === "string" && id.length > 0),
-  );
-  const wantedPaths = new Set(
-    unanchored
-      .map((c) => c.path)
-      .filter((p): p is string => typeof p === "string" && p.length > 0),
-  );
-  const rows = summary.split("\n");
-  const pathCounts = new Map<string, number>();
-  for (const line of rows) {
-    const p = rowPath(line);
-    if (p != null) pathCounts.set(p, (pathCounts.get(p) ?? 0) + 1);
-  }
-  const dropPaths = new Set(
-    [...wantedPaths].filter((p) => pathCounts.get(p) === 1),
-  );
-  return rows
-    .filter((line) => {
-      const id = rowId(line);
-      if (id != null && ids.has(id)) return false;
-      const p = rowPath(line);
-      if (p != null && dropPaths.has(p)) return false;
-      return true;
-    })
-    .join("\n");
 }
 
 // foldUnanchoredIntoSummary appends the BOOP-438 unanchorable findings

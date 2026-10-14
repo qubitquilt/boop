@@ -463,9 +463,9 @@ export async function readRepoFileText(
 }
 
 // fetchDiffForAnchoring runs `git diff <range>` and parses it. Returns
-// null when the range is unsafe or git fails — the caller then resolves
-// with no hunks (the file-content fallback still runs) rather than
-// guessing.
+// null when the range is unsafe or git fails; the caller then resolves
+// against an empty diff list, which folds every snippet comment rather
+// than anchoring one to raw file content.
 export async function fetchDiffForAnchoring(
   execFile: ExecFileLike,
   repoDir: string,

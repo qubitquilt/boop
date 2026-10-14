@@ -70,7 +70,7 @@ import type { DedupeRecordEntry, Finding } from "../types.ts";
 // reconciler uses id-based matching instead of position-based
 // matching — the boop-210-5 fix. When absent (older model
 // output, pre-fix runs), fall back to position.
-type InlineProjection = {
+export type InlineProjection = {
   path: string;
   line: number;
   body: string;
@@ -475,6 +475,76 @@ export function extractSummaryRows(summary: string): RenderedRow[] {
   // yields nothing rather than silently losing a real row.
   if (out.length > 1) out.shift();
   return out;
+}
+
+// DropResult: the summary with the unanchorable findings' rows removed,
+// plus how many rows went. The caller logs the count so a wrong drop is
+// visible in the run log instead of silent.
+export type DropResult = {
+  summary: string;
+  droppedRows: number;
+};
+
+// rowPath reads the File : Line cell's path out of a Findings data row.
+// ROW_RE already strips the backticks and the `:line` suffix, and its
+// `[A-Za-z]+\d+` id cell refuses the header ("ID") and the `---`
+// separator, so only genuine data rows yield a path.
+function rowPath(line: string): string | null {
+  const m = ROW_RE.exec(line);
+  const p = (m?.[4] ?? "").trim();
+  return p || null;
+}
+
+// dropFindingsRows removes the Findings-table row that belongs to each
+// unanchorable comment, so the finding is rendered once — in the prose
+// section the caller appends — instead of a table row with a stripped
+// File : Line cell beside the same finding in prose.
+//
+// A row is matched by finding id when the comment carries one. An
+// id-less (legacy) comment falls back to its path, under two guards,
+// because a shared path proves proximity, not ownership:
+//   - the path must identify exactly one row in the table, and
+//   - no anchored inline may claim that path. The reconciler pins a
+//     row to its anchored inline's path:line, so a row at a path an
+//     anchored inline claims belongs to that anchored finding.
+// A shared or anchored path is left alone: leaving a duplicate prose
+// entry is recoverable, deleting a live finding's row is not.
+export function dropFindingsRows(
+  summary: string,
+  unanchored: InlineProjection[],
+  anchored: InlineProjection[],
+): DropResult {
+  const rows = summary.split("\n");
+  const ids = new Set(
+    unanchored
+      .map((c) => c.findingId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0),
+  );
+  const anchoredPaths = new Set(
+    anchored.map((c) => c.path).filter((p): p is string => !!p),
+  );
+  const idLessPaths = new Set(
+    unanchored
+      .filter((c) => !c.findingId)
+      .map((c) => c.path)
+      .filter((p): p is string => !!p),
+  );
+  const pathCounts = new Map<string, number>();
+  for (const line of rows) {
+    const p = rowPath(line);
+    if (p != null) pathCounts.set(p, (pathCounts.get(p) ?? 0) + 1);
+  }
+  const dropPaths = new Set(
+    [...idLessPaths].filter((p) => pathCounts.get(p) === 1 && !anchoredPaths.has(p)),
+  );
+  const kept = rows.filter((line) => {
+    const m = ROW_RE.exec(line);
+    if (!m) return true;
+    if (ids.has(`${m[1] ?? ""}${m[2] ?? ""}`)) return false;
+    const p = (m[4] ?? "").trim();
+    return !(p && dropPaths.has(p));
+  });
+  return { summary: kept.join("\n"), droppedRows: rows.length - kept.length };
 }
 
 export function reconcileSummary(
