@@ -486,16 +486,17 @@ export type DropResult = {
   rowsDropped: number;
 };
 
-// FindingsTableSpan: one Findings table in a summary, as the shared walk
-// sees it. `headerIndex` is the ROW_HEADER_RE line; `separatorIndex` is
-// null when the flavor omitted the `|---|` row; `[rowStart, rowEnd)` are
-// the data-row indexes, `rowEnd` exclusive and pointing at the line that
-// broke the table (a blank line, a heading, or a non-table line).
+// FindingsTableSpan: one Findings table in a summary. `headerIndex` is
+// the ROW_HEADER_RE line; `separatorIndex` is null when the flavor
+// omitted the `|---|` row; `[rowStartIndex, rowEndIndex)` are line
+// indexes into the same array the caller passed in, `rowEndIndex`
+// exclusive and pointing at the line that broke the table (a blank
+// line, a heading, or a non-table line).
 type FindingsTableSpan = {
   headerIndex: number;
   separatorIndex: number | null;
-  rowStart: number;
-  rowEnd: number;
+  rowStartIndex: number;
+  rowEndIndex: number;
 };
 
 // findingsTableSpanAt measures the table whose header sits at
@@ -513,31 +514,34 @@ function findingsTableSpanAt(
   const isDataLine = /^\|/.test(next) && !isSeparator;
   const isTableStart = isSeparator || isDataLine || next.trim() === "";
   if (!isTableStart) return null;
-  const rowStart = headerIndex + (isSeparator ? 2 : 1);
-  let rowEnd = rowStart;
+  const rowStartIndex = headerIndex + (isSeparator ? 2 : 1);
+  let rowEndIndex = rowStartIndex;
   // Data rows run until a blank line, a heading, or a non-table line
   // breaks the table.
-  while (rowEnd < lines.length) {
-    const data = lines[rowEnd] ?? "";
+  while (rowEndIndex < lines.length) {
+    const data = lines[rowEndIndex] ?? "";
     if (!data.trim() || /^#{1,6}\s/.test(data) || !/^\|/.test(data)) break;
-    rowEnd += 1;
+    rowEndIndex += 1;
   }
   return {
     headerIndex,
     separatorIndex: isSeparator ? headerIndex + 1 : null,
-    rowStart,
-    rowEnd,
+    rowStartIndex,
+    rowEndIndex,
   };
 }
 
-// findingsTableSpans locates every Findings table in a summary. Both
-// consumers — reconcileSummary's row walk and dropFindingsRows' drop
-// scan — derive their row sets from this locator, so the table grammar
-// lives in one place and a tweak cannot scope one walk differently from
-// the other. Scoping the drop scan matters: a lookalike row in another
-// section must never be deleted on an id match.
-function findingsTableSpans(summary: string): FindingsTableSpan[] {
-  const lines = summary.split("\n");
+// findingsTableSpans locates every Findings table in `lines`. This is
+// the one table grammar: reconcileSummary reconciles the rows inside
+// these spans and dropFindingsRows drops only rows inside them, so a
+// pipe-led line outside a Findings table is invisible to both. The drop
+// scoping matters: a lookalike row in another section must never be
+// deleted on an id match.
+//
+// The spans index into the caller's `lines` array rather than a private
+// split, so a caller that normalizes its own split (CRLF handling, a
+// trailing-newline rule) keeps the locator and its own rows in step.
+function findingsTableSpans(lines: string[]): FindingsTableSpan[] {
   const spans: FindingsTableSpan[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -551,9 +555,10 @@ function findingsTableSpans(summary: string): FindingsTableSpan[] {
       continue;
     }
     spans.push(span);
-    // The row range swallows any `|`-led line, including a lookalike
-    // header, exactly as reconcileSummary's walk does.
-    i = span.rowEnd;
+    // The row range swallows every `|`-led line, including a lookalike
+    // header; consumers iterate the range rather than re-testing the
+    // break conditions.
+    i = span.rowEndIndex;
   }
   return spans;
 }
@@ -598,8 +603,8 @@ export function dropFindingsRows(
   if (ids.size === 0) return { summary, rowsDropped: 0 };
   const lines = summary.split("\n");
   const droppable = new Set<number>();
-  for (const span of findingsTableSpans(summary)) {
-    for (let j = span.rowStart; j < span.rowEnd; j += 1) droppable.add(j);
+  for (const span of findingsTableSpans(lines)) {
+    for (let j = span.rowStartIndex; j < span.rowEndIndex; j += 1) droppable.add(j);
   }
   const kept = lines.filter((line, index) => {
     if (!droppable.has(index)) return true;
@@ -687,7 +692,7 @@ export function reconcileSummary(
   let firstEmptyTableInsertAt: number | null = null;
   let firstEmptyTableHadSeparator = false;
 
-  for (const span of findingsTableSpans(summary)) {
+  for (const span of findingsTableSpans(lines)) {
     for (; cursor < span.headerIndex; cursor += 1) {
       out.push(lines[cursor] ?? "");
     }
@@ -695,7 +700,7 @@ export function reconcileSummary(
     if (span.separatorIndex != null) out.push(lines[span.separatorIndex] ?? "");
     const tableInsertAt = out.length;
     let keptThisTable = 0;
-    for (let j = span.rowStart; j < span.rowEnd; j += 1) {
+    for (let j = span.rowStartIndex; j < span.rowEndIndex; j += 1) {
       const dataLine = lines[j] ?? "";
       rowsSeen += 1;
           const rowMatch = ROW_RE.exec(dataLine);
@@ -784,7 +789,7 @@ export function reconcileSummary(
       firstEmptyTableInsertAt = tableInsertAt;
       firstEmptyTableHadSeparator = span.separatorIndex != null;
     }
-    cursor = span.rowEnd;
+    cursor = span.rowEndIndex;
   }
   for (; cursor < lines.length; cursor += 1) {
     out.push(lines[cursor] ?? "");

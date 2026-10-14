@@ -884,3 +884,57 @@ test("dropFindingsRows: a lookalike row outside a Findings table is untouched", 
   assert.match(out, /\| B1 \| x \| y \| z \|/);
   assert.equal(/\|\s*B1\s*\| 🔴 Blocking/.test(out), false);
 });
+
+// --- BOOP-438 review 5: non-row pipe-led lines inside a table -------------
+
+test("dropFindingsRows: a pipe-led line that is not a findings row survives inside the table", () => {
+  // The droppable set is built from table spans, so it contains every
+  // pipe-led line in the row range, including lines ROW_RE does not
+  // match. The `!rowMatch` guard is what keeps them; deleting it would
+  // let a malformed line be dropped (or crash the match) during a drop.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `a.ts:5` | one |",
+    "| F1 | 🟡 Follow-up |",
+    "",
+  ].join("\n");
+  const { summary: out, rowsDropped } = dropFindingsRows(
+    summary,
+    {
+      unanchored: [{ path: "a.ts", line: 0, body: "lost", findingId: "B1" }],
+      anchored: [],
+    },
+  );
+  assert.equal(rowsDropped, 1);
+  assert.equal(/\|\s*B1\s*\|/.test(out), false);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \|/);
+});
+
+test("reconcileSummary: a pipe-led line that is not a findings row is copied through inside the table", () => {
+  // The walk counts every pipe-led line in a table as a row and copies
+  // the ones ROW_RE does not match through unchanged. The drop pass
+  // leans on the same shape: its droppable set is span-derived, so these
+  // lines reach the drop filter and must survive it too.
+  const summary = [
+    "## Findings",
+    "",
+    ...TABLE_HEADER,
+    "| B1 | 🔴 Blocking | `apps/receiver/internal/store/installations.go:191` | 0-sentinel bug |",
+    "| F1 | 🟡 Follow-up |",
+    "",
+  ].join("\n");
+  const inlines = [
+    {
+      path: "apps/receiver/internal/store/installations.go",
+      line: 0,
+      body: "unanchored",
+      findingId: "B1",
+    },
+  ];
+  const { summary: out, report } = reconcileSummary(summary, canonicalFindings(), inlines);
+  assert.match(out, /\| F1 \| 🟡 Follow-up \|/);
+  assert.match(out, /installations\.go:191/);
+  assert.equal(report.rowsSeen, 2);
+});
