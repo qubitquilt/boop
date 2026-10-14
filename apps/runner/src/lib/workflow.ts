@@ -1675,6 +1675,28 @@ if (
     }
   }
 }
+  // BOO-342: an empty dispatch is not a clean pass. Before the
+  // narrate placeholder can read it as "0 findings → approval",
+  // synthesize a failed entry so the partial-failure narrative
+  // fires (explicit, confidence low). The deliberate zero-expert
+  // path (BOOP-345 mechanical/bot-bump) returns above; reaching
+  // here with no names means the resolved menu was empty or every
+  // candidate was filtered out.
+  if (names.length === 0) {
+    deps.errlog("dispatch", "dispatch resolved to zero skills; partial-failure review", {});
+    state.dispatchedExperts = [];
+    state.findings = [];
+    state.lensTelemetry = [];
+    state.failedExperts = [
+      {
+        name: "(no skill dispatched)",
+        err: new Error(
+          "dispatch resolved to zero skills; the resolved menu was empty or all candidates were filtered",
+        ),
+      },
+    ];
+    return;
+  }
 deps.log("dispatch", "picked experts", { names });
   // Pin the panel on state before dispatch. The run-index row
   // (scripts/review.ts) derives expertsCompleted/expertsFailed
@@ -2191,6 +2213,45 @@ async function narrateGate(_state: State, _ctx: Ctx, _deps: Deps): Promise<GateR
   return { ok: true };
 }
 
+// applyDegradedReviewPresentation folds the BOO-342 degraded-run
+// presentation rules into one place: append the visible footer
+// naming the tier default skill set (so it survives both the LLM
+// narrator and the placeholder), and cap a high confidence at
+// medium. Called once after the review is built; the run itself
+// already dispatched from the resolved menu, so these rules only
+// change what the author reads.
+function applyDegradedReviewPresentation(
+  state: State,
+  ctx: Ctx,
+  deps: Deps,
+): void {
+  if (!state.classifierDegraded || !state.review) return;
+  if (state.review.summary) {
+    const panel = (state.lensTelemetry || [])
+      .map((l) => l.lens)
+      .filter(Boolean);
+    const tier = ctx.skillsTier ? ` (${ctx.skillsTier})` : "";
+    const note =
+      `\n\n---\n\n> Classification was unavailable for this run.` +
+      ` The review used the tier default skill set${tier}` +
+      ` (${panel.join(", ") || "none dispatched"}) instead of a PR-type tailored panel.`;
+    state.review = {
+      ...state.review,
+      summary: `${state.review.summary}${note}`,
+    };
+  }
+  // Demote a high rating to medium so the author reads the review
+  // at its real coverage. "low" stays "low" (failed experts /
+  // narrator failure paths already set it).
+  if (state.review.confidence === "high") {
+    state.review = { ...state.review, confidence: "medium" };
+    deps.log("narrate", "confidence capped (classifier degraded)", {
+      from: "high",
+      to: "medium",
+    });
+  }
+}
+
 async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state: State): Promise<void> {
   const findings = state.findings || [];
   const walkthrough = state.walkthrough || "";
@@ -2484,18 +2545,7 @@ async function narrateSubStage(ctx: Ctx, deps: Deps, overrides: Overrides, state
       })),
     });
   }
-  // Degraded-classifier confidence cap. The narrator posted
-  // before knowing the panel was the fallback light pool;
-  // demote a high rating to medium so the author reads the
-  // review at its real coverage. "low" stays "low" (failed
-  // experts / narrator failure paths already set it).
-  if (state.classifierDegraded && state.review.confidence === "high") {
-    state.review = { ...state.review, confidence: "medium" };
-    deps.log("narrate", "confidence capped (classifier degraded)", {
-      from: "high",
-      to: "medium",
-    });
-  }
+  applyDegradedReviewPresentation(state, ctx, deps);
   deps.log("narrate", "narrator returned", {
     summaryBytes: state.review?.summary ? state.review.summary.length : 0,
     inlineCount: state.review?.inlineComments

@@ -47,7 +47,8 @@ import { reviewRange, assertSafeRef, assertSafeSha } from "./security.ts";
 import {
   SKILLS,
   SKILL_NAMES,
-  MAX_DISPATCH_SKILLS,
+  dispatchCeiling,
+  resolvedMenu,
 } from "./experts/registry.ts";
 import { decisionLensRow, resolveDecider } from "./decisions/client.ts";
 import {
@@ -115,11 +116,16 @@ const PR_TYPE_CRITERIA: Record<PrType, string> = {
 };
 
 // SKILL_CRITERIA: name → description, straight from the registry.
-// These are the same strings the old prompt rendered as its menu,
-// so the skill catalog stays the single source of truth.
-const SKILL_CRITERIA: Record<string, string> = Object.fromEntries(
-  SKILL_NAMES.map((name) => [name, SKILLS[name]?.description ?? name]),
-);
+// BOO-343: the menu is the resolved (tier-eligible) set, so the
+// classifier only ranks skills that can actually run — a pick
+// outside the tier set is no longer silently dropped by the
+// dispatch filter. The full catalog applies when no resolved set
+// is bound (local reviews, tests).
+function skillCriteria(): Record<string, string> {
+  return Object.fromEntries(
+    resolvedMenu().map((name) => [name, SKILLS[name]?.description ?? name]),
+  );
+}
 
 // The two questions, in one request. Question ids are ours; the
 // model never sees them, so each `instructions` is self-contained
@@ -133,8 +139,8 @@ function buildClassifyQuestions(): Record<string, DecisionQuestion> {
     },
     skills: {
       type: "choice",
-      instructions: `Which review skills should run on this pull request? Pick the single most important one. The dispatcher picks up to ${MAX_DISPATCH_SKILLS} of the most important skills, so prefer the checklist this PR cannot be reviewed without over a broader or safer-sounding one.`,
-      criteria: SKILL_CRITERIA,
+      instructions: `Which review skills should run on this pull request? Pick the single most important one. The dispatcher picks up to ${dispatchCeiling()} of the most important skills, so prefer the checklist this PR cannot be reviewed without over a broader or safer-sounding one.`,
+      criteria: skillCriteria(),
     },
   };
 }
@@ -285,7 +291,7 @@ export async function defaultClassify(
   const ranked =
     rankSkillsByProbability(
       skillsAnswer?.type === "choice" ? skillsAnswer.probabilities : undefined,
-      MAX_DISPATCH_SKILLS,
+      dispatchCeiling(),
     ) ??
     (type !== "unknown" ? defaultRankedForType(type) : null) ??
     defaultRankedForType("unknown");

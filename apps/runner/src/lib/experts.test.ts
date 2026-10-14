@@ -21,6 +21,7 @@ import {
   SKILL_NAMES,
   MAX_DISPATCH_SKILLS,
   configureResolvedSkills,
+  resolvedMenu,
 } from "./experts/registry.ts";
 
 // --- pickExperts ------------------------------------------------------
@@ -1565,6 +1566,95 @@ test("configureResolvedSkills: absent env keeps the static fallback", () => {
   assert.equal(configureResolvedSkills(null), null);
   const panel = selectSkills([...SKILL_NAMES]);
   assert.equal(panel.length, MAX_DISPATCH_SKILLS);
+});
+
+// --- BOO-343: the resolved menu is the dispatch fallback ------
+
+test("resolvedMenu: the bound order is preserved, the full catalog when unbound", () => {
+  configureResolvedSkills(null);
+  assert.deepEqual(resolvedMenu(), [...SKILL_NAMES]);
+  const menu = ["naming-clarity", "api-surface", "composition-tests"];
+  configureResolvedSkills(JSON.stringify({
+    plan: "power_solo",
+    quota: 3,
+    skills: menu.map((name) => ({ name })),
+  }));
+  assert.deepEqual(resolvedMenu(), menu);
+  configureResolvedSkills(null);
+});
+
+test("pickExperts: a resolved menu disjoint from the per-type pool still dispatches (BOO-343)", () => {
+  // The live incident: a power_solo tenant's resolved menu was
+  // the alphabetically-first five skills, and every per-type
+  // pool referenced other names. The pre-fix fallback filtered
+  // the pool against the menu, got nothing, and the review
+  // dispatched zero experts — then posted the zero-findings
+  // placeholder as if it had passed.
+  const menu = [
+    "api-surface",
+    "assertion-intent",
+    "clarity-patterns",
+    "complexity-hotspots",
+    "composition-tests",
+  ];
+  configureResolvedSkills(JSON.stringify({
+    plan: "power_solo",
+    quota: 5,
+    skills: menu.map((name) => ({ name })),
+  }));
+
+  // Degraded classifier: unknown type, no ranked list.
+  const degraded = pickExperts({ type: "unknown", confidence: "low" });
+  assert.ok(degraded.length > 0, `degraded panel = ${JSON.stringify(degraded)}`);
+  for (const n of degraded) {
+    assert.ok(menu.includes(n), `degraded panel carried ${n}, outside the menu`);
+  }
+
+  // A ranked list made entirely of non-dispatchable names is
+  // filtered out, then the menu fills the panel.
+  const filtered = pickExperts({
+    type: "docs",
+    confidence: "high",
+    ranked: ["silent-fallbacks", "naming-clarity"],
+  });
+  assert.ok(filtered.length > 0, `filtered panel = ${JSON.stringify(filtered)}`);
+  for (const n of filtered) {
+    assert.ok(menu.includes(n), `filtered panel carried ${n}, outside the menu`);
+  }
+
+  configureResolvedSkills(null);
+});
+
+test("pickExperts: a resolved name absent from the runner catalog is dropped (BOO-343)", () => {
+  // A stale receiver row (a skill renamed on disk but still seeded)
+  // must not reach the panel — defaultExpert would throw on it and
+  // the classifier would see a bare-name criterion.
+  configureResolvedSkills(JSON.stringify({
+    plan: "team",
+    quota: 3,
+    skills: [{ name: "api-surface" }, { name: "renamed-skill" }],
+  }));
+  const panel = pickExperts({ type: "unknown", confidence: "low" });
+  assert.ok(panel.includes("api-surface"), `panel = ${JSON.stringify(panel)}`);
+  assert.ok(!panel.includes("renamed-skill"), "stale name reached the panel");
+  configureResolvedSkills(null);
+});
+
+test("pickExperts: a short ranked list is backfilled from the menu to the ceiling (BOO-343)", () => {
+  // A partially-filtered ranked list (stale classification) must not
+  // leave the panel below the ceiling.
+  const menu = ["api-surface", "assertion-intent", "clarity-patterns", "composition-tests"];
+  configureResolvedSkills(JSON.stringify({
+    plan: "power_solo",
+    quota: 4,
+    skills: menu.map((name) => ({ name })),
+  }));
+  const panel = pickExperts({ type: "feature", confidence: "high", ranked: ["api-surface"] });
+  assert.equal(panel.length, 4, `panel = ${JSON.stringify(panel)}`);
+  for (const n of menu) {
+    assert.ok(panel.includes(n), `missing ${n}`);
+  }
+  configureResolvedSkills(null);
 });
 
 test("configureResolvedSkills: a corrupt document is ignored", () => {

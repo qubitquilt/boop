@@ -17,6 +17,7 @@ import {
   SKILLS,
   SKILL_NAMES,
   MAX_DISPATCH_SKILLS,
+  configureResolvedSkills,
 } from "./experts/registry.ts";
 
 // BOOP-342: the classifier no longer calls a chat model, so the
@@ -632,4 +633,39 @@ test("the skills criteria are exactly the registry catalog", async () => {
   });
   await defaultClassify(ctx as never, deps as never);
   assert.deepEqual(Object.keys(criteria ?? {}).sort(), [...SKILL_NAMES].sort());
+});
+
+test("BOO-343: the skills criteria is the resolved tier menu, not the full catalog", async () => {
+  // A pick outside the tenant's tier set used to be silently
+  // filtered by the dispatch gate, which is how a confident
+  // classification still ended in an empty panel. The menu is
+  // now the resolved set, so the classifier only ranks what can
+  // actually run.
+  const menu = ["api-surface", "assertion-intent", "composition-tests"];
+  configureResolvedSkills(JSON.stringify({
+    plan: "power_solo",
+    quota: 3,
+    skills: menu.map((name) => ({ name })),
+  }));
+  try {
+    let criteria: Record<string, string> | null = null;
+    const ctx = makeCtx();
+    const deps = makeDeps({
+      decide: async (req: { questions: Record<string, { criteria?: unknown }> }) => {
+        criteria = req.questions.skills?.criteria as Record<string, string>;
+        return {
+          answers: {
+            pr_type: { type: "choice", choice: "feature", confidence: 0.95 },
+            skills: { type: "choice", choice: "api-surface" },
+          },
+          model: "m",
+          usage: { input_tokens: 1, output_tokens: 1 },
+        };
+      },
+    });
+    await defaultClassify(ctx as never, deps as never);
+    assert.deepEqual(Object.keys(criteria ?? {}).sort(), [...menu].sort());
+  } finally {
+    configureResolvedSkills(null);
+  }
 });

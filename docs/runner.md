@@ -55,20 +55,27 @@ can trigger it.
 
 Three pieces shape the multi-expert dispatch:
 
-- **Skill catalog + top-3 selection** — the classifier (one
+- **Skill catalog + ranked selection** — the classifier (one
   cheap LLM call) emits both a PR type and a ranked list of
-  skills, e.g. `{"type": "bug-fix", "experts": ["silent-fallbacks",
+  skills, e.g. `{"type": "bug-fix", "ranked": ["silent-fallbacks",
   "scenario-walk", "test-gap-taxonomy"]}`. The menu it ranks from
-  is the full catalog of ~28 narrow skills (one markdown file
-  each under `skills/boop/review/`, frontmatter metadata: name,
-  description, effort, bucket). The dispatcher runs the **top 3**
-  ranked skills sequentially. Effort (1–3) is prompt emphasis in
-  the per-skill brief, never a token or wall-clock cap. On any
-  classifier failure the run falls back to the PR-type default
-  ranking in `classify.ts` — fail-forward. A degraded
-  classification is surfaced to the author: the narrate stage
-  adds a coverage gap naming the fallback panel and caps review
-  confidence at `medium`.
+  is the tenant's **resolved tier menu** when one is bound
+  (`BOOP_SKILLS_JSON`), else the full catalog of ~28 narrow skills
+  (one markdown file each under `skills/boop/review/`, frontmatter
+  metadata: name, description, effort, bucket). The dispatcher runs
+  the top `dispatchCeiling()` skills sequentially (the tier quota
+  when bound, else 3). Effort (1–3) is prompt emphasis in the
+  per-skill brief, never a token or wall-clock cap. On any
+  classifier failure the run falls back to the resolved menu
+  itself — the per-type pool (`pr_type_experts`) orders it first
+  when the type is known, then the rest follow in catalog order —
+  so a tiered tenant always dispatches a non-empty panel
+  (BOO-343). An empty dispatch is not a clean pass: the dispatch
+  stage records a synthetic failure so the narrator posts the
+  partial-failure narrative at confidence `low` (BOO-342). A
+  degraded classification is surfaced to the author: the narrate
+  stage adds a coverage gap, appends a visible footer naming the
+  tier default skill set, and caps review confidence at `medium`.
 
 - **Per-skill brief** — each dispatched skill gets a
   deterministic, facet-specific handoff (zero extra LLM
@@ -185,7 +192,9 @@ apps/runner/
 │       │                           # against them. Absent env = the static catalog (pre-292 shape).
 │       │                           # BOOP-292d: BOOP_PR_TYPE_EXPERTS_JSON binds the per-type fallback
 │       │                           # pools from the receiver's pr_type_experts table; absent env
-│       │                           # = the static PR_TYPE_DEFAULT_POOLS map.
+│       │                           # = the static PR_TYPE_DEFAULT_POOLS map. BOO-343: the fallback
+│       │                           # ranks the resolved menu (per-type names first), never a raw
+│       │                           # pool outside the tier set the classifier could not rank from.
 │       │                           # BOOP-291f: persona env — BOOP_PERSONA_JSON (resolved),
 │       │                           # BOOP_PERSONA_ADDENDUM_JSON (logged, `persona=<slug>
 │       │                           # addendum.size=<bytes>` at Job start), BOOP_PERSONA_SLUG.
@@ -278,7 +287,7 @@ Required env vars (provided by the Job template, see [receiver.md](./receiver.md
 | `BOOP_FEATURE_FLAGS_JSON` | Job template (BOOP-287 D1) | The RESOLVED feature-flag set for this run — a `{[flag_key]: true}` map the receiver computed at submit time from the tenant's enabled `feature_flags` rows and the run's bucketed user hash. Read via `src/lib/flags.ts` (`parseFeatureFlags` / `isEnabled`); absent or malformed = empty set (a broken stamp never fails a review). Flags gate optional runner behavior only — never receiver routing. |
 | `BOOP_DEFAULT_SKILL_SET_JSON` | Job template | The tenant's default skill set — replaces the classifier's pick as the dispatch panel. |
 | `BOOP_CUSTOM_SKILLS_JSON` | Job template | Tenant-authored skills (`[{name, prompt}]`); registered into the dispatch pool at boot. |
-| `BOOP_PR_TYPE_EXPERTS_JSON` | Job template (BOOP-292d) | The receiver's `pr_type_experts` map (`{"<pr-type>": ["skill", ...]}`). `classify.ts` binds it as the per-type fallback pool when the classifier returns no ranked list; the runner's static `PR_TYPE_DEFAULT_POOLS` is the fallback when the env is absent (local reviews, tests). |
+| `BOOP_PR_TYPE_EXPERTS_JSON` | Job template (BOOP-292d) | The receiver's `pr_type_experts` map (`{"<pr-type>": ["skill", ...]}`). When the classifier returns no ranked list, `pickExperts` ranks the resolved menu by this map (BOO-343, per-type names first, then catalog order); the runner's static `PR_TYPE_DEFAULT_POOLS` orders it the same way when the env is absent. |
 | `OPENROUTER_API_KEY` | set by the runner at handshake, never by the Job | The LLM API key, read from a mounted file. The receiver ships only `BOOP_OPENROUTER_API_KEY_PATH` — a pointer to either the platform `boop-secrets` mount or the tenant's own BYOK Secret (BOOP-417) — and `handshakeStage` reads that path into `deps.env.OPENROUTER_API_KEY`. No API key value ever rides the Job spec. |
 | `OPENROUTER_MODEL` | Job template | Model id (e.g. `openrouter/auto`). The SDK is the only invocation path; this is where the model name comes from. |
 | `BOOP_STATUS_COMMENT_ID` | Job template | Status comment to PATCH (empty if none; runner falls back to posting fresh) |

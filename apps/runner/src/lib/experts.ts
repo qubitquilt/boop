@@ -53,6 +53,7 @@ import {
   MAX_DISPATCH_SKILLS,
   dispatchCeiling,
   isDispatchable,
+  resolvedMenu,
   SHARED_CONTRACT_MOUNT,
 } from "./experts/registry.ts";
 import { defaultRankedForType } from "./classify.ts";
@@ -215,10 +216,13 @@ export function makeCustomExpert(name: string, body: string): ExpertFn {
 // pickExperts resolves the dispatch list. Two sources, in
 // priority order:
 //   1. classification.ranked (the classifier's picks from the
-//      long skill menu) — top 3 via selectSkills.
-//   2. the PR-type default ranking (classify.ts) — used when
-//      the ranked list is missing or empty.
-// Both paths filter to skills that exist in the registry.
+//      tier menu) — top of the list via selectSkills, topped up
+//      to the ceiling from the menu when the list is short.
+//   2. the resolved menu itself (BOO-343) — the per-type pool
+//      orders it first when the type is known, then the rest of
+//      the tier-eligible set in catalog order.
+// Both paths filter to skills that exist in the registry and are
+// in the resolved set.
 export function pickExperts(classification: Classification | null | undefined): string[] {
   // BOOP-292 D5: "known" is now two gates — the registry
   // (does a file exist?) and the resolved set (did the
@@ -228,11 +232,44 @@ export function pickExperts(classification: Classification | null | undefined): 
   if (Array.isArray(ranked) && ranked.length > 0) {
     const knownRanked = ranked.filter(known);
     const selected = selectSkills(knownRanked);
-    if (selected.length > 0) return selected;
+    if (selected.length > 0) {
+      // Backfill (BOO-343 follow-up): a partially-filtered ranked
+      // list — e.g. a classification reused from the narrative that
+      // was ranked against an older resolved set — can return a
+      // below-ceiling panel. Top up from the menu order so quota
+      // coverage does not depend on how stale the list is.
+      const ceiling = dispatchCeiling();
+      if (selected.length < ceiling) {
+        const seen = new Set(selected);
+        for (const name of menuRankedForType(classification)) {
+          if (selected.length >= ceiling) break;
+          if (seen.has(name) || !known(name)) continue;
+          selected.push(name);
+          seen.add(name);
+        }
+      }
+      return selected;
+    }
   }
+  return selectSkills(menuRankedForType(classification));
+}
+
+// menuRankedForType orders the resolved (tier-eligible) menu for
+// the fallback dispatch (BOO-343). The name keeps the per-type bias
+// visible at the call site: the per-type pool ranks first — when its
+// names appear in the menu — so a known PR type still biases the
+// panel; everything else follows in the menu's catalog order.
+// Before this, the fallback used the raw per-type pool, whose names
+// are usually outside a tiered tenant's resolved set, so the filter
+// emptied the panel and the review dispatched zero experts.
+function menuRankedForType(
+  classification: Classification | null | undefined,
+): string[] {
+  const menu = resolvedMenu();
   const type = (classification && classification.type) || "unknown";
-  const picked = defaultRankedForType(type);
-  return selectSkills(picked.filter(known));
+  const preferred = defaultRankedForType(type).filter((n) => menu.includes(n));
+  const preferredSet = new Set(preferred);
+  return [...preferred, ...menu.filter((n) => !preferredSet.has(n))];
 }
 
 // The brief caps the walkthrough excerpt. The handoff is meant
