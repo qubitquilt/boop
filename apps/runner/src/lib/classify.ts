@@ -384,6 +384,24 @@ async function ensureMergeBase(
     // the head half-clipped and the merge base stays unreachable.
     // Fetching the head SHA at the same depth brings its history up
     // to meet the base.
+    //
+    // BOO-344: carry the clone's git credential config. cloneRepo
+    // authenticates through a `credential.helper = store` file
+    // registered in a repo-local gitconfig (GIT_CONFIG_GLOBAL). This
+    // fetch omitted that env, so any base ref not already in the
+    // object store — the stacked-PR case, whose base is another
+    // branch — failed with "could not read Username for
+    // 'https://github.com'" and the classifier ran with no file list.
+    // `deps.paths` carries the gitconfig path the clone used; the
+    // guards keep a test fixture without it working unchanged.
+    const gitEnv: NodeJS.ProcessEnv = { ...process.env };
+    if (deps.paths?.gitconfig) {
+      gitEnv.GIT_CONFIG_GLOBAL = deps.paths.gitconfig;
+      gitEnv.GIT_CONFIG_NOSYSTEM = "1";
+    }
+    if (ctx.home) {
+      gitEnv.HOME = ctx.home;
+    }
     await deps.execFile!(
       "git",
       [
@@ -394,7 +412,7 @@ async function ensureMergeBase(
         baseRef,
         headSha,
       ],
-      { cwd: repoDir, timeout: MERGE_BASE_FETCH_TIMEOUT_MS },
+      { cwd: repoDir, timeout: MERGE_BASE_FETCH_TIMEOUT_MS, env: gitEnv },
     );
     deps.log?.("classify", "merge-base fetch succeeded", { baseRef, headSha });
     return true;

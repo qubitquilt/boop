@@ -441,6 +441,42 @@ test("defaultClassify falls back to unknown/low when the recovery fetch itself f
   assert.equal(result.confidence, "low");
 });
 
+test("BOO-344: the merge-base recovery fetch carries the clone's git credential config", async () => {
+  // The stacked-PR case: the base ref is another branch, not in
+  // the shallow clone, so `git diff` fails with the ambiguous
+  // argument and the recovery fetch runs. That fetch must use the
+  // same GIT_CONFIG_GLOBAL (the credential.helper = store file)
+  // the clone used, or it fails with "could not read Username"
+  // and the classifier runs with no file list.
+  const ctx = {
+    ...makeCtx({ prBaseRef: "boop-431-202-retry-contract" }),
+    home: "/home/runner",
+  };
+  let fetchEnv: NodeJS.ProcessEnv | undefined;
+  const deps = {
+    paths: {
+      repoDir: "/work/repo",
+      gitconfig: "/home/runner/.config/boop/gitconfig",
+    },
+    env: { OPENROUTER_API_KEY: "sk-test" },
+    execFile: (async (_bin: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
+      if (args[0] === "fetch") {
+        fetchEnv = opts?.env;
+        return { stdout: "", stderr: "" };
+      }
+      // Both diff attempts fail: the test only cares that the
+      // fetch ran with the credential env.
+      throw new Error("fatal: ambiguous argument 'x...y': unknown revision");
+    }) as never,
+    log: () => {},
+  };
+  const result = await defaultClassify(ctx, deps as never);
+  assert.equal(result.type, "unknown");
+  assert.ok(fetchEnv, "expected the recovery fetch to run");
+  assert.equal(fetchEnv?.GIT_CONFIG_GLOBAL, "/home/runner/.config/boop/gitconfig");
+  assert.equal(fetchEnv?.GIT_CONFIG_NOSYSTEM, "1");
+  assert.equal(fetchEnv?.HOME, "/home/runner");
+});
 
 test("every default ranking resolves to registry skills, capped at 3", () => {
   // Selection model: the classifier ranks from the long menu;
